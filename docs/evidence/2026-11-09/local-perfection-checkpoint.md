@@ -93,6 +93,11 @@ a folder of packages. Proved by rendering the catalog badge again:
 /tmp/lotcheck/out.mp4 640 360` → exit 0, 17,868 B, the same size as the
 committed fixture.
 
+Regression after the companion install/render changes: `companion-tools-catalog`
+reports `RESULT: OR_UI=PASS` (`/tmp/or-cat8`) and `vector-import` reports
+`RESULT: OR_UI=PASS` (`/tmp/or-vec-help`), so the panel rewrite and the SVG path
+still work through the real UI.
+
 ## Next increment: companion UI, start to finish
 
 What exists today: `Set up here` / `Run setup again` and `Uninstall` in
