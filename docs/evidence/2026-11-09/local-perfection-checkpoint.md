@@ -54,6 +54,26 @@ provenance test fixture and the catalog journey were updated with it —
 `companion-tools-catalog` reports `RESULT: OR_UI=PASS` (21 steps, /tmp/or-cat7).
 SVGO needed no replacement: the vector rasteriser made its only job redundant.
 
+## Platform-native encoder list, done
+
+`crates/or_media/src/encoder.rs` had ONE candidate list for every package, so a
+failed macOS export answered "looked for h264_videotoolbox, h264_nvenc,
+h264_mf, h264_vaapi, h264_open, libx264" - naming Media Foundation and VAAPI a
+macOS build cannot contain - and probed four encoders that can never be
+present. The list is now per operating system (VideoToolbox on macOS; Media
+Foundation + NVENC on Windows; VAAPI + NVENC on Linux; bundled `libx264` on all
+three as the software floor), and
+`the_candidate_list_names_only_this_platforms_technology` pins each set.
+
+Proof: `export-encode` still reports `RESULT: OR_UI=PASS` on macOS, and the
+Performance panel on this host reads `h264_videotoolbox (hardware)` and
+`Pinned: the encoder is measured, graphics metal.`
+
+Journey honesty fix found while proving it: `performance-profiles` asserted
+"Nothing is pinned", which is only true on a machine with no pin - this host
+has Metal pinned, so a correct screen failed the journey. The step now accepts
+either state.
+
 ## Still open (the rest of the goal)
 
 1. **Companion UI completeness.** Setup/Uninstall exist
