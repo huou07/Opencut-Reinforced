@@ -1434,8 +1434,12 @@ class _FixturePicker extends FileSelectorProjectPicker {
     String? copied;
     String? projectFixture;
     for (final fixture in fixtures) {
-      if (!fixture.startsWith('copy:')) continue;
-      final source = _fixtureSource(fixture.substring('copy:'.length));
+      // `copy:` is the media an import picks; `input:` is the file a companion
+      // job's dialog answers, which may be a video rather than a scene.
+      final isInput = fixture.startsWith('input:');
+      if (!fixture.startsWith('copy:') && !isInput) continue;
+      final prefix = isInput ? 'input:' : 'copy:';
+      final source = _fixtureSource(fixture.substring(prefix.length));
       if (!source.existsSync()) continue;
       // A copied `.orproj` fixture is the project the scenario opens; it lives
       // in the scenario directory so a save writes there, not into the
@@ -1449,7 +1453,7 @@ class _FixturePicker extends FileSelectorProjectPicker {
       source.copySync(target);
       // A JSON fixture is the file a companion job renders, not media: it is
       // what the file dialog answers, so the start button can be driven.
-      if (source.path.toLowerCase().endsWith('.json')) {
+      if (isInput || source.path.toLowerCase().endsWith('.json')) {
         companionInput ??= target;
         continue;
       }

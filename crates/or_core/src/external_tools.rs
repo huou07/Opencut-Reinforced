@@ -341,30 +341,50 @@ pub const TOOLS: &[ToolDescriptor] = &[
         package: None,
         job: Some(ToolJob {
             program: "ffmpeg",
+            // A file the person picks, encoded with parts every supported
+            // build carries. The previous preset synthesised a test pattern
+            // with `-f lavfi`, which the build OR links does not have
+            // (`scripts/ffmpeg_configure_args.py`: --disable-everything with an
+            // explicit whitelist, --disable-avdevice, --disable-avfilter), so on
+            // Windows the panel offered a start button whose run died in a
+            // second with "Unknown input format: 'lavfi'". This preset uses the
+            // whitelisted h264/aac decoders and the libvpx_vp9/libopus encoders
+            // the WebM export already relies on.
+            //
+            // VP9 at its slowest setting, because the run has to outlive the
+            // instant it takes the panel to draw the Stop button: a lossless
+            // FFV1 copy of OR's six-second 720p fixture finished in 0.2 s on
+            // this machine, while the same clip at -deadline best -cpu-used 0
+            // took 22.5 s. The label says it is the slow one, so nobody is
+            // surprised by that cost.
             args: &[
                 "-y",
                 "-hide_banner",
-                // Wall-clock paced, so the job always runs for its stated
-                // length: a stop is possible at any moment, and the panel's
-                // progress line moves instead of jumping to done.
-                "-re",
-                "-f",
-                "lavfi",
                 "-i",
-                "testsrc2=size=1280x720:rate=30",
-                "-t",
-                "20",
+                "{input}",
                 "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
-                "-pix_fmt",
-                "yuv420p",
+                "libvpx-vp9",
+                "-crf",
+                "32",
+                "-b:v",
+                "0",
+                "-deadline",
+                "best",
+                "-cpu-used",
+                "0",
+                "-c:a",
+                "libopus",
+                "-b:a",
+                "96k",
+                "{output}",
             ],
-            label: "Encode a 20-second test pattern",
-            extension: "mp4",
-            seconds_hint: 20,
-            input: None,
+            label: "Compress a clip you pick to the smallest WebM (slow)",
+            extension: "webm",
+            seconds_hint: 90,
+            input: Some(JobInput {
+                label: "Video",
+                extensions: &["mp4", "mov", "m4v", "mkv", "webm"],
+            }),
             script: None,
         }),
         outputs: &[

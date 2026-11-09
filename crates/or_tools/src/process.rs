@@ -951,18 +951,54 @@ mod tests {
     #[test]
     fn a_stop_ends_a_run_that_would_otherwise_keep_going() {
         if Platform::current() == Platform::Windows {
+            // Liveness on Windows is a `tasklist` spawn; a stand-in process
+            // there would test the query, not the stop. The journey
+            // `companion-background-run.json` drives the real stop on Windows.
             return;
         }
-        if probe(tool("ffmpeg").expect("ffmpeg is in the catalog")).state != ToolState::Ready {
-            return;
-        }
+        // A tool job's length is the length of the work it was given, so this
+        // test uses a process that cannot finish on its own instead of a
+        // catalogue job whose runtime depends on the host's encoder speed.
+        // The real path — a job started from the panel and stopped with the
+        // button — is the journey's job.
         let root = std::env::temp_dir().join(format!("or-process-{}-stop", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        let run = start_in(&root, "ffmpeg", &[]).expect("the job started");
-        assert!(run.running);
-        assert!(run.output.is_some(), "the job names the file it writes");
+        let directory = root.join("ffmpeg");
+        fs::create_dir_all(&directory).expect("scratch folder");
+        let log = directory.join("run.log");
+        fs::write(&log, "$ sleep 30\n").expect("log");
+        let mut child = Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("a process that outlives the test's first look");
+        let pid = child.id();
+        // Reap it the way the real run does. A child nobody waits on stays a
+        // zombie after the signal, and `kill -0` still answers for a zombie, so
+        // a test that never reaps would report a stopped run as running.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        write_record(
+            &directory,
+            &CompanionRecord {
+                id: "ffmpeg".to_owned(),
+                pid,
+                command: "sleep 30".to_owned(),
+                log: log.display().to_string(),
+                output: None,
+                started_at_ms: now_ms(),
+                ended_at_ms: None,
+                stopped: false,
+            },
+        )
+        .expect("record");
         let stopped = stop_in(&root, "ffmpeg").expect("stopped");
         assert!(!stopped.running, "{stopped:?}");
+        assert!(
+            stopped.detail.starts_with("Stopped after"),
+            "{}",
+            stopped.detail
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

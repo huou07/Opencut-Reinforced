@@ -212,8 +212,11 @@ def stage_fixtures(payload: dict, report_dir: Path) -> None:
     staged: list[str] = []
     for fixture in fixtures:
         text = str(fixture)
-        if text.startswith("copy:"):
-            source = Path(text[len("copy:") :])
+        # `input:` stages the file a companion job's dialog answers; the same
+        # bytes need staging because the app still reads them from disk.
+        prefix = "input:" if text.startswith("input:") else "copy:"
+        if text.startswith(prefix):
+            source = Path(text[len(prefix) :])
             if not source.is_absolute():
                 source = ROOT / source
             if source.is_file():
@@ -227,7 +230,7 @@ def stage_fixtures(payload: dict, report_dir: Path) -> None:
                     shutil.copyfile(
                         record, target.with_name(target.name + ".orprovenance.json")
                     )
-                staged.append(f"copy:{target}")
+                staged.append(f"{prefix}{target}")
                 continue
             print(f"or_ui: fixture not found, passing through: {source}", file=sys.stderr)
         staged.append(text)

@@ -70,11 +70,21 @@ window and dying.
 
 A long job — a render, an encode — should not need the window or a terminal.
 Each entry may declare a `job`: program, arguments, a label, and the output
-extension. FFmpeg's is a 20-second test pattern so the button does something real
-on a fresh machine. The Lottie renderer's needs one file, so its job also
-declares an `input` (what the dialog asks for — "Lottie animation" — and the
-extensions it offers) and a `script`: the renderer OR writes into the companion
-folder. **Choose a file and run…** opens the app's own file dialog, and the
+extension. Both jobs that exist need a source file, so each also declares an
+`input` (what the dialog asks for — "Video", "Lottie animation" — and the
+extensions it offers). FFmpeg's re-encodes the clip the person picks as the
+smallest WebM it can make (VP9 at `-deadline best -cpu-used 0`), which is a real
+use of the tool and — because that preset is the slow one — a run that outlives
+the moment the Stop button appears. The Lottie renderer's job also declares a
+`script`: the renderer OR writes into the companion folder.
+
+Neither job can synthesise its input. The FFmpeg build OR links is a minimal one
+(`scripts/ffmpeg_configure_args.py`: `--disable-everything` with an explicit
+whitelist, and `--disable-avdevice`), so it has no `lavfi` input: a
+"20-second test pattern" preset only worked where a fuller ffmpeg happened to be
+first on PATH, and on Windows the same preset failed in a second with
+`Unknown input format: 'lavfi'`. Encoding a file uses only whitelisted decoders
+and encoders, so the button means the same thing on every host. **Choose a file and run…** opens the app's own file dialog, and the
 picked file is handed to the renderer where it lies — OR never copies a source
 the person owns. Arguments may hold `{input}`, `{output}` and `{script}` tokens,
 filled at start, so the catalog — not a button — says what runs.
@@ -213,9 +223,9 @@ deferred rather than done.
 - Lottie/dotLottie and glTF have no importer; both need a renderer before their
   output can enter a timeline, and that decision is recorded in
   [technology-review.md](../reference/technology-review.md).
-- Only FFmpeg declares a job (an encode with no input file to choose). A render
-  of the user's own Lottie or glTF file needs a file picker and a renderer
-  invocation inside the app, which does not exist yet.
+- The glTF renderer has no job: it writes an image sequence, and the job
+  contract describes one output file. A job that declares an output folder is
+  what would close it.
 
 ### Setting a tool up from the app
 

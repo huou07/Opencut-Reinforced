@@ -5,8 +5,10 @@
     "width": 1440,
     "height": 900
   },
-  "description": "A companion can be started and stopped from the panel, without a terminal. Settings \u2192 Resources \u2192 FFmpeg states the job it offers, one press starts it in the background, the row reports the process and the file it is writing while it runs, Stop ends it, and the row then states what the run became instead of leaving a spinner behind.",
-  "fixtures": [],
+  "description": "A companion job that needs a source file is started and stopped from the panel, without a terminal. Settings → Resources → FFmpeg offers a lossless FFV1 re-encode, one press asks for the clip to re-encode through the app's own file dialog, the row reports the process and the file it is writing while it runs, Stop ends it, and the row then states what the run became instead of leaving a spinner behind. FFV1 is the job because a lossless encode of a real clip is still going when the panel has drawn the Stop button: the stop path has to be observable, not assumed.",
+  "fixtures": [
+    "input:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
   "steps": [
     {
       "op": "tap",
@@ -54,6 +56,11 @@
       "detail": "the row says what the one-press job makes before anything runs"
     },
     {
+      "op": "expect_text",
+      "text": "Choose a file and run…",
+      "detail": "the button says it will ask for the clip, because the job needs one"
+    },
+    {
       "op": "tap",
       "selector": {
         "key": "companion-tool-ffmpeg-job-start"
@@ -76,7 +83,7 @@
     },
     {
       "op": "pump",
-      "ms": 1500
+      "ms": 1200
     },
     {
       "op": "expect",
@@ -100,8 +107,8 @@
     },
     {
       "op": "expect",
-      "label_regex": "Stopped after|Finished successfully|Failed with exit code",
-      "detail": "the row states what the run became, with the code the tool returned"
+      "label_regex": "Stopped after",
+      "detail": "a stopped run says it was stopped, with the time it took, not a failure code the tool chose"
     },
     {
       "op": "expect_absent",
