@@ -1,10 +1,10 @@
 # Local perfection pass — checkpoint
 
-Last updated: 2026-11-10, 05:00 (Asia/Saigon). Base revision when the pass began:
-`50d20202bf` on `main`. This increment is local commits `3131a8f5` … `1954af08`
-(twenty-four commits) and is **not** pushed and **not** synced as a release;
+Last updated: 2026-11-10, 07:00 (Asia/Saigon). Base revision when the pass began:
+`50d20202bf` on `main`. This increment is local commits `3131a8f5` … `1dda2d45`
+(twenty-eight commits) and is **not** pushed and **not** synced as a release;
 `main` and `origin/main` still point at `50d20202bf`. macOS, Debian and Windows
-working copies are all at `1954af08`. **Nothing in this pass has been pushed,
+working copies are all at `1dda2d45`. **Nothing in this pass has been pushed,
 tagged or published.** The mission is local-only until the owner says the result
 is complete.
 
@@ -443,9 +443,9 @@ After the audit set, a second batch ran on all three hosts at `ce3cad98`:
 
 | Journey | macOS | Debian | Windows |
 | --- | --- | --- | --- |
-| text-journey, save-reopen, blade-cut, ripple-trim, multi-select-move, vector-import | PASS | PASS | PASS |
-| library-first-run | PASS | PASS (`/tmp/or-deb-firstrun`) | PASS (`ui-ce3c-library-first-run.log`) |
-| local-captions | PASS | **BLOCKED** | PASS |
+| text-journey, save-reopen, blade-cut, ripple-trim, multi-select-move, vector-import | PASS (`/tmp/or-mac2`) | PASS | PASS |
+| library-first-run | PASS (`/tmp/or-mac2`) | PASS (`/tmp/or-deb-firstrun`) | PASS (`ui-ce3c-library-first-run.log`) |
+| local-captions | PASS (`/tmp/or-mac2`) | **BLOCKED** | PASS |
 
 `local-captions` on Debian is blocked by the build, not by the interface: the
 tap produces "Local caption generation is not included in this installation."
@@ -513,10 +513,16 @@ Status as of `1954af08`, stated as what was actually checked:
 3. **Real-project benchmarks — PASS, all nine cells and all traces.** The
    Windows FFV1 trace landed last (`decode 23.20 / compose 7.58 / encode 112.28`,
    `fps=5.7`), so every host × format row has a stage attribution.
-4. **Full UI/UX pass — all three hosts walked.** Fifteen journeys on macOS,
-   four on Debian, three on Windows, all PASS. One real defect fixed (touch
-   target in the compact guided row); no overflow found in any journey.
-5. **Gate at one revision — PASS, all three hosts at `1954af08`.** macOS
+4. **Full UI/UX pass — all three hosts walked.** Eleven audit journeys on
+   every host (macOS `/tmp/or-walk2`, Debian `/tmp/or-debwalk2`, Windows
+   `win-walk4/5.log`), the four companion journeys, and the eight-journey second
+   batch on every host (macOS `/tmp/or-mac2`, Debian `/tmp/or-debwalk3`, Windows
+   `ui-summary2.log`). One real defect was found and fixed (the compact guided
+   row's 18-pixel touch targets); two journeys were repaired so they no longer
+   only pass once; `local-captions` is BLOCKED on Debian by the build's missing
+   transcription provider, and the app says exactly that. No overflow was found
+   in any journey on any host.
+5. **Gate at one revision — PASS, all three hosts at `1dda2d45`.** macOS
    (`/tmp/gate5.log`, then the Flutter lanes inside `apps/or_app`): fmt, clippy,
    `cargo test -p or_media -p or_core -p or_tools -p or_cli`, `flutter analyze`,
    `flutter test` 636 passed, `check-repo.sh` "1038 tracked files" — clean.
