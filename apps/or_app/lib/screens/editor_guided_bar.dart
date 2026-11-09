@@ -100,12 +100,21 @@ class EditorGuidedBar extends StatelessWidget {
     required this.onAction,
     required this.onDismiss,
     this.busy = false,
+    this.compact = false,
   });
 
   final GuidedStep step;
   final VoidCallback onAction;
   final VoidCallback onDismiss;
   final bool busy;
+
+  /// Whether the editor is laid out for touch.
+  ///
+  /// The guided action is the beginner's next step, so it keeps the 44 px
+  /// touch target in the compact layout while the desktop toolbar stays at
+  /// pointer density. Sizing both the same would either shrink the target on
+  /// a phone-sized window or add a touch-sized row to a dense desktop toolbar.
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -143,7 +152,7 @@ class EditorGuidedBar extends StatelessWidget {
             // minimum the design language requires, so the row keeps its
             // small type without shrinking the target.
             style: TextButton.styleFrom(
-              minimumSize: const Size(0, 26),
+              minimumSize: Size(0, compact ? OrTouchTargets.comfortable : 26),
               padding: const EdgeInsets.symmetric(horizontal: OrSpacing.x2),
               textStyle: const TextStyle(fontSize: OrType.tinySize),
             ),
@@ -152,7 +161,10 @@ class EditorGuidedBar extends StatelessWidget {
           IconButton(
             key: const ValueKey('editor-guided-dismiss'),
             tooltip: 'Hide next-step tips',
-            constraints: const BoxConstraints.tightFor(width: 26, height: 26),
+            constraints: BoxConstraints.tightFor(
+              width: compact ? OrTouchTargets.comfortable : 26,
+              height: compact ? OrTouchTargets.comfortable : 26,
+            ),
             padding: EdgeInsets.zero,
             onPressed: onDismiss,
             icon: const Icon(Icons.close, size: 14),

@@ -580,6 +580,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (step == null) return null;
     return EditorGuidedBar(
       step: step,
+      compact: OrBreakpoints.isCompact(MediaQuery.sizeOf(context).width),
       onAction: () => unawaited(_runGuidedStep(step)),
       onDismiss: () => unawaited(
         _saveEditorSettings(_currentSettings.copyWith(tipsDismissed: true)),

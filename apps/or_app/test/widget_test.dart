@@ -7473,6 +7473,59 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the guided action keeps a touch target in the compact layout', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(320, 440));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/guided-compact.orproj';
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      editorSettingsStore: _editorSettings(simpleMode: true),
+    );
+    await _createProject(tester, 'Guided compact');
+    await tester.pumpAndSettle();
+
+    // The next step is the one control a beginner is asked to press, so a
+    // 320 px window may not shrink it to text height.
+    final action = tester.getSize(
+      find.byKey(const ValueKey('editor-guided-action-importMedia')),
+    );
+    expect(action.height, greaterThanOrEqualTo(44));
+    final dismiss = tester.getSize(
+      find.byKey(const ValueKey('editor-guided-dismiss')),
+    );
+    expect(dismiss.width, greaterThanOrEqualTo(44));
+    expect(dismiss.height, greaterThanOrEqualTo(44));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the guided bar stays at pointer density on a desktop window', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()..savePath = '/tmp/guided-dense.orproj';
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      editorSettingsStore: _editorSettings(simpleMode: true),
+    );
+    await _createProject(tester, 'Guided dense');
+    await tester.pumpAndSettle();
+
+    final action = tester.getSize(
+      find.byKey(const ValueKey('editor-guided-action-importMedia')),
+    );
+    expect(action.height, lessThan(44));
+    expect(action.height, greaterThanOrEqualTo(24));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('skip and speed controls reach the preview gateway', (
     tester,
   ) async {
