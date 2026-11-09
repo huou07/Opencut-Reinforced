@@ -393,6 +393,38 @@ Acceptance: a fresh macOS/Debian/Windows host with no Node renderer installed
 can go from an empty project to a Lottie clip inserted in the timeline without
 typing a command, and the panel shows start/stop plus the last output line.
 
+### The walk widened to the same set on all three hosts
+
+The first walk was 11 journeys on macOS but 4 on Debian and 3 on Windows, so
+"same app on three hosts" was a claim about the code, not about what was driven.
+This increment drove the same eight scenarios everywhere — `ui-audit-chrome`,
+`ui-audit-editor`, `ui-audit-inspector`, `library-tour`, `workspace-layout`,
+`shortcut-sheet`, `compact-editor-journey`, `export-formats` — plus the four
+companion journeys where they apply:
+
+| Host | Revisions | Journeys PASS | Reports |
+| --- | --- | --- | --- |
+| macOS | `3131a8f5` … `62ef84da` | 11 walk + 4 companion | `/tmp/or-walk2`, `/tmp/or7-*` |
+| Debian | `62ef84dae` | 8 walk + 2 companion | `/tmp/or-debwalk2`, `/tmp/deb-companion2.log` |
+| Windows | `62ef84da` | 8 walk + 2 companion | `C:\Users\hp\ui-1954-*`, `ui-summary-1954.log` |
+
+Each Windows result was read from its own `ui-1954-<scenario>.log`
+(`RESULT: OR_UI=PASS`), because the wrapper log only records `DONE_<tag>`.
+
+What the widened walk changed: one real defect, the FFmpeg job above, found on
+Windows and fixed at `1954af08` with the journey now passing on all three hosts
+(Windows with the minimal bundled ffmpeg). What it confirmed, rather than
+assumed:
+
+- No `overflowed` or `RenderFlex` text in any walk report on any host.
+- No labelled target under 44 logical pixels in the compact trees on any host —
+  the `b5251e85` guided-bar fix holds on Debian and Windows too, not just on the
+  Mac where it was found.
+- The same screen names and step counts appear in the trees of all three hosts;
+  the differences are the native-layer lines the app prints about itself
+  (VideoToolbox vs VAAPI vs the Media Foundation MFT), which is the intended
+  divergence.
+
 ## Still open (the rest of the goal)
 
 Status as of `1954af08`, stated as what was actually checked:
