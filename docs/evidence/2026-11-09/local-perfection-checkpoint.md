@@ -1,10 +1,10 @@
 # Local perfection pass — checkpoint
 
-Last updated: 2026-11-10, 03:0x (Asia/Saigon). Base revision when the pass began:
-`50d20202bf` on `main`. This increment is local commits `3131a8f5` … `d85b55fe`
-(nineteen commits) and is **not** pushed and **not** synced as a release;
+Last updated: 2026-11-10, 03:3x (Asia/Saigon). Base revision when the pass began:
+`50d20202bf` on `main`. This increment is local commits `3131a8f5` … `eaf64eb0`
+(twenty-one commits) and is **not** pushed and **not** synced as a release;
 `main` and `origin/main` still point at `50d20202bf`. macOS, Debian and Windows
-working copies are all at `d85b55fe`. **Nothing in this pass has been pushed,
+working copies are all at `eaf64eb0`. **Nothing in this pass has been pushed,
 tagged or published.** The mission is local-only until the owner says the result
 is complete.
 
@@ -87,6 +87,18 @@ the row kept asking the owner to run the command in a project folder.
   leftover folder) and `/tmp/or-install-uninstall2` (tree: `Installed · 0.187.0`
   → after Uninstall, "not set up for this app yet"; `~/.or/companions/` left
   holding only `ffmpeg`).
+
+### A Windows-only test race, found by the Windows gate
+
+The first Windows gate run failed one `or_tools` test —
+`a_real_run_writes_its_exit_code_into_the_log` asserted `run.running`
+immediately after starting `ffmpeg -version`. On macOS liveness is `kill -0`,
+faster than the command; on Windows it is a `tasklist` spawn, slower than the
+command, so the run had already finished and the assertion failed while the
+behaviour under test was correct. `eaf64eb0` asserts a process was recorded and
+keeps every later check (the run ends, exit code 0, "Finished successfully", the
+tool's own last line rather than the `OR_EXIT=` marker, and the version banner in
+the log), so the change narrows timing rather than coverage.
 
 ### The owner's project, three hosts, three formats
 
@@ -308,12 +320,14 @@ Status as of `d85b55fe`, stated as what was actually checked:
 4. **Full UI/UX pass — all three hosts walked.** Fifteen journeys on macOS,
    four on Debian, three on Windows, all PASS. One real defect fixed (touch
    target in the compact guided row); no overflow found in any journey.
-5. **Gate at one revision `d85b55fe`** — macOS green (fmt, clippy,
-   `cargo test -p or_media -p or_core -p or_tools -p or_cli`, `flutter analyze`,
-   `flutter test` 630+, `scripts/check-repo.sh` "1037 tracked files"). Debian
-   green for the same six checks (`check-repo.sh` warns only that `shellcheck` is
-   absent there). Windows is running the same six checks; its result is recorded
-   in the next checkpoint edit rather than assumed.
+5. **Gate at one revision — PASS, all three hosts at `eaf64eb0`.** macOS: fmt,
+   clippy, `cargo test -p or_media -p or_core -p or_tools -p or_cli`,
+   `flutter analyze`, `flutter test` 630+, `check-repo.sh` ("1037 tracked
+   files") — all clean. Debian: the same six, clean (`check-repo.sh` warns only
+   that `shellcheck` is absent there). Windows: `FMT=0 CLIPPY=0 CTEST=0
+   ANALYZE=0 FTEST=0 REPO=0` (`C:\Users\hp\win-gate2.log`, "Repository hygiene
+   checks passed" and `WINGATEDONE`), after the race above was fixed. Journeys ran at `d85b55fe`; `eaf64eb0` changes one test
+   file, so the walk evidence stands at this revision.
 6. **Release** — none. Local only, as instructed.
 
 ## Next commands
