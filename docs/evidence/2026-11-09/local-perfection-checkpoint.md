@@ -110,7 +110,16 @@ was run three times with `OR_PROJECT_BENCH=/Users/meomeo/Movies/13.orproj` and
 and writes **no output at all** — not even the harness's own `running N tests`
 line — so no `OR_PROJECT_BENCH` row exists yet and no number from this attempt
 may be quoted. Scripts kept: `/tmp/projbench.sh` (three profiles),
-`/tmp/projbench_one.sh <profile>`. Next step is to run the filter explicitly
+`/tmp/projbench_one.sh <profile>`. Confirmed 2026-11-10: run through cargo with an explicit filter
+(`cargo test -p or_app_bridge --lib -- --ignored --nocapture export_project_benchmark`,
+`OR_PROJECT_BENCH_PROFILE=mp4`) the test genuinely runs and passes —
+`test result: ok. 1 passed; 0 failed; … finished in 100.14s`, and the harness
+even logs "has been running for over 60 seconds" — yet it still prints no
+`OR_PROJECT_BENCH` line, so this test reports nothing at all through stdout.
+The export itself takes ~100 s for the 300 s project, which is consistent with
+the 95 s UI export. The remaining work is a one-line reporter in
+`export_project_benchmark` (frames, seconds, fps, profile, output bytes) so the
+numbers exist; the earlier step was to run the filter explicitly
 (`cargo test -p or_app_bridge --lib -- --ignored --nocapture export_project_benchmark`)
 and read `/tmp/projbench-<profile>.log`, or to add a one-line `println!` at the
 top of the test to prove it is entered.
