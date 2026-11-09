@@ -74,6 +74,39 @@ Journey honesty fix found while proving it: `performance-profiles` asserted
 has Metal pinned, so a correct screen failed the journey. The step now accepts
 either state.
 
+## Next increment: companion UI, start to finish
+
+What exists today: `Set up here` / `Run setup again` and `Uninstall` in
+`apps/or_app/lib/updates/external_tools_panel.dart`, backed by
+`CompanionSetup.run` (streams output, 10 min timeout) and
+`or tools setup|remove` in the CLI. What is still missing, in the owner's
+words "one click, no terminal, no docs":
+
+1. **Project-scoped tools need app-side setup.** The Lottie and glTF rows only
+   carry `npm install puppeteer-lottie` / `npm install three`, which has to run
+   in a project folder the owner has to find first. Target: a managed folder
+   under the app's own support directory
+   (`~/Library/Application Support/io.github.huou07.orApp/companions/<id>`,
+   `%LOCALAPPDATA%\Opencut Reinforced\companions\<id>`,
+   `$XDG_DATA_HOME/opencut-reinforced/companions/<id>`), where `Set up here`
+   runs `npm init -y` + the install with `--prefix` so nothing depends on the
+   project, and `scripts/lottie-render/render.js` resolves
+   `require('puppeteer-lottie')` from that folder first.
+2. **Start/stop for anything long-running.** Today every catalog entry is a
+   one-shot command, so there is no process to start or stop; the honest fix is
+   a `CompanionProcess` record (id, pid, started_at, last line) owned by the
+   Rust side, with `companion-tool-<id>-start` / `-stop` controls that disable
+   each other and show the last output line, so a render or a future local
+   service can be started and stopped from the panel and left running in the
+   background.
+3. **A visible state for "setup ready"**, so the row reads
+   `Installed · ready` / `Set up here` / `Setting up… 12s` instead of only
+   changing after a re-check.
+
+Acceptance: a fresh macOS/Debian/Windows host with no Node renderer installed
+can go from an empty project to a Lottie clip inserted in the timeline without
+typing a command, and the panel shows start/stop plus the last output line.
+
 ## Still open (the rest of the goal)
 
 1. **Companion UI completeness.** Setup/Uninstall exist
