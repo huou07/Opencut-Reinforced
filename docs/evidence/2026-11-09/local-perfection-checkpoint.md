@@ -83,6 +83,16 @@ catalog's plain `npm install <package>` into `npm install --prefix "<folder>"
 and vendor installers pass through untouched, `Uninstall` still reverses what it
 installed, and two unit tests pin the rewrite (`flutter test` now +630).
 
+## Round 3: the renderer follows the folder
+
+`6cd919e7` — `scripts/lottie-render/render.js` resolves `puppeteer-lottie` from
+`OR_COMPANION_DIR` first and falls back to its own `node_modules`, so the
+one-click install into `companions/lottie` yields a renderer that runs, not just
+a folder of packages. Proved by rendering the catalog badge again:
+`node scripts/lottie-render/render.js scripts/lottie-render/or-badge.json
+/tmp/lotcheck/out.mp4 640 360` → exit 0, 17,868 B, the same size as the
+committed fixture.
+
 ## Next increment: companion UI, start to finish
 
 What exists today: `Set up here` / `Run setup again` and `Uninstall` in
