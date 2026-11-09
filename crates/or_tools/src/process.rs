@@ -624,7 +624,12 @@ mod tests {
         let root = std::env::temp_dir().join(format!("or-process-{}-run", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let run = start_in(&root, "ffmpeg", &["-version".to_owned()]).expect("started");
-        assert!(run.running);
+        // Not `assert!(run.running)`: on Windows liveness is a `tasklist` spawn,
+        // which can take longer than `ffmpeg -version` runs, so a command that
+        // finished before the first status read is normal there. What must hold
+        // is the rest of this test — the run was recorded with a process, it
+        // ends, and its exit code reaches the log.
+        assert!(run.pid != 0, "no process was recorded: {run:?}");
         assert!(run.command.contains("ffmpeg -version"), "{}", run.command);
         let finished = wait_until(Duration::from_secs(10), || {
             status_in(&root, "ffmpeg")
