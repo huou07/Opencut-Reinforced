@@ -393,6 +393,30 @@ Acceptance: a fresh macOS/Debian/Windows host with no Node renderer installed
 can go from an empty project to a Lottie clip inserted in the timeline without
 typing a command, and the panel shows start/stop plus the last output line.
 
+### The UI names the encoder it actually measured
+
+The native-layer item had one open question — whether the copy still claimed
+something the build does not do. It does not, and this pass proved it on each
+host rather than by reading the string:
+
+- `apps/or_app/lib/project/export_capability.dart` `_h264Label()` maps the
+  encoder the export actually picked: `h264_videotoolbox` → "VideoToolbox",
+  `h264_mf` → "Media Foundation", `h264_vaapi` → "VAAPI", `h264_nvenc` →
+  "NVENC", `libx264` → "x264", else the raw name. `h264_hardware`
+  (`crates/or_media/src/encoder.rs:456`) is true only for those four, so the
+  ", hardware" / ", software" half of the sentence is a fact about the build,
+  not a guess.
+- The journeys `performance-profiles.json` (macOS, asserts
+  `h264_videotoolbox (hardware)`), `performance-profiles-linux.json`
+  (`h264_vaapi (hardware)`) and `performance-profiles-windows.json`
+  (`h264_mf (hardware)`) all PASS at `0afea35b`:
+  `/tmp/or-perf-macos`, `/tmp/or-perf-debian`,
+  `C:\Users\hp\ui-ev-1954-performance-profiles`.
+- The benchmark traces corroborate the word "hardware" with a number: encode
+  medians of 0.33 ms (VideoToolbox), 2.33 ms (VAAPI) and 3.20 ms (Media
+  Foundation MFT) per 1080p frame — a software x264 encode of the same frame is
+  an order of magnitude slower, so the label and the measurement agree.
+
 ### The walk widened to the same set on all three hosts
 
 The first walk was 11 journeys on macOS but 4 on Debian and 3 on Windows, so
@@ -443,8 +467,10 @@ Status as of `1954af08`, stated as what was actually checked:
    `or tools start gltf -- …` from the CLI only. Closing it means letting a job
    declare an output folder and a follow-up step that turns the frames into a
    clip.
-2. **Platform-native technology layers — PASS** (see the section below); what
-   remains is only UI copy review, and the copy now names measured engines.
+2. **Platform-native technology layers — PASS, copy review closed.** The three
+   `performance-profiles*` journeys pass on their own host at `0afea35b` and
+   assert the encoder name plus "hardware"; the encode medians behind that word
+   are 0.33 / 2.33 / 3.20 ms per 1080p frame.
 3. **Real-project benchmarks — PASS, all nine cells and all traces.** The
    Windows FFV1 trace landed last (`decode 23.20 / compose 7.58 / encode 112.28`,
    `fps=5.7`), so every host × format row has a stage attribution.
