@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:path_provider/path_provider.dart';
+
 /// Runs a companion tool's setup or removal command inside the app.
 ///
 /// The catalog states the exact command per platform and the panel shows it so
@@ -27,6 +29,36 @@ class CompanionSetup {
   List<String> invocationFor(String command) => _windows
       ? <String>['cmd.exe', '/c', command]
       : <String>['/bin/sh', '-lc', command];
+
+  /// The folder this app owns for a companion that other projects share.
+  ///
+  /// A project-scoped tool such as the Lottie renderer used to need the owner
+  /// to open a terminal, find the project folder and install there. The app now
+  /// installs into one folder it owns, so the row's single button is enough.
+  static Future<Directory> companionDirectory(String id) async {
+    final support = await getApplicationSupportDirectory();
+    final directory = Directory('${support.path}/companions/$id');
+    if (!await directory.exists()) await directory.create(recursive: true);
+    return directory;
+  }
+
+  /// The install command aimed at that folder instead of a project directory.
+  ///
+  /// Only a plain `npm install <package>` is rewritten; a global install or a
+  /// vendor installer already works from anywhere and is left alone.
+  static String? projectScopedInstall(
+    String? installCommand,
+    String directory,
+  ) {
+    final command = installCommand?.trim();
+    if (command == null || command.isEmpty) return null;
+    final match = RegExp(
+      r'^npm\s+(?:install|i|add)\s+(?!-g\s)(.+)$',
+      caseSensitive: false,
+    ).firstMatch(command);
+    if (match == null) return command;
+    return 'npm install --prefix "$directory" ${match.group(1)!.trim()}';
+  }
 
   /// The command that undoes [installCommand], when this app can know it.
   ///

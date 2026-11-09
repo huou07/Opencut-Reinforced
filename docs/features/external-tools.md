@@ -199,3 +199,15 @@ Removal is offered only where it can be derived (`npm install -g <pkg>` →
 because a guessed uninstall is worse than an honest instruction. The same two
 operations are on the command line as `or tools setup <id>` and
 `or tools remove <id>` (`crates/or_tools/src/lib.rs` `run_setup`).
+
+### Where a project-scoped tool installs
+
+The Lottie and glTF renderers used to ask the owner to open a terminal, find the
+project folder and run `npm install` there. The panel now installs them into one
+folder the app owns — `companions/<id>` under the app support directory
+(`~/Library/Application Support/io.github.huou07.orApp` on macOS,
+`%LOCALAPPDATA%\Opencut Reinforced` on Windows,
+`$XDG_DATA_HOME/opencut-reinforced` on Linux) — by rewriting the catalog's plain
+`npm install <package>` into `npm install --prefix "<folder>" <package>`. A
+global install or a vendor installer is passed through untouched, because those
+already work from anywhere, and `Uninstall` keeps removing what it installed.

@@ -191,6 +191,11 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
     if (_settingUp.contains(tool.id)) return;
     final command = remove
         ? CompanionSetup.removalFor(tool.installCommand)
+        : tool.projectScoped
+        ? CompanionSetup.projectScopedInstall(
+            tool.installCommand,
+            (await CompanionSetup.companionDirectory(tool.id)).path,
+          )
         : tool.installCommand;
     if (command == null) return;
     setState(() {

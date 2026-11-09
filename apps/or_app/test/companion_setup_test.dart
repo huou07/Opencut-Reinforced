@@ -44,4 +44,25 @@ void main() {
     expect(lines, contains('set-up-line'));
     expect(result.summary, contains('exit code 3'));
   });
+
+  test('a project-scoped install lands in the folder this app owns', () {
+    expect(
+      CompanionSetup.projectScopedInstall(
+        'npm install puppeteer-lottie',
+        '/Users/x/Library/Application Support/io.github.huou07.orApp/companions/lottie',
+      ),
+      'npm install --prefix "/Users/x/Library/Application Support/io.github.huou07.orApp/companions/lottie" puppeteer-lottie',
+    );
+  });
+
+  test('a global install and a vendor installer are left alone', () {
+    expect(
+      CompanionSetup.projectScopedInstall('npm install -g three', '/tmp/x'),
+      'npm install -g three',
+    );
+    expect(
+      CompanionSetup.projectScopedInstall('brew install ffmpeg', '/tmp/x'),
+      'brew install ffmpeg',
+    );
+  });
 }
