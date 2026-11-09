@@ -1099,11 +1099,18 @@ OR_PROJECT_BENCH=<project> OR_PROJECT_BENCH_PROFILE=mp4 \
 |---|---|---|---|
 | MP4 H.264/AAC, Quality | 89.9 fps (100 s) | 77.3 fps (116 s) | 33.3 fps (270 s) |
 | WebM VP9/Opus, Quality | 12.7 fps (706 s) | 13.7 fps (657 s) | 6.3 fps (1424 s) |
-| WebM VP9/Opus, Speed | 14.4 fps (625 s) | not run | not run |
+| WebM VP9/Opus, Speed | 14.4 fps (625 s) | 15.7 fps (575 s) | 6.7 fps (1349 s) |
 | FFV1/PCM in MKV, Quality | 13.0 fps (693 s) | 14.6 fps (618 s) | 5.9 fps (1529 s) |
 
 Each host exported the same 9000 frames (`frames=9000 video=34 text=194
-audio=93` on every row), so the rows are comparable. The encoder that ran is the
+audio=93` on every row), so the rows are comparable.
+
+The Speed row is the same VP9 profile with a faster preset, and it buys far
+less than the preset's name suggests: +13% on macOS, +15% on Debian and +6% on
+Windows. That is the clearest evidence that VP9 on these hosts is not waiting
+for the encoder's deadline — the per-frame pipeline around it is the floor, and
+on Windows that floor is the documented decode cost (27.3 ms of a 150 ms
+frame). The encoder that ran is the
 one the host's plan picked: `h264_videotoolbox` on macOS, `h264_vaapi` on
 Debian, and `H264 Encoder MFT` on Windows (`[h264_mf @ …] MFT name: 'H264
 Encoder MFT'`).
