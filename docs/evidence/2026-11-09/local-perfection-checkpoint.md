@@ -74,6 +74,15 @@ Journey honesty fix found while proving it: `performance-profiles` asserted
 has Metal pinned, so a correct screen failed the journey. The step now accepts
 either state.
 
+## Companion UI: what landed this round
+
+`03abc1d3` — a project-scoped rendering tool now installs where the app lives:
+`companions/<id>` under the app support directory, reached by rewriting the
+catalog's plain `npm install <package>` into `npm install --prefix "<folder>"
+<package>`. One button, no terminal, no project folder to find. Global installs
+and vendor installers pass through untouched, `Uninstall` still reverses what it
+installed, and two unit tests pin the rewrite (`flutter test` now +630).
+
 ## Next increment: companion UI, start to finish
 
 What exists today: `Set up here` / `Run setup again` and `Uninstall` in
@@ -82,7 +91,9 @@ What exists today: `Set up here` / `Run setup again` and `Uninstall` in
 `or tools setup|remove` in the CLI. What is still missing, in the owner's
 words "one click, no terminal, no docs":
 
-1. **Project-scoped tools need app-side setup.** The Lottie and glTF rows only
+0. **Done:** see "Companion UI: what landed this round" above.
+1. **Project-scoped tools need app-side setup.** (install side done; the render
+   script still has to resolve `require('puppeteer-lottie')` from that folder) The Lottie and glTF rows only
    carry `npm install puppeteer-lottie` / `npm install three`, which has to run
    in a project folder the owner has to find first. Target: a managed folder
    under the app's own support directory
