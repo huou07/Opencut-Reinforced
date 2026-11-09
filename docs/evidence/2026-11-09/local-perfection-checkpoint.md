@@ -186,3 +186,40 @@ cargo test -q -p or_media --lib svg          # vector rasteriser
 cargo clippy -q --workspace --all-targets -- -D warnings
 python3 scripts/or_ui.py --target macos --report-dir /tmp/or-vector run scripts/ui_scenarios/vector-import.json
 ```
+
+## Platform technology layer: what each build can actually open
+
+Item 3 of the local-perfection goal is answered in code, not only in copy.
+
+- **Encoding.** `crates/or_media/src/encoder.rs:58-64` gates the candidate list
+  with `#[cfg(target_os = …)]`: macOS `["h264_videotoolbox", "libx264"]`,
+  Windows `["h264_nvenc", "h264_mf", "h264_open", "libx264"]`, Linux
+  `["h264_vaapi", "h264_nvenc", "h264_open", "libx264"]`. `libx264` is the
+  bundled software floor everywhere, so a machine with no working hardware
+  encoder still exports. `the_candidate_list_names_only_this_platforms_technology`
+  pins each set. The failure copy therefore names only encoders the build could
+  contain: a macOS host no longer reads "looked for h264_nvenc, h264_mf,
+  h264_vaapi".
+- **VAAPI is unreachable off Linux.** `HardwareFrames::vaapi` returns
+  `ExportEncodeError("VAAPI is only available in the Linux package")` when
+  `!cfg!(target_os = "linux")`, and `h264_vaapi` is absent from the macOS and
+  Windows candidate lists, so no macOS path can request a VAAPI surface.
+- **Graphics.** `crates/or_app_bridge/src/api/performance.rs` reports
+  `gpu_compiled_backends` from `or_render::RenderDevice::compiled_backend_names()`
+  — the backends this build compiled, i.e. `["metal"]` on macOS and Vulkan/GL
+  builds elsewhere — and the active name comes from the adapter itself
+  (`wgpu::Backend::Metal => "metal"`, `crates/or_render/src/lib.rs:289`).
+  `set_graphics_preference` rejects a backend the build did not compile
+  (`unknown_graphics_backends_are_rejected`), so Settings cannot put the app on
+  technology the platform lacks.
+- **Decoding has no hardware path at all.** `grep -rn "hwaccel|hw_device"` over
+  `crates/or_media/src` and `crates/or_app_bridge/src` finds nothing: every
+  decode is software through `FFmpeg`'s CPU path. That is why portrait of 4K
+  decode is identical across hosts and why the 4K→1080p cost measured on
+  2026-11-09 sits in `swscale`, not in a GPU engine. Nothing platform-specific
+  leaks here, and there is no vendor decoder to negotiate — the honest statement
+  is "software decode on every platform", recorded rather than implied.
+
+What remains for item 3 is to state the same three facts where a reader looks
+for them (`docs/reference/hardware-profiles.md` already lists the encoder
+candidates) and to keep the UI copy free of engine names that are not measured.
