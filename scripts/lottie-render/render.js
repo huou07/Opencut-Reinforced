@@ -8,7 +8,21 @@
 // Usage: node render.js <animation.json> <output> [width] [height]
 const fs = require('fs');
 const path = require('path');
-const renderLottie = require('puppeteer-lottie');
+// The app installs this renderer into the folder it owns for companions and
+// then points OR_COMPANION_DIR at it, so the same script works whether it was
+// installed by hand here or by the panel's one-click setup.
+function requireRenderer() {
+  const folder = process.env.OR_COMPANION_DIR;
+  if (folder) {
+    try {
+      return require(path.join(folder, 'node_modules', 'puppeteer-lottie'));
+    } catch (error) {
+      if (error.code !== 'MODULE_NOT_FOUND') throw error;
+    }
+  }
+  return require('puppeteer-lottie');
+}
+const renderLottie = requireRenderer();
 
 const [, , input, output, width = 640, height = 360] = process.argv;
 if (!input || !output) {
