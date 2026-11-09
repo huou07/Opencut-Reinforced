@@ -1,10 +1,10 @@
 # Local perfection pass — checkpoint
 
-Last updated: 2026-11-10, 03:3x (Asia/Saigon). Base revision when the pass began:
-`50d20202bf` on `main`. This increment is local commits `3131a8f5` … `eaf64eb0`
-(twenty-one commits) and is **not** pushed and **not** synced as a release;
+Last updated: 2026-11-10, 05:00 (Asia/Saigon). Base revision when the pass began:
+`50d20202bf` on `main`. This increment is local commits `3131a8f5` … `1954af08`
+(twenty-four commits) and is **not** pushed and **not** synced as a release;
 `main` and `origin/main` still point at `50d20202bf`. macOS, Debian and Windows
-working copies are all at `eaf64eb0`. **Nothing in this pass has been pushed,
+working copies are all at `1954af08`. **Nothing in this pass has been pushed,
 tagged or published.** The mission is local-only until the owner says the result
 is complete.
 
@@ -25,10 +25,12 @@ The catalog could only describe a tool; nothing in it owned a process, so
 - `crates/or_core/src/external_tools.rs` — `ToolDescriptor.run` (the tool's own
   command line, distinct from `probe`) and `ToolDescriptor.job`
   (`ToolJob { program, args, label, extension, seconds_hint }`) for a tool that
-  can do something with no input file. FFmpeg's preset is "Encode a 20-second
-  test pattern" (`testsrc2`, 720p30, libx264 veryfast, `-re` so it really lasts
-  20 s and a Stop can land mid-run). `gltf` has neither (the `three` package has
-  no CLI), `lottie` and `node` have `run` but no `job`.
+  can do something with no input file. At `b7cb9b89` FFmpeg's preset was a
+  synthesised 20-second test pattern (`testsrc2`); `1954af08` replaced it with a
+  job that encodes a file the person picks, because the test pattern needed an
+  FFmpeg input the build OR links does not have — see "The FFmpeg job every
+  supported build can run" below. `gltf` has neither `run` nor `job` (the
+  `three` package has no CLI); `node` has `run` but no `job`.
 - `crates/or_tools/src/process.rs` (new) — `<root>/<id>/process.json` holds
   `{id, pid, command, log, output, started_at_ms, ended_at_ms, stopped}`; the
   child runs through a generated wrapper (`run.sh` / `run.cmd`) that `cd`s into
@@ -106,6 +108,56 @@ out. The last increment closes that gap.
   tree shows `Installed · 1.1.2`, `Finished successfully after 5s.`,
   `Writes: …/lottie-<ms>.mp4`); `companion-background-run` PASS again after the
   output fix (`/tmp/or5-background-run`).
+
+### The FFmpeg job every supported build can run
+
+`1954af08`. The panel offered "Encode a 20-second test pattern" on every host,
+and on Windows the run died in a second:
+
+```
+[in#0 @ 000001CCD5985BB0] Unknown input format: 'lavfi'
+Error opening input file testsrc2=size=1280x720:rate=30.
+Error opening input files: Invalid argument
+OR_EXIT=-22
+```
+
+The wrapper was right; the FFmpeg was not. The build OR declares
+(`scripts/ffmpeg_configure_args.py` reads the workflow's configure groups) is
+deliberately minimal: `--disable-everything` with a whitelist of demuxers,
+decoders, encoders, muxers and filters, `--disable-avdevice`,
+`--disable-avfilter`. `lavfi` is an avdevice input, so it is absent. The preset
+worked on this Mac only because Homebrew's full ffmpeg was first on `PATH` —
+the panel promised a run and produced a one-second failure wherever the app's
+own runtime was the one that answered.
+
+- The job now encodes the clip the person picks:
+  `ffmpeg -y -hide_banner -i {input} -c:v libvpx-vp9 -crf 32 -b:v 0 -deadline
+  best -cpu-used 0 -c:a libopus -b:a 96k {output}`, output `<root>/<id>/out/
+  <id>-<ms>.webm`. Every part of that line is in the whitelist the WebM export
+  already uses, so it means the same thing on all three hosts and on a person's
+  own minimal build.
+- VP9 at `-deadline best -cpu-used 0` rather than a fast encode, because the run
+  has to outlive the instant the panel draws Stop: a lossless FFV1 copy of OR's
+  six-second 720p fixture finished in 0.2 s on this Mac, while the same clip at
+  this preset took 22.5 s. The job label says "(slow)".
+- The journey `companion-background-run.json` now picks
+  `crates/or_media/tests/fixtures/long720_h264_aac.mp4` through the app's
+  dialog, checks `Choose a file and run…`, starts, watches `Running for …` and
+  `Writes: …`, stops, and reads `Stopped after 5s.` — a stop observed on a live
+  run on every host, not a race against a fast one.
+- The harness learned one fixture kind, `input:`: a companion job's dialog
+  answers with a video, while `copy:` fixtures are media an import picks. Both
+  are staged into the report directory for the same TCC reason.
+- The unit test that stopped a job by name now stops a stand-in process: a job's
+  length is the length of the work it was given, and a test that races the host's
+  encoder speed fails on the fastest machine. The real path (panel button →
+  process → `process.json` → stopped sentence) is the journey.
+- Evidence at `1954af08`: macOS `/tmp/or7-background-run` (tree: `Stopped after
+  5s.`, `Writes: /Users/meomeo/.or/companions/ffmpeg/out/ffmpeg-<ms>.webm`), plus
+  `companion-tools-catalog`, `companion-install-uninstall`, `companion-lottie-run`
+  at `/tmp/or7-*`; Debian `/tmp/deb-companion2.log` (both journeys PASS); Windows
+  `C:\Users\hp\ui-c548-companion-*` (both journeys PASS, with the bundled
+  ffmpeg — the minimal build — so the whitelist claim is measured, not read).
 
 ### "Installed" is now a fact about the folder, and Uninstall empties it
 
@@ -343,19 +395,22 @@ typing a command, and the panel shows start/stop plus the last output line.
 
 ## Still open (the rest of the goal)
 
-Status as of `d85b55fe`, stated as what was actually checked:
+Status as of `1954af08`, stated as what was actually checked:
 
 1. **Companion UI — PASS for setup, install, start, stop, background, uninstall
-   and the CLI, with one remaining gap.** Four journeys prove the surfaces on
-   macOS: `companion-tools-catalog`, `companion-install-uninstall`,
-   `companion-background-run` (FFmpeg's 20-second job, started and stopped from
-   the panel) and `companion-lottie-run` (a renderer that needs a source file:
-   the dialog asks for it, the render runs in the background, the row names the
-   file it wrote). **GAP:** the glTF renderer still has no `job`, because its
-   output is a PNG directory rather than one file — a job contract of one output
-   file cannot describe it honestly, so today it is `or tools start gltf -- …`
-   from the CLI only. Closing it means letting a job declare an output folder
-   and a follow-up step that turns the frames into a clip.
+   and the CLI on all three hosts, with one remaining gap.** Four journeys prove
+   the surfaces: `companion-tools-catalog`, `companion-install-uninstall`,
+   `companion-background-run` (both jobs take a file the person picks, run in the
+   background, and stop on request) and `companion-lottie-run` (the dialog asks
+   for the animation, the render runs, the row names the file it wrote). At
+   `1954af08`: macOS `/tmp/or7-*`, Debian `/tmp/deb-companion2.log`, Windows
+   `C:\Users\hp\ui-c548-companion-*` — every one `RESULT: OR_UI=PASS`, and the
+   Windows FFmpeg is the minimal bundled build. **GAP:** the glTF renderer still
+   has no `job`, because its output is a PNG directory rather than one file — a
+   job contract of one output file cannot describe it honestly, so today it is
+   `or tools start gltf -- …` from the CLI only. Closing it means letting a job
+   declare an output folder and a follow-up step that turns the frames into a
+   clip.
 2. **Platform-native technology layers — PASS** (see the section below); what
    remains is only UI copy review, and the copy now names measured engines.
 3. **Real-project benchmarks — PASS, all nine cells and all traces.** The
@@ -364,14 +419,14 @@ Status as of `d85b55fe`, stated as what was actually checked:
 4. **Full UI/UX pass — all three hosts walked.** Fifteen journeys on macOS,
    four on Debian, three on Windows, all PASS. One real defect fixed (touch
    target in the compact guided row); no overflow found in any journey.
-5. **Gate at one revision — PASS, all three hosts at `eaf64eb0`.** macOS: fmt,
-   clippy, `cargo test -p or_media -p or_core -p or_tools -p or_cli`,
-   `flutter analyze`, `flutter test` 630+, `check-repo.sh` ("1037 tracked
-   files") — all clean. Debian: the same six, clean (`check-repo.sh` warns only
-   that `shellcheck` is absent there). Windows: `FMT=0 CLIPPY=0 CTEST=0
-   ANALYZE=0 FTEST=0 REPO=0` (`C:\Users\hp\win-gate2.log`, "Repository hygiene
-   checks passed" and `WINGATEDONE`), after the race above was fixed. Journeys ran at `d85b55fe`; `eaf64eb0` changes one test
-   file, so the walk evidence stands at this revision.
+5. **Gate at one revision — PASS, all three hosts at `1954af08`.** macOS
+   (`/tmp/gate5.log`, then the Flutter lanes inside `apps/or_app`): fmt, clippy,
+   `cargo test -p or_media -p or_core -p or_tools -p or_cli`, `flutter analyze`,
+   `flutter test` 636 passed, `check-repo.sh` "1038 tracked files" — clean.
+   Debian (`/tmp/deb-gate-1954.log`): the same six, `FMT=0 CLIPPY=0 CTEST=0
+   ANALYZE=0 FTEST=0 REPO=0`. Windows (`C:\Users\hp\win-gate3.log`, rev printed
+   at the top): `FMT=0 CLIPPY=0 CTEST=0 ANALYZE=0 FTEST=0 REPO=0`, 629 tests
+   passed. Each host also ran its companion journeys at this revision.
 6. **Release** — none. Local only, as instructed.
 
 ## Next commands
