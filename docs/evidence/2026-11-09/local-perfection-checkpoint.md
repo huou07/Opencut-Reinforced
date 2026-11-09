@@ -98,6 +98,9 @@ reports `RESULT: OR_UI=PASS` (`/tmp/or-cat8`) and `vector-import` reports
 `RESULT: OR_UI=PASS` (`/tmp/or-vec-help`), so the panel rewrite and the SVG path
 still work through the real UI.
 
+`469734b1` — the setup button reads `Setting up…` while it runs instead of
+sitting disabled with an unchanged label for the length of an npm download.
+
 ## Next increment: companion UI, start to finish
 
 What exists today: `Set up here` / `Run setup again` and `Uninstall` in
