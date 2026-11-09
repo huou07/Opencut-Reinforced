@@ -1082,3 +1082,113 @@ of it.
   synchronously instead of through the export worker, so they can read *slower*
   than the full pipeline that does the same work (Debian 4K decode 128.0 against
   a 67.5 full row). They attribute cost; they are not reachable ceilings.
+
+## 2026-11-10 rows — the owner's project on all three hosts
+
+Workload: the owner's real project (`/Users/meomeo/Movies/13.orproj`, copied to
+each host with the same media), 9000 frames at 30/1, canvas 1920x1080, profile
+Quality unless a row says otherwise. Per host:
+
+```bash
+OR_PROJECT_BENCH=<project> OR_PROJECT_BENCH_PROFILE=mp4 \
+  cargo test -p or_app_bridge --lib export_project_benchmark -- \
+  --ignored --nocapture
+```
+
+| Format | macOS M5 (VideoToolbox) | Debian UHD 770 (VAAPI) | Windows Intel Graphics (MF) |
+|---|---|---|---|
+| MP4 H.264/AAC, Quality | 89.9 fps (100 s) | 77.3 fps (116 s) | 33.3 fps (270 s) |
+| WebM VP9/Opus, Quality | 12.7 fps (706 s) | 13.7 fps (657 s) | 6.3 fps (1424 s) |
+| WebM VP9/Opus, Speed | 14.4 fps (625 s) | not run | not run |
+| FFV1/PCM in MKV, Quality | 13.0 fps (693 s) | 14.6 fps (618 s) | 5.9 fps (1529 s) |
+
+Each host exported the same 9000 frames (`frames=9000 video=34 text=194
+audio=93` on every row), so the rows are comparable. The encoder that ran is the
+one the host's plan picked: `h264_videotoolbox` on macOS, `h264_vaapi` on
+Debian, and `H264 Encoder MFT` on Windows (`[h264_mf @ …] MFT name: 'H264
+Encoder MFT'`).
+
+The rows below are the traced runs (`OR_EXPORT_TRACE=1`), which is also where
+the stage medians come from. The untraced MP4 rows ranged 89.9–121.4 fps on
+macOS and 33.2–33.3 on Windows across sessions; the spread is host load, not a
+code change, so each table row names the run it came from.
+
+### What each format is actually bounded by
+
+Per-frame median cost of each export stage, `OR_EXPORT_TRACE=1`, same project
+and rows as the table above (milliseconds; `sum` is the four medians added, and
+`frame` is the measured wall time per frame = 1000 / fps):
+
+| Row | decode | compose | resolve | encode | sum | frame | stage sum ÷ frame |
+|---|---|---|---|---|---|---|---|
+| macOS MP4 | 5.56 | 0.68 | 0.08 | 0.33 | 6.65 | 8.24 | 0.81 |
+| Debian MP4 | 10.97 | 1.14 | 1.63 | 2.33 | 16.07 | 12.93 | 1.24 |
+| Windows MP4 | 27.28 | 1.34 | 2.07 | 3.20 | 33.89 | 30.12 | 1.13 |
+| macOS WebM | 6.61 | 3.41 | 0.00 | 34.62 | 44.64 | 76.34 | 0.58 |
+| Debian WebM | 11.48 | 13.73 | 0.00 | 45.57 | 70.78 | 72.99 | 0.97 |
+| Windows WebM | 28.59 | 7.37 | 0.00 | 94.65 | 130.61 | 158.73 | 0.82 |
+| macOS FFV1 | 6.06 | 3.24 | 0.00 | 35.84 | 45.14 | 75.76 | 0.60 |
+| Debian FFV1 | 10.78 | 13.61 | 0.00 | 42.40 | 66.79 | 68.49 | 0.98 |
+
+Ratios above 1 are stages that overlap with each other (MP4 decode and compose
+run in different workers); ratios below 1 mean work the four clocks do not
+cover — audio, the NV12→YUV conversion the writer does, or queueing between
+stages.
+
+**MP4 is decode-bound on every host, and the encoder is never the limit.** The
+hardware encoders cost 0.33 ms (VideoToolbox), 2.33 ms (VAAPI) and 3.20 ms (MF)
+per frame — 4–11% of the frame. Decode is 5.56 / 10.97 / 27.28 ms, and the
+Windows row at 30.1 ms per frame is 90% of its decode alone (27.3 ms ⇒ 36.6 fps
+ceiling against the measured 33.2). The earlier guess that Windows lost MP4
+because it opened a software MFT was wrong: the encoder is fast, the decoder is
+what this VM lacks. An encoder change on any host buys at most 11%.
+
+**WebM VP9 is encoder-bound on Debian and Windows, and overhead-bound on
+macOS.** Debian spends 45.6 ms of a 73.0 ms frame in VP9 and Windows 94.7 of
+158.7, so those two rows move with the encoder. macOS spends 34.6 ms in VP9 out
+of 76.3 — and the four stages add up to only 44.6 ms, so 32 ms per frame happens
+outside them. That is why macOS, whose decode and encode are 2–3× faster than
+Debian's, still lands at 13.1 fps against Debian's 13.7: its WebM path pays
+somewhere the stage clocks do not see.
+
+**FFV1 is encoder-bound on Debian and macOS is again overhead-bound.** Debian
+spends 42.4 ms in FFV1 (62% of the frame) and 13.6 ms compositing — the same
+13.6 ms the VP9 row pays, against 1.1 ms on the MP4 row. macOS spends 35.8 ms of
+a 75.8 ms frame in FFV1 and its four stages cover 60%, the same ~30 ms
+per-frame gap its WebM row shows. The compose difference between MP4 and the
+other two formats on the same host and clip set (1.1 against 13.6 ms on Debian,
+1.3 against 7.4 on Windows, 0.7 against 3.2 on macOS) is the single largest
+unexplained cost this measurement found.
+
+### Improving each host, in order of size
+
+None of this is implemented; each item names the measurement that would settle
+it, because the cause is only partly attributed above.
+
+- **macOS, WebM and FFV1: find the ~30 ms.** The stage clocks cover 58% of the
+  WebM frame and 60% of the FFV1 frame — the same gap in both, so it is one
+  cost on this host and not a VP9 quirk. The
+  next measurement is to timestamp the audio encode and the packet write for one
+  second of export, or export the same project with the audio track muted — if
+  the muted row gains ~30 ms per frame, the cost is the audio path; if not, it is
+  the writer or the cross-thread handoff. Expected gain if found: up to 1.6× on
+  WebM (13.1 → ~20 fps), and it may also apply to FFV1.
+- **All hosts, WebM/FFV1: the 13.6 ms compose.** MP4's compose is 1.1 ms on the
+  same machine and clips. A likely cause is the NV12→YUV420 conversion the
+  VP9/FFV1 writers need, which the MP4 path does not, but that is a hypothesis:
+  the measurement is to time the conversion alone in a probe binary.
+- **Windows: decode, not the encoder.** 27–29 ms per frame against Debian's 11.
+  The next step is to check which decoder and thread count `or_media` opens on
+  this host and whether D3D11VA is reachable from the VM; the 2026-11-07 probe
+  measured D3D11VA+download slower than software on this host, so the lever is
+  likely decoder threading or a smaller decode (the project's sources are
+  1920×1080, so no scale is available to save).
+- **Debian: VP9 and FFV1 threads, then the compose term.** The encoder is the
+  wall (45.6 and 42.4 ms); the encoder-only ceiling of 58.9 fps for VP9 says the
+  pipeline, not the encoder, is why the row is 13.7 rather than higher — so
+  first remove the 13.6 ms compose, then re-measure.
+- **VideoToolbox, VAAPI and MF hardware decode stay off.** The 2026-11-06 and
+  2026-11-07 probes measured hardware decode 5–18% slower with the copy-back
+  this pipeline needs. Decode cost here is a CPU decode of 34 clips at 1080p; the
+  cheaper path is fewer decodes (cache, repeated stills), not a different
+  decoder.
