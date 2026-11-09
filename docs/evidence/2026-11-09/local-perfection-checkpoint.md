@@ -434,6 +434,28 @@ host rather than by reading the string:
   Foundation MFT) per 1080p frame — a software x264 encode of the same frame is
   an order of magnitude slower, so the label and the measurement agree.
 
+### A second batch of real-user journeys, and one honest block
+
+After the audit set, a second batch ran on all three hosts at `ce3cad98`:
+`text-journey`, `save-reopen`, `blade-cut`, `ripple-trim`,
+`multi-select-move`, `vector-import` (the SVG path from item 1),
+`library-first-run` and `local-captions`.
+
+| Journey | macOS | Debian | Windows |
+| --- | --- | --- | --- |
+| text-journey, save-reopen, blade-cut, ripple-trim, multi-select-move, vector-import | PASS | PASS | PASS |
+| library-first-run | PASS | PASS (`/tmp/or-deb-firstrun`) | PASS (`ui-ce3c-library-first-run.log`) |
+| local-captions | PASS | **BLOCKED** | PASS |
+
+`local-captions` on Debian is blocked by the build, not by the interface: the
+tap produces "Local caption generation is not included in this installation."
+(`apps/or_app/lib/shell/app_shell.dart:3388`, reached when
+`transcriptionModel.providerAvailable` is false). The message is true, so the
+walk records it as a feature-parity gap between the Linux build and the other
+two, to be closed by building the Linux package with the transcription
+provider — not by changing the copy. The debug run that established it is at
+`/tmp/or-capdbg` (tree `tree-after-generate-12.txt`).
+
 ### The walk widened to the same set on all three hosts
 
 The first walk was 11 journeys on macOS but 4 on Debian and 3 on Windows, so
