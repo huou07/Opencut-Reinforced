@@ -35,9 +35,18 @@ class CompanionSetup {
   /// A project-scoped tool such as the Lottie renderer used to need the owner
   /// to open a terminal, find the project folder and install there. The app now
   /// installs into one folder it owns, so the row's single button is enough.
+  ///
+  /// The rule is `~/.or/companions/<id>` and it is Rust's too
+  /// (`or_tools::process::companion_root`): the CLI and an agent start and read
+  /// the same runs, so both sides must resolve one path, and the platform
+  /// support folder is not a path the CLI can compute without a bundle id.
   static Future<Directory> companionDirectory(String id) async {
-    final support = await getApplicationSupportDirectory();
-    final directory = Directory('${support.path}/companions/$id');
+    final home =
+        Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
+    final base = home == null || home.isEmpty
+        ? '${(await getApplicationSupportDirectory()).path}/companions'
+        : '$home/.or/companions';
+    final directory = Directory('$base/$id');
     if (!await directory.exists()) await directory.create(recursive: true);
     return directory;
   }

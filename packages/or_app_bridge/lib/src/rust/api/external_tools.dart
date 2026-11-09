@@ -7,8 +7,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `view`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `run_view`, `view`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
 
 /// Every tool this build can manage on this machine, already probed.
 ///
@@ -35,6 +35,87 @@ Future<List<String>> readyExternalTools() =>
 /// reports why instead of flashing a window and dying.
 Future<ExternalToolLaunch> launchExternalTool({required String id}) =>
     RustLib.instance.api.crateApiExternalToolsLaunchExternalTool(id: id);
+
+/// Every companion that has run on this machine, with what it is doing now.
+///
+/// The panel reads this on open and while a run is in flight, so a job started
+/// by `or tools start` shows up in the app and a job started by a button is
+/// visible to the CLI: one record, two surfaces.
+Future<List<CompanionRunView>> companionRuns() =>
+    RustLib.instance.api.crateApiExternalToolsCompanionRuns();
+
+/// Starts a companion's one-click job in the background.
+///
+/// The catalog states the command and the file it writes; the caller names only
+/// the tool, so no screen builds a command line.
+Future<CompanionRunView> startCompanionJob({required String id}) =>
+    RustLib.instance.api.crateApiExternalToolsStartCompanionJob(id: id);
+
+/// Stops whatever that tool is running here.
+Future<CompanionRunView> stopCompanionJob({required String id}) =>
+    RustLib.instance.api.crateApiExternalToolsStopCompanionJob(id: id);
+
+/// A companion's background run, as the panel shows it.
+class CompanionRunView {
+  final String id;
+  final bool running;
+  final int pid;
+
+  /// The command a person would type to repeat this run.
+  final String command;
+  final String? output;
+  final String log;
+  final BigInt elapsedSeconds;
+  final int? exitCode;
+
+  /// The last line the tool printed.
+  final String lastLine;
+
+  /// One sentence: running, finished, or stopped without a word.
+  final String detail;
+
+  const CompanionRunView({
+    required this.id,
+    required this.running,
+    required this.pid,
+    required this.command,
+    this.output,
+    required this.log,
+    required this.elapsedSeconds,
+    this.exitCode,
+    required this.lastLine,
+    required this.detail,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      running.hashCode ^
+      pid.hashCode ^
+      command.hashCode ^
+      output.hashCode ^
+      log.hashCode ^
+      elapsedSeconds.hashCode ^
+      exitCode.hashCode ^
+      lastLine.hashCode ^
+      detail.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CompanionRunView &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          running == other.running &&
+          pid == other.pid &&
+          command == other.command &&
+          output == other.output &&
+          log == other.log &&
+          elapsedSeconds == other.elapsedSeconds &&
+          exitCode == other.exitCode &&
+          lastLine == other.lastLine &&
+          detail == other.detail;
+}
 
 /// What happened when a person asked to open a companion.
 class ExternalToolLaunch {
@@ -98,6 +179,9 @@ class ExternalToolView {
   /// True when OR may launch this tool right now.
   final bool launchable;
 
+  /// The one-click job this tool offers, when it has one.
+  final String? jobLabel;
+
   const ExternalToolView({
     required this.id,
     required this.name,
@@ -123,6 +207,7 @@ class ExternalToolView {
     this.executable,
     required this.detail,
     required this.launchable,
+    this.jobLabel,
   });
 
   @override
@@ -150,7 +235,8 @@ class ExternalToolView {
       version.hashCode ^
       executable.hashCode ^
       detail.hashCode ^
-      launchable.hashCode;
+      launchable.hashCode ^
+      jobLabel.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -180,5 +266,6 @@ class ExternalToolView {
           version == other.version &&
           executable == other.executable &&
           detail == other.detail &&
-          launchable == other.launchable;
+          launchable == other.launchable &&
+          jobLabel == other.jobLabel;
 }

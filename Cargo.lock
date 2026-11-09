@@ -2018,6 +2018,8 @@ name = "or_tools"
 version = "0.1.29"
 dependencies = [
  "or_core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

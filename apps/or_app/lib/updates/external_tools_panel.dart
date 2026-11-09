@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:or_app_bridge/or_app_bridge.dart' as rust;
@@ -37,6 +39,7 @@ class CompanionTool {
     required this.version,
     required this.detail,
     required this.launchable,
+    this.jobLabel,
   });
 
   factory CompanionTool.fromBridge(rust.ExternalToolView view) {
@@ -62,6 +65,7 @@ class CompanionTool {
       version: view.version,
       detail: view.detail,
       launchable: view.launchable,
+      jobLabel: view.jobLabel,
     );
   }
 
@@ -88,6 +92,9 @@ class CompanionTool {
   final String? version;
   final String detail;
   final bool launchable;
+
+  /// The one-click job this tool offers, when it has one.
+  final String? jobLabel;
 
   bool get ready => state == 'ready';
 }
@@ -118,6 +125,65 @@ Future<String> launchCompanionTool(String id) async {
   return result.detail;
 }
 
+/// One background run of a companion, as the panel shows it.
+///
+/// The record lives in Rust and both the panel and `or tools status` read it,
+/// so this type is only the screen's copy: a job started from a terminal shows
+/// up in the panel, and a job started here is visible to the CLI.
+class CompanionRunState {
+  const CompanionRunState({
+    required this.running,
+    required this.pid,
+    required this.elapsedSeconds,
+    required this.exitCode,
+    required this.lastLine,
+    required this.detail,
+    this.output,
+  });
+
+  factory CompanionRunState.fromBridge(rust.CompanionRunView view) {
+    return CompanionRunState(
+      running: view.running,
+      pid: view.pid,
+      elapsedSeconds: view.elapsedSeconds.toInt(),
+      exitCode: view.exitCode,
+      lastLine: view.lastLine,
+      detail: view.detail,
+      output: view.output,
+    );
+  }
+
+  final bool running;
+  final int pid;
+  final int elapsedSeconds;
+  final int? exitCode;
+  final String lastLine;
+  final String detail;
+  final String? output;
+}
+
+/// Reads every recorded run, keyed by tool id.
+typedef CompanionRunLoader = Future<Map<String, CompanionRunState>> Function();
+
+/// Starts a tool's one-click job in the background.
+typedef CompanionRunStarter = Future<CompanionRunState> Function(String id);
+
+/// Stops whatever that tool is running.
+typedef CompanionRunStopper = Future<CompanionRunState> Function(String id);
+
+Future<Map<String, CompanionRunState>> loadCompanionRuns() async {
+  final runs = await rust.companionRuns();
+  return {for (final run in runs) run.id: CompanionRunState.fromBridge(run)};
+}
+
+Future<CompanionRunState> startCompanionJob(String id) async {
+  return CompanionRunState.fromBridge(await rust.startCompanionJob(id: id));
+}
+
+Future<CompanionRunState> stopCompanionJob(String id) async {
+  return CompanionRunState.fromBridge(await rust.stopCompanionJob(id: id));
+}
+
 /// Settings surface for programs OR uses but does not own.
 ///
 /// It answers four questions per tool before a person commits to anything:
@@ -131,12 +197,18 @@ class ExternalToolsPanel extends StatefulWidget {
     this.checker = checkCompanionTool,
     this.launcher = launchCompanionTool,
     this.opener,
+    this.runLoader = loadCompanionRuns,
+    this.runStarter = startCompanionJob,
+    this.runStopper = stopCompanionJob,
   });
 
   final CompanionToolLoader loader;
   final CompanionToolChecker checker;
   final CompanionToolLauncher launcher;
   final CompanionPageOpener? opener;
+  final CompanionRunLoader runLoader;
+  final CompanionRunStarter runStarter;
+  final CompanionRunStopper runStopper;
 
   @override
   State<ExternalToolsPanel> createState() => _ExternalToolsPanelState();
@@ -149,11 +221,86 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
   final Map<String, List<String>> _setupOutput = <String, List<String>>{};
   String? _expanded;
   String? _error;
+  Map<String, CompanionRunState> _runs = <String, CompanionRunState>{};
+  final Set<String> _runBusy = <String>{};
+  Timer? _poll;
 
   @override
   void initState() {
     super.initState();
     _tools = widget.loader();
+    _refreshRuns();
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  /// Reads the recorded runs and keeps a slow clock on them while one is live.
+  ///
+  /// The record is Rust's, not the panel's: a job started by `or tools start`
+  /// appears here, and a panel that is closed does not stop the job.
+  Future<void> _refreshRuns() async {
+    try {
+      final runs = await widget.runLoader();
+      if (!mounted) return;
+      setState(() => _runs = runs);
+      _watchForRunning(runs.values.any((run) => run.running));
+    } catch (_) {
+      // A run record that cannot be read is not a reason to hide the catalog:
+      // the rows still show install state, which is what the screen is for.
+      _watchForRunning(false);
+    }
+  }
+
+  void _watchForRunning(bool running) {
+    if (running) {
+      _poll ??= Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => _refreshRuns(),
+      );
+    } else {
+      _poll?.cancel();
+      _poll = null;
+    }
+  }
+
+  Future<void> _startJob(CompanionTool tool) async {
+    if (_runBusy.contains(tool.id)) return;
+    setState(() => _runBusy.add(tool.id));
+    try {
+      final run = await widget.runStarter(tool.id);
+      if (!mounted) return;
+      setState(() => _runs = {..._runs, tool.id: run});
+      _notify('${tool.name}: ${run.detail}');
+      _watchForRunning(true);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = '${tool.name} could not start: $error');
+      }
+    } finally {
+      if (mounted) setState(() => _runBusy.remove(tool.id));
+    }
+  }
+
+  Future<void> _stopJob(CompanionTool tool) async {
+    if (_runBusy.contains(tool.id)) return;
+    setState(() => _runBusy.add(tool.id));
+    try {
+      final run = await widget.runStopper(tool.id);
+      if (!mounted) return;
+      setState(() => _runs = {..._runs, tool.id: run});
+      _notify('${tool.name}: ${run.detail}');
+      _watchForRunning(run.running);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = '${tool.name} could not stop: $error');
+      }
+    } finally {
+      if (mounted) setState(() => _runBusy.remove(tool.id));
+    }
   }
 
   void _reload() {
@@ -350,6 +497,10 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
                       ? null
                       : () => _copy(tool.installCommand!, 'Install command'),
                   onCopyRemove: () => _copy(tool.removeHint, 'Removal note'),
+                  run: _runs[tool.id],
+                  runBusy: _runBusy.contains(tool.id),
+                  onStartJob: () => _startJob(tool),
+                  onStopJob: () => _stopJob(tool),
                 ),
                 if (tool != tools.last)
                   const Divider(height: 1, color: OrColors.border),
@@ -426,6 +577,10 @@ class _ToolRow extends StatelessWidget {
     required this.onHome,
     required this.onCopyInstall,
     required this.onCopyRemove,
+    required this.run,
+    required this.runBusy,
+    required this.onStartJob,
+    required this.onStopJob,
   });
 
   final CompanionTool tool;
@@ -442,6 +597,10 @@ class _ToolRow extends StatelessWidget {
   final VoidCallback onHome;
   final VoidCallback? onCopyInstall;
   final VoidCallback onCopyRemove;
+  final CompanionRunState? run;
+  final bool runBusy;
+  final VoidCallback onStartJob;
+  final VoidCallback onStopJob;
 
   Color get _stateColor => switch (tool.state) {
     'ready' => OrColors.success,
@@ -712,6 +871,79 @@ class _ToolRow extends StatelessWidget {
                 ),
               ),
             ),
+          ],
+          if (tool.jobLabel != null || run != null) ...[
+            const SizedBox(height: OrSpacing.x3),
+            const Text('Background run', style: OrType.control),
+            const SizedBox(height: OrSpacing.x1),
+            if (tool.jobLabel != null)
+              Text(
+                '${tool.jobLabel!}. It runs outside the window, keeps going when '
+                'this panel closes, and stops when you ask it to.',
+                key: ValueKey('companion-tool-${tool.id}-job-label'),
+                style: const TextStyle(
+                  color: OrColors.textSecondary,
+                  fontSize: OrType.metadataCompactSize,
+                  height: 1.4,
+                ),
+              ),
+            const SizedBox(height: OrSpacing.x2),
+            Row(
+              children: [
+                if (run?.running ?? false)
+                  OutlinedButton(
+                    key: ValueKey('companion-tool-${tool.id}-job-stop'),
+                    onPressed: runBusy ? null : onStopJob,
+                    child: const Text('Stop'),
+                  )
+                else if (tool.ready && tool.jobLabel != null)
+                  FilledButton(
+                    key: ValueKey('companion-tool-${tool.id}-job-start'),
+                    onPressed: runBusy ? null : onStartJob,
+                    child: const Text('Run in the background'),
+                  ),
+                if (runBusy) ...[
+                  const SizedBox(width: OrSpacing.x2),
+                  const SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ],
+              ],
+            ),
+            if (run != null) ...[
+              const SizedBox(height: OrSpacing.x2),
+              Text(
+                run!.detail,
+                key: ValueKey('companion-tool-${tool.id}-job-state'),
+                style: TextStyle(
+                  color: run!.running ? OrColors.success : OrColors.textMuted,
+                  fontSize: OrType.metadataCompactSize,
+                ),
+              ),
+              if (run!.lastLine.isNotEmpty)
+                Text(
+                  'Last line: ${run!.lastLine}',
+                  key: ValueKey('companion-tool-${tool.id}-job-last-line'),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: OrType.tinySize,
+                    color: OrColors.textMuted,
+                  ),
+                ),
+              if (run!.output != null)
+                Text(
+                  'Writes: ${run!.output}',
+                  key: ValueKey('companion-tool-${tool.id}-job-output'),
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: OrType.tinySize,
+                    color: OrColors.textMuted,
+                  ),
+                ),
+            ],
           ],
           const SizedBox(height: OrSpacing.x2),
           Wrap(

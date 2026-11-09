@@ -7,6 +7,7 @@
 //! here installs, downloads or sends anything.
 
 use or_core::{Platform, ToolDescriptor, ToolState, tool, tools_for};
+use or_tools::process::{self, CompanionRun};
 use or_tools::{launch, statuses};
 
 /// One catalog entry plus what this machine answered.
@@ -44,6 +45,8 @@ pub struct ExternalToolView {
     pub detail: String,
     /// True when OR may launch this tool right now.
     pub launchable: bool,
+    /// The one-click job this tool offers, when it has one.
+    pub job_label: Option<String>,
 }
 
 /// What happened when a person asked to open a companion.
@@ -92,6 +95,7 @@ fn view(descriptor: &ToolDescriptor, platform: Platform) -> ExternalToolView {
         version: status.version,
         executable: status.executable,
         detail: status.detail,
+        job_label: descriptor.job.map(|job| job.label.to_owned()),
     }
 }
 
@@ -136,6 +140,64 @@ pub fn launch_external_tool(id: String) -> Result<ExternalToolLaunch, String> {
         launched: outcome.launched,
         detail: outcome.detail,
     })
+}
+
+/// A companion's background run, as the panel shows it.
+#[derive(Clone, Debug)]
+pub struct CompanionRunView {
+    pub id: String,
+    pub running: bool,
+    pub pid: u32,
+    /// The command a person would type to repeat this run.
+    pub command: String,
+    pub output: Option<String>,
+    pub log: String,
+    pub elapsed_seconds: u64,
+    pub exit_code: Option<i32>,
+    /// The last line the tool printed.
+    pub last_line: String,
+    /// One sentence: running, finished, or stopped without a word.
+    pub detail: String,
+}
+
+fn run_view(run: CompanionRun) -> CompanionRunView {
+    CompanionRunView {
+        id: run.id,
+        running: run.running,
+        pid: run.pid,
+        command: run.command,
+        output: run.output,
+        log: run.log,
+        elapsed_seconds: run.elapsed_seconds,
+        exit_code: run.exit_code,
+        last_line: run.last_line,
+        detail: run.detail,
+    }
+}
+
+/// Every companion that has run on this machine, with what it is doing now.
+///
+/// The panel reads this on open and while a run is in flight, so a job started
+/// by `or tools start` shows up in the app and a job started by a button is
+/// visible to the CLI: one record, two surfaces.
+pub fn companion_runs() -> Vec<CompanionRunView> {
+    process::runs(&process::companion_root())
+        .into_iter()
+        .map(run_view)
+        .collect()
+}
+
+/// Starts a companion's one-click job in the background.
+///
+/// The catalog states the command and the file it writes; the caller names only
+/// the tool, so no screen builds a command line.
+pub fn start_companion_job(id: String) -> Result<CompanionRunView, String> {
+    process::start(&id, &[]).map(run_view)
+}
+
+/// Stops whatever that tool is running here.
+pub fn stop_companion_job(id: String) -> Result<CompanionRunView, String> {
+    process::stop(&id).map(run_view)
 }
 
 #[cfg(test)]

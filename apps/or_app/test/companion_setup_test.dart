@@ -49,9 +49,9 @@ void main() {
     expect(
       CompanionSetup.projectScopedInstall(
         'npm install puppeteer-lottie',
-        '/Users/x/Library/Application Support/io.github.huou07.orApp/companions/lottie',
+        '/Users/x/.or/companions/lottie',
       ),
-      'npm install --prefix "/Users/x/Library/Application Support/io.github.huou07.orApp/companions/lottie" puppeteer-lottie',
+      'npm install --prefix "/Users/x/.or/companions/lottie" puppeteer-lottie',
     );
   });
 

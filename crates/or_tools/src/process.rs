@@ -1,0 +1,809 @@
+//! A companion tool's background run: one record, one log, and the commands a
+//! person or an agent uses to start, read and stop it.
+//!
+//! The app's panel and `or tools start|status|stop` share this module, so the
+//! process a button started is the process a command reads. Nothing here
+//! installs a tool or touches a project: it runs a catalog program inside a
+//! folder OR owns, writes down which process it is, and can stop it again.
+//!
+//! A run is a wrapper script, not the program alone. The wrapper writes the
+//! exit code into the log when the program leaves, which is how a process that
+//! ended while OR was not watching is still reported honestly instead of
+//! looking alive forever.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use or_core::{CommandSpec, Platform, ToolState, tool};
+use serde::{Deserialize, Serialize};
+
+use crate::probe;
+
+/// Overrides the folder OR keeps companion files in, so a test — or a machine
+/// that keeps its state elsewhere — does not write into the home directory.
+pub const COMPANION_ROOT_ENV: &str = "OR_COMPANION_ROOT";
+
+/// The marker a finished run's log ends with.
+///
+/// The wrapper writes it, never the program: a process killed outright leaves
+/// no marker, and the record then says so rather than pretending the run
+/// succeeded.
+pub const EXIT_MARKER: &str = "OR_EXIT=";
+
+/// How long a stop waits for the wrapper to report before it answers anyway.
+const STOP_WAIT: Duration = Duration::from_secs(5);
+
+/// How long a stop lets the wrapper write the exit code it just saw.
+const STOP_REPORT_WAIT: Duration = Duration::from_secs(2);
+
+/// The folder OR owns for companion files.
+///
+/// It is deliberately not the app's platform support directory: the CLI, an
+/// agent and the app must agree on one path without either of them knowing a
+/// bundle identifier. `~/.or/companions` is that path on every platform.
+pub fn companion_root() -> PathBuf {
+    if let Some(root) = std::env::var_os(COMPANION_ROOT_ENV)
+        && !root.is_empty()
+    {
+        return PathBuf::from(root);
+    }
+    home_directory().join(".or").join("companions")
+}
+
+fn home_directory() -> PathBuf {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+}
+
+/// The folder one companion owns: its install, its log, and its output.
+pub fn companion_directory(id: &str) -> PathBuf {
+    companion_root().join(id)
+}
+
+fn platform() -> Platform {
+    Platform::current()
+}
+
+/// What a running companion is, as the app and the CLI both read it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompanionRun {
+    pub id: String,
+    pub running: bool,
+    pub pid: u32,
+    /// The command a person would type to repeat this run.
+    pub command: String,
+    /// The file the job wrote, when the job names one.
+    pub output: Option<String>,
+    pub log: String,
+    pub elapsed_seconds: u64,
+    pub exit_code: Option<i32>,
+    /// The last line the tool printed, so the panel shows progress, not a spinner.
+    pub last_line: String,
+    /// One sentence a person reads: running, finished, or ended without a word.
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct CompanionRecord {
+    id: String,
+    pid: u32,
+    command: String,
+    log: String,
+    output: Option<String>,
+    started_at_ms: u64,
+    /// When the wrapper left, so a finished run reports a fixed duration
+    /// instead of one that keeps growing while it sits on screen.
+    #[serde(default)]
+    ended_at_ms: Option<u64>,
+    /// True when OR ended the run because someone asked it to. A program asked
+    /// to leave returns a signal number, and that number must not read as a
+    /// failure the tool chose.
+    #[serde(default)]
+    stopped: bool,
+}
+
+/// Starts a catalog tool in the background and records the process.
+///
+/// With no arguments the tool's own job runs — a fixed command with a fresh
+/// output file — so a button needs no command line. With arguments, they are
+/// passed to the tool's own command line untouched, never through a shell.
+pub fn start(id: &str, arguments: &[String]) -> Result<CompanionRun, String> {
+    start_in(&companion_root(), id, arguments)
+}
+
+/// The same start, in a stated folder. The app has already resolved the folder
+/// it shows, and a test states its own.
+pub fn start_in(root: &Path, id: &str, arguments: &[String]) -> Result<CompanionRun, String> {
+    let descriptor = tool(id).ok_or_else(|| format!("unknown companion tool: {id}"))?;
+    let status = probe(descriptor);
+    if status.state != ToolState::Ready {
+        return Err(format!(
+            "{} is not ready: {}",
+            descriptor.name, status.detail
+        ));
+    }
+    if let Some(run) = status_in(root, id)?
+        && run.running
+    {
+        return Err(format!(
+            "{} is already running as process {}.",
+            descriptor.name, run.pid
+        ));
+    }
+
+    let directory = root.join(id);
+    let out = directory.join("out");
+    fs::create_dir_all(&out).map_err(|error| format!("{}: {error}", out.display()))?;
+
+    let started_at_ms = now_ms();
+    let (spec, extra, output) = match (arguments.is_empty(), descriptor.job) {
+        (true, Some(job)) => {
+            let output = out.join(format!("{id}-{started_at_ms}.{}", job.extension));
+            (
+                CommandSpec::new(job.program, job.args),
+                vec![output.display().to_string()],
+                Some(output),
+            )
+        }
+        (true, None) => {
+            let spec = descriptor.run.ok_or_else(|| {
+                format!(
+                    "{} has no job to start; pass the command line to run after --.",
+                    descriptor.name
+                )
+            })?;
+            (spec, Vec::new(), None)
+        }
+        (false, _) => {
+            let spec = descriptor
+                .run
+                .ok_or_else(|| format!("{} cannot be launched from OR.", descriptor.name))?;
+            (spec, arguments.to_vec(), None)
+        }
+    };
+
+    let mut argv: Vec<String> = spec
+        .args
+        .iter()
+        .map(|argument| (*argument).to_owned())
+        .collect();
+    argv.extend(extra);
+    let command = display_line(spec.program, &argv);
+    let log = directory.join("run.log");
+    let script = directory.join(match platform() {
+        Platform::Windows => "run.cmd",
+        _ => "run.sh",
+    });
+    fs::write(
+        &log,
+        format!("$ {command}\n# started by OR in {}\n", directory.display()),
+    )
+    .map_err(|error| format!("{}: {error}", log.display()))?;
+    fs::write(
+        &script,
+        script_body(&directory, spec.program, &argv, &log, platform())?,
+    )
+    .map_err(|error| format!("{}: {error}", script.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&script, fs::Permissions::from_mode(0o755));
+    }
+
+    let mut process = match platform() {
+        Platform::Windows => {
+            let mut process = Command::new("cmd.exe");
+            process.arg("/C").arg(&script);
+            process
+        }
+        _ => {
+            let mut process = Command::new("/bin/sh");
+            process.arg(&script);
+            process
+        }
+    };
+    let child = process
+        .current_dir(&directory)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("{command}: {error}"))?;
+    let pid = child.id();
+    // The process belongs to whoever asked for it, not to this call: the app
+    // keeps running its own event loop, and the CLI may exit immediately. The
+    // reaper only stops this process from collecting an unreaped child.
+    let reaper_directory = directory.clone();
+    std::thread::spawn(move || {
+        let mut child = child;
+        let _ = child.wait();
+        let _ = mark_end(&reaper_directory, pid, false);
+    });
+
+    let record = CompanionRecord {
+        id: id.to_owned(),
+        pid,
+        command,
+        log: log.display().to_string(),
+        output: output.map(|path| path.display().to_string()),
+        started_at_ms,
+        ended_at_ms: None,
+        stopped: false,
+    };
+    write_record(&directory, &record)?;
+    Ok(describe(record))
+}
+
+/// What one companion's last run is doing, when it has ever run here.
+pub fn status(id: &str) -> Result<Option<CompanionRun>, String> {
+    status_in(&companion_root(), id)
+}
+
+/// The same read, in a stated folder.
+pub fn status_in(root: &Path, id: &str) -> Result<Option<CompanionRun>, String> {
+    let Some(record) = read_record(&root.join(id))? else {
+        return Ok(None);
+    };
+    Ok(Some(describe(record)))
+}
+
+/// Every companion that has a recorded run on this machine.
+pub fn runs(root: &Path) -> Vec<CompanionRun> {
+    or_core::TOOLS
+        .iter()
+        .filter_map(|descriptor| status_in(root, descriptor.id).ok().flatten())
+        .collect()
+}
+
+/// Stops the recorded run and answers with what it became.
+pub fn stop(id: &str) -> Result<CompanionRun, String> {
+    stop_in(&companion_root(), id)
+}
+
+/// The same stop, in a stated folder.
+pub fn stop_in(root: &Path, id: &str) -> Result<CompanionRun, String> {
+    let directory = root.join(id);
+    let Some(record) = read_record(&directory)? else {
+        return Err(format!("{id} has not run on this machine yet."));
+    };
+    let run = describe(record.clone());
+    if !run.running {
+        return Ok(run);
+    }
+    stop_children(record.pid)?;
+    // The wrapper sees the program leave and writes its exit code, so a stop
+    // gives it a moment to report before the wrapper itself is ended. Killing
+    // both at once would produce a run with no exit code and no good reason.
+    let reported = wait_until(STOP_REPORT_WAIT, || !is_alive(record.pid));
+    if !reported {
+        terminate(record.pid);
+    }
+    wait_until(STOP_WAIT, || !is_alive(record.pid));
+    mark_end(&directory, record.pid, true)?;
+    // Read back rather than describe the copy from before the stop: the end
+    // time and the "stopped on request" flag are what the sentence reports.
+    let record = read_record(&directory)?.unwrap_or(record);
+    Ok(describe(record))
+}
+
+/// Waits by condition, never by a fixed sleep.
+fn wait_until(limit: Duration, condition: impl Fn() -> bool) -> bool {
+    let started = Instant::now();
+    while started.elapsed() < limit {
+        if condition() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    condition()
+}
+
+/// Records that a run ended, keeping the first end time that was written.
+///
+/// Both the reaper (a run that finished by itself) and a stop call come here,
+/// and either can be first. The first end time wins; the "stopped on request"
+/// flag is only ever raised, never cleared, so a run ended on purpose says so
+/// even when the reaper got there a millisecond earlier.
+fn mark_end(directory: &Path, pid: u32, stopped: bool) -> Result<(), String> {
+    let Some(mut record) = read_record(directory)? else {
+        return Ok(());
+    };
+    if record.pid != pid {
+        // Another run has started since; this one's end is not its business.
+        return Ok(());
+    }
+    if record.ended_at_ms.is_none() {
+        record.ended_at_ms = Some(now_ms());
+    }
+    if stopped {
+        record.stopped = true;
+    }
+    write_record(directory, &record)
+}
+
+/// Reads one run and turns the record into the sentence a person reads.
+fn describe(record: CompanionRecord) -> CompanionRun {
+    let running = is_alive(record.pid);
+    let log_text = fs::read_to_string(&record.log).unwrap_or_default();
+    let exit_code = if running {
+        None
+    } else {
+        exit_code_from(&log_text)
+    };
+    let ended_at_ms = if running {
+        now_ms()
+    } else {
+        // A finished run keeps the duration it had when it ended.
+        record.ended_at_ms.unwrap_or_else(now_ms)
+    };
+    let elapsed_seconds = ended_at_ms.saturating_sub(record.started_at_ms) / 1000;
+    let last_line = log_text
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with('#') && !line.starts_with(EXIT_MARKER))
+        .unwrap_or("")
+        .to_owned();
+    let detail = if running {
+        format!("Running for {elapsed_seconds}s as process {}.", record.pid)
+    } else {
+        match (record.stopped, exit_code) {
+            // A run OR ended on request is not a failure: the signal number a
+            // program returns when asked to leave would otherwise read as one.
+            (true, _) => format!("Stopped after {elapsed_seconds}s."),
+            (false, Some(0)) => format!("Finished successfully after {elapsed_seconds}s."),
+            (false, Some(code)) => {
+                format!("Failed with exit code {code} after {elapsed_seconds}s.")
+            }
+            (false, None) => format!(
+                "Ended after {elapsed_seconds}s without reporting an exit code; the process was killed."
+            ),
+        }
+    };
+    CompanionRun {
+        id: record.id,
+        running,
+        pid: record.pid,
+        command: record.command,
+        output: record.output,
+        log: record.log,
+        elapsed_seconds,
+        exit_code,
+        last_line,
+        detail,
+    }
+}
+
+fn exit_code_from(log_text: &str) -> Option<i32> {
+    log_text
+        .lines()
+        .rev()
+        .find_map(|line| line.trim().strip_prefix(EXIT_MARKER))
+        .and_then(|code| code.trim().parse().ok())
+}
+
+fn record_path(directory: &Path) -> PathBuf {
+    directory.join("process.json")
+}
+
+fn write_record(directory: &Path, record: &CompanionRecord) -> Result<(), String> {
+    let path = record_path(directory);
+    let text = serde_json::to_string_pretty(record).map_err(|error| error.to_string())?;
+    fs::write(&path, text).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn read_record(directory: &Path) -> Result<Option<CompanionRecord>, String> {
+    let path = record_path(directory);
+    match fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str(&text)
+            .map(Some)
+            .map_err(|error| format!("{}: {error}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{}: {error}", path.display())),
+    }
+}
+
+/// True while the recorded process exists.
+///
+/// `kill -0` asks the kernel without touching the process; Windows has no such
+/// call reachable without a library, so it asks `tasklist` instead.
+fn is_alive(pid: u32) -> bool {
+    match platform() {
+        Platform::Windows => Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .stdin(Stdio::null())
+            .output()
+            .map(|output| String::from_utf8_lossy(&output.stdout).contains(&pid.to_string()))
+            .unwrap_or(false),
+        _ => Command::new("kill")
+            .arg("-0")
+            .arg(pid.to_string())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false),
+    }
+}
+
+/// Stops the program the wrapper started, leaving the wrapper to report.
+///
+/// The wrapper is a shell that waits on the program, so stopping the shell
+/// first would leave the render running with nothing left to report to.
+fn stop_children(pid: u32) -> Result<(), String> {
+    if platform() == Platform::Windows {
+        Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|error| format!("taskkill {pid}: {error}"))?;
+        return Ok(());
+    }
+    if let Ok(children) = Command::new("pgrep")
+        .args(["-P", &pid.to_string()])
+        .output()
+    {
+        for child in String::from_utf8_lossy(&children.stdout).split_whitespace() {
+            let _ = Command::new("kill")
+                .arg("-TERM")
+                .arg(child)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+    Ok(())
+}
+
+/// Ends the wrapper itself, for a run that ignored the first stop.
+fn terminate(pid: u32) {
+    let _ = Command::new("kill")
+        .arg("-TERM")
+        .arg(pid.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// The wrapper that makes an exit code survive the process.
+///
+/// It also redirects the tool's own output into the log, so the panel reads a
+/// file instead of holding a pipe that a long render would fill.
+fn script_body(
+    directory: &Path,
+    program: &str,
+    args: &[String],
+    log: &Path,
+    platform: Platform,
+) -> Result<String, String> {
+    let mut body = match platform {
+        Platform::Windows => String::from("@echo off\r\n"),
+        _ => String::from("#!/bin/sh\n"),
+    };
+    body.push_str("# Written by OR for one run; `or tools stop` ends it.\n");
+    let cd = match platform {
+        Platform::Windows => format!("cd /D \"{}\"\r\n", directory.display()),
+        _ => format!("cd {} || exit 1\n", quote(&directory.display().to_string())),
+    };
+    body.push_str(&cd);
+    let line = match platform {
+        Platform::Windows => batch_line(program, args, log)?,
+        _ => format!(
+            "{} {} 2>&1\n",
+            quote(program),
+            args.iter()
+                .map(|argument| quote(argument))
+                .chain(std::iter::once(format!(
+                    ">> {}",
+                    quote(&log.display().to_string())
+                )))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
+    };
+    body.push_str(&line);
+    body.push_str(&match platform {
+        Platform::Windows => format!(
+            "echo {EXIT_MARKER}%ERRORLEVEL% >> \"{}\"\r\n",
+            log.display()
+        ),
+        _ => format!(
+            "printf '{EXIT_MARKER}%s\\n' \"$?\" >> {}\n",
+            quote(&log.display().to_string())
+        ),
+    });
+    Ok(body)
+}
+
+/// One line for a POSIX shell, with every argument quoted so a path keeps its
+/// spaces and a stray `$` stays a character.
+fn quote(text: &str) -> String {
+    if !text.is_empty()
+        && text.chars().all(|character| {
+            character.is_ascii_alphanumeric()
+                || matches!(character, '-' | '_' | '.' | '/' | ':' | '=')
+        })
+    {
+        return text.to_owned();
+    }
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// One line for `cmd.exe`.
+///
+/// A quote inside an argument cannot be escaped reliably in a batch file and a
+/// `%` would be expanded, so both are refused rather than passed on wrong: a
+/// path with either is reported to the person instead of running the wrong
+/// command.
+fn batch_line(program: &str, args: &[String], log: &Path) -> Result<String, String> {
+    let mut parts = vec![batch_argument(program)?];
+    for argument in args {
+        parts.push(batch_argument(argument)?);
+    }
+    parts.push(format!(">> \"{}\" 2>&1", log.display()));
+    Ok(format!("{}\r\n", parts.join(" ")))
+}
+
+fn batch_argument(text: &str) -> Result<String, String> {
+    if text.contains('"') || text.contains('%') {
+        return Err(format!(
+            "{text}: a Windows command cannot take a quote or a percent sign in an argument; rename the file and try again."
+        ));
+    }
+    Ok(format!("\"{text}\""))
+}
+
+/// The command as a person would type it, for the record and the panel.
+fn display_line(program: &str, args: &[String]) -> String {
+    let mut text = program.to_owned();
+    for argument in args {
+        text.push(' ');
+        text.push_str(&quote(argument));
+    }
+    text
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quoted_argument_keeps_its_spaces() {
+        assert_eq!(quote("/tmp/a b/c.json"), "'/tmp/a b/c.json'");
+        assert_eq!(quote("plain.mp4"), "plain.mp4");
+        assert_eq!(quote("it's"), "'it'\\''s'");
+    }
+
+    #[test]
+    fn a_windows_argument_with_a_percent_is_refused() {
+        let error = batch_argument("100%.mp4").expect_err("percent must be refused");
+        assert!(error.contains("percent sign"), "{error}");
+        assert_eq!(batch_argument("plain.mp4").unwrap(), "\"plain.mp4\"");
+    }
+
+    #[test]
+    fn an_unknown_tool_is_not_started() {
+        let root = std::env::temp_dir().join("or-process-unknown");
+        let error = start_in(&root, "no-such-tool", &[]).expect_err("unknown tools are rejected");
+        assert!(error.contains("unknown companion tool"), "{error}");
+    }
+
+    /// Waiting by condition, never by a fixed sleep: the run either reports or
+    /// the test fails with what the log holds.
+    fn wait_until<F: Fn() -> bool>(limit: Duration, condition: F) -> bool {
+        let started = Instant::now();
+        while started.elapsed() < limit {
+            if condition() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        condition()
+    }
+
+    #[test]
+    fn a_real_run_writes_its_exit_code_into_the_log() {
+        if probe(tool("ffmpeg").expect("ffmpeg is in the catalog")).state != ToolState::Ready {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("or-process-{}-run", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let run = start_in(&root, "ffmpeg", &["-version".to_owned()]).expect("started");
+        assert!(run.running);
+        assert!(run.command.contains("ffmpeg -version"), "{}", run.command);
+        let finished = wait_until(Duration::from_secs(10), || {
+            status_in(&root, "ffmpeg")
+                .ok()
+                .flatten()
+                .is_some_and(|run| !run.running)
+        });
+        let run = status_in(&root, "ffmpeg")
+            .expect("status")
+            .expect("a record");
+        assert!(finished, "ffmpeg -version did not finish: {run:?}");
+        assert_eq!(run.exit_code, Some(0), "{run:?}");
+        assert!(
+            run.detail.contains("Finished successfully"),
+            "{}",
+            run.detail
+        );
+        // The panel shows this line, so it must be the tool's own last words and
+        // not the wrapper's exit marker.
+        assert!(!run.last_line.is_empty(), "{run:?}");
+        assert!(!run.last_line.starts_with(EXIT_MARKER), "{}", run.last_line);
+        let log = fs::read_to_string(&run.log).expect("the log is readable");
+        assert!(
+            log.contains("ffmpeg version"),
+            "{}",
+            &log[..log.len().min(400)]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_stop_ends_a_run_that_would_otherwise_keep_going() {
+        if Platform::current() == Platform::Windows {
+            return;
+        }
+        if probe(tool("ffmpeg").expect("ffmpeg is in the catalog")).state != ToolState::Ready {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("or-process-{}-stop", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let run = start_in(&root, "ffmpeg", &[]).expect("the job started");
+        assert!(run.running);
+        assert!(run.output.is_some(), "the job names the file it writes");
+        let stopped = stop_in(&root, "ffmpeg").expect("stopped");
+        assert!(!stopped.running, "{stopped:?}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_finished_run_reports_its_exit_code_and_last_line() {
+        let root = std::env::temp_dir().join(format!("or-process-{}-finished", std::process::id()));
+        let directory = root.join("ffmpeg");
+        fs::create_dir_all(&directory).expect("scratch folder");
+        let log = directory.join("run.log");
+        fs::write(&log, "$ ffmpeg\n\nframe=42\nOR_EXIT=0\n").expect("log");
+        write_record(
+            &directory,
+            &CompanionRecord {
+                id: "ffmpeg".to_owned(),
+                // A process id that is not running: init is never our child.
+                pid: 999_999,
+                command: "ffmpeg -version".to_owned(),
+                log: log.display().to_string(),
+                output: None,
+                started_at_ms: now_ms().saturating_sub(3_000),
+                ended_at_ms: None,
+                stopped: false,
+            },
+        )
+        .expect("record");
+        let run = status_in(&root, "ffmpeg")
+            .expect("status")
+            .expect("a record");
+        assert!(!run.running);
+        assert_eq!(run.exit_code, Some(0));
+        assert_eq!(run.last_line, "frame=42");
+        assert!(
+            run.detail.contains("Finished successfully"),
+            "{}",
+            run.detail
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_finished_run_keeps_the_duration_it_ended_with() {
+        let root = std::env::temp_dir().join(format!("or-process-{}-frozen", std::process::id()));
+        let directory = root.join("ffmpeg");
+        fs::create_dir_all(&directory).expect("scratch folder");
+        let log = directory.join("run.log");
+        fs::write(&log, "frame=42\nOR_EXIT=0\n").expect("log");
+        let started = now_ms().saturating_sub(60_000);
+        write_record(
+            &directory,
+            &CompanionRecord {
+                id: "ffmpeg".to_owned(),
+                pid: 999_999,
+                command: "ffmpeg".to_owned(),
+                log: log.display().to_string(),
+                output: None,
+                started_at_ms: started,
+                ended_at_ms: Some(started + 5_000),
+                stopped: false,
+            },
+        )
+        .expect("record");
+        let run = status_in(&root, "ffmpeg")
+            .expect("status")
+            .expect("a record");
+        // The record is a minute old; the run took five seconds. A row that
+        // kept counting would claim a minute, and a person would believe it.
+        assert_eq!(run.elapsed_seconds, 5, "{run:?}");
+        assert_eq!(run.detail, "Finished successfully after 5s.");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_run_or_stopped_is_not_reported_as_a_failure() {
+        let root =
+            std::env::temp_dir().join(format!("or-process-{}-requested", std::process::id()));
+        let directory = root.join("ffmpeg");
+        fs::create_dir_all(&directory).expect("scratch folder");
+        let log = directory.join("run.log");
+        // This is what ffmpeg writes when asked to leave: a signal number that
+        // must not be shown as a code the tool chose.
+        fs::write(&log, "Exiting normally, received signal 15.\nOR_EXIT=255\n").expect("log");
+        let started = now_ms().saturating_sub(4_000);
+        write_record(
+            &directory,
+            &CompanionRecord {
+                id: "ffmpeg".to_owned(),
+                pid: 999_999,
+                command: "ffmpeg".to_owned(),
+                log: log.display().to_string(),
+                output: None,
+                started_at_ms: started,
+                ended_at_ms: Some(started + 4_000),
+                stopped: true,
+            },
+        )
+        .expect("record");
+        let run = status_in(&root, "ffmpeg")
+            .expect("status")
+            .expect("a record");
+        assert_eq!(run.exit_code, Some(255));
+        assert_eq!(run.detail, "Stopped after 4s.");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_killed_run_says_so_instead_of_claiming_success() {
+        let root = std::env::temp_dir().join(format!("or-process-{}-killed", std::process::id()));
+        let directory = root.join("ffmpeg");
+        fs::create_dir_all(&directory).expect("scratch folder");
+        let log = directory.join("run.log");
+        fs::write(&log, "$ ffmpeg\nframe=9\n").expect("log");
+        write_record(
+            &directory,
+            &CompanionRecord {
+                id: "ffmpeg".to_owned(),
+                pid: 999_999,
+                command: "ffmpeg".to_owned(),
+                log: log.display().to_string(),
+                output: None,
+                started_at_ms: now_ms(),
+                ended_at_ms: None,
+                stopped: false,
+            },
+        )
+        .expect("record");
+        let run = status_in(&root, "ffmpeg")
+            .expect("status")
+            .expect("a record");
+        assert_eq!(run.exit_code, None);
+        assert!(
+            run.detail.contains("without reporting an exit code"),
+            "{}",
+            run.detail
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+}

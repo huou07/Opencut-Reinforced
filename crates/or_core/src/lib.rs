@@ -47,8 +47,8 @@ pub use cache::{
 };
 pub use external_tools::{
     CommandOutput, CommandRunner, CommandSpec, InstallCommand, OutputKind, Platform, TOOLS,
-    ToolCategory, ToolDescriptor, ToolState, ToolStatus, parse_version, probe_all, probe_tool,
-    tool, tools_for,
+    ToolCategory, ToolDescriptor, ToolJob, ToolState, ToolStatus, parse_version, probe_all,
+    probe_tool, tool, tools_for,
 };
 pub use hardware::{
     DecoderCandidate, EncoderCandidate, ExportEncodingPlan, PerformanceProfile, apply_canvas_floor,

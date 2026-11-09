@@ -2,12 +2,16 @@ export 'src/rust/api.dart'
     show AppInfo, Capability, HealthStatus, appInfo, capabilities, health;
 export 'src/rust/api/external_tools.dart'
     show
+        CompanionRunView,
         ExternalToolLaunch,
         ExternalToolView,
         checkExternalTool,
+        companionRuns,
         launchExternalTool,
         listExternalTools,
-        readyExternalTools;
+        readyExternalTools,
+        startCompanionJob,
+        stopCompanionJob;
 export 'src/rust/api/performance.dart'
     show
         DecoderProbeView,

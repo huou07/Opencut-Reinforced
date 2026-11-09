@@ -146,6 +146,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CaptionFileFormatView dco_decode_caption_file_format_view(dynamic raw);
 
   @protected
+  CompanionRunView dco_decode_companion_run_view(dynamic raw);
+
+  @protected
   DecoderProbeView dco_decode_decoder_probe_view(dynamic raw);
 
   @protected
@@ -189,6 +192,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Capability> dco_decode_list_capability(dynamic raw);
+
+  @protected
+  List<CompanionRunView> dco_decode_list_companion_run_view(dynamic raw);
 
   @protected
   List<DecoderProbeView> dco_decode_list_decoder_probe_view(dynamic raw);
@@ -706,6 +712,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CompanionRunView sse_decode_companion_run_view(SseDeserializer deserializer);
+
+  @protected
   DecoderProbeView sse_decode_decoder_probe_view(SseDeserializer deserializer);
 
   @protected
@@ -753,6 +762,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Capability> sse_decode_list_capability(SseDeserializer deserializer);
+
+  @protected
+  List<CompanionRunView> sse_decode_list_companion_run_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<DecoderProbeView> sse_decode_list_decoder_probe_view(
@@ -1394,6 +1408,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_companion_run_view(
+    CompanionRunView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_decoder_probe_view(
     DecoderProbeView self,
     SseSerializer serializer,
@@ -1459,6 +1479,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_capability(
     List<Capability> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_companion_run_view(
+    List<CompanionRunView> self,
     SseSerializer serializer,
   );
 

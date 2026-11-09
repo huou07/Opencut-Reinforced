@@ -162,6 +162,24 @@ impl CommandSpec {
     }
 }
 
+/// A job a person can start from the panel and stop again.
+///
+/// The catalog states the program and every fixed argument; the caller appends
+/// the one argument that changes per run — where the job writes — so a button
+/// never has to build a shell string. `label` is the button's own text: it says
+/// what the job makes, not how it works.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ToolJob {
+    pub program: &'static str,
+    pub args: &'static [&'static str],
+    pub label: &'static str,
+    /// The extension of the file the job writes, so the caller can name it.
+    pub extension: &'static str,
+    /// Roughly how long the job runs, for the panel's progress line. A hint,
+    /// never a limit: the job is stopped by the person, not by this number.
+    pub seconds_hint: u64,
+}
+
 /// How to get the tool on one platform, in the platform's own package manager.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct InstallCommand {
@@ -194,6 +212,16 @@ pub struct ToolDescriptor {
     pub gui_program: Option<&'static str>,
     /// The probe command: running it must print a version on success.
     pub probe: CommandSpec,
+    /// The tool's own command line, so a run never borrows the probe's flags.
+    ///
+    /// `probe` answers "is this installed"; `run` is what a person would type
+    /// to use it. They differ for a tool reached through a launcher: the Lottie
+    /// renderer's probe is `npx --no-install puppeteer-lottie --version`, while
+    /// a render is the same launcher without the version flag.
+    pub run: Option<CommandSpec>,
+    /// A job the panel can start and stop, when the tool has one that needs no
+    /// input file.
+    pub job: Option<ToolJob>,
     pub outputs: &'static [OutputKind],
     /// True when the tool is installed per project rather than per machine.
     pub project_scoped: bool,
@@ -261,6 +289,33 @@ pub const TOOLS: &[ToolDescriptor] = &[
         runtime: "Native executable; no runtime to install",
         gui_program: None,
         probe: CommandSpec::new("ffmpeg", &["-version"]),
+        run: Some(CommandSpec::new("ffmpeg", &[])),
+        job: Some(ToolJob {
+            program: "ffmpeg",
+            args: &[
+                "-y",
+                "-hide_banner",
+                // Wall-clock paced, so the job always runs for its stated
+                // length: a stop is possible at any moment, and the panel's
+                // progress line moves instead of jumping to done.
+                "-re",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=1280x720:rate=30",
+                "-t",
+                "20",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-pix_fmt",
+                "yuv420p",
+            ],
+            label: "Encode a 20-second test pattern",
+            extension: "mp4",
+            seconds_hint: 20,
+        }),
         outputs: &[
             OutputKind::Video,
             OutputKind::Audio,
@@ -304,6 +359,8 @@ pub const TOOLS: &[ToolDescriptor] = &[
         runtime: "Native executable; npm is bundled",
         gui_program: None,
         probe: CommandSpec::new("node", &["--version"]),
+        run: Some(CommandSpec::new("node", &[])),
+        job: None,
         outputs: &[],
         project_scoped: false,
         removable: true,
@@ -344,6 +401,11 @@ pub const TOOLS: &[ToolDescriptor] = &[
         runtime: "Node.js and a Chromium browser",
         gui_program: None,
         probe: CommandSpec::new("npx", &["--no-install", "puppeteer-lottie", "--version"]),
+        run: Some(CommandSpec::new(
+            "npx",
+            &["--no-install", "puppeteer-lottie"],
+        )),
+        job: None,
         outputs: &[
             OutputKind::Lottie,
             OutputKind::Video,
@@ -388,6 +450,10 @@ pub const TOOLS: &[ToolDescriptor] = &[
         runtime: "Node.js and a Chromium browser",
         gui_program: None,
         probe: CommandSpec::new("npx", &["--no-install", "three", "--version"]),
+        // `three` has no command line of its own; a glTF render goes through a
+        // script the project owns, so there is nothing OR may launch directly.
+        run: None,
+        job: None,
         outputs: &[
             OutputKind::Gltf,
             OutputKind::Video,

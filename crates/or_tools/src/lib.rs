@@ -7,6 +7,8 @@
 //! It exists so the app, the CLI and an agent tool probe the same way instead
 //! of each growing its own process handling.
 
+pub mod process;
+
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -142,7 +144,17 @@ pub fn run_tool(
     }
     let runner = SystemCommandRunner::with_timeout(timeout);
     let borrowed: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    runner.run(descriptor.probe.program, &borrowed)
+    // The probe answers "is this installed", not "how do I use it": a launcher
+    // such as `npx --no-install puppeteer-lottie` keeps its prefix here, so a
+    // render cannot silently become `npx <animation>`.
+    match descriptor.run {
+        Some(run) => {
+            let mut args: Vec<&str> = run.args.to_vec();
+            args.extend(borrowed);
+            runner.run(run.program, &args)
+        }
+        None => runner.run(descriptor.probe.program, &borrowed),
+    }
 }
 
 /// The setup command for a tool on this platform, when one exists.
