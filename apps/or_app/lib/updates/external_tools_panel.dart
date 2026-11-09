@@ -665,7 +665,13 @@ class _ToolRow extends StatelessWidget {
                 FilledButton(
                   key: ValueKey('companion-tool-${tool.id}-setup'),
                   onPressed: settingUp ? null : onSetup,
-                  child: Text(tool.ready ? 'Run setup again' : 'Set up here'),
+                  child: Text(
+                    settingUp
+                        ? 'Setting up…'
+                        : tool.ready
+                        ? 'Run setup again'
+                        : 'Set up here',
+                  ),
                 ),
               if (onSetup != null) const SizedBox(width: OrSpacing.x2),
               if (settingUp)
