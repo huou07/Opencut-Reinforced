@@ -5,7 +5,7 @@
     "width": 1440,
     "height": 900
   },
-  "description": "The companion catalog is readable and honest from the UI alone. Settings → Resources names how many of the catalog answer on this machine, each row states its own detection state and version, a ready tool can be re-checked, and a tool that is not installed shows its own setup guidance, a one-click setup control and its download page instead of pretending to be available. The catalog now lists only tools a product feature actually drives: FFmpeg, Node, the Lottie renderer and the glTF renderer.",
+  "description": "The companion catalog is readable and honest from the UI alone. Settings → Resources names how many of the catalog answer on this machine, each row states its own detection state and version, a ready tool can be re-checked, and a tool that is not installed shows its own setup guidance, a one-click setup control and its download page instead of pretending to be available (the glTF renderer plays that part: the Lottie renderer is installed on a prepared host so its render job can be run). The catalog now lists only tools a product feature actually drives: FFmpeg, Node, the Lottie renderer and the glTF renderer.",
   "fixtures": [],
   "steps": [
     {
@@ -98,7 +98,7 @@
     {
       "op": "tap",
       "selector": {
-        "key": "companion-tool-lottie"
+        "key": "companion-tool-gltf"
       }
     },
     {
@@ -106,12 +106,12 @@
     },
     {
       "op": "expect",
-      "key": "companion-tool-lottie-setup",
+      "key": "companion-tool-gltf-setup",
       "detail": "a tool whose catalog entry states a command can be set up from this screen instead of a terminal"
     },
     {
       "op": "expect",
-      "key": "companion-tool-lottie-page",
+      "key": "companion-tool-gltf-page",
       "detail": "the download page stays available for a tool the app cannot install by itself"
     }
   ]

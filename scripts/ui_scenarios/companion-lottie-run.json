@@ -1,0 +1,117 @@
+{
+  "name": "companion-lottie-run",
+  "harness": "or_ui",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "description": "A renderer that needs a source file can be run from the panel with one press: Settings \u2192 Resources \u2192 Lottie states that starting asks for the animation, the button says a dialog follows, the file dialog answers, the render runs in the background and the row ends with the file it wrote. No path is typed and no terminal is opened.",
+  "fixtures": [
+    "copy:scripts/lottie-render/or-badge.json"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-settings"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "settings-section-resources",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "settings-section-resources"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "companion-tools-summary",
+      "budget_ms": 90000
+    },
+    {
+      "op": "scroll_until",
+      "scroll": "settings-scroll",
+      "selector": {
+        "key": "companion-tool-lottie"
+      },
+      "dy": 300,
+      "steps": 25
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "companion-tool-lottie"
+      }
+    },
+    {
+      "op": "pump"
+    },
+    {
+      "op": "expect",
+      "key": "companion-tool-lottie-job-label",
+      "detail": "the row says what the render makes before anything runs"
+    },
+    {
+      "op": "expect",
+      "label_regex": "Starting asks for the Lottie animation file",
+      "detail": "the row says the dialog will ask for the animation"
+    },
+    {
+      "op": "expect_text",
+      "text": "Choose a file and run\u2026",
+      "detail": "the button promises the dialog instead of looking instant"
+    },
+    {
+      "op": "shot",
+      "name": "row-with-file-job"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "companion-tool-lottie-job-start"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "companion-tool-lottie-job-stop",
+      "budget_ms": 60000
+    },
+    {
+      "op": "expect",
+      "label_regex": "Running for",
+      "detail": "the render runs as a background process the row reports"
+    },
+    {
+      "op": "wait_key",
+      "key": "companion-tool-lottie-job-start",
+      "budget_ms": 240000
+    },
+    {
+      "op": "expect",
+      "label_regex": "Finished successfully after|Failed with exit code",
+      "detail": "the row states what the render became"
+    },
+    {
+      "op": "expect",
+      "key": "companion-tool-lottie-job-output",
+      "detail": "the row names the file the render wrote"
+    },
+    {
+      "op": "expect_absent",
+      "key": "companion-tools-error",
+      "detail": "a render from the panel leaves no failure behind"
+    },
+    {
+      "op": "shot",
+      "name": "render-finished"
+    },
+    {
+      "op": "tree",
+      "name": "render-finished"
+    }
+  ]
+}

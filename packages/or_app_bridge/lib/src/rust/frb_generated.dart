@@ -74,7 +74,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1926803942;
+  int get rustContentHash => -2114054289;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -959,6 +959,11 @@ abstract class RustLibApi extends BaseApi {
 
   Future<CompanionRunView> crateApiExternalToolsStartCompanionJob({
     required String id,
+  });
+
+  Future<CompanionRunView> crateApiExternalToolsStartCompanionJobWithInput({
+    required String id,
+    required String inputPath,
   });
 
   Future<CompanionRunView> crateApiExternalToolsStopCompanionJob({
@@ -6791,6 +6796,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "start_companion_job", argNames: ["id"]);
 
   @override
+  Future<CompanionRunView> crateApiExternalToolsStartCompanionJobWithInput({
+    required String id,
+    required String inputPath,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(id, serializer);
+          sse_encode_String(inputPath, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 121,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_companion_run_view,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiExternalToolsStartCompanionJobWithInputConstMeta,
+        argValues: [id, inputPath],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiExternalToolsStartCompanionJobWithInputConstMeta =>
+      const TaskConstMeta(
+        debugName: "start_companion_job_with_input",
+        argNames: ["id", "inputPath"],
+      );
+
+  @override
   Future<CompanionRunView> crateApiExternalToolsStopCompanionJob({
     required String id,
   }) {
@@ -6802,7 +6842,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 121,
+            funcId: 122,
             port: port_,
           );
         },
@@ -7138,8 +7178,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ExternalToolView dco_decode_external_tool_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 25)
-      throw Exception('unexpected arr length: expect 25 but see ${arr.length}');
+    if (arr.length != 27)
+      throw Exception('unexpected arr length: expect 27 but see ${arr.length}');
     return ExternalToolView(
       id: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
@@ -7166,6 +7206,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       detail: dco_decode_String(arr[22]),
       launchable: dco_decode_bool(arr[23]),
       jobLabel: dco_decode_opt_String(arr[24]),
+      jobInputLabel: dco_decode_opt_String(arr[25]),
+      jobInputExtensions: dco_decode_list_String(arr[26]),
     );
   }
 
@@ -8956,6 +8998,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_detail = sse_decode_String(deserializer);
     var var_launchable = sse_decode_bool(deserializer);
     var var_jobLabel = sse_decode_opt_String(deserializer);
+    var var_jobInputLabel = sse_decode_opt_String(deserializer);
+    var var_jobInputExtensions = sse_decode_list_String(deserializer);
     return ExternalToolView(
       id: var_id,
       name: var_name,
@@ -8982,6 +9026,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       detail: var_detail,
       launchable: var_launchable,
       jobLabel: var_jobLabel,
+      jobInputLabel: var_jobInputLabel,
+      jobInputExtensions: var_jobInputExtensions,
     );
   }
 
@@ -11308,6 +11354,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.detail, serializer);
     sse_encode_bool(self.launchable, serializer);
     sse_encode_opt_String(self.jobLabel, serializer);
+    sse_encode_opt_String(self.jobInputLabel, serializer);
+    sse_encode_list_String(self.jobInputExtensions, serializer);
   }
 
   @protected

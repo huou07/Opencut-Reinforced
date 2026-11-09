@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use or_core::{CommandSpec, Platform, ToolState, tool};
+use or_core::{CommandSpec, Platform, ToolDescriptor, ToolJob, ToolState, tool};
 use serde::{Deserialize, Serialize};
 
 use crate::probe;
@@ -31,6 +31,9 @@ pub const COMPANION_ROOT_ENV: &str = "OR_COMPANION_ROOT";
 /// no marker, and the record then says so rather than pretending the run
 /// succeeded.
 pub const EXIT_MARKER: &str = "OR_EXIT=";
+/// Set in the wrapper so a folder-installed renderer resolves its packages from
+/// the folder OR installed them into, not from the person's PATH.
+pub const COMPANION_DIR_ENV: &str = "OR_COMPANION_DIR";
 
 /// How long a stop waits for the wrapper to report before it answers anyway.
 const STOP_WAIT: Duration = Duration::from_secs(5);
@@ -118,31 +121,19 @@ pub fn start(id: &str, arguments: &[String]) -> Result<CompanionRun, String> {
 /// The same start, in a stated folder. The app has already resolved the folder
 /// it shows, and a test states its own.
 pub fn start_in(root: &Path, id: &str, arguments: &[String]) -> Result<CompanionRun, String> {
-    let descriptor = tool(id).ok_or_else(|| format!("unknown companion tool: {id}"))?;
-    let status = probe(descriptor);
-    if status.state != ToolState::Ready {
-        return Err(format!(
-            "{} is not ready: {}",
-            descriptor.name, status.detail
-        ));
-    }
-    if let Some(run) = status_in(root, id)?
-        && run.running
+    // A tool that declares a job is started as that job, so the tokens in its
+    // arguments are filled and its script is staged. Only a tool without one
+    // falls through to "run the program with these arguments".
+    if arguments.is_empty()
+        && let Some(descriptor) = tool(id)
+        && descriptor.job.is_some()
     {
-        return Err(format!(
-            "{} is already running as process {}.",
-            descriptor.name, run.pid
-        ));
+        return start_job_in(root, id, None);
     }
-
-    let directory = root.join(id);
-    let out = directory.join("out");
-    fs::create_dir_all(&out).map_err(|error| format!("{}: {error}", out.display()))?;
-
-    let started_at_ms = now_ms();
+    let descriptor = startable(root, id)?;
     let (spec, extra, output) = match (arguments.is_empty(), descriptor.job) {
         (true, Some(job)) => {
-            let output = out.join(format!("{id}-{started_at_ms}.{}", job.extension));
+            let output = output_path(root, id, job.extension, now_ms());
             (
                 CommandSpec::new(job.program, job.args),
                 vec![output.display().to_string()],
@@ -172,7 +163,171 @@ pub fn start_in(root: &Path, id: &str, arguments: &[String]) -> Result<Companion
         .map(|argument| (*argument).to_owned())
         .collect();
     argv.extend(extra);
-    let command = display_line(spec.program, &argv);
+    launch(root, descriptor, spec.program, argv, output)
+}
+
+/// Start the tool's own job — the one its button names — rather than a command
+/// line somebody typed.
+///
+/// `input` is the file a person picked when the job declares one; a job that
+/// declares none ignores it. The file is used as given, so the person keeps
+/// ownership of where the animation lives.
+pub fn start_job(id: &str, input: Option<&Path>) -> Result<CompanionRun, String> {
+    start_job_in(&companion_root(), id, input)
+}
+
+/// The same job, in a stated folder.
+pub fn start_job_in(root: &Path, id: &str, input: Option<&Path>) -> Result<CompanionRun, String> {
+    let descriptor = startable(root, id)?;
+    let job = descriptor.job.ok_or_else(|| {
+        format!(
+            "{} has no job to start; pass the command line to run after --.",
+            descriptor.name
+        )
+    })?;
+    if let Some(request) = job.input
+        && input.is_none()
+    {
+        // Naming what is missing and what to do next, because this is the one
+        // moment a button cannot finish on its own.
+        return Err(format!(
+            "{} needs a {} file before it can start. Choose one, then start it again.",
+            descriptor.name, request.label
+        ));
+    }
+
+    let directory = root.join(id);
+    fs::create_dir_all(directory.join("out"))
+        .map_err(|error| format!("{}: {error}", directory.display()))?;
+    let staged = stage_script(&directory, job.script)?;
+    let output = output_path(root, id, job.extension, now_ms());
+    let argv = job_arguments(&job, staged.as_deref(), input, Some(&output))?;
+    launch(root, descriptor, job.program, argv, Some(output))
+}
+
+/// The descriptor, if this tool can be started right now. Both start paths ask
+/// the same question, so neither can drift from the other's answer.
+fn startable(root: &Path, id: &str) -> Result<&'static ToolDescriptor, String> {
+    let descriptor = tool(id).ok_or_else(|| format!("unknown companion tool: {id}"))?;
+    let status = probe(descriptor);
+    if status.state != ToolState::Ready {
+        return Err(format!(
+            "{} is not ready: {}",
+            descriptor.name, status.detail
+        ));
+    }
+    if let Some(run) = status_in(root, id)?
+        && run.running
+    {
+        return Err(format!(
+            "{} is already running as process {}.",
+            descriptor.name, run.pid
+        ));
+    }
+    Ok(descriptor)
+}
+
+/// Where this run writes: one file per run, named with the start time so two
+/// runs can never overwrite each other's output.
+fn output_path(root: &Path, id: &str, extension: &str, started_at_ms: u64) -> PathBuf {
+    root.join(id)
+        .join("out")
+        .join(format!("{id}-{started_at_ms}.{extension}"))
+}
+
+/// Write the job's script into the companion folder, so `node` runs the file the
+/// app shipped rather than a copy someone has to place by hand.
+fn stage_script(
+    directory: &Path,
+    script: Option<or_core::ToolScript>,
+) -> Result<Option<PathBuf>, String> {
+    let Some(script) = script else {
+        return Ok(None);
+    };
+    let path = directory.join(script.file);
+    let current = fs::read_to_string(&path).ok();
+    if current.as_deref() != Some(script.contents) {
+        fs::write(&path, script.contents)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    Ok(Some(path))
+}
+
+/// Replace `{input}`, `{output}` and `{script}` in the job's fixed arguments.
+///
+/// The tokens exist so the catalog can say where each argument comes from
+/// without building a shell string; a token that was left unreplaced is an
+/// error, not a literal passed to the tool.
+/// The argument vector a job runs with: tokens filled, then the output path.
+///
+/// A job that names no `{output}` token takes its output as the last argument,
+/// which is how ffmpeg, every encoder and most CLIs read it. Leaving it out ran
+/// the command and wrote nothing: `ffmpeg … -pix_fmt yuv420p` answered "At least
+/// one output file must be specified" and exited 1.
+fn job_arguments(
+    job: &ToolJob,
+    script: Option<&Path>,
+    input: Option<&Path>,
+    output: Option<&Path>,
+) -> Result<Vec<String>, String> {
+    let mut argv = expand_arguments(job.args, script, input, output)?;
+    if !job
+        .args
+        .iter()
+        .any(|argument| argument.contains("{output}"))
+        && let Some(output) = output
+    {
+        argv.push(output.display().to_string());
+    }
+    Ok(argv)
+}
+
+fn expand_arguments(
+    args: &[&str],
+    script: Option<&Path>,
+    input: Option<&Path>,
+    output: Option<&Path>,
+) -> Result<Vec<String>, String> {
+    let script = script.map(|path| path.display().to_string());
+    let input = input.map(|path| path.display().to_string());
+    let output = output.map(|path| path.display().to_string());
+    args.iter()
+        .map(|argument| {
+            let mut argument = (*argument).to_owned();
+            for (token, value) in [
+                ("{script}", script.as_deref()),
+                ("{input}", input.as_deref()),
+                ("{output}", output.as_deref()),
+            ] {
+                if !argument.contains(token) {
+                    continue;
+                }
+                let Some(value) = value else {
+                    return Err(format!("this job needs {token} but nothing filled it"));
+                };
+                argument = argument.replace(token, value);
+            }
+            Ok(argument)
+        })
+        .collect()
+}
+
+/// Write the log header and wrapper, spawn the run detached, and record it.
+/// Every start path ends here, so the record, the wrapper and the reaper are the
+/// same ones whether a button or the CLI asked.
+fn launch(
+    root: &Path,
+    descriptor: &ToolDescriptor,
+    program: &str,
+    argv: Vec<String>,
+    output: Option<PathBuf>,
+) -> Result<CompanionRun, String> {
+    let id = descriptor.id;
+    let directory = root.join(id);
+    let started_at_ms = now_ms();
+    fs::create_dir_all(directory.join("out"))
+        .map_err(|error| format!("{}: {error}", directory.display()))?;
+    let command = display_line(program, &argv);
     let log = directory.join("run.log");
     let script = directory.join(match platform() {
         Platform::Windows => "run.cmd",
@@ -183,9 +338,15 @@ pub fn start_in(root: &Path, id: &str, arguments: &[String]) -> Result<Companion
         format!("$ {command}\n# started by OR in {}\n", directory.display()),
     )
     .map_err(|error| format!("{}: {error}", log.display()))?;
+    // A folder-installed renderer resolves its packages from this folder, so the
+    // wrapper states it rather than relying on the person's PATH.
+    let mut env: Vec<(&str, String)> = Vec::new();
+    if descriptor.project_scoped {
+        env.push((COMPANION_DIR_ENV, directory.display().to_string()));
+    }
     fs::write(
         &script,
-        script_body(&directory, spec.program, &argv, &log, platform())?,
+        script_body(&directory, program, &argv, &log, platform(), &env)?,
     )
     .map_err(|error| format!("{}: {error}", script.display()))?;
     #[cfg(unix)]
@@ -483,6 +644,7 @@ fn script_body(
     args: &[String],
     log: &Path,
     platform: Platform,
+    env: &[(&str, String)],
 ) -> Result<String, String> {
     let mut body = match platform {
         Platform::Windows => String::from("@echo off\r\n"),
@@ -494,6 +656,13 @@ fn script_body(
         _ => format!("cd {} || exit 1\n", quote(&directory.display().to_string())),
     };
     body.push_str(&cd);
+    for (name, value) in env {
+        let assignment = match platform {
+            Platform::Windows => format!("set {name}={value}\r\n"),
+            _ => format!("export {name}={}\n", quote(value)),
+        };
+        body.push_str(&assignment);
+    }
     let line = match platform {
         Platform::Windows => batch_line(program, args, log)?,
         _ => format!(
@@ -594,6 +763,125 @@ mod tests {
         let error = batch_argument("100%.mp4").expect_err("percent must be refused");
         assert!(error.contains("percent sign"), "{error}");
         assert_eq!(batch_argument("plain.mp4").unwrap(), "\"plain.mp4\"");
+    }
+
+    #[test]
+    fn a_job_token_is_filled_from_the_file_that_was_chosen() {
+        let script = Path::new("/root/lottie/render.js");
+        let input = Path::new("/media/badge.json");
+        let output = Path::new("/root/lottie/out/lottie-1.mp4");
+        let args = expand_arguments(
+            &["{script}", "{input}", "{output}", "640"],
+            Some(script),
+            Some(input),
+            Some(output),
+        )
+        .expect("every token is known");
+        assert_eq!(
+            args,
+            vec![
+                "/root/lottie/render.js".to_owned(),
+                "/media/badge.json".to_owned(),
+                "/root/lottie/out/lottie-1.mp4".to_owned(),
+                "640".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_job_that_names_no_output_token_takes_its_output_as_the_last_argument() {
+        // The ffmpeg preset is the case that caught this: without the output
+        // path the command is valid-looking, runs, and writes nothing.
+        let job = ToolJob {
+            program: "ffmpeg",
+            args: &["-y", "-i", "testsrc2"],
+            label: "Encode a test pattern",
+            extension: "mp4",
+            seconds_hint: 20,
+            input: None,
+            script: None,
+        };
+        let argv = job_arguments(&job, None, None, Some(Path::new("/tmp/out.mp4")))
+            .expect("a job without tokens still fills its output");
+        assert_eq!(argv.last().map(String::as_str), Some("/tmp/out.mp4"));
+
+        // A job that places the output itself must not get a second copy.
+        let placed = ToolJob {
+            args: &["{script}", "{input}", "{output}"],
+            ..job
+        };
+        let argv = job_arguments(
+            &placed,
+            Some(Path::new("/tmp/render.js")),
+            Some(Path::new("/tmp/in.json")),
+            Some(Path::new("/tmp/out.mp4")),
+        )
+        .expect("tokens are filled");
+        assert_eq!(
+            argv,
+            vec!["/tmp/render.js", "/tmp/in.json", "/tmp/out.mp4"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_job_token_with_nothing_behind_it_is_an_error_not_a_literal() {
+        let error = expand_arguments(&["{script}", "{input}", "{output}"], None, None, None)
+            .expect_err("an unfilled token must not reach the tool");
+        assert!(error.contains("{script}"), "{error}");
+    }
+
+    #[test]
+    fn a_staged_script_lands_in_the_companion_folder() {
+        let directory = std::env::temp_dir().join("or-process-stage-script");
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+        let script = or_core::ToolScript {
+            file: "render.js",
+            contents: "console.log('staged');\n",
+        };
+        let path = stage_script(&directory, Some(script))
+            .expect("the folder exists")
+            .expect("a script was asked for");
+        assert_eq!(path, directory.join("render.js"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), script.contents);
+        // A second start rewrites nothing it does not have to, and still answers
+        // with the same path.
+        let again = stage_script(&directory, Some(script)).unwrap().unwrap();
+        assert_eq!(again, path);
+        let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn a_folder_installed_job_states_its_own_folder_in_the_wrapper() {
+        let log = Path::new("/root/lottie/run.log");
+        let args = vec!["render.js".to_owned(), "/media/badge.json".to_owned()];
+        let env = vec![(COMPANION_DIR_ENV, "/Users/me/lottie".to_owned())];
+        let unix = script_body(
+            Path::new("/Users/me/lottie"),
+            "node",
+            &args,
+            log,
+            Platform::MacOs,
+            &env,
+        )
+        .unwrap();
+        assert!(
+            unix.contains("export OR_COMPANION_DIR=/Users/me/lottie"),
+            "{unix}"
+        );
+        let windows = script_body(
+            Path::new("C:\\Users\\me\\lottie"),
+            "node",
+            &args,
+            log,
+            Platform::Windows,
+            &env,
+        )
+        .unwrap();
+        assert!(windows.contains("set OR_COMPANION_DIR="), "{windows}");
     }
 
     #[test]

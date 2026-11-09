@@ -41,6 +41,8 @@ class CompanionTool {
     required this.detail,
     required this.launchable,
     this.jobLabel,
+    this.jobInputLabel,
+    this.jobInputExtensions = const <String>[],
   });
 
   factory CompanionTool.fromBridge(rust.ExternalToolView view) {
@@ -67,6 +69,8 @@ class CompanionTool {
       detail: view.detail,
       launchable: view.launchable,
       jobLabel: view.jobLabel,
+      jobInputLabel: view.jobInputLabel,
+      jobInputExtensions: view.jobInputExtensions,
     );
   }
 
@@ -97,7 +101,16 @@ class CompanionTool {
   /// The one-click job this tool offers, when it has one.
   final String? jobLabel;
 
+  /// The file that job cannot start without, when it needs one.
+  final String? jobInputLabel;
+
+  /// Extensions the file dialog offers for that file; empty means any file.
+  final List<String> jobInputExtensions;
+
   bool get ready => state == 'ready';
+
+  /// True when starting this job has to ask for a file first.
+  bool get jobNeedsInput => jobLabel != null && jobInputLabel != null;
 }
 
 /// Loads the catalog and its probe results.
@@ -169,6 +182,15 @@ typedef CompanionRunLoader = Future<Map<String, CompanionRunState>> Function();
 /// Starts a tool's one-click job in the background.
 typedef CompanionRunStarter = Future<CompanionRunState> Function(String id);
 
+/// Starts a job that needs one file, with the file the person picked.
+typedef CompanionJobWithInputStarter = Future<CompanionRunState> Function(
+  String id,
+  String inputPath,
+);
+
+/// Asks the person for the one file a job needs.
+typedef CompanionInputPicker = Future<String?> Function(CompanionTool tool);
+
 /// Stops whatever that tool is running.
 typedef CompanionRunStopper = Future<CompanionRunState> Function(String id);
 
@@ -179,6 +201,15 @@ Future<Map<String, CompanionRunState>> loadCompanionRuns() async {
 
 Future<CompanionRunState> startCompanionJob(String id) async {
   return CompanionRunState.fromBridge(await rust.startCompanionJob(id: id));
+}
+
+Future<CompanionRunState> startCompanionJobWithInput(
+  String id,
+  String inputPath,
+) async {
+  return CompanionRunState.fromBridge(
+    await rust.startCompanionJobWithInput(id: id, inputPath: inputPath),
+  );
 }
 
 Future<CompanionRunState> stopCompanionJob(String id) async {
@@ -200,7 +231,9 @@ class ExternalToolsPanel extends StatefulWidget {
     this.opener,
     this.runLoader = loadCompanionRuns,
     this.runStarter = startCompanionJob,
+    this.runStarterWithInput = startCompanionJobWithInput,
     this.runStopper = stopCompanionJob,
+    this.pickJobInput,
   });
 
   final CompanionToolLoader loader;
@@ -209,7 +242,13 @@ class ExternalToolsPanel extends StatefulWidget {
   final CompanionPageOpener? opener;
   final CompanionRunLoader runLoader;
   final CompanionRunStarter runStarter;
+  final CompanionJobWithInputStarter runStarterWithInput;
   final CompanionRunStopper runStopper;
+
+  /// The file dialog for a job that cannot run without one. Null when the
+  /// surrounding screen has no picker, and then the row says so instead of
+  /// offering a button that cannot finish.
+  final CompanionInputPicker? pickJobInput;
 
   @override
   State<ExternalToolsPanel> createState() => _ExternalToolsPanelState();
@@ -270,9 +309,28 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
 
   Future<void> _startJob(CompanionTool tool) async {
     if (_runBusy.contains(tool.id)) return;
+    // A renderer needs the animation it should render: the dialog is part of
+    // starting the job, so the button is the whole flow and no path is typed.
+    String? inputPath;
+    if (tool.jobNeedsInput) {
+      final pick = widget.pickJobInput;
+      if (pick == null) {
+        setState(
+          () => _error =
+              '${tool.name} needs a ${tool.jobInputLabel} file, and this '
+              'window has no file dialog to ask for one.',
+        );
+        return;
+      }
+      inputPath = await pick(tool);
+      // A cancelled dialog is not an error: nothing was asked to happen.
+      if (inputPath == null || inputPath.isEmpty || !mounted) return;
+    }
     setState(() => _runBusy.add(tool.id));
     try {
-      final run = await widget.runStarter(tool.id);
+      final run = inputPath == null
+          ? await widget.runStarter(tool.id)
+          : await widget.runStarterWithInput(tool.id, inputPath);
       if (!mounted) return;
       setState(() => _runs = {..._runs, tool.id: run});
       _notify('${tool.name}: ${run.detail}');
@@ -909,7 +967,8 @@ class _ToolRow extends StatelessWidget {
             if (tool.jobLabel != null)
               Text(
                 '${tool.jobLabel!}. It runs outside the window, keeps going when '
-                'this panel closes, and stops when you ask it to.',
+                'this panel closes, and stops when you ask it to.'
+                '${tool.jobNeedsInput ? ' Starting asks for the ${tool.jobInputLabel} file it should use, and uses that file where it is.' : ''}',
                 key: ValueKey('companion-tool-${tool.id}-job-label'),
                 style: const TextStyle(
                   color: OrColors.textSecondary,
@@ -930,7 +989,13 @@ class _ToolRow extends StatelessWidget {
                   FilledButton(
                     key: ValueKey('companion-tool-${tool.id}-job-start'),
                     onPressed: runBusy ? null : onStartJob,
-                    child: const Text('Run in the background'),
+                    // The ellipsis is the promise that a dialog follows before
+                    // anything runs; without it the button looks instant.
+                    child: Text(
+                      tool.jobNeedsInput
+                          ? 'Choose a file and run…'
+                          : 'Run in the background',
+                    ),
                   ),
                 if (runBusy) ...[
                   const SizedBox(width: OrSpacing.x2),

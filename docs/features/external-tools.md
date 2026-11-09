@@ -69,11 +69,21 @@ window and dying.
 ## Background runs
 
 A long job — a render, an encode — should not need the window or a terminal.
-Each entry may declare a `job` (program, arguments, a label, the output
-extension); FFmpeg's is a 20-second test pattern so the button does something
-real on a fresh machine. **Run in the background** writes a wrapper script into
-`~/.or/companions/<id>`, starts it detached, and records `process.json` with the
-pid, command, log path, output path and start time. The wrapper appends
+Each entry may declare a `job`: program, arguments, a label, and the output
+extension. FFmpeg's is a 20-second test pattern so the button does something real
+on a fresh machine. The Lottie renderer's needs one file, so its job also
+declares an `input` (what the dialog asks for — "Lottie animation" — and the
+extensions it offers) and a `script`: the renderer OR writes into the companion
+folder. **Choose a file and run…** opens the app's own file dialog, and the
+picked file is handed to the renderer where it lies — OR never copies a source
+the person owns. Arguments may hold `{input}`, `{output}` and `{script}` tokens,
+filled at start, so the catalog — not a button — says what runs.
+
+Either way, a start writes a wrapper script into `~/.or/companions/<id>`, starts
+it detached, and records `process.json` with the pid, command, log path, output
+path and start time. A folder-installed job's wrapper exports
+`OR_COMPANION_DIR`, which is how the renderer finds the packages the panel
+installed for it rather than something on PATH. The wrapper appends
 `OR_EXIT=<code>` to `run.log` after the command, so an exit code survives a
 process that is reaped rather than waited on. The panel polls the record once a
 second, shows the last output line and where the output went, and offers
@@ -83,7 +93,8 @@ happened, not what was hoped: `Finished successfully`, `Failed with exit code N`
 `Stopped after Ns.` (a run stopped on request is not a failure), or `Ended after
 Ns without reporting an exit code`. A finished run keeps the duration it ended
 with. `or tools start|status|stop` operate the same record, so the assistant and
-the panel never disagree.
+the panel never disagree; `or tools start lottie --input PATH` runs the same
+file-based job from the CLI.
 
 ## What counts as a result
 

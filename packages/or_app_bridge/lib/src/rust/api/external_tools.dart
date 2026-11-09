@@ -51,6 +51,18 @@ Future<List<CompanionRunView>> companionRuns() =>
 Future<CompanionRunView> startCompanionJob({required String id}) =>
     RustLib.instance.api.crateApiExternalToolsStartCompanionJob(id: id);
 
+/// Starts a job that needs one file, with the file the person picked.
+///
+/// The file is passed through untouched: OR never copies or moves a source the
+/// person owns. A job that declares no file ignores this and runs as usual.
+Future<CompanionRunView> startCompanionJobWithInput({
+  required String id,
+  required String inputPath,
+}) => RustLib.instance.api.crateApiExternalToolsStartCompanionJobWithInput(
+  id: id,
+  inputPath: inputPath,
+);
+
 /// Stops whatever that tool is running here.
 Future<CompanionRunView> stopCompanionJob({required String id}) =>
     RustLib.instance.api.crateApiExternalToolsStopCompanionJob(id: id);
@@ -182,6 +194,12 @@ class ExternalToolView {
   /// The one-click job this tool offers, when it has one.
   final String? jobLabel;
 
+  /// The file that job must be given first, when it cannot run without one.
+  final String? jobInputLabel;
+
+  /// Extensions the picker offers for that file, without the dot.
+  final List<String> jobInputExtensions;
+
   const ExternalToolView({
     required this.id,
     required this.name,
@@ -208,6 +226,8 @@ class ExternalToolView {
     required this.detail,
     required this.launchable,
     this.jobLabel,
+    this.jobInputLabel,
+    required this.jobInputExtensions,
   });
 
   @override
@@ -236,7 +256,9 @@ class ExternalToolView {
       executable.hashCode ^
       detail.hashCode ^
       launchable.hashCode ^
-      jobLabel.hashCode;
+      jobLabel.hashCode ^
+      jobInputLabel.hashCode ^
+      jobInputExtensions.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -267,5 +289,7 @@ class ExternalToolView {
           executable == other.executable &&
           detail == other.detail &&
           launchable == other.launchable &&
-          jobLabel == other.jobLabel;
+          jobLabel == other.jobLabel &&
+          jobInputLabel == other.jobInputLabel &&
+          jobInputExtensions == other.jobInputExtensions;
 }

@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1926803942;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -2114054289;
 
 // Section: executor
 
@@ -6297,6 +6297,43 @@ fn wire__crate__api__external_tools__start_companion_job_impl(
         },
     )
 }
+fn wire__crate__api__external_tools__start_companion_job_with_input_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "start_companion_job_with_input",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_id = <String>::sse_decode(&mut deserializer);
+            let api_input_path = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::external_tools::start_companion_job_with_input(
+                        api_id,
+                        api_input_path,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__external_tools__stop_companion_job_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -6588,6 +6625,8 @@ impl SseDecode for crate::api::external_tools::ExternalToolView {
         let mut var_detail = <String>::sse_decode(deserializer);
         let mut var_launchable = <bool>::sse_decode(deserializer);
         let mut var_jobLabel = <Option<String>>::sse_decode(deserializer);
+        let mut var_jobInputLabel = <Option<String>>::sse_decode(deserializer);
+        let mut var_jobInputExtensions = <Vec<String>>::sse_decode(deserializer);
         return crate::api::external_tools::ExternalToolView {
             id: var_id,
             name: var_name,
@@ -6614,6 +6653,8 @@ impl SseDecode for crate::api::external_tools::ExternalToolView {
             detail: var_detail,
             launchable: var_launchable,
             job_label: var_jobLabel,
+            job_input_label: var_jobInputLabel,
+            job_input_extensions: var_jobInputExtensions,
         };
     }
 }
@@ -9275,7 +9316,13 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        121 => wire__crate__api__external_tools__stop_companion_job_impl(
+        121 => wire__crate__api__external_tools__start_companion_job_with_input_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        122 => wire__crate__api__external_tools__stop_companion_job_impl(
             port,
             ptr,
             rust_vec_len,
@@ -9544,6 +9591,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::external_tools::ExternalToolV
             self.detail.into_into_dart().into_dart(),
             self.launchable.into_into_dart().into_dart(),
             self.job_label.into_into_dart().into_dart(),
+            self.job_input_label.into_into_dart().into_dart(),
+            self.job_input_extensions.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -11480,6 +11529,8 @@ impl SseEncode for crate::api::external_tools::ExternalToolView {
         <String>::sse_encode(self.detail, serializer);
         <bool>::sse_encode(self.launchable, serializer);
         <Option<String>>::sse_encode(self.job_label, serializer);
+        <Option<String>>::sse_encode(self.job_input_label, serializer);
+        <Vec<String>>::sse_encode(self.job_input_extensions, serializer);
     }
 }
 

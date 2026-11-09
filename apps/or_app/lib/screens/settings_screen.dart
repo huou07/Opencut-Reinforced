@@ -47,6 +47,7 @@ class SettingsScreen extends StatefulWidget {
     this.initialSection = SettingsSection.appearance,
     this.onManageSpeechModels,
     this.assistant,
+    this.pickCompanionInput,
   });
 
   final CoreGateway gateway;
@@ -59,6 +60,13 @@ class SettingsScreen extends StatefulWidget {
   /// The live assistant controller, so Settings can open its dialog instead of
   /// making the user find the panel first.
   final AssistantController? assistant;
+
+  /// The file dialog a companion job uses when it cannot start without a file.
+  ///
+  /// Null on a host with no picker; the companion row then says so rather than
+  /// offering a button that could never finish.
+  final Future<String?> Function(String label, List<String> extensions)?
+  pickCompanionInput;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -268,7 +276,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: OrSpacing.x3),
             const ExportCapabilityPanel(),
             const SizedBox(height: OrSpacing.x3),
-            const ExternalToolsPanel(),
+            ExternalToolsPanel(
+              pickJobInput: widget.pickCompanionInput == null
+                  ? null
+                  : (tool) => widget.pickCompanionInput!(
+                      tool.jobInputLabel ?? 'input',
+                      tool.jobInputExtensions,
+                    ),
+            ),
             const SizedBox(height: OrSpacing.x3),
             const RuntimeSetupPanel(),
           ],

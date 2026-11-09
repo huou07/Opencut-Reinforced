@@ -1720,6 +1720,12 @@ class _NativeProjectPicker implements ProjectFilePicker {
   Future<String?> openCaptionFile() async => null;
 
   @override
+  Future<String?> openCompanionInput({
+    required String label,
+    required List<String> extensions,
+  }) async => null;
+
+  @override
   Future<void> cleanupCaptionFile(String path) async {}
 
   @override

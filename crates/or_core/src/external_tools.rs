@@ -162,12 +162,50 @@ impl CommandSpec {
     }
 }
 
+/// The file a job cannot start without, and the picker that asks for it.
+///
+/// A renderer needs the animation it should render. The panel asks for the file
+/// with the person's own file dialog, so the job never makes anyone type a path
+/// and never guesses one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct JobInput {
+    /// What the person is being asked for, in the row's own words.
+    pub label: &'static str,
+    /// Extensions the dialog offers, without the dot. Empty means any file.
+    pub extensions: &'static [&'static str],
+}
+
+/// The script OR writes into the companion folder before a job runs through
+/// `node`.
+///
+/// The renderers are ordinary Node scripts that resolve their packages from
+/// `OR_COMPANION_DIR`; embedding them here means the app that installs the
+/// packages can also hand over the script that uses them, on every platform and
+/// without a packaging step.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ToolScript {
+    /// Name the script is written under, inside the companion folder.
+    pub file: &'static str,
+    pub contents: &'static str,
+}
+
+/// The Lottie renderer the app hands to a companion folder it installed into.
+///
+/// `scripts/lottie-render/render.js` is the same file the repository tests use;
+/// embedding it keeps the app and the tests on one implementation instead of a
+/// copy that drifts.
+pub const LOTTIE_RENDER_SCRIPT: &str = include_str!("../../../scripts/lottie-render/render.js");
+
 /// A job a person can start from the panel and stop again.
 ///
 /// The catalog states the program and every fixed argument; the caller appends
 /// the one argument that changes per run — where the job writes — so a button
 /// never has to build a shell string. `label` is the button's own text: it says
 /// what the job makes, not how it works.
+///
+/// Arguments may hold three tokens, replaced at start: `{input}` is the file the
+/// person picked, `{output}` the file the job will write, and `{script}` the
+/// path of a staged [`ToolScript`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ToolJob {
     pub program: &'static str,
@@ -178,6 +216,10 @@ pub struct ToolJob {
     /// Roughly how long the job runs, for the panel's progress line. A hint,
     /// never a limit: the job is stopped by the person, not by this number.
     pub seconds_hint: u64,
+    /// Set when the job cannot run without one file from the person.
+    pub input: Option<JobInput>,
+    /// Set when the job runs a script OR wrote into the companion folder.
+    pub script: Option<ToolScript>,
 }
 
 /// How to get the tool on one platform, in the platform's own package manager.
@@ -322,6 +364,8 @@ pub const TOOLS: &[ToolDescriptor] = &[
             label: "Encode a 20-second test pattern",
             extension: "mp4",
             seconds_hint: 20,
+            input: None,
+            script: None,
         }),
         outputs: &[
             OutputKind::Video,
@@ -409,12 +453,27 @@ pub const TOOLS: &[ToolDescriptor] = &[
         runtime: "Node.js and a Chromium browser",
         gui_program: None,
         probe: CommandSpec::new("npx", &["--no-install", "puppeteer-lottie", "--version"]),
-        run: Some(CommandSpec::new(
-            "npx",
-            &["--no-install", "puppeteer-lottie"],
-        )),
+        run: Some(CommandSpec::new("node", &[])),
         package: Some("puppeteer-lottie"),
-        job: None,
+        // The renderer is a script OR writes into the folder it installed the
+        // packages into; `node` runs it with the animation the person picked and
+        // the file the panel names. `OR_COMPANION_DIR` is what lets the script
+        // find `puppeteer-lottie` there rather than on PATH.
+        job: Some(ToolJob {
+            program: "node",
+            args: &["{script}", "{input}", "{output}"],
+            label: "Render a Lottie animation to MP4",
+            extension: "mp4",
+            seconds_hint: 20,
+            input: Some(JobInput {
+                label: "Lottie animation",
+                extensions: &["json"],
+            }),
+            script: Some(ToolScript {
+                file: "render.js",
+                contents: LOTTIE_RENDER_SCRIPT,
+            }),
+        }),
         outputs: &[
             OutputKind::Lottie,
             OutputKind::Video,

@@ -63,6 +63,50 @@ Proved through the real UI: `scripts/ui_scenarios/companion-background-run.json`
 `./target/debug/or tools status` reads the same record the panel wrote — a
 cross-surface check, not two independent claims.
 
+### A renderer that needs a source file runs from the panel too
+
+`b7cb9b89` gave a tool a `job`, but only a job with no input: Lottie and glTF
+declared a `run` line and nothing to press, which left "type the command in a
+terminal" as the only way to render an animation — exactly what the owner ruled
+out. The last increment closes that gap.
+
+- `crates/or_core/src/external_tools.rs` — `ToolJob` gained `input`
+  (`JobInput { label, extensions }`: the one file the person must pick) and
+  `script` (`ToolScript { file, contents }`, the renderer OR stages into the
+  companion folder, compiled in with `include_str!` so there is no second copy
+  to drift). Arguments may hold `{input}`, `{output}` and `{script}`, filled at
+  start. Lottie's job is `node {script} {input} {output}` — "Render a Lottie
+  animation to MP4".
+- `crates/or_tools/src/process.rs` — `start_job(id, input)`: stages the script
+  only when its bytes differ, refuses a job whose input is missing with "…
+  needs a Lottie animation file before it can start. Choose one, then start it
+  again.", writes the wrapper with `export OR_COMPANION_DIR='<folder>'` so the
+  renderer finds the packages the panel installed, and appends the output path
+  for a job that names no `{output}` token.
+- The panel's start button reads **Choose a file and run…** when a dialog
+  follows, and the label says the dialog asks for the animation and uses the
+  file where it lies. The dialog is the app's own picker
+  (`ProjectFilePicker.openCompanionInput`), so the macOS bookmark and sandbox
+  grant are the ones media import already uses. Cancelling is not an error.
+- The CLI has the same job: `or tools start lottie --input PATH`.
+- **Bug found by re-running the older journey, not by a test:** the refactor
+  that introduced `start_job` dropped the output path for a job without a
+  `{output}` token, so FFmpeg's preset ran, printed "At least one output file
+  must be specified" and exited 1 — the row said "Failed with exit code 1" and
+  the `companion-background-run` journey could not find Stop, because the run
+  had already ended. `job_arguments` now appends the output path when the job
+  does not place it, with `a_job_that_names_no_output_token_takes_its_output_as_the_last_argument`
+  covering both shapes.
+- Evidence (macOS, real binaries): `npm install --prefix ~/.or/companions/lottie
+  puppeteer-lottie`; `or tools check lottie` → "ready 1.1.2 — Lottie renderer is
+  installed in OR's companion folder"; `or tools start lottie --input
+  scripts/lottie-render/or-badge.json` → `Finished successfully after 8s`, log
+  ends `rendered …/lottie-1794257056850.mp4`, `OR_EXIT=0`, 17,868 B / 90 frames;
+  journey `scripts/ui_scenarios/companion-lottie-run.json` PASS (`/tmp/or-lottie-run`,
+  tree shows `Installed · 1.1.2`, `Finished successfully after 5s.`,
+  `Writes: …/lottie-<ms>.mp4`); `companion-background-run` PASS again after the
+  output fix (`/tmp/or5-background-run`).
+
 ### "Installed" is now a fact about the folder, and Uninstall empties it
 
 `d107fe71`. Root cause, found by reading `probe_tool`: a `project_scoped`
@@ -301,17 +345,17 @@ typing a command, and the panel shows start/stop plus the last output line.
 
 Status as of `d85b55fe`, stated as what was actually checked:
 
-1. **Companion UI — mostly PASS, one honest gap.** Setup, install into OR's
-   folder, start/stop/background, CLI access for the assistant, and uninstall
-   that also removes the folder are all implemented and proven by journeys on
-   macOS. **GAP:** the panel's "Run in the background" exists only where the
-   catalog declares a `job` (FFmpeg, "Encode a 20-second test pattern"); Lottie
-   and glTF have a `run` command but no `job`, so no start button appears for
-   them, and the panel deliberately has no arguments box (a box asking for a
-   command line is the terminal with extra steps). Making Lottie runnable from
-   the panel needs a file picker for the animation and the render script staged
-   into the companion folder — designed, not built. The CLI path
-   (`or tools start lottie -- <args>`) works today.
+1. **Companion UI — PASS for setup, install, start, stop, background, uninstall
+   and the CLI, with one remaining gap.** Four journeys prove the surfaces on
+   macOS: `companion-tools-catalog`, `companion-install-uninstall`,
+   `companion-background-run` (FFmpeg's 20-second job, started and stopped from
+   the panel) and `companion-lottie-run` (a renderer that needs a source file:
+   the dialog asks for it, the render runs in the background, the row names the
+   file it wrote). **GAP:** the glTF renderer still has no `job`, because its
+   output is a PNG directory rather than one file — a job contract of one output
+   file cannot describe it honestly, so today it is `or tools start gltf -- …`
+   from the CLI only. Closing it means letting a job declare an output folder
+   and a follow-up step that turns the frames into a clip.
 2. **Platform-native technology layers — PASS** (see the section below); what
    remains is only UI copy review, and the copy now names measured engines.
 3. **Real-project benchmarks — PASS, all nine cells and all traces.** The

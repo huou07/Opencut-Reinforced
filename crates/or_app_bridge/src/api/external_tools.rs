@@ -47,6 +47,10 @@ pub struct ExternalToolView {
     pub launchable: bool,
     /// The one-click job this tool offers, when it has one.
     pub job_label: Option<String>,
+    /// The file that job must be given first, when it cannot run without one.
+    pub job_input_label: Option<String>,
+    /// Extensions the picker offers for that file, without the dot.
+    pub job_input_extensions: Vec<String>,
 }
 
 /// What happened when a person asked to open a companion.
@@ -96,6 +100,21 @@ fn view(descriptor: &ToolDescriptor, platform: Platform) -> ExternalToolView {
         executable: status.executable,
         detail: status.detail,
         job_label: descriptor.job.map(|job| job.label.to_owned()),
+        job_input_label: descriptor
+            .job
+            .and_then(|job| job.input)
+            .map(|input| input.label.to_owned()),
+        job_input_extensions: descriptor
+            .job
+            .and_then(|job| job.input)
+            .map(|input| {
+                input
+                    .extensions
+                    .iter()
+                    .map(|ext| (*ext).to_owned())
+                    .collect()
+            })
+            .unwrap_or_default(),
     }
 }
 
@@ -195,6 +214,17 @@ pub fn start_companion_job(id: String) -> Result<CompanionRunView, String> {
     process::start(&id, &[]).map(run_view)
 }
 
+/// Starts a job that needs one file, with the file the person picked.
+///
+/// The file is passed through untouched: OR never copies or moves a source the
+/// person owns. A job that declares no file ignores this and runs as usual.
+pub fn start_companion_job_with_input(
+    id: String,
+    input_path: String,
+) -> Result<CompanionRunView, String> {
+    process::start_job(&id, Some(std::path::Path::new(&input_path))).map(run_view)
+}
+
 /// Stops whatever that tool is running here.
 pub fn stop_companion_job(id: String) -> Result<CompanionRunView, String> {
     process::stop(&id).map(run_view)
@@ -229,6 +259,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_job_that_needs_a_file_says_which_file() {
+        let tools = list_external_tools();
+        let lottie = tools
+            .iter()
+            .find(|tool| tool.id == "lottie")
+            .expect("the Lottie renderer is in the catalog");
+        assert_eq!(
+            lottie.job_input_label.as_deref(),
+            Some("Lottie animation"),
+            "the row must ask for the animation by name"
+        );
+        assert_eq!(lottie.job_input_extensions, vec!["json".to_owned()]);
+        let ffmpeg = tools
+            .iter()
+            .find(|tool| tool.id == "ffmpeg")
+            .expect("ffmpeg is in the catalog");
+        assert!(
+            ffmpeg.job_input_label.is_none(),
+            "a job that needs nothing must not ask for a file"
+        );
     }
 
     #[test]

@@ -10,6 +10,8 @@ CompanionTool _tool({
   bool projectScoped = false,
   String? installCommand = 'sudo apt install blender',
   String? jobLabel,
+  String? jobInputLabel,
+  List<String> jobInputExtensions = const <String>[],
   String summary = 'Build a 3D scene and render frames for the timeline.',
 }) {
   return CompanionTool(
@@ -35,6 +37,8 @@ CompanionTool _tool({
     detail: 'blender: command not found',
     launchable: launchable,
     jobLabel: jobLabel,
+    jobInputLabel: jobInputLabel,
+    jobInputExtensions: jobInputExtensions,
   );
 }
 
@@ -46,7 +50,9 @@ Widget _host({
   Future<void> Function(String)? opener,
   CompanionRunLoader? runLoader,
   CompanionRunStarter? runStarter,
+  CompanionJobWithInputStarter? runStarterWithInput,
   CompanionRunStopper? runStopper,
+  CompanionInputPicker? pickJobInput,
 }) {
   return MaterialApp(
     home: Scaffold(
@@ -69,6 +75,18 @@ Widget _host({
                 detail: 'Running for 0s as process 42.',
                 output: null,
               ),
+          runStarterWithInput:
+              runStarterWithInput ??
+              (id, inputPath) async => const CompanionRunState(
+                running: true,
+                pid: 43,
+                elapsedSeconds: 0,
+                exitCode: null,
+                lastLine: '',
+                detail: 'Running for 0s as process 43.',
+                output: null,
+              ),
+          pickJobInput: pickJobInput,
           runStopper:
               runStopper ??
               (id) async => const CompanionRunState(
@@ -352,5 +370,68 @@ void main() {
       find.byKey(const ValueKey('companion-tool-blender-job-start')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('a job that needs a file asks for it before it runs', (
+    tester,
+  ) async {
+    String? asked;
+    (String, String)? started;
+    await tester.pumpWidget(
+      _host(
+        tools: [
+          _tool(
+            id: 'lottie',
+            state: 'ready',
+            version: '1.2.3',
+            jobLabel: 'Render a Lottie animation to MP4',
+            jobInputLabel: 'Lottie animation',
+            jobInputExtensions: const ['json'],
+          ),
+        ],
+        pickJobInput: (tool) async {
+          asked = tool.jobInputLabel;
+          return '/media/badge.json';
+        },
+        runStarterWithInput: (id, inputPath) async {
+          started = (id, inputPath);
+          return const CompanionRunState(
+            running: true,
+            pid: 43,
+            elapsedSeconds: 0,
+            exitCode: null,
+            lastLine: '',
+            detail: 'Running for 0s as process 43.',
+            output: '/Users/me/.or/companions/lottie/out/lottie-1.mp4',
+          );
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('companion-tool-lottie')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('companion-tool-lottie-job-start')),
+      findsOneWidget,
+    );
+    // The ellipsis is the whole promise: a dialog comes first.
+    expect(find.text('Choose a file and run…'), findsOneWidget);
+    expect(
+      find.textContaining('Starting asks for the Lottie animation file'),
+      findsOneWidget,
+    );
+
+    final start = find.byKey(const ValueKey('companion-tool-lottie-job-start'));
+    await tester.ensureVisible(start);
+    await tester.pump();
+    await tester.tap(start);
+    // The run polls once a second, so never settle while it is live.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(asked, 'Lottie animation');
+    expect(started, ('lottie', '/media/badge.json'));
+    expect(find.text('Running for 0s as process 43.'), findsOneWidget);
   });
 }

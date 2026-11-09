@@ -20,6 +20,14 @@ abstract interface class ProjectFilePicker {
     required ExportProfile profile,
   });
   Future<String?> openCaptionFile();
+
+  /// Asks for the one file a companion job cannot run without.
+  ///
+  /// The file is used where it is: OR never copies a source the person owns.
+  Future<String?> openCompanionInput({
+    required String label,
+    required List<String> extensions,
+  });
   Future<void> cleanupCaptionFile(String path);
   Future<String?> saveCaptionPath({required String suggestedName});
   Future<void> publishCaptionPath(String path);
@@ -180,6 +188,29 @@ class FileSelectorProjectPicker implements ProjectFilePicker {
         : await getDirectoryPath(confirmButtonText: 'Import Folder');
     if (path == null) return const [];
     return enumerateMediaFolderSources(Directory(path));
+  }
+
+  @override
+  Future<String?> openCompanionInput({
+    required String label,
+    required List<String> extensions,
+  }) async {
+    if (!isSupported) return null;
+    if (Platform.isMacOS) {
+      await _restoreMacFileAccess();
+      return _invokeMacFileAccess<String>('openCompanionInput', {
+        'label': label,
+        'extensions': extensions,
+      });
+    }
+    final file = extensions.isEmpty
+        ? await openFile()
+        : await openFile(
+            acceptedTypeGroups: [
+              XTypeGroup(label: label, extensions: extensions),
+            ],
+          );
+    return file?.path;
   }
 
   @override
@@ -521,6 +552,16 @@ class AndroidSafProjectPicker implements ProjectFilePicker {
         'Android export storage is unavailable.',
       );
     }
+  }
+
+  @override
+  Future<String?> openCompanionInput({
+    required String label,
+    required List<String> extensions,
+  }) async {
+    // Companion tools run on a desktop, where their installer is available; the
+    // Android picker has nothing to offer a job that needs one.
+    return null;
   }
 
   @override

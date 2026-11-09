@@ -917,6 +917,11 @@ class _AppShellState extends State<AppShell> {
       initialSection: _settingsInitialSection,
       onManageSpeechModels: _activeSession == null ? null : _manageSpeechModel,
       assistant: _assistant,
+      // A companion renderer asks for its source file through the app's own
+      // picker, so the sandbox grant and the bookmark are the ones media import
+      // already uses.
+      pickCompanionInput: (label, extensions) => widget.projectFilePicker
+          .openCompanionInput(label: label, extensions: extensions),
     ),
     AppDestination.editorPreview =>
       _activeSession == null

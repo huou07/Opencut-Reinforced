@@ -8210,6 +8210,10 @@ class _FakeProjectPicker implements ProjectFilePicker {
   String? savePath;
   String? exportPath;
   String? captionPath;
+  String? companionInputPath;
+  int companionInputCalls = 0;
+  String? lastCompanionInputLabel;
+  List<String>? lastCompanionInputExtensions;
   String? syncFailureMessage;
   int openCalls = 0;
   int mediaOpenCalls = 0;
@@ -8281,6 +8285,17 @@ class _FakeProjectPicker implements ProjectFilePicker {
   Future<String?> openCaptionFile() async {
     captionOpenCalls++;
     return captionPath;
+  }
+
+  @override
+  Future<String?> openCompanionInput({
+    required String label,
+    required List<String> extensions,
+  }) async {
+    companionInputCalls++;
+    lastCompanionInputLabel = label;
+    lastCompanionInputExtensions = extensions;
+    return companionInputPath;
   }
 
   @override

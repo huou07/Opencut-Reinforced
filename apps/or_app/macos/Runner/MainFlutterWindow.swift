@@ -87,6 +87,22 @@ private final class MacOSScopedFileAccessPlugin: NSObject, FlutterPlugin {
         bookmarkParentDirectory: false,
         result: result
       )
+    case "openCompanionInput":
+      // One file a companion job needs — the animation it renders. The picker
+      // offers only the extensions the catalog states, and the bookmark this
+      // stores is what lets the renderer read the file after the panel closes.
+      let arguments = call.arguments as? [String: Any]
+      let extensions = arguments?["extensions"] as? [String] ?? []
+      let contentTypes = extensions.compactMap {
+        UTType(filenameExtension: $0)
+      }
+      openPanel(
+        canChooseDirectories: false,
+        allowsMultipleSelection: false,
+        contentTypes: contentTypes.isEmpty ? nil : contentTypes,
+        bookmarkParentDirectory: false,
+        result: result
+      )
     case "openMediaFolder":
       openPanel(
         canChooseDirectories: true,

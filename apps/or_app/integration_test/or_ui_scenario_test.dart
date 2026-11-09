@@ -1444,9 +1444,16 @@ class _FixturePicker extends FileSelectorProjectPicker {
         projectFixture ??= source.path;
         continue;
       }
-      if (copied != null) continue;
+      if (copied != null && companionInput != null) continue;
       final target = '${directory.path}/${source.uri.pathSegments.last}';
       source.copySync(target);
+      // A JSON fixture is the file a companion job renders, not media: it is
+      // what the file dialog answers, so the start button can be driven.
+      if (source.path.toLowerCase().endsWith('.json')) {
+        companionInput ??= target;
+        continue;
+      }
+      if (copied != null) continue;
       // A companion tool's record belongs to the file it describes, so picking
       // the file picks its provenance with it. Copying the media alone would
       // make a rendered result look like a plain import in the library.
@@ -1480,6 +1487,19 @@ class _FixturePicker extends FileSelectorProjectPicker {
   /// The caption import journey needs a real SubRip file the review dialog
   /// can read. The fixture picker writes one into the scenario directory so
   /// the import runs through the real preview and import commands.
+  /// What the companion file dialog answers, and which file it was asked for.
+  String? companionInput;
+  String? companionInputAsked;
+
+  @override
+  Future<String?> openCompanionInput({
+    required String label,
+    required List<String> extensions,
+  }) async {
+    companionInputAsked = '$label (${extensions.join(',')})';
+    return companionInput;
+  }
+
   @override
   Future<String?> openCaptionFile() async {
     final path = '${directory.path}/scenario-captions.srt';
