@@ -189,3 +189,14 @@ widget tree on the same desktop.
 the 64x64 probe succeeds; `or_core::h264_canvas_floor` records that floor and
 `apply_canvas_floor` excludes the candidate for a smaller canvas, so the plan
 falls through instead of failing at open. FFV1/PCM and WebM have no such floor.
+
+## Per-platform encoder candidates (2026-11-09)
+
+The plan and the failure message name only encoders the package can contain:
+VideoToolbox and bundled software H.264 on macOS; Media Foundation, NVENC, OpenH264
+and bundled software H.264 on Windows; VAAPI, NVENC, OpenH264 and bundled software
+H.264 on Linux. A single list for every platform used to make a failed macOS export
+answer "looked for h264_videotoolbox, h264_nvenc, h264_mf, h264_vaapi, h264_open,
+libx264", i.e. it advertised Media Foundation and VAAPI on a host that has neither.
+`libx264` stays on every list because it is a bundled software encoder rather than a
+vendor path; the probe reports it missing where a build omits it.

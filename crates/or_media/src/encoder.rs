@@ -44,14 +44,27 @@ const VP9_MAX_THREADS: usize = 16;
 /// through the encoder. QSV and AMF stay out: QSV needs the oneVPL dispatcher
 /// on top of a VAAPI device, AMF needs AMD's headers, and on Windows Media
 /// Foundation already drives the same hardware for both vendors.
-const H264_ENCODER_CANDIDATES: &[&str] = &[
-    "h264_videotoolbox",
-    "h264_nvenc",
-    "h264_mf",
-    "h264_vaapi",
-    "h264_open",
-    "libx264",
-];
+/// The H.264 encoders this build may plan for, restricted to the technology the
+/// operating system actually has.
+///
+/// One list for every platform used to be simpler and dishonest: a macOS build
+/// answered a failed export with "looked for h264_videotoolbox, h264_nvenc,
+/// h264_mf, h264_vaapi, h264_open, libx264", naming Media Foundation and VAAPI
+/// it can never contain. The set now matches the package: VideoToolbox on
+/// macOS, Media Foundation and NVENC on Windows, VAAPI and NVENC on Linux.
+/// `libx264` stays on every list because it is a bundled software encoder, not
+/// a vendor path, and the probe reports it missing where the build omits it.
+#[cfg(target_os = "macos")]
+const H264_ENCODER_CANDIDATES: &[&str] = &["h264_videotoolbox", "libx264"];
+
+#[cfg(target_os = "windows")]
+const H264_ENCODER_CANDIDATES: &[&str] = &["h264_nvenc", "h264_mf", "h264_open", "libx264"];
+
+#[cfg(target_os = "linux")]
+const H264_ENCODER_CANDIDATES: &[&str] = &["h264_vaapi", "h264_nvenc", "h264_open", "libx264"];
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+const H264_ENCODER_CANDIDATES: &[&str] = &["h264_open", "libx264"];
 
 /// Surfaces the VAAPI pool holds before it has to grow. One frame is in
 /// flight per rendered frame and the encoder may hold a few, so a short runway
@@ -1616,6 +1629,48 @@ mod quality_tests {
         ExportQuality, FfmpegExportProfile, H264_ENCODER_CANDIDATES, describe_export_capability,
         nvenc_preset, vaapi_quality, video_bitrate, vp9_settings,
     };
+
+    /// The plan and the failure message name only technology this operating
+    /// system can contain. A macOS build answered a failed export with
+    /// "looked for h264_videotoolbox, h264_nvenc, h264_mf, h264_vaapi …" —
+    /// Media Foundation and VAAPI on a machine that has neither.
+    #[test]
+    fn the_candidate_list_names_only_this_platforms_technology() {
+        #[cfg(target_os = "macos")]
+        {
+            assert!(H264_ENCODER_CANDIDATES.contains(&"h264_videotoolbox"));
+            for foreign in ["h264_mf", "h264_vaapi", "h264_nvenc"] {
+                assert!(
+                    !H264_ENCODER_CANDIDATES.contains(&foreign),
+                    "{foreign} is not macOS technology"
+                );
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            assert!(H264_ENCODER_CANDIDATES.contains(&"h264_mf"));
+            assert!(H264_ENCODER_CANDIDATES.contains(&"h264_nvenc"));
+            for foreign in ["h264_videotoolbox", "h264_vaapi"] {
+                assert!(
+                    !H264_ENCODER_CANDIDATES.contains(&foreign),
+                    "{foreign} is not Windows technology"
+                );
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            assert!(H264_ENCODER_CANDIDATES.contains(&"h264_vaapi"));
+            assert!(H264_ENCODER_CANDIDATES.contains(&"h264_nvenc"));
+            for foreign in ["h264_videotoolbox", "h264_mf"] {
+                assert!(
+                    !H264_ENCODER_CANDIDATES.contains(&foreign),
+                    "{foreign} is not Linux technology"
+                );
+            }
+        }
+        // Software H.264 is the floor every build keeps; it is not a vendor path.
+        assert!(H264_ENCODER_CANDIDATES.contains(&"libx264"));
+    }
 
     #[test]
     fn quality_spends_more_encoding_time_and_bytes_than_speed() {
