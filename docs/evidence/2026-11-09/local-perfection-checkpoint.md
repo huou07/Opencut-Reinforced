@@ -393,7 +393,24 @@ Acceptance: a fresh macOS/Debian/Windows host with no Node renderer installed
 can go from an empty project to a Lottie clip inserted in the timeline without
 typing a command, and the panel shows start/stop plus the last output line.
 
-### The UI names the encoder it actually measured
+### Two journeys that could only pass once
+
+Widening the walk exposed a journey that had never run twice on one machine.
+`library-first-run` assumed the first-run panel was on screen; the panel is
+dismissed once and remembered in `<app support>/welcome.json`, so a second run
+on the same profile failed at step 2 (`no widget matched {key: home-welcome}`) —
+on Debian, where an earlier journey had dismissed it. `library-tour` already
+handled this by bringing the panel back through the command palette ("Show the
+Introduction"), so the first-run journey now does the same. Its last step also
+waited for the text "Untitled" after typing a project name, which the template
+flow never shows; it waits for the name it typed.
+
+This is a test defect, not a product defect: nothing in the app was wrong, and
+the panel is still dismissed once by design (with the palette as the way back).
+The fix is recorded because "a journey that only passes on a machine that has
+never run it" is exactly the kind of green that hides a broken state.
+
+
 
 The native-layer item had one open question — whether the copy still claimed
 something the build does not do. It does not, and this pass proved it on each
