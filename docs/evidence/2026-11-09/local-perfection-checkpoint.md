@@ -101,6 +101,20 @@ still work through the real UI.
 `469734b1` — the setup button reads `Setting up…` while it runs instead of
 sitting disabled with an unchanged label for the length of an npm download.
 
+### Real-project benchmark: blocked on a silent run, not on the project
+
+`export_project_benchmark` (`crates/or_app_bridge/src/preview.rs:5345`, `#[ignore]`)
+was run three times with `OR_PROJECT_BENCH=/Users/meomeo/Movies/13.orproj` and
+`OR_PROJECT_BENCH_PROFILE=mp4|webm|mkv`, `--ignored --nocapture`, with
+`DYLD_FALLBACK_LIBRARY_PATH` pointing at the packaged FFmpeg. Each run exits 0
+and writes **no output at all** — not even the harness's own `running N tests`
+line — so no `OR_PROJECT_BENCH` row exists yet and no number from this attempt
+may be quoted. Scripts kept: `/tmp/projbench.sh` (three profiles),
+`/tmp/projbench_one.sh <profile>`. Next step is to run the filter explicitly
+(`cargo test -p or_app_bridge --lib -- --ignored --nocapture export_project_benchmark`)
+and read `/tmp/projbench-<profile>.log`, or to add a one-line `println!` at the
+top of the test to prove it is entered.
+
 ## Next increment: companion UI, start to finish
 
 What exists today: `Set up here` / `Run setup again` and `Uninstall` in
