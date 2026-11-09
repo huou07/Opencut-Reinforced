@@ -1,17 +1,143 @@
 # Local perfection pass — checkpoint
 
-Last updated: 2026-11-09, 23:5x (Asia/Saigon). Base revision when the pass began:
-`50d20202bf` on `main`, all three hosts synced. This increment is committed
-locally as `1a452613` and is **not** pushed and **not** synced to Debian or
-Windows yet; `main` and `origin/main` still point at `50d20202bf`. **Nothing in this pass has been
-pushed, tagged or published.** The mission is local-only until the owner says
-the result is complete.
+Last updated: 2026-11-10, 03:0x (Asia/Saigon). Base revision when the pass began:
+`50d20202bf` on `main`. This increment is local commits `3131a8f5` … `d85b55fe`
+(nineteen commits) and is **not** pushed and **not** synced as a release;
+`main` and `origin/main` still point at `50d20202bf`. macOS, Debian and Windows
+working copies are all at `d85b55fe`. **Nothing in this pass has been pushed,
+tagged or published.** The mission is local-only until the owner says the result
+is complete.
 
-Goal: `goal-cf6a8457-045c-4f3c-afa5-3250bf56f145` (aegis), six work items —
-native SVG, honest companion catalog with a full in-app UI (one-click setup,
-on/off, uninstall), per-platform native technology layers, another full UI/UX
-bug pass on three hosts, benchmarks of every export format on the real project
-`/Users/meomeo/Movies/13.orproj`, and no release while anything is open.
+Goal: `goal-e4b3df2e-bec5-4850-b2ca-33a325276947` (aegis; re-created this session
+after `goal-cf6a8457-045c-4f3c-afa5-3250bf56f145` could not be resumed), six work
+items — native SVG, honest companion catalog with a full in-app UI (one-click
+setup, on/off, uninstall), per-platform native technology layers, another full
+UI/UX bug pass on three hosts, benchmarks of every export format on the real
+project `/Users/meomeo/Movies/13.orproj`, and no release while anything is open.
+
+## 2026-11-10 increment: a companion you can start, and the three-host rows
+
+### A companion now runs in the background, from the panel or the CLI
+
+The catalog could only describe a tool; nothing in it owned a process, so
+"start / stop / leave it running" had no meaning. `b7cb9b89` adds one:
+
+- `crates/or_core/src/external_tools.rs` — `ToolDescriptor.run` (the tool's own
+  command line, distinct from `probe`) and `ToolDescriptor.job`
+  (`ToolJob { program, args, label, extension, seconds_hint }`) for a tool that
+  can do something with no input file. FFmpeg's preset is "Encode a 20-second
+  test pattern" (`testsrc2`, 720p30, libx264 veryfast, `-re` so it really lasts
+  20 s and a Stop can land mid-run). `gltf` has neither (the `three` package has
+  no CLI), `lottie` and `node` have `run` but no `job`.
+- `crates/or_tools/src/process.rs` (new) — `<root>/<id>/process.json` holds
+  `{id, pid, command, log, output, started_at_ms, ended_at_ms, stopped}`; the
+  child runs through a generated wrapper (`run.sh` / `run.cmd`) that `cd`s into
+  the companion folder, appends to `run.log`, and writes `OR_EXIT=<code>`, so an
+  exit code survives the process that wrote it. A reaper thread records the end;
+  `stop` TERMs the children (`pgrep -P`) and then the wrapper. Root is
+  `$OR_COMPANION_ROOT` else `~/.or/companions` on every platform, chosen so the
+  app, the CLI and an agent agree without knowing a bundle identifier.
+- `crates/or_tools/src/lib.rs` — `run_tool` uses `descriptor.run` and keeps its
+  prefix arguments. Before this, `or tools run lottie a.json b.mp4` executed the
+  *probe* command with the caller's arguments, i.e. `npx a.json`, silently.
+- `or tools start <id> [-- args…]`, `or tools status [<id>]`, `or tools stop
+  <id>` (`crates/or_cli/src/main.rs`, all `--json`) let the assistant drive the
+  same process the panel drives.
+- Bridge + panel: `CompanionRunView`, `companion_runs`, `start_companion_job`,
+  `stop_companion_job`; the details pane gained a "Background run" block
+  (`companion-tool-<id>-job-label`, `-job-start`, `-job-stop`, `-job-state`,
+  `-job-last-line`, `-job-output`) polling once a second while a run is live.
+
+The result sentences are the evidence of intent: `Running for 3s as process 42.`
+· `Stopped after 3s.` · `Finished successfully after 12s.` · `Failed with exit
+code 2 after 1s.` · `Ended after 5s without reporting an exit code; the process
+was killed.` ffmpeg exits 255 on SIGTERM, so an arrested run first read as
+"Stopped with exit code 255" — a failure the tool did not choose. `mark_end`
+now stores *why* the run ended and `describe` reports a stop as a stop.
+
+Proved through the real UI: `scripts/ui_scenarios/companion-background-run.json`
+(Settings → Resources → FFmpeg → start → stop) reports `RESULT: OR_UI=PASS`
+(`/tmp/or-companion-run{,2,3}`), the semantics tree shows `Stopped after 3s.`,
+`Last line: Exiting normally, received signal 15.`,
+`Writes: /Users/meomeo/.or/companions/ffmpeg/out/ffmpeg-<ms>.mp4`, and
+`./target/debug/or tools status` reads the same record the panel wrote — a
+cross-surface check, not two independent claims.
+
+### "Installed" is now a fact about the folder, and Uninstall empties it
+
+`d107fe71`. Root cause, found by reading `probe_tool`: a `project_scoped`
+descriptor answered `ProjectScoped` **without running any probe**, so a
+one-click install into the panel's own folder could never read as installed —
+the row kept asking the owner to run the command in a project folder.
+
+- `CommandRunner::run_in(program, args, directory)` (defaulted), new
+  `probe_tool_in(descriptor, platform, runner, directory)`; `or_tools::probe`
+  passes `~/.or/companions/<id>` for folder-scoped tools and probes there.
+  No folder → `ProjectScoped` (the honest "nothing set up yet"), stated but
+  absent folder → `Missing` naming that folder, existing folder → a real probe.
+- `removalFor` gained `projectScoped`/`directory`: a folder install is removed
+  with `npm uninstall --prefix "<dir>"`, and the folder npm leaves behind (a
+  `{}` package.json) is deleted, because the row promises the install goes.
+- Row actions are exclusive (Setup only while not installed, Uninstall only
+  while installed), the label for a folder install reads `Installed · <version>`
+  rather than `Ready`, and the row keeps printing the tool's own summary line —
+  so an installed row still says what the tool is for.
+- Journey `scripts/ui_scenarios/companion-install-uninstall.json` (glTF, ~0.8 s
+  install) PASS twice: `/tmp/or-install-uninstall` (first run exposed the
+  leftover folder) and `/tmp/or-install-uninstall2` (tree: `Installed · 0.187.0`
+  → after Uninstall, "not set up for this app yet"; `~/.or/companions/` left
+  holding only `ffmpeg`).
+
+### The owner's project, three hosts, three formats
+
+`d85b55fe` writes the column into `docs/reference/export-performance.md`, with a
+traced row per format per host. 9000 frames, 1920×1080, Quality:
+
+| Host | MP4 H.264/AAC | WebM VP9/Opus (Quality) | FFV1/PCM |
+|---|---|---|---|
+| macOS | 89.9–121.4 fps | 13.1 (Speed 14.4) | 13.2 |
+| Debian | 77.3 | 13.7 | 14.6 |
+| Windows | 33.3 | 6.3 | 5.9 |
+
+Stage medians (same rows, `OR_EXPORT_TRACE=1`) attribute them: MP4 is
+decode-bound on all three (decode 5.6 / 11.0 / 27.3 ms; the hardware encoder is
+0.3 / 2.3 / 3.2 ms, so the Windows row at 30 ms per frame is 90% of its decode
+ceiling — the earlier "software MFT" explanation was wrong and is corrected in
+the page). VP9 and FFV1 are encoder-bound on Debian and Windows; on macOS the
+four stage clocks cover only 58–60% of the frame, i.e. ~30 ms per frame happens
+where the clocks do not look, which is why a 3× faster encoder still lands at
+13.1 fps. Non-MP4 rows also pay 3–13 ms of compose per frame against 0.7–1.3 ms
+on MP4 — the largest unexplained cost found. Each host's improvement list names
+the measurement that would settle it; nothing from that list is implemented.
+
+### Walking the app as a user, on the hosts that have a session
+
+macOS: eleven journeys PASS (`/tmp/or-walk/…`): `ui-audit-chrome` 27/27,
+`ui-audit-editor` 36/36, `ui-audit-inspector` 28/28, `editor-journey` 54/54,
+`compact-editor-journey` 35/35 at 320×440, `export-formats` 32/32,
+`export-encode`, `library-tour`, `workspace-layout`, `shortcut-sheet`,
+`companion-tools-catalog`. A tree scan over those reports found no overflow
+text and no desktop tap target under 44 — except in the compact layout, where
+the guided row offered the beginner a 68×18 action and a 26×26 dismiss. Fixed
+in `b5251e85`: `EditorGuidedBar` takes `compact` from the editor width and uses
+`OrTouchTargets.comfortable` (44) there, 26 on the desktop toolbar where the
+pointer density is intended; two widget tests pin both, and
+`compact-editor-journey`, `guided-beginner` and `editor-journey` re-pass
+(`/tmp/or-guided-compact`, `/tmp/or-guided-desktop`, `/tmp/or-editor-regress`).
+
+Debian: four journeys PASS through a headless weston session
+(`OR_UI_WAYLAND_DISPLAY=or-wayland`, `--target linux`): `editor-journey`,
+`companion-tools-catalog`, `export-formats`, `compact-editor-journey`
+(`/tmp/or-debwalk/<name>/`).
+
+Windows: three journeys PASS in the session-0 desktop through
+`schtasks /IT` + `win_ui_run.ps1` (`--target windows`): `editor-journey` (54
+steps), `companion-tools-catalog` (21), `export-formats`. Reports under
+`C:\Users\hp\ui-ev-<tag>\report.json`, logs `C:\Users\hp\ui-<tag>.log`.
+The first attempt failed on every scenario because the wrapper passed
+`editor-journey` without `.json` and `win_ui_run.ps1` appends nothing — the
+harness answered "no such scenario file" in 0.3 s, which is the shape a silent
+walk failure takes; the second run passed all three.
 
 ## Done in this increment
 
@@ -161,22 +287,34 @@ typing a command, and the panel shows start/stop plus the last output line.
 
 ## Still open (the rest of the goal)
 
-1. **Companion UI completeness.** Setup/Uninstall exist
-   (`apps/or_app/lib/updates/companion_setup.dart`, keys
-   `companion-tool-<id>-setup` / `-remove`); start/stop and background state do
-   not exist yet, and the Lottie/glTF sidecars still ask the owner to install
-   npm packages. Needs a real one-click path (bundled renderer or an in-app
-   install with progress, start, stop and remove).
-2. **Platform-native technology layers.** `crates/or_core/src/hardware.rs` and
-   `crates/or_media/src/encoder.rs` describe every platform's encoders
-   everywhere; gate the candidate and probe lists by `cfg!(target_os)` so macOS
-   build = Metal/VideoToolbox, Linux = VAAPI/Vulkan/OpenGL, Windows = Media
-   Foundation/DXVA/NVENC, and the messages stop naming technology the OS cannot
-   have.
-3. **Real-project benchmarks on three hosts.** `/Users/meomeo/Movies/13.orproj`
-   (93 media, FFV1 video + caption + audio) through MP4 H.264/AAC, WebM
-   VP9/Opus and FFV1/PCM, with stage splits, on macOS M5, Debian and Windows.
-4. **Full UI/UX pass again** on the three hosts after the changes above.
+Status as of `d85b55fe`, stated as what was actually checked:
+
+1. **Companion UI — mostly PASS, one honest gap.** Setup, install into OR's
+   folder, start/stop/background, CLI access for the assistant, and uninstall
+   that also removes the folder are all implemented and proven by journeys on
+   macOS. **GAP:** the panel's "Run in the background" exists only where the
+   catalog declares a `job` (FFmpeg, "Encode a 20-second test pattern"); Lottie
+   and glTF have a `run` command but no `job`, so no start button appears for
+   them, and the panel deliberately has no arguments box (a box asking for a
+   command line is the terminal with extra steps). Making Lottie runnable from
+   the panel needs a file picker for the animation and the render script staged
+   into the companion folder — designed, not built. The CLI path
+   (`or tools start lottie -- <args>`) works today.
+2. **Platform-native technology layers — PASS** (see the section below); what
+   remains is only UI copy review, and the copy now names measured engines.
+3. **Real-project benchmarks — PASS, all nine cells and all traces.** The
+   Windows FFV1 trace landed last (`decode 23.20 / compose 7.58 / encode 112.28`,
+   `fps=5.7`), so every host × format row has a stage attribution.
+4. **Full UI/UX pass — all three hosts walked.** Fifteen journeys on macOS,
+   four on Debian, three on Windows, all PASS. One real defect fixed (touch
+   target in the compact guided row); no overflow found in any journey.
+5. **Gate at one revision `d85b55fe`** — macOS green (fmt, clippy,
+   `cargo test -p or_media -p or_core -p or_tools -p or_cli`, `flutter analyze`,
+   `flutter test` 630+, `scripts/check-repo.sh` "1037 tracked files"). Debian
+   green for the same six checks (`check-repo.sh` warns only that `shellcheck` is
+   absent there). Windows is running the same six checks; its result is recorded
+   in the next checkpoint edit rather than assumed.
+6. **Release** — none. Local only, as instructed.
 
 ## Next commands
 

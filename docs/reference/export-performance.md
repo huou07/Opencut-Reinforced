@@ -1129,6 +1129,7 @@ and rows as the table above (milliseconds; `sum` is the four medians added, and
 | Windows WebM | 28.59 | 7.37 | 0.00 | 94.65 | 130.61 | 158.73 | 0.82 |
 | macOS FFV1 | 6.06 | 3.24 | 0.00 | 35.84 | 45.14 | 75.76 | 0.60 |
 | Debian FFV1 | 10.78 | 13.61 | 0.00 | 42.40 | 66.79 | 68.49 | 0.98 |
+| Windows FFV1 | 23.20 | 7.58 | 0.00 | 112.28 | 143.06 | 175.44 | 0.82 |
 
 Ratios above 1 are stages that overlap with each other (MP4 decode and compose
 run in different workers); ratios below 1 mean work the four clocks do not
@@ -1151,11 +1152,12 @@ outside them. That is why macOS, whose decode and encode are 2–3× faster than
 Debian's, still lands at 13.1 fps against Debian's 13.7: its WebM path pays
 somewhere the stage clocks do not see.
 
-**FFV1 is encoder-bound on Debian and macOS is again overhead-bound.** Debian
-spends 42.4 ms in FFV1 (62% of the frame) and 13.6 ms compositing — the same
+**FFV1 is encoder-bound on Debian and Windows; macOS is again overhead-bound.**
+Debian spends 42.4 ms in FFV1 (62% of the frame) and 13.6 ms compositing — the same
 13.6 ms the VP9 row pays, against 1.1 ms on the MP4 row. macOS spends 35.8 ms of
 a 75.8 ms frame in FFV1 and its four stages cover 60%, the same ~30 ms
-per-frame gap its WebM row shows. The compose difference between MP4 and the
+per-frame gap its WebM row shows. Windows spends 112.3 ms of 175.4 ms in FFV1
+(64%) — the software encoder on this VM, not the pipeline, sets that row. The compose difference between MP4 and the
 other two formats on the same host and clip set (1.1 against 13.6 ms on Debian,
 1.3 against 7.4 on Windows, 0.7 against 3.2 on macOS) is the single largest
 unexplained cost this measurement found.
