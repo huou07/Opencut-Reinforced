@@ -5,7 +5,7 @@
     "width": 1440,
     "height": 900
   },
-  "description": "The companion catalog is readable and honest from the UI alone. Settings → Resources names how many of the catalog answer on this machine, each row states its own detection state and version, a ready tool can be re-checked, and a tool that is not installed shows its own install guidance and download page instead of pretending to be available. The journey does not install anything: the mission forbids changing this machine's toolchain, and the catalog's contract is that OR never downloads or installs from this screen. It also proves the one-click setup control exists for a tool that states its command.",
+  "description": "The companion catalog is readable and honest from the UI alone. Settings → Resources names how many of the catalog answer on this machine, each row states its own detection state and version, a ready tool can be re-checked, and a tool that is not installed shows its own setup guidance, a one-click setup control and its download page instead of pretending to be available. The catalog now lists only tools a product feature actually drives: FFmpeg, Node, the Lottie renderer and the glTF renderer.",
   "fixtures": [],
   "steps": [
     {
@@ -57,43 +57,6 @@
     {
       "op": "shot",
       "name": "catalog"
-    },
-    {
-      "op": "scroll_until",
-      "scroll": "settings-scroll",
-      "selector": {
-        "key": "companion-tool-blender"
-      },
-      "dy": -400,
-      "steps": 25
-    },
-    {
-      "op": "tap",
-      "selector": {
-        "key": "companion-tool-blender"
-      }
-    },
-    {
-      "op": "wait_key",
-      "key": "companion-tool-blender-detail",
-      "budget_ms": 15000
-    },
-    {
-      "op": "expect",
-      "key": "companion-tool-blender-install",
-      "detail": "a tool that is not installed offers guidance, not a launch"
-    },
-    {
-      "op": "expect_absent",
-      "key": "companion-tool-blender-open"
-    },
-    {
-      "op": "expect_text",
-      "text": "Install"
-    },
-    {
-      "op": "expect_text",
-      "text": "Official download page"
     },
     {
       "op": "tree",

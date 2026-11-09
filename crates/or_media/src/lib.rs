@@ -4,6 +4,7 @@ mod probe;
 #[cfg(unix)]
 mod seekable_io;
 mod snapshot_queue;
+pub mod svg;
 
 #[cfg(unix)]
 pub use decoder::SeekableMediaIoCapability;

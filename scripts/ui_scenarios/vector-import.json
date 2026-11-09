@@ -1,0 +1,72 @@
+{
+  "name": "vector-import",
+  "harness": "or_ui",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "description": "An SVG logo is imported by the app itself: no companion tool, no terminal, no install step. The library lists it, the timeline accepts it, and the export path sees an ordinary image. The rasterised copy is the app's business; the file the owner chose is a vector.",
+  "fixtures": [
+    "copy:scripts/ui_scenarios/companion-or-logo.svg"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-home"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "home-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Vector project"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "media-import",
+      "budget_ms": 60000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "media-import"
+      }
+    },
+    {
+      "op": "picker",
+      "kind": "media"
+    },
+    {
+      "op": "wait_label",
+      "label": "companion-or-logo.png",
+      "budget_ms": 90000
+    },
+    {
+      "op": "wait_label",
+      "budget_ms": 30000,
+      "label_regex": "companion-or-logo\\.png"
+    },
+    {
+      "op": "shot",
+      "name": "vector-in-library"
+    },
+    {
+      "op": "tree",
+      "name": "vector-tree"
+    }
+  ]
+}

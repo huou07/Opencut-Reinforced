@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use super::media_artifact_config::create_media_artifact_service;
 #[cfg(target_os = "android")]
 use crate::android_media_io::capability_for;
@@ -1464,9 +1466,56 @@ fn caption_time_error() -> ProjectBridgeError {
 }
 
 pub(crate) fn prepare_import_source(source: &str) -> Result<MediaItem, or_core::MediaImportError> {
-    let item = probe_import_source(source)?;
+    let source = rasterize_if_vector(source)?;
+    let item = probe_import_source(&source)?;
     ensure_decoders_available(&item)?;
     Ok(item)
+}
+
+/// Turns an imported vector file into a PNG the media pipeline can open.
+///
+/// The shipped FFmpeg profile has no SVG decoder, so without this an SVG would
+/// be refused at probe time and the owner would be told their logo is
+/// unsupported. The rasterised copy lives in the app cache under the vector's
+/// own stem, so the library shows `logo.png` rather than a hash, and importing
+/// the same file twice reuses the bytes instead of rasterising them again.
+fn rasterize_if_vector(source: &str) -> Result<String, or_core::MediaImportError> {
+    let path = Path::new(source);
+    if !or_media::svg::is_svg_path(path) {
+        return Ok(source.to_owned());
+    }
+    let bytes = std::fs::read(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            or_core::MediaImportError::SourceNotFound
+        } else {
+            or_core::MediaImportError::SourceUnavailable
+        }
+    })?;
+    let raster =
+        or_media::svg::rasterize(&bytes, or_media::svg::MAX_SVG_EDGE).map_err(|error| {
+            or_core::MediaImportError::Vector {
+                reason: error.message().to_owned(),
+            }
+        })?;
+    let folder = vector_cache_root().ok_or(or_core::MediaImportError::SourceUnavailable)?;
+    std::fs::create_dir_all(&folder).map_err(|_| or_core::MediaImportError::SourceUnavailable)?;
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or("vector");
+    let target = folder.join(format!("{stem}.png"));
+    if std::fs::read(&target).ok().as_deref() != Some(raster.png.as_slice()) {
+        std::fs::write(&target, &raster.png)
+            .map_err(|_| or_core::MediaImportError::SourceUnavailable)?;
+    }
+    Ok(target.to_string_lossy().into_owned())
+}
+
+/// The cache folder rasterised vectors live in, beside the preview artifacts.
+fn vector_cache_root() -> Option<PathBuf> {
+    crate::api::media_artifact_config::media_artifact_cache_root()
+        .and_then(|root| root.parent().map(|parent| parent.join("vector-artifacts")))
 }
 
 /// Rejects a file whose codecs this build cannot decode.

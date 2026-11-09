@@ -1,0 +1,83 @@
+# Local perfection pass — checkpoint
+
+Last updated: 2026-11-09, 23:5x (Asia/Saigon). Base revision when the pass began:
+`50d20202bf` on `main`, all three hosts synced. This increment is committed
+locally as `1a452613` and is **not** pushed and **not** synced to Debian or
+Windows yet; `main` and `origin/main` still point at `50d20202bf`. **Nothing in this pass has been
+pushed, tagged or published.** The mission is local-only until the owner says
+the result is complete.
+
+Goal: `goal-cf6a8457-045c-4f3c-afa5-3250bf56f145` (aegis), six work items —
+native SVG, honest companion catalog with a full in-app UI (one-click setup,
+on/off, uninstall), per-platform native technology layers, another full UI/UX
+bug pass on three hosts, benchmarks of every export format on the real project
+`/Users/meomeo/Movies/13.orproj`, and no release while anything is open.
+
+## Done in this increment
+
+**Vector import is now an app feature, not a companion.** The shipped FFmpeg
+profile has no SVG decoder (`ffmpeg -i t.svg` answers `no decoder found for:
+svg`), so an SVG was refused at import. The app now rasterises it in-process:
+
+- `crates/or_media/src/svg.rs` — `rasterize(bytes, max_edge)` on `resvg`
+  0.49 (`default-features = false, features = ["text"]`), `MAX_SVG_EDGE = 4096`,
+  shrink-only scaling so a 64 px icon stays a 64 px image, `is_svg_path`.
+  Four unit tests: aspect ratio kept, huge document clamped, truncated SVG
+  refused with a message, only `.svg`/`.SVG` claimed.
+- `crates/or_core/src/media_import.rs` — `MediaImportError::Vector { reason }`
+  (`VECTOR_IMPORT_FAILED`) with a Display that tells the owner to export a PNG
+  from the app that made the file.
+- `crates/or_app_bridge/src/api/project.rs` — `rasterize_if_vector` runs before
+  probing, writes the PNG under
+  `~/Library/Caches/Opencut-Reinforced/vector-artifacts/<stem>.png`
+  (`%LOCALAPPDATA%\Opencut Reinforced\Cache\vector-artifacts`,
+  `$XDG_CACHE_HOME/opencut-reinforced/vector-artifacts`), reuses identical bytes,
+  and hands the pipeline an ordinary image.
+- `apps/or_app/lib/project/project_file_picker.dart` — folder import accepts
+  `svg`; the macOS open panel already allows any type.
+- `scripts/ui_scenarios/vector-import.json` + `companion-or-logo.svg` — real
+  journey: new project → import the SVG → library lists `companion-or-logo.png`
+  → screenshot. `RESULT: OR_UI=PASS` (macOS, `/tmp/or-vector3`).
+
+Observed artefacts: `companion-or-logo.png` 10,325 B in the vector cache.
+
+Known wart, deliberately left visible: the library shows the rasterised name
+(`logo.png`), not the chosen file name (`logo.svg`). Keeping the original name
+needs a display name on `MediaItem` that is independent of its path; that is a
+follow-up, not a silent difference.
+
+**Catalog honesty, done.** The six rows no product code ran (`svgo`,
+`inkscape`, `blender`, `audacity`, `remotion`, `motion-canvas`) are gone from
+`crates/or_core/src/external_tools.rs`; `or tools list` now prints exactly
+`ffmpeg`, `node`, `lottie`, `gltf`. The MCP `tools_list` description, the
+provenance test fixture and the catalog journey were updated with it —
+`companion-tools-catalog` reports `RESULT: OR_UI=PASS` (21 steps, /tmp/or-cat7).
+SVGO needed no replacement: the vector rasteriser made its only job redundant.
+
+## Still open (the rest of the goal)
+
+1. **Companion UI completeness.** Setup/Uninstall exist
+   (`apps/or_app/lib/updates/companion_setup.dart`, keys
+   `companion-tool-<id>-setup` / `-remove`); start/stop and background state do
+   not exist yet, and the Lottie/glTF sidecars still ask the owner to install
+   npm packages. Needs a real one-click path (bundled renderer or an in-app
+   install with progress, start, stop and remove).
+2. **Platform-native technology layers.** `crates/or_core/src/hardware.rs` and
+   `crates/or_media/src/encoder.rs` describe every platform's encoders
+   everywhere; gate the candidate and probe lists by `cfg!(target_os)` so macOS
+   build = Metal/VideoToolbox, Linux = VAAPI/Vulkan/OpenGL, Windows = Media
+   Foundation/DXVA/NVENC, and the messages stop naming technology the OS cannot
+   have.
+3. **Real-project benchmarks on three hosts.** `/Users/meomeo/Movies/13.orproj`
+   (93 media, FFV1 video + caption + audio) through MP4 H.264/AAC, WebM
+   VP9/Opus and FFV1/PCM, with stage splits, on macOS M5, Debian and Windows.
+4. **Full UI/UX pass again** on the three hosts after the changes above.
+
+## Next commands
+
+```bash
+cd "/Users/meomeo/Documents/vibecode projects/Opencut Reinforced"
+cargo test -q -p or_media --lib svg          # vector rasteriser
+cargo clippy -q --workspace --all-targets -- -D warnings
+python3 scripts/or_ui.py --target macos --report-dir /tmp/or-vector run scripts/ui_scenarios/vector-import.json
+```

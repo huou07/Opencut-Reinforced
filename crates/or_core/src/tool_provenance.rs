@@ -140,19 +140,19 @@ mod tests {
     #[test]
     fn a_record_round_trips_and_names_the_catalog_entry() {
         let record = ToolProvenance::new(
-            "blender",
-            vec!["blender".into(), "-b".into(), "scene.blend".into()],
+            "ffmpeg",
+            vec!["ffmpeg".into(), "-i".into(), "shot.mov".into()],
             "shot.mp4",
         )
-        .expect("blender is in the catalogue")
+        .expect("ffmpeg is in the catalogue")
         .with_version("4.3.2")
         .with_source_project("scene.blend")
         .with_source_manifest("shot.manifest.json");
         let text = record.to_json().expect("a record encodes");
         let read = ToolProvenance::from_json(&text).expect("a record decodes");
         assert_eq!(read, record);
-        assert_eq!(read.tool_name, "Blender");
-        assert_eq!(read.tool_category, ToolCategory::ThreeD);
+        assert_eq!(read.tool_name, "FFmpeg");
+        assert_eq!(read.tool_category, ToolCategory::Media);
     }
 
     #[test]

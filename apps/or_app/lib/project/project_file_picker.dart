@@ -32,6 +32,10 @@ abstract interface class ProjectFilePicker {
 
 const _maxMediaFolderSources = 64;
 const _folderMediaExtensions = {
+  // Vector artwork is rasterised by the app on import, so it belongs in the
+  // folder pass: a project folder full of logos should not need a second trip
+  // through the picker.
+  'svg',
   'png',
   'jpg',
   'jpeg',

@@ -15,3 +15,6 @@ ffmpeg-the-third = { version = "=6.0.0", default-features = false, features = [
 or_core = { path = "../or_core" }
 or_runtime = { path = "../or_runtime" }
 serde_json = "1.0.151"
+# SVG stays in-process: an imported vector file is rasterised by the app itself
+# rather than by a companion tool the owner would have to install.
+resvg = { version = "0.49.0", default-features = false, features = ["text"] }

@@ -24,6 +24,12 @@ pub enum MediaImportError {
         codec: String,
         reason: String,
     },
+    /// The file is vector artwork and the rasteriser refused it. The reason is
+    /// kept because it is the only actionable detail: a malformed document and
+    /// one that asks for an impossible canvas fail differently.
+    Vector {
+        reason: String,
+    },
 }
 
 impl MediaImportError {
@@ -41,6 +47,7 @@ impl MediaImportError {
             Self::InvalidMetadata(_) => "INVALID_MEDIA_METADATA",
             Self::DecoderUnavailable { .. } => "UNSUPPORTED_CODEC",
             Self::DecodeUnavailable { .. } => "DECODE_UNAVAILABLE",
+            Self::Vector { .. } => "VECTOR_IMPORT_FAILED",
         }
     }
 
@@ -64,6 +71,7 @@ impl MediaImportError {
             Self::DecodeUnavailable { .. } => {
                 "this machine could not decode the file's video stream"
             }
+            Self::Vector { .. } => "the vector file could not be rasterised",
         }
     }
 
@@ -72,6 +80,7 @@ impl MediaImportError {
             Self::Probe(error) => error.diagnostic(),
             Self::DecoderUnavailable { codec } => Some(codec),
             Self::DecodeUnavailable { reason, .. } => Some(reason),
+            Self::Vector { reason } => Some(reason),
             _ => None,
         }
     }
@@ -89,6 +98,11 @@ impl fmt::Display for MediaImportError {
                 "This machine cannot decode {codec} video ({reason}). \
                  Import the file as H.264 or VP9 instead."
             ),
+            Self::Vector { reason } => write!(
+                formatter,
+                "This vector file could not be turned into a picture: {reason}. \
+                 Open it in the app that made it and export a PNG instead."
+            ),
             _ => formatter.write_str(self.message()),
         }
     }
@@ -103,7 +117,8 @@ impl Error for MediaImportError {
             Self::SourceNotFound
             | Self::SourceUnavailable
             | Self::DecoderUnavailable { .. }
-            | Self::DecodeUnavailable { .. } => None,
+            | Self::DecodeUnavailable { .. }
+            | Self::Vector { .. } => None,
         }
     }
 }

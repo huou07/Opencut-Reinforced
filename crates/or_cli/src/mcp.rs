@@ -1754,7 +1754,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "tools_list",
-            "description": "List the curated companion tools (ffmpeg, node, svgo, Inkscape, Blender, Audacity, Remotion, Motion Canvas) with their probe state, version, executable path and detail on this host. Use it before telling a user a tool is available.",
+            "description": "List the curated companion tools (ffmpeg, node, the Lottie renderer and the glTF renderer) with their probe state, version, executable path and detail on this host. Use it before telling a user a tool is available.",
             "inputSchema": empty_schema(),
         },
         {
