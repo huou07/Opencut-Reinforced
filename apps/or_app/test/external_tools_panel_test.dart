@@ -7,13 +7,16 @@ CompanionTool _tool({
   String state = 'missing',
   String? version,
   bool launchable = false,
+  bool projectScoped = false,
   String? installCommand = 'sudo apt install blender',
+  String? jobLabel,
+  String summary = 'Build a 3D scene and render frames for the timeline.',
 }) {
   return CompanionTool(
     id: id,
     name: 'Blender',
     category: '3D',
-    summary: 'Build a 3D scene and render frames for the timeline.',
+    summary: summary,
     benefit: '3D motion graphics without OR growing a renderer.',
     license: 'GPL-3.0-or-later',
     licenseNote: 'Run as a separate program; OR does not link GPL code.',
@@ -24,13 +27,14 @@ CompanionTool _tool({
     sizeHint: 'about 350 MB',
     runtime: 'Native executable',
     outputs: const ['image sequence', 'video'],
-    projectScoped: false,
+    projectScoped: projectScoped,
     removeHint: 'sudo apt remove blender',
     updateHint: 'sudo apt upgrade blender',
     state: state,
     version: version,
     detail: 'blender: command not found',
     launchable: launchable,
+    jobLabel: jobLabel,
   );
 }
 
@@ -40,6 +44,9 @@ Widget _host({
   Future<CompanionTool> Function(String)? checker,
   Future<String> Function(String)? launcher,
   Future<void> Function(String)? opener,
+  CompanionRunLoader? runLoader,
+  CompanionRunStarter? runStarter,
+  CompanionRunStopper? runStopper,
 }) {
   return MaterialApp(
     home: Scaffold(
@@ -49,6 +56,30 @@ Widget _host({
           checker: checker ?? (id) async => _tool(id: id),
           launcher: launcher ?? (id) async => 'opened',
           opener: opener ?? (url) async {},
+          runLoader:
+              runLoader ?? () async => const <String, CompanionRunState>{},
+          runStarter:
+              runStarter ??
+              (id) async => const CompanionRunState(
+                running: true,
+                pid: 42,
+                elapsedSeconds: 0,
+                exitCode: null,
+                lastLine: '',
+                detail: 'Running for 0s as process 42.',
+                output: null,
+              ),
+          runStopper:
+              runStopper ??
+              (id) async => const CompanionRunState(
+                running: false,
+                pid: 42,
+                elapsedSeconds: 3,
+                exitCode: 255,
+                lastLine: '',
+                detail: 'Stopped after 3s.',
+                output: null,
+              ),
         ),
       ),
     ),
@@ -205,7 +236,14 @@ void main() {
   testWidgets('an npm-global tool offers its own uninstall', (tester) async {
     await tester.pumpWidget(
       _host(
-        tools: [_tool(id: 'gltf', installCommand: 'npm install -g three')],
+        tools: [
+          _tool(
+            id: 'gltf',
+            state: 'ready',
+            version: '0.170.0',
+            installCommand: 'npm install -g three',
+          ),
+        ],
       ),
     );
     await tester.pumpAndSettle();
@@ -217,5 +255,102 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Uninstall'), findsOneWidget);
+  });
+
+  testWidgets(
+    'a tool set up in OR\'s folder says where it is and can go again',
+    (tester) async {
+      await tester.pumpWidget(
+        _host(
+          tools: [
+            _tool(
+              id: 'lottie',
+              state: 'ready',
+              version: '1.2.3',
+              projectScoped: true,
+              installCommand: 'npm install puppeteer-lottie',
+              summary: 'Renders Lottie animations into video clips.',
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('companion-tool-lottie')));
+      await tester.pumpAndSettle();
+
+      // The row still says what the tool is for after it is installed, and the
+      // detail names the folder, so "installed" is a fact and not a badge.
+      expect(find.text('Installed · 1.2.3'), findsOneWidget);
+      expect(find.textContaining('Renders Lottie animations'), findsOneWidget);
+      expect(find.textContaining('OR\'s own folder'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('companion-tool-lottie-remove')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets('a background run starts, is watched and stops from the row', (
+    tester,
+  ) async {
+    var stopped = false;
+    await tester.pumpWidget(
+      _host(
+        tools: [
+          _tool(
+            state: 'ready',
+            version: '9.0.1',
+            jobLabel: 'Encode a test pattern',
+          ),
+        ],
+        runStopper: (id) async {
+          stopped = true;
+          return const CompanionRunState(
+            running: false,
+            pid: 42,
+            elapsedSeconds: 3,
+            exitCode: 255,
+            lastLine: 'Exiting normally, received signal 15.',
+            detail: 'Stopped after 3s.',
+            output: '/tmp/out.mp4',
+          );
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('companion-tool-blender')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('companion-tool-blender-job-label')),
+      findsOneWidget,
+    );
+    final start = find.byKey(
+      const ValueKey('companion-tool-blender-job-start'),
+    );
+    await tester.ensureVisible(start);
+    await tester.pump();
+    await tester.tap(start);
+    // A live run polls once a second, so pump a frame instead of settling.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Running for 0s as process 42.'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('companion-tool-blender-job-stop')),
+      findsOneWidget,
+    );
+
+    final stop = find.byKey(const ValueKey('companion-tool-blender-job-stop'));
+    await tester.ensureVisible(stop);
+    await tester.pump();
+    await tester.tap(stop);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(stopped, isTrue);
+    expect(find.text('Stopped after 3s.'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('companion-tool-blender-job-start')),
+      findsOneWidget,
+    );
   });
 }

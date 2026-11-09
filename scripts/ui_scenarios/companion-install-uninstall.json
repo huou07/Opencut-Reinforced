@@ -1,0 +1,121 @@
+{
+  "name": "companion-install-uninstall",
+  "harness": "or_ui",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "description": "A companion is installed and removed without a terminal. Settings \u2192 Resources \u2192 glTF offers one button while it is missing, that button installs the renderer into OR's own folder, the row then reads 'Installed' with the version it found, Uninstall removes it, and the row returns to 'Not installed' with the setup button back.",
+  "fixtures": [],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-settings"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "settings-section-resources",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "settings-section-resources"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "companion-tools-summary",
+      "budget_ms": 90000
+    },
+    {
+      "op": "scroll_until",
+      "scroll": "settings-scroll",
+      "selector": {
+        "key": "companion-tool-gltf"
+      },
+      "dy": 300,
+      "steps": 25
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "companion-tool-gltf"
+      }
+    },
+    {
+      "op": "pump"
+    },
+    {
+      "op": "expect",
+      "key": "companion-tool-gltf-setup",
+      "detail": "a companion that is not installed offers one button that installs it"
+    },
+    {
+      "op": "shot",
+      "name": "not-installed"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "companion-tool-gltf-setup"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Installed · ",
+      "budget_ms": 180000,
+      "detail": "the row reads Installed with the version of what it installed"
+    },
+    {
+      "op": "expect",
+      "key": "companion-tool-gltf-remove",
+      "detail": "an install this app made can be undone from the same row"
+    },
+    {
+      "op": "shot",
+      "name": "installed"
+    },
+    {
+      "op": "tree",
+      "name": "installed"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "companion-tool-gltf-remove"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Not installed",
+      "budget_ms": 120000,
+      "detail": "Uninstall removes the folder install and the row says so"
+    },
+    {
+      "op": "expect",
+      "key": "companion-tool-gltf-setup",
+      "detail": "the setup button comes back, so the same row can set it up again"
+    },
+    {
+      "op": "expect_absent",
+      "key": "companion-tool-gltf-remove",
+      "detail": "nothing offers Uninstall when nothing is installed"
+    },
+    {
+      "op": "expect_absent",
+      "key": "companion-tools-error",
+      "detail": "an install and a removal leave no failure behind"
+    },
+    {
+      "op": "shot",
+      "name": "removed"
+    },
+    {
+      "op": "tree",
+      "name": "removed"
+    }
+  ]
+}

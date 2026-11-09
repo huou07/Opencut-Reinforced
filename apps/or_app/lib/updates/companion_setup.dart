@@ -71,18 +71,49 @@ class CompanionSetup {
 
   /// The command that undoes [installCommand], when this app can know it.
   ///
-  /// `npm install -g x` becomes `npm uninstall -g x`. Anything else — a system
-  /// package manager, a vendor installer — is left to the tool's own removal
-  /// note, because a guessed uninstall is worse than an honest hint.
-  static String? removalFor(String? installCommand) {
+  /// `npm install -g x` becomes `npm uninstall -g x`, and a folder install
+  /// becomes its own folder uninstall, so a tool this panel set up can be taken
+  /// off again from the same row. Anything else — a system package manager, a
+  /// vendor installer — is left to the tool's own removal note, because a
+  /// guessed uninstall is worse than an honest hint.
+  static String? removalFor(
+    String? installCommand, {
+    bool projectScoped = false,
+    String? directory,
+  }) {
     final command = installCommand?.trim();
     if (command == null || command.isEmpty) return null;
-    final match = RegExp(
+    final global = RegExp(
       r'^npm\s+(?:install|i|add)\s+-g\s+(.+)$',
       caseSensitive: false,
     ).firstMatch(command);
-    if (match == null) return null;
-    return 'npm uninstall -g ${match.group(1)!.trim()}';
+    if (global != null) return 'npm uninstall -g ${global.group(1)!.trim()}';
+    if (!projectScoped) return null;
+    final folder = RegExp(
+      r'^npm\s+(?:install|i|add)\s+(?!-g\s)(.+)$',
+      caseSensitive: false,
+    ).firstMatch(command);
+    if (folder == null) return null;
+    final prefix = directory == null ? '' : ' --prefix "$directory"';
+    return 'npm uninstall$prefix ${folder.group(1)!.trim()}';
+  }
+
+  /// True when [removalFor] knows how to undo this install.
+  ///
+  /// The button is decided before the folder is resolved (it needs a disk
+  /// round trip), so this answers from the command alone.
+  static bool canRemove(
+    String? installCommand, {
+    required bool projectScoped,
+  }) => removalFor(installCommand, projectScoped: projectScoped) != null;
+
+  /// Removes the folder this app installed a companion into.
+  ///
+  /// Used after a successful folder uninstall: the package is gone, and the
+  /// folder exists only because this app made it.
+  static Future<void> removeCompanionDirectory(String directory) async {
+    final folder = Directory(directory);
+    if (await folder.exists()) await folder.delete(recursive: true);
   }
 
   /// Runs [command], reporting every output line as it arrives.

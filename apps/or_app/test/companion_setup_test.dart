@@ -55,6 +55,31 @@ void main() {
     );
   });
 
+  test('a folder install is removed from that same folder', () {
+    expect(
+      CompanionSetup.removalFor(
+        'npm install puppeteer-lottie',
+        projectScoped: true,
+        directory: '/Users/x/.or/companions/lottie',
+      ),
+      'npm uninstall --prefix "/Users/x/.or/companions/lottie" puppeteer-lottie',
+    );
+    // A machine-wide install keeps its own uninstall, whatever the row says.
+    expect(
+      CompanionSetup.removalFor('npm install -g three', projectScoped: true),
+      'npm uninstall -g three',
+    );
+    // A per-project install that is not this app's own is not guessed at.
+    expect(
+      CompanionSetup.removalFor('npm install puppeteer-lottie'),
+      isNull,
+    );
+    expect(
+      CompanionSetup.canRemove('npm install -g three', projectScoped: false),
+      isTrue,
+    );
+  });
+
   test('a global install and a vendor installer are left alone', () {
     expect(
       CompanionSetup.projectScopedInstall('npm install -g three', '/tmp/x'),

@@ -219,6 +219,12 @@ pub struct ToolDescriptor {
     /// renderer's probe is `npx --no-install puppeteer-lottie --version`, while
     /// a render is the same launcher without the version flag.
     pub run: Option<CommandSpec>,
+    /// The npm package name, for a tool that lives in OR's own folder.
+    ///
+    /// A folder install is a fact on disk, not a command on `PATH`: reading the
+    /// package's own manifest answers "is it installed, and which version"
+    /// without depending on the package shipping a `--version` flag.
+    pub package: Option<&'static str>,
     /// A job the panel can start and stop, when the tool has one that needs no
     /// input file.
     pub job: Option<ToolJob>,
@@ -290,6 +296,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
         gui_program: None,
         probe: CommandSpec::new("ffmpeg", &["-version"]),
         run: Some(CommandSpec::new("ffmpeg", &[])),
+        package: None,
         job: Some(ToolJob {
             program: "ffmpeg",
             args: &[
@@ -360,6 +367,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
         gui_program: None,
         probe: CommandSpec::new("node", &["--version"]),
         run: Some(CommandSpec::new("node", &[])),
+        package: None,
         job: None,
         outputs: &[],
         project_scoped: false,
@@ -405,6 +413,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
             "npx",
             &["--no-install", "puppeteer-lottie"],
         )),
+        package: Some("puppeteer-lottie"),
         job: None,
         outputs: &[
             OutputKind::Lottie,
@@ -453,6 +462,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
         // `three` has no command line of its own; a glTF render goes through a
         // script the project owns, so there is nothing OR may launch directly.
         run: None,
+        package: Some("three"),
         job: None,
         outputs: &[
             OutputKind::Gltf,
@@ -531,6 +541,20 @@ pub struct CommandOutput {
 /// the probe policy above never spawns anything itself.
 pub trait CommandRunner {
     fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, String>;
+
+    /// Runs in a stated working directory, because a project-scoped tool is
+    /// found relative to the folder that holds it, not from the app's own.
+    ///
+    /// The default ignores the folder so a runner that only knows one place
+    /// still answers; the probe policy decides what a miss means.
+    fn run_in(
+        &self,
+        program: &str,
+        args: &[&str],
+        _directory: Option<&std::path::Path>,
+    ) -> Result<CommandOutput, String> {
+        self.run(program, args)
+    }
 }
 
 /// Extracts the first version-looking token from a tool's output.
@@ -574,18 +598,81 @@ pub fn probe_tool(
     platform: Platform,
     runner: &dyn CommandRunner,
 ) -> ToolStatus {
+    probe_tool_in(descriptor, platform, runner, None)
+}
+
+/// The same probe, with the folder a project-scoped tool is installed into.
+///
+/// A tool that lives in a folder of its own (the Lottie renderer installed by
+/// this app, for instance) cannot be found from wherever the app happens to be
+/// running: its package resolves relative to that folder. With a folder stated,
+/// the probe runs there, so "installed" means found and answering rather than
+/// a state the catalog asserted.
+pub fn probe_tool_in(
+    descriptor: &ToolDescriptor,
+    platform: Platform,
+    runner: &dyn CommandRunner,
+    directory: Option<&std::path::Path>,
+) -> ToolStatus {
     if descriptor.project_scoped {
-        return ToolStatus {
-            id: descriptor.id.to_owned(),
-            state: ToolState::ProjectScoped,
-            executable: None,
-            version: None,
-            detail: format!(
-                "{} is installed inside a project. OR uses it while that project is \
-                 open; run the setup command below in the project folder.",
-                descriptor.name
-            ),
+        let Some(directory) = directory else {
+            return ToolStatus {
+                id: descriptor.id.to_owned(),
+                state: ToolState::ProjectScoped,
+                executable: None,
+                version: None,
+                detail: format!(
+                    "{} is installed inside a project. OR uses it while that project is \
+                     open; run the setup command below in the project folder.",
+                    descriptor.name
+                ),
+            };
         };
+        if !directory.is_dir() {
+            return ToolStatus {
+                id: descriptor.id.to_owned(),
+                state: ToolState::Missing,
+                executable: None,
+                version: None,
+                detail: format!(
+                    "{} is not set up for this app yet. Its own folder is {}; setup \
+                     installs it there, and every project can then use it.",
+                    descriptor.name,
+                    directory.display()
+                ),
+            };
+        }
+        // A folder install is answered from the package's own manifest. The
+        // Lottie and glTF packages do not promise a `--version` flag, so a
+        // probe that ran one would call a good install "needs attention".
+        if let Some(package) = descriptor.package {
+            return match installed_package_version(directory, package) {
+                Some(version) => ToolStatus {
+                    id: descriptor.id.to_owned(),
+                    state: ToolState::Ready,
+                    executable: None,
+                    version: Some(version),
+                    detail: format!(
+                        "{} is installed in OR's companion folder: {}.",
+                        descriptor.name,
+                        directory.display()
+                    ),
+                },
+                None => ToolStatus {
+                    id: descriptor.id.to_owned(),
+                    state: ToolState::Missing,
+                    executable: None,
+                    version: None,
+                    detail: format!(
+                        "{} is not in OR's companion folder {} yet. Setup installs it \
+                         there; Uninstall removes it, and nothing else on this machine \
+                         changes.",
+                        descriptor.name,
+                        directory.display()
+                    ),
+                },
+            };
+        }
     }
 
     if !descriptor.supports(platform) {
@@ -603,7 +690,12 @@ pub fn probe_tool(
     }
 
     let command = descriptor.probe;
-    match runner.run(command.program, command.args) {
+    let directory = if descriptor.project_scoped {
+        directory
+    } else {
+        None
+    };
+    match runner.run_in(command.program, command.args, directory) {
         Ok(output) => {
             let text = if output.stdout.trim().is_empty() {
                 &output.stderr
@@ -617,7 +709,14 @@ pub fn probe_tool(
                     state: ToolState::Ready,
                     executable: Some(command.program.to_owned()),
                     version: Some(found.to_owned()),
-                    detail: format!("{} answered.", descriptor.name),
+                    detail: match directory {
+                        Some(directory) => format!(
+                            "{} is installed in OR's companion folder: {}.",
+                            descriptor.name,
+                            directory.display()
+                        ),
+                        None => format!("{} answered.", descriptor.name),
+                    },
                 };
             }
             ToolStatus {
@@ -647,6 +746,18 @@ pub fn probe_tool(
     }
 }
 
+/// The version of [package] installed under [directory], if it is there.
+fn installed_package_version(directory: &std::path::Path, package: &str) -> Option<String> {
+    let manifest = directory
+        .join("node_modules")
+        .join(package)
+        .join("package.json");
+    let text = std::fs::read_to_string(manifest).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let version = value.get("version")?.as_str()?.trim();
+    (!version.is_empty()).then(|| version.to_owned())
+}
+
 /// Probes every tool the platform supports.
 pub fn probe_all(platform: Platform, runner: &dyn CommandRunner) -> Vec<ToolStatus> {
     tools_for(platform)
@@ -669,6 +780,16 @@ mod tests {
 
     struct FakeRunner {
         answers: Vec<(&'static str, Result<CommandOutput, String>)>,
+        directories: std::cell::RefCell<Vec<Option<std::path::PathBuf>>>,
+    }
+
+    impl FakeRunner {
+        fn new(answers: Vec<(&'static str, Result<CommandOutput, String>)>) -> Self {
+            Self {
+                answers,
+                directories: std::cell::RefCell::new(Vec::new()),
+            }
+        }
     }
 
     impl CommandRunner for FakeRunner {
@@ -678,6 +799,18 @@ mod tests {
                 .find(|(name, _)| *name == program)
                 .map(|(_, answer)| answer.clone())
                 .unwrap_or_else(|| Err(format!("{program}: command not found")))
+        }
+
+        fn run_in(
+            &self,
+            program: &str,
+            args: &[&str],
+            directory: Option<&std::path::Path>,
+        ) -> Result<CommandOutput, String> {
+            self.directories
+                .borrow_mut()
+                .push(directory.map(std::path::Path::to_path_buf));
+            self.run(program, args)
         }
     }
 
@@ -749,40 +882,120 @@ mod tests {
 
     #[test]
     fn a_ready_tool_must_answer_with_a_version() {
-        let runner = FakeRunner {
-            answers: vec![("ffmpeg", answer("ffmpeg version 9.0.1\n"))],
-        };
+        let runner = FakeRunner::new(vec![("ffmpeg", answer("ffmpeg version 9.0.1\n"))]);
         let status = probe_tool(tool("ffmpeg").unwrap(), Platform::Linux, &runner);
         assert_eq!(status.state, ToolState::Ready);
         assert_eq!(status.version.as_deref(), Some("9.0.1"));
 
-        let runner = FakeRunner {
-            answers: vec![(
-                "ffmpeg",
-                Ok(CommandOutput {
-                    success: true,
-                    stdout: String::new(),
-                    stderr: String::new(),
-                }),
-            )],
-        };
+        let runner = FakeRunner::new(vec![(
+            "ffmpeg",
+            Ok(CommandOutput {
+                success: true,
+                stdout: String::new(),
+                stderr: String::new(),
+            }),
+        )]);
         let status = probe_tool(tool("ffmpeg").unwrap(), Platform::Linux, &runner);
         assert_eq!(status.state, ToolState::Failed);
     }
 
     #[test]
     fn a_missing_executable_is_reported_as_missing_not_failed() {
-        let runner = FakeRunner { answers: vec![] };
+        let runner = FakeRunner::new(vec![]);
         let status = probe_tool(tool("node").unwrap(), Platform::MacOs, &runner);
         assert_eq!(status.state, ToolState::Missing);
         assert!(status.detail.contains("not found"));
     }
 
     #[test]
+    fn a_folder_scoped_tool_is_answered_from_its_own_folder() {
+        let folder =
+            std::env::temp_dir().join(format!("or-companion-{}-{}", std::process::id(), line!()));
+        std::fs::create_dir_all(folder.join("node_modules/puppeteer-lottie")).expect("folder");
+        std::fs::write(
+            folder.join("node_modules/puppeteer-lottie/package.json"),
+            r#"{"name":"puppeteer-lottie","version":"1.2.3"}"#,
+        )
+        .expect("manifest");
+        let runner = FakeRunner::new(vec![]);
+
+        let status = probe_tool_in(
+            tool("lottie").unwrap(),
+            Platform::MacOs,
+            &runner,
+            Some(&folder),
+        );
+        // A tool installed by this app lives in a folder of its own. The
+        // manifest there is the fact, so a good install never reads as
+        // "needs attention" because the package has no `--version` flag.
+        assert_eq!(status.state, ToolState::Ready);
+        assert_eq!(status.version.as_deref(), Some("1.2.3"));
+        assert!(
+            status.detail.contains(&folder.display().to_string()),
+            "{}",
+            status.detail
+        );
+        assert!(runner.directories.borrow().is_empty());
+
+        // A folder with no package in it is a missing install, not a state that
+        // claims something is set up.
+        let empty = folder.join("empty");
+        std::fs::create_dir_all(&empty).expect("empty folder");
+        let status = probe_tool_in(
+            tool("lottie").unwrap(),
+            Platform::MacOs,
+            &runner,
+            Some(&empty),
+        );
+        assert_eq!(status.state, ToolState::Missing);
+        assert!(status.detail.contains("not in OR's companion folder"));
+
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_folder_without_a_package_still_probes_when_it_has_no_package_name() {
+        // A future entry may install something that is not an npm package; the
+        // probe then runs inside the folder rather than inventing an answer.
+        let folder = std::env::temp_dir().join(format!(
+            "or-companion-probe-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        std::fs::create_dir_all(&folder).expect("folder");
+        let mut descriptor = tool("lottie").unwrap().clone();
+        descriptor.package = None;
+        let runner = FakeRunner::new(vec![("npx", answer("puppeteer-lottie 4.5.6\n"))]);
+        let status = probe_tool_in(&descriptor, Platform::MacOs, &runner, Some(&folder));
+        assert_eq!(status.state, ToolState::Ready);
+        assert_eq!(status.version.as_deref(), Some("4.5.6"));
+        assert_eq!(runner.directories.borrow().len(), 1);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_project_scoped_tool_without_a_folder_is_not_claimed_installed() {
+        let runner = FakeRunner::new(vec![]);
+        let status = probe_tool(tool("lottie").unwrap(), Platform::MacOs, &runner);
+        assert_eq!(status.state, ToolState::ProjectScoped);
+        assert!(runner.directories.borrow().is_empty());
+
+        let nowhere = std::env::temp_dir().join("or-companion-definitely-absent");
+        let status = probe_tool_in(
+            tool("lottie").unwrap(),
+            Platform::MacOs,
+            &runner,
+            Some(&nowhere),
+        );
+        assert_eq!(status.state, ToolState::Missing);
+        assert!(status.detail.contains("not set up"), "{}", status.detail);
+    }
+
+    #[test]
     fn a_tool_outside_its_platforms_is_unsupported() {
         let mut descriptor = tool("ffmpeg").unwrap().clone();
         descriptor.platforms = &[Platform::MacOs];
-        let runner = FakeRunner { answers: vec![] };
+        let runner = FakeRunner::new(vec![]);
         let status = probe_tool(&descriptor, Platform::Linux, &runner);
         assert_eq!(status.state, ToolState::Unsupported);
     }

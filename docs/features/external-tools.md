@@ -41,7 +41,7 @@ version probe per supported tool; nothing else is touched.
 | `missing` | The probe could not start the program. |
 | `failed` | The program started but did not answer a version. |
 | `unsupported` | The catalog knows it, but not on this platform. |
-| `project_scoped` | It installs into a project; a machine-wide probe cannot answer. |
+| `project_scoped` | The catalog knows it installs into a project, and the surface has no folder to probe. The app always has one, so app rows read `ready`, `missing` or `failed`. |
 
 A launch requires `ready`. A broken install reports why instead of flashing a
 window and dying.
@@ -52,9 +52,11 @@ window and dying.
   version, licence, size, runtime, outputs, the exact install command, the
   official page and the update/removal steps. Expanding a row is read-only;
   nothing downloads or installs from the screen. `Check all` re-probes.
-- **`or tools [list|check <id>|launch <id>|run <id> [-- args...]] [--json]`**
+- **`or tools [list|check <id>|launch <id>|run <id> [-- args...]|start <id> [-- args...]|status [<id>]|stop <id>] [--json]`**
   prints the same states, opens a companion window, or runs a ready tool's CLI
-  with the arguments given. `or tools check <id>` exits non-zero for an unknown
+  with the arguments given. `start` launches the one-click job in the
+  background, `status` reads the same record the panel reads, and `stop` ends
+  it — so an agent drives exactly what a person would click. `or tools check <id>` exits non-zero for an unknown
   id, not for a missing tool; `or tools run` refuses an id outside the catalog
   and a tool that is not ready, so a typo never spawns something else. Arguments
   are passed to the process, never through a shell.
@@ -63,6 +65,25 @@ window and dying.
 - **`or_tools`** is the only crate that spawns a tool. Probes are bounded
   (`PROBE_TIMEOUT`, 4 s); a run is bounded by `RUN_TIMEOUT` (600 s) and a tool
   that overruns is killed and reported.
+
+## Background runs
+
+A long job — a render, an encode — should not need the window or a terminal.
+Each entry may declare a `job` (program, arguments, a label, the output
+extension); FFmpeg's is a 20-second test pattern so the button does something
+real on a fresh machine. **Run in the background** writes a wrapper script into
+`~/.or/companions/<id>`, starts it detached, and records `process.json` with the
+pid, command, log path, output path and start time. The wrapper appends
+`OR_EXIT=<code>` to `run.log` after the command, so an exit code survives a
+process that is reaped rather than waited on. The panel polls the record once a
+second, shows the last output line and where the output went, and offers
+**Stop**, which terminates the child, gives the wrapper a moment to record the
+exit code, then terminates the wrapper. The sentence afterwards is what
+happened, not what was hoped: `Finished successfully`, `Failed with exit code N`,
+`Stopped after Ns.` (a run stopped on request is not a failure), or `Ended after
+Ns without reporting an exit code`. A finished run keeps the duration it ended
+with. `or tools start|status|stop` operate the same record, so the assistant and
+the panel never disagree.
 
 ## What counts as a result
 
@@ -181,8 +202,9 @@ deferred rather than done.
 - Lottie/dotLottie and glTF have no importer; both need a renderer before their
   output can enter a timeline, and that decision is recorded in
   [technology-review.md](../reference/technology-review.md).
-- There is no per-tool job log or cancellation yet; a launch reports its
-  outcome and nothing more.
+- Only FFmpeg declares a job (an encode with no input file to choose). A render
+  of the user's own Lottie or glTF file needs a file picker and a renderer
+  invocation inside the app, which does not exist yet.
 
 ### Setting a tool up from the app
 
@@ -194,20 +216,25 @@ streams into the row, the exit code decides the message, and a successful run
 re-checks the tool — the state shown afterwards is what the probe found, never
 an assumption that the install worked.
 
-Removal is offered only where it can be derived (`npm install -g <pkg>` →
-`npm uninstall -g <pkg>`); every other tool keeps its written removal steps,
-because a guessed uninstall is worse than an honest instruction. The same two
-operations are on the command line as `or tools setup <id>` and
-`or tools remove <id>` (`crates/or_tools/src/lib.rs` `run_setup`).
+Removal is offered only where it can be derived: `npm install -g <pkg>` →
+`npm uninstall -g <pkg>`, and a folder install → `npm uninstall --prefix
+"<folder>" <pkg>`. Every other tool keeps its written removal steps, because a
+guessed uninstall is worse than an honest instruction. The same two operations
+are on the command line as `or tools setup <id>` and `or tools remove <id>`
+(`crates/or_tools/src/lib.rs` `run_setup`).
 
 ### Where a project-scoped tool installs
 
 The Lottie and glTF renderers used to ask the owner to open a terminal, find the
 project folder and run `npm install` there. The panel now installs them into one
-folder the app owns — `companions/<id>` under the app support directory
-(`~/Library/Application Support/io.github.huou07.orApp` on macOS,
-`%LOCALAPPDATA%\Opencut Reinforced` on Windows,
-`$XDG_DATA_HOME/opencut-reinforced` on Linux) — by rewriting the catalog's plain
-`npm install <package>` into `npm install --prefix "<folder>" <package>`. A
+folder the app owns — `~/.or/companions/<id>` (`%USERPROFILE%\.or\companions\<id>`
+on Windows), overridable with `OR_COMPANION_ROOT` — by rewriting the catalog's
+plain `npm install <package>` into `npm install --prefix "<folder>"
+<package>`. The app, the CLI and an agent all resolve that one path
+(`or_tools::process::companion_root`), which the platform support directory could
+not be without a bundle identifier. A project-scoped probe runs inside that
+folder (`probe_tool_in`), so an install that worked reads `ready` with its
+version instead of a state that only says "installs per project"; a folder that
+does not exist reads `missing` with the folder named. A
 global install or a vendor installer is passed through untouched, because those
 already work from anywhere, and `Uninstall` keeps removing what it installed.

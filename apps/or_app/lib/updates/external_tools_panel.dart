@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -336,13 +337,17 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
   /// the probe found rather than an assumption that it worked.
   Future<void> _runSetup(CompanionTool tool, {required bool remove}) async {
     if (_settingUp.contains(tool.id)) return;
+    final directory = tool.projectScoped
+        ? (await CompanionSetup.companionDirectory(tool.id)).path
+        : null;
     final command = remove
-        ? CompanionSetup.removalFor(tool.installCommand)
-        : tool.projectScoped
-        ? CompanionSetup.projectScopedInstall(
+        ? CompanionSetup.removalFor(
             tool.installCommand,
-            (await CompanionSetup.companionDirectory(tool.id)).path,
+            projectScoped: tool.projectScoped,
+            directory: directory,
           )
+        : tool.projectScoped
+        ? CompanionSetup.projectScopedInstall(tool.installCommand, directory!)
         : tool.installCommand;
     if (command == null) return;
     setState(() {
@@ -359,6 +364,19 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
     if (!mounted) return;
     setState(() => _settingUp.remove(tool.id));
     _notify(result.summary);
+    // npm takes the package out but leaves the folder it was told to use, and
+    // that folder belongs to this app alone: removing it is what makes the
+    // row's "Uninstall removes that folder install" true instead of tidy-sounding.
+    if (remove && tool.projectScoped && directory != null && result.succeeded) {
+      try {
+        await CompanionSetup.removeCompanionDirectory(directory);
+      } on FileSystemException {
+        // npm already removed what it installed; a leftover empty folder is a
+        // smaller problem than a failed removal reported as a failure.
+        // npm already removed what it installed; a leftover empty folder is a
+        // smaller problem than a failed removal reported as a failure.
+      }
+    }
     if (result.succeeded) await _check(tool);
   }
 
@@ -479,13 +497,19 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
                   checking: _checking.contains(tool.id),
                   settingUp: _settingUp.contains(tool.id),
                   setupOutput: _setupOutput[tool.id] ?? const <String>[],
-                  onSetup: tool.installCommand == null
+                  // One action that applies, never two that contradict: set
+                  // up while it is missing, uninstall while it is there.
+                  onSetup: tool.installCommand == null || tool.ready
                       ? null
                       : () => _runSetup(tool, remove: false),
                   onRemove:
-                      CompanionSetup.removalFor(tool.installCommand) == null
-                      ? null
-                      : () => _runSetup(tool, remove: true),
+                      tool.ready &&
+                          CompanionSetup.canRemove(
+                            tool.installCommand,
+                            projectScoped: tool.projectScoped,
+                          )
+                      ? () => _runSetup(tool, remove: true)
+                      : null,
                   onToggle: () => setState(
                     () => _expanded = _expanded == tool.id ? null : tool.id,
                   ),
@@ -609,10 +633,14 @@ class _ToolRow extends StatelessWidget {
   };
 
   String get _stateLabel => switch (tool.state) {
+    // A tool in OR's own folder was installed by this app, so the label says
+    // that and the version; "Ready" would suggest something on PATH.
+    'ready' when tool.projectScoped =>
+      tool.version == null ? 'Installed' : 'Installed · ${tool.version}',
     'ready' => tool.version == null ? 'Ready' : 'Ready · ${tool.version}',
     'failed' => 'Needs attention',
     'unsupported' => 'Not on this platform',
-    'project_scoped' => 'Installed per project',
+    'project_scoped' => 'Installed inside a project',
     _ => 'Not installed',
   };
 
@@ -810,7 +838,9 @@ class _ToolRow extends StatelessWidget {
           if (tool.projectScoped) ...[
             const SizedBox(height: OrSpacing.x2),
             const Text(
-              'Installed per project, not for the whole machine.',
+              "Lives in OR's own folder rather than on PATH, so it is set up "
+              'once and every project can use it. Uninstall removes that folder '
+              'install; nothing else on this machine changes.',
               style: TextStyle(
                 color: OrColors.textMuted,
                 fontSize: OrType.tinySize,

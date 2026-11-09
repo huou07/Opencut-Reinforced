@@ -15,8 +15,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use or_core::{
-    CommandOutput, CommandRunner, Platform, ToolDescriptor, ToolState, ToolStatus, probe_all,
-    probe_tool, tool,
+    CommandOutput, CommandRunner, Platform, ToolDescriptor, ToolState, ToolStatus, probe_tool_in,
+    tool, tools_for,
 };
 
 /// How long a probe may take before it is killed.
@@ -34,17 +34,28 @@ pub const RUN_TIMEOUT: Duration = Duration::from_secs(600);
 /// Runs one program with a bounded wait and captured output.
 pub struct SystemCommandRunner {
     timeout: Duration,
+    directory: Option<std::path::PathBuf>,
 }
 
 impl SystemCommandRunner {
     pub fn new() -> Self {
         Self {
             timeout: PROBE_TIMEOUT,
+            directory: None,
         }
     }
 
     pub fn with_timeout(timeout: Duration) -> Self {
-        Self { timeout }
+        Self {
+            timeout,
+            directory: None,
+        }
+    }
+
+    /// Runs in a stated folder, for a tool that is found relative to it.
+    pub fn in_directory(mut self, directory: Option<&std::path::Path>) -> Self {
+        self.directory = directory.map(std::path::Path::to_path_buf);
+        self
     }
 }
 
@@ -56,8 +67,22 @@ impl Default for SystemCommandRunner {
 
 impl CommandRunner for SystemCommandRunner {
     fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, String> {
-        let mut child = Command::new(program)
-            .args(args)
+        self.run_in(program, args, None)
+    }
+
+    fn run_in(
+        &self,
+        program: &str,
+        args: &[&str],
+        directory: Option<&std::path::Path>,
+    ) -> Result<CommandOutput, String> {
+        let directory = directory.or(self.directory.as_deref());
+        let mut command = Command::new(program);
+        command.args(args);
+        if let Some(directory) = directory {
+            command.current_dir(directory);
+        }
+        let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -249,6 +274,15 @@ pub fn run_setup(id: &str, remove: bool, timeout: Duration) -> Result<CommandOut
     let output = child
         .wait_with_output()
         .map_err(|error| format!("{command}: {error}"))?;
+    // A folder install is undone by npm but leaves the folder behind; that
+    // folder exists only for this app, so the removal is finished here and the
+    // probe can answer "not set up" instead of "not in the folder".
+    if remove
+        && output.status.success()
+        && tool(id).is_some_and(|descriptor| descriptor.project_scoped)
+    {
+        let _ = std::fs::remove_dir_all(process::companion_directory(id));
+    }
     Ok(CommandOutput {
         success: output.status.success(),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -266,22 +300,35 @@ fn platform_name(platform: Platform) -> &'static str {
 
 /// Probes every catalog tool this platform supports.
 pub fn statuses(platform: Platform) -> Vec<ToolStatus> {
-    probe_all(platform, &SystemCommandRunner::new())
+    tools_for(platform).map(probe).collect()
 }
 
 /// Probes one tool by id.
 pub fn status(id: &str) -> Option<ToolStatus> {
     let descriptor = tool(id)?;
-    Some(probe_tool(
-        descriptor,
-        Platform::current(),
-        &SystemCommandRunner::new(),
-    ))
+    Some(probe(descriptor))
 }
 
 /// Probes one descriptor on the current platform.
 pub fn probe(descriptor: &ToolDescriptor) -> ToolStatus {
-    probe_tool(descriptor, Platform::current(), &SystemCommandRunner::new())
+    let directory = installed_directory(descriptor);
+    probe_tool_in(
+        descriptor,
+        Platform::current(),
+        &SystemCommandRunner::new(),
+        directory.as_deref(),
+    )
+}
+
+/// The folder a tool of this app's own is installed into, when it has one.
+///
+/// A project-scoped tool is found relative to this folder, so the probe must
+/// run there: otherwise a successful one-click setup would still read as "not
+/// installed", and the row would offer to install something already there.
+fn installed_directory(descriptor: &ToolDescriptor) -> Option<std::path::PathBuf> {
+    descriptor
+        .project_scoped
+        .then(|| process::companion_directory(descriptor.id))
 }
 
 /// What happened when a person asked to open a companion.
