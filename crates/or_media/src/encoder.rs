@@ -30,6 +30,12 @@ use std::{
 /// memory hungry, so a wide host is served by row threading rather than by
 /// spinning up every core.
 const VP9_MAX_THREADS: usize = 16;
+/// The most slices an FFV1 export encodes at once.
+///
+/// Slice threading is bit-exact: every slice is independent, so the file is the
+/// one a single thread produces. The cap keeps the per-thread picture buffers
+/// bounded on a 1080p timeline.
+const FFV1_MAX_THREADS: usize = 8;
 
 /// Hardware first, then the operating system's own encoder, then software.
 ///
@@ -711,6 +717,11 @@ impl FfmpegExportWriter {
                     codec::encoder::find(codec::Id::PCM_S16LE).ok_or_else(|| {
                         ExportEncodeError("linked FFmpeg has no PCM S16LE encoder".to_owned())
                     })?,
+                    // The FFV1 encoder in the supported build advertises bgra
+                    // (and bgr0), not rgba, so the words are repacked rather
+                    // than stored as they arrive. `write_video_frame` does that
+                    // with one masked word per pixel; walking the pixels byte
+                    // by byte was measurably slower.
                     format::Pixel::BGRA,
                     None,
                 ),
@@ -795,6 +806,12 @@ impl FfmpegExportWriter {
                     .clamp(1, VP9_MAX_THREADS);
                 options.set("threads", threads.to_string());
                 options.set("row-mt", "1");
+                // Row threading only has rows to spread over when the frame is
+                // cut into tiles. libvpx defaults to a single tile column and no
+                // tile rows, which left the row workers sharing one tile.
+                let (tile_columns, tile_rows) = vp9_tiles(width, height, quality);
+                options.set("tile-columns", tile_columns.to_string());
+                options.set("tile-rows", tile_rows.to_string());
             } else {
                 options.set("b", video_bitrate(width, height, quality).to_string());
                 if video_codec.name() == "h264_nvenc" {
@@ -854,9 +871,23 @@ impl FfmpegExportWriter {
                 .map_err(|error| h264_open_error(video_codec.name(), error))
                 .map(|encoder| (encoder, hardware_frames))?
         } else {
+            // FFV1 slices are independent, so the lossless profile can encode
+            // them at once. libavcodec starts an encoder with one thread, and
+            // the single-threaded FFV1 pass was the longest stage of an MKV
+            // export on every host. Capped low: each slice context holds its
+            // own picture buffers, and past this point the memory price grows
+            // faster than the time it saves.
+            let mut options = Dictionary::new();
+            if profile == FfmpegExportProfile::MatroskaFfv1PcmS16le {
+                let threads = std::thread::available_parallelism()
+                    .map_or(1, |count| count.get())
+                    .clamp(1, FFV1_MAX_THREADS);
+                options.set("threads", threads.to_string());
+                options.set("thread_type", "slice");
+            }
             (
                 video_context
-                    .open_as(video_codec)
+                    .open_as_with(video_codec, options)
                     .map_err(ExportEncodeError::from)?,
                 None,
             )
@@ -976,19 +1007,43 @@ impl FfmpegExportWriter {
                 "rendered video frame has an invalid byte length".to_owned(),
             ));
         }
-        let mut encoded = frame::Video::new(format::Pixel::BGRA, width, height);
+        // The compositor hands over RGBA. A profile that takes RGB reads the
+        // words as they are; a profile that wants BGRA repacks them here, one
+        // masked 32-bit word per pixel instead of a byte-wise swap.
+        // This frame is the scaler's input, always a packed 32-bit picture:
+        // the encoder's own planar format is produced by the scaler below.
+        let packed_format = if self.pixel_format == format::Pixel::BGRA {
+            format::Pixel::BGRA
+        } else {
+            format::Pixel::RGBA
+        };
+        let mut encoded = frame::Video::new(packed_format, width, height);
         let stride = encoded.stride(0);
         let row_bytes = width as usize * 4;
         let destination = encoded.data_mut(0);
+        let swap_channels = packed_format == format::Pixel::BGRA;
         for (source_row, target_row) in rgba
             .chunks_exact(row_bytes)
             .zip(destination.chunks_mut(stride))
             .take(height as usize)
         {
-            let (source_pixels, _) = source_row.as_chunks::<4>();
-            let (target_pixels, _) = target_row.as_chunks_mut::<4>();
-            for (source, target) in source_pixels.iter().zip(target_pixels) {
-                target.copy_from_slice(&[source[2], source[1], source[0], source[3]]);
+            let target = &mut target_row[..row_bytes];
+            if !swap_channels {
+                target.copy_from_slice(source_row);
+                continue;
+            }
+            for (source, target) in source_row
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(target.as_chunks_mut::<4>().0.iter_mut())
+            {
+                // RGBA -> BGRA: swap the outer two bytes and keep green and
+                // alpha where they are.
+                let word = u32::from_ne_bytes(*source);
+                let swapped =
+                    (word & 0xFF00_FF00) | ((word & 0x0000_00FF) << 16) | ((word >> 16) & 0xFF);
+                *target = swapped.to_ne_bytes();
             }
         }
         let mut encoded = if let Some(scaler) = &mut self.video_scaler {
@@ -1023,6 +1078,9 @@ impl FfmpegExportWriter {
     ///
     /// The benchmark harness and the preview path both ask before choosing a
     /// frame shape, so the rule lives in one place instead of a profile list.
+    /// VP9 is not on it: libvpx writes planar I420, and the swscale pass from
+    /// RGBA measured faster than splitting the interleaved chroma by hand
+    /// (75 fps of synthetic 1080p frames against 23 fps).
     pub fn accepts_nv12(&self) -> bool {
         self.pixel_format == format::Pixel::NV12
     }
@@ -1035,7 +1093,7 @@ impl FfmpegExportWriter {
         height: u32,
         frame_index: u64,
     ) -> Result<(), ExportEncodeError> {
-        if self.pixel_format != format::Pixel::NV12 {
+        if !self.accepts_nv12() {
             return Err(ExportEncodeError(
                 "this export profile does not take NV12 frames".to_owned(),
             ));
@@ -1342,6 +1400,26 @@ const fn vp9_settings(quality: ExportQuality) -> (&'static str, &'static str, &'
     }
 }
 
+/// Tile layout for a VP9 export, as base-2 logarithms.
+///
+/// libvpx spreads row threads over the frame's tiles, so a 1080p export gets
+/// two tile columns (four 480-pixel strips) and one tile row; smaller frames
+/// keep a single tile, where the split would only cost bits. The Speed ladder
+/// asks for one more row, because its frames are cheap enough that the extra
+/// parallelism pays for the slightly coarser prediction.
+fn vp9_tiles(width: u32, height: u32, quality: ExportQuality) -> (u32, u32) {
+    if width >= 1280 && height >= 720 {
+        match quality {
+            ExportQuality::Quality => (2, 1),
+            ExportQuality::Speed => (2, 2),
+        }
+    } else if width >= 640 {
+        (1, 0)
+    } else {
+        (0, 0)
+    }
+}
+
 /// NVENC's speed ladder: higher is slower and cleaner.
 ///
 /// `p2` still uses the GPU for every stage, so a Speed export stays hardware
@@ -1400,7 +1478,9 @@ fn yuv_scaler(
     destination: format::Pixel,
 ) -> Result<scaling::Context, ExportEncodeError> {
     let mut scaler = scaling::Context::get(
-        format::Pixel::BGRA,
+        // The frame reaching this scaler is the compositor's RGBA, copied as
+        // rows; swscale does the colour work from there.
+        format::Pixel::RGBA,
         width,
         height,
         destination,

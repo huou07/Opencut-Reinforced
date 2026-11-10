@@ -3009,6 +3009,14 @@ impl OffscreenReadback {
     pub fn pixels(&self) -> &[u8] {
         &self.pixels
     }
+
+    /// Takes the pixels out of the readback.
+    ///
+    /// An export hands this frame straight to the writer, so copying it once
+    /// more would move 8.3 MB of a 1080p frame for nothing.
+    pub fn into_pixels(self) -> Vec<u8> {
+        self.pixels
+    }
 }
 
 fn align_to_copy_row(bytes_per_row: u32) -> Result<u32, RenderError> {

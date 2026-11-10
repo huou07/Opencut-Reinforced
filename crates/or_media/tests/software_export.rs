@@ -193,7 +193,7 @@ fn writer_publishes_webm_with_vp9_and_opus_streams() {
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 #[test]
-fn only_the_profile_whose_encoder_takes_nv12_accepts_nv12_frames() {
+fn the_encoders_that_read_gpu_planes_accept_nv12_frames() {
     ffmpeg::init().unwrap();
     let directory = TestDirectory::new();
 
@@ -219,6 +219,23 @@ fn only_the_profile_whose_encoder_takes_nv12_accepts_nv12_frames() {
         mp4.accepts_nv12(),
         "the H.264 profile feeds the hardware encoder NV12 planes"
     );
+
+    // VP9 writes planar I420, which swscale produces from the packed RGBA
+    // frame; handing it NV12 planes would need a hand-written split that
+    // measured slower than the colour conversion it replaced.
+    if let Ok(webm) = FfmpegExportWriter::create_with_profile(
+        directory.webm_file(),
+        FfmpegExportProfile::WebmVp9Opus,
+        64,
+        48,
+        30,
+        1,
+    ) {
+        assert!(
+            !webm.accepts_nv12(),
+            "the VP9 profile is fed packed RGBA and converts through swscale"
+        );
+    }
 
     if let Ok(ffv1) = FfmpegExportWriter::create_with_profile(
         directory.file(),

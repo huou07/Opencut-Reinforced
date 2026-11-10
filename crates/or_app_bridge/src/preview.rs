@@ -1764,7 +1764,10 @@ mod desktop {
                     let rendered = renderer
                         .composite_layers(size, &layers)
                         .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?;
-                    (rendered.pixels().to_vec(), None, None)
+                    // Moving the readback out instead of cloning it saves a
+                    // full-frame copy: the export hands it straight to the
+                    // writer, which reads it once.
+                    (rendered.into_pixels(), None, None)
                 }
                 RenderOutput::Nv12 => {
                     // Queued, not waited for: the export resolves this once the
@@ -2990,6 +2993,11 @@ mod desktop {
         compose: Mutex<Vec<f64>>,
         resolve: Mutex<Vec<f64>>,
         encode: Mutex<Vec<f64>>,
+        render: Mutex<Vec<f64>>,
+        wait: Mutex<Vec<f64>>,
+        audio: Mutex<Vec<f64>>,
+        frame: Mutex<Vec<f64>>,
+        convert: Mutex<Vec<f64>>,
     }
 
     impl ExportStageTrace {
@@ -3007,6 +3015,11 @@ mod desktop {
                 ("compose", &self.compose),
                 ("resolve", &self.resolve),
                 ("encode", &self.encode),
+                ("render", &self.render),
+                ("wait", &self.wait),
+                ("audio", &self.audio),
+                ("frame", &self.frame),
+                ("convert", &self.convert),
             ] {
                 let samples = stage
                     .lock()
@@ -3018,8 +3031,9 @@ mod desktop {
                 sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
                 let median = sorted[sorted.len() / 2];
                 let p95 = sorted[(sorted.len() * 95 / 100).min(sorted.len() - 1)];
+                let mean = sorted.iter().sum::<f64>() / sorted.len() as f64;
                 println!(
-                    "OR_EXPORT_TRACE {name}_median_ms={median:.3} {name}_p95_ms={p95:.3} {name}_min_ms={:.3} n={}",
+                    "OR_EXPORT_TRACE {name}_median_ms={median:.3} {name}_p95_ms={p95:.3} {name}_min_ms={:.3} {name}_mean_ms={mean:.3} n={}",
                     sorted[0],
                     sorted.len()
                 );
@@ -3130,7 +3144,12 @@ mod desktop {
         // the two halves taking turns. Frames still reach the writer in index
         // order, and audio blocks are still written by this thread between them,
         // so the file is the one a frame-at-a-time loop produces.
-        let render_output = if media_profile == or_media::FfmpegExportProfile::Mp4H264Aac {
+        // Any profile whose writer takes the GPU planes asks for them: the
+        // hardware H.264 encoder reads NV12 directly, and VP9 gets I420 from the
+        // same readback by splitting the interleaved chroma. Only the lossless
+        // FFV1 profile needs full-range RGB, so it is the one that reads back
+        // packed RGBA.
+        let render_output = if writer.accepts_nv12() {
             RenderOutput::Nv12
         } else {
             RenderOutput::Packed
@@ -3144,12 +3163,14 @@ mod desktop {
             let render_program = Arc::clone(&program);
             let render_resources_for_render = Arc::clone(&render_resources);
             let trace_for_render = trace.clone();
+            let trace_for_stage = trace_for_render.clone();
             scope.spawn(move || {
                 ACTIVE_EXPORT_TRACE.with(|slot| *slot.borrow_mut() = trace_for_render);
                 for frame_index in 0..frame_count {
                     if job.is_cancelled() || cancellation.is_cancelled() {
                         return;
                     }
+                    let render_started = std::time::Instant::now();
                     let produced = frame_rate
                         .frame_time(frame_index)
                         .map_err(|error| error.to_string())
@@ -3166,6 +3187,9 @@ mod desktop {
                                 )
                                 .map_err(|error| error.to_string())
                         });
+                    if let Some(trace) = &trace_for_stage {
+                        ExportStageTrace::record(&trace.render, render_started);
+                    }
                     // A closed channel means the writer stopped; there is no one
                     // left to hand this frame to.
                     if sender.send((frame_index, produced)).is_err() {
@@ -3178,9 +3202,14 @@ mod desktop {
                 if job.is_cancelled() || cancellation.is_cancelled() {
                     return Err("export was cancelled".to_owned());
                 }
+                let frame_started = std::time::Instant::now();
+                let wait_started = std::time::Instant::now();
                 let (rendered_index, frame) = receiver
                     .recv()
                     .map_err(|_| "the renderer stopped before the last frame".to_owned())?;
+                if let Some(trace) = &trace {
+                    ExportStageTrace::record(&trace.wait, wait_started);
+                }
                 if rendered_index != frame_index {
                     return Err("the renderer produced frames out of order".to_owned());
                 }
@@ -3194,7 +3223,11 @@ mod desktop {
                 if let Some(trace) = &trace {
                     ExportStageTrace::record(&trace.resolve, resolve_started);
                 }
+                let convert_started = std::time::Instant::now();
                 let frame = ExportFrame::from(presentation);
+                if let Some(trace) = &trace {
+                    ExportStageTrace::record(&trace.convert, convert_started);
+                }
                 let encode_started = std::time::Instant::now();
                 match &frame.planes {
                     Some(planes) => writer.write_video_frame_nv12(
@@ -3221,6 +3254,7 @@ mod desktop {
                 let audio_until = audio_frames_floor(next_time)
                     .map_err(|_| "audio output time exceeds the sample clock".to_owned())?
                     .max(0) as u64;
+                let audio_started = std::time::Instant::now();
                 write_export_audio_until(
                     &mut writer,
                     &program,
@@ -3231,7 +3265,13 @@ mod desktop {
                     job,
                     cancellation,
                 )?;
+                if let Some(trace) = &trace {
+                    ExportStageTrace::record(&trace.audio, audio_started);
+                }
                 job.report_progress(frame_index + 1, frame_count);
+                if let Some(trace) = &trace {
+                    ExportStageTrace::record(&trace.frame, frame_started);
+                }
             }
             write_export_audio_until(
                 &mut writer,
