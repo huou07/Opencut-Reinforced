@@ -629,13 +629,15 @@ Status as of `1954af08`, stated as what was actually checked:
    CLIPPY=0 CTEST=0 ANALYZE=0 FTEST=0 REPO=0`, 637 tests passed, "Repository
    hygiene checks passed (1039 tracked files…)". Debian
    (`/tmp/deb-gate-final4.log`, first line `rev=31b1e69826`): the same six lanes
-   at 0. Windows (`C:\Users\hp\win-gate4.log`, first line
-   `rev=31b1e698`): `FMT=0 CLIPPY=0 CTEST=0 ANALYZE=0 FTEST=0`, 629 tests
-   passed, 8 skipped; the repo lane in that run was the one killed while it
-   re-walked every tracked file, so `check-repo.sh` was re-run on its own at the
-   same revision (`C:\Users\hp\win-repo3.log`, `rev=31b1e698`,
-   `REPO_STATUS=0`, "1039 tracked files"), and a clean single-run gate was
-   started afterwards to record the six lanes in one line.
+   at 0. Windows (`C:\Users\hp\win-gate5.log`, first line
+   `rev=31b1e698`): `FMT=0 CLIPPY=0 CTEST=0 ANALYZE=0 FTEST=0 REPO=0` in one
+   run, 629 tests passed and 8 skipped, "1039 tracked files". The first Windows
+   attempt (`C:\Users\hp\win-gate4.log`) had `REPO=-1` because its repo lane
+   was still walking tracked files (`git cat-file` per file, ~10 minutes on this
+   host) when it was killed; the same lane run alone at the same revision
+   (`C:\Users\hp\win-repo3.log`) printed `REPO_STATUS=0`, and the clean rerun
+   above is what closed it.
+
 6. **Release** — none. Local only, as instructed.
 
 The earlier gate at `7d44ec60` (and `1dda2d45` before it) was green on all three
