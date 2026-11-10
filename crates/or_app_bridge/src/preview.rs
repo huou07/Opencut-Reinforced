@@ -5806,6 +5806,7 @@ mod desktop {
                         std::thread::sleep(next_deadline - now);
                     }
                     let tick_started = Instant::now();
+                    let elapsed_at_tick = started.elapsed().as_secs_f64();
                     let snapshot = match runtime.tick(&host) {
                         Ok(snapshot) => snapshot,
                         Err(error) => {
@@ -5817,10 +5818,7 @@ mod desktop {
                     tick_ms.push(tick_started.elapsed().as_secs_f64() * 1_000.0);
                     let position = snapshot.playback.position;
                     drift_ms.push(
-                        (position_ms(position)
-                            - origin_ms
-                            - started.elapsed().as_secs_f64() * 1_000.0)
-                            .abs(),
+                        (position_ms(position) - origin_ms - elapsed_at_tick * 1_000.0).abs(),
                     );
                     if let Some(presented) = snapshot.playback.presented_time {
                         let presented_seconds = position_ms(presented) / 1_000.0;
@@ -5838,7 +5836,10 @@ mod desktop {
                             previous_presented = Some(presented);
                         }
                     }
-                    if snapshot.error_message.is_some() {
+                    if let Some(message) = snapshot.error_message.as_deref() {
+                        if errors == 0 {
+                            println!("OR_PREVIEW_BENCH {label} first error: {message}");
+                        }
                         errors += 1;
                     }
                     if position >= content_end {
