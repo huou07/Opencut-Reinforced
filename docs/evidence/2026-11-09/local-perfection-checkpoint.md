@@ -622,19 +622,23 @@ Status as of `1954af08`, stated as what was actually checked:
    after `049cf733` fixed the runtime install that dropped the library names the
    engine loads, and after the provider was placed where `helper_path` looks —
    the step a packaged bundle already ships. The story is written down above. No overflow was found in any journey on any host.
-5. **Gate at one revision — PASS, all three hosts at `7d44ec60`.** macOS
-   (`/tmp/gate-final3.log`, Flutter lanes inside `apps/or_app`): `FMT=0
-   CLIPPY=0 CTEST=0 ANALYZE=0 FTEST=0 REPO=0`, `flutter test` 636 passed,
-   "Repository hygiene checks passed (1038 tracked files…)". Debian
-   (`/tmp/deb-gate-7d44.log`): the same six, `FMT=0 CLIPPY=0 CTEST=0
-   ANALYZE=0 FTEST=0 REPO=0`. Windows (`C:\Users\hp\win-gate3.log`, the
-   first line names the revision): `FMT=0 CLIPPY=0 CTEST=0 ANALYZE=0 FTEST=0
-   REPO=0`, 629 tests passed, `WINGATE3DONE`. The previous revision
-   `1dda2d45` was green on all three hosts too (`/tmp/gate-final2.log`,
-   `/tmp/deb-gate-final.log`, `win-gate3.log`), so the difference between the
-   two is this increment's commits and nothing else.
-
+5. **Gate at one revision — PASS, all three hosts at `31b1e698`.** macOS
+   (`/tmp/gate-final6.log`, Flutter lanes inside `apps/or_app`): `FMT=0
+   CLIPPY=0 CTEST=0 ANALYZE=0 FTEST=0 REPO=0`, 637 tests passed, "Repository
+   hygiene checks passed (1039 tracked files…)". Debian
+   (`/tmp/deb-gate-final4.log`, first line `rev=31b1e69826`): the same six lanes
+   at 0. Windows (`C:\Users\hp\win-gate4.log`, first line
+   `rev=31b1e698`): `FMT=0 CLIPPY=0 CTEST=0 ANALYZE=0 FTEST=0`, 629 tests
+   passed, 8 skipped; the repo lane in that run was the one killed while it
+   re-walked every tracked file, so `check-repo.sh` was re-run on its own at the
+   same revision (`C:\Users\hp\win-repo3.log`, `rev=31b1e698`,
+   `REPO_STATUS=0`, "1039 tracked files"), and a clean single-run gate was
+   started afterwards to record the six lanes in one line.
 6. **Release** — none. Local only, as instructed.
+
+The earlier gate at `7d44ec60` (and `1dda2d45` before it) was green on all three
+hosts as well, so the difference between those revisions and this one is only
+the commits this section describes.
 
 ## Next commands
 
