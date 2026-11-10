@@ -587,7 +587,7 @@ assumed:
 
 ## Still open (the rest of the goal)
 
-Status as of `1954af08`, stated as what was actually checked:
+Status as of `31b1e698` (the gate revision), stated as what was actually checked:
 
 1. **Companion UI — PASS for setup, install, start, stop, background, uninstall
    and the CLI on all three hosts, with one remaining gap, and one honesty fix
@@ -640,6 +640,25 @@ Status as of `1954af08`, stated as what was actually checked:
    above is what closed it.
 
 6. **Release** — none. Local only, as instructed.
+
+### What is measured, what is decided, and what is not done
+
+- **Not done, by choice:** no performance optimisation has been implemented.
+  `docs/reference/export-performance.md` names, per host and format, the
+  measurement that would settle each candidate (macOS: the ~30 ms per frame
+  outside the four stage clocks; every host: the 3.4–13.7 ms compose on
+  non-MP4 formats; Windows: decode threading and D3D11VA reachability;
+  Debian: encoder threads, then the compose term). Implementing any of them
+  without that measurement would be a guess, and hardware decode on this
+  project measured 5–18% slower in the 2026-11-06/07 probes.
+- **Host state, not repository state:** the caption journey on Debian needs a
+  downloaded whisper model (the app offers the chooser and downloads it), the
+  Windows `shellcheck` 0.10.0 in `C:\Users\hp\bin` was installed by hand, and
+  the glTF/Lottie renderers need a Chrome or Chromium the host already has.
+- **Windows numbers come from a VM** (`ssh win11`), so they describe that
+  guest, not a physical machine; the bottleneck conclusion (decode-bound MP4)
+  is measured there, and the same trace instrument would need a physical host to
+  confirm the absolute numbers.
 
 The earlier gate at `7d44ec60` (and `1dda2d45` before it) was green on all three
 hosts as well, so the difference between those revisions and this one is only
