@@ -3185,6 +3185,13 @@ mod desktop {
         cancellation: &CancellationToken,
     ) -> Result<(), String> {
         let export_body_started = std::time::Instant::now();
+        // A measurement row can start partway into the timeline so a region
+        // other than the head of the project is the one being timed. Production
+        // never sets it, and a row that does not set it starts at zero.
+        let first_frame = std::env::var("OR_PROJECT_BENCH_START")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(0);
         let content_end = program
             .content_end
             .ok_or_else(|| "timeline duration is unavailable".to_owned())?;
@@ -3194,7 +3201,7 @@ mod desktop {
         // encode in its tail. A full export covers `content_end`, so the bound
         // is `total_audio_frames` there and the output is unchanged.
         let exported_audio_frames = frame_rate
-            .frame_time(frame_count)
+            .frame_time(first_frame.saturating_add(frame_count))
             .ok()
             .and_then(|time| audio_frames_ceil(time).ok())
             .map_or(total_audio_frames, |frames| frames.min(total_audio_frames));
@@ -3244,6 +3251,10 @@ mod desktop {
             }
             job.report_detail(format!("{detail}."));
         }
+        // A measured region still writes its audio from the head of the
+        // timeline, so the writer keeps consecutive sample offsets; the region
+        // pays one larger audio block on its first frame rather than a wrong
+        // timeline.
         let mut audio_cursor = 0_u64;
         job.report_progress(0, frame_count);
 
@@ -3285,7 +3296,7 @@ mod desktop {
                     let render_iteration = std::time::Instant::now();
                     let render_started = std::time::Instant::now();
                     let produced = frame_rate
-                        .frame_time(frame_index)
+                        .frame_time(first_frame.saturating_add(frame_index))
                         .map_err(|error| error.to_string())
                         .and_then(|time| {
                             render_resources_for_render
@@ -3368,7 +3379,7 @@ mod desktop {
                     ExportStageTrace::record(&trace.encode, encode_started);
                 }
                 let next_time = frame_rate
-                    .frame_time(frame_index.saturating_add(1))
+                    .frame_time(first_frame.saturating_add(frame_index).saturating_add(1))
                     .map_err(|error| error.to_string())?;
                 let audio_until = audio_frames_floor(next_time)
                     .map_err(|_| "audio output time exceeds the sample clock".to_owned())?
@@ -5546,6 +5557,15 @@ mod desktop {
             // A short row measures the same pipeline in a fraction of the time.
             // The default is still the whole project, so a recorded row stays
             // comparable with the ones before it.
+            // A start offset measures a region other than the head of the
+            // timeline without trimming the project; the frame count is still
+            // the range length, so a row remains a rate, not a total.
+            let start_frame = std::env::var("OR_PROJECT_BENCH_START")
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .filter(|value| *value < frames)
+                .unwrap_or(0);
+            frames -= start_frame;
             if let Some(limit) = std::env::var("OR_PROJECT_BENCH_FRAMES")
                 .ok()
                 .and_then(|value| value.parse::<u64>().ok())
@@ -5677,6 +5697,238 @@ mod desktop {
                 rate.denominator(),
                 frames as f64 / elapsed.max(f64::EPSILON)
             );
+        }
+
+        fn percentiles(samples: &mut [f64]) -> (f64, f64, f64, f64, f64) {
+            if samples.is_empty() {
+                return (0.0, 0.0, 0.0, 0.0, 0.0);
+            }
+            samples.sort_by(|left, right| left.total_cmp(right));
+            let at = |quantile: f64| {
+                let index = ((samples.len() - 1) as f64 * quantile).round() as usize;
+                samples[index]
+            };
+            (
+                samples.iter().sum::<f64>() / samples.len() as f64,
+                at(0.5),
+                at(0.95),
+                at(0.99),
+                *samples.last().expect("nonempty"),
+            )
+        }
+
+        /// Plays the real project through the preview runtime at the sequence
+        /// rate and reports what a viewer feels: the cost of one tick against
+        /// the frame budget, frames the transport had to drop, drift between the
+        /// clock and the picture, how long landing on a seek target takes, and
+        /// what scrubbing costs. The same range plays twice, cold and then warm,
+        /// so cache reuse is measured instead of assumed. Audio failures are
+        /// reported rather than hidden, because a headless host has no device.
+        #[test]
+        #[ignore = "plays the real project; run with the lane's helper"]
+        fn preview_playback_benchmark() {
+            let project_path = std::env::var("OR_PROJECT_BENCH")
+                .unwrap_or_else(|_| "/tmp/or-bench/project.orproj".to_owned());
+            if !std::path::Path::new(&project_path).exists() {
+                println!("OR_PREVIEW_BENCH skipped: {project_path} is missing");
+                return;
+            }
+            let seconds = std::env::var("OR_PREVIEW_BENCH_SECONDS")
+                .ok()
+                .and_then(|value| value.parse::<f64>().ok())
+                .unwrap_or(20.0);
+            let file_session =
+                or_core::ProjectFileSession::open(&project_path).expect("project opens");
+            let runtime = Arc::new(PreviewRuntime::new());
+            let handler: Arc<dyn ExportRequestHandler> = runtime.clone();
+            let host = LiveProjectHost::in_process_with_export_handler(file_session, handler);
+            let status = runtime.status(&host).expect("preview status");
+            let rate = status.playback.frame_rate.expect("sequence frame rate");
+            let content_end = status.playback.content_end.expect("content end");
+            let frame_time = rate.frame_time(1).expect("frame time");
+            let frame_seconds = frame_time.numerator() as f64 / f64::from(frame_time.denominator());
+            let content_seconds =
+                content_end.numerator() as f64 / f64::from(content_end.denominator());
+            let expected_fps = 1.0 / frame_seconds;
+            let cadence = std::time::Duration::from_secs_f64(1.0 / 60.0);
+            println!(
+                "OR_PREVIEW_BENCH project={project_path} rate={}/{} content_seconds={content_seconds:.3} expected_fps={expected_fps:.2} seconds={seconds:.1}",
+                rate.numerator(),
+                rate.denominator()
+            );
+
+            let time_at = |seconds: f64| {
+                RationalTime::new((seconds.max(0.0) * 1_000.0).round() as i64, 1_000)
+                    .expect("benchmark time")
+            };
+            let position_ms = |time: RationalTime| {
+                time.numerator() as f64 / f64::from(time.denominator()) * 1_000.0
+            };
+
+            for (label, fraction) in [
+                ("cold-start", 0.0),
+                ("warm-start", 0.0),
+                ("warm-middle", 0.5),
+            ] {
+                runtime
+                    .seek(&host, time_at(content_seconds * fraction))
+                    .expect("seek to the pass start");
+                let settled = Instant::now();
+                let mut last_presented = None;
+                let mut origin_ms = 0.0;
+                while settled.elapsed().as_secs_f64() < 2.0 {
+                    if let Ok(snapshot) = runtime.tick(&host) {
+                        origin_ms = position_ms(snapshot.playback.position);
+                        if let Some(presented) = snapshot.playback.presented_time {
+                            last_presented = Some(presented);
+                            break;
+                        }
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                runtime.play(&host).expect("playback starts");
+                let mut tick_ms = Vec::new();
+                let mut drift_ms = Vec::new();
+                let mut presented_frames = 0u64;
+                let mut dropped = 0u64;
+                let mut errors = 0u64;
+                let mut previous_presented = last_presented;
+                let started = Instant::now();
+                let mut next_deadline = started;
+                loop {
+                    let elapsed = started.elapsed().as_secs_f64();
+                    if elapsed >= seconds {
+                        break;
+                    }
+                    next_deadline += cadence;
+                    let now = Instant::now();
+                    if next_deadline > now {
+                        std::thread::sleep(next_deadline - now);
+                    }
+                    let tick_started = Instant::now();
+                    let snapshot = match runtime.tick(&host) {
+                        Ok(snapshot) => snapshot,
+                        Err(error) => {
+                            errors += 1;
+                            println!("OR_PREVIEW_BENCH {label} tick failed: {error}");
+                            break;
+                        }
+                    };
+                    tick_ms.push(tick_started.elapsed().as_secs_f64() * 1_000.0);
+                    let position = snapshot.playback.position;
+                    drift_ms.push(
+                        (position_ms(position)
+                            - origin_ms
+                            - started.elapsed().as_secs_f64() * 1_000.0)
+                            .abs(),
+                    );
+                    if let Some(presented) = snapshot.playback.presented_time {
+                        let presented_seconds = position_ms(presented) / 1_000.0;
+                        if previous_presented.is_none()
+                            || position_ms(presented)
+                                > position_ms(previous_presented.expect("set"))
+                        {
+                            presented_frames += 1;
+                            if let Some(previous) = previous_presented {
+                                let gap = presented_seconds - position_ms(previous) / 1_000.0;
+                                if gap > frame_seconds * 1.5 {
+                                    dropped += ((gap / frame_seconds).round().max(1.0) as u64) - 1;
+                                }
+                            }
+                            previous_presented = Some(presented);
+                        }
+                    }
+                    if snapshot.error_message.is_some() {
+                        errors += 1;
+                    }
+                    if position >= content_end {
+                        break;
+                    }
+                }
+                let wall = started.elapsed().as_secs_f64();
+                runtime.pause(&host).expect("playback pauses");
+                let late = tick_ms
+                    .iter()
+                    .filter(|sample| **sample > frame_seconds * 1_000.0)
+                    .count() as u64;
+                let (tick_mean, tick_p50, tick_p95, tick_p99, tick_max) = percentiles(&mut tick_ms);
+                let (drift_mean, _, drift_p95, _, drift_max) = percentiles(&mut drift_ms);
+                let fps = presented_frames as f64 / wall;
+                println!(
+                    "OR_PREVIEW_BENCH play={label} start_s={:.3} wall_s={wall:.2} ticks={} tick_mean_ms={tick_mean:.2} p50={tick_p50:.2} p95={tick_p95:.2} p99={tick_p99:.2} max={tick_max:.2} late={late} presented={presented_frames} fps={fps:.2} expected_frames={:.1} dropped={dropped} drift_mean_ms={drift_mean:.1} drift_p95_ms={drift_p95:.1} drift_max_ms={drift_max:.1} errors={errors}",
+                    content_seconds * fraction,
+                    tick_ms.len(),
+                    wall * expected_fps
+                );
+            }
+
+            let mut seek_ms = Vec::new();
+            let mut seek_misses = 0u64;
+            for fraction in [0.1, 0.3, 0.5, 0.7, 0.9, 0.25, 0.55] {
+                let target = time_at(content_seconds * fraction);
+                let seek_started = Instant::now();
+                let mut landed = false;
+                if runtime.seek(&host, target).is_ok() {
+                    while seek_started.elapsed().as_secs_f64() < 3.0 {
+                        match runtime.tick(&host) {
+                            Ok(snapshot) => {
+                                if snapshot.playback.presented_time == Some(target) {
+                                    landed = true;
+                                    break;
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                    }
+                }
+                seek_ms.push(seek_started.elapsed().as_secs_f64() * 1_000.0);
+                if !landed {
+                    seek_misses += 1;
+                }
+            }
+            let (seek_mean, seek_p50, seek_p95, seek_max_v, _) = percentiles(&mut seek_ms);
+            println!(
+                "OR_PREVIEW_BENCH seek count={} mean_ms={seek_mean:.1} p50_ms={seek_p50:.1} p95_ms={seek_p95:.1} max_ms={seek_max_v:.1} misses={seek_misses}",
+                seek_ms.len()
+            );
+
+            let mut scrub_ms = Vec::new();
+            let scrub_started = Instant::now();
+            let mut step = 0u64;
+            while scrub_started.elapsed().as_secs_f64() < 5.0 && step < 60 {
+                step += 1;
+                let offset = (content_seconds * 0.05 + step as f64 * 0.37)
+                    .rem_euclid(content_seconds.max(0.001));
+                let target = time_at(offset);
+                let seek_started = Instant::now();
+                let mut landed = false;
+                if runtime.seek(&host, target).is_ok() {
+                    while seek_started.elapsed().as_secs_f64() < 0.5 {
+                        match runtime.tick(&host) {
+                            Ok(snapshot) => {
+                                if snapshot.playback.presented_time == Some(target) {
+                                    landed = true;
+                                    break;
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                }
+                scrub_ms.push(seek_started.elapsed().as_secs_f64() * 1_000.0);
+                if !landed {
+                    println!("OR_PREVIEW_BENCH scrub miss at {offset:.2}s");
+                }
+            }
+            let (scrub_mean, scrub_p50, scrub_p95, scrub_p99, scrub_max_v) =
+                percentiles(&mut scrub_ms);
+            println!(
+                "OR_PREVIEW_BENCH scrub seeks={} mean_ms={scrub_mean:.1} p50_ms={scrub_p50:.1} p95_ms={scrub_p95:.1} p99_ms={scrub_p99:.1} max_ms={scrub_max_v:.1}",
+                scrub_ms.len()
+            );
+            or_render::trace::report("preview-playback");
         }
     }
 }
