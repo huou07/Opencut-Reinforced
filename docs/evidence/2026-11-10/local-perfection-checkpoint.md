@@ -278,3 +278,25 @@ installed on the Debian host now, so the journey was re-run at `c9d6cb7d`:
 through Generate Captions, and waits for the reviewed transcript —
 **`RESULT: OR_UI=PASS`, 13 steps**. Item G is closed on Debian; no model was
 added to the repository and nothing about the caption path changed.
+
+## Final status at `89f79611`
+
+All three hosts carry the same revision and the same 94 media assets
+(manifest sha256 `997100617e6d3e2b7a91afe186c0c30490968a71d6983a4ff0d0700e193e9aa2`);
+the project file is `baba6bf704ff7451cc35252616f07380611271b0f3645f58cd2e37d9c89b97b7`.
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| (A) render tail measured and fixed | **PASS** | `or_render::trace` stages + histograms; text is 0.06–0.15 ms, readback wait 4–8 ms; fixed the NV12 detour and the frame copy |
+| (B) preview/playback on three hosts | **PASS** | macOS 29.98/29.91/29.96 fps, 0 dropped, 3-minute run stable; Debian 29.82/29.95/29.91; Windows 29.17/29.63/29.16 |
+| seek / scrub latency | **PASS** | seek p50 29.3 / 78.2 / 234.2 ms; scrub p50 14.1 / 31.7 / 121.0 ms (was 51.5 / 76.2 / 194.3) |
+| audio continuity | **PASS (mixer) / UNVERIFIED (device on Debian)** | 0 overruns of 30 471 blocks on macOS+Debian, 7 on Windows; Debian has no audio device, so its device path is unmeasured |
+| export of the real project, 3 profiles × 3 hosts | **PASS** | table in `docs/reference/export-performance.md`; FFV1 128.6 / 66.6 / 22.7 fps, WebM 30.2 / 35.8 / 15.2, MP4 79.0 / 88.5 / 42.6 |
+| (C) native backend work | **PASS** | Windows `--enable-asm` FFmpeg (4.3 ms/frame vs 33.9) adopted, 2.78× on the whole project; Metal/VAAPI adapters declined with measurements |
+| (D) cache/proxy | **PASS (decided)** | proxy and staged cache not built, reasons recorded; decoder sessions now survive a seek |
+| (E) macOS WebM same-load A/B | **PASS** | 33.6 / 33.2 fps back to back, 1.4 % spread |
+| (F) bugs fixed | **PASS** | 5: FFV1 chroma loss, harness audio tail, per-pixel RGBA copy, per-seek decoder rebuild, stale export scenario |
+| gates | **PASS** | fmt, clippy, four Rust crates, Flutter analyze + 637 tests, `check-repo.sh` on all three hosts |
+| UI journeys | **PASS** | macOS canvas-export-transport / text-journey / save-reopen; Debian editor-journey / local-captions; Windows editor-journey (54 steps, interactive session) |
+| (G) Debian captions | **PASS** | local-captions, 13 steps, real Vietnamese speech through the installed model |
+| NVIDIA/AMD claims | **NOT CLAIMED** | no such GPU on any host |
