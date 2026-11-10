@@ -1725,3 +1725,34 @@ count), so the mixer never produced a silent hole on its own. The Windows mixer
 uses 56 % of a 10 ms deadline where the other two use 10–20 %, which leaves the
 smallest margin for a render thread competing with the callback — the seven
 overruns are the tail of that margin.
+
+### Whole-project summary at the final revision
+
+The handover rows were taken at `868a090a` over **9000** frames; these are at the
+current revision (`b8399f9e`) over the project's full **9142** frames (304.7 s),
+same project content, same media hashes, release binary, Quality.
+
+| Host | Profile | handover | now | ratio | output bytes (now) |
+| --- | --- | --- | --- | --- | --- |
+| macOS M5 | MKV (FFV1) | 9.8 fps | **128.6 fps** | 13.1× | 624 685 110 |
+| macOS M5 | WebM (VP9) | 13.1 fps¹ | **30.2 fps** | 2.3× | 15 642 862 |
+| macOS M5 | MP4 (H.264) | 89.9 fps | **79.0 fps** | 0.88×² | 50 953 507 |
+| Debian i5-13500T | MKV (FFV1) | 18.6 fps | **66.6 fps** | 3.6× | 624 700 149 |
+| Debian i5-13500T | WebM (VP9) | 17.3 fps | **35.8 fps** | 2.1× | 15 643 344 |
+| Debian i5-13500T | MP4 (H.264) | 77.3 fps | **88.5 fps** | 1.14× | 55 922 510 |
+| Windows Core 5 120U | MKV (FFV1) | 6.7 fps | **22.7 fps** | 3.4× | 624 700 168 |
+| Windows Core 5 120U | MP4 (H.264) | 33.3 fps | **42.6 fps** | 1.28× | 42 743 494 |
+
+¹ The handover pair for macOS WebM was recorded as not comparable (idle before,
+loaded after). The fair same-load A/B on this host reads 33.6 and 33.2 fps today,
+so the honest ratio for WebM is "at least 2.5× against a loaded-host row".
+² macOS MP4 does not move: the handover itself records untraced macOS MP4 rows
+between 89.9 and 121.4 fps (a ±35 % spread on this host), and today's host
+carries a persistent GUI load. MP4 was already decode-bound at 5–12 ms/frame and
+none of the changes targeted that path; the row is reported as unchanged within
+host noise, not as a regression.
+
+The FFV1 rows are not byte-comparable with the handover's: the old pipeline threw
+the source chroma away through a 4:2:0 round trip, so the old files were larger
+(665 299 123 B on macOS) and less accurate. The new files keep the source chroma,
+which is why FFV1's speedup and its size change arrive together.
