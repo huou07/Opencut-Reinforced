@@ -287,6 +287,13 @@ stuck at zero bytes for twenty minutes; `WriteTransferCount` showed 368 → 464 
 written, so the file was being written and NTFS was only reporting the old size
 until the handle flushed.
 
+One candidate was tried and rejected on its measurement: queueing the packed
+RGBA readback the way the NV12 path queues its own readback. It recorded
+`879.8 s (10.2 fps)` and a 97.6 ms frame mean against the shipped 832.9 s and
+92.4 ms, with the writer's wait unchanged (61.2 against 59.3 ms), so the readback
+is not what the writer waits for. It was reverted; the reason is written down in
+`docs/reference/export-performance.md` so the next session does not re-try it.
+
 The trace also grew the stages it was missing, and that is what closed the older
 "where do the missing 30 ms go" question: on the same rows, `frame = wait +
 encode + audio`, and the writer's wait is the render call, whose mean is many

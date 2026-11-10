@@ -1296,6 +1296,17 @@ record and the `Presentation` return is the one number in this table nobody has
 an instrument for yet: the next measurement is a timer around the readback and
 the texture upload inside `or_render`, not another guess.
 
+**Tried and not shipped: queueing the packed readback.** The obvious next move
+was to make the RGBA readback behave like the NV12 one — submit the copy, resolve
+it on the writer thread — so the 8.3 MB-per-frame readback would overlap the next
+frame's decode. It was implemented (`composite_layers_pending`, a
+`PendingRgbaPixels` that resolves instead of blocking) and measured on the same
+WebM row: `879.776 s (10.2 fps)`, frame mean 97.628 ms against 92.435 ms, and the
+writer's wait did not move at all (61.154 against 59.291 ms mean). That is the
+answer: the readback is not the tail. The writer waits for the whole render call,
+and the cost sits inside it before the readback. The change was reverted rather
+than kept for looking plausible.
+
 `frame = wait + encode + audio`, and the writer is idle only because the render
 call has not finished. So the export is now bounded by the render call, whose
 mean is six times its median on macOS: the cost is a tail, not a steady per-frame
