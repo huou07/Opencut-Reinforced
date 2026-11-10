@@ -1781,3 +1781,20 @@ The A/B arm cleared the cache on every request, which is what the generation
 filter did across seeks. Decoder opens in a 20 s macOS preview run fell from 38
 to 14. Playback was unchanged (29.91–29.98 fps, 0 dropped) and every export
 profile still writes the same bytes (`28 603 524` / `1 001 684` / `2 864 409`).
+
+### Preview at the final revision
+
+12 s per pass, 60 Hz tick loop, release binary, same project content per host.
+
+| Host | cold / warm / middle fps | dropped | tick p95 | seek p50 | scrub p50 | publish p50 |
+| --- | --- | --- | --- | --- | --- | --- |
+| macOS M5 | 29.98 / 29.91 / 29.96 | 0 / 0 / 0 | 5.5 / 10.4 / 10.2 ms | 29.3 ms | 14.1 ms | 0.68 ms |
+| Debian i5-13500T | 29.82 / 29.95 / 29.91 | 0 / 0 / 1 | 22.0 / 21.5 / 19.8 ms | 78.2 ms | 31.7 ms | 1.52 ms |
+| Windows Core 5 120U | 29.17 / 29.63 / 29.16 | 0 / 0 / 9 | 32.4 / 32.9 / 25.4 ms | 234.2 ms | 121.0 ms | 4.64 ms |
+
+Windows still lands just under the 30 fps line because its render call takes
+18.1 ms at the median (`preview_render` p99 182 ms when a seek lands on a cold
+source), and its publish is 4.6 ms against macOS's 0.68 ms. Both are memory work:
+a 1080p frame is 8.3 MB and the Windows host moves it more slowly. The scrub
+column is the one this pass changed: it was 51.5 ms on macOS, 76.2 ms on Debian
+and 194.3 ms on Windows before decoder sessions survived a seek.
