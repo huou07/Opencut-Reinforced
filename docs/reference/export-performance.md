@@ -1630,3 +1630,26 @@ back-to-back whole-project runs on this host, same binary, same project, 9142
 frames: **271.776 s / 33.6 fps** and **275.696 s / 33.2 fps**, both writing
 15 642 862 B. That closes the pair: the honest same-load row is 33.2–33.6 fps,
 and the spread between two adjacent runs is 1.4 %.
+
+### What was considered and not built
+
+- **Proxy media and a preview cache.** Playback already holds the sequence rate
+  on macOS (29.95–29.99 fps, no dropped frames) and Debian (29.70–29.85, 1–3
+  dropped) with the original 1080p sources, so a proxy would cost quality and
+  disk for a rate both hosts already reach. Windows misses the rate because a
+  tick spends 25 ms rendering and 9 ms publishing a frame it then drops; a proxy
+  would shrink the first number while the second — which is allocation, not
+  pixels — stays. Neither is implemented.
+- **Staged chunk caching (Blender-style).** The export path is already ahead of
+  the writer on every host except where the encoder is the limit (VP9 at 100 ms
+  per frame on Windows), and a 1080p frame at 30 fps costs 8.3 MB, so a
+  four-stage cache for a 300 s timeline would need tens of gigabytes to help a
+  case the measurements do not show.
+- **Hardware decode on macOS/Debian.** Copy-back measured 5–18 % slower on
+  2026-11-07; the decode stage is now 1.3–2.1 ms on macOS and 3.8–11.3 ms on
+  Debian, against a 6–8 ms encoder. Not revisited.
+- **A native Metal/VAAPI adapter.** The stages that are slow are not the ones a
+  native adapter would replace: on Windows the cost is FFmpeg's missing SIMD (a
+  build flag), on Debian it is the readback wait and the FFV1 encoder, on macOS
+  it is the BGRA→NV12 conversion the hardware encoder needs. Recorded instead of
+  built.
