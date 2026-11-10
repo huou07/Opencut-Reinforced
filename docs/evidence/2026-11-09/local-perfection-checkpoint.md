@@ -2,8 +2,8 @@
 
 Last updated: 2026-11-10, 10:45 (Asia/Saigon). Base revision when the pass began:
 `50d20202bf` on `main`. This increment is local commits `3131a8f5` … `aae2cb93`
-(forty-two commits; the gate-critical code is at `31b1e698`, and the three
-commits after it only edit this checkpoint) and is **not** pushed and **not**
+(forty-two commits; the gate-critical code is at `31b1e698`, and the 5
+commits after it only edit this checkpoint file) and is **not** pushed and **not**
 synced as a release; `main` and `origin/main` still point at `50d20202bf`.
 macOS, Debian and Windows working copies are all at the same revision. **Nothing in this pass has been pushed,
 tagged or published.** The mission is local-only until the owner says the result
