@@ -126,8 +126,9 @@ numbers in this file are superseded.
 | Debian i5-13500T | 168.159 s / 54.4 fps | 257.699 s / 35.5 fps | 107.322 s / 85.2 fps |
 | Windows Core 5 120U | 422.047 s / 21.7 fps | 992.807 s / 9.2 fps | 640.539 s / 14.3 fps |
 
-Windows MP4 was measured before its FFmpeg was rebuilt; with the asm build the
-same row is 40.2 fps at 600 frames.
+Windows MP4 was measured before its FFmpeg was rebuilt. On the asm build the
+same whole-project row is **230.058 s / 39.7 fps** (600 frames: 40.2 fps), so the
+shipped Windows build was costing 2.78× the export a user waits for.
 
 ### Preview/playback (20 s per pass, 30 fps sequence)
 
@@ -158,6 +159,8 @@ same row is 40.2 fps at 600 frames.
 1. Windows preview holds 22–23 fps, not 30: a tick costs 35–45 ms against a
    24 ms export frame, so the tick path needs pipelining.
 2. Debian audio continuity is UNVERIFIED: headless ALSA has no output device.
-3. Windows whole-project MP4 row needs re-running with the asm build.
-4. macOS WebM whole-project same-load A/B (handover item 4) still missing.
-5. Debian captions blocked on a whisper model (handover item 3).
+3. macOS WebM whole-project same-load A/B (handover item 4) still missing.
+4. Debian captions blocked on a whisper model (handover item 3).
+5. The Windows asm build lives outside this repository. Until the lane in
+   `.github/workflows/platform-verification.yml` stops passing `--disable-asm`,
+   every packaged Windows build pays the 2.78× again.

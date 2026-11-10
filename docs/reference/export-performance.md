@@ -1568,6 +1568,10 @@ came from keeps the buffer accounted until the last share drops.
 | macOS FFV1 | 4.548 s / 131.9 fps | 4.684 s / 128.1 fps |
 | macOS WebM | 9.107 s / 65.9 fps | 9.526 s / 63.0 fps |
 
+Debian moves the same way but less (it was never copy-bound): FFV1 11.653 →
+10.164 s (51.5 → 59.0 fps), MP4 7.371 → 7.115 s (81.4 → 84.3 fps), WebM 17.586 →
+17.425 s (34.1 → 34.4 fps), all bytes unchanged.
+
 Output bytes are unchanged on every row. The gain lands where the copy was paid
 per frame and nothing else dominated: Windows MP4 +12 %, Windows FFV1 +2 %.
 The macOS rows move inside the ±5 % host noise this machine carries, so they are
@@ -1584,6 +1588,10 @@ recorded as unchanged rather than as a gain.
 | warm-middle | 13.72 fps, 323 dropped | 22.02 fps, 159 dropped |
 | seek | 340.0 ms | 288.3 ms |
 | scrub | 263.5 ms | 230.0 ms |
+
+The whole-project MP4 row with the asm build is `230.058 s / 39.7 fps`
+(42 743 494 B), against `640.539 s / 14.3 fps` on the shipped build — 2.78× on
+the export a user waits for, from a build flag alone.
 
 Windows still cannot hold 30 fps. Every tick costs 35–45 ms while an export frame
 costs 24 ms, so the remaining gap is in the tick path itself (one full preview
