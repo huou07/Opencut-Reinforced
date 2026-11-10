@@ -1,13 +1,13 @@
 # Local perfection pass — checkpoint
 
-Last updated: 2026-11-10, 10:45 (Asia/Saigon). Base revision when the pass began:
-`50d20202bf` on `main`. This increment is local commits `3131a8f5` … `aae2cb93`
-(forty-two commits; the gate-critical code is at `31b1e698`, and the 5
-commits after it only edit this checkpoint file) and is **not** pushed and **not**
-synced as a release; `main` and `origin/main` still point at `50d20202bf`.
-macOS, Debian and Windows working copies are all at the same revision. **Nothing in this pass has been pushed,
-tagged or published.** The mission is local-only until the owner says the result
-is complete.
+Last updated: 2026-11-10, 11:20 (Asia/Saigon). Base revision when the pass began:
+`50d20202bf` on `main`. This increment is local commits from `3131a8f5` to the
+tip (the gate ran at `31b1e698`, and every commit after it edits only this
+checkpoint file) and is **not** pushed and **not** synced as a release; `main`
+and `origin/main` still point at `50d20202bf`. macOS, Debian and Windows
+working copies are at the same revision. **Nothing in this pass has been
+pushed, tagged or published.** The mission is local-only until the owner says
+the result is complete.
 
 Goal: `goal-e4b3df2e-bec5-4850-b2ca-33a325276947` (aegis; re-created this session
 after `goal-cf6a8457-045c-4f3c-afa5-3250bf56f145` could not be resumed), six work
