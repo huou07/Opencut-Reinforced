@@ -213,3 +213,21 @@ shipped Windows build was costing 2.78× the export a user waits for.
 - Every output byte count is unchanged, and the gates passed (`fmt`, `clippy -D
   warnings`, the four crate suites, `flutter analyze`/`flutter test` 637,
   `check-repo.sh`). Committed `dbdcfd2c`, documented `bf0e8716`.
+
+## 2026-11-10 sixth pass — the audio deadline, and one experiment reverted
+
+- New `audio_continuity_benchmark` (same module as the preview row) times
+  `mix_audio_window_cached` over the whole timeline in 10 ms blocks. macOS: p50
+  1.195 / p99 1.665 ms, 0 overruns of 30 471; Debian: 1.013 / 1.137, 0 overruns;
+  Windows: 5.633 / 6.564, **7 overruns** and one 18.7 ms block. Every block
+  carried signal, so the mixer itself never inserts a silent hole; the Windows
+  margin is the thin one.
+- macOS three-minute playback passes (`OR_PREVIEW_BENCH_SECONDS=180`): 30.00 fps
+  in all three, 0 dropped frames over 5400 presented per pass, tick p95 ≈ 10 ms,
+  drift 5 ms, and `pmset -g therm` reported no thermal or performance warning
+  before or after. Scrubbing 60 seeks cost p50 41.5 / p95 114.8 ms.
+- Tried moving the released 8.3 MB picture out of the publish critical section
+  (`state.latest.replace` then drop after the lock). It measured **worse** —
+  Windows publish 4.64 → 5.45 ms across two runs — and was reverted; the
+  allocator path is hot enough that deferring the free costs more than the
+  shorter lock hold saves.
