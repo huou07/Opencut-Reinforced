@@ -300,3 +300,19 @@ the project file is `baba6bf704ff7451cc35252616f07380611271b0f3645f58cd2e37d9c89
 | UI journeys | **PASS** | macOS canvas-export-transport / text-journey / save-reopen; Debian editor-journey / local-captions; Windows editor-journey (54 steps, interactive session) |
 | (G) Debian captions | **PASS** | local-captions, 13 steps, real Vietnamese speech through the installed model |
 | NVIDIA/AMD claims | **NOT CLAIMED** | no such GPU on any host |
+
+### What is still open, and why
+
+- **Debian audio device continuity — UNVERIFIED, not a code result.** The host has
+  no output device; ALSA returns `The requested audio output device is not
+  available`, and a null sink consumes samples instantly so playback races to the
+  end of the timeline. The mixer itself is measured against the callback deadline
+  on all three hosts (0 overruns on Debian), which is the part the code controls.
+- **Windows preview — 29.2–29.6 fps against a 30 fps sequence.** The remaining
+  cost is memory work: `preview_render` medians 18.1 ms and `preview_publish`
+  4.6 ms on a host that moves an 8.3 MB frame more slowly than the other two. The
+  next lever would be compositing straight into the presented texture instead of
+  reading back and re-uploading; that is an architectural change and was not
+  attempted inside this pass.
+- **shellcheck on Windows** is not installed, so `check-repo.sh` warns that shell
+  gates were not linted there; the Rust and Flutter lanes ran fully.
