@@ -253,3 +253,18 @@ shipped Windows build was costing 2.78× the export a user waits for.
   warnings` clean, `cargo test -p or_app_bridge --lib` 59 passed / 1 pre-existing
   host-state failure (`external_tools`, ffmpeg installed as a companion),
   `check-repo.sh` pass.
+
+### Windows UI journey is no longer blocked
+
+The earlier `RESULT: OR_UI=BLOCKED` was two environment facts, not a defect:
+
+- Flutter lives at `C:\orb\flutter\bin` and is not on the ssh PATH, so
+  `scripts/or_ui.py` could not find `flutter.bat`.
+- An ssh shell runs in **session 0**; the first retry built the app fine and then
+  died at step 20 with `No Impeller context is available`, because the app had no
+  GPU surface. `explorer.exe` runs in session 1.
+
+Running the harness from a scheduled task created with `/IT`
+(`schtasks /Create /TN OrUiEditor /TR C:\Users\hp\win_ui_editor.cmd … /IT /F`,
+with `C:\orb\flutter\bin` and the asm FFmpeg prefix on PATH) gives
+**`RESULT: OR_UI=PASS`, `editor-journey`, 54 steps** at `c01f6560`.
