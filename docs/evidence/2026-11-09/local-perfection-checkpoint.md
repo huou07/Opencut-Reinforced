@@ -369,7 +369,9 @@ words "one click, no terminal, no docs":
 0. **Done:** see "Companion UI: what landed this round" above.
 1. **Project-scoped tools need app-side setup.** (install side done; the render
    script still has to resolve `require('puppeteer-lottie')` from that folder) The Lottie and glTF rows only
-   carry `npm install puppeteer-lottie` / `npm install three`, which has to run
+   carry `npm install puppeteer-lottie` / `npm install three` (the glTF command
+   is `npm install three@0.137.0 puppeteer@13.7.0` since `a6fde07a` — see the
+   frame-job section), which has to run
    in a project folder the owner has to find first. Target: a managed folder
    under the app's own support directory
    (`~/Library/Application Support/io.github.huou07.orApp/companions/<id>`,
