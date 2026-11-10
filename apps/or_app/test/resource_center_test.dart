@@ -236,17 +236,30 @@ void main() {
     // never written, and the app blamed the media instead.
     final root = await Directory.systemTemp.createTemp('or-runtime-links-');
     addTearDown(() => root.delete(recursive: true));
-    final source = Directory('${root.path}/engine')..createSync(recursive: true);
+    final source = Directory('${root.path}/engine')
+      ..createSync(recursive: true);
     File('${source.path}/libwhisper.so.1.9.5').writeAsStringSync('engine');
-    await Link('${source.path}/libwhisper.so.1').create('libwhisper.so.1.9.5');
+    try {
+      await Link('${source.path}/libwhisper.so.1')
+          .create('libwhisper.so.1.9.5');
+    } on FileSystemException {
+      // A Windows account without Developer Mode cannot create a link, so there
+      // is no link here to carry across; that host takes the copy-under-the-name
+      // branch instead, which the same rule covers.
+      markTestSkipped('this host cannot create a symbolic link');
+      return;
+    }
     final target = Directory('${root.path}/runtime');
 
     await const ResourceCenterService().addRuntimeTree(source, target);
 
     final loaded = File('${target.path}/libwhisper.so.1');
     final link = Link('${target.path}/libwhisper.so.1');
-    expect(loaded.existsSync() || link.existsSync(), isTrue,
-        reason: 'the linker name must exist in the runtime folder');
+    expect(
+      loaded.existsSync() || link.existsSync(),
+      isTrue,
+      reason: 'the linker name must exist in the runtime folder',
+    );
     expect(loaded.readAsStringSync(), 'engine');
   });
 
