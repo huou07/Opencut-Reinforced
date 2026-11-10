@@ -268,3 +268,13 @@ Running the harness from a scheduled task created with `/IT`
 (`schtasks /Create /TN OrUiEditor /TR C:\Users\hp\win_ui_editor.cmd … /IT /F`,
 with `C:\orb\flutter\bin` and the asm FFmpeg prefix on PATH) gives
 **`RESULT: OR_UI=PASS`, `editor-journey`, 54 steps** at `c01f6560`.
+
+### Debian local captions: PASS, not blocked
+
+The checkpoint carried this as BLOCKED on a missing whisper model. The model is
+installed on the Debian host now, so the journey was re-run at `c9d6cb7d`:
+`local-captions` creates a project, imports the real Vietnamese speech fixture
+`scripts/ui_scenarios/vi16.wav`, runs the installed local multilingual model
+through Generate Captions, and waits for the reviewed transcript —
+**`RESULT: OR_UI=PASS`, 13 steps**. Item G is closed on Debian; no model was
+added to the repository and nothing about the caption path changed.
