@@ -237,6 +237,12 @@ fn handle_transcription(
     let json_prefix = managed_path(&config.managed_root, Uuid::new_v4(), ".whisper");
     let whisper_json = PathBuf::from(format!("{}.json", json_prefix.to_string_lossy()));
     let whisper_output = WhisperOutput(whisper_json.clone());
+    // The engine's own words are the only account of why it stopped. Discarding
+    // them forced this provider to guess a cause, and the guess was wrong
+    // whenever the engine could not start at all — it told the person to check
+    // their audio while the real fault was a missing library.
+    let stderr_path = managed_path(&config.managed_root, Uuid::new_v4(), ".whisper-stderr");
+    let stderr_file = File::create(&stderr_path).ok();
     let child = Command::new(&config.whisper_cli)
         .arg("--model")
         .arg(&config.model)
@@ -253,7 +259,10 @@ fn handle_transcription(
         .arg("--no-prints")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(match stderr_file {
+            Some(file) => Stdio::from(file),
+            None => Stdio::null(),
+        })
         .spawn();
     let mut child = match child {
         Ok(child) => child,
@@ -273,13 +282,19 @@ fn handle_transcription(
             Ok(Some(status)) => {
                 if !status.success() {
                     drop(whisper_output);
+                    let tail = last_line(&stderr_path);
+                    let _ = fs::remove_file(&stderr_path);
                     return send_error(
                         output,
                         request_id,
                         ProviderErrorCode::Failed,
-                        "Local transcription did not complete. Check that the model is valid and that the selected media contains supported audio.",
+                        &match tail {
+                            Some(tail) => format!("Local transcription did not complete: {tail}"),
+                            None => "Local transcription did not complete. Check that the model is valid and that the selected media contains supported audio.".to_owned(),
+                        },
                     );
                 }
+                let _ = fs::remove_file(&stderr_path);
                 if output_exceeds_limit(&whisper_json, MAX_TRANSCRIPT_PROPOSAL_BYTES as u64)
                     .unwrap_or(true)
                 {
@@ -500,6 +515,16 @@ fn managed_path(root: &Path, id: Uuid, suffix: &str) -> PathBuf {
     root.join(format!("{id}{suffix}"))
 }
 
+/// The last line the engine wrote, which is where a failing tool says why.
+fn last_line(path: &Path) -> Option<String> {
+    let text = fs::read_to_string(path).ok()?;
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .last()
+        .map(|line| line.chars().take(300).collect())
+}
+
 fn read_bounded(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     let file = File::open(path)?;
     if file.metadata()?.len() > limit as u64 {
@@ -571,6 +596,24 @@ fn to_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_engine_line_is_what_the_failure_reports() {
+        // whisper-cli writes the reason it stopped to stderr; the message the
+        // person sees must be that sentence, not this provider's guess.
+        let root = TempRoot::new();
+        let path = root.0.join("engine.log");
+        fs::write(
+            &path,
+            "warning: something minor\nerror: failed to load model\n\n",
+        )
+        .unwrap();
+        assert_eq!(
+            last_line(&path).as_deref(),
+            Some("error: failed to load model")
+        );
+        assert_eq!(last_line(&root.0.join("absent.log")), None);
+    }
 
     struct TempRoot(PathBuf);
 
