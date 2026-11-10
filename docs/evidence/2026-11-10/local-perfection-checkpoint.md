@@ -191,3 +191,24 @@ shipped Windows build was costing 2.78× the export a user waits for.
 4. The Windows asm FFmpeg build lives outside this repository; until the lane in
    `.github/workflows/platform-verification.yml` drops `--disable-asm`, packaged
    Windows builds pay 2.78× again.
+
+## 2026-11-10 fifth pass — shared software frames
+
+- `FrameLeaseStorage::Software` held `Arc<[u8]>`, so `from_software` copied every
+  decoded picture into a second 8.3 MB allocation and the viewer copied it again.
+  It now holds `Arc<Vec<u8>>` and wraps the decoder's buffer with `Arc::new`; the
+  shared-bytes accessors and `Nv12Planes::from_shared` follow the same type.
+- Windows: MP4 16.789 → 13.984 s (35.7 → 42.9 fps, `decode` 25.700 → 20.930 ms),
+  WebM 41.202 → 39.818 s, FFV1 26.545 → 25.629 s; whole project MP4 230.058 →
+  214.491 s (39.7 → 42.6 fps), FFV1 422.047 → 402.353 s.
+- Debian: FFV1 11.653 → 9.364 s (51.5 → 64.1 fps), WebM 17.586 → 17.093 s,
+  MP4 7.371 → 7.110 s.
+- macOS: whole project FFV1 78.709 → 71.105 s (116.1 → 128.6 fps), WebM 304.875
+  → 302.637 s, MP4 118.498 → 115.714 s; 600-frame rows inside run-to-run spread.
+- Preview: Windows 27.5/27.6/27.1 → **29.25/29.47/29.25 fps**, dropped 20–33 →
+  6–14, publish 9.3 → 4.63 ms, render median 25.7 → 18.0 ms, seek 278.8 → 240.1
+  ms; macOS publish 1.16 → 0.687 ms and seek 51.7 → 23.8 ms with 0 dropped;
+  Debian seek 76.9 → 70.7 ms.
+- Every output byte count is unchanged, and the gates passed (`fmt`, `clippy -D
+  warnings`, the four crate suites, `flutter analyze`/`flutter test` 637,
+  `check-repo.sh`). Committed `dbdcfd2c`, documented `bf0e8716`.
