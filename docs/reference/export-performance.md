@@ -1201,3 +1201,108 @@ it, because the cause is only partly attributed above.
   this pipeline needs. Decode cost here is a CPU decode of 34 clips at 1080p; the
   cheaper path is fewer decodes (cache, repeated stills), not a different
   decoder.
+
+## 2026-11-10 performance pass — the copies and the cores
+
+Same workload as the rows above (9000 frames of the owner's project, 1920×1080,
+Quality), plus a writer-only bench that takes the pipeline out of the picture:
+`OR_BENCH_MODE=encode OR_BENCH_FRAMES=600 OR_BENCH_PROFILE=mkv|webm cargo test -q
+-p or_app_bridge --lib export_media_benchmark -- --ignored --nocapture` (600
+synthetic 1920×1080 frames, encoder only).
+
+All three hosts are real hardware. macOS is a `Mac17,3` (Apple M5, 16 GB);
+Debian is bare metal (`systemd-detect-virt` answers `none`) on an i5-13500T with
+an Intel iGPU; Windows is an HP Pavilion x360 14-ek2xxx with a Core 5 120U —
+earlier notes called it a VM because `HYPERVISOR_PRESENT` is true, but that is
+VBS (Virtualization-based security) being on, not a virtual machine.
+
+### Encoder stage, 600 frames
+
+| Host | FFV1 before | FFV1 after | Ratio | VP9 before | VP9 after | Ratio |
+| --- | --- | --- | --- | --- | --- | --- |
+| macOS M5 | 30.192 s (19.9 fps) | 20.033 s (30.0 fps) | 1.51× | 24.063 s (24.9 fps) | 7.714 s (77.8 fps) | 3.12× |
+| Debian i5-13500T | 23.347 s (25.7 fps) | 12.420 s (48.3 fps) | 1.88× | 21.570 s (27.8 fps) | 10.018 s (59.9 fps) | 2.15× |
+| Windows Core 5 120U | 63.403 s (9.5 fps) | 33.392 s (18.0 fps) | 1.90× | 52.500 s (11.4 fps) | 22.382 s (26.8 fps) | 2.35× |
+
+### Whole-project rows
+
+| Row | Before | After | Ratio |
+| --- | --- | --- | --- |
+| macOS FFV1/PCM | 1048.157 s (8.6 fps) | 918.826 s (9.8 fps) | 1.14× |
+| macOS WebM VP9/Opus | 684.898 s (13.1 fps) | 832.923 s (10.8 fps) | not comparable — the before row ran on an idle machine and the after row on a loaded one |
+| Debian WebM VP9/Opus | 656.892 s (13.7 fps) | 520.732 s (17.3 fps) | 1.26× |
+| Debian FFV1/PCM | 618.359 s (14.6 fps) | 485.138 s (18.6 fps) | 1.27× |
+| Debian MP4 H.264/AAC | 116.382 s (77.3 fps) | 121.915 s (73.8 fps) | unchanged within noise — the MP4 row already went through the GPU NV12 path, which none of these edits touched |
+| Windows WebM VP9/Opus | 1423.820 s (6.3 fps) | 1289.728 s (7.0 fps) | 1.10× |
+| Windows FFV1/PCM | 1528.858 s (5.9 fps) | 1344.267 s (6.7 fps) | 1.14× |
+| Windows MP4 H.264/AAC | 270.111 s (33.3 fps) | 270.410 s (33.3 fps) | unchanged — the NV12 path was not touched |
+
+The byte counts are identical on both sides of every pair (`528705520` and
+`528607450` for FFV1, `15361141` / `15363822` / `15363818` for WebM, `52455422`
+and `40775201` for MP4), so none of this bought speed by changing what the
+encoder wrote: FFV1 slice threading is bit-exact and the VP9 tiles did not move
+a byte.
+
+The Windows MP4 row was measured twice. The first reading, taken straight after
+the 22-minute FFV1 row, was `313.237 s (28.7 fps)`; the same row on a machine
+left idle for five minutes read `270.410 s (33.3 fps)`, against `270.111 s`
+before the change. That is thermal state on a thin laptop, not a regression: the
+MP4 export never enters the code this pass changed.
+
+### What made the difference
+
+- **The per-pixel swap.** `write_video_frame` reversed every pixel of every BGRA
+  frame before handing it to swscale, in Rust, on the writer thread. swscale
+  reads RGBA perfectly well, so the packed input frame is now RGBA and the swap
+  is gone. FFV1 cannot take RGBA in this build (`Specified pixel format rgba is
+  not supported by the ffv1 encoder`), so that branch keeps BGRA and repacks one
+  masked 32-bit word per pixel instead of four byte reads and writes.
+- **FFV1 had no threads.** The FFV1 encoder was opened with no options at all;
+  it now gets `threads` (up to 8) and `thread_type=slice`.
+- **VP9 had row threads and no rows split.** `row-mt 1` was set but libvpx
+  defaults to one tile, so the row workers shared it. `tile-columns`/`tile-rows`
+  now follow the size and the quality preference.
+- **One frame copy less.** `OffscreenReadback::into_pixels` hands the buffer over
+  instead of copying it, and the export asks the writer `accepts_nv12()` instead
+  of assuming only MP4 wants GPU planes.
+- **Not shipped:** de-interleaving NV12 into I420 by hand so the VP9 encoder
+  could take GPU planes. Measured at 26.205 s per 600 frames against 7.714 s, so
+  the split cost more than the swscale conversion it replaced;
+  `the_encoders_that_read_gpu_planes_accept_nv12_frames` in
+  `crates/or_media/tests/software_export.rs` records that answer.
+
+### The frame is accounted for now
+
+The trace gained `render` (the whole render call), `wait` (how long the writer
+blocks on the next frame), `audio`, `frame` and `convert`, and every row now
+prints a mean as well as a median — the medians were hiding the tail.
+
+| Row | Frame mean | wait | encode | audio | render mean (median / p95) |
+| --- | --- | --- | --- | --- | --- |
+| macOS WebM | 92.435 | 59.291 | 21.722 | 11.417 | 78.188 (13.935 / 118.744) |
+| Debian WebM | 57.776 | 27.460 | 26.436 | 3.871 | 53.410 (24.759 / 73.461) |
+| Windows WebM | 142.628 | 70.627 | 63.626 | 8.360 | 126.848 (54.266 / 168.295) |
+| Windows FFV1 | 148.748 | 67.384 | 73.434 | 7.917 | 125.842 (55.058 / 177.765) |
+
+The Windows rows split it too, and that is the answer the 2026-11-09 rows were
+missing: decode 49.696 and compose 9.230 mean against a 126.848 ms render call on
+WebM, and 49.960 / 8.517 against 125.842 on FFV1 — the decode is the largest
+single named stage on that host, and the render call is the thing the writer
+waits for. The Debian run kept its decode and compose rows, which splits the
+53.4 ms render call further: decode 15.977, compose 12.139, and 25.3 ms that
+neither timer covers. On this project the compose window also rasterizes 194 text layers, so
+part of that 12.1 is text and not the composite. The 25.3 ms between the compose
+record and the `Presentation` return is the one number in this table nobody has
+an instrument for yet: the next measurement is a timer around the readback and
+the texture upload inside `or_render`, not another guess.
+
+`frame = wait + encode + audio`, and the writer is idle only because the render
+call has not finished. So the export is now bounded by the render call, whose
+mean is six times its median on macOS: the cost is a tail, not a steady per-frame
+price. The next lever is that tail (the 8.3 MB packed readback per frame running
+next to a busy encoder), not the encoders and not the audio: the audio
+pre-decode is 93 clips and 223.9 MB in 0.64 s on Debian and 1.24 s on Windows.
+
+This closes the macOS "find the ~30 ms" question from the section above: it was
+the writer blocked on the render thread plus the audio block, both now measured.
+What remains open from that list is the Windows decode cost and this render tail.

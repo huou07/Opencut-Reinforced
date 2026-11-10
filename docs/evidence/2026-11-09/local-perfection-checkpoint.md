@@ -248,6 +248,54 @@ The first attempt failed on every scenario because the wrapper passed
 harness answered "no such scenario file" in 0.3 s, which is the shape a silent
 walk failure takes; the second run passed all three.
 
+## Performance pass on real hardware: what each encoder was paying for
+
+Commit `7231f259`. Every number below is from the owner's three machines as they
+are: macOS `Mac17,3` (Apple M5, 16 GB), Debian bare metal
+(`systemd-detect-virt` answers `none`) on an i5-13500T with an Intel iGPU, and
+Windows on the HP Pavilion x360 14-ek2xxx (Core 5 120U). The Windows host is not
+a VM — `HYPERVISOR_PRESENT` is true there because VBS is on, which an earlier
+sentence in this checkpoint got wrong.
+
+The work was to stop paying for copies and to let each encoder use the cores it
+was asking for: swscale now reads the renderer's RGBA instead of a per-pixel
+BGRA swap, FFV1 gets its slice threads, VP9 gets tiles for the row threads it
+already had, and the frame buffer is moved instead of copied. Full rows are in
+`docs/reference/export-performance.md`.
+
+| Row | Before | After | Ratio |
+| --- | --- | --- | --- |
+| Encoder stage, FFV1 600 frames (macOS / Debian / Windows) | 30.2 s / 23.3 s / 63.4 s | 20.0 s / 12.4 s / 33.4 s | 1.51× / 1.88× / 1.90× |
+| Encoder stage, VP9 600 frames (macOS / Debian / Windows) | 24.1 s / 21.6 s / 52.5 s | 7.7 s / 10.0 s / 22.4 s | 3.12× / 2.15× / 2.35× |
+| Whole project, Debian WebM | 656.9 s (13.7 fps) | 520.7 s (17.3 fps) | 1.26× |
+| Whole project, Debian FFV1 | 618.4 s (14.6 fps) | 485.1 s (18.6 fps) | 1.27× |
+| Whole project, Windows WebM | 1423.8 s (6.3 fps) | 1289.7 s (7.0 fps) | 1.10× |
+| Whole project, Windows FFV1 | 1528.9 s (5.9 fps) | 1344.3 s (6.7 fps) | 1.14× |
+| Whole project, Windows MP4 (idle host) | 270.1 s (33.3 fps) | 270.4 s (33.3 fps) | unchanged |
+| Whole project, macOS FFV1 (same machine load) | 1048.2 s (8.6 fps) | 918.8 s (9.8 fps) | 1.14× |
+
+Every pair writes the same bytes (`528705520`/`528607450` FFV1, `15361141`/
+`15363822`/`15363818` WebM, `40775201` MP4), so the time came out of copies and
+threading, not out of what the encoder decided to write.
+
+Two rows were read twice because the first reading could not be the code's
+fault. The Windows MP4 row measured `313.2 s (28.7 fps)` immediately after the
+22-minute FFV1 row and `270.4 s (33.3 fps)` on a host left idle for five
+minutes, against `270.1 s` before this pass — that is a laptop's thermal state,
+and the MP4 export never enters the changed code. The Windows FFV1 row looked
+stuck at zero bytes for twenty minutes; `WriteTransferCount` showed 368 → 464 MB
+written, so the file was being written and NTFS was only reporting the old size
+until the handle flushed.
+
+The trace also grew the stages it was missing, and that is what closed the older
+"where do the missing 30 ms go" question: on the same rows, `frame = wait +
+encode + audio`, and the writer's wait is the render call, whose mean is many
+times its median (macOS: 78.2 ms mean against 13.9 ms median). The export is
+bounded by that tail now, not by the encoders. What is still unexplained is
+25.3 ms per frame inside `render_with_size` on Debian that neither the `decode`
+nor the `compose` timer covers; the next step is a timer inside the renderer's
+readback, not another guess.
+
 ## Done in this increment
 
 **Vector import is now an app feature, not a companion.** The shipped FFmpeg
@@ -655,7 +703,7 @@ Status as of `31b1e698` (the gate revision), stated as what was actually checked
   downloaded whisper model (the app offers the chooser and downloads it), the
   Windows `shellcheck` 0.10.0 in `C:\Users\hp\bin` was installed by hand, and
   the glTF/Lottie renderers need a Chrome or Chromium the host already has.
-- **Windows numbers come from a VM** (`ssh win11`), so they describe that
+- **Windows numbers come from a laptop, not a VM (HP Pavilion x360 14-ek2xxx, Core 5 120U; `HYPERVISOR_PRESENT` is only true because VBS is on)** (`ssh win11`), so they describe that
   guest, not a physical machine; the bottleneck conclusion (decode-bound MP4)
   is measured there, and the same trace instrument would need a physical host to
   confirm the absolute numbers.
