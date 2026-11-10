@@ -566,7 +566,7 @@ pub struct FrameLease {
 }
 
 enum FrameLeaseStorage {
-    Software(Arc<[u8]>),
+    Software(Arc<Vec<u8>>),
     Release(Box<dyn FnOnce() + Send + 'static>),
 }
 
@@ -586,9 +586,7 @@ impl FrameLease {
         }
         Ok(Self {
             descriptor,
-            storage: Some(FrameLeaseStorage::Software(Arc::from(
-                bytes.into_boxed_slice(),
-            ))),
+            storage: Some(FrameLeaseStorage::Software(Arc::new(bytes))),
         })
     }
 
@@ -608,7 +606,7 @@ impl FrameLease {
 
     pub fn software_bytes(&self) -> Option<&[u8]> {
         match self.storage.as_ref() {
-            Some(FrameLeaseStorage::Software(bytes)) => Some(bytes),
+            Some(FrameLeaseStorage::Software(bytes)) => Some(bytes.as_slice()),
             Some(FrameLeaseStorage::Release(_)) | None => None,
         }
     }
@@ -618,7 +616,7 @@ impl FrameLease {
     /// A software lease already owns its bytes behind an `Arc`, so a consumer
     /// that keeps the pixels after the frame is released can hold this clone
     /// instead of re-copying the picture into its own buffer.
-    pub fn software_bytes_shared(&self) -> Option<Arc<[u8]>> {
+    pub fn software_bytes_shared(&self) -> Option<Arc<Vec<u8>>> {
         match self.storage.as_ref() {
             Some(FrameLeaseStorage::Software(bytes)) => Some(Arc::clone(bytes)),
             Some(FrameLeaseStorage::Release(_)) | None => None,
@@ -780,7 +778,7 @@ impl ViewerTextureAdapter {
         }
 
         let mut pixels = pixels;
-        for pixel in pixels.chunks_exact_mut(4) {
+        for pixel in pixels.as_chunks_mut::<4>().0 {
             let alpha = u32::from(pixel[3]);
             if alpha == 255 {
                 // Premultiplying by 255 is the identity, and video frames are
@@ -1537,6 +1535,26 @@ mod tests {
                 })
                 .collect();
             let adapter = ViewerTextureAdapter::default();
+            let mut convert = Vec::new();
+            for _ in 0..21 {
+                let mut buffer = rgba.clone();
+                let started = std::time::Instant::now();
+                for pixel in buffer.as_chunks_mut::<4>().0 {
+                    if pixel[3] == 255 {
+                        pixel.swap(0, 2);
+                    }
+                }
+                convert.push(started.elapsed().as_secs_f64() * 1000.0);
+                std::hint::black_box(&buffer);
+            }
+            let mut wrap = Vec::new();
+            for _ in 0..21 {
+                let buffer = rgba.clone();
+                let started = std::time::Instant::now();
+                let arc: Arc<[u8]> = Arc::from(buffer.into_boxed_slice());
+                wrap.push(started.elapsed().as_secs_f64() * 1000.0);
+                std::hint::black_box(&arc);
+            }
             let mut samples = Vec::new();
             for _ in 0..21 {
                 let started = std::time::Instant::now();
@@ -1546,11 +1564,18 @@ mod tests {
                 samples.push(started.elapsed().as_secs_f64() * 1000.0);
             }
             samples.sort_by(f64::total_cmp);
+            convert.sort_by(f64::total_cmp);
+            wrap.sort_by(f64::total_cmp);
             println!(
                 "viewer publish {label} 1920x1080: min {:.2} ms / p50 {:.2} ms / max {:.2} ms",
                 samples[0],
                 samples[samples.len() / 2],
                 samples[samples.len() - 1],
+            );
+            println!(
+                "viewer convert {label}: p50 {:.2} ms; arc-wrap: p50 {:.2} ms",
+                convert[convert.len() / 2],
+                wrap[wrap.len() / 2],
             );
         }
     }

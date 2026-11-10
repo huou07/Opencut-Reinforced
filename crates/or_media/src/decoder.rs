@@ -177,7 +177,7 @@ impl VideoFrame {
 
     /// Shares the frame's software buffer, so a consumer that outlives the frame
     /// can hand the pixels on without copying them.
-    pub fn shared_bytes(&self) -> Option<std::sync::Arc<[u8]>> {
+    pub fn shared_bytes(&self) -> Option<std::sync::Arc<Vec<u8>>> {
         self.lease.software_bytes_shared()
     }
 

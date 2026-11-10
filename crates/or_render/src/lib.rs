@@ -2287,7 +2287,7 @@ pub struct Nv12Planes {
 enum PlaneBytes {
     Owned(Vec<u8>),
     Shared {
-        bytes: std::sync::Arc<[u8]>,
+        bytes: std::sync::Arc<Vec<u8>>,
         start: usize,
         end: usize,
     },
@@ -2343,7 +2343,7 @@ impl Nv12Planes {
     ///
     /// The layout is the same as [`Self::from_contiguous`]; the buffer stays
     /// alive for as long as any plane of this picture is held.
-    pub fn from_shared(width: u32, height: u32, bytes: std::sync::Arc<[u8]>) -> Option<Self> {
+    pub fn from_shared(width: u32, height: u32, bytes: std::sync::Arc<Vec<u8>>) -> Option<Self> {
         let luma_len = nv12_luma_length(width, height)?;
         if bytes.len() != luma_len + luma_len / 2 {
             return None;
@@ -3585,19 +3585,20 @@ mod tests {
             *sample = u8::try_from(index % 251).unwrap();
         }
         let copied = Nv12Planes::from_contiguous(width, height, &contiguous).unwrap();
-        let shared = Nv12Planes::from_shared(width, height, std::sync::Arc::from(&contiguous[..]))
-            .expect("a contiguous buffer of the right length is NV12");
+        let shared =
+            Nv12Planes::from_shared(width, height, std::sync::Arc::new(contiguous.clone()))
+                .expect("a contiguous buffer of the right length is NV12");
         assert_eq!(copied.luma(), shared.luma());
         assert_eq!(copied.chroma(), shared.chroma());
         assert_eq!(shared.luma().len(), 16);
         assert_eq!(shared.chroma().len(), 8);
         assert!(
-            Nv12Planes::from_shared(width, height, std::sync::Arc::from(&contiguous[..1]))
+            Nv12Planes::from_shared(width, height, std::sync::Arc::new(contiguous[..1].to_vec()))
                 .is_none(),
             "a short buffer is not a picture"
         );
         assert!(
-            Nv12Planes::from_shared(3, height, std::sync::Arc::from(&contiguous[..])).is_none(),
+            Nv12Planes::from_shared(3, height, std::sync::Arc::new(contiguous.clone())).is_none(),
             "an odd width has no chroma pairing"
         );
     }
