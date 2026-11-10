@@ -231,3 +231,25 @@ shipped Windows build was costing 2.78× the export a user waits for.
   Windows publish 4.64 → 5.45 ms across two runs — and was reverted; the
   allocator path is hot enough that deferring the free costs more than the
   shorter lock hold saves.
+
+## 2026-11-10 seventh pass — a decoder per seek, thrown away per seek
+
+- `RenderResources` keyed its decoder LRU by preview generation and dropped
+  entries whose generation differed. A seek always changes the generation, so
+  scrubbing rebuilt a decoder for media that had not changed. Removed the
+  generation from the key and from the three decode entry points; the program key
+  still retires sessions on a project change.
+- Measured with a temporary `OR_SESSION_PER_GENERATION` arm that cleared the
+  cache per request (the old behaviour across seeks), back to back:
+  macOS scrub p50 `20.0 / 31.2 → 16.0 / 14.2 ms`; Windows scrub p50
+  `194.3 / 193.1 → 116.7 / 112.8 ms` and the number of scrubs that landed inside
+  the 3 s cap rose from 27 to 41–42 of 60. Seeks were unchanged (macOS 24.7/34.5
+  → 25.4/25.6 ms; Windows 231.5/224.1 → 219.1/222.6 ms), as expected: a seek
+  lands on a source that may be cold.
+- `decoder_opened` in a 20 s macOS preview run: 38 → 14. Playback unchanged
+  (29.91–29.98 fps, 0 dropped, drift 5 ms) and all three export profiles still
+  produce byte-identical files.
+- Gates: `cargo fmt --all` clean, `clippy -p or_app_bridge --all-targets -D
+  warnings` clean, `cargo test -p or_app_bridge --lib` 59 passed / 1 pre-existing
+  host-state failure (`external_tools`, ffmpeg installed as a companion),
+  `check-repo.sh` pass.

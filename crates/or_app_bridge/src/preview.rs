@@ -1220,7 +1220,6 @@ mod desktop {
     #[derive(Eq, PartialEq)]
     struct VideoSessionKey {
         program: ProgramKey,
-        generation: Option<u64>,
         source: String,
         output: DecodeOutput,
     }
@@ -1234,14 +1233,12 @@ mod desktop {
         fn decode_video_frame(
             &self,
             program: ProgramKey,
-            generation: Option<u64>,
             source: &MediaSourceRef,
             source_time: RationalTime,
             cancellation: &CancellationToken,
         ) -> Result<Option<or_media::VideoFrame>, or_media::DecodeError> {
             self.decode_video_frame_for(
                 program,
-                generation,
                 source,
                 source_time,
                 DecodeOutput::Rgba,
@@ -1254,7 +1251,6 @@ mod desktop {
         fn decode_video_frame_nv12(
             &self,
             program: ProgramKey,
-            generation: Option<u64>,
             source: &MediaSourceRef,
             source_time: RationalTime,
             size: (u32, u32),
@@ -1262,7 +1258,6 @@ mod desktop {
         ) -> Result<Option<or_media::VideoFrame>, or_media::DecodeError> {
             self.decode_video_frame_for(
                 program,
-                generation,
                 source,
                 source_time,
                 DecodeOutput::Nv12 {
@@ -1277,7 +1272,6 @@ mod desktop {
         fn decode_video_frame_for(
             &self,
             program: ProgramKey,
-            generation: Option<u64>,
             source: &MediaSourceRef,
             source_time: RationalTime,
             output: DecodeOutput,
@@ -1285,15 +1279,15 @@ mod desktop {
         ) -> Result<Option<or_media::VideoFrame>, or_media::DecodeError> {
             let key = VideoSessionKey {
                 program,
-                generation,
                 source: source.uri().to_owned(),
                 output,
             };
             let entry = {
                 let mut sessions = lock(&self.video_sessions);
-                sessions.retain(|entry| {
-                    entry.key.program == program && entry.key.generation == generation
-                });
+                // A seek reuses the same media, so its decoders stay valid: only a
+                // different program retires a session. Rebuilding them per seek made
+                // every scrub step pay a decoder open.
+                sessions.retain(|entry| entry.key.program == program);
                 sessions
                     .iter()
                     .position(|entry| entry.key == key)
@@ -1386,11 +1380,9 @@ mod desktop {
                 // 2x consumes two units of source per unit of timeline, and a reversed
                 // clip walks that same span backwards.
                 let source_time = clip_source_time(clip, offset)?;
-                let runtime_generation = expected_generation.map(|(generation, _)| generation);
                 if matches!(output, RenderOutput::Nv12) {
                     let decoded = self.decode_video_frame_nv12(
                         program.key,
-                        runtime_generation,
                         &clip.source,
                         source_time,
                         (width, height),
@@ -1444,7 +1436,6 @@ mod desktop {
                     let trace_direct_decode = or_render::trace::start();
                     let decoded_rgba = self.decode_video_frame(
                         program.key,
-                        runtime_generation,
                         &clip.source,
                         source_time,
                         cancellation,
@@ -1549,7 +1540,6 @@ mod desktop {
                     PreviewError::new("INVALID_TIMELINE_TIME", error.to_string())
                 })?;
                 let source_time = clip_source_time(clip, offset)?;
-                let runtime_generation = expected_generation.map(|(generation, _)| generation);
                 // A clip that fills the frame needs no RGBA round trip: decoding
                 // it straight to NV12 at the output size lets the layer shader
                 // convert to RGB on the GPU, and an NV12 export wants the planes
@@ -1561,7 +1551,6 @@ mod desktop {
                 let decoded = if let Some(size) = nv12_size {
                     self.decode_video_frame_nv12(
                         program.key,
-                        runtime_generation,
                         &clip.source,
                         source_time,
                         size,
@@ -1569,14 +1558,8 @@ mod desktop {
                     )
                     .map(|frame| frame.map(DecodedVideoFrame::Nv12))
                 } else {
-                    self.decode_video_frame(
-                        program.key,
-                        runtime_generation,
-                        &clip.source,
-                        source_time,
-                        cancellation,
-                    )
-                    .map(|frame| frame.map(DecodedVideoFrame::Rgba))
+                    self.decode_video_frame(program.key, &clip.source, source_time, cancellation)
+                        .map(|frame| frame.map(DecodedVideoFrame::Rgba))
                 };
                 match decoded {
                     Ok(Some(frame)) => {
@@ -5422,7 +5405,6 @@ mod desktop {
                         render_resources
                             .decode_video_frame_nv12(
                                 program.key,
-                                None,
                                 &clip.source,
                                 time,
                                 (width, height),
@@ -5431,13 +5413,7 @@ mod desktop {
                             .expect("decode succeeds")
                     } else {
                         render_resources
-                            .decode_video_frame(
-                                program.key,
-                                None,
-                                &clip.source,
-                                time,
-                                &cancellation,
-                            )
+                            .decode_video_frame(program.key, &clip.source, time, &cancellation)
                             .expect("decode succeeds")
                     };
                     assert!(frame.is_some(), "the fixture has no frame at {time:?}");

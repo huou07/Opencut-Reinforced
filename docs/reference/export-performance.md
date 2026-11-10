@@ -1756,3 +1756,28 @@ The FFV1 rows are not byte-comparable with the handover's: the old pipeline thre
 the source chroma away through a 4:2:0 round trip, so the old files were larger
 (665 299 123 B on macOS) and less accurate. The new files keep the source chroma,
 which is why FFV1's speedup and its size change arrive together.
+
+### Decoder sessions survive a seek
+
+`RenderResources::decode_video_frame_for` keyed its decoder LRU by
+`(program, generation, source, output)` and dropped every entry whose generation
+differed from the current one. The generation changes on **every seek**, so each
+scrub step threw away the decoder it had just warmed and the next step opened a
+new one — for media that had not changed at all. The generation belongs to the
+preview request, not to the media; the program key already retires sessions when
+the project actually changes.
+
+Dropping the generation from the key (and from the three decode entry points) is
+the whole change. Export was never affected: it already passed `None`.
+
+| Host | Scrub p50 | Scrub p95 | Seeks completed in a 3 s cap | Seek p50 |
+| --- | --- | --- | --- | --- |
+| macOS, per-generation (A/B arm) | 20.0 / 31.2 ms | 28.1 / 41.2 ms | — | 24.7 / 34.5 ms |
+| macOS, shared sessions | **16.0 / 14.2 ms** | 19.3 / 17.4 ms | — | 25.4 / 25.6 ms |
+| Windows, per-generation (A/B arm) | 194.3 / 193.1 ms | 242.3 / 265.1 ms | 27 of 60 | 231.5 / 224.1 ms |
+| Windows, shared sessions | **116.7 / 112.8 ms** | 172.7 / 170.0 ms | **41–42 of 60** | 219.1 / 222.6 ms |
+
+The A/B arm cleared the cache on every request, which is what the generation
+filter did across seeks. Decoder opens in a 20 s macOS preview run fell from 38
+to 14. Playback was unchanged (29.91–29.98 fps, 0 dropped) and every export
+profile still writes the same bytes (`28 603 524` / `1 001 684` / `2 864 409`).
