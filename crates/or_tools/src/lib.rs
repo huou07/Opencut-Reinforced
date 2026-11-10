@@ -178,7 +178,13 @@ pub fn run_tool(
             args.extend(borrowed);
             runner.run(run.program, &args)
         }
-        None => runner.run(descriptor.probe.program, &borrowed),
+        // A tool without a command line is not "its probe, plus your words":
+        // that is how `or tools run gltf model.gltf out/` used to become
+        // `npx model.gltf` and hang for the whole timeout. Say what is true.
+        None => Err(format!(
+            "{} has no command line to run: {} Its setup and removal are in Settings, under Resources.",
+            descriptor.name, descriptor.summary
+        )),
     }
 }
 
@@ -417,6 +423,24 @@ mod run_tests {
         let error = run_tool("not-a-tool", &["--version".to_owned()], PROBE_TIMEOUT)
             .expect_err("unknown tools are rejected");
         assert!(error.contains("unknown companion tool"), "{error}");
+    }
+
+    /// The glTF renderer has no command line of its own, and its probe happens
+    /// to be `npx --no-install three`. Falling back to the probe made
+    /// `or tools run gltf model.gltf out/` run `npx model.gltf`, which is not
+    /// what the person asked for and not what any message said.
+    #[test]
+    fn a_tool_with_no_command_line_refuses_instead_of_running_its_probe() {
+        let Some(descriptor) = tool("gltf") else {
+            return;
+        };
+        assert!(descriptor.run.is_none(), "glTF is the no-command-line tool");
+        if probe(descriptor).state != ToolState::Ready {
+            return;
+        }
+        let error = run_tool("gltf", &["model.gltf".to_owned()], PROBE_TIMEOUT)
+            .expect_err("a tool with no command line cannot be run");
+        assert!(error.contains("no command line to run"), "{error}");
     }
 }
 

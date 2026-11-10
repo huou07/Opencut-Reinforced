@@ -447,14 +447,38 @@ After the audit set, a second batch ran on all three hosts at `ce3cad98`:
 | library-first-run | PASS (`/tmp/or-mac2`) | PASS (`/tmp/or-deb-firstrun`) | PASS (`ui-ce3c-library-first-run.log`) |
 | local-captions | PASS (`/tmp/or-mac2`) | **BLOCKED** | PASS |
 
-`local-captions` on Debian is blocked by the build, not by the interface: the
-tap produces "Local caption generation is not included in this installation."
-(`apps/or_app/lib/shell/app_shell.dart:3388`, reached when
-`transcriptionModel.providerAvailable` is false). The message is true, so the
-walk records it as a feature-parity gap between the Linux build and the other
-two, to be closed by building the Linux package with the transcription
-provider — not by changing the copy. The debug run that established it is at
-`/tmp/or-capdbg` (tree `tree-after-generate-12.txt`).
+`local-captions` on Debian is blocked by host assets, not by the interface,
+and the investigation narrowed it to two missing files plus a model:
+
+- The message comes from `apps/or_app/lib/shell/app_shell.dart:3388` when
+  `transcriptionModel.providerAvailable` is false, and that flag is
+  `provider_binary.is_file() && whisper_cli.is_file()`
+  (`crates/or_app_bridge/src/transcription.rs:149`). `helper_path`
+  (`transcription.rs:968`) looks at an environment override, next to the
+  executable, `../Resources`, `<app data>/speech-runtime/` and then `PATH`.
+- The engine and its libraries install from the app itself: the trimmed
+  journey `/tmp/speech-install-only.json` (the install half of
+  `speech-runtime-install.json`, which installs and then removes) passed at
+  `/tmp/or-deb-speech2` and left 38 files in
+  `~/.local/share/opencut-reinforced/speech-runtime`, `whisper-cli` included.
+- `or-whisper-provider` is the other half, and a checkout never builds it:
+  `cargo build -p or_whisper_provider` produces it, and
+  `scripts/stage_desktop_runtime.py` (called by the desktop release workflow
+  with `--require whisper,provider,or`) stages it into shipped Linux bundles,
+  so packaging was never the gap. A Flutter `test -d linux` run has no bundle
+  beside it, so the copy has to exist somewhere `helper_path` searches —
+  placing it in `speech-runtime/` was enough.
+- With both files the app stops saying "not included" and offers the model
+  chooser instead: "No model is installed yet", Base 141 MiB · Download
+  needed · MIT, Small 465 MiB, Medium 1.4 GiB, Large v3 Turbo q5 547 MiB
+  (`/tmp/or-capdbg2/artifacts/tree-after-generate-12.txt`). Downloading a
+  model is the last precondition and was not done here, so the journey stays
+  BLOCKED on this host with the reason "no model downloaded" rather than
+  "feature missing".
+
+The first debug run that established the original message is at
+`/tmp/or-capdbg`; the run after installing the runtime is `/tmp/or-capdbg2` and
+the model-chooser attempt `/tmp/or-deb-model`.
 
 ### The walk widened to the same set on all three hosts
 
@@ -493,7 +517,14 @@ assumed:
 Status as of `1954af08`, stated as what was actually checked:
 
 1. **Companion UI — PASS for setup, install, start, stop, background, uninstall
-   and the CLI on all three hosts, with one remaining gap.** Four journeys prove
+   and the CLI on all three hosts, with one remaining gap, and one honesty fix
+   landed on top.** `or tools run <id>` used to fall back to the tool's *probe*
+   when the descriptor named no command line, so `or tools run gltf model.gltf
+   out/` ran `npx model.gltf`; it now answers "glTF renderer has no command line
+   to run: … Its setup and removal are in Settings, under Resources."
+   (`crates/or_tools/src/lib.rs`, test
+   `a_tool_with_no_command_line_refuses_instead_of_running_its_probe`).
+   Otherwise: Four journeys prove
    the surfaces: `companion-tools-catalog`, `companion-install-uninstall`,
    `companion-background-run` (both jobs take a file the person picks, run in the
    background, and stop on request) and `companion-lottie-run` (the dialog asks
@@ -519,9 +550,11 @@ Status as of `1954af08`, stated as what was actually checked:
    batch on every host (macOS `/tmp/or-mac2`, Debian `/tmp/or-debwalk3`, Windows
    `ui-summary2.log`). One real defect was found and fixed (the compact guided
    row's 18-pixel touch targets); two journeys were repaired so they no longer
-   only pass once; `local-captions` is BLOCKED on Debian by the build's missing
-   transcription provider, and the app says exactly that. No overflow was found
-   in any journey on any host.
+   only pass once; `local-captions` is BLOCKED on Debian by host assets (no
+   downloaded speech model), and the investigation is written down above — the
+   engine installs from the app, the provider ships in packaged Linux bundles,
+   and with both present the app offers the model chooser instead of claiming a
+   feature is missing. No overflow was found in any journey on any host.
 5. **Gate at one revision — PASS, all three hosts at `1dda2d45`.** macOS
    (`/tmp/gate5.log`, then the Flutter lanes inside `apps/or_app`): fmt, clippy,
    `cargo test -p or_media -p or_core -p or_tools -p or_cli`, `flutter analyze`,
