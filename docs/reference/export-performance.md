@@ -1653,3 +1653,51 @@ and the spread between two adjacent runs is 1.4 %.
   build flag), on Debian it is the readback wait and the FFV1 encoder, on macOS
   it is the BGRA→NV12 conversion the hardware encoder needs. Recorded instead of
   built.
+
+## 2026-11-10 fifth pass — a software frame is now shared, not copied twice
+
+Every software frame crossed two refcounted allocations on its way out of the
+decoder and into the viewer: `FrameLease::from_software` turned the decoder's
+`Vec<u8>` into `Arc<[u8]>` with `Arc::from(bytes.into_boxed_slice())`, which
+allocates a second buffer and copies the whole picture into it (8.3 MB at
+1080p), and the viewer publish path paid the same copy again. On Windows those
+copies were the difference between 12.8 and 4.6 ms of publish time and a
+third of the decode stage.
+
+`FrameLeaseStorage::Software` now holds `Arc<Vec<u8>>` and `from_software` wraps
+the decoder's buffer with `Arc::new` — no second allocation, no copy. The
+shared-bytes accessors (`FrameLease::software_bytes_shared`, `VideoFrame::shared_bytes`,
+`Nv12Planes::from_shared`) follow the same type, so the NV12 plane path keeps
+pointing into the decoder's buffer instead of copying it.
+
+Measured on the real project (release, same binary per host, 600 frames unless
+noted, `Quality`, output bytes unchanged everywhere):
+
+| Host / profile | before | after | notes |
+| --- | --- | --- | --- |
+| Windows MP4 | 16.789 s / 35.7 fps | **13.984 s / 42.9 fps** | `decode` median 25.700 → 20.930 ms |
+| Windows WebM | 41.202 s / 14.6 fps | 39.818 s / 15.1 fps | `decode` 23.784 → 9.690 ms |
+| Windows FFV1 | 26.545 s / 22.6 fps | 25.629 s / 23.4 fps | `decode` 28.293 → 11.591 ms |
+| Windows MP4, whole project | 230.058 s / 39.7 fps | **214.491 s / 42.6 fps** | 9142 frames, 42 743 494 B |
+| Windows FFV1, whole project | 422.047 s / 21.7 fps | **402.353 s / 22.7 fps** | 624 700 168 B |
+| Debian FFV1 | 11.653 s / 51.5 fps | **9.364 s / 64.1 fps** | |
+| Debian WebM | 17.586 s / 34.1 fps | 17.093 s / 35.1 fps | |
+| Debian MP4 | 7.371 s / 81.4 fps | 7.110 s / 84.4 fps | |
+| macOS FFV1 | 4.548 s / 131.9 fps | 4.759 s / 126.1 fps | within run-to-run spread |
+| macOS WebM | 9.107 s / 65.9 fps | 9.363 s / 64.1 fps | within spread |
+| macOS MP4 | 4.559 s / 131.6 fps | 4.502 s / 133.3 fps | within spread |
+| macOS FFV1, whole project | 78.709 s / 116.1 fps | **71.105 s / 128.6 fps** | 9142 frames, 624 685 110 B |
+| macOS WebM, whole project | 304.875 s / 30.0 fps | 302.637 s / 30.2 fps | 15 642 862 B |
+| macOS MP4, whole project | 118.498 s / 77.1 fps | 115.714 s / 79.0 fps | 50 953 507 B |
+
+Preview/playback, same revision and project (30 fps sequence, 20 s per pass):
+
+| Host | before | after |
+| --- | --- | --- |
+| macOS | 29.97 / 29.97 / 29.98 fps, publish 1.16 ms, seek 51.7 ms | 29.98 / 29.99 / 29.99 fps, 0 dropped, publish **0.687 ms**, seek **23.8 ms** |
+| Debian | 29.84 / 29.85 / 29.70 fps, seek 76.9 ms | 29.85 / 29.85 / 29.80 fps, seek **70.7 ms** |
+| Windows | 27.5 / 27.6 / 27.1 fps, 20–33 dropped, publish 9.3 ms, seek 278.8 ms | **29.25 / 29.47 / 29.25 fps**, 6–14 dropped, publish **4.63 ms**, render median 18.0 ms, seek 240.1 ms |
+
+A 30 fps sequence on a Windows laptop now renders and presents within one frame
+budget (tick p95 25.7–32.7 ms) with under 2 % of frames dropped, which is the
+first Windows preview row in this document that holds the rate.
