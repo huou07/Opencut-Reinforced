@@ -1704,3 +1704,24 @@ Preview/playback, same revision and project (30 fps sequence, 20 s per pass):
 A 30 fps sequence on a Windows laptop now renders and presents within one frame
 budget (tick p95 25.7–32.7 ms) with under 2 % of frames dropped, which is the
 first Windows preview row in this document that holds the rate.
+
+### Audio continuity against the callback deadline
+
+Playback audio is mixed in blocks by `mix_audio_window_cached` and handed to the
+device callback; a block that takes longer to mix than it lasts is a block the
+callback fills with silence. `audio_continuity_benchmark` times that mixer over
+the whole 304.7 s timeline in 10 ms (480 frame) blocks with the project's own
+93 clips, so the measurement does not need an output device — which matters,
+because the Debian runner is headless.
+
+| Host | cache prep | mix p50 | mix p99 | mix max | blocks over 10 ms |
+| --- | --- | --- | --- | --- | --- |
+| macOS M5 | 0.662 s | 1.195 ms | 1.665 ms | 7.971 ms | **0 / 30 471** |
+| Debian i5-13500T | 0.283 s | 1.013 ms | 1.137 ms | 5.846 ms | **0 / 30 471** |
+| Windows Core 5 120U | 1.019 s | 5.633 ms | 6.564 ms | 18.701 ms | **7 / 30 471** |
+
+All 30 471 blocks in every run carried signal (`sounding_blocks` equals the block
+count), so the mixer never produced a silent hole on its own. The Windows mixer
+uses 56 % of a 10 ms deadline where the other two use 10–20 %, which leaves the
+smallest margin for a render thread competing with the callback — the seven
+overruns are the tail of that margin.

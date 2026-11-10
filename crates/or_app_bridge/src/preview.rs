@@ -5942,6 +5942,83 @@ mod desktop {
             );
             or_render::trace::report("preview-playback");
         }
+
+        /// Times the audio mixer at a real callback deadline over the project's
+        /// own clips, so continuity can be judged on a host with no output
+        /// device. A block that takes longer to mix than it lasts is a block the
+        /// real callback would have had to fill with silence, which is an
+        /// audible drop, and `overruns` counts exactly those.
+        #[test]
+        #[ignore = "benchmark; set OR_PROJECT_BENCH to a .orproj path"]
+        fn audio_continuity_benchmark() {
+            let project_path = std::env::var("OR_PROJECT_BENCH")
+                .unwrap_or_else(|_| "/tmp/or-bench/project.orproj".to_owned());
+            if !std::path::Path::new(&project_path).exists() {
+                println!("OR_AUDIO_BENCH skipped: {project_path} is missing");
+                return;
+            }
+            let file_session =
+                or_core::ProjectFileSession::open(&project_path).expect("project opens");
+            let program =
+                Arc::new(load_program_from_session(file_session.session()).expect("program loads"));
+            let content_end = program.content_end.expect("content end");
+            let budgets = RuntimeBudgets::new(
+                BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
+                BudgetLimits::new(AUDIO_DECODE_QUEUE_CAPACITY, 32 * 1024 * 1024)
+                    .expect("audio budget"),
+                BudgetLimits::new(16, 256 * 1024 * 1024).expect("decode budget"),
+            );
+            let cancellation = CancellationToken::new();
+            let started = Instant::now();
+            let cache = prepare_export_audio_cache(&program, &budgets, &cancellation)
+                .expect("the audio cache decodes");
+            let cache_seconds = started.elapsed().as_secs_f64();
+            let block_frames = std::env::var("OR_AUDIO_BENCH_BLOCK")
+                .ok()
+                .and_then(|value| value.parse::<usize>().ok())
+                .filter(|frames| *frames > 0)
+                .unwrap_or(480);
+            let deadline_ms = block_frames as f64 * 1_000.0 / f64::from(AUDIO_SAMPLE_RATE);
+            let total_frames = audio_frames_ceil(content_end).expect("audio frames");
+            let mut mixed = vec![0.0_f32; block_frames * 2];
+            let mut samples = Vec::new();
+            let mut overruns = 0_u64;
+            let mut sounding = 0_u64;
+            let mut silent = 0_u64;
+            let mut cursor = 0_u64;
+            while cursor < total_frames {
+                let frames = usize::try_from((total_frames - cursor).min(block_frames as u64))
+                    .expect("a block fits in memory");
+                let block_start =
+                    audio_time_for_frames(cursor).expect("the block time is on the clock");
+                let started = Instant::now();
+                mix_audio_window_cached(
+                    &mut mixed[..frames * 2],
+                    &program.audio_clips,
+                    &cache,
+                    block_start,
+                )
+                .expect("the mix succeeds");
+                let elapsed = started.elapsed().as_secs_f64() * 1_000.0;
+                if elapsed > deadline_ms {
+                    overruns += 1;
+                }
+                if mixed[..frames * 2].iter().any(|sample| sample.abs() > 1e-4) {
+                    sounding += 1;
+                } else {
+                    silent += 1;
+                }
+                samples.push(elapsed);
+                cursor += frames as u64;
+            }
+            let (mean, p50, p95, p99, max) = percentiles(&mut samples);
+            println!(
+                "OR_AUDIO_BENCH project={project_path} clips={} blocks={} block_frames={block_frames} deadline_ms={deadline_ms:.2} cache_seconds={cache_seconds:.3} cache_bytes={} mix_mean_ms={mean:.3} mix_p50_ms={p50:.3} mix_p95_ms={p95:.3} mix_p99_ms={p99:.3} mix_max_ms={max:.3} overruns={overruns} sounding_blocks={sounding} silent_blocks={silent}",
+                program.audio_clips.len(),
+                samples.len(),
+                cache.iter().map(CachedAudioClip::bytes).sum::<usize>(),
+            );
+        }
     }
 }
 
