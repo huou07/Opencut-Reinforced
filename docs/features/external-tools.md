@@ -70,9 +70,15 @@ window and dying.
 
 A long job — a render, an encode — should not need the window or a terminal.
 Each entry may declare a `job`: program, arguments, a label, and the output
-extension. Both jobs that exist need a source file, so each also declares an
-`input` (what the dialog asks for — "Video", "Lottie animation" — and the
-extensions it offers). FFmpeg's re-encodes the clip the person picks as the
+extension. Every job that exists needs a source file, so each also declares an
+`input` (what the dialog asks for — "Video", "Lottie animation", "glTF model" —
+and the extensions it offers). A job that writes a sequence states
+`output: folder`: the run renders frame by frame into a folder of its own and
+then runs its `stitch` command — a second command line that turns those frames
+into the one file the run promises. The glTF renderer is that case: Chromium
+draws `frame-0000.png` upwards and FFmpeg binds them into a VP9/WebM clip, with
+`{frames}` naming the folder and `{output}` the clip. The frames are removed
+only when the whole chain succeeded, so a failed stitch keeps what it made. FFmpeg's re-encodes the clip the person picks as the
 smallest WebM it can make (VP9 at `-deadline best -cpu-used 0`), which is a real
 use of the tool and — because that preset is the slow one — a run that outlives
 the moment the Stop button appears. The Lottie renderer's job also declares a
@@ -87,11 +93,16 @@ first on PATH, and on Windows the same preset failed in a second with
 and encoders, so the button means the same thing on every host. **Choose a file and run…** opens the app's own file dialog, and the
 picked file is handed to the renderer where it lies — OR never copies a source
 the person owns. Arguments may hold `{input}`, `{output}` and `{script}` tokens,
-filled at start, so the catalog — not a button — says what runs.
+filled at start, so the catalog — not a button — says what runs. A folder job
+has a fourth, `{frames}`.
 
 Either way, a start writes a wrapper script into `~/.or/companions/<id>`, starts
 it detached, and records `process.json` with the pid, command, log path, output
-path and start time. A folder-installed job's wrapper exports
+path and start time. Several commands become one line joined by `&&`, so a failed
+render stops before the stitch runs and the exit code that survives is the first
+failure's rather than the last command's. On Windows an argument's `%` is written
+`%%`, which is how a batch file passes a literal percent and how FFmpeg's
+`frame-%04d.png` pattern survives. A folder-installed job's wrapper exports
 `OR_COMPANION_DIR`, which is how the renderer finds the packages the panel
 installed for it rather than something on PATH. The wrapper appends
 `OR_EXIT=<code>` to `run.log` after the command, so an exit code survives a
@@ -259,3 +270,9 @@ version instead of a state that only says "installs per project"; a folder that
 does not exist reads `missing` with the folder named. A
 global install or a vendor installer is passed through untouched, because those
 already work from anywhere, and `Uninstall` keeps removing what it installed.
+
+The catalog's install command has to name everything its renderer needs.
+`npm install three` installed the library the glTF script reads and left it
+unable to start, because the script also drives a browser through `puppeteer`;
+the command is now `npm install three@0.137.0 puppeteer@13.7.0`, and the pinned
+versions are the ones the script in `scripts/gltf-render/` was written against.

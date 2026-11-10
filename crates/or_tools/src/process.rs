@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use or_core::{CommandSpec, Platform, ToolDescriptor, ToolJob, ToolState, tool};
+use or_core::{CommandSpec, JobOutput, Platform, ToolDescriptor, ToolJob, ToolState, tool};
 use serde::{Deserialize, Serialize};
 
 use crate::probe;
@@ -163,7 +163,11 @@ pub fn start_in(root: &Path, id: &str, arguments: &[String]) -> Result<Companion
         .map(|argument| (*argument).to_owned())
         .collect();
     argv.extend(extra);
-    launch(root, descriptor, spec.program, argv, output)
+    let steps = vec![JobStep {
+        program: spec.program.to_owned(),
+        argv,
+    }];
+    launch(root, descriptor, &steps, output, None)
 }
 
 /// Start the tool's own job — the one its button names — rather than a command
@@ -200,9 +204,32 @@ pub fn start_job_in(root: &Path, id: &str, input: Option<&Path>) -> Result<Compa
     fs::create_dir_all(directory.join("out"))
         .map_err(|error| format!("{}: {error}", directory.display()))?;
     let staged = stage_script(&directory, job.script)?;
-    let output = output_path(root, id, job.extension, now_ms());
-    let argv = job_arguments(&job, staged.as_deref(), input, Some(&output))?;
-    launch(root, descriptor, job.program, argv, Some(output))
+    let started_at_ms = now_ms();
+    let output = output_path(root, id, job.extension, started_at_ms);
+    // A job that writes a sequence names the folder it writes into, and the
+    // stitch command it runs afterwards turns that sequence into the one file
+    // the run promises.
+    let frames = match job.output {
+        JobOutput::Folder => Some(frames_path(root, id, started_at_ms)),
+        JobOutput::File => None,
+    };
+    let mut steps = vec![JobStep {
+        program: job.program.to_owned(),
+        argv: job_arguments(
+            &job,
+            staged.as_deref(),
+            input,
+            Some(&output),
+            frames.as_deref(),
+        )?,
+    }];
+    if let Some(stitch) = job.stitch {
+        steps.push(JobStep {
+            program: stitch.program.to_owned(),
+            argv: expand_arguments(stitch.args, None, None, Some(&output), frames.as_deref())?,
+        });
+    }
+    launch(root, descriptor, &steps, Some(output), frames)
 }
 
 /// The descriptor, if this tool can be started right now. Both start paths ask
@@ -233,6 +260,22 @@ fn output_path(root: &Path, id: &str, extension: &str, started_at_ms: u64) -> Pa
     root.join(id)
         .join("out")
         .join(format!("{id}-{started_at_ms}.{extension}"))
+}
+
+/// One command in a run: a program and the arguments it was given. A job is one
+/// of these, or two when a folder of frames needs a second command to become the
+/// clip the run promised.
+struct JobStep {
+    program: String,
+    argv: Vec<String>,
+}
+
+/// The folder a sequence job writes its frames into, named by the same start
+/// time as the file the stitch step produces, so the two cannot disagree.
+fn frames_path(root: &Path, id: &str, started_at_ms: u64) -> PathBuf {
+    root.join(id)
+        .join("out")
+        .join(format!("{id}-{started_at_ms}"))
 }
 
 /// Write the job's script into the companion folder, so `node` runs the file the
@@ -269,12 +312,17 @@ fn job_arguments(
     script: Option<&Path>,
     input: Option<&Path>,
     output: Option<&Path>,
+    frames: Option<&Path>,
 ) -> Result<Vec<String>, String> {
-    let mut argv = expand_arguments(job.args, script, input, output)?;
-    if !job
-        .args
-        .iter()
-        .any(|argument| argument.contains("{output}"))
+    let mut argv = expand_arguments(job.args, script, input, output, frames)?;
+    // A folder job names the folder it writes into; the file is the stitch
+    // step's argument, so appending it here would hand the renderer a clip to
+    // write into.
+    if job.output == JobOutput::File
+        && !job
+            .args
+            .iter()
+            .any(|argument| argument.contains("{output}"))
         && let Some(output) = output
     {
         argv.push(output.display().to_string());
@@ -287,10 +335,12 @@ fn expand_arguments(
     script: Option<&Path>,
     input: Option<&Path>,
     output: Option<&Path>,
+    frames: Option<&Path>,
 ) -> Result<Vec<String>, String> {
     let script = script.map(|path| path.display().to_string());
     let input = input.map(|path| path.display().to_string());
     let output = output.map(|path| path.display().to_string());
+    let frames = frames.map(|path| path.display().to_string());
     args.iter()
         .map(|argument| {
             let mut argument = (*argument).to_owned();
@@ -298,6 +348,7 @@ fn expand_arguments(
                 ("{script}", script.as_deref()),
                 ("{input}", input.as_deref()),
                 ("{output}", output.as_deref()),
+                ("{frames}", frames.as_deref()),
             ] {
                 if !argument.contains(token) {
                     continue;
@@ -318,16 +369,20 @@ fn expand_arguments(
 fn launch(
     root: &Path,
     descriptor: &ToolDescriptor,
-    program: &str,
-    argv: Vec<String>,
+    steps: &[JobStep],
     output: Option<PathBuf>,
+    cleanup: Option<PathBuf>,
 ) -> Result<CompanionRun, String> {
     let id = descriptor.id;
     let directory = root.join(id);
     let started_at_ms = now_ms();
     fs::create_dir_all(directory.join("out"))
         .map_err(|error| format!("{}: {error}", directory.display()))?;
-    let command = display_line(program, &argv);
+    let command = steps
+        .iter()
+        .map(|step| display_line(&step.program, &step.argv))
+        .collect::<Vec<_>>()
+        .join("\n# then ");
     let log = directory.join("run.log");
     let script = directory.join(match platform() {
         Platform::Windows => "run.cmd",
@@ -346,7 +401,14 @@ fn launch(
     }
     fs::write(
         &script,
-        script_body(&directory, program, &argv, &log, platform(), &env)?,
+        script_body(
+            &directory,
+            steps,
+            &log,
+            platform(),
+            &env,
+            cleanup.as_deref(),
+        )?,
     )
     .map_err(|error| format!("{}: {error}", script.display()))?;
     #[cfg(unix)]
@@ -638,19 +700,25 @@ fn terminate(pid: u32) {
 ///
 /// It also redirects the tool's own output into the log, so the panel reads a
 /// file instead of holding a pipe that a long render would fill.
+/// `cleanup` is the frames folder a sequence job leaves behind: the run removes
+/// it only when the whole chain succeeded, so a failed stitch keeps its frames
+/// for the person to look at.
 fn script_body(
     directory: &Path,
-    program: &str,
-    args: &[String],
+    steps: &[JobStep],
     log: &Path,
     platform: Platform,
     env: &[(&str, String)],
+    cleanup: Option<&Path>,
 ) -> Result<String, String> {
     let mut body = match platform {
         Platform::Windows => String::from("@echo off\r\n"),
         _ => String::from("#!/bin/sh\n"),
     };
-    body.push_str("# Written by OR for one run; `or tools stop` ends it.\n");
+    body.push_str(match platform {
+        Platform::Windows => "rem Written by OR for one run; `or tools stop` ends it.\r\n",
+        _ => "# Written by OR for one run; `or tools stop` ends it.\n",
+    });
     let cd = match platform {
         Platform::Windows => format!("cd /D \"{}\"\r\n", directory.display()),
         _ => format!("cd {} || exit 1\n", quote(&directory.display().to_string())),
@@ -663,32 +731,60 @@ fn script_body(
         };
         body.push_str(&assignment);
     }
-    let line = match platform {
-        Platform::Windows => batch_line(program, args, log)?,
-        _ => format!(
-            "{} {} 2>&1\n",
-            quote(program),
-            args.iter()
-                .map(|argument| quote(argument))
-                .chain(std::iter::once(format!(
-                    ">> {}",
-                    quote(&log.display().to_string())
-                )))
-                .collect::<Vec<_>>()
-                .join(" ")
-        ),
-    };
-    body.push_str(&line);
-    body.push_str(&match platform {
-        Platform::Windows => format!(
-            "echo {EXIT_MARKER}%ERRORLEVEL% >> \"{}\"\r\n",
-            log.display()
-        ),
-        _ => format!(
-            "printf '{EXIT_MARKER}%s\\n' \"$?\" >> {}\n",
-            quote(&log.display().to_string())
-        ),
-    });
+    // The steps are one command line joined by `&&`, so a failed renderer stops
+    // before the stitch runs, and the exit code that survives is the first
+    // failure's rather than the last command's.
+    let lines: Vec<String> = steps
+        .iter()
+        .map(|step| match platform {
+            Platform::Windows => batch_line(&step.program, &step.argv, log),
+            _ => Ok(format!(
+                "{} {} 2>&1",
+                quote(&step.program),
+                step.argv
+                    .iter()
+                    .map(|argument| quote(argument))
+                    .chain(std::iter::once(format!(
+                        ">> {}",
+                        quote(&log.display().to_string())
+                    )))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            )),
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let log_path = log.display().to_string();
+    // The status is captured in a variable before the marker is written: the
+    // write itself would otherwise become the command whose status is read.
+    match platform {
+        Platform::Windows => {
+            body.push_str(&format!("{}\r\n", lines.join(" && ")));
+            body.push_str("set OR_RUN_EXIT=%ERRORLEVEL%\r\n");
+            body.push_str(&format!(
+                "echo {EXIT_MARKER}%OR_RUN_EXIT% >> \"{log_path}\"\r\n"
+            ));
+            if let Some(cleanup) = cleanup {
+                body.push_str(&format!(
+                    "if %OR_RUN_EXIT%==0 rmdir /s /q \"{}\"\r\n",
+                    cleanup.display()
+                ));
+            }
+        }
+        _ => {
+            body.push_str(&format!("{}\n", lines.join(" && ")));
+            body.push_str("OR_RUN_EXIT=$?\n");
+            body.push_str(&format!(
+                "printf '{EXIT_MARKER}%s\\n' \"$OR_RUN_EXIT\" >> {}\n",
+                quote(&log_path)
+            ));
+            if let Some(cleanup) = cleanup {
+                body.push_str(&format!(
+                    "if [ \"$OR_RUN_EXIT\" -eq 0 ]; then rm -rf {}; fi\n",
+                    quote(&cleanup.display().to_string())
+                ));
+            }
+        }
+    }
     Ok(body)
 }
 
@@ -718,16 +814,23 @@ fn batch_line(program: &str, args: &[String], log: &Path) -> Result<String, Stri
         parts.push(batch_argument(argument)?);
     }
     parts.push(format!(">> \"{}\" 2>&1", log.display()));
-    Ok(format!("{}\r\n", parts.join(" ")))
+    // No newline: the caller joins several steps on one line with `&&`.
+    Ok(parts.join(" "))
 }
 
+/// One argument inside a batch file.
+///
+/// A literal `%` has to be written `%%` here or the batch parser opens a
+/// variable reference: ffmpeg's own image pattern (`frame-%04d.png`, which the
+/// glTF stitch needs) is the argument that proved it. A quote is still refused,
+/// because there is no way to quote a quote inside a batch argument.
 fn batch_argument(text: &str) -> Result<String, String> {
-    if text.contains('"') || text.contains('%') {
+    if text.contains('"') {
         return Err(format!(
-            "{text}: a Windows command cannot take a quote or a percent sign in an argument; rename the file and try again."
+            "{text}: a Windows command cannot take a quote in an argument; rename the file and try again."
         ));
     }
-    Ok(format!("\"{text}\""))
+    Ok(format!("\"{}\"", text.replace('%', "%%")))
 }
 
 /// The command as a person would type it, for the record and the panel.
@@ -759,10 +862,17 @@ mod tests {
     }
 
     #[test]
-    fn a_windows_argument_with_a_percent_is_refused() {
-        let error = batch_argument("100%.mp4").expect_err("percent must be refused");
-        assert!(error.contains("percent sign"), "{error}");
+    fn a_windows_argument_writes_a_percent_twice() {
+        // `%%` is how a batch file passes a literal percent, and ffmpeg's
+        // `frame-%04d.png` is the argument that needs it.
+        assert_eq!(batch_argument("100%.mp4").unwrap(), "\"100%%.mp4\"");
+        assert_eq!(
+            batch_argument("frame-%04d.png").unwrap(),
+            "\"frame-%%04d.png\""
+        );
         assert_eq!(batch_argument("plain.mp4").unwrap(), "\"plain.mp4\"");
+        let error = batch_argument("a\"b.mp4").expect_err("a quote has no batch form");
+        assert!(error.contains("quote"), "{error}");
     }
 
     #[test]
@@ -775,6 +885,7 @@ mod tests {
             Some(script),
             Some(input),
             Some(output),
+            None,
         )
         .expect("every token is known");
         assert_eq!(
@@ -800,8 +911,10 @@ mod tests {
             seconds_hint: 20,
             input: None,
             script: None,
+            output: JobOutput::File,
+            stitch: None,
         };
-        let argv = job_arguments(&job, None, None, Some(Path::new("/tmp/out.mp4")))
+        let argv = job_arguments(&job, None, None, Some(Path::new("/tmp/out.mp4")), None)
             .expect("a job without tokens still fills its output");
         assert_eq!(argv.last().map(String::as_str), Some("/tmp/out.mp4"));
 
@@ -815,6 +928,7 @@ mod tests {
             Some(Path::new("/tmp/render.js")),
             Some(Path::new("/tmp/in.json")),
             Some(Path::new("/tmp/out.mp4")),
+            None,
         )
         .expect("tokens are filled");
         assert_eq!(
@@ -828,7 +942,7 @@ mod tests {
 
     #[test]
     fn a_job_token_with_nothing_behind_it_is_an_error_not_a_literal() {
-        let error = expand_arguments(&["{script}", "{input}", "{output}"], None, None, None)
+        let error = expand_arguments(&["{script}", "{input}", "{output}"], None, None, None, None)
             .expect_err("an unfilled token must not reach the tool");
         assert!(error.contains("{script}"), "{error}");
     }
@@ -859,13 +973,17 @@ mod tests {
         let log = Path::new("/root/lottie/run.log");
         let args = vec!["render.js".to_owned(), "/media/badge.json".to_owned()];
         let env = vec![(COMPANION_DIR_ENV, "/Users/me/lottie".to_owned())];
+        let steps = vec![JobStep {
+            program: "node".to_owned(),
+            argv: args.clone(),
+        }];
         let unix = script_body(
             Path::new("/Users/me/lottie"),
-            "node",
-            &args,
+            &steps,
             log,
             Platform::MacOs,
             &env,
+            None,
         )
         .unwrap();
         assert!(
@@ -874,14 +992,103 @@ mod tests {
         );
         let windows = script_body(
             Path::new("C:\\Users\\me\\lottie"),
-            "node",
-            &args,
+            &steps,
             log,
             Platform::Windows,
             &env,
+            None,
         )
         .unwrap();
         assert!(windows.contains("set OR_COMPANION_DIR="), "{windows}");
+    }
+
+    #[test]
+    fn a_sequence_job_names_its_folder_and_its_file_separately() {
+        // The glTF renderer writes frame-0000.png … into a folder, and ffmpeg
+        // turns that folder into the one file the run promises. Handing the
+        // renderer the clip path would make it write a directory named *.webm.
+        let descriptor = tool("gltf").expect("the catalog names gltf");
+        let job = descriptor.job.expect("gltf has a job");
+        let frames = Path::new("/root/gltf/out/gltf-9");
+        let file = Path::new("/root/gltf/out/gltf-9.webm");
+        let argv = job_arguments(
+            &job,
+            Some(Path::new("/root/gltf/render.js")),
+            Some(Path::new("/media/model.gltf")),
+            Some(file),
+            Some(frames),
+        )
+        .expect("every token is known");
+        assert_eq!(argv[2], "/root/gltf/out/gltf-9", "{argv:?}");
+        assert!(
+            !argv.iter().any(|argument| argument.ends_with(".webm")),
+            "{argv:?}"
+        );
+        let stitch = job.stitch.expect("a sequence job stitches");
+        let argv = expand_arguments(stitch.args, None, None, Some(file), Some(frames))
+            .expect("the stitch has both tokens");
+        assert!(
+            argv.iter()
+                .any(|argument| argument == "/root/gltf/out/gltf-9/frame-%04d.png")
+        );
+        assert_eq!(
+            argv.last().map(String::as_str),
+            Some("/root/gltf/out/gltf-9.webm")
+        );
+    }
+
+    #[test]
+    fn two_steps_run_in_order_and_only_a_clean_run_removes_the_frames() {
+        let steps = vec![
+            JobStep {
+                program: "node".to_owned(),
+                argv: vec!["render.js".to_owned(), "/media/model.gltf".to_owned()],
+            },
+            JobStep {
+                program: "ffmpeg".to_owned(),
+                argv: vec!["-i".to_owned(), "frames/frame-%04d.png".to_owned()],
+            },
+        ];
+        let frames = Path::new("/root/gltf/out/gltf-9");
+        let unix = script_body(
+            Path::new("/root/gltf"),
+            &steps,
+            Path::new("/root/gltf/run.log"),
+            Platform::MacOs,
+            &[],
+            Some(frames),
+        )
+        .unwrap();
+        assert!(unix.contains("node render.js /media/model.gltf"), "{unix}");
+        assert!(unix.contains("2>&1 && ffmpeg -i "), "{unix}");
+        assert!(unix.contains("frame-%04d.png"), "{unix}");
+        assert!(unix.contains("OR_RUN_EXIT=$?"), "{unix}");
+        // The marker is written from the captured status, never from the write's
+        // own status, and the frames only go when the chain succeeded.
+        assert!(
+            unix.contains("printf 'OR_EXIT=%s\\n' \"$OR_RUN_EXIT\""),
+            "{unix}"
+        );
+        assert!(
+            unix.contains("if [ \"$OR_RUN_EXIT\" -eq 0 ]; then rm -rf /root/gltf/out/gltf-9; fi"),
+            "{unix}"
+        );
+        let windows = script_body(
+            Path::new("C:\\Users\\me\\gltf"),
+            &steps,
+            Path::new("C:\\Users\\me\\gltf\\run.log"),
+            Platform::Windows,
+            &[],
+            Some(Path::new("C:\\Users\\me\\gltf\\out\\gltf-9")),
+        )
+        .unwrap();
+        assert!(windows.contains("\"node\" \"render.js\""), "{windows}");
+        assert!(windows.contains("frame-%%04d.png"), "{windows}");
+        assert!(windows.contains(" && "), "{windows}");
+        assert!(
+            windows.contains("if %OR_RUN_EXIT%==0 rmdir /s /q"),
+            "{windows}"
+        );
     }
 
     #[test]

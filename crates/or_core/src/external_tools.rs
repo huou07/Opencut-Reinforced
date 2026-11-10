@@ -196,6 +196,11 @@ pub struct ToolScript {
 /// copy that drifts.
 pub const LOTTIE_RENDER_SCRIPT: &str = include_str!("../../../scripts/lottie-render/render.js");
 
+/// The glTF renderer, embedded for the same reason: the app and the fixture
+/// scripts run one implementation. It writes `frame-0000.png` … into the folder
+/// it is given, which is why its job names a folder and stitches.
+pub const GLTF_RENDER_SCRIPT: &str = include_str!("../../../scripts/gltf-render/render.js");
+
 /// A job a person can start from the panel and stop again.
 ///
 /// The catalog states the program and every fixed argument; the caller appends
@@ -203,9 +208,11 @@ pub const LOTTIE_RENDER_SCRIPT: &str = include_str!("../../../scripts/lottie-ren
 /// never has to build a shell string. `label` is the button's own text: it says
 /// what the job makes, not how it works.
 ///
-/// Arguments may hold three tokens, replaced at start: `{input}` is the file the
-/// person picked, `{output}` the file the job will write, and `{script}` the
-/// path of a staged [`ToolScript`].
+/// Arguments may hold four tokens, replaced at start: `{input}` is the file the
+/// person picked, `{output}` the file the job will write (or the folder it
+/// fills, when [`JobOutput::Folder`]), `{script}` the path of a staged
+/// [`ToolScript`], and `{frames}` the folder `{output}` stood for — the only
+/// token a `stitch` command can use to find what the first command produced.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ToolJob {
     pub program: &'static str,
@@ -220,6 +227,23 @@ pub struct ToolJob {
     pub input: Option<JobInput>,
     /// Set when the job runs a script OR wrote into the companion folder.
     pub script: Option<ToolScript>,
+    /// Whether `{output}` names a file or a folder the job fills.
+    pub output: JobOutput,
+    /// A second command that turns what the first one produced into
+    /// `{output}`. The glTF renderer writes a frame sequence, not a video, so
+    /// its job is two commands with `{frames}` handed from the first to the
+    /// second; a job that writes one file leaves this unset.
+    pub stitch: Option<CommandSpec>,
+}
+
+/// What the `{output}` token means for a job.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum JobOutput {
+    /// The job writes this one file.
+    #[default]
+    File,
+    /// The job fills this folder; a `stitch` command reads `{frames}` from it.
+    Folder,
 }
 
 /// How to get the tool on one platform, in the platform's own package manager.
@@ -386,6 +410,8 @@ pub const TOOLS: &[ToolDescriptor] = &[
                 extensions: &["mp4", "mov", "m4v", "mkv", "webm"],
             }),
             script: None,
+            output: JobOutput::File,
+            stitch: None,
         }),
         outputs: &[
             OutputKind::Video,
@@ -493,6 +519,8 @@ pub const TOOLS: &[ToolDescriptor] = &[
                 file: "render.js",
                 contents: LOTTIE_RENDER_SCRIPT,
             }),
+            output: JobOutput::File,
+            stitch: None,
         }),
         outputs: &[
             OutputKind::Lottie,
@@ -520,18 +548,18 @@ pub const TOOLS: &[ToolDescriptor] = &[
         install_commands: &[
             InstallCommand {
                 platform: Platform::MacOs,
-                command: "npm install three",
-                note: "Per project, not per machine; needs Node.js and a browser.",
+                command: "npm install three@0.137.0 puppeteer@13.7.0",
+                note: "Installs the renderer's own dependency, three.js, and the browser driver it renders through.",
             },
             InstallCommand {
                 platform: Platform::Windows,
-                command: "npm install three",
-                note: "Per project, not per machine; needs Node.js and a browser.",
+                command: "npm install three@0.137.0 puppeteer@13.7.0",
+                note: "Installs the renderer's own dependency, three.js, and the browser driver it renders through.",
             },
             InstallCommand {
                 platform: Platform::Linux,
-                command: "npm install three",
-                note: "Per project, not per machine; needs Node.js and a browser.",
+                command: "npm install three@0.137.0 puppeteer@13.7.0",
+                note: "Installs the renderer's own dependency, three.js, and the browser driver it renders through.",
             },
         ],
         size_hint: "about 300 MB with the browser download",
@@ -542,7 +570,53 @@ pub const TOOLS: &[ToolDescriptor] = &[
         // script the project owns, so there is nothing OR may launch directly.
         run: None,
         package: Some("three"),
-        job: None,
+        // The model becomes frames; ffmpeg turns those frames into one file.
+        // Splitting it this way keeps the renderer honest — it really writes
+        // `frame-0000.png` … — and gives the panel one file to name, which is
+        // what a job promises. 90 frames at 30 fps is three seconds of motion
+        // at the angle the script picks, the same length the Lottie job takes.
+        job: Some(ToolJob {
+            program: "node",
+            args: &["{script}", "{input}", "{frames}", "90", "1280", "720"],
+            label: "Render a glTF model to a WebM clip",
+            extension: "webm",
+            seconds_hint: 40,
+            input: Some(JobInput {
+                label: "glTF model",
+                extensions: &["gltf", "glb"],
+            }),
+            script: Some(ToolScript {
+                file: "render.js",
+                contents: GLTF_RENDER_SCRIPT,
+            }),
+            output: JobOutput::Folder,
+            // VP9 rather than H.264: the H.264 encoders in OR's FFmpeg are the
+            // platforms' hardware ones, and image2 -> libvpx-vp9 uses only parts
+            // every supported build carries (`scripts/ffmpeg_configure_args.py`
+            // whitelists libvpx_vp9, the image2 demuxer and the webm muxer).
+            stitch: Some(CommandSpec::new(
+                "ffmpeg",
+                &[
+                    "-y",
+                    "-hide_banner",
+                    "-framerate",
+                    "30",
+                    "-i",
+                    "{frames}/frame-%04d.png",
+                    "-c:v",
+                    "libvpx-vp9",
+                    "-crf",
+                    "32",
+                    "-b:v",
+                    "0",
+                    "-row-mt",
+                    "1",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "{output}",
+                ],
+            )),
+        }),
         outputs: &[
             OutputKind::Gltf,
             OutputKind::Video,

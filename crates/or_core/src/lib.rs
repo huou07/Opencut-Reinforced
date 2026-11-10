@@ -46,9 +46,10 @@ pub use cache::{
     SourceFingerprint,
 };
 pub use external_tools::{
-    CommandOutput, CommandRunner, CommandSpec, InstallCommand, JobInput, LOTTIE_RENDER_SCRIPT,
-    OutputKind, Platform, TOOLS, ToolCategory, ToolDescriptor, ToolJob, ToolScript, ToolState,
-    ToolStatus, parse_version, probe_all, probe_tool, probe_tool_in, tool, tools_for,
+    CommandOutput, CommandRunner, CommandSpec, GLTF_RENDER_SCRIPT, InstallCommand, JobInput,
+    JobOutput, LOTTIE_RENDER_SCRIPT, OutputKind, Platform, TOOLS, ToolCategory, ToolDescriptor,
+    ToolJob, ToolScript, ToolState, ToolStatus, parse_version, probe_all, probe_tool,
+    probe_tool_in, tool, tools_for,
 };
 pub use hardware::{
     DecoderCandidate, EncoderCandidate, ExportEncodingPlan, PerformanceProfile, apply_canvas_floor,
