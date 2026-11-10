@@ -1,10 +1,10 @@
 # Local perfection pass — checkpoint
 
-Last updated: 2026-11-10, 07:00 (Asia/Saigon). Base revision when the pass began:
-`50d20202bf` on `main`. This increment is local commits `3131a8f5` … `1dda2d45`
-(twenty-eight commits) and is **not** pushed and **not** synced as a release;
+Last updated: 2026-11-10, 07:30 (Asia/Saigon). Base revision when the pass began:
+`50d20202bf` on `main`. This increment is local commits `3131a8f5` … `7d44ec60`
+(twenty-nine commits) and is **not** pushed and **not** synced as a release;
 `main` and `origin/main` still point at `50d20202bf`. macOS, Debian and Windows
-working copies are all at `1dda2d45`. **Nothing in this pass has been pushed,
+working copies are all at `7d44ec60`. **Nothing in this pass has been pushed,
 tagged or published.** The mission is local-only until the owner says the result
 is complete.
 
@@ -555,14 +555,18 @@ Status as of `1954af08`, stated as what was actually checked:
    engine installs from the app, the provider ships in packaged Linux bundles,
    and with both present the app offers the model chooser instead of claiming a
    feature is missing. No overflow was found in any journey on any host.
-5. **Gate at one revision — PASS, all three hosts at `1dda2d45`.** macOS
-   (`/tmp/gate5.log`, then the Flutter lanes inside `apps/or_app`): fmt, clippy,
-   `cargo test -p or_media -p or_core -p or_tools -p or_cli`, `flutter analyze`,
-   `flutter test` 636 passed, `check-repo.sh` "1038 tracked files" — clean.
-   Debian (`/tmp/deb-gate-1954.log`): the same six, `FMT=0 CLIPPY=0 CTEST=0
-   ANALYZE=0 FTEST=0 REPO=0`. Windows (`C:\Users\hp\win-gate3.log`, rev printed
-   at the top): `FMT=0 CLIPPY=0 CTEST=0 ANALYZE=0 FTEST=0 REPO=0`, 629 tests
-   passed. Each host also ran its companion journeys at this revision.
+5. **Gate at one revision — PASS, all three hosts at `7d44ec60`.** macOS
+   (`/tmp/gate-final3.log`, Flutter lanes inside `apps/or_app`): `FMT=0
+   CLIPPY=0 CTEST=0 ANALYZE=0 FTEST=0 REPO=0`, `flutter test` 636 passed,
+   "Repository hygiene checks passed (1038 tracked files…)". Debian
+   (`/tmp/deb-gate-7d44.log`): the same six, `FMT=0 CLIPPY=0 CTEST=0
+   ANALYZE=0 FTEST=0 REPO=0`. Windows (`C:\Users\hp\win-gate3.log`, the
+   first line names the revision): `FMT=0 CLIPPY=0 CTEST=0 ANALYZE=0 FTEST=0
+   REPO=0`, 629 tests passed, `WINGATE3DONE`. The previous revision
+   `1dda2d45` was green on all three hosts too (`/tmp/gate-final2.log`,
+   `/tmp/deb-gate-final.log`, `win-gate3.log`), so the difference between the
+   two is this increment's commits and nothing else.
+
 6. **Release** — none. Local only, as instructed.
 
 ## Next commands
