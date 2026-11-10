@@ -1,0 +1,113 @@
+# Local perfection pass — checkpoint 2026-11-10 (second session)
+
+Continues `docs/evidence/2026-11-10/local-perfection-handover.md`. Base revision
+of this session: `f91e2276615fda89ceab23e5e2a0e6b71580b712` on `main`, verified on
+macOS, Debian (`~/or-mission`) and Windows (`C:\Users\hp\src\or-mission`) before
+any measurement. Everything here is **local only**: no push, no tag, no PR, no
+release. `origin/main` still points at `50d20202bf`.
+
+## What this session did
+
+The handover's open item 1 was "the render call, not the encoders": instrument
+`or_render` and find out what the unnamed time inside `render_with_size` is.
+That is done, and it produced one shipped optimisation, three retractions and a
+measurement harness that was quietly inflating every short row.
+
+**Instrumentation** (`crates/or_render/src/trace.rs`, off unless
+`OR_RENDER_TRACE=1`): counters, percentiles (mean/median/p90/p95/p99/max),
+histograms, and the twelve slowest frames with each stage's offset and duration.
+Placed around readback allocation/submit/wait/repack, NV12 conversion, layer
+upload and draw, target checkout, active-layer and caption scans, text
+rasterisation, the renderer's first call, and every render-loop and writer-loop
+iteration including the drop after a frame is written. `ExportStageTrace` also
+prints `p99` and `max` now. Nothing prints per frame; the report is one block at
+the end of an export.
+
+**Shipped: a packed RGB source no longer detours through NV12.**
+`render_with_size` decoded any canvas-covering clip to NV12 whatever the target,
+so a WebM/FFV1/preview frame paid a BGRA→NV12 swscale pass (~10 ms at 1080p) for
+the compositor to convert straight back to RGB, and the "lossless" FFV1 profile
+subsampled chroma it never had. The choice now follows the export target *and*
+the source format, with the source's `pixel_format` read from the project's own
+media metadata (`bgra` for all 34 video assets here) into a `packed_rgb` flag on
+`VideoClip`. NV12 exports keep planes; packed exports decode RGBA from RGB
+sources; YUV sources keep the plane path.
+
+Measured on the real project, 600 frames, same binary, release, back-to-back
+(full tables in `docs/reference/export-performance.md`):
+
+- FFV1 15.262 → 9.349 s and 16.199 → 11.011 s (1.47–1.63×), file 33.3 MB → 28.6 MB.
+- WebM 28.073 → 23.881 s, repeat 23.301 → 23.454 s (writer-bound at VP9 34–36 ms/frame).
+- MP4 A/B rejected the same treatment (83.5 → 69.1 fps), so MP4 keeps planes and
+  its bytes are identical on both sides (`2 864 409`).
+- Whole project, macOS: FFV1 179.015 s / 51.1 fps at 9142 frames; MP4 147.224 s /
+  62.1 fps (a second run of the same binary read 132.721 s).
+
+## Retracted this session
+
+- **The 79 ms per-pixel RGBA copy** is a debug-build cost. In release the A/B read
+  30.493 s fast against 30.074 s slow on identical input, so the row-copy rewrite
+  is kept for readability and debug runs only.
+- **The 11–19 s first-frame `renderer()` stall** was wgpu-hal adapter enumeration
+  in a debug build (`probe enumerate metal 9.34 s` against 24.27 ms in release).
+  Release device setup is 14.3 + 2.0 + 1.1 ms. There is no user-facing stall.
+- **"194 text layers per frame"** is wrong: 194 is the number of caption clips,
+  and at most one is active at any frame (histogram over 9141 frames: 7789 frames
+  with one caption, 1352 with none). Scanning all 194 costs 0.05 ms per frame and
+  the glyph cache misses 13 times in a whole export.
+- **VP9 accepting NV12 planes**: already measured and rejected in `accepts_nv12`'s
+  own comment (23 fps for a hand-written de-interleave against 75 fps for the
+  swscale pass); not retried.
+
+## Harness bug found and fixed
+
+`OR_PROJECT_BENCH_FRAMES` truncated the video but not the audio clock, so every
+short project row carried 12–14 s of AAC encode in its tail (60 frames: 14.085 s
+of tail against 1.03 s of render loop). The tail is now bounded by the exported
+frame count's own time and a 60-frame row dropped from 16.586 s to 2.047 s. Any
+short row taken before this fix overstates its time by that tail.
+
+## Host noise, recorded so the next session does not chase it
+
+macOS `load average` moved between 2.5 and 15.7 during this session:
+`ApplicationsStorageExtension.appex` and `StorageManagementService` scanned the
+home directory, and WindowServer plus this session's own GUI renderer hold 4–6
+load permanently. The same binary, same 600 frames read 7.186 s and 8.811 s in
+two adjacent MP4 runs. macOS rows in this session are therefore reported in
+pairs and never as a single number; Debian and Windows were not measured this
+session yet.
+
+## State of the three hosts
+
+| Host | Revision | This session |
+| --- | --- | --- |
+| macOS M5 (`Mac17,3`) | `f91e2276` + uncommitted work | instrumented, A/B measured, gates run |
+| Debian i5-13500T | `f91e2276`, clean | not yet synced with this session's change |
+| Windows Core 5 120U | `f91e2276`, clean (`.cargo/` untracked) | not yet synced |
+
+## Gates
+
+- `cargo fmt --all -- --check` — pass.
+- `cargo clippy -q --workspace --all-targets -- -D warnings` — pass.
+- `cargo test -q -p or_media -p or_core -p or_tools -p or_cli` — pass.
+- `cd apps/or_app && flutter analyze --no-pub && flutter test --no-pub` — pass (637 tests).
+- `cargo test -q -p or_app_bridge --lib` — 59 pass, 1 fail:
+  `api::external_tools::tests::a_job_that_needs_a_file_says_which_file` asserts
+  that ffmpeg's job asks for no file, which is only true when no companion is
+  installed; this host has ffmpeg/lottie/gltf under `~/.or/companions`, so the
+  assertion is host state, not a code defect. It is not one of the six lanes and
+  predates this session.
+- `bash scripts/check-repo.sh` — see the next section.
+
+## Still open
+
+1. Sync this change to Debian and Windows, re-run the same A/B there, and record
+   per-host rows (all three hosts must run one revision).
+2. Preview/playback benchmark (handover item 2, never measured): frame pacing,
+   dropped/late frames, seek latency, audio continuity, cold and warm cache. The
+   packed-RGB change also removes the NV12 detour from preview, so preview
+   should be measured before and after on this project.
+3. Windows decode cost (27–29 ms/frame in the 2026-11-09 rows) — the largest
+   single stage on that host and untouched.
+4. macOS WebM whole-project row with a fair same-load A/B (handover item 4).
+5. Debian captions, blocked on an installed whisper model (handover item 3).

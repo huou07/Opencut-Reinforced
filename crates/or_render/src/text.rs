@@ -131,11 +131,28 @@ pub struct RasterizedText {
     pub bounds: TextInkBounds,
 }
 
+/// How often one rasterizer reused pixels instead of drawing them again.
+///
+/// A caption changes once every few seconds, so a measurement run needs to see
+/// that the cache, not the glyph pass, is answering almost every frame.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TextRasterizerStats {
+    pub lookups: u64,
+    pub rasterized: u64,
+}
+
+impl TextRasterizerStats {
+    pub const fn hits(&self) -> u64 {
+        self.lookups.saturating_sub(self.rasterized)
+    }
+}
+
 /// CPU text shaping and rasterization using only the bundled Inter faces.
 pub struct TextRasterizer {
     font_system: FontSystem,
     swash_cache: SwashCache,
     cache: Vec<CachedTextLayer>,
+    stats: TextRasterizerStats,
 }
 
 impl TextRasterizer {
@@ -160,6 +177,7 @@ impl TextRasterizer {
             font_system: FontSystem::new_with_locale_and_db("en-US".to_owned(), font_db),
             swash_cache: SwashCache::new(),
             cache: Vec::new(),
+            stats: TextRasterizerStats::default(),
         }
     }
 
@@ -203,6 +221,7 @@ impl TextRasterizer {
             width,
             height,
         };
+        self.stats.lookups = self.stats.lookups.saturating_add(1);
         if let Some(index) = self.cache.iter().position(|entry| entry.key == key) {
             let entry = self.cache.remove(index);
             let pixels = Arc::clone(&entry.pixels);
@@ -211,6 +230,7 @@ impl TextRasterizer {
             self.cache.push(entry);
             return Ok(RasterizedText { pixels, id, bounds });
         }
+        self.stats.rasterized = self.stats.rasterized.saturating_add(1);
         let pixels: Arc<[u8]> = self
             .rasterize_spans_uncached(text, spans, formatting, width, height)?
             .into();
@@ -226,6 +246,11 @@ impl TextRasterizer {
             self.cache.remove(0);
         }
         Ok(RasterizedText { pixels, id, bounds })
+    }
+
+    /// Shaped-and-drawn versus reused counts since this rasterizer was built.
+    pub fn stats(&self) -> TextRasterizerStats {
+        self.stats
     }
 
     /// Measures shaped text without rasterising it.

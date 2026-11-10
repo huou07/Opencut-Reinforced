@@ -1622,22 +1622,48 @@ fn make_video_frame(
         return Err(DecodeError::InvalidFrameData);
     }
     let (display_width, display_height) = display_rotation.output_size(width, height);
-    let mut pixels = vec![0; packed_len];
-    for row in 0..height as usize {
-        let start = row
-            .checked_mul(stride)
-            .ok_or(DecodeError::InvalidFrameData)?;
-        let end = start
-            .checked_add(row_bytes)
-            .ok_or(DecodeError::InvalidFrameData)?;
-        let source_row = plane.get(start..end).ok_or(DecodeError::InvalidFrameData)?;
-        for column in 0..width as usize {
-            let (display_x, display_y) =
-                display_rotation.output_coordinate(width as usize, height as usize, column, row);
-            let source_offset = column * 4;
-            let destination_offset = (display_y * display_width as usize + display_x) * 4;
-            pixels[destination_offset..destination_offset + 4]
-                .copy_from_slice(&source_row[source_offset..source_offset + 4]);
+    // An unrotated frame copies row by row, which the memcpy path handles in well
+    // under a millisecond for a 1080p picture. The branch below is the general
+    // fallback: it asks `output_coordinate` where every pixel lands, which is slow
+    // enough to dominate the decode of an unoptimised build (a release build folds
+    // most of it away, so this split buys debug runs and jitter, not throughput).
+    let mut pixels = Vec::with_capacity(packed_len);
+    if display_rotation == DisplayRotation::None
+        && display_width == width
+        && display_height == height
+    {
+        for row in 0..height as usize {
+            let start = row
+                .checked_mul(stride)
+                .ok_or(DecodeError::InvalidFrameData)?;
+            let end = start
+                .checked_add(row_bytes)
+                .ok_or(DecodeError::InvalidFrameData)?;
+            let source_row = plane.get(start..end).ok_or(DecodeError::InvalidFrameData)?;
+            pixels.extend_from_slice(source_row);
+        }
+    } else {
+        pixels.resize(packed_len, 0);
+        for row in 0..height as usize {
+            let start = row
+                .checked_mul(stride)
+                .ok_or(DecodeError::InvalidFrameData)?;
+            let end = start
+                .checked_add(row_bytes)
+                .ok_or(DecodeError::InvalidFrameData)?;
+            let source_row = plane.get(start..end).ok_or(DecodeError::InvalidFrameData)?;
+            for column in 0..width as usize {
+                let (display_x, display_y) = display_rotation.output_coordinate(
+                    width as usize,
+                    height as usize,
+                    column,
+                    row,
+                );
+                let source_offset = column * 4;
+                let destination_offset = (display_y * display_width as usize + display_x) * 4;
+                pixels[destination_offset..destination_offset + 4]
+                    .copy_from_slice(&source_row[source_offset..source_offset + 4]);
+            }
         }
     }
 

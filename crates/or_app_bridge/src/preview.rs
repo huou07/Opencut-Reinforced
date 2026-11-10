@@ -1290,13 +1290,26 @@ mod desktop {
             };
             let mut entry = match entry {
                 Some(entry) => entry,
-                None => VideoSessionEntry {
-                    key,
-                    session: media_decoder(source, self.budgets.clone())?
-                        .open_video_session_with_output(output, cancellation)?,
-                },
+                None => {
+                    or_render::trace::count("decoder_opened", 1);
+                    VideoSessionEntry {
+                        key,
+                        session: media_decoder(source, self.budgets.clone())?
+                            .open_video_session_with_output(output, cancellation)?,
+                    }
+                }
             };
+            let before = entry.session.metrics();
             let result = entry.session.frame_at(source_time, cancellation);
+            let after = entry.session.metrics();
+            or_render::trace::sample(
+                "decoded_frames_per_request",
+                after.decoded_frames.saturating_sub(before.decoded_frames) as f64,
+            );
+            or_render::trace::sample(
+                "seeks_per_request",
+                after.seeks.saturating_sub(before.seeks) as f64,
+            );
             if result.is_ok() {
                 let mut sessions = lock(&self.video_sessions);
                 sessions.push_back(entry);
@@ -1354,6 +1367,7 @@ mod desktop {
                             .flatten()
                     })
             {
+                let trace_direct = or_render::trace::start();
                 let offset = time.checked_sub(clip.timeline_start).map_err(|error| {
                     PreviewError::new("INVALID_TIMELINE_TIME", error.to_string())
                 })?;
@@ -1390,6 +1404,7 @@ mod desktop {
                                     "preview request was superseded",
                                 ));
                             }
+                            or_render::trace::record_at("direct_nv12", trace_direct);
                             return Ok(Presentation {
                                 width,
                                 height,
@@ -1415,22 +1430,30 @@ mod desktop {
                 // A rotated source refuses the NV12 decode above; the rgba path
                 // still turns it into a frame.
                 if clip.source_dimensions == Some((width, height)) {
-                    match self.decode_video_frame(
+                    let trace_direct_decode = or_render::trace::start();
+                    let decoded_rgba = self.decode_video_frame(
                         program.key,
                         runtime_generation,
                         &clip.source,
                         source_time,
                         cancellation,
-                    ) {
+                    );
+                    or_render::trace::record_at("direct_decode", trace_direct_decode);
+                    match decoded_rgba {
                         Ok(Some(frame))
                             if frame.descriptor().width() == width
                                 && frame.descriptor().height() == height
-                                && frame
-                                    .pixels()
-                                    .as_chunks::<4>()
-                                    .0
-                                    .iter()
-                                    .all(|pixel| pixel[3] == u8::MAX) =>
+                                && {
+                                    let trace_opaque = or_render::trace::start();
+                                    let opaque = frame
+                                        .pixels()
+                                        .as_chunks::<4>()
+                                        .0
+                                        .iter()
+                                        .all(|pixel| pixel[3] == u8::MAX);
+                                    or_render::trace::record_at("direct_opaque", trace_opaque);
+                                    opaque
+                                } =>
                         {
                             if cancellation.is_cancelled()
                                 || expected_generation.is_some_and(|(generation, current)| {
@@ -1460,6 +1483,8 @@ mod desktop {
                                         })
                                     });
                                 if let Some(planes) = gpu_planes {
+                                    or_render::trace::count("direct_frames", 1);
+                                    or_render::trace::record_at("direct_gpu_nv12", trace_direct);
                                     return Ok(Presentation {
                                         width,
                                         height,
@@ -1471,10 +1496,15 @@ mod desktop {
                                     });
                                 }
                             }
+                            or_render::trace::count("direct_frames", 1);
+                            let trace_copy = or_render::trace::start();
+                            let pixels = frame.pixels().to_vec();
+                            or_render::trace::record_at("direct_copy", trace_copy);
+                            or_render::trace::record_at("direct_rgba", trace_direct);
                             return Ok(Presentation {
                                 width,
                                 height,
-                                pixels: frame.pixels().to_vec(),
+                                pixels,
                                 planes: None,
                                 pending_planes: None,
                                 error_code: None,
@@ -1511,8 +1541,12 @@ mod desktop {
                 let runtime_generation = expected_generation.map(|(generation, _)| generation);
                 // A clip that fills the frame needs no RGBA round trip: decoding
                 // it straight to NV12 at the output size lets the layer shader
-                // convert to RGB on the GPU, and the export wants NV12 anyway.
-                let nv12_size = fixed_size.filter(|_| clip_covers_output(clip));
+                // convert to RGB on the GPU, and an NV12 export wants the planes
+                // anyway. A packed target reads the canvas back as RGBA, so it
+                // gains nothing from a YUV detour: it would pay the swscale pass
+                // twice and, for an RGB source, lose chroma precision on the way.
+                let wants_planes = layer_wants_planes(output, clip);
+                let nv12_size = fixed_size.filter(|_| wants_planes && clip_covers_output(clip));
                 let decoded = if let Some(size) = nv12_size {
                     self.decode_video_frame_nv12(
                         program.key,
@@ -1573,6 +1607,7 @@ mod desktop {
             });
             let size = RenderSize::new(width, height)
                 .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?;
+            let trace_layers = or_render::trace::start();
             let mut processed_video_pixels = Vec::with_capacity(frames.len());
             let mut processed_bytes = 0usize;
             for (frame, clip) in &frames {
@@ -1654,8 +1689,11 @@ mod desktop {
                 })
                 .collect::<Result<Vec<_>, or_render::RenderError>>()
                 .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?;
+            or_render::trace::record_at("layers", trace_layers);
+            or_render::trace::record_at("decode", trace_decode);
             trace_record(|trace| &trace.decode, trace_decode);
             let trace_compose = trace_stage();
+            let trace_text_scan = or_render::trace::start();
             let mut active_text_clips = Vec::new();
             for clip in &program.text_clips {
                 let end = clip
@@ -1668,6 +1706,7 @@ mod desktop {
                     active_text_clips.push(clip);
                 }
             }
+            or_render::trace::record_at("text_scan", trace_text_scan);
             let bytes_per_text_layer = (width as usize)
                 .checked_mul(height as usize)
                 .and_then(|pixels| pixels.checked_mul(4))
@@ -1689,6 +1728,7 @@ mod desktop {
                 Option<u64>,
                 or_render::TextInkBounds,
             )> = Vec::with_capacity(active_text_clips.len());
+            let trace_text_raster = or_render::trace::start();
             for clip in &active_text_clips {
                 let rasterized = lock(&self.text_rasterizer)
                     .rasterize_cached(&clip.text, clip.formatting, width, height)
@@ -1723,6 +1763,7 @@ mod desktop {
                 };
                 text_pixels.push(processed);
             }
+            or_render::trace::record_at("text_raster", trace_text_raster);
             debug_assert!(
                 text_pixels
                     .iter()
@@ -1730,6 +1771,8 @@ mod desktop {
                     .sum::<usize>()
                     <= text_bytes
             );
+            or_render::trace::count("text_layers", active_text_clips.len() as u64);
+            let trace_text_layers = or_render::trace::start();
             for (clip, (pixels, cache_key, ink)) in active_text_clips.iter().zip(&text_pixels) {
                 // Effects rewrite the pixels and can spread them past the glyph
                 // rectangle, so only an untouched rasterisation may be clipped.
@@ -1758,7 +1801,11 @@ mod desktop {
                 }
                 layers.push(CompositorLayer::Rgba(layer));
             }
+            or_render::trace::record_at("text_layers", trace_text_layers);
+            let trace_renderer = or_render::trace::start();
             let renderer = renderer()?;
+            or_render::trace::record_at("renderer_get", trace_renderer);
+            let trace_composite = or_render::trace::start();
             let (pixels, planes, pending_planes) = match output {
                 RenderOutput::Packed => {
                     let rendered = renderer
@@ -1779,14 +1826,16 @@ mod desktop {
                     (Vec::new(), None, Some(pending))
                 }
             };
+            or_render::trace::record_at("composite", trace_composite);
             trace_record(|trace| &trace.compose, trace_compose);
+            let trace_finish = trace_stage();
             if cancellation.is_cancelled() {
                 return Err(PreviewError::new(
                     "PREVIEW_CANCELLED",
                     "preview request was superseded",
                 ));
             }
-            Ok(Presentation {
+            let presentation = Presentation {
                 width,
                 height,
                 pixels,
@@ -1796,7 +1845,9 @@ mod desktop {
                     .as_ref()
                     .map(|_| "MEDIA_DECODE_FAILED".to_owned()),
                 error_message: decode_error,
-            })
+            };
+            or_render::trace::record_at("finish", trace_finish);
+            Ok(presentation)
         }
     }
 
@@ -2204,6 +2255,7 @@ mod desktop {
                     frozen: false,
                     source: MediaSourceRef::local_file(local_media_uri("identity.mp4")).unwrap(),
                     source_dimensions: Some((1920, 1080)),
+                    packed_rgb: true,
                     timeline_start: RationalTime::ZERO,
                     source_start: RationalTime::ZERO,
                     duration: RationalTime::new(10, 1).unwrap(),
@@ -2247,6 +2299,7 @@ mod desktop {
                 frozen: false,
                 source: MediaSourceRef::local_file(local_media_uri("second.mp4")).unwrap(),
                 source_dimensions: Some((1920, 1080)),
+                packed_rgb: true,
                 timeline_start: RationalTime::ZERO,
                 source_start: RationalTime::ZERO,
                 duration: RationalTime::new(10, 1).unwrap(),
@@ -2342,6 +2395,10 @@ mod desktop {
     struct VideoClip {
         source: MediaSourceRef,
         source_dimensions: Option<(u32, u32)>,
+        /// The source decodes to packed RGB words, so asking for RGBA costs a
+        /// copy while asking for NV12 costs a swscale pass and a chroma
+        /// subsampling the picture did not have.
+        packed_rgb: bool,
         timeline_start: RationalTime,
         source_start: RationalTime,
         duration: RationalTime,
@@ -2359,6 +2416,31 @@ mod desktop {
         effects: Vec<EffectReference>,
         transition_in: Option<TransitionReference>,
         transition_out: Option<TransitionReference>,
+    }
+
+    /// Whether a layer asks the decoder for NV12 planes.
+    ///
+    /// An NV12 export wants planes: the encoder takes them untouched and the
+    /// layer shader converts to RGB on the GPU. A packed export reads the canvas
+    /// back as RGBA, so asking for planes there pays a swscale pass to reach
+    /// NV12 and a second conversion back to RGB inside the compositor — for an
+    /// RGB source that is also a chroma subsampling the picture never had, so a
+    /// lossless profile would stop being lossless.
+    ///
+    /// A source that is already YUV is the one case where planes still win on a
+    /// packed export: converting those frames to NV12 is nearly free, while
+    /// RGBA would cost a scaler pass and a triple-size upload.
+    fn layer_wants_planes(output: RenderOutput, clip: &VideoClip) -> bool {
+        !clip.packed_rgb || matches!(output, RenderOutput::Nv12)
+    }
+
+    /// Pixel formats that already hold interleaved RGB words, so a decoder can
+    /// hand them over as RGBA without touching the picture.
+    fn is_packed_rgb(pixel_format: Option<&str>) -> bool {
+        matches!(
+            pixel_format,
+            Some("bgra" | "rgba" | "argb" | "abgr" | "bgr0" | "rgb0" | "0bgr" | "0rgb")
+        )
     }
 
     /// The part of the canvas a text layer can paint, when clipping it is safe.
@@ -2499,6 +2581,7 @@ mod desktop {
         let mut media_sources = HashMap::new();
         let mut media_dimensions = HashMap::new();
         let mut media_with_audio = HashSet::new();
+        let mut media_packed_rgb = HashSet::new();
         let mut offset = 0usize;
         loop {
             let result = query_request(QueryEnvelope::media_list(
@@ -2530,6 +2613,15 @@ mod desktop {
                     .any(|stream| matches!(stream, MediaStreamMetadata::Audio(_)))
                 {
                     media_with_audio.insert(item.id());
+                }
+                // A packed RGB source (lossless captures, PNG-backed video)
+                // converts to RGBA for free and to NV12 with a swscale pass, so
+                // a layer that will be composited in RGB wants the frames as
+                // they already are. Anything else keeps the plane path.
+                if item.metadata().streams().iter().any(|stream| {
+                    matches!(stream, MediaStreamMetadata::Video(video) if is_packed_rgb(video.pixel_format()))
+                }) {
+                    media_packed_rgb.insert(item.id());
                 }
                 media_sources.insert(item.id(), item.source().clone());
             }
@@ -2583,6 +2675,7 @@ mod desktop {
                     &media_sources,
                     &media_dimensions,
                     &media_with_audio,
+                    &media_packed_rgb,
                 )?;
             }
         }
@@ -2650,6 +2743,7 @@ mod desktop {
         sources: &HashMap<MediaId, MediaSourceRef>,
         media_dimensions: &HashMap<MediaId, (u32, u32)>,
         media_with_audio: &HashSet<MediaId>,
+        media_packed_rgb: &HashSet<MediaId>,
     ) -> Result<(), PreviewError> {
         let end = clip
             .timeline_start
@@ -2677,6 +2771,7 @@ mod desktop {
                 video_clips.push(VideoClip {
                     source: source.clone(),
                     source_dimensions: media_dimensions.get(&media_id).copied(),
+                    packed_rgb: media_packed_rgb.contains(&media_id),
                     timeline_start: clip.timeline_start,
                     source_start: source_range.start(),
                     duration: clip.timeline_duration,
@@ -3031,9 +3126,11 @@ mod desktop {
                 sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
                 let median = sorted[sorted.len() / 2];
                 let p95 = sorted[(sorted.len() * 95 / 100).min(sorted.len() - 1)];
+                let p99 = sorted[(sorted.len() * 99 / 100).min(sorted.len() - 1)];
                 let mean = sorted.iter().sum::<f64>() / sorted.len() as f64;
                 println!(
-                    "OR_EXPORT_TRACE {name}_median_ms={median:.3} {name}_p95_ms={p95:.3} {name}_min_ms={:.3} {name}_mean_ms={mean:.3} n={}",
+                    "OR_EXPORT_TRACE {name}_median_ms={median:.3} {name}_p95_ms={p95:.3} {name}_p99_ms={p99:.3} {name}_max_ms={:.3} {name}_min_ms={:.3} {name}_mean_ms={mean:.3} n={}",
+                    sorted[sorted.len() - 1],
                     sorted[0],
                     sorted.len()
                 );
@@ -3087,12 +3184,23 @@ mod desktop {
         job: &JobContext,
         cancellation: &CancellationToken,
     ) -> Result<(), String> {
+        let export_body_started = std::time::Instant::now();
         let content_end = program
             .content_end
             .ok_or_else(|| "timeline duration is unavailable".to_owned())?;
         let total_audio_frames = audio_frames_ceil(content_end)?;
+        // A benchmark row can stop before the end of the timeline; the audio
+        // clock must stop with it, or the row pays the whole project's audio
+        // encode in its tail. A full export covers `content_end`, so the bound
+        // is `total_audio_frames` there and the output is unchanged.
+        let exported_audio_frames = frame_rate
+            .frame_time(frame_count)
+            .ok()
+            .and_then(|time| audio_frames_ceil(time).ok())
+            .map_or(total_audio_frames, |frames| frames.min(total_audio_frames));
         i64::try_from(total_audio_frames)
             .map_err(|_| "audio duration exceeds the output sample clock".to_owned())?;
+        let trace_audio_cache = or_render::trace::start();
         let audio_cache = if estimated_export_audio_bytes(&program)? > MAX_EXPORT_AUDIO_CACHE_BYTES
         {
             None
@@ -3103,6 +3211,7 @@ mod desktop {
                 cancellation,
             )?)
         };
+        or_render::trace::record_at("setup_audio_cache", trace_audio_cache);
         let media_profile = match profile {
             ExportProfile::MatroskaFfv1PcmS16le => {
                 or_media::FfmpegExportProfile::MatroskaFfv1PcmS16le
@@ -3155,6 +3264,7 @@ mod desktop {
             RenderOutput::Packed
         };
         let trace = export_trace();
+        let scope_started = std::time::Instant::now();
         let written = std::thread::scope(|scope| -> Result<(), String> {
             let (sender, receiver) = std::sync::mpsc::sync_channel::<(
                 u64,
@@ -3166,10 +3276,13 @@ mod desktop {
             let trace_for_stage = trace_for_render.clone();
             scope.spawn(move || {
                 ACTIVE_EXPORT_TRACE.with(|slot| *slot.borrow_mut() = trace_for_render);
+                let render_loop_started = std::time::Instant::now();
                 for frame_index in 0..frame_count {
                     if job.is_cancelled() || cancellation.is_cancelled() {
                         return;
                     }
+                    or_render::trace::begin_frame(frame_index);
+                    let render_iteration = std::time::Instant::now();
                     let render_started = std::time::Instant::now();
                     let produced = frame_rate
                         .frame_time(frame_index)
@@ -3190,18 +3303,24 @@ mod desktop {
                     if let Some(trace) = &trace_for_stage {
                         ExportStageTrace::record(&trace.render, render_started);
                     }
+                    or_render::trace::record("render", render_started.elapsed());
+                    or_render::trace::end_frame(render_started.elapsed());
                     // A closed channel means the writer stopped; there is no one
                     // left to hand this frame to.
                     if sender.send((frame_index, produced)).is_err() {
                         return;
                     }
+                    or_render::trace::record_at("render_iteration", Some(render_iteration));
                 }
+                or_render::trace::record_at("render_loop", Some(render_loop_started));
             });
 
+            let writer_loop_started = std::time::Instant::now();
             for frame_index in 0..frame_count {
                 if job.is_cancelled() || cancellation.is_cancelled() {
                     return Err("export was cancelled".to_owned());
                 }
+                let writer_iteration = std::time::Instant::now();
                 let frame_started = std::time::Instant::now();
                 let wait_started = std::time::Instant::now();
                 let (rendered_index, frame) = receiver
@@ -3272,27 +3391,49 @@ mod desktop {
                 if let Some(trace) = &trace {
                     ExportStageTrace::record(&trace.frame, frame_started);
                 }
+                or_render::trace::record_at("writer_iteration", Some(writer_iteration));
+                let drop_started = std::time::Instant::now();
+                drop(frame);
+                or_render::trace::record_at("writer_drop", Some(drop_started));
+                or_render::trace::record_at("writer_gap", Some(writer_iteration));
             }
+            let tail_audio_started = std::time::Instant::now();
             write_export_audio_until(
                 &mut writer,
                 &program,
                 audio_cache.as_deref(),
                 &render_resources.budgets,
                 &mut audio_cursor,
-                total_audio_frames,
+                exported_audio_frames,
                 job,
                 cancellation,
             )?;
+            or_render::trace::record_at("writer_tail_audio", Some(tail_audio_started));
+            or_render::trace::record_at("writer_loop", Some(writer_loop_started));
             Ok(())
         });
         written?;
+        or_render::trace::record_at("export_scope", Some(scope_started));
+        or_render::trace::record_at("export_body", Some(export_body_started));
+        let label = if writer.accepts_nv12() {
+            "export-nv12"
+        } else {
+            "export-packed"
+        };
+        let trace_finish_writer = or_render::trace::start();
+        writer.finish().map_err(|error| error.to_string())?;
+        or_render::trace::record_at("finish_writer", trace_finish_writer);
         if let Some(trace) = &trace {
             trace.report("export");
+            let text = lock(&render_resources.text_rasterizer).stats();
+            or_render::trace::count("text_lookups", text.lookups);
+            or_render::trace::count("text_rasterized", text.rasterized);
         }
+        or_render::trace::report(label);
         if job.is_cancelled() || cancellation.is_cancelled() {
             return Err("export was cancelled".to_owned());
         }
-        writer.finish().map_err(|error| error.to_string())
+        Ok(())
     }
 
     /// One finished export frame: what the writer encodes, without a render
@@ -5174,6 +5315,9 @@ mod desktop {
                 video_clips: vec![VideoClip {
                     source: MediaSourceRef::from_file_path(&source).expect("source path"),
                     source_dimensions: Some((source_width, source_height)),
+                    // The bench fixture is an ordinary YUV camera file, so the
+                    // plane path is the one its historical rows measured.
+                    packed_rgb: false,
                     timeline_start: RationalTime::ZERO,
                     source_start: RationalTime::ZERO,
                     duration,
@@ -5398,7 +5542,16 @@ mod desktop {
                 Arc::new(load_program_from_session(file_session.session()).expect("program loads"));
             let rate = program.frame_rate.expect("sequence frame rate");
             let content_end = program.content_end.expect("content end");
-            let frames = rate.frame_index_ceil(content_end).expect("frame count");
+            let mut frames = rate.frame_index_ceil(content_end).expect("frame count");
+            // A short row measures the same pipeline in a fraction of the time.
+            // The default is still the whole project, so a recorded row stays
+            // comparable with the ones before it.
+            if let Some(limit) = std::env::var("OR_PROJECT_BENCH_FRAMES")
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+            {
+                frames = frames.min(limit);
+            }
             let short_side = std::env::var("OR_PROJECT_BENCH_SHORT_SIDE")
                 .ok()
                 .and_then(|value| value.parse::<u32>().ok());

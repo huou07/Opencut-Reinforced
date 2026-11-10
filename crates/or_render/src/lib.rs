@@ -600,10 +600,13 @@ impl RenderDevice {
             return Err(RenderError::NoCompiledBackend);
         }
 
+        let mut trace_init = crate::trace::start();
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
             backends,
             ..Default::default()
         });
+        crate::trace::record_at("rd_instance", trace_init.take());
+        trace_init = crate::trace::start();
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
@@ -614,6 +617,8 @@ impl RenderDevice {
             .map_err(|error| RenderError::AdapterUnavailable {
                 message: error.to_string(),
             })?;
+        crate::trace::record_at("rd_adapter", trace_init.take());
+        trace_init = crate::trace::start();
         let adapter_info = adapter.get_info();
         let limits = adapter.limits();
         let (device, queue) = adapter
@@ -629,6 +634,8 @@ impl RenderDevice {
             .map_err(|error| RenderError::DeviceUnavailable {
                 message: error.to_string(),
             })?;
+        crate::trace::record_at("rd_device", trace_init.take());
+        trace_init = crate::trace::start();
         let video_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("or_render.video_layout"),
@@ -790,6 +797,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     },
                 ],
             });
+        crate::trace::record_at("rd_video_pipeline", trace_init.take());
+        trace_init = crate::trace::start();
         let nv12_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("or_render.nv12_shader"),
             source: wgpu::ShaderSource::Wgsl(NV12_SHADER.into()),
@@ -864,6 +873,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     },
                 ],
             });
+        crate::trace::record_at("rd_nv12_pipelines", trace_init.take());
+        trace_init = crate::trace::start();
         let nv12_compute_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("or_render.nv12_compute_shader"),
             source: wgpu::ShaderSource::Wgsl(NV12_COMPUTE_SHADER.into()),
@@ -926,6 +937,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     },
                 ],
             });
+        crate::trace::record_at("rd_nv12_compute", trace_init.take());
+        trace_init = crate::trace::start();
         let nv12_layer_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("or_render.nv12_layer_shader"),
             source: wgpu::ShaderSource::Wgsl(NV12_LAYER_SHADER.into()),
@@ -962,6 +975,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             cache: None,
         });
 
+        crate::trace::record_at("rd_nv12_layer", trace_init.take());
         Ok(Self {
             _instance: instance,
             _adapter: adapter,
@@ -1034,12 +1048,15 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let buffer_size = u64::from(padded_bytes_per_row)
             .checked_mul(u64::from(size.height()))
             .ok_or(RenderError::ReadbackSizeOverflow)?;
+        let trace_alloc = crate::trace::start();
         let staging_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("or_render.readback"),
             size: buffer_size,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
+        crate::trace::record_at("rb_alloc", trace_alloc);
+        let trace_copy = crate::trace::start();
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1067,7 +1084,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             },
         );
         self.queue.submit(Some(encoder.finish()));
+        crate::trace::record_at("rb_copy_submit", trace_copy);
 
+        let trace_wait = crate::trace::start();
         let slice = staging_buffer.slice(..);
         let (sender, receiver) = mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |result| {
@@ -1084,7 +1103,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 message: error.to_string(),
             })?
             .map_err(|message| RenderError::ReadbackMap { message })?;
+        crate::trace::record_at("rb_gpu_wait", trace_wait);
 
+        let trace_repack = crate::trace::start();
         let mapped = slice.get_mapped_range();
         let row_bytes = usize::try_from(unpadded_bytes_per_row)
             .map_err(|_| RenderError::ReadbackSizeOverflow)?;
@@ -1100,6 +1121,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         }
         drop(mapped);
         staging_buffer.unmap();
+        crate::trace::record_at("rb_repack", trace_repack);
         Ok(pixels)
     }
 
@@ -1368,6 +1390,17 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         texture: &wgpu::Texture,
         size: RenderSize,
     ) -> Result<PendingNv12Planes, RenderError> {
+        let trace_begin = crate::trace::start();
+        let pending = self.begin_texture_nv12_inner(texture, size);
+        crate::trace::record_at("nv12_begin", trace_begin);
+        pending
+    }
+
+    fn begin_texture_nv12_inner(
+        &self,
+        texture: &wgpu::Texture,
+        size: RenderSize,
+    ) -> Result<PendingNv12Planes, RenderError> {
         let width = size.width();
         let height = size.height();
         if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
@@ -1433,7 +1466,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         size: RenderSize,
         layers: &[CompositorLayer<'_>],
     ) -> Result<OffscreenReadback, RenderError> {
+        let trace_checkout = crate::trace::start();
         let target = self.checkout_target(size)?;
+        crate::trace::record_at("target_checkout", trace_checkout);
         let pixels = self
             .compose_into(size, layers, &target.view)
             .and_then(|()| self.readback_texture(&target.texture, size));
@@ -1548,7 +1583,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let mut uniforms: Vec<wgpu::Buffer> = Vec::with_capacity(layers.len());
         let mut draws: Vec<(bool, wgpu::BindGroup, Option<LayerScissor>)> =
             Vec::with_capacity(layers.len());
+        crate::trace::count("compose_layers", layers.len() as u64);
         let outcome = (|| -> Result<(), RenderError> {
+            let trace_upload = crate::trace::start();
             for layer in layers {
                 layer.validate()?;
                 let (width, height) = layer.source_size();
@@ -1659,7 +1696,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 };
                 draws.push((nv12, bind_group, scissor));
             }
+            crate::trace::record_at("compose_upload", trace_upload);
 
+            let trace_draw = crate::trace::start();
             let attachments = [Some(wgpu::RenderPassColorAttachment {
                 view: target_view,
                 resolve_target: None,
@@ -1706,6 +1745,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 }
             }
             self.queue.submit(Some(encoder.finish()));
+            crate::trace::record_at("compose_draw", trace_draw);
             Ok(())
         })();
         for source in sources.drain(..) {
@@ -2020,6 +2060,7 @@ impl PendingNv12Planes {
             .mapping
             .take()
             .expect("a pending readback holds its mapping until it resolves");
+        let trace_wait = crate::trace::start();
         self.device
             .poll(wgpu::PollType::WaitForSubmissionIndex(
                 self.submission.clone(),
@@ -2033,7 +2074,9 @@ impl PendingNv12Planes {
                 message: error.to_string(),
             })?
             .map_err(|message| RenderError::ReadbackMap { message })?;
+        crate::trace::record_at("nv12_gpu_wait", trace_wait);
 
+        let trace_copy = crate::trace::start();
         let width = size.width();
         let height = size.height();
         let pixels = usize::try_from(width)
@@ -2077,6 +2120,7 @@ impl PendingNv12Planes {
         // Unmapping is a property of the buffer, not of this frame's slice, and
         // the next checkout maps the same range again.
         lease.buffer.unmap();
+        crate::trace::record_at("nv12_repack", trace_copy);
         Ok(Nv12Planes {
             width,
             height,
@@ -3844,6 +3888,7 @@ mod tests {
 pub mod motion;
 mod motion_image;
 mod text;
+pub mod trace;
 pub use motion::{
     MAX_MOTION_CANVAS_PIXELS, MAX_MOTION_FRAMES, MotionRasterError, MotionSequenceError,
     RasterizedMotionFrame, encode_png, for_each_motion_frame, for_each_motion_frame_with_images,
@@ -3853,7 +3898,7 @@ pub use motion_image::{
     MAX_MOTION_IMAGE_BYTES, MAX_MOTION_IMAGE_PIXELS, MotionImage, MotionImageError,
     decode_motion_image, load_motion_scene_images,
 };
-pub use text::{TextInkBounds, TextRasterError, TextRasterizer};
+pub use text::{TextInkBounds, TextRasterError, TextRasterizer, TextRasterizerStats};
 
 #[cfg(test)]
 mod readback_probe {
