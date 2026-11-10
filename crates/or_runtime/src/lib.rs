@@ -625,6 +625,17 @@ impl FrameLease {
         }
     }
 
+    /// Shares the descriptor and the buffer of a software lease.
+    ///
+    /// Use this when a consumer needs to keep the pixels alive after the frame
+    /// it was handed is released. The bytes are behind an `Arc` already, so the
+    /// share costs a refcount and no copy. The caller that hands out the share
+    /// is responsible for the resource budget: this method does not charge one,
+    /// because it allocates nothing.
+    pub fn shared_software(&self) -> Option<Self> {
+        self.shared_software_copy()
+    }
+
     fn shared_software_copy(&self) -> Option<Self> {
         match self.storage.as_ref()? {
             FrameLeaseStorage::Software(bytes) => Some(Self {

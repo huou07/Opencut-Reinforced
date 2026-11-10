@@ -111,3 +111,53 @@ session yet.
    single stage on that host and untouched.
 4. macOS WebM whole-project row with a fair same-load A/B (handover item 4).
 5. Debian captions, blocked on an installed whisper model (handover item 3).
+
+## 2026-11-10 third pass — release rows on three hosts, preview measured, Windows FFmpeg fixed
+
+Revision `26f1e965` (plus the frame-sharing change committed after it) is on all
+three hosts. Every number below is a **release** binary; the earlier dev-profile
+numbers in this file are superseded.
+
+### Whole-project exports (9142 frames, 1920×1080, Quality)
+
+| Host | FFV1 | WebM | MP4 |
+| --- | --- | --- | --- |
+| macOS M5 | 78.709 s / 116.1 fps | 304.875 s / 30.0 fps | 118.498 s / 77.1 fps |
+| Debian i5-13500T | 168.159 s / 54.4 fps | 257.699 s / 35.5 fps | 107.322 s / 85.2 fps |
+| Windows Core 5 120U | 422.047 s / 21.7 fps | 992.807 s / 9.2 fps | 640.539 s / 14.3 fps |
+
+Windows MP4 was measured before its FFmpeg was rebuilt; with the asm build the
+same row is 40.2 fps at 600 frames.
+
+### Preview/playback (20 s per pass, 30 fps sequence)
+
+| Host | cold | warm | middle | seek | scrub | audio |
+| --- | --- | --- | --- | --- | --- | --- |
+| macOS | 29.97, 0 dropped | 29.97, 0 | 29.98, 0 | 51.7 ms | 61.1 ms | ok |
+| Debian | 29.82, 3 dropped | 29.92, 1 | 29.94, 1 | 90.2 ms | 76.4 ms | **UNVERIFIED** (no device) |
+| Windows | 23.28, 125 dropped | 22.22, 154 | 22.02, 159 | 288.3 ms | 230.0 ms | ok |
+
+### What was found and fixed
+
+- The render call was never the tail: text rasterisation costs 0.1–3 ms and the
+  NV12 readback wait 3–8 ms. The tail in the first instrumented run was a debug
+  build's adapter initialisation (10.8 s) and a benchmark bug (12–14 s of AAC in
+  the writer tail) — both retracted with numbers.
+- FFV1 and WebM exports paid a BGRA→NV12 swscale per frame to let the GPU convert
+  back to RGB; Packed targets now decode packed RGB. FFV1 1.47–1.63× faster and
+  it no longer throws away chroma (the old file was 665 MB, the new one 624 MB).
+- `VideoFrame::duplicate` copied 8.3 MB per frame for nothing; it shares now.
+- The Windows FFmpeg build is compiled with `--disable-asm` under MSVC, which
+  costs 6–10× on the C fallbacks. A rebuilt `--enable-asm` install takes Windows
+  MP4 from 14.6 to 35.7 fps at 600 frames. The lane lives in
+  `.github/workflows/platform-verification.yml` (`FFMPEG_COMMON_CONFIGURE_ARGS`),
+  so the fix belongs there, not in this repo's code.
+
+### Still open
+
+1. Windows preview holds 22–23 fps, not 30: a tick costs 35–45 ms against a
+   24 ms export frame, so the tick path needs pipelining.
+2. Debian audio continuity is UNVERIFIED: headless ALSA has no output device.
+3. Windows whole-project MP4 row needs re-running with the asm build.
+4. macOS WebM whole-project same-load A/B (handover item 4) still missing.
+5. Debian captions blocked on a whisper model (handover item 3).

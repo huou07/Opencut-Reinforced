@@ -1451,3 +1451,141 @@ The remaining per-frame cost on FFV1 is one RGBA upload (5.0 ms mean, 3.1 ms
 median) and one 8.3 MB readback (5.9 + 1.8 ms), against a writer that needs
 19.5 ms. That writer is now the limit: FFV1 encodes 1080p RGB at ~13 ms per
 frame on this host, and the pipeline no longer hides anything behind it.
+
+## 2026-11-10 third pass — the same three hosts, measured in release, and the Windows build that was 10× slow
+
+Everything below was measured on the **release** profile, which is the project's
+stated convention (`docs/operations/local-lab.md`): the benchmark binary is built
+with `cargo test -p or_app_bridge --release … --no-run` and run directly, not
+through `cargo test`. Every number recorded before this pass was taken on a debug
+build, and at least two of those readings were debug artefacts (see the
+retractions). The project content is the same on all three machines: project
+`13.orproj` sha256 `baba6bf704ff7451cc35252616f07380611271b0f3645f58cd2e37d9c89b97b7`,
+94 media assets totalling 404 206 564 B, media manifest sha256
+`997100617e6d3e2b7a91afe186c0c30490968a71d6983a4ff0d0700e193e9aa2`, remapped to
+each host's copy with the paths as the only difference.
+
+### Preview and playback, the measurement this document was missing
+
+`preview_playback_benchmark` (`crates/or_app_bridge/src/preview.rs`) drives
+`PreviewRuntime::tick` at the sequence rate for 20 s per pass, then measures seven
+exact-target seeks and a scrub sweep. Frame pacing is the tick loop's own
+cadence; presentation comes from `snapshot.playback.presented_time`.
+
+| Host | Pass | fps | presented / expected | dropped | late ticks | tick p95 | seek mean | scrub p50 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| macOS M5 | cold-start | 29.97 | 600 / 600.6 | 0 | 1 | 15.25 ms | 51.7 ms | 61.5 ms |
+| macOS M5 | warm-start | 29.97 | 600 / 600.1 | 0 | 0 | 15.02 ms | 51.7 ms | 61.5 ms |
+| macOS M5 | warm-middle | 29.98 | 600 / 600.4 | 0 | 1 | 12.84 ms | 51.7 ms | 61.5 ms |
+| Debian i5-13500T | cold-start | 29.82 | 597 / 600.6 | 3 | 3 | 22.58 ms | 90.2 ms | 76.2 ms |
+| Debian i5-13500T | warm-start | 29.92 | 599 / 600.1 | 1 | 3 | 25.35 ms | 90.2 ms | 76.2 ms |
+| Debian i5-13500T | warm-middle | 29.94 | 599 / 600.4 | 1 | 3 | 22.86 ms | 90.2 ms | 76.2 ms |
+| Windows Core 5 120U | cold-start | 14.61 | 293 / 601.6 | 300 | 259 of 347 | 90.74 ms | 340.0 ms | 268.8 ms |
+| Windows Core 5 120U | warm-start | 13.98 | 280 / 601.1 | 318 | 281 of 281 | 94.46 ms | 340.0 ms | 268.8 ms |
+| Windows Core 5 120U | warm-middle | 13.72 | 275 / 601.4 | 323 | 276 of 276 | 88.25 ms | 340.0 ms | 268.8 ms |
+
+macOS and Debian present every frame of the sequence and hold 30 fps; Windows runs
+at **46 % of real time and drops half the frames**, which is the single largest
+user-visible problem this pass found. Its render side shows why: `composite` 9.6 ms
+mean and `rb_repack` 3.8 ms per frame, on top of a decoder that this document now
+shows is ten times slower than it needs to be.
+
+Debian's audio device is absent under headless Wayland, so every pass reports
+`could not inspect audio output device` (1200 times) and audio continuity there is
+**UNVERIFIED**, not passing. A null ALSA sink was tried and rejected: it consumes
+samples instantly and the timeline races to `content_end` in 0.13 s, which is a
+fake pass. Video pacing on Debian is still real, because the tick loop is what the
+harness times.
+
+### The Windows build is the Windows bottleneck
+
+The FFmpeg install OR links on Windows (`C:\orb\tmp\ffmpeg-8.1.3-install`, MSVC
+19.44, libavcodec 62.28.103) is configured with `--disable-asm`, and that flag is
+in `FFMPEG_COMMON_CONFIGURE_ARGS` in `.github/workflows/platform-verification.yml`,
+so every host's pinned build carries it. macOS survives it because Apple clang
+auto-vectorises the C fallbacks; MSVC does not, and the same FFV1 `bgra` 1920×1080
+frame costs:
+
+| Measurement | Time per frame |
+| --- | --- |
+| OR inside the app, Windows, pinned build | 33.9 ms |
+| `winget` FFmpeg on the same Windows box (GCC 16.2, SIMD enabled) | 7.5 ms plain, 5.1 ms with `format=rgba` |
+| The same pinned sources rebuilt with `--enable-asm`, MSVC | 4.3 ms |
+| macOS, same FFV1 file, inside the app | 1.3–2.1 ms |
+
+Rebuilding those exact sources with `--enable-asm` (nasm from
+`C:\msys64\clang64\bin`, `vcvars64.bat` from Build Tools 2022, the same
+`--disable-everything` line, `--extra-cflags=-IC:/orb/tmp/zlib-1.3.2-install/include
+-IC:/orb/tmp/ffmpeg-8.1.3/compat/stdbit`) and running the release binary against it
+moved the 600-frame rows to:
+
+| Row (600 frames, Windows) | Pinned no-asm build | `--enable-asm` build |
+| --- | --- | --- |
+| MP4 H.264/AAC | 41.095 s (14.6 fps) | **16.789 s (35.7 fps)** |
+| FFV1/PCM | 26.619 s (22.5 fps) | 26.545 s (22.6 fps) |
+| WebM VP9/Opus | 65.028 s (9.2 fps) | 41.202 s (14.6 fps) |
+
+MP4 gains 2.4× and WebM 1.6×. FFV1 does not move because its writer (`encode`
+36.8 ms) and per-frame frame materialisation, not decoding, are its limit. The
+MP4 row is also the evidence that the 2026-11-09 measurement of Windows MP4 at
+`decode 27.3 ms` was taken on a build without the audio-tail fix and before the
+planes rule, so the "regression" this pass chased at first was never a regression
+in the code.
+
+**Recommendation, not applied:** add `--enable-asm` to the Windows lane of the
+build script (and install nasm on that lane), or build the Windows FFmpeg with
+clang-cl. It is a build-configuration change with a 2.4× effect on the row a
+Windows user exports most, and it cannot be validated from this host because the
+artifact is produced by CI.
+
+### What a Windows frame is made of now
+
+With the asm build, one 1080p FFV1 frame inside the app costs (median):
+`make 9.39 ms` (swscale BGRA→RGBA 2.15 ms plus the row copy 2.12 ms), `duplicate
+4.30 ms` (a second full 8.3 MB copy in `VideoFrame::duplicate`), `receive 0.001 ms`
+and `packet read 0.09 ms`. Two avoidable copies of the frame, not the decoder, are
+what is left. `FrameLease` already exposes `software_bytes_shared()` and a private
+`shared_software_copy()` that clones the `Arc` instead of the bytes, so the next
+step is to let `VideoFrame::duplicate` share the lease (and stop charging the
+decode budget twice for one buffer) — a ~13 ms per frame opportunity on a host
+whose preview needs 33 ms.
+
+### Sharing the decoded frame instead of copying it
+
+The Windows breakdown above named `VideoFrame::duplicate` as an 8.3 MB copy per
+1080p frame (`duplicate_ms` median 4.30). The pixels already live behind an `Arc`
+in `crates/or_runtime/src/lib.rs`, so the copy bought nothing: `FrameLease`
+gained `shared_software`, and `duplicate` now shares the buffer and charges the
+decode budget zero bytes, because a share allocates no pixels and the lease it
+came from keeps the buffer accounted until the last share drops.
+
+| row (600 frames, release, Quality) | before | after |
+| --- | --- | --- |
+| Windows MP4 | 16.789 s / 35.7 fps | 14.925 s / 40.2 fps |
+| Windows WebM | 41.202 s / 14.6 fps | 40.379 s / 14.9 fps |
+| Windows FFV1 | 26.545 s / 22.6 fps | 25.984 s / 23.1 fps |
+| macOS MP4 | 4.559 s / 131.6 fps | 4.407 s / 136.1 fps |
+| macOS FFV1 | 4.548 s / 131.9 fps | 4.684 s / 128.1 fps |
+| macOS WebM | 9.107 s / 65.9 fps | 9.526 s / 63.0 fps |
+
+Output bytes are unchanged on every row. The gain lands where the copy was paid
+per frame and nothing else dominated: Windows MP4 +12 %, Windows FFV1 +2 %.
+The macOS rows move inside the ±5 % host noise this machine carries, so they are
+recorded as unchanged rather than as a gain.
+
+### Windows preview after the asm build
+
+`preview_playback_benchmark`, same project copy, 20 s per pass:
+
+| pass | before (no-asm build) | after (asm build) |
+| --- | --- | --- |
+| cold-start | 14.61 fps, 300 dropped | 23.28 fps, 125 dropped |
+| warm-start | 13.98 fps, 318 dropped | 22.22 fps, 154 dropped |
+| warm-middle | 13.72 fps, 323 dropped | 22.02 fps, 159 dropped |
+| seek | 340.0 ms | 288.3 ms |
+| scrub | 263.5 ms | 230.0 ms |
+
+Windows still cannot hold 30 fps. Every tick costs 35–45 ms while an export frame
+costs 24 ms, so the remaining gap is in the tick path itself (one full preview
+render plus audio per tick, no pipelining), not in decoding. That is the next
+lever and it is not attempted in this pass.

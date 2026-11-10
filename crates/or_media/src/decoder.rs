@@ -194,6 +194,19 @@ impl VideoFrame {
             descriptor.pixel_format(),
             descriptor.timing().timestamp(),
         )?;
+        if let Some(lease) = self.lease.shared_software() {
+            // The picture already lives behind an `Arc`, so sharing it costs a
+            // refcount. Neither the pixels nor the budget are charged twice:
+            // this copy allocates no bytes, and the lease it came from keeps
+            // the buffer accounted until the last share drops.
+            return Ok(Self {
+                lease,
+                _budget: budgets
+                    .decode()
+                    .try_acquire(0)
+                    .map_err(DecodeError::Budget)?,
+            });
+        }
         let lease = FrameLease::from_software(descriptor, pixels.to_vec())?;
         Ok(Self {
             lease,

@@ -106,7 +106,7 @@
   },
   {
    "op": "wait_label",
-   "label_regex": "1080 × 1920",
+   "label_regex": "1080 \u00d7 1920",
    "budget_ms": 20000
   },
   {
@@ -166,6 +166,12 @@
    "op": "wait",
    "text": "Export video",
    "budget_ms": 10000
+  },
+  {
+   "op": "tap",
+   "selector": {
+    "key": "export-advanced-toggle"
+   }
   },
   {
    "op": "tap",
