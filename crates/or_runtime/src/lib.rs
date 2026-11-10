@@ -751,49 +751,53 @@ impl ViewerTextureAdapter {
     /// Publishes RGBA software pixels as a premultiplied BGRA Flutter frame.
     /// Older generations are rejected; the mailbox retains only the newest
     /// frame, while acquired leases remain alive through Flutter's release.
+    ///
+    /// The pixels are converted in place. Allocating a second 8.3 MB buffer per
+    /// 1080p frame and copying into it cost 12.8 ms on the Windows build, where
+    /// the same conversion on Apple silicon costs 1.4 ms; the in-place swap pays
+    /// one write pass and no fresh pages.
     pub fn publish_rgba(
         &self,
         generation: u64,
         width: u32,
         height: u32,
         timestamp: RationalTime,
-        rgba: &[u8],
+        pixels: Vec<u8>,
     ) -> Result<(), ViewerTextureError> {
         let byte_count = (width as usize)
             .checked_mul(height as usize)
             .and_then(|pixels| pixels.checked_mul(4))
             .filter(|bytes| *bytes <= VIEWER_MAX_FRAME_BYTES)
             .ok_or(ViewerTextureError::InvalidSize)?;
-        if width == 0 || height == 0 || rgba.len() != byte_count {
+        if width == 0 || height == 0 || pixels.len() != byte_count {
             return Err(ViewerTextureError::InvalidPixels);
         }
-
-        let mut bgra = vec![0u8; byte_count];
-        for (source, target) in rgba
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .zip(bgra.as_chunks_mut::<4>().0.iter_mut())
         {
-            let alpha = u32::from(source[3]);
-            if alpha == 255 {
-                // Opaque frames only swap channels; premultiplying by 255 is
-                // the identity, and video frames are opaque.
-                target[0] = source[2];
-                target[1] = source[1];
-                target[2] = source[0];
-            } else {
-                target[0] = premultiply_channel(source[2], alpha);
-                target[1] = premultiply_channel(source[1], alpha);
-                target[2] = premultiply_channel(source[0], alpha);
+            let state = lock(&self.state);
+            if state.generation.is_some_and(|current| generation < current) {
+                return Err(ViewerTextureError::StaleGeneration);
             }
-            target[3] = source[3];
+        }
+
+        let mut pixels = pixels;
+        for pixel in pixels.chunks_exact_mut(4) {
+            let alpha = u32::from(pixel[3]);
+            if alpha == 255 {
+                // Premultiplying by 255 is the identity, and video frames are
+                // opaque, so only the red and blue channels swap.
+                pixel.swap(0, 2);
+            } else {
+                let (red, green, blue) = (pixel[0], pixel[1], pixel[2]);
+                pixel[0] = premultiply_channel(blue, alpha);
+                pixel[1] = premultiply_channel(green, alpha);
+                pixel[2] = premultiply_channel(red, alpha);
+            }
         }
 
         let descriptor =
             FrameDescriptor::software(width, height, FramePixelFormat::Bgra8, timestamp)
                 .map_err(|_| ViewerTextureError::InvalidSize)?;
-        let frame = FrameLease::from_software(descriptor, bgra)
+        let frame = FrameLease::from_software(descriptor, pixels)
             .map_err(|_| ViewerTextureError::InvalidPixels)?;
         let mut state = lock(&self.state);
         if state.generation.is_some_and(|current| generation < current) {
@@ -802,6 +806,18 @@ impl ViewerTextureAdapter {
         state.generation = Some(generation);
         state.latest = Some(frame);
         Ok(())
+    }
+
+    /// Publishes borrowed pixels, copying them because the caller keeps them.
+    pub fn publish_rgba_copy(
+        &self,
+        generation: u64,
+        width: u32,
+        height: u32,
+        timestamp: RationalTime,
+        rgba: &[u8],
+    ) -> Result<(), ViewerTextureError> {
+        self.publish_rgba(generation, width, height, timestamp, rgba.to_vec())
     }
 
     /// Acquires the newest frame if Flutter still has room to retain it.
@@ -1464,7 +1480,7 @@ mod tests {
     fn viewer_resource_snapshot_tracks_real_leases_across_invalidation() {
         let adapter = ViewerTextureAdapter::default();
         adapter
-            .publish_rgba(7, 1, 1, RationalTime::ZERO, &[255, 0, 0, 255])
+            .publish_rgba(7, 1, 1, RationalTime::ZERO, vec![255, 0, 0, 255])
             .unwrap();
         let lease = adapter.acquire_latest().unwrap();
         assert_eq!(lease.generation(), 7);
@@ -1482,11 +1498,11 @@ mod tests {
         let adapter = ViewerTextureAdapter::default();
         assert!(adapter.advance_generation(4));
         assert_eq!(
-            adapter.publish_rgba(3, 1, 1, time(1, 24), &[200, 100, 50, 128]),
+            adapter.publish_rgba(3, 1, 1, time(1, 24), vec![200, 100, 50, 128]),
             Err(ViewerTextureError::StaleGeneration)
         );
         adapter
-            .publish_rgba(4, 1, 1, time(1, 24), &[200, 100, 50, 128])
+            .publish_rgba(4, 1, 1, time(1, 24), vec![200, 100, 50, 128])
             .unwrap();
 
         let first = adapter.acquire_latest().unwrap();
@@ -1500,7 +1516,7 @@ mod tests {
         assert!(adapter.acquire_latest().is_none());
         drop(first);
         adapter
-            .publish_rgba(5, 1, 1, time(2, 24), &[0, 0, 0, 255])
+            .publish_rgba(5, 1, 1, time(2, 24), vec![0, 0, 0, 255])
             .unwrap();
         assert!(adapter.acquire_latest().is_some());
         drop((second, third));
@@ -1525,7 +1541,7 @@ mod tests {
             for _ in 0..21 {
                 let started = std::time::Instant::now();
                 adapter
-                    .publish_rgba(1, width, height, RationalTime::ZERO, &rgba)
+                    .publish_rgba(1, width, height, RationalTime::ZERO, rgba.clone())
                     .unwrap();
                 samples.push(started.elapsed().as_secs_f64() * 1000.0);
             }

@@ -35,7 +35,7 @@ pub(crate) fn publish_rgba_frame(
     width: u32,
     height: u32,
     timestamp: RationalTime,
-    rgba: &[u8],
+    rgba: Vec<u8>,
 ) -> Result<(), or_runtime::ViewerTextureError> {
     adapter().publish_rgba(generation, width, height, timestamp, rgba)
 }
@@ -80,7 +80,9 @@ pub extern "C" fn or_viewer_publish_rgba(
         return false;
     }
     let rgba = unsafe { slice::from_raw_parts(pixels, length) };
-    publish_rgba_frame(generation, width, height, RationalTime::ZERO, rgba).is_ok()
+    adapter()
+        .publish_rgba_copy(generation, width, height, RationalTime::ZERO, rgba)
+        .is_ok()
 }
 
 /// Acquires the latest valid frame for a Flutter pixel-buffer callback.

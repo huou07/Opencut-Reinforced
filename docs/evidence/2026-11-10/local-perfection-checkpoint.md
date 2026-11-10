@@ -164,3 +164,30 @@ shipped Windows build was costing 2.78× the export a user waits for.
 5. The Windows asm build lives outside this repository. Until the lane in
    `.github/workflows/platform-verification.yml` stops passing `--disable-asm`,
    every packaged Windows build pays the 2.78× again.
+
+## 2026-11-10 fourth pass — the viewer frame, and the WebM pair closed
+
+- `ViewerTextureAdapter::publish_rgba` took `&[u8]`, allocated a second 8.3 MB
+  buffer and converted into it. On Windows that publish cost 12.8 ms of a 39 ms
+  tick. It now takes the pixels by value and converts in place, and the stale
+  generation is rejected before the work. Windows preview went 23.1 → 27.5 fps
+  (cold), 21.1 → 27.1 (middle), dropped frames 41 → 20 and 69 → 33; macOS
+  `preview_publish` 1.46 → 1.16 ms with all three passes still at 29.95–29.99 fps.
+- Windows still does not hold 30 fps. The remaining publish cost (9.3 ms) is the
+  per-frame allocation, not the swap: the isolated conversion measures 5.2 ms
+  with the caller's clone included. The fix is a reused presentation buffer
+  across the renderer, the mailbox and Flutter's release callback.
+- macOS WebM same-load A/B (handover item 4) is closed: 271.776 s / 33.6 fps and
+  275.696 s / 33.2 fps back to back, byte-identical output, 1.4 % spread.
+- New instrumentation (`tick_dispatch`, `preview_render`, `preview_publish`)
+  stays behind `OR_RENDER_TRACE=1` and named the tick composition above.
+
+### Still open
+
+1. Windows preview 27.5 fps: reuse the presentation buffer (allocation churn),
+   and investigate `preview_render` p95 160 ms when a seek lands on a new source.
+2. Debian audio continuity is UNVERIFIED: headless ALSA has no output device.
+3. Debian captions blocked on a whisper model.
+4. The Windows asm FFmpeg build lives outside this repository; until the lane in
+   `.github/workflows/platform-verification.yml` drops `--disable-asm`, packaged
+   Windows builds pay 2.78× again.

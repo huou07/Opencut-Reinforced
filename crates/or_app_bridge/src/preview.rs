@@ -830,7 +830,11 @@ mod desktop {
                         return Ok(self.snapshot());
                     }
                 }
-                self.dispatch_request(host, program, request, generation, cancellation, mode)?;
+                let trace_tick = or_render::trace::start();
+                let dispatched =
+                    self.dispatch_request(host, program, request, generation, cancellation, mode);
+                or_render::trace::record_at("tick_dispatch", trace_tick);
+                dispatched?;
             }
             Ok(self.snapshot())
         }
@@ -1134,7 +1138,11 @@ mod desktop {
             if !self.request_is_current(request, external_generation, &cancellation) {
                 return;
             }
-            match self.render_at(&program, request.time, external_generation, &cancellation) {
+            let trace_render = or_render::trace::start();
+            let rendered =
+                self.render_at(&program, request.time, external_generation, &cancellation);
+            or_render::trace::record_at("preview_render", trace_render);
+            match rendered {
                 Ok(presentation) => {
                     let current = host.describe().ok().map(|result| result.summary);
                     let is_current_project = current.is_some_and(|summary| {
@@ -1147,13 +1155,16 @@ mod desktop {
                     {
                         return;
                     }
-                    match viewer_texture::publish_rgba_frame(
+                    let trace_publish = or_render::trace::start();
+                    let published = viewer_texture::publish_rgba_frame(
                         external_generation,
                         presentation.width,
                         presentation.height,
                         request.time,
-                        &presentation.pixels,
-                    ) {
+                        presentation.pixels,
+                    );
+                    or_render::trace::record_at("preview_publish", trace_publish);
+                    match published {
                         Ok(()) => {
                             let mut state = lock(&self.state);
                             if state

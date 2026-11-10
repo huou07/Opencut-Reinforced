@@ -1597,3 +1597,36 @@ Windows still cannot hold 30 fps. Every tick costs 35–45 ms while an export fr
 costs 24 ms, so the remaining gap is in the tick path itself (one full preview
 render plus audio per tick, no pipelining), not in decoding. That is the next
 lever and it is not attempted in this pass.
+
+### The viewer frame: publishing in place
+
+Every preview frame leaves the renderer as RGBA and must reach Flutter as
+premultiplied BGRA. That conversion used to allocate a second 8.3 MB buffer and
+copy into it, which on the Windows build cost 12.8 ms per 1080p frame — a third
+of the whole tick budget. `ViewerTextureAdapter::publish_rgba` now takes the
+pixels by value and converts them in place, and rejects a stale generation before
+doing the work instead of after.
+
+| measurement | before | after |
+| --- | --- | --- |
+| Windows `preview_publish` | 12.8 ms mean | 9.3 ms mean |
+| macOS `preview_publish` | 1.46 ms mean | 1.16 ms mean |
+| Windows preview, cold | 23.1 fps, 41 dropped | 27.5 fps, 20 dropped |
+| Windows preview, warm | 23.1 fps, 54 dropped | 27.6 fps, 25 dropped |
+| Windows preview, middle | 21.1 fps, 69 dropped | 27.1 fps, 33 dropped |
+| Windows seek | 288.3 ms | 278.8 ms |
+
+The isolated cost of the conversion alone (`viewer_publish_rgba_conversion_cost`)
+is 5.2 ms on Windows and 1.9 ms on macOS including the caller's clone, so the
+remaining in-app 9.3 ms is the per-frame 8.3 MB allocation and its page faults,
+not the channel swap. Reusing the presentation buffer end to end is the next
+lever; it is not attempted here.
+
+### macOS WebM, same load, back to back
+
+The handover carried a 13.1 → 10.8 fps WebM pair that it marked not comparable
+because one arm ran on an idle machine and the other on a loaded one. Two
+back-to-back whole-project runs on this host, same binary, same project, 9142
+frames: **271.776 s / 33.6 fps** and **275.696 s / 33.2 fps**, both writing
+15 642 862 B. That closes the pair: the honest same-load row is 33.2–33.6 fps,
+and the spread between two adjacent runs is 1.4 %.
