@@ -1,10 +1,10 @@
 # Local perfection pass — checkpoint
 
-Last updated: 2026-11-10, 07:30 (Asia/Saigon). Base revision when the pass began:
-`50d20202bf` on `main`. This increment is local commits `3131a8f5` … `7d44ec60`
-(twenty-nine commits) and is **not** pushed and **not** synced as a release;
+Last updated: 2026-11-10, 10:15 (Asia/Saigon). Base revision when the pass began:
+`50d20202bf` on `main`. This increment is local commits `3131a8f5` … `16d6b960`
+(thirty-six commits) and is **not** pushed and **not** synced as a release;
 `main` and `origin/main` still point at `50d20202bf`. macOS, Debian and Windows
-working copies are all at `7d44ec60`. **Nothing in this pass has been pushed,
+working copies are all at `16d6b960`. **Nothing in this pass has been pushed,
 tagged or published.** The mission is local-only until the owner says the result
 is complete.
 
@@ -480,6 +480,76 @@ The first debug run that established the original message is at
 `/tmp/or-capdbg`; the run after installing the runtime is `/tmp/or-capdbg2` and
 the model-chooser attempt `/tmp/or-deb-model`.
 
+### A job that writes frames, and two buttons that told the opposite of the truth
+
+The last companion without a job was the glTF renderer, and the reason was
+honest: it writes a PNG sequence, while a job promised one output file. A job
+now states `output: folder` and a `stitch` command, so one click renders the
+frames and binds them into a VP9/WebM clip (`a6fde07a`). `{frames}` names the
+folder, `{output}` the clip; the steps are joined with `&&`, so a failed render
+skips the stitch and the exit code that survives is the first failure's; the
+frames are removed only when the chain succeeded. Three Windows-wrapper bugs fell
+out of the tests: a `#` comment line cmd.exe would try to run, a step join that
+put `&&` on its own line, and a `%` that needed to be written `%%` for FFmpeg's
+`frame-%04d.png`.
+
+Two buttons were lying about what they did, and both were found by replaying the
+journeys rather than by reading the code:
+
+- **Install left the renderer unable to start.** The install command was
+  `npm install three`, but `render.js` also drives a browser through `puppeteer`;
+  the first real run failed "Cannot find module 'puppeteer'" while the row read
+  ready. The command is now `npm install three@0.137.0 puppeteer@13.7.0`.
+- **Uninstall removed nothing and said it worked.** With the pinned command,
+  Uninstall passed the pins to `npm uninstall --prefix <folder> three@0.137.0
+  puppeteer@13.7.0`; npm exits 0 and removes nothing, because a pin names a
+  package it does not see installed, and the row kept reading Installed.
+  `removalFor` now drops the version from each package (`16d6b960`).
+
+Evidence, through the panel:
+
+| Journey | macOS | Debian | Windows |
+| --- | --- | --- | --- |
+| `companion-gltf-run` | PASS `/tmp/or-gltf-run3` | PASS `/tmp/or-deb-companion-gltf-run` | PASS `C:\Users\hp\win-gltf.log` |
+| `companion-install-uninstall` | PASS `/tmp/or4-companion-install-uninstall` | PASS `/tmp/or-deb-companion-install-uninstall` (after `16d6b960`) | PASS (earlier revision) |
+
+On macOS the run writes `out/gltf-<ms>.webm` and `ffprobe` reports
+`codec_name=vp9 nb_read_frames=90 duration=3.000000`; the frames folder is gone,
+which is the cleanup rule working. On Debian the same journey passed after the
+renderer was installed from the panel, so install, run and uninstall are each
+evidenced on a second host.
+
+### The Debian caption block was a runtime bug, fixed at `049cf733`
+
+Downloading the model did not make the journey pass, and the next run named the
+real fault: `whisper-cli` exited 127 with "error while loading shared
+libraries: libwhisper.so.1". The archive ships that name as a symbolic link to
+`libwhisper.so.1.9.5` (`tar -tzvf
+whisper-bin-ubuntu-x64.tar.gz` shows `libwhisper.so -> libwhisper.so.1 ->
+libwhisper.so.1.9.5` and the same chain for `libggml`), and `_copyDirectory`
+copied only regular files. Every install through the app therefore produced a
+runtime whose libraries could not be loaded, and the app reported the missing
+model or the media as the cause.
+
+The fix is `049cf733`: links are recreated, or copied under the link's own name
+where the host cannot make one, and the provider quotes the engine's last stderr
+line instead of guessing. Evidence, all on Debian through the app:
+
+- `speech-runtime` cleared, then reinstalled from the panel journey → PASS
+  (`/tmp/or-deb-speech3`); the folder now has 46 entries and
+  `libwhisper.so.1 -> libwhisper.so.1.9.5` is a real link.
+- `local-captions` → PASS (`/tmp/or-deb-cap6`), tree "Review Local VI transcript
+  captions", `shot-reviewed-captions-12.png`.
+- The dev tree needs one thing a packaged bundle ships: `or-whisper-provider`
+  next to the engine (`scripts/stage_desktop_runtime.py --require
+  whisper,provider,or`). Copying it into `speech-runtime/` was the only host
+  step; without it the app honestly says the engine is not part of this
+  installation.
+
+So the row that read BLOCKED at `ce3cad98` is PASS at `049cf733`, and the block
+was a product defect — "installs a runtime it cannot load" — not a missing
+feature on Linux.
+
 ### The walk widened to the same set on all three hosts
 
 The first walk was 11 journeys on macOS but 4 on Debian and 3 on Windows, so
@@ -531,12 +601,10 @@ Status as of `1954af08`, stated as what was actually checked:
    for the animation, the render runs, the row names the file it wrote). At
    `1954af08`: macOS `/tmp/or7-*`, Debian `/tmp/deb-companion2.log`, Windows
    `C:\Users\hp\ui-c548-companion-*` — every one `RESULT: OR_UI=PASS`, and the
-   Windows FFmpeg is the minimal bundled build. **GAP:** the glTF renderer still
-   has no `job`, because its output is a PNG directory rather than one file — a
-   job contract of one output file cannot describe it honestly, so today it is
-   `or tools start gltf -- …` from the CLI only. Closing it means letting a job
-   declare an output folder and a follow-up step that turns the frames into a
-   clip.
+   Windows FFmpeg is the minimal bundled build. **No gap left**: the glTF renderer gained a folder job with a
+   stitch step (`a6fde07a`), so every catalog entry with a command line now has a
+   start button, and the install/uninstall pair stopped lying (`16d6b960`,
+   section above).
 2. **Platform-native technology layers — PASS, copy review closed.** The three
    `performance-profiles*` journeys pass on their own host at `0afea35b` and
    assert the encoder name plus "hardware"; the encode medians behind that word
@@ -550,11 +618,10 @@ Status as of `1954af08`, stated as what was actually checked:
    batch on every host (macOS `/tmp/or-mac2`, Debian `/tmp/or-debwalk3`, Windows
    `ui-summary2.log`). One real defect was found and fixed (the compact guided
    row's 18-pixel touch targets); two journeys were repaired so they no longer
-   only pass once; `local-captions` is BLOCKED on Debian by host assets (no
-   downloaded speech model), and the investigation is written down above — the
-   engine installs from the app, the provider ships in packaged Linux bundles,
-   and with both present the app offers the model chooser instead of claiming a
-   feature is missing. No overflow was found in any journey on any host.
+   only pass once; `local-captions` now PASSes on Debian (`/tmp/or-deb-cap6`)
+   after `049cf733` fixed the runtime install that dropped the library names the
+   engine loads, and after the provider was placed where `helper_path` looks —
+   the step a packaged bundle already ships. The story is written down above. No overflow was found in any journey on any host.
 5. **Gate at one revision — PASS, all three hosts at `7d44ec60`.** macOS
    (`/tmp/gate-final3.log`, Flutter lanes inside `apps/or_app`): `FMT=0
    CLIPPY=0 CTEST=0 ANALYZE=0 FTEST=0 REPO=0`, `flutter test` 636 passed,
