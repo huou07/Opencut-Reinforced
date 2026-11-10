@@ -1689,6 +1689,9 @@ noted, `Quality`, output bytes unchanged everywhere):
 | macOS FFV1, whole project | 78.709 s / 116.1 fps | **71.105 s / 128.6 fps** | 9142 frames, 624 685 110 B |
 | macOS WebM, whole project | 304.875 s / 30.0 fps | 302.637 s / 30.2 fps | 15 642 862 B |
 | macOS MP4, whole project | 118.498 s / 77.1 fps | 115.714 s / 79.0 fps | 50 953 507 B |
+| Debian FFV1, whole project | 168.159 s / 54.4 fps | **137.247 s / 66.6 fps** | 624 700 149 B |
+| Debian WebM, whole project | 257.699 s / 35.5 fps | 255.212 s / 35.8 fps | 15 643 344 B |
+| Debian MP4, whole project | 107.322 s / 85.2 fps | 103.291 s / 88.5 fps | 55 922 510 B |
 
 Preview/playback, same revision and project (30 fps sequence, 20 s per pass):
 

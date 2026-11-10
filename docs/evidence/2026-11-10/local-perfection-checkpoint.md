@@ -202,7 +202,8 @@ shipped Windows build was costing 2.78× the export a user waits for.
   WebM 41.202 → 39.818 s, FFV1 26.545 → 25.629 s; whole project MP4 230.058 →
   214.491 s (39.7 → 42.6 fps), FFV1 422.047 → 402.353 s.
 - Debian: FFV1 11.653 → 9.364 s (51.5 → 64.1 fps), WebM 17.586 → 17.093 s,
-  MP4 7.371 → 7.110 s.
+  MP4 7.371 → 7.110 s; whole project FFV1 168.159 → 137.247 s (54.4 → 66.6 fps),
+  WebM 257.699 → 255.212 s, MP4 107.322 → 103.291 s.
 - macOS: whole project FFV1 78.709 → 71.105 s (116.1 → 128.6 fps), WebM 304.875
   → 302.637 s, MP4 118.498 → 115.714 s; 600-frame rows inside run-to-run spread.
 - Preview: Windows 27.5/27.6/27.1 → **29.25/29.47/29.25 fps**, dropped 20–33 →
