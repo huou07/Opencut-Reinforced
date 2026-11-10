@@ -87,7 +87,9 @@ class CompanionSetup {
       r'^npm\s+(?:install|i|add)\s+-g\s+(.+)$',
       caseSensitive: false,
     ).firstMatch(command);
-    if (global != null) return 'npm uninstall -g ${global.group(1)!.trim()}';
+    if (global != null) {
+      return 'npm uninstall -g ${_withoutVersions(global.group(1)!)}';
+    }
     if (!projectScoped) return null;
     final folder = RegExp(
       r'^npm\s+(?:install|i|add)\s+(?!-g\s)(.+)$',
@@ -95,8 +97,22 @@ class CompanionSetup {
     ).firstMatch(command);
     if (folder == null) return null;
     final prefix = directory == null ? '' : ' --prefix "$directory"';
-    return 'npm uninstall$prefix ${folder.group(1)!.trim()}';
+    return 'npm uninstall$prefix ${_withoutVersions(folder.group(1)!)}';
   }
+
+  /// The package names from an install command, without their version pins.
+  ///
+  /// `npm uninstall three@0.137.0` exits 0 and removes nothing: npm reads the
+  /// pin as a package that is not installed and leaves the real one in place.
+  /// The name alone undoes the install, and a scoped name keeps its leading `@`.
+  static String _withoutVersions(String packages) => packages
+      .split(RegExp(r'\s+'))
+      .where((token) => token.isNotEmpty)
+      .map((token) {
+        final at = token.lastIndexOf('@');
+        return at <= 0 ? token : token.substring(0, at);
+      })
+      .join(' ');
 
   /// True when [removalFor] knows how to undo this install.
   ///
