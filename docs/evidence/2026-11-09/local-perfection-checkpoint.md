@@ -1,10 +1,13 @@
 # Local perfection pass — checkpoint
 
-Last updated: 2026-11-10, 11:20 (Asia/Saigon). Base revision when the pass began:
-`50d20202bf` on `main`. This increment is local commits from `3131a8f5` to the
-tip (the gate ran at `31b1e698`, and every commit after it edits only this
-checkpoint file) and is **not** pushed and **not** synced as a release; `main`
-and `origin/main` still point at `50d20202bf`. macOS, Debian and Windows
+Last updated: 2026-11-10, 14:40 (Asia/Saigon). Base revision when the pass began:
+`50d20202bf` on `main`. This increment is forty-nine local commits from
+`3131a8f5` to the tip (`0abd2b86`). The six-lane gate ran at `c3f7f85d` on all
+three hosts and passed; the two commits after it edit only this checkpoint and
+`docs/reference/export-performance.md`, and `check-repo.sh` was re-run at
+`0abd2b86` on macOS and Debian (and on Windows, see the gate section). Nothing is
+pushed and nothing is synced as a release; `main` and `origin/main` still point
+at `50d20202bf`. macOS, Debian and Windows
 working copies are at the same revision. **Nothing in this pass has been
 pushed, tagged or published.** The mission is local-only until the owner says
 the result is complete.
