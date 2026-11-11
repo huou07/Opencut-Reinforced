@@ -3464,6 +3464,7 @@ mod desktop {
     /// One decoded audio chunk and the source time of its first sample.
     struct CachedAudioChunk {
         timestamp: RationalTime,
+        end: RationalTime,
         samples: Vec<f32>,
     }
 
@@ -3672,8 +3673,18 @@ mod desktop {
                 }
                 if let Some(item) = queue.try_pop_current().map_err(|error| error.to_string())? {
                     let chunk = item.into_value();
+                    let timestamp = chunk.timestamp();
+                    let frames = u64::try_from(chunk.samples().len() / 2)
+                        .map_err(|_| "audio chunk exceeds the sample clock".to_owned())?;
+                    let end = timestamp
+                        .checked_add(
+                            audio_time_for_frames(frames)
+                                .map_err(|_| "audio chunk duration overflowed".to_owned())?,
+                        )
+                        .map_err(|_| "audio chunk end overflowed".to_owned())?;
                     cached.chunks.push(CachedAudioChunk {
-                        timestamp: chunk.timestamp(),
+                        timestamp,
+                        end,
                         samples: chunk.samples().to_vec(),
                     });
                 } else if decode.is_finished() {
@@ -3731,7 +3742,16 @@ mod desktop {
             if block_end <= clip.timeline_start || block_start >= clip_end {
                 continue;
             }
-            for chunk in &cached.chunks {
+            // Chunks are decoded in source order and never overlap. Seeking to
+            // the first chunk that can reach this block keeps a 10 ms mix from
+            // scanning the whole timeline once per clip.
+            let first = cached
+                .chunks
+                .partition_point(|chunk| chunk.end <= block_start);
+            for chunk in &cached.chunks[first..] {
+                if chunk.timestamp >= block_end {
+                    break;
+                }
                 mix_audio_samples(output, clip, block_start, chunk.timestamp, &chunk.samples)?;
             }
         }
@@ -4530,12 +4550,71 @@ mod desktop {
             let cache = vec![CachedAudioClip {
                 chunks: vec![CachedAudioChunk {
                     timestamp: RationalTime::ZERO,
+                    end: audio_time_for_frames(4).unwrap(),
                     samples: source_samples,
                 }],
             }];
             let mut cached = vec![0.0; 8];
             mix_audio_window_cached(&mut cached, &[clip], &cache, RationalTime::ZERO).unwrap();
             assert_eq!(cached, direct);
+        }
+
+        #[test]
+        fn cached_mixer_matches_a_full_chunk_scan_from_the_middle_of_a_clip() {
+            let source =
+                MediaSourceRef::local_file("file:///tmp/or-preview-audio-skip.wav").unwrap();
+            let clip = AudioClip {
+                id: "skip".to_owned(),
+                source,
+                timeline_start: RationalTime::ZERO,
+                source_start: RationalTime::ZERO,
+                duration: RationalTime::new(8, AUDIO_SAMPLE_RATE).unwrap(),
+                playback_rate: RationalRate::new(1, 1).unwrap(),
+                settings: AudioSettings::DEFAULT,
+            };
+            let first = (0..4)
+                .flat_map(|sample| [sample as f32, sample as f32])
+                .collect::<Vec<_>>();
+            let second = (100..104)
+                .flat_map(|sample| [sample as f32, sample as f32])
+                .collect::<Vec<_>>();
+            let cache = vec![CachedAudioClip {
+                chunks: vec![
+                    CachedAudioChunk {
+                        timestamp: RationalTime::ZERO,
+                        end: audio_time_for_frames(4).unwrap(),
+                        samples: first.clone(),
+                    },
+                    CachedAudioChunk {
+                        timestamp: audio_time_for_frames(4).unwrap(),
+                        end: audio_time_for_frames(8).unwrap(),
+                        samples: second.clone(),
+                    },
+                ],
+            }];
+            // The block starts two frames in, so the first chunk only contributes
+            // its tail; the index must find it and still stop at the block end.
+            let block_start = audio_time_for_frames(2).unwrap();
+            let mut expected = vec![0.0; 4];
+            mix_audio_samples(
+                &mut expected,
+                &clip,
+                block_start,
+                RationalTime::ZERO,
+                &first,
+            )
+            .unwrap();
+            mix_audio_samples(
+                &mut expected,
+                &clip,
+                block_start,
+                audio_time_for_frames(4).unwrap(),
+                &second,
+            )
+            .unwrap();
+            let mut cached = vec![0.0; 4];
+            mix_audio_window_cached(&mut cached, &[clip], &cache, block_start).unwrap();
+            assert_eq!(cached, expected);
         }
 
         fn late_source_project() -> or_core::ProjectDocument {
