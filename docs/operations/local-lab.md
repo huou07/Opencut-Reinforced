@@ -32,6 +32,23 @@ Three rules that cost previous sessions a day each:
    Mesa GL talks to the UHD 770; `xvfb-run` plus `LIBGL_ALWAYS_SOFTWARE=1` is a
    software path and must not be used for anything that claims GPU evidence.
 
+And one that cost a whole measurement series:
+
+4. **A process started from the SSH session is throttled, even without a GUI.**
+   Windows Power Throttling demotes session-0 processes: a 600-frame MP4 export
+   ran at 43.0–44.9 fps over SSH and 74.5–76.9 fps from the interactive desktop
+   with the same binary, project and FFmpeg prefix. Per-core sampling showed the
+   P-cores (logical 0–3) at 18.3 % mean over SSH against 23.8 % interactive, with
+   the E-cores carrying 47.7 % against 13.0 % — the opposite split, which is what
+   made the numbers look like a code defect instead of a host policy.
+   `\Processor Information(_Total)\% Processor Performance` was 114 over SSH and
+   134.9 interactive on the same 1066 MHz nominal counter. Raising the priority of
+   the SSH-session process to High also recovered most of the gap (76.1–76.9 fps),
+   which is the confirmation. Benchmark any throughput row through
+   `schtasks /IT`; reserve plain SSH for build, file and counter-collection work.
+   The 2026-11-11 rows in `docs/reference/export-performance.md` are all
+   interactive-session rows for this reason.
+
 ## Shared benchmark fixture
 
 All three hosts measure the same file: `bench1080.mp4`, 11,341,971 bytes,
