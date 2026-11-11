@@ -16,7 +16,11 @@ use std::{
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    thread,
 };
 
 /// H.264 encoders to try, best first.
@@ -569,12 +573,206 @@ pub struct FfmpegExportWriter {
     pending_audio: VecDeque<i16>,
     audio_frames_submitted: u64,
     audio_frames_encoded: u64,
+    /// Set the first time a caller hands over an owned frame buffer; from then
+    /// on the repack and colour conversion run one frame ahead of the encoder
+    /// on this worker instead of inline.
+    packed_prep: Option<PackedVideoPrep>,
+    /// The frame the worker converted for the previous submission, waiting for
+    /// its turn at the encoder.
     committed: bool,
 }
 
 /// Compatibility names retained for existing callers.
 pub type FfmpegSoftwareExportWriter = FfmpegExportWriter;
 pub type MatroskaFfv1PcmS16leWriter = FfmpegExportWriter;
+
+/// Whether the conversion of the next frame may run beside the encoder.
+///
+/// `OR_EXPORT_PREP=inline` turns the pipeline off and leaves the serial writer
+/// in place; it exists for paired measurements on a single binary.
+fn prep_pipeline_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        !std::env::var("OR_EXPORT_PREP").is_ok_and(|value| value.trim() == "inline")
+    })
+}
+
+/// How many prepared frames the writer may hold before it encodes the oldest.
+///
+/// One is enough: the oldest prepared frame is exactly the frame the encoder
+/// wants next, and keeping only it bounds the memory the pipeline adds to the
+/// size of a single picture.
+const PACKED_PREP_DEPTH: usize = 1;
+
+/// One job for the prep worker: a packed frame and the timestamp it must carry.
+enum PrepJob {
+    Frame { pixels: Vec<u8>, pts: i64 },
+    Stop,
+}
+
+/// Repacks and colour-converts packed 32-bit frames one frame ahead of the
+/// encoder.
+///
+/// `scaling::Context` owns a raw `SwsContext` and is not `Send`, so a scaler
+/// cannot be shared with this thread; the worker builds its own. The writer
+/// keeps its inline scaler untouched for the paths that cannot pipeline.
+struct PackedVideoPrep {
+    jobs: mpsc::SyncSender<PrepJob>,
+    prepared: mpsc::Receiver<Result<frame::Video, ExportEncodeError>>,
+    worker: Option<thread::JoinHandle<()>>,
+    submitted: u64,
+    taken: u64,
+}
+
+impl PackedVideoPrep {
+    fn start(
+        pixel_format: format::Pixel,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, ExportEncodeError> {
+        let (job_sender, job_receiver) = mpsc::sync_channel::<PrepJob>(2);
+        let (prepared_sender, prepared_receiver) =
+            mpsc::sync_channel::<Result<frame::Video, ExportEncodeError>>(2);
+        let worker = thread::Builder::new()
+            .name("or-export-prep".to_owned())
+            .spawn(move || {
+                // The scaler is built here because it is not `Send`: it owns a
+                // raw `SwsContext`, and it must live and die on this thread.
+                let mut scaler = match yuv_scaler(width, height, pixel_format) {
+                    Ok(scaler) => scaler,
+                    Err(error) => {
+                        let _ = prepared_sender.send(Err(error));
+                        return;
+                    }
+                };
+                while let Ok(job) = job_receiver.recv() {
+                    let PrepJob::Frame { pixels, pts } = job else {
+                        break;
+                    };
+                    let mut prepared = repack_packed_frame(
+                        Some(&mut scaler),
+                        pixel_format,
+                        &pixels,
+                        width,
+                        height,
+                    );
+                    if let Ok(frame) = prepared.as_mut() {
+                        frame.set_pts(Some(pts));
+                    }
+                    if prepared_sender.send(prepared).is_err() {
+                        break;
+                    }
+                }
+            })
+            .map_err(|error| {
+                ExportEncodeError(format!(
+                    "could not start the export preparation worker: {error}"
+                ))
+            })?;
+        Ok(Self {
+            jobs: job_sender,
+            prepared: prepared_receiver,
+            worker: Some(worker),
+            submitted: 0,
+            taken: 0,
+        })
+    }
+
+    fn in_flight(&self) -> usize {
+        (self.submitted - self.taken) as usize
+    }
+
+    fn has_work(&self) -> bool {
+        self.submitted > self.taken
+    }
+
+    fn submit(&mut self, pixels: Vec<u8>, pts: i64) -> Result<(), ExportEncodeError> {
+        self.jobs
+            .send(PrepJob::Frame { pixels, pts })
+            .map_err(|_| ExportEncodeError("the export preparation worker stopped".to_owned()))?;
+        self.submitted += 1;
+        Ok(())
+    }
+
+    fn take(&mut self) -> Result<frame::Video, ExportEncodeError> {
+        let prepared = self
+            .prepared
+            .recv()
+            .map_err(|_| ExportEncodeError("the export preparation worker stopped".to_owned()))?;
+        self.taken += 1;
+        prepared
+    }
+}
+
+impl Drop for PackedVideoPrep {
+    fn drop(&mut self) {
+        let _ = self.jobs.send(PrepJob::Stop);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+/// Repacks a packed 32-bit frame into the encoder's picture and, when the
+/// profile converts colour, runs the scaler that produces its planar format.
+///
+/// The compositor hands over RGBA. A profile that takes RGB reads the words as
+/// they are; a profile that wants BGRA repacks them here, one masked 32-bit
+/// word per pixel instead of a byte-wise swap.
+fn repack_packed_frame(
+    scaler: Option<&mut scaling::Context>,
+    pixel_format: format::Pixel,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+) -> Result<frame::Video, ExportEncodeError> {
+    let packed_format = if pixel_format == format::Pixel::BGRA {
+        format::Pixel::BGRA
+    } else {
+        format::Pixel::RGBA
+    };
+    let mut encoded = frame::Video::new(packed_format, width, height);
+    let stride = encoded.stride(0);
+    let row_bytes = width as usize * 4;
+    let destination = encoded.data_mut(0);
+    let swap_channels = packed_format == format::Pixel::BGRA;
+    for (source_row, target_row) in rgba
+        .chunks_exact(row_bytes)
+        .zip(destination.chunks_mut(stride))
+        .take(height as usize)
+    {
+        let target = &mut target_row[..row_bytes];
+        if !swap_channels {
+            target.copy_from_slice(source_row);
+            continue;
+        }
+        for (source, target) in source_row
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(target.as_chunks_mut::<4>().0.iter_mut())
+        {
+            // RGBA -> BGRA: swap the outer two bytes and keep green and alpha
+            // where they are.
+            let word = u32::from_ne_bytes(*source);
+            let swapped =
+                (word & 0xFF00_FF00) | ((word & 0x0000_00FF) << 16) | ((word >> 16) & 0xFF);
+            *target = swapped.to_ne_bytes();
+        }
+    }
+    let Some(scaler) = scaler else {
+        return Ok(encoded);
+    };
+    let mut converted = frame::Video::new(pixel_format, width, height);
+    scaler
+        .run(&encoded, &mut converted)
+        .map_err(ExportEncodeError::from)?;
+    converted.set_color_space(ffmpeg::color::Space::BT709);
+    converted.set_color_range(ffmpeg::color::Range::MPEG);
+    converted.set_color_primaries(ffmpeg::color::Primaries::BT709);
+    converted.set_color_transfer_characteristic(ffmpeg::color::TransferCharacteristic::BT709);
+    Ok(converted)
+}
 
 impl FfmpegExportWriter {
     /// Opens a Matroska destination using FFV1 video and stereo PCM S16LE audio.
@@ -975,6 +1173,7 @@ impl FfmpegExportWriter {
             pending_audio: VecDeque::new(),
             audio_frames_submitted: 0,
             audio_frames_encoded: 0,
+            packed_prep: None,
             committed: false,
         })
     }
@@ -991,9 +1190,34 @@ impl FfmpegExportWriter {
     }
 
     /// Encodes one packed RGBA frame at its exact sequence frame index.
+    ///
+    /// This path prepares and submits the frame on the calling thread. Callers
+    /// that already own the pixel buffer should prefer
+    /// [`Self::write_video_frame_owned`], which lets the repack and colour
+    /// conversion of the next frame run while the encoder is still working on
+    /// the previous one.
     pub fn write_video_frame(
         &mut self,
         rgba: &[u8],
+        width: u32,
+        height: u32,
+        frame_index: u64,
+    ) -> Result<(), ExportEncodeError> {
+        let prepared = self.prepare_packed_frame(rgba, width, height, frame_index)?;
+        self.submit_prepared_frame(prepared)
+    }
+
+    /// Encodes one packed RGBA frame whose buffer the caller hands over.
+    ///
+    /// A profile that converts colour keeps one frame of preparation in flight
+    /// on a worker thread so the converter and the encoder run at the same
+    /// time; the encoder is a serial state machine, so the work that can
+    /// overlap with it has to be the work that is not the encoder. Frame order
+    /// is preserved because the worker is one thread and its results are taken
+    /// in submission order.
+    pub fn write_video_frame_owned(
+        &mut self,
+        rgba: Vec<u8>,
         width: u32,
         height: u32,
         frame_index: u64,
@@ -1007,66 +1231,81 @@ impl FfmpegExportWriter {
                 "rendered video frame has an invalid byte length".to_owned(),
             ));
         }
-        // The compositor hands over RGBA. A profile that takes RGB reads the
-        // words as they are; a profile that wants BGRA repacks them here, one
-        // masked 32-bit word per pixel instead of a byte-wise swap.
-        // This frame is the scaler's input, always a packed 32-bit picture:
-        // the encoder's own planar format is produced by the scaler below.
-        let packed_format = if self.pixel_format == format::Pixel::BGRA {
-            format::Pixel::BGRA
-        } else {
-            format::Pixel::RGBA
-        };
-        let mut encoded = frame::Video::new(packed_format, width, height);
-        let stride = encoded.stride(0);
-        let row_bytes = width as usize * 4;
-        let destination = encoded.data_mut(0);
-        let swap_channels = packed_format == format::Pixel::BGRA;
-        for (source_row, target_row) in rgba
-            .chunks_exact(row_bytes)
-            .zip(destination.chunks_mut(stride))
-            .take(height as usize)
-        {
-            let target = &mut target_row[..row_bytes];
-            if !swap_channels {
-                target.copy_from_slice(source_row);
-                continue;
-            }
-            for (source, target) in source_row
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .zip(target.as_chunks_mut::<4>().0.iter_mut())
-            {
-                // RGBA -> BGRA: swap the outer two bytes and keep green and
-                // alpha where they are.
-                let word = u32::from_ne_bytes(*source);
-                let swapped =
-                    (word & 0xFF00_FF00) | ((word & 0x0000_00FF) << 16) | ((word >> 16) & 0xFF);
-                *target = swapped.to_ne_bytes();
-            }
+        let pts = i64::try_from(frame_index).map_err(|_| {
+            ExportEncodeError("video frame index exceeds the FFmpeg time base".to_owned())
+        })?;
+        if self.video_scaler.is_none() || !prep_pipeline_enabled() {
+            // Nothing to convert (FFV1 and other RGB profiles): the repack is
+            // a few hundred microseconds and not worth a thread handoff. The
+            // same inline path answers `OR_EXPORT_PREP=inline`, which exists so
+            // the pipelined and serial writers can be compared on one binary.
+            return self.write_video_frame(&rgba, width, height, frame_index);
         }
-        let mut encoded = if let Some(scaler) = &mut self.video_scaler {
-            let mut converted = frame::Video::new(self.pixel_format, width, height);
-            scaler
-                .run(&encoded, &mut converted)
-                .map_err(ExportEncodeError::from)?;
-            converted.set_color_space(ffmpeg::color::Space::BT709);
-            converted.set_color_range(ffmpeg::color::Range::MPEG);
-            converted.set_color_primaries(ffmpeg::color::Primaries::BT709);
-            converted
-                .set_color_transfer_characteristic(ffmpeg::color::TransferCharacteristic::BT709);
-            converted
-        } else {
-            encoded
-        };
+        if self.packed_prep.is_none() {
+            self.packed_prep = Some(PackedVideoPrep::start(self.pixel_format, width, height)?);
+        }
+        let prep = self.packed_prep.as_mut().expect("prep worker is running");
+        prep.submit(rgba, pts)?;
+        // Submit first, then encode the oldest prepared frame: that is what
+        // puts the conversion of this frame and the encoder's work on the
+        // previous one on two threads at the same time.
+        while self
+            .packed_prep
+            .as_ref()
+            .is_some_and(|prep| prep.in_flight() > PACKED_PREP_DEPTH)
+        {
+            self.flush_prepared_frame()?;
+        }
+        Ok(())
+    }
+
+    /// Repacks and colour-converts one frame, returning the picture the
+    /// encoder takes. Both the inline and the pipelined path end up here.
+    fn prepare_packed_frame(
+        &mut self,
+        rgba: &[u8],
+        width: u32,
+        height: u32,
+        frame_index: u64,
+    ) -> Result<frame::Video, ExportEncodeError> {
+        let scaler = self.video_scaler.as_mut();
+        let mut encoded = repack_packed_frame(scaler, self.pixel_format, rgba, width, height)?;
         encoded.set_pts(Some(i64::try_from(frame_index).map_err(|_| {
             ExportEncodeError("video frame index exceeds the FFmpeg time base".to_owned())
         })?));
+        Ok(encoded)
+    }
+
+    /// Hands one already-prepared picture to the encoder and writes whatever
+    /// packets it produces.
+    fn submit_prepared_frame(&mut self, encoded: frame::Video) -> Result<(), ExportEncodeError> {
         self.video_encoder
             .send_frame(&encoded)
             .map_err(ExportEncodeError::from)?;
         self.drain_video_packets()
+    }
+
+    /// Takes the oldest frame the prep worker finished and encodes it.
+    fn flush_prepared_frame(&mut self) -> Result<(), ExportEncodeError> {
+        let Some(prep) = self.packed_prep.as_mut() else {
+            return Ok(());
+        };
+        let prepared = prep.take()?;
+        self.submit_prepared_frame(prepared)
+    }
+
+    /// Encodes every frame the prep worker still holds, in order.
+    fn flush_all_prepared_frames(&mut self) -> Result<(), ExportEncodeError> {
+        loop {
+            let pending = self
+                .packed_prep
+                .as_ref()
+                .is_some_and(PackedVideoPrep::has_work);
+            if !pending {
+                return Ok(());
+            }
+            self.flush_prepared_frame()?;
+        }
     }
 
     /// Encodes one NV12 picture from GPU-produced planes at its exact index.
@@ -1324,6 +1563,10 @@ impl FfmpegExportWriter {
                 "AAC encoder sample count does not cover the submitted audio".to_owned(),
             ));
         }
+        // Any frame the preparation worker still holds has to reach the
+        // encoder before its end-of-stream marker, in submission order.
+        self.flush_all_prepared_frames()?;
+        self.packed_prep = None;
         self.video_encoder
             .send_eof()
             .map_err(ExportEncodeError::from)?;

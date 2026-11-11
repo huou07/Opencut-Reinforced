@@ -3350,27 +3350,30 @@ mod desktop {
                     ExportStageTrace::record(&trace.resolve, resolve_started);
                 }
                 let convert_started = std::time::Instant::now();
-                let frame = ExportFrame::from(presentation);
+                let mut frame = ExportFrame::from(presentation);
                 if let Some(trace) = &trace {
                     ExportStageTrace::record(&trace.convert, convert_started);
                 }
                 let encode_started = std::time::Instant::now();
-                match &frame.planes {
-                    Some(planes) => writer.write_video_frame_nv12(
-                        planes.luma(),
-                        planes.chroma(),
-                        frame.width,
-                        frame.height,
-                        frame_index,
-                    ),
-                    None => writer.write_video_frame(
-                        &frame.pixels,
-                        frame.width,
-                        frame.height,
-                        frame_index,
-                    ),
+                if let Some(planes) = &frame.planes {
+                    writer
+                        .write_video_frame_nv12(
+                            planes.luma(),
+                            planes.chroma(),
+                            frame.width,
+                            frame.height,
+                            frame_index,
+                        )
+                        .map_err(|error| error.to_string())?;
+                } else {
+                    // The buffer is handed over rather than borrowed so the
+                    // encoder can convert it while it encodes the previous
+                    // frame. This writer loop never looks at it again.
+                    let pixels = std::mem::take(&mut frame.pixels);
+                    writer
+                        .write_video_frame_owned(pixels, frame.width, frame.height, frame_index)
+                        .map_err(|error| error.to_string())?;
                 }
-                .map_err(|error| error.to_string())?;
                 if let Some(trace) = &trace {
                     ExportStageTrace::record(&trace.encode, encode_started);
                 }
