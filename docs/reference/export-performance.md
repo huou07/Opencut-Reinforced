@@ -1,6 +1,6 @@
 # Export and render performance
 
-Last reviewed: 2026-11-07
+Last reviewed: 2026-11-11
 
 Scope: how export and render throughput is measured on a real host, the rows
 each machine has recorded, and what those rows already prove about the
@@ -1798,3 +1798,131 @@ source), and its publish is 4.6 ms against macOS's 0.68 ms. Both are memory work
 a 1080p frame is 8.3 MB and the Windows host moves it more slowly. The scrub
 column is the one this pass changed: it was 51.5 ms on macOS, 76.2 ms on Debian
 and 194.3 ms on Windows before decoder sessions survived a seek.
+
+## 2026-11-11 — the writer thread was the WebM serializer
+
+Last reviewed: 2026-11-11
+
+Revision `51d4a17f` on top of `6efd218c`. The workload is the owner's real
+project (`13.orproj`, 9 142 frames, 1920×1080, Quality) with its media; the
+600-frame rows are the same project truncated with `OR_PROJECT_BENCH_FRAMES`.
+
+### What the trace showed
+
+`OR_ENCODER_TRACE=1` splits `write_video_frame` into the preparation half
+(`frame::Video::new`, the row repack and the swscale pass) and the encoder half
+(`send_frame` plus `drain_video_packets`). On macOS at 600 frames:
+
+```
+OR_ENCODER_TRACE frames=600 prep_ms_per_frame=11.399 send_ms_per_frame=11.565
+                 alloc=0.001 copy=0.322 scale=11.076
+```
+
+Preparation is half of the writer thread and 99 % of it is the swscale pass.
+The row copy is 0.32 ms and allocation is nil, so the cost is the colour
+conversion itself, not the buffer movement around it. A standalone probe against
+the same pinned libraries measured 8.741 ms/frame for one RGBA→YUV420P 1080p
+conversion, and the same conversion through an asm-enabled FFmpeg build came out
+at 3.07 ms/frame.
+
+`ps` summed over the process during a real WebM export gave 347–382 % of ten
+logical cores: about six cores idle while one thread alternated between
+converting and encoding.
+
+Two facts shaped the fix:
+
+- `scaling::Context` owns a raw `*mut SwsContext` and is not `Send`, so a scaler
+  cannot be handed to another thread. The worker has to build its own.
+- FFmpeg's `threads` AVOption for libswscale defaults to 1 and `sws_getContext`
+  never changes it. Enabling it needs the slice API (`sws_receive_slice`), not
+  `sws_scale`, and a CLI probe of `scale=threads=8` bought only 15 % while burning
+  more CPU. Intra-frame parallelism was the wrong axis.
+
+### The change
+
+`write_video_frame_owned` takes ownership of the rendered buffer and hands it to
+a preparation thread that owns its own scaling context; the writer thread then
+encodes the oldest prepared frame. Depth is one frame and results are taken in
+submission order, so frame order and the bitstream are unchanged. FFV1 has no
+scaler and keeps the inline path. `OR_EXPORT_PREP=inline` forces the serial
+writer back on for paired runs on one binary.
+
+`crates/or_media/src/encoder.rs` (`write_video_frame_owned`, `PackedVideoPrep`,
+`repack_packed_frame`) and `crates/or_app_bridge/src/preview.rs` (the writer loop
+hands the buffer over).
+
+### 600 frames, median of three interleaved runs on one binary
+
+| Host | Profile | Inline | Pipeline | Change |
+|---|---|---:|---:|---:|
+| macOS M5 | webm | 37.4 fps | **44.5 fps** | +19 % |
+| macOS M5 | mkv | 83.3 fps | 82.8 fps | — |
+| macOS M5 | mp4 | 88.7 fps | 92.9 fps | noise |
+| Debian i5-13500T | webm | 35.9 fps | **53.0 fps** | +47 % |
+| Debian i5-13500T | mkv | 64.5 fps | 63.9 fps | — |
+| Debian i5-13500T | mp4 | 85.4 fps | 85.3 fps | — |
+| Windows Core 5 120U | webm | 21.2 fps | **28.1 fps** | +33 % |
+| Windows Core 5 120U | mkv | 41.5 fps | 41.5 fps | — |
+| Windows Core 5 120U | mp4 | 64.5 fps | 65.9 fps | noise |
+
+Output bytes are identical on every row (webm 1 046 196, mkv 28 603 524, mp4
+2 866 159 macOS / 3 389 778 Debian / 2 602 736 Windows), and the decoded video
+and audio of all three profiles are bit-identical between the two paths:
+
+| Profile | Decoded video | Decoded audio |
+|---|---|---|
+| webm | `83388b57edda197bda0d8b6cbf33168f` | `3e09566a45c4b950943f4281ba677109` |
+| mkv | `bd1386bf9bbf65eedd07f2ee93f74cff` | `e24213d280c1f7e44e51df5735347175` |
+| mp4 | `5ec58d5bf89d52d2eb9cdad0d99b46c5` | `f4b6875752965bacc88f73ea4581fffe` |
+
+### Whole project, 9 142 frames
+
+Only WebM can change: FFV1 has no scaler and the MP4 profile takes the NV12
+path, so both keep the inline writer. Paired runs on one binary:
+
+| Host | Profile | Inline | Pipeline | Bytes |
+|---|---|---:|---:|---:|
+| macOS M5 | webm | 50.8 / 37.1 fps | **67.2 / 46.2 fps** | 16 315 944 |
+| Debian i5-13500T | webm | 37.0 fps | **54.0 fps** | 16 316 418 |
+| Windows Core 5 120U | webm | 32.0 / 20.7 fps | **30.8 / 30.8 fps** | 16 316 417 |
+
+Single-arm whole-project rows at this revision, for reference: macOS mp4
+96.9 / 94.5 fps (50 988 455 B) and mkv 86.1 / 84.3 (624 685 110 B); Debian mp4
+93.9 / 90.0 (55 958 519 B) and mkv 66.5 / 66.5 (624 700 149 B); Windows mp4
+86.3 / 71.7 (42 777 751 B) and mkv 43.9 / 42.5 (624 700 168 B).
+
+Two caveats belong with these rows. The macOS machine is fanless and was also
+running other work during the whole-project runs; the same binary produced
+174.0 fps for mp4 on one cool idle run and 94–97 fps later under load, so a
+macOS whole-project number is only meaningful next to its pair. The Windows
+inline arm lost a third of its throughput on the second rep while the pipelined
+arm held 30.8 both times, which is the stability the extra thread buys when the
+host is also running an antivirus scan.
+
+### What is left on WebM
+
+The pipelined app now sits at the libvpx CLI ceiling on the same content: the CLI
+encodes these 600 frames in 11.8–12.1 s at 10–12 threads (`user` 54.4 s), and the
+app reaches 13.2 s on macOS and 11.3 s on Debian. The remaining macOS gap to the
+CLI is the `--disable-asm` conversion: an asm-enabled build does RGBA→YUV420P in
+3.07 ms where the shipped build needs 11.08 ms. That is a packaging change, not a
+code change, and it is the one item here that a user does not get until the
+external FFmpeg lane stops passing `--disable-asm`
+(`.github/workflows/platform-verification.yml:23-40`). The local Windows build
+used for these Windows rows already has asm enabled; the shipped Windows DLLs do
+not.
+
+### Preview and audio at this revision
+
+| Host | Preview fps (cold/warm/middle) | dropped | seek p50 | scrub p50 | Audio mix mean / max | Overruns |
+|---|---|---|---:|---:|---|---:|
+| macOS M5 | 29.85 / 29.95 / 29.95 | 2 / 0 / 0 | 28.2 ms | 16.6 ms | 0.005 / 0.081 ms | 0 of 30 471 |
+| Debian i5-13500T | 29.87 / 29.98 / 29.90 | 2 / 0 / 2 | 60.5 ms | 28.8 ms | 0.007 / 0.079 ms | 0 of 30 471 |
+| Windows Core 5 120U | 29.44 / 29.88 / 29.90 | 2 / 2 / 2 | 129.1 ms | 73.4 ms | 0.020 / 5.863 ms | 0 of 30 471 |
+
+The audio numbers are the effect of `72fbeae1`: the mixer used to scan all 93
+clips and every cached chunk on every 10 ms block, which cost 5.63 ms of a 10 ms
+deadline on Windows and overran it 7 times in 30 471 blocks. The cached chunks
+now carry an end time and the mixer jumps to the first chunk that can still
+overlap the block, so the same mix runs in 0.021 ms and never overruns, including
+while a preview plays and seeks at the same time.

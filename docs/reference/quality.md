@@ -404,7 +404,13 @@ the next attempt from repeating the work:
   same 1080p H.264 clip at 310.9 fps against 308.8 fps for the shipped
   `--disable-asm` build, and `yuv420p`→BGRA conversion came out within noise of a
   NEON build. The cost of that conversion is memory traffic, not missing SIMD, so
-  the flag buys nothing at this size.
+  the flag buys nothing at this size. **Superseded in part on 2026-11-11:** this
+  holds for decode and for `yuv420p`→BGRA, but not for the RGBA→YUV420P pass on
+  the WebM/MP4 writer. There the shipped build converts a 1080p frame in
+  11.08 ms against 3.07 ms for an asm-enabled build of the same version — a
+  2.8× difference on the single hottest stage. See
+  `docs/reference/export-performance.md`, "2026-11-11 — the writer thread was the
+  WebM serializer".
 - **Assembly on Windows (2026-11-07).** A local FFmpeg 8.1.3 for MSVC with
   `--disable-asm` removed decoded the same 1080p H.264 clip to NV12 at 218.8,
   221.7 and 220.2 fps against 211.7 and 213.3 fps for the shipped
