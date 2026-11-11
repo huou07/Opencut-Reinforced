@@ -406,9 +406,9 @@ the next attempt from repeating the work:
   NEON build. The cost of that conversion is memory traffic, not missing SIMD, so
   the flag buys nothing at this size. **Superseded in part on 2026-11-11:** this
   holds for decode and for `yuv420p`→BGRA, but not for the RGBA→YUV420P pass on
-  the WebM/MP4 writer. There the shipped build converts a 1080p frame in
-  11.08 ms against 3.07 ms for an asm-enabled build of the same version — a
-  2.8× difference on the single hottest stage. See
+  the WebM/MP4 writer. Measured idle, the shipped build converts a 1080p frame
+  in 4.63 ms against 1.63 ms for an asm-enabled build (11.08 ms against 3.07 ms
+  on a loaded host) — the same 2.8× on the single hottest stage. See
   `docs/reference/export-performance.md`, "2026-11-11 — the writer thread was the
   WebM serializer".
 - **Assembly on Windows (2026-11-07).** A local FFmpeg 8.1.3 for MSVC with

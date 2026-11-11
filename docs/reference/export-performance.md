@@ -1820,10 +1820,11 @@ OR_ENCODER_TRACE frames=600 prep_ms_per_frame=11.399 send_ms_per_frame=11.565
 
 Preparation is half of the writer thread and 99 % of it is the swscale pass.
 The row copy is 0.32 ms and allocation is nil, so the cost is the colour
-conversion itself, not the buffer movement around it. A standalone probe against
-the same pinned libraries measured 8.741 ms/frame for one RGBA→YUV420P 1080p
-conversion, and the same conversion through an asm-enabled FFmpeg build came out
-at 3.07 ms/frame.
+conversion itself, not the buffer movement around it. Those split numbers carry
+the host load of the moment; the standalone probe below was re-taken on the idle
+machine, where one RGBA→YUV420P 1080p conversion costs 4.63 ms/frame through the
+pinned libraries against 1.63 ms/frame for an asm-enabled FFmpeg (8.741 ms and
+3.07 ms on the loaded host — the ratio is what repeats).
 
 `ps` summed over the process during a real WebM export gave 347–382 % of ten
 logical cores: about six cores idle while one thread alternated between
@@ -1851,12 +1852,17 @@ writer back on for paired runs on one binary.
 `repack_packed_frame`) and `crates/or_app_bridge/src/preview.rs` (the writer loop
 hands the buffer over).
 
-### 600 frames, median of three interleaved runs on one binary
+### 600 frames, three interleaved runs per arm on one binary
+
+The macOS host was idle for these rows (load average 2.4). An earlier set of
+runs on the same code was taken while the machine carried other work and read
+19 % instead of 36 %; load is not a detail on a fanless laptop, so the idle rows
+below replace them.
 
 | Host | Profile | Inline | Pipeline | Change |
 |---|---|---:|---:|---:|
-| macOS M5 | webm | 37.4 fps | **44.5 fps** | +19 % |
-| macOS M5 | mkv | 83.3 fps | 82.8 fps | — |
+| macOS M5 | webm | 72.8 / 72.3 / 70.6 fps | **100.5 / 96.9 / 95.0 fps** | +36 % |
+| macOS M5 | mkv | 84.9 / 84.0 / 81.3 fps | 84.2 / 81.6 / 82.7 fps | — |
 | macOS M5 | mp4 | 88.7 fps | 92.9 fps | noise |
 | Debian i5-13500T | webm | 35.9 fps | **53.0 fps** | +47 % |
 | Debian i5-13500T | mkv | 64.5 fps | 63.9 fps | — |
@@ -1878,39 +1884,54 @@ and audio of all three profiles are bit-identical between the two paths:
 ### Whole project, 9 142 frames
 
 Only WebM can change: FFV1 has no scaler and the MP4 profile takes the NV12
-path, so both keep the inline writer. Paired runs on one binary:
+path, so both keep the inline writer. Paired runs on one binary, macOS idle
+(load average 2.4–3.5):
 
 | Host | Profile | Inline | Pipeline | Bytes |
 |---|---|---:|---:|---:|
-| macOS M5 | webm | 50.8 / 37.1 fps | **67.2 / 46.2 fps** | 16 315 944 |
+| macOS M5 | webm | 73.3 / 61.7 fps | **83.6 / 79.7 fps** | 16 315 944 |
 | Debian i5-13500T | webm | 37.0 fps | **54.0 fps** | 16 316 418 |
 | Windows Core 5 120U | webm | 32.0 / 20.7 fps | **30.8 / 30.8 fps** | 16 316 417 |
 
 Single-arm whole-project rows at this revision, for reference: macOS mp4
-96.9 / 94.5 fps (50 988 455 B) and mkv 86.1 / 84.3 (624 685 110 B); Debian mp4
-93.9 / 90.0 (55 958 519 B) and mkv 66.5 / 66.5 (624 700 149 B); Windows mp4
-86.3 / 71.7 (42 777 751 B) and mkv 43.9 / 42.5 (624 700 168 B).
+171.0 / 175.9 fps (50 988 432 / 50 988 455 B) and mkv 155.4 / 152.0
+(624 685 110 B); Debian mp4 93.6 / 90.0 (55 958 519 B) and mkv 66.6 / 66.5
+(624 700 149 B); Windows mp4 86.9 / 86.3 (42 777 751 B) and mkv 44.1 / 43.9
+(624 700 168 B).
 
-Two caveats belong with these rows. The macOS machine is fanless and was also
-running other work during the whole-project runs; the same binary produced
-174.0 fps for mp4 on one cool idle run and 94–97 fps later under load, so a
-macOS whole-project number is only meaningful next to its pair. The Windows
-inline arm lost a third of its throughput on the second rep while the pipelined
-arm held 30.8 both times, which is the stability the extra thread buys when the
-host is also running an antivirus scan.
+The macOS whole-project rows were taken on a machine whose load average moved
+between 2.4 and 7.7 during the series, and the same binary gave mp4 anywhere from
+94 to 176 fps depending on that load. Read a macOS whole-project number only next
+to its pair. The Windows inline arm lost a third of its throughput on the second
+rep while the pipelined arm held 30.8 both times, which is the stability the
+extra thread buys when the host is also running an antivirus scan.
 
 ### What is left on WebM
 
-The pipelined app now sits at the libvpx CLI ceiling on the same content: the CLI
-encodes these 600 frames in 11.8–12.1 s at 10–12 threads (`user` 54.4 s), and the
-app reaches 13.2 s on macOS and 11.3 s on Debian. The remaining macOS gap to the
-CLI is the `--disable-asm` conversion: an asm-enabled build does RGBA→YUV420P in
-3.07 ms where the shipped build needs 11.08 ms. That is a packaging change, not a
-code change, and it is the one item here that a user does not get until the
-external FFmpeg lane stops passing `--disable-asm`
+Measured again on the idle host, because the first set of ceiling numbers was
+taken while the machine was busy and overstated the ceiling by more than 2x:
+
+| | 600 frames | fps |
+|---|---:|---:|
+| libvpx-vp9 CLI, 10 threads, on the rendered content | 5.167 s | 116 |
+| libvpx-vp9 CLI, 12 threads, same source | 5.194 s | 115 |
+| app, pipelined writer | 5.857 s | 102 |
+
+So the app now reaches 88 % of what libvpx alone can do on this content, and the
+remaining writer-thread time is libvpx itself: at the new revision the traced
+`encode` stage is 8.06 ms/frame median while the conversion has moved off the
+thread.
+
+The one remaining conversion cost is the `--disable-asm` build. Measured on the
+idle host: one RGBA→YUV420P 1080p conversion costs 4.63 ms/frame through the
+pinned libraries and 1.63 ms/frame through an asm-enabled FFmpeg — 2.8x, the same
+ratio the loaded run showed. That is a packaging change, not a code change, and
+it is the one item here that a user does not get until the external FFmpeg lane
+stops passing `--disable-asm`
 (`.github/workflows/platform-verification.yml:23-40`). The local Windows build
 used for these Windows rows already has asm enabled; the shipped Windows DLLs do
-not.
+not. Note that the asm reference is a different FFmpeg version (9.0.1 against the
+pinned 8.1.3), so the ratio is the claim, not the absolute value.
 
 ### Preview and audio at this revision
 
