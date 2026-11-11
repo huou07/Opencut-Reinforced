@@ -1297,15 +1297,17 @@ mod desktop {
                 Some(entry) => entry,
                 None => {
                     or_render::trace::count("decoder_opened", 1);
-                    VideoSessionEntry {
-                        key,
-                        session: media_decoder(source, self.budgets.clone())?
-                            .open_video_session_with_output(output, cancellation)?,
-                    }
+                    let trace_open = or_render::trace::start();
+                    let session = media_decoder(source, self.budgets.clone())?
+                        .open_video_session_with_output(output, cancellation)?;
+                    or_render::trace::record_at("decoder_open", trace_open);
+                    VideoSessionEntry { key, session }
                 }
             };
             let before = entry.session.metrics();
+            let trace_frame = or_render::trace::start();
             let result = entry.session.frame_at(source_time, cancellation);
+            or_render::trace::record_at("decoder_frame", trace_frame);
             let after = entry.session.metrics();
             or_render::trace::sample(
                 "decoded_frames_per_request",
