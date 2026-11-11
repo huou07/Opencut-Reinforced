@@ -2,6 +2,9 @@
 
 - Status: Accepted — implemented in the Linux desktop packages
 - Date: 2026-11-03
+- Number: kept at 0011 when the record of 2026-10-27 was renumbered to
+  [0015](0015-export-frame-handoff-and-hardware-colour.md), so existing code and
+  documentation links keep resolving.
 
 This record covers one decision: how a Linux build of Opencut Reinforced gets an
 H.264 encoder so the MP4 delivery profile works there. Measured behaviour of the

@@ -9,7 +9,8 @@ evidence a writer change must produce. Profile and job semantics are in
 [features/export](../../features/export/spec.md).
 
 Owning documents: [architecture/media-pipeline.md](../../../architecture/media-pipeline.md),
-[reference/export-performance.md](../../../reference/export-performance.md).
+[reference/export-performance.md](../../../reference/export-performance.md) and its
+[2026-11-11 campaign page](../../../reference/performance/2026-11-11-webm-writer.md).
 Implementation: `crates/or_media/src/encoder.rs`.
 
 ## Purpose
@@ -130,7 +131,7 @@ picture or the file.
 | Criterion | Check | Kind |
 |---|---|---|
 | AC1 | `crates/or_media/tests/software_export.rs::writer_publishes_matroska_with_ffv1_and_pcm_s16le_streams`, `::writer_publishes_webm_with_vp9_and_opus_streams`, `::writer_publishes_mp4_with_the_host_h264_encoder_and_aac_streams` | integration |
-| AC2 | decoded-hash tables in [export-performance.md](../../../reference/export-performance.md); `crates/or_media/src/encoder.rs` unit tests | measurement + unit |
+| AC2 | decoded-hash tables in [2026-11-11-webm-writer.md](../../../reference/performance/2026-11-11-webm-writer.md); `crates/or_media/src/encoder.rs` unit tests | measurement + unit |
 | AC3, AC5 | `PackedVideoPrep` unit tests in `crates/or_media/src/encoder.rs` (`in_flight`, `has_work`, `prep_pipeline_enabled`) | unit |
 | AC4 | `crates/or_media/tests/software_export.rs::dropping_an_incomplete_export_preserves_destination_and_removes_staging`, `::webm_missing_encoder_preserves_an_existing_destination`, `::webm_rejects_odd_dimensions_before_creating_output` | integration |
 | AC6 | `crates/or_media/tests/software_export.rs` audio drain helpers (`drain_audio`) | integration |

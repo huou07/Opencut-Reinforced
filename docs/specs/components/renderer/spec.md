@@ -30,7 +30,11 @@ tolerance rather than assumed equal.
   is a defect, not a tolerance.
 - **R3** The two layouts MUST agree: PSNR ≥30 dB between the RGBA and NV12 results
   of the same composition, ink centroid within 0.5 px, and pure black staying
-  black.
+  black. The floor is a per-composition metric measured by
+  `crates/or_render/tests/preview_export_parity.rs` on the composition that test
+  builds, on a real GPU backend (Metal and Mesa are the recorded ones; the
+  observed value is 62.60 dB on both). A backend that cannot reach the floor does
+  not get a parity claim; the floor itself is not lowered for it.
 - **R4** An empty composition MUST produce a defined frame (black at the requested
   size), not a failure.
 - **R5** Text layers MUST be cacheable by key so an unchanged title costs no
@@ -128,7 +132,7 @@ tolerance rather than assumed equal.
 - No second compositor, no Metal-specific or VAAPI-specific adapter layer: one
   wgpu spine (ADR 0002).
 - Sharing a GPU surface directly with the encoder is refused while wgpu external
-  texture support is absent (ADR 0011); the export path reads back planes instead.
+  texture support is absent (ADR 0015); the export path reads back planes instead.
 - Concurrent independent render lanes were rejected: one shared `wgpu` device
   serialises at `poll(PollType::Wait)`, so apparent parallelism measured slower.
 

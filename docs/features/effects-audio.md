@@ -146,3 +146,4 @@ video file carries more than one audio stream.
 - [editing.md](editing.md)
 - [architecture/realtime-plane.md](../architecture/realtime-plane.md)
 - [design/design-language.md](../design/design-language.md) — timeline colour restraint
+- [../specs/features/effects-audio/spec.md](../specs/features/effects-audio/spec.md) — the normative contract this document describes

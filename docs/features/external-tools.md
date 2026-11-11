@@ -276,3 +276,7 @@ The catalog's install command has to name everything its renderer needs.
 unable to start, because the script also drives a browser through `puppeteer`;
 the command is now `npm install three@0.137.0 puppeteer@13.7.0`, and the pinned
 versions are the ones the script in `scripts/gltf-render/` was written against.
+
+## Related
+
+- [../specs/features/external-tools/spec.md](../specs/features/external-tools/spec.md) — the normative contract this document describes

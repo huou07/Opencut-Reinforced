@@ -1,13 +1,14 @@
 # Specification — Export
 
 Status: READY
-Last reviewed: 2026-11-11
+Last reviewed: 2026-11-12
 
 Scope: turning a project into a file — profile contract, encoder selection,
 destination safety, staging and publication, job behaviour, cancellation and the
 evidence an export must produce. Frame production inside the job is in
 [components/encoder](../../components/encoder/spec.md); measured throughput rows are
-in [reference/export-performance.md](../../../reference/export-performance.md).
+in [reference/export-performance.md](../../../reference/export-performance.md) and its
+[dated campaign pages](../../../reference/performance/rejected-experiments.md).
 
 Owning documents: [features/export.md](../../../features/export.md),
 [architecture/media-pipeline.md](../../../architecture/media-pipeline.md).
@@ -101,8 +102,8 @@ rendering.
 - **R18** Throughput requirements are stated per profile, host and build, with the
   workload named. A single small benchmark MUST NOT be presented as the user's
   experience. The current measured basis is recorded in
-  [reference/export-performance.md](../../../reference/export-performance.md);
-  the requirement is that a change MUST be justified against a paired measurement
+  [reference/export-performance.md](../../../reference/export-performance.md) and the
+  campaign page it names; the requirement is that a change MUST be justified against a paired measurement
   on the same binary and host, with at least three interleaved runs per arm.
 - **R19** A benchmark row MUST state its environment: host, revision, build lane,
   FFmpeg configure flags, encoder actually opened, and whether the process ran in
@@ -138,6 +139,26 @@ rendering.
   not as a corrupt project.
 - An export whose audio exceeds the in-memory cache cap MUST fall back to the
   streaming path rather than fail.
+
+## Performance and resources
+
+- Export throughput is reported per `(profile, host, build lane, workload)` and
+  never as a single number for "export". The workload states frame count, canvas,
+  quality and source; the lane states debug or release and the FFmpeg configure
+  flags; the host states the machine class and whether the session was
+  interactive.
+- A throughput claim uses at least three interleaved runs per arm on one binary
+  (median reported, spread stated) and an idle host. A loaded host understates
+  throughput by more than 2x, so a row without a load figure is not a baseline.
+- Frame production inside the job is bounded by the writer pipeline in
+  [components/encoder](../../components/encoder/spec.md); the job itself must not
+  buffer more than the encoder's bounded queue, must stream audio beyond the
+  in-memory cache cap, and must keep progress accounting monotonic without
+  per-frame allocation.
+- Measured ceilings live in
+  [reference/export-performance.md](../../../reference/export-performance.md);
+  this spec does not restate them, because they move with hardware and with the
+  FFmpeg build.
 
 ## Cross-platform behaviour
 
@@ -191,7 +212,7 @@ rendering.
 | AC7 | `crates/or_core/src/hardware.rs` plan tests; `apps/or_app/test/export_flow_test.dart` | unit + widget |
 | AC8 | `crates/or_ipc/tests/live_host.rs::export_job_requests_share_the_live_application_and_ipc_route_without_mutation` | integration |
 | AC9 | `crates/or_render/tests/preview_export_parity.rs::preview_rgba_and_export_nv12_agree_on_one_composition` | integration |
-| AC10 | `crates/or_media/src/encoder.rs` prep-pipeline tests; decoded-hash tables in [export-performance.md](../../../reference/export-performance.md) | unit + measurement |
+| AC10 | `crates/or_media/src/encoder.rs` prep-pipeline tests; decoded-hash tables in [2026-11-11-webm-writer.md](../../../reference/performance/2026-11-11-webm-writer.md) | unit + measurement |
 | AC1, AC4 end to end | `scripts/ui_scenarios/export-encode.json`, `export-text.json`, `export-formats.json` | journey |
 
 ## Non-goals and rejected alternatives

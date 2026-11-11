@@ -17,13 +17,17 @@ the machine execution plan; they do not replace `docs/archive/execution/PLAN.jso
 - [0009 — Assistant panel and external harness boundary](0009-assistant-panel-and-harness-boundary.md)
 - [0010 — Motion assets, parameterised scenes and a reusable library](0010-motion-assets-and-reusable-library.md) (Implemented; live MotionClip deferred)
 - [0011 — A Linux delivery encoder for MP4 export](0011-linux-delivery-encoder.md) (Accepted; x264 in the Linux build only)
-- [0011 — Export frame handoff, hardware colour conversion and zero-copy](0011-export-frame-handoff-and-hardware-colour.md) (Proposed)
 - [0012 — Scene typography, schema version 2 and explicit text boxes](0012-scene-typography-schema-v2.md) (Implemented; version 1 stays readable)
 - [0013 — Scene shape style, schema version 3 (rounded corners and gradients)](0013-scene-shape-style-schema-v3.md) (Implemented; versions 1 and 2 stay readable)
 - [0014 — Custom easing curves in the scene schema](0014-motion-easing-curves.md) (Implemented; versions 1–3 stay readable)
+- [0015 — Export frame handoff, hardware colour conversion and zero-copy](0015-export-frame-handoff-and-hardware-colour.md) (Implemented — option 1 landed 2026-10-27; options 2 and 3 refused)
 
 All records are architecture intent. A later implementation checkpoint must
 provide its own dependency, platform, licensing, test, and migration evidence.
+
+One decision, one number. `0015` was written on 2026-10-27 as `0011` and
+renumbered on 2026-11-12 because a second record took `0011` in the meantime;
+the number that keeps code references resolving stays with the Linux encoder.
 
 Status is part of a record, not a formality. [0006](0006-autonomous-agent-execution-contract.md)
 is marked **Superseded in part** because its mechanism — the checkpoint graph and

@@ -1,7 +1,7 @@
 # Specification — Audio mixer and clock
 
 Status: READY
-Last reviewed: 2026-11-11
+Last reviewed: 2026-11-12
 
 Scope: mixing a block of timeline audio and delivering it on the device clock —
 block cost, chunk lookup, resampling, underrun behaviour and the overrun budget.
@@ -26,9 +26,12 @@ the block deadline, the lookup complexity and the evidence required to claim it.
   release host; measured basis is a mean well under 0.05 ms and zero overruns in a
   sustained run (see Performance).
 - **R2** The mixer MUST locate the chunks that can overlap the block without
-  scanning clips or chunks that cannot. The current implementation keeps an `end`
-  on each `CachedAudioChunk` and uses `partition_point` to find the first chunk
-  that can still overlap, stopping at the first chunk starting after the block.
+  scanning clips or chunks that cannot. Lookup cost MUST follow the number of
+  chunks that actually overlap the block, not the size of the cache, and a block
+  with no overlap MUST cost no scan. The measured mechanism (an `end` on each
+  `CachedAudioChunk` plus `partition_point` to find the first chunk that can still
+  overlap, stopping at the first chunk starting after the block) satisfies this;
+  it is one acceptable implementation, not the contract.
 - **R3** Mixing MUST be sample-exact and independent of block boundaries: the
   cached path and a full chunk scan MUST produce the same output for the same
   window, including a window starting in the middle of a clip.
@@ -128,7 +131,7 @@ the block deadline, the lookup complexity and the evidence required to claim it.
 | AC3 | `crates/or_app_bridge/src/preview.rs::audio_mixer_resamples_at_the_clip_playback_rate` | unit |
 | AC4 | `crates/or_app_bridge/src/preview.rs::audio_chunk_bounds_use_sample_clock_when_exact_rational_difference_overflows` | unit |
 | AC5, AC7 | `crates/or_audio/tests/realtime.rs::device_callback_does_not_allocate` | integration |
-| AC6, AC8 | audio block rows recorded in [reference/export-performance.md](../../../reference/export-performance.md) (three hosts, load run) | measurement |
+| AC6, AC8 | audio block rows recorded in [2026-11-10-preview-and-audio.md](../../../reference/performance/2026-11-10-preview-and-audio.md) (three hosts, load run) | measurement |
 
 ## Non-goals and rejected alternatives
 

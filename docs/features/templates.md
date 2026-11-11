@@ -146,3 +146,8 @@ opens the palette, chooses a style from the picker, reads the plan and cancels
 it. It is the check that the palette entry, the picker copy, the plan review
 and the Cancel path stay reachable; the unit tests cover the plan arithmetic
 and the dialogs in isolation.
+
+## Related
+
+- [../specs/features/templates/spec.md](../specs/features/templates/spec.md) — the normative contract this document describes
+- [templates.md](templates.md)

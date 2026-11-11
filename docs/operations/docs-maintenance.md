@@ -1,6 +1,6 @@
 # Documentation Maintenance
 
-Last reviewed: 2026-11-11
+Last reviewed: 2026-11-12
 
 Scope: the shape of this documentation set, the routing template, the spec system
 and the rules for changing any of it. This is the only place that defines them;
@@ -30,7 +30,11 @@ Rules:
   and superseded plans belong in `docs/archive/`.
 - No duplication, and one canonical location per fact: state it once in its owning
   document and link to it. A second copy must say it is a summary and link back.
-- Every current document starts with a title and `Last reviewed: YYYY-MM-DD`.
+- Every current document under `docs/` starts with a title and
+  `Last reviewed: YYYY-MM-DD`. Repository-policy files outside `docs/`
+  (`README.md`, `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, the pull
+  request template, a fixtures provenance record) keep their own format: they
+  are routed and link-checked, but a date stamp on a policy is not a review.
 - A fact belongs where its reader is: behaviour and quality → a spec; a decision or
   limit → architecture or an ADR; a procedure → operations; a tool option or
   profiling method → reference or platforms; a number plus its environment →
@@ -159,6 +163,22 @@ Do not add a second rule to `AGENTS.md`, and do not restate operational rules th
 
 Archived material is excluded from link and freshness checks: history keeps its
 original paths and dates.
+
+Two groups are routed but stay out of the freshness scope, on purpose:
+
+- **Satellite catalogues.** `tooling/or-agent-workspace/` and
+  `tooling/dsh-or-skills/` are routed from the repository tree, but their indexes
+  use paths relative to their own roots because they ship or install as units.
+  They are reviewed when their own contents change, not against this repository's
+  window.
+- **Peripheral repository files.** `SECURITY.md`, `.github/PULL_REQUEST_TEMPLATE.md`
+  and `crates/or_media/tests/fixtures/README.md` are routed so an agent can find
+  them, but they state a policy, a form and a provenance record rather than a
+  current product claim. Adding a review date to them would be a date stamp with
+  nothing to review, so they are excluded instead of back-dated.
+
+Excluded here does not mean unverified: every routed path is still checked for
+existence by `scripts/check_doc_routing.py`.
 
 ## Language
 

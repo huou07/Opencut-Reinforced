@@ -128,3 +128,4 @@ diarisation, and word-level karaoke timing.
 
 - [editing.md](editing.md)
 - [motionscene.md](motionscene.md) — shares the text path
+- [../specs/features/text-captions/spec.md](../specs/features/text-captions/spec.md) — the normative contract this document describes

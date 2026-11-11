@@ -83,14 +83,15 @@ preview uses a separate software path with SAF descriptors and no audio output.
 
 Export is the one place a frame leaves the GPU in a codec's own layout: the
 hardware H.264 profile receives NV12 planes converted on the GPU, so no CPU
-colour conversion runs per exported frame (ADR 0011). The lossless and VP9
+colour conversion runs per exported frame (ADR 0015). The lossless and VP9
 profiles still read back packed RGBA. Nothing shares a GPU surface with the
 encoder yet — that would need wgpu external-texture support or a second Metal
-compositor, which ADR 0011 refuses.
+compositor, which [ADR 0015](../adr/0015-export-frame-handoff-and-hardware-colour.md) refuses.
 
 ## Related
 
 - ADR 0001 (planes), ADR 0002 (wgpu spine), ADR 0003 (frame ownership)
+- [ADR 0015](../adr/0015-export-frame-handoff-and-hardware-colour.md) (export frame handoff)
 - [control-plane.md](control-plane.md)
 - [media-pipeline.md](media-pipeline.md)
 - [features/preview-playback.md](../features/preview-playback.md)

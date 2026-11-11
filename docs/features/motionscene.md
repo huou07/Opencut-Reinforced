@@ -180,3 +180,4 @@ timeline has no scene clip type: that remains the deferred part.
 - [motion-assets.md](motion-assets.md) — the reusable asset document, classifier and library
 - [text-captions.md](text-captions.md) — shared text path
 - [export.md](export.md) — exporting the combined edit
+- [../specs/features/motionscene/spec.md](../specs/features/motionscene/spec.md) — the normative contract this document describes

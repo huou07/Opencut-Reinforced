@@ -10,6 +10,13 @@ that matter:
 3. every routing entry carries all three fields (name/purpose, when to read,
    filepath), and `AGENTS.md` stays a routing page rather than a runbook.
 
+Two catalogues live in this repository. The project catalogue starts at
+`AGENTS.md` and uses repository-root paths. The assistant workspace under
+`tooling/or-agent-workspace/` is a second catalogue: it ships to an installed
+workspace, so its index uses paths relative to that directory. A satellite root
+below is reached by one repository-root routing entry, and every document under
+it is then reachable through its own index.
+
 Deterministic and dependency-free. Usage:
 
     python3 scripts/check_doc_routing.py              # check this repository
@@ -57,13 +64,43 @@ SKIP_DIRS = {".git", "node_modules", "target", "build", ".dart_tool", ".codegrap
 ROUTING_PAGES = {"AGENTS.md", "README.md"}
 MAX_AGENTS_LINES = 80
 
+# Directories that ship as their own catalogue, with the index that routes them.
+# Paths inside a satellite index are relative to the satellite root, not to the
+# repository root, because the directory is copied out as a unit.
+SATELLITE_INDEXES = {
+    "tooling/or-agent-workspace": "AGENTS.md",
+    "tooling/dsh-or-skills": "README.md",
+}
+
+# Files a satellite index routes but never commits: the app stages them into an
+# installed workspace, and `tooling/or-agent-workspace/build.mjs` treats them as
+# per-install state so one user's copy never ships. Listing them here keeps the
+# entry honest without inventing a file in the repository.
+SATELLITE_STAGED = {"tooling/or-agent-workspace/tools/or"}
+
+
+def satellite_root(doc: Path, root: Path) -> Path | None:
+    """Return the satellite directory that owns `doc`, relative to `root`."""
+    rel = doc.relative_to(root)
+    for directory, index in SATELLITE_INDEXES.items():
+        prefix = Path(directory)
+        if rel.parts[: len(prefix.parts)] == prefix.parts and rel.name == index:
+            return prefix
+    return None
+
 
 def is_routing_page(path: Path) -> bool:
     return path.name in ROUTING_PAGES
 
 
-def routing_entries(text: str, where: Path) -> list[tuple[str, str, str]]:
+def routing_entries(
+    text: str, where: Path, base: Path | None = None
+) -> list[tuple[str, str, str]]:
     """Return (name, when, path) for every routing entry on a routing page.
+
+    `base` is the directory that entry paths are relative to; it is the
+    satellite root when `where` is a satellite index and the repository root
+    otherwise.
 
     Only AGENTS.md and README.md files are routing pages. Their entries are
     either rows under an explicit three-column header (`Name and purpose |
@@ -94,7 +131,11 @@ def routing_entries(text: str, where: Path) -> list[tuple[str, str, str]]:
                 row = TABLE_ROW.match(line)
                 if row:
                     entries.append(
-                        (row.group("name"), row.group("when"), row.group("path").strip())
+                        (
+                            row.group("name"),
+                            row.group("when"),
+                            _resolve_entry(row.group("path").strip(), base),
+                        )
                     )
                 else:
                     entries.append((line, "", ""))
@@ -103,7 +144,13 @@ def routing_entries(text: str, where: Path) -> list[tuple[str, str, str]]:
             in_table = False
         if bullet := BULLET_NAME.match(line):
             if pending:
-                entries.append((pending["name"], pending.get("when", ""), pending.get("path", "")))
+                entries.append(
+                    (
+                        pending["name"],
+                        pending.get("when", ""),
+                        _resolve_entry(pending.get("path", ""), base),
+                    )
+                )
             pending = {"name": bullet.group("name")}
             continue
         if pending is not None:
@@ -115,11 +162,30 @@ def routing_entries(text: str, where: Path) -> list[tuple[str, str, str]]:
                 continue
             if not line.strip():
                 continue
-            entries.append((pending["name"], pending.get("when", ""), pending.get("path", "")))
+            entries.append(
+                (
+                    pending["name"],
+                    pending.get("when", ""),
+                    _resolve_entry(pending.get("path", ""), base),
+                )
+            )
             pending = None
     if pending:
-        entries.append((pending["name"], pending.get("when", ""), pending.get("path", "")))
+        entries.append(
+            (
+                pending["name"],
+                pending.get("when", ""),
+                _resolve_entry(pending.get("path", ""), base),
+            )
+        )
     return entries
+
+
+def _resolve_entry(path: str, base: Path | None) -> str:
+    """Prefix a satellite-relative entry path with the satellite directory."""
+    if base is None or not path:
+        return path
+    return (base / path).as_posix()
 
 
 def walk(root: Path) -> tuple[dict[Path, list[tuple[str, str, str]]], set[Path], list[str]]:
@@ -134,7 +200,8 @@ def walk(root: Path) -> tuple[dict[Path, list[tuple[str, str, str]]], set[Path],
             continue
         reachable.add(doc)
         text = doc.read_text(errors="replace")
-        entries = routing_entries(text, doc)
+        satellite = satellite_root(doc, root)
+        entries = routing_entries(text, doc, satellite)
         if entries:
             routed[doc] = entries
         for name, when, path in entries:
@@ -142,7 +209,7 @@ def walk(root: Path) -> tuple[dict[Path, list[tuple[str, str, str]]], set[Path],
                 errors.append(f"{doc.relative_to(root)}: incomplete routing entry {name!r}")
                 continue
             target = root / path
-            if not target.exists():
+            if not target.exists() and path not in SATELLITE_STAGED:
                 errors.append(f"{doc.relative_to(root)}: path does not exist: {path}")
                 continue
             if target.suffix in {".md", ".markdown"}:
@@ -156,10 +223,13 @@ def walk(root: Path) -> tuple[dict[Path, list[tuple[str, str, str]]], set[Path],
                 target.relative_to(root)
             except ValueError:
                 continue
-            if target.suffix in {".md", ".markdown"} and target.parts[
-                len(root.parts) : len(root.parts) + 1
-            ] == ("docs",):
+            if target.suffix in {".md", ".markdown"}:
                 queue.append(target)
+    for directory in SATELLITE_INDEXES:
+        index = root / directory / SATELLITE_INDEXES[directory]
+        if index in reachable:
+            for doc in sorted((root / directory).rglob("*.md")):
+                reachable.add(doc)
     return routed, reachable, errors
 
 

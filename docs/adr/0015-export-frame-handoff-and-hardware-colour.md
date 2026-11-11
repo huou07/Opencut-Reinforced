@@ -1,7 +1,9 @@
-# ADR 0011 — Export frame handoff, hardware colour conversion and zero-copy
+# ADR 0015 — Export frame handoff, hardware colour conversion and zero-copy
 
 - Status: Implemented — option 1 landed 2026-10-27; options 2 and 3 refused
 - Date: 2026-10-27
+- Renumbered: 0011 → 0015 on 2026-11-12. The Linux delivery-encoder record keeps
+  0011 because code, build scripts and documentation link that filename directly.
 
 This record answers one question before any code is written for it: how a
 rendered frame should reach the encoder on Apple silicon, and whether the

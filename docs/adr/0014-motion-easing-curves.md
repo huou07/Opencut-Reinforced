@@ -2,6 +2,8 @@
 
 Status: Implemented (schema version 4, 2026-11-06)
 
+Date: 2026-11-06
+
 ## Context
 
 Schema versions 1–3 offered four named easings — `linear`, `ease_in`,

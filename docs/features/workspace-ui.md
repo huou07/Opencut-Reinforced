@@ -258,3 +258,4 @@ file holds. A version-1 settings file opens in guided mode.
 - [editing.md](editing.md)
 - [design/design-language.md](../design/design-language.md)
 - [operations/ui-harness.md](../operations/ui-harness.md)
+- [../specs/features/workspace-ui/spec.md](../specs/features/workspace-ui/spec.md) — the normative contract this document describes

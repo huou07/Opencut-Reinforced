@@ -1,0 +1,210 @@
+# Specification — MotionScene
+
+Status: READY
+Last reviewed: 2026-11-12
+
+Scope: the `.ormotion.json` document, its validation and evaluation, the raster
+path from a scene to a still or a video file, and the bounds that keep an
+untrusted scene finite. It does not govern the reusable motion-asset library
+([motion-assets.md](../../../features/motion-assets.md), ADR 0010) or the
+compositor that carries the materialised clip
+([renderer spec](../../components/renderer/spec.md)).
+
+Owning documents: [motionscene.md](../../../features/motionscene.md).
+Rationale: [ADR 0007](../../../adr/0007-declarative-motion-scenes-and-procedural-isolation.md);
+schema additions [ADR 0012](../../../adr/0012-scene-typography-schema-v2.md),
+[ADR 0013](../../../adr/0013-scene-shape-style-schema-v3.md),
+[ADR 0014](../../../adr/0014-motion-easing-curves.md).
+Implementation: `crates/or_motion` (document, parse, validate, inspect),
+`crates/or_render/src/motion.rs` (raster and frame iteration),
+`crates/or_app_bridge/src/api/motion.rs`, `crates/or_cli` (`or motion …`).
+
+## Purpose
+
+Turn source-shaped or hand-written scene data into a short, deterministic
+illustration that can be previewed, materialised, inserted as an ordinary clip and
+exported — with no executable payload and no model call.
+
+## User-visible behaviour
+
+- The Motion panel lists starters and saved assets, previews a scene as a still,
+  edits typography and shape style through typed operations, and inserts the
+  result as a video clip.
+- Opening a `.ormotion.json` inspects and validates it; an invalid scene reports
+  its diagnostics instead of rendering something approximate.
+- A materialised clip behaves like any other clip: trim, split, move, save,
+  export.
+- Re-rendering never silently replaces a canonical media item.
+
+## Requirements
+
+- **R1** A scene is declarative and non-executable: no script, shader, HTTP,
+  environment, glob, shell, provider or hidden font lookup, and evaluation makes
+  zero model calls.
+- **R2** The envelope is `format`, `schema_version`, a UUIDv4 `scene_id`, `name`,
+  exact `duration`, `canvas`, typed `assets`, `nodes`, `animations` and an
+  optional `camera`. Schema 4 is current; version 1, 2 and 3 documents still parse
+  and render identically.
+- **R3** Time is non-negative finite rational on a half-open `[0, duration)` local
+  timeline with exact-time random access.
+- **R4** The primitive set is closed: `Group`, `Text`, `Rectangle`, `Ellipse`,
+  `Arrow`, `Image`. A kind the renderer cannot draw is rejected, never accepted
+  and ignored.
+- **R5** Animation is typed (translation, scale, rotation, opacity, bounded
+  geometry, supported fill/stroke) with a small named easing set plus an optional
+  CSS-style cubic-Bézier `easing_curve` `[p1x, p1y, p2x, p2y]` whose x components
+  stay in `0..=1`. A malformed curve is refused with `MOTION_INVALID_EASING_CURVE`.
+- **R6** The named easings are `linear`, `ease_in`, `ease_out`, `ease_in_out`,
+  `ease_out_back`, `ease_out_bounce`; the last two are closed-form so evaluation
+  stays deterministic and overshoot needs no simulation step.
+- **R7** The optional camera carries `pan_x`, `pan_y`, `zoom` (0.25–4) and
+  `rotation_degrees` keyframes with the same easing set; absent camera means
+  identity, and an asset may carry the camera body.
+- **R8** Text uses the shared bundled-font path: ASCII defaults to Inter, a line
+  containing non-ASCII defaults to Be Vietnam Pro. Only the two bundled OFL faces
+  exist and a scene cannot name a font it does not ship. Per-node typography
+  (`font`, `font_weight`, `text_align`, `line_height`, `letter_spacing`) is edited
+  only through typed operations; absent fields keep the earlier behaviour.
+- **R9** A text node's `size` is an explicit box: width caps the measured line,
+  height bounds the block, the block anchors at the box top. Without a box the
+  line is measured against the canvas and shrunk (to no less than 60 % of the
+  requested size) or wrapped before rasterising.
+- **R10** A rectangle may set `corner_radius` (clamped to half the shorter side
+  when drawn) and any shape a two-stop `gradient` replacing its flat fill across
+  the node's own box; out-of-range values are refused
+  (`MOTION_INVALID_CORNER_RADIUS`, `MOTION_INVALID_GRADIENT`) and a non-shape is
+  refused with `MOTION_EDIT_NOT_SHAPE`.
+- **R11** Image nodes draw a decoded PNG asset resolved relative to the scene file
+  with a 16 MiB encoded / 64 megapixel bound; a missing image keeps a visible
+  placeholder.
+- **R12** Any randomness is explicit and seeded from scene/source identity;
+  otherwise evaluation is deterministic, and the same scene produces the same
+  frames byte for byte at the same revision.
+- **R13** Rasterisation is the CPU pass into one RGBA layer, which then takes an
+  ordinary path: a PNG still for the panel, or the shared encoder for a
+  materialised file. A motion scene reaches the compositor only after
+  materialisation, as an ordinary video clip.
+- **R14** Frame sequences come from a bounded worker pool: one core left to the
+  visiting writer, at most 16 threads, at most 192 MiB of finished canvases ahead
+  of the writer. Frames reach the writer in index order and are byte-identical to
+  a one-thread sweep.
+- **R15** Bounds: `MAX_MOTION_SCENE_BYTES` 4 MiB, `MAX_MOTION_NODES` 4096,
+  `MAX_MOTION_NODE_DEPTH` 16, `MAX_MOTION_ANIMATIONS` 4096,
+  `MAX_MOTION_KEYFRAMES` 4096, `MAX_MOTION_TEXT_BYTES` 64 KiB,
+  `MAX_MOTION_CANVAS_PIXELS` 16 384², `MAX_MOTION_FRAMES` 200 000.
+- **R16** Materialisation renders persistent generated media, preserves source and
+  asset provenance, registers it through the ordinary media commands and inserts
+  ordinary clips. A re-render never silently replaces an existing canonical
+  `MediaId`, and a timeline-referenced asset is never treated as disposable cache.
+- **R17** `materialize` and `publish` require a live app because the CLI ships no
+  FFmpeg libraries; `publish` is library save + render + import + insert through
+  ordinary validated commands.
+- **R18** The four bundled starters validate in CI and are copied into the motion
+  library on every use, so an app update ships corrected starter content.
+
+## Data model and invariants
+
+- `MotionScene`, `MotionCanvas`, `MotionNode`, `MotionAnimation`,
+  `MotionKeyframe`, `MotionCamera`, `MotionAsset` are the typed document; the
+  parser rejects unknown fields rather than ignoring them.
+- A scene's duration is exact and finite; every keyframe time lies inside it.
+- `scene_id` is a UUIDv4 and identifies the scene, not a project.
+- Gradient and corner radius are optional; absent means the earlier look.
+- Generated media carries its provenance record
+  ([external-tools spec](../external-tools/spec.md) R13–R14).
+
+## Component responsibilities and contracts
+
+- `or_motion` owns parse, validate, inspect and the typed edit operations; it has
+  no renderer and no FFmpeg dependency.
+- `or_render::motion` owns rasterisation, frame iteration and PNG encoding.
+- `or_app_bridge` owns materialisation and the panel's preview call.
+- The panel and CLI never mutate a scene by hand; they issue typed operations.
+
+## Errors, cancellation and recovery
+
+- Diagnostics name the offending node and the code (`MOTION_INVALID_EASING_CURVE`,
+  `MOTION_INVALID_CORNER_RADIUS`, `MOTION_INVALID_GRADIENT`,
+  `MOTION_EDIT_NOT_TEXT`, `MOTION_EDIT_NOT_SHAPE`).
+- A cancelled materialisation leaves no half-written media item in the project.
+- An existing canonical media item is never replaced by a re-render; the person is
+  offered a new item instead.
+
+## Performance and resources
+
+- A 1080p scene rasterises on the CPU inside the render budget; parallel frame
+  generation changes wall time only, never bytes (R14).
+- Memory is bounded by the in-flight canvas cap (R14) and the canvas-pixel cap
+  (R15), so a hostile canvas cannot allocate unbounded memory.
+- No measured end-to-end scene throughput is claimed here; measured numbers live
+  with the renderer's campaign pages, and the MotionScene-specific cost rows are
+  recorded in `docs/reference/quality.md`.
+
+## Cross-platform behaviour
+
+- The CPU rasteriser and the bundled fonts are shared, so a scene renders
+  identically on macOS, Linux and Windows.
+- Starter validation runs on every host; the materialisation journey is proven on
+  macOS and is **UNVERIFIED** end to end on Linux and Windows.
+- GPU rasterisation of a scene is not implemented and not claimed.
+
+## Acceptance criteria
+
+- **AC1** Every bundled starter parses and validates.
+- **AC2** A scene evaluates deterministically in document order, and an animation
+  holds its last value outside its keyframes.
+- **AC3** A malformed `easing_curve`, an out-of-range corner radius and an invalid
+  gradient are each refused with their specific code.
+- **AC4** Evaluation reads no asset and no font, and a remote asset is refused.
+- **AC5** A time outside `[0, duration)` is refused rather than clamped.
+- **AC6** A scene over any bound in R15, a duplicate node id, nesting past the
+  depth limit and an animation naming a missing node are each refused, and an
+  invalid scene is never partially drawn.
+- **AC7** The same scene produces byte-identical frames for a multi-thread and a
+  single-thread sweep.
+- **AC8** A materialised clip is an ordinary clip that trims, splits, saves and
+  exports.
+- **AC9** A re-render does not replace an existing canonical media item.
+- **AC10** `or motion materialize` without a live app fails with the reason.
+
+## Test mapping
+
+| Criterion | Check | Kind |
+|---|---|---|
+| AC1 | `crates/or_motion/tests/starter_scenes.rs::every_bundled_starter_parses_and_validates` | integration |
+| AC2 | `crates/or_motion/src/lib.rs::{evaluation_is_deterministic_and_in_document_order, animation_resolves_by_property_and_holds_outside_its_keyframes, translation_scale_and_geometry_animate_onto_the_instruction, both_new_easings_round_trip_through_scene_json, the_easing_set_is_closed_form_and_bounded, the_overshoot_curves_overshoot_and_settle}` | unit |
+| AC3 | `crates/or_motion/src/lib.rs::{a_curve_with_an_x_component_outside_the_unit_range_is_refused, a_curve_solves_its_ends_exactly_and_never_runs_backwards}`; corner-radius and gradient tests in `crates/or_motion/src/edit.rs` | unit |
+| AC4 | `crates/or_motion/src/lib.rs::{evaluation_reads_no_asset_and_no_font, a_remote_asset_is_refused_because_rendering_never_fetches}` | unit |
+| AC5 | `crates/or_motion/src/lib.rs::{a_time_outside_the_half_open_interval_is_refused_rather_than_clamped, a_keyframe_past_the_duration_is_out_of_range}` | unit |
+| AC6 | `crates/or_motion/src/lib.rs::{an_oversized_or_foreign_document_is_refused_before_its_contents_matter, diagnostics_name_the_exact_path_of_every_problem, a_duplicate_node_id_anywhere_in_the_tree_is_refused, nesting_past_the_depth_limit_is_reported_rather_than_recursed_through, an_animation_naming_a_missing_node_or_repeating_a_property_is_refused, an_invalid_scene_is_refused_instead_of_partially_drawn}` | unit |
+| AC7 | `crates/or_render/tests/motion_raster_time.rs::motion_raster_time` (thread sweep, distribution of per-frame cost) | integration |
+| AC8 | `scripts/ui_scenarios/motion-*.json` journeys; `apps/or_app/test/motion_library_test.dart` (27 tests) | journey + widget |
+| AC9 | `crates/or_app_bridge/src/api/motion.rs` materialisation tests | unit |
+| AC10 | `crates/or_cli` motion verb tests | integration |
+
+Recorded test gaps: no per-version golden-frame comparison is automated beyond
+parse-and-validate; byte-identity across thread counts is asserted by the raster
+cost test's own comparison but not re-asserted through materialisation on all
+three hosts; no Linux or Windows materialisation journey is recorded.
+
+## Non-goals and rejected alternatives
+
+- Live `MotionClip` in the timeline without a separate schema/architecture gate;
+  WebMotion; Remotion or Motion Canvas as runtimes; generative motion providers.
+- GPU rasterisation of a scene.
+- Rejected: accepting an unimplemented primitive and rendering nothing (it would
+  make a scene lie); executing any code or expression from a scene; resolving
+  fonts from the system or the network.
+
+## Open decisions
+
+- **Per-version golden frames.** v1 to v4 are asserted to parse and render
+  identically by unit tests, but no golden frame per version exists. Whether
+  byte-exact goldens are stable enough across hosts to commit is undecided; a
+  perceptual threshold would be the alternative.
+- **Materialisation byte identity.** The raster pool is byte-identical to a
+  one-thread sweep in the cost test, but that identity is not re-asserted through
+  materialisation on all three hosts.
+- **Cross-platform journeys.** Linux and Windows materialisation is UNVERIFIED.
+- **Live scene clips.** Whether the timeline should ever hold a scene clip instead
+  of materialised video is deferred to a separate architecture decision.

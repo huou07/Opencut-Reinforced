@@ -269,3 +269,4 @@ them. Android has no assistant: the desktop process boundary is explicit.
 - [motionscene.md](motionscene.md)
 - [control-plane.md](../architecture/control-plane.md)
 - [security-boundaries.md](../architecture/security-boundaries.md)
+- [../specs/features/assistant/spec.md](../specs/features/assistant/spec.md) — the normative contract this document describes

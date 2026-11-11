@@ -100,9 +100,9 @@ deadlocking.
 ## Performance and resources
 
 Measurements are recorded in
-[reference/export-performance.md](../../../reference/export-performance.md) under
-"Preview and audio at this revision"; the requirement is stated here and the
-numbers there are the current basis, not a permanent target.
+[reference/performance/2026-11-11-webm-writer.md](../../../reference/performance/2026-11-11-webm-writer.md)
+under "Preview and audio at this revision"; the requirement is stated here and
+the numbers there are the current basis, not a permanent target.
 
 - **P1** Frame pacing on the reference 1920×1080 30 fps workload at a release
   build MUST NOT fall below the sequence rate in a steady-state run of at least

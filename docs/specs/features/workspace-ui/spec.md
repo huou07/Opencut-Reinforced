@@ -1,0 +1,184 @@
+# Specification — Workspace and UI shell
+
+Status: READY
+Last reviewed: 2026-11-12
+
+Scope: the shell slots and destinations, the editor layout, the Library, Settings,
+guided mode, and the interaction rules that every user-visible surface must obey.
+It does not govern the visual language
+([design-language.md](../../../design/design-language.md)), the individual
+behaviours asserted in [ux-invariants.md](../../../design/ux-invariants.md), or
+the transport and editing surfaces already specced elsewhere.
+
+Owning documents: [workspace-ui.md](../../../features/workspace-ui.md).
+Implementation: `apps/or_app/lib/` (shell, panels, inspector, timeline widgets,
+palette, menus), `apps/or_app/lib/library/` (templates, text presets, sound
+library, usage guide), `apps/or_app/test/`.
+
+## Purpose
+
+Every capability must be reachable, visible and honest about availability; the
+shell must keep presentation state only, so no second editable project model can
+grow in Dart.
+
+## User-visible behaviour
+
+- Four project-independent destinations (Home, Projects, Library, Settings) live
+  in one rail; the editor replaces the workspace once a project opens.
+- First run explains the app in three sentences with three actions, states the
+  measured host facts, and never opens a modal tour. `Show the Introduction`
+  restores it.
+- The Library is a real catalogue with four tabs (Templates, Text, Sound, Guide).
+- The editor has one bar per zone, a tabbed library, a centre viewer, a right rail
+  with the Assistant and an optional advanced Inspector, and one timeline control
+  row.
+- Guided mode changes what is shown, never what is possible.
+
+## Requirements
+
+- **R1** Flutter holds presentation state only: navigation, panel layout,
+  selection, input and bounded read-model caches. A second editable project model
+  in Dart is a defect.
+- **R2** Every visible action either works or is visibly unavailable with its
+  reason; a silent no-op or a dead entry is a defect.
+- **R3** A permanent new shell region needs justification; new features reuse an
+  existing slot or a dialog/sheet.
+- **R4** The first-run panel is shown until the person starts a project or
+  dismisses it, its dismissal is stored beside the other preferences, an
+  unreadable preference file shows it again, and the palette can restore it.
+- **R5** Host facts (platform, build, processors, memory, free space on the export
+  volume, export formats the linked encoder opens) are measured, and a line is
+  absent until it has been measured — never guessed.
+- **R6** A template never bundles media and never asks for a frame rate it already
+  supplies; text overlays become ordinary text clips.
+- **R7** Library sound presets are real 16-bit PCM WAV files imported through the
+  ordinary media command; the Library is not a second media path.
+- **R8** The shortcut sheet is generated from the same map the shell dispatches,
+  and a bound key without a printed row fails the test suite.
+- **R9** Keyboard and pointer reach the same actions; every gesture dispatches one
+  command; simple and advanced are visibility preferences over one state and one
+  command set.
+- **R10** Shortcuts never fire while a text field holds focus.
+- **R11** The compact layout exposes the same semantics as the desktop rail, with
+  selection carried by fill and border rather than colour alone; the editor stacks
+  below 980 px and reaches every tool through the dock sheet.
+- **R12** The menu bar renders from one description: the native macOS bar and the
+  in-window bar on Windows and Linux disable the same entries under the same
+  conditions.
+- **R13** Guided mode is a stored preference (a version-1 settings file opens in
+  guided mode) and only changes presentation: the next-step hint, export by
+  intent over the same three profiles, and composition guides painted in Flutter
+  after presentation and never written into an exported frame.
+- **R14** Settings owns resources and updates: the runtime check, the speech-model
+  manager, the release check (download to Downloads and open — never silently
+  replace the app), the measured This machine and Export formats panels, the
+  companion-tool list, and the performance plan that names the chosen encoder and
+  any fallback.
+- **R15** Optional components follow install/repair/remove, where remove deletes
+  only files recorded in `<runtime>/.or-speech-install.json`; a hand-copied runtime
+  refuses removal.
+- **R16** Status and error feedback go through the shared snackbar, not per-screen
+  widgets.
+- **R17** An unreadable or missing asset never leaves a blank surface: the Library
+  and the guide state what is missing and offer the fix.
+
+## Data model and invariants
+
+- Preference stores: `welcome.json` (first-run dismissal), `editor-settings.json`
+  (guided mode, guides, inspector visibility, performance mode and overrides),
+  `narration-settings.json`, and the assistant settings store. Each is versioned
+  and tolerant of an older version.
+- Read models are bounded caches; they are refreshed from project reads and never
+  become a source of truth.
+- The guide's shortcut rows are derived from the platform seam (`Cmd` on macOS,
+  `Ctrl` elsewhere), not hard-coded per screen.
+
+## Component responsibilities and contracts
+
+- The shell owns slots, destinations, the palette, the menu description and the
+  single `Shortcuts`/`Actions` map.
+- Panels own a bounded read view of one concern and dispatch commands.
+- `apps/or_app/lib/library/` owns catalogue data (templates, text presets, sound
+  synthesis, usage guide) and never project state.
+
+## Errors, cancellation and recovery
+
+- A failed measurement is reported as unmeasured, not as zero.
+- A failed export or import leaves the surface usable and states the reason.
+- A dialog that cannot complete (for example recording) will not close silently;
+  it says why, and teardown stops the capture.
+- An action that needs a project is unavailable with the reason before it is
+  attempted.
+
+## Performance and resources
+
+- First-frame host facts are measured once and reused for Settings and the export
+  dialog; the UI must not block the first frame to collect them.
+- The panel refresh budget is the preview tick; a panel that rebuilds on every
+  frame is a defect.
+- Bounded read-model pages (100 items) keep a large project from being materialised
+  into Python-free but still expensive widget trees.
+
+## Cross-platform behaviour
+
+- macOS, Windows and Linux share one Dart implementation; only the platform seam
+  (shortcut labels, menu bar rendering, file dialogs) branches.
+- The compact layout applies to narrow windows on every desktop, not to a named
+  platform.
+- Android is not a release target; the shell code that exists there is not claimed
+  as verified.
+
+## Acceptance criteria
+
+- **AC1** Every shell entry opens a real surface; no entry is a placeholder.
+- **AC2** An action needing a project is unavailable with its reason, never a
+  silent no-op.
+- **AC3** The shortcut sheet lists every bound key, and `shortcut_sheet_test.dart`
+  fails when a binding lacks a row.
+- **AC4** A shortcut does not fire while a text field has focus.
+- **AC5** The compact layout keeps every tool reachable through the dock sheet.
+- **AC6** The menu bar disables the same entries on every platform under the same
+  conditions.
+- **AC7** A template creates a project without media and without asking for a
+  frame rate, and its overlays are ordinary text clips.
+- **AC8** A Library sound preset imports as real media through the media command.
+- **AC9** Guided mode toggles only presentation, and composition guides never
+  appear in an exported file.
+- **AC10** Removing an optional component deletes only its recorded files, and a
+  hand-copied runtime is refused.
+
+## Test mapping
+
+| Criterion | Check | Kind |
+|---|---|---|
+| AC1, AC2 | `apps/or_app/test/library_screen_test.dart` (18), `widget_test.dart` | widget |
+| AC3, AC4 | `apps/or_app/test/shortcut_sheet_test.dart`; `apps/or_app/test/library_catalog_test.dart::shortcut rows do not hard-code one desktop modifier` | widget |
+| AC5 | `scripts/ui_scenarios/compact-editor-journey.json` | journey |
+| AC6 | `apps/or_app/test/platform_copy_test.dart`; menu tests | widget |
+| AC7 | `apps/or_app/test/library_catalog_test.dart::every template has a unique id and a usable canvas`, `::every starter overlay resolves to a text preset`; `library_template_previews_test.dart` (3) | widget |
+| AC8 | `apps/or_app/test/library_catalog_test.dart::renders a real 16-bit mono PCM WAV at the requested rate`, `::is deterministic and audible but never clips` | widget |
+| AC9 | `apps/or_app/test/guided_steps_test.dart`; `scripts/ui_scenarios` guided journeys | widget + journey |
+| AC10 | Settings resources tests; `scripts/check-repo.sh` staging rules | widget + gate |
+
+Recorded test gaps: no automated assertion that every palette entry opens a
+surface (the check is a manual sweep plus the no-dead-control invariant); first-run
+measurement paths are not exercised on a machine with a failing probe.
+
+## Non-goals and rejected alternatives
+
+- No plugin framework for features; a lightweight static descriptor is enough.
+- No second navigation model for compact windows.
+- Rejected: a per-screen snackbar, a modal first-run tour, a hard-coded shortcut
+  table in the guide, a Library that writes project files directly.
+
+## Open decisions
+
+- **Palette coverage.** R2 forbids a dead entry, but no automated check walks every
+  palette entry and asserts it opens a surface; today it is a manual sweep plus
+  the no-dead-control widget tests. A descriptor-driven test that resolves every
+  registered entry would answer it.
+- **First-run failure path.** The host-facts path when a probe fails is not
+  exercised on a machine where the probe can fail. A fake capability reporter
+  injected into the first-run panel would answer it.
+- **Compact-layout coverage.** The 980 px stacking rule has one journey; whether
+  every tool needs its own compact case is undecided.

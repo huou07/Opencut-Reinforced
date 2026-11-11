@@ -1,6 +1,6 @@
 # Evidence — routing
 
-Last reviewed: 2026-11-11
+Last reviewed: 2026-11-12
 
 Scope: dated receipts, measurements, verification claims and investigation history.
 Everything here is a record of what was observed at a revision, on a host, at a
@@ -11,6 +11,7 @@ time. It is not a work selector and not a contract — current requirements are 
 
 | Name and purpose | When to read | Filepath |
 |---|---|---|
+| 2026-11-12 documentation corrective pass — the audit, the export-performance split, the ADR renumber, the nine new specs and the gate results | You need the reasoning and the numbers behind a 2026-11-12 documentation change | `docs/evidence/2026-11-12/documentation-corrective-pass.md` |
 | Claims — schema and rules for committed verification claim records | You are recording, auditing or superseding a hosted verification claim | `docs/evidence/claims/README.md` |
 | 2026-11-11 performance mission checkpoint — the session's original measurements, rejected experiments and open states | You need the raw record behind a 2026-11-11 row before the durable copies were written | `docs/evidence/2026-11-11/performance-mission-checkpoint.md` |
 | 2026-11-10 local-perfection checkpoint — the state and findings of that pass | You need that pass's detail | `docs/evidence/2026-11-10/local-perfection-checkpoint.md` |

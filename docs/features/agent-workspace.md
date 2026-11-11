@@ -180,3 +180,4 @@ they are capture or provider surfaces, not project edits.
 - [motionscene.md](motionscene.md)
 - [skills.md](../operations/skills.md)
 - [security-boundaries.md](../architecture/security-boundaries.md)
+- [../specs/features/agent-workspace/spec.md](../specs/features/agent-workspace/spec.md) — the normative contract this document describes

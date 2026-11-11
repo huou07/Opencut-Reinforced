@@ -1,6 +1,6 @@
 # Quality Bar
 
-Last reviewed: 2026-11-09
+Last reviewed: 2026-11-12
 
 Scope: the attributes OR holds itself to, how each is measured, and which gaps
 are known. The current runtime target is the local macOS app on the owner's M5
@@ -397,46 +397,11 @@ FFmpeg frame: 3.1 MB of planes replaces all of that.
 
 ### Measured dead ends (2026-10-27)
 
-Four candidates were measured on the same host and refused; recording them stops
-the next attempt from repeating the work:
-
-- **Assembly.** A local FFmpeg 8.1.3 built without `--disable-asm` decoded the
-  same 1080p H.264 clip at 310.9 fps against 308.8 fps for the shipped
-  `--disable-asm` build, and `yuv420p`→BGRA conversion came out within noise of a
-  NEON build. The cost of that conversion is memory traffic, not missing SIMD, so
-  the flag buys nothing at this size. **Superseded in part on 2026-11-11:** this
-  holds for decode and for `yuv420p`→BGRA, but not for the RGBA→YUV420P pass on
-  the WebM/MP4 writer. Measured idle, the shipped build converts a 1080p frame
-  in 4.63 ms against 1.63 ms for an asm-enabled build (11.08 ms against 3.07 ms
-  on a loaded host) — the same 2.8× on the single hottest stage. See
-  `docs/reference/export-performance.md`, "2026-11-11 — the writer thread was the
-  WebM serializer".
-- **Assembly on Windows (2026-11-07).** A local FFmpeg 8.1.3 for MSVC with
-  `--disable-asm` removed decoded the same 1080p H.264 clip to NV12 at 218.8,
-  221.7 and 220.2 fps against 211.7 and 213.3 fps for the shipped
-  `--disable-asm` DLLs on the Windows host (Intel Core 5 120U, 12 threads, 300
-  frames). That ~4% is inside the gap to the Debian host (768.6 fps NV12, 20
-  CPUs), which the host's 14-core i5-13500T explains, not the flag: Debian's
-  packaged build also ships `--disable-asm` and still decodes at 768.6. The
-  ad-hoc build also aborted the full export path with `0xC0000005`, so it was not
-  adopted; the shipped flag stays.
-- **VideoToolbox decode.** Software 1080p H.264 decode already runs at 309 fps
-  and spends 0.97 CPU-seconds on ten seconds of video — about a tenth of one
-  core. VideoToolbox would remove most of that tenth, and the vendored build does
-  not ship a hardware decoder; the plumbing needs raw `AVCodecContext` handling
-  outside the safe binding. Not worth it at 1080p; revisit at 4K or HEVC.
-- **Encoder thread count.** VP9 exports at 0, 4, 8 and 10 explicit threads land
-  within 3.44–3.56 s of each other on the same 90-frame workload, because
-  libvpx's own threading already scales through the frame budget. Setting a
-  thread count changed nothing worth keeping.
-- **Higher VP9 quality.** `deadline=good, cpu-used=4, crf=32` raises SSIM from
-  0.9778 to 0.9811 on a 1080p clip but costs 4.6× the encode time (355 → 76.5
-  frames/s) and about 10% of end-to-end wall time. The delivery defaults stay as
-  they are until an export-quality decision asks for that trade.
-
-What is left for the GPU is MotionScene rasterisation, which is still a CPU
-rasteriser, and zero-copy surfaces between the renderer and the encoder. Both are
-their own increments with their own evidence.
+Five candidates were measured on the same host and refused. They are recorded in
+one place so the next attempt does not repeat the work:
+[performance/rejected-experiments.md](performance/rejected-experiments.md#measured-dead-ends-2026-10-27).
+One of them — the assembly finding — is superseded in part by the 2026-11-11
+measurement that made `--disable-asm` a 2.8x cost on the writer's conversion.
 
 ## Seam sizes (2026-10-30, round 188)
 

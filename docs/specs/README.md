@@ -1,6 +1,6 @@
 # Specifications
 
-Last reviewed: 2026-11-11
+Last reviewed: 2026-11-12
 
 Scope: the normative contract system — what a `spec.md` is, where it lives, how
 to write one, and the status of every capability. A spec states what the product
@@ -158,14 +158,16 @@ named document and is listed so the gap is visible.
 | [Export](features/export/spec.md) | READY | profile, encoder and staging contract implemented; artifacts probed independently |
 | [Media import](features/media-import/spec.md) | READY | probe matrix, refusal codes and import batch behaviour implemented and journey-tested |
 | [Project lifecycle](features/project-lifecycle/spec.md) | READY | save, recovery, conflict and migration contract implemented and tested |
-| Captions and text | NOT_STARTED | contract is stated in [features/text-captions.md](../features/text-captions.md); no acceptance criteria are defined for the SRT/WebVTT round trip yet |
-| Effects, colour and audio controls | NEEDS_EVIDENCE | the closed effect set is documented, but no picture-quality threshold exists for effects beyond the preview/export parity lane |
-| Assistant panel and plans | NOT_STARTED | behaviour is documented in [features/assistant.md](../features/assistant.md) and [features/assistant-plans.md](../features/assistant-plans.md) |
-| Workspace and UI shell | NOT_STARTED | invariants exist in [design/ux-invariants.md](../design/ux-invariants.md); a spec would restate them until the interaction contract is separated from the visual one |
-| MotionScene and motion assets | NOT_STARTED | deterministic rendering contract is documented in [features/motionscene.md](../features/motionscene.md) |
-| Templates | NOT_STARTED | plan review and write behaviour documented in [features/templates.md](../features/templates.md) |
-| External tools | NOT_STARTED | detection and launch contract documented in [features/external-tools.md](../features/external-tools.md) |
-| Agent workspace | NOT_STARTED | installed workspace contract documented in [features/agent-workspace.md](../features/agent-workspace.md) |
+| [Captions and text](features/text-captions/spec.md) | READY | bounds, import/export refusal codes and transcription provenance are implemented and tested |
+| [Effects, colour and audio controls](features/effects-audio/spec.md) | READY | closed effect set, keyframe and ducking rules and the noise gate are implemented and tested |
+| [Assistant panel](features/assistant/spec.md) | READY | ACP contract, states, bounds and the runtime-vs-mutation split are implemented |
+| [Assistant edit plans](features/assistant-plans/spec.md) | READY | the `or.edit-plan/1` parser and the per-clip write path are implemented and tested |
+| [Workspace and UI shell](features/workspace-ui/spec.md) | READY | shell, library, settings and interaction rules are implemented and guarded by widget tests |
+| [MotionScene](features/motionscene/spec.md) | READY | declarative document, bounds and the deterministic raster path are implemented and tested |
+| [Templates](features/templates/spec.md) | READY | the three kinds, the plan review and the apply path are implemented and tested |
+| [Companion tools](features/external-tools/spec.md) | READY | catalog states, spawn bounds and provenance are implemented and tested |
+| [Installed agent workspace](features/agent-workspace/spec.md) | READY | bundle install, versioned refresh and project binding are implemented and tested |
+| Motion assets | DRAFT | the reusable asset document and library exist ([features/motion-assets.md](../features/motion-assets.md)); a normative spec would repeat ADR 0010 until the deferred live-clip gate is decided |
 
 ### Components
 

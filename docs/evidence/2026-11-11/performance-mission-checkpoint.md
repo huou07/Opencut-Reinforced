@@ -10,13 +10,13 @@ runs, the trace output and the per-item status table. The durable copies are:
 
 | Subject | Durable document |
 |---|---|
-| Audio mixer chunk index (`CachedAudioChunk.end` + `partition_point`) | `docs/specs/components/audio-mixer/spec.md`, `docs/reference/export-performance.md` ("Preview and audio at this revision") |
-| WebM writer prep thread | `docs/specs/components/encoder/spec.md`, `docs/reference/export-performance.md` ("the writer thread was the WebM serializer") |
+| Audio mixer chunk index (`CachedAudioChunk.end` + `partition_point`) | `docs/specs/components/audio-mixer/spec.md`, `docs/reference/performance/2026-11-10-preview-and-audio.md` ("Preview at the final revision") |
+| WebM writer prep thread | `docs/specs/components/encoder/spec.md`, `docs/reference/performance/2026-11-11-webm-writer.md` |
 | Windows session-0 throttling | `docs/platforms/windows/performance/profiling.md`, `docs/operations/local-lab.md` |
 | macOS host-load trap | `docs/platforms/macos/performance/profiling.md` |
 | `--disable-asm` shipped-lane defect | `docs/specs/features/export/spec.md` (open defect), `docs/platforms/windows/performance/profiling.md` |
 | Stage ladders per host | `docs/platforms/<os>/performance/profiling.md` |
-| Rejected encoder, decode and copy experiments | `docs/reference/export-performance.md` ("Rejected at 2026-11-11, with the numbers") |
+| Rejected encoder, decode and copy experiments | `docs/reference/performance/rejected-experiments.md` |
 | Windows zero-copy texture, DEFERRED | `docs/platforms/windows/performance/profiling.md` |
 | Debian real-device audio, UNVERIFIED | `docs/platforms/linux/performance/profiling.md` |
 

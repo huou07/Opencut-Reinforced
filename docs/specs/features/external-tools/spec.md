@@ -1,0 +1,188 @@
+# Specification — Companion tools
+
+Status: READY
+Last reviewed: 2026-11-12
+
+Scope: the companion-tool catalog, its probe states, the Settings and CLI
+surfaces, background runs, and what an output must satisfy before it counts as
+part of a project. It does not govern packaging or the FFmpeg build
+([platforms spec](../../../architecture/platforms.md)) or the licence posture
+([security-licensing.md](../../../reference/security-licensing.md)).
+
+Owning documents: [external-tools.md](../../../features/external-tools.md).
+Implementation: `crates/or_core/src/external_tools.rs` (catalog and policy),
+`crates/or_core/src/tool_provenance.rs` (sidecar), `crates/or_tools/`
+(`PROBE_TIMEOUT = 4 s`, `RUN_TIMEOUT = 600 s`, the only crate that spawns),
+`crates/or_cli` (`or tools …`), the Settings companion-tools panel.
+
+## Purpose
+
+A person or agent should learn from one place whether a tool is usable here, what
+it costs, how to install or remove it, and how its output becomes editable — and a
+broken install should say why instead of opening a window that dies.
+
+## User-visible behaviour
+
+- Settings → Resources → Companion tools lists every known tool with its state,
+  version, licence, size, runtime, outputs, exact install command, official page
+  and removal steps. Expanding a row is read-only; nothing installs from that
+  screen.
+- `Check all` re-probes; the CLI prints the same states.
+- A run shows its last output line and where the output went, and offers Stop.
+- The sentence after a run states what happened, not what was hoped.
+
+## Requirements
+
+- **R1** The catalog lives in `or_core::external_tools` as data plus pure policy:
+  no process is spawned there, so the app, the CLI and an agent answer with the
+  same facts.
+- **R2** Every entry carries identity (`id`, `name`, `category`, `summary`,
+  `benefit`), cost (`license`, `license_note`, `size_hint`, `runtime`), install
+  (`homepage`, `install_page`, one `install_command` per platform with a note,
+  `update_hint`), invocation (`probe`, optional `gui_program`, `outputs`) and
+  scope (`project_scoped`, `platforms`, `removable`, `remove_hint`). Catalog ids
+  are unique.
+- **R3** The catalog is curated, never a filesystem scan; a probe is one short
+  version invocation per tool, bounded by `PROBE_TIMEOUT` (4 s).
+- **R4** The states are exactly `ready` (probe exited zero and printed a version),
+  `missing` (could not start), `failed` (started but printed no version),
+  `unsupported` (not on this platform) and `project_scoped` (installs into a
+  project and the surface has no folder to probe). A launch requires `ready`.
+- **R5** A project-scoped tool without a folder is never reported as installed.
+- **R6** `or tools run` refuses an id outside the catalog and a tool that is not
+  ready, so a typo never spawns something else; `or tools check <id>` exits
+  non-zero for an unknown id but not for a missing tool.
+- **R7** Arguments reach the process as an argument vector, never through a
+  shell; a user-supplied path is passed where it lies and OR does not copy it.
+- **R8** A background run is described by the entry: `job` (program, arguments,
+  label, output extension), `input` (what the dialog asks for and which extensions
+  it offers), and optionally `stitch` or `script`. Rendering a sequence writes
+  frames into the run's own folder and stitches them only after the render
+  succeeded; a failed stitch keeps what it made.
+- **R9** A run is bounded by `RUN_TIMEOUT` (600 s); an overrunning tool is killed
+  and reported. The wrapper records `OR_EXIT=<code>` so the exit code survives a
+  reaped process.
+- **R10** The result sentence is one of `Finished successfully`, `Failed with exit
+  code N`, `Stopped after Ns.` (a requested stop is not a failure) or `Ended
+  after Ns without reporting an exit code`. A finished run keeps the duration it
+  ended with.
+- **R11** The panel and `or tools start|status|stop` read and operate the same
+  run record, so the assistant and the panel never disagree.
+- **R12** A tool may not synthesise its own input from the linked FFmpeg: the
+  linked build is minimal (`--disable-everything` plus a whitelist, no
+  `--enable-avdevice`), so a preset that needs `lavfi` MUST NOT be offered. Every
+  preset MUST behave identically on every host.
+- **R13** An output counts only if it can be brought in without pretending:
+  video/image/audio become ordinary media and clips, a subtitle becomes an
+  ordinary caption import, a MotionScene takes the native scene path, and a
+  companion-only render carries provenance written by
+  `or tools provenance write` beside the media, readable back by
+  `or tools provenance read`.
+- **R14** The provenance record carries the catalog id and name, the version, the
+  exact argument vector, the source project, the manifest and the output path; an
+  unknown tool is rejected before a record exists.
+- **R15** Re-rendering to the same output path replaces the bytes the timeline
+  already points at, so clips, history and references stay valid; a new path is a
+  new media item.
+
+## Data model and invariants
+
+- `ToolState` is derived per probe and never cached as project state.
+- A run record holds pid, command, log path, output path and start time; the log
+  ends with `OR_EXIT=<code>`.
+- A provenance sidecar sits beside the media as `<PATH>.orprovenance.json` and is
+  a foreign-document-rejecting parser, not a free-form JSON blob.
+
+## Component responsibilities and contracts
+
+- `or_core::external_tools` answers catalog and state questions; it must stay
+  free of process spawning (the `or_core` dependency boundary).
+- `or_tools` owns spawning, timeouts and the run record.
+- `or_cli` exposes the verbs; the Settings panel renders the same data.
+- The panel never installs; installation is a documented command the person runs.
+
+## Errors, cancellation and recovery
+
+- A broken install reports its state and reason; nothing flashes a window.
+- Stop terminates the child, lets the wrapper record the exit code, then
+  terminates the wrapper; the closing sentence reports a stop as a stop.
+- A failed render stops before the stitch, and the surviving exit code is the
+  first failure's.
+- A provenance write failure must not delete the rendered media.
+
+## Performance and resources
+
+- Probes are bounded and run on demand (opening Settings or `Check all`), never on
+  a timer; a slow tool cannot stall the UI for longer than `PROBE_TIMEOUT`.
+- Run polling is once a second and reads the record rather than the process.
+- Output size is whatever the tool produces; OR imposes no additional cap beyond
+  the media import limits in
+  [media-import spec](../media-import/spec.md).
+
+## Cross-platform behaviour
+
+- Per-platform install commands and `platforms` scope are catalog data; a tool
+  outside its platforms reads `unsupported` rather than missing.
+- On Windows the wrapper joins commands with `&&` and escapes `%` as `%%` so
+  FFmpeg's `frame-%04d.png` survives; a folder-installed job exports
+  `OR_COMPANION_DIR`.
+- The companion surface is desktop only; Android has no companion tools.
+
+## Acceptance criteria
+
+- **AC1** Catalog ids are unique and every entry is described.
+- **AC2** Every machine-scoped tool has an install command for every platform it
+  claims.
+- **AC3** Version parsing handles the real banners of the supported tools.
+- **AC4** A tool that answers without a version is `failed`, not `ready`, and
+  cannot be launched.
+- **AC5** A missing executable is `missing`, not `failed`.
+- **AC6** A project-scoped tool without a folder is not claimed installed.
+- **AC7** A tool outside its platforms is `unsupported`.
+- **AC8** Structured outputs are editable and a plain video output is not
+  misclassified.
+- **AC9** A provenance record round trips, names its catalog entry, sits beside the
+  media, and is refused for an unknown tool or a record without a command or
+  output.
+- **AC10** A foreign JSON document is not accepted as a provenance record.
+
+## Test mapping
+
+| Criterion | Check | Kind |
+|---|---|---|
+| AC1, AC2 | `crates/or_core/src/external_tools.rs::catalog_ids_are_unique_and_described`, `::every_platform_has_an_install_command_for_machine_scoped_tools` | unit |
+| AC3, AC4 | `::version_parsing_handles_real_banners`, `::a_ready_tool_must_answer_with_a_version` | unit |
+| AC5 | `::a_missing_executable_is_reported_as_missing_not_failed` | unit |
+| AC6 | `::a_project_scoped_tool_without_a_folder_is_not_claimed_installed`, `::a_folder_scoped_tool_is_answered_from_its_own_folder`, `::a_folder_without_a_package_still_probes_when_it_has_no_package_name` | unit |
+| AC7 | `::a_tool_outside_its_platforms_is_unsupported` | unit |
+| AC8 | `::structured_outputs_are_editable_and_video_is_not` | unit |
+| AC9 | `crates/or_core/src/tool_provenance.rs::{a_record_round_trips_and_names_the_catalog_entry, an_unknown_tool_is_rejected_before_a_record_exists, a_record_without_a_command_or_output_is_rejected, the_sidecar_sits_beside_the_media}` | unit |
+| AC10 | `crates/or_core/src/tool_provenance.rs::a_foreign_document_is_not_a_record` | unit |
+| Panel | `apps/or_app/test/external_tools_panel_test.dart` (12 tests) | widget |
+
+Recorded test gaps: no automated background-run test (start, poll, stop, exit-code
+sentence) — the run record and wrapper behaviour are proven by hand on macOS; no
+Windows wrapper run recorded, so the `%` escaping and `OR_COMPANION_DIR` paths are
+**UNVERIFIED** there; no `lavfi` negative test asserting a preset is refused.
+
+## Non-goals and rejected alternatives
+
+- OR does not bundle, copy or redistribute a companion tool's runtime.
+- No in-app installer and no silent download; installation stays an explicit
+  command with its licence text.
+- Rejected: probing a tool on a timer (it would spawn processes the user did not
+  ask for); scanning the filesystem for executables (it would report tools that
+  are not in the curated catalog); offering a `lavfi`-based test-pattern preset
+  (it fails on Windows and on the shipped minimal FFmpeg).
+
+## Open decisions
+
+- **Background-run automation.** No automated test starts a job, watches it and
+  asserts the closing sentence; the record format and the wrapper are exercised by
+  hand. A wrapper-level test with a stand-in program would answer it.
+- **Windows wrapper.** The `%`-escaping and `OR_COMPANION_DIR` paths are UNVERIFIED
+  on Windows.
+- **`lavfi` refusal.** The shipped FFmpeg has no `lavfi`, which is why no
+  test-pattern preset exists; no test asserts that such a preset would be refused.
+- **Catalog growth policy.** Whether new companion tools need a licence review gate
+  in CI, or only in review, is undecided.

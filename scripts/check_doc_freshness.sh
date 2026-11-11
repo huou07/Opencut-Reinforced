@@ -59,6 +59,13 @@ in_scope=(
   docs/reference/product.md
   docs/reference/roadmap.md
   docs/reference/export-performance.md
+  docs/reference/performance/2026-11-06-compositing-and-stages.md
+  docs/reference/performance/2026-11-07-conversion-and-matrix.md
+  docs/reference/performance/2026-11-08-stage-trace-and-profiles.md
+  docs/reference/performance/2026-11-10-owner-project.md
+  docs/reference/performance/2026-11-10-preview-and-audio.md
+  docs/reference/performance/2026-11-11-webm-writer.md
+  docs/reference/performance/rejected-experiments.md
   docs/reference/quality.md
   docs/reference/testing.md
   docs/reference/tooling.md
@@ -77,6 +84,15 @@ in_scope=(
   docs/specs/features/export/spec.md
   docs/specs/features/media-import/spec.md
   docs/specs/features/project-lifecycle/spec.md
+  docs/specs/features/text-captions/spec.md
+  docs/specs/features/effects-audio/spec.md
+  docs/specs/features/assistant/spec.md
+  docs/specs/features/assistant-plans/spec.md
+  docs/specs/features/workspace-ui/spec.md
+  docs/specs/features/motionscene/spec.md
+  docs/specs/features/templates/spec.md
+  docs/specs/features/external-tools/spec.md
+  docs/specs/features/agent-workspace/spec.md
   docs/specs/components/renderer/spec.md
   docs/specs/components/decoder/spec.md
   docs/specs/components/encoder/spec.md

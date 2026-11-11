@@ -113,6 +113,50 @@ class RoutingCheckTest(unittest.TestCase):
 
         self.assertEqual(self.run_check(mutate), 1)
 
+    def test_a_satellite_catalogue_routes_its_own_tree(self):
+        def mutate(root):
+            satellite = root / "tooling/or-workspace"
+            (satellite / "docs").mkdir(parents=True)
+            (satellite / "AGENTS.md").write_text(
+                "# Satellite\n\n"
+                "| Name and purpose | When to read | Filepath |\n"
+                "|---|---|---|\n"
+                "| Workspace guide — layout and bounds | You are editing a guide | `docs/workspace.md` |\n"
+                "| Staged runtime — the CLI the app installs | A tool needs the CLI | `tools/or` |\n"
+            )
+            (satellite / "docs/workspace.md").write_text("# Workspace\n")
+            agents = (root / "AGENTS.md").read_text()
+            row = (
+                "| Installed workspace — the shipped assistant catalogue | The task changes it | "
+                "`tooling/or-workspace/AGENTS.md` |\n"
+            )
+            agents = agents.replace(
+                "| Architecture — how it is built | You are changing a subsystem | `docs/architecture/README.md` |\n",
+                "| Architecture — how it is built | You are changing a subsystem | `docs/architecture/README.md` |\n"
+                + row,
+            )
+            (root / "AGENTS.md").write_text(agents)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build(root)
+            mutate(root)
+            # Register the fixture satellite for this tree only.
+            original = check_doc_routing.SATELLITE_INDEXES
+            check_doc_routing.SATELLITE_INDEXES = {
+                **original,
+                "tooling/or-workspace": "AGENTS.md",
+            }
+            staged = check_doc_routing.SATELLITE_STAGED
+            check_doc_routing.SATELLITE_STAGED = staged | {"tooling/or-workspace/tools/or"}
+            try:
+                self.assertEqual(check_doc_routing.check(root), 0)
+                (root / "tooling/or-workspace/docs/workspace.md").unlink()
+                self.assertEqual(check_doc_routing.check(root), 1)
+            finally:
+                check_doc_routing.SATELLITE_INDEXES = original
+                check_doc_routing.SATELLITE_STAGED = staged
+
     def test_a_content_table_is_not_read_as_routing(self):
         def mutate(root):
             page = root / "docs/reference/release.md"
