@@ -1,0 +1,220 @@
+# Specification — Export
+
+Status: READY
+Last reviewed: 2026-11-11
+
+Scope: turning a project into a file — profile contract, encoder selection,
+destination safety, staging and publication, job behaviour, cancellation and the
+evidence an export must produce. Frame production inside the job is in
+[components/encoder](../../components/encoder/spec.md); measured throughput rows are
+in [reference/export-performance.md](../../../reference/export-performance.md).
+
+Owning documents: [features/export.md](../../../features/export.md),
+[architecture/media-pipeline.md](../../../architecture/media-pipeline.md).
+Implementation: `crates/or_media/src/encoder.rs`,
+`crates/or_core/src/hardware.rs`, `crates/or_app_bridge/src/api/project.rs`,
+`apps/or_app/lib/`.
+
+## Purpose
+
+An export is the product's deliverable. It must produce a file that plays
+elsewhere, on every supported host, without silently degrading to a different
+codec, and it must fail in a way the user can act on before spending minutes
+rendering.
+
+## User-visible behaviour
+
+- The Export dialog lists only the formats this build can actually write, starts
+  on the engine's preferred profile, and names the encoder it will use.
+- A directory destination, or a folder the system refuses, is reported while the
+  dialog is still open, with the folder named and a remedy.
+- Progress advances monotonically; cancelling stops the job and leaves no output.
+- A finished export shows a receipt naming the produced file and the encoder that
+  wrote it.
+- Quality (Quality / Speed) is a property of the file, not of the machine.
+
+## Requirements
+
+### Profiles
+
+- **R1** Three profiles are defined: Lossless (Matroska, FFV1, PCM S16LE 48 kHz
+  stereo), Delivery (WebM, VP9, Opus 48 kHz stereo) and H.264 delivery (MP4,
+  H.264, AAC 48 kHz stereo on desktop). A profile names container, video codec and
+  audio codec; it is a preference, not a guarantee that this machine can write it.
+- **R2** The profile code MUST NOT branch by operating system. A package carries
+  different encoders, and selection resolves from the build's own probe.
+- **R3** The encoder preference ladder MUST be walked in order and a candidate
+  used only after it is proven on this machine: `h264_videotoolbox`,
+  `h264_nvenc`, `h264_mf`, `h264_vaapi`, `h264_open`, `libx264`. A candidate the
+  build does not carry is skipped; a candidate whose carrier cannot be proven is
+  skipped; a machine with no matching device falls through rather than failing.
+- **R4** A candidate's measured canvas floor MUST be applied before it is chosen.
+  Media Foundation's `h264_mf` refuses below 48×48, so a tiny canvas MUST NOT be
+  assigned to it, and a failure MUST name the canvas rather than claim the machine
+  has no H.264 encoder.
+- **R5** An explicit encoder override wins when it opened on this machine. When it
+  did not, the job MUST fall back to one that did and MUST record the reason; it
+  MUST NOT fail on the name alone.
+
+### Job behaviour and safety
+
+- **R6** Export MUST capture one project revision and queue bounded background
+  work with monotonic frame progress and cancellation.
+- **R7** Export MUST NOT mutate canonical project state or increment the revision.
+- **R8** The destination MUST be validated before any frame is rendered: a
+  directory is rejected; a file that cannot be opened for writing is refused
+  without truncating it; the parent's ability to accept a new directory is proven
+  by creating and removing one. A refusal MUST carry a typed code
+  (`EXPORT_DESTINATION_NOT_WRITABLE`) and the folder path.
+- **R9** Output MUST be staged in a private sibling directory beside the
+  destination and published only after streams and trailer complete. A failure,
+  cancellation or crash MUST clean staging, preserve an existing destination, and
+  leave a new destination absent.
+- **R10** Publishing MUST be atomic and MUST NOT clobber a different file. An
+  existing destination is replaced only by a complete new file.
+- **R11** A lossy profile MUST accept a quality preference (`quality` default,
+  `speed`) that changes rate control and encoder preset; the lossless profile
+  ignores it because it has no rate control.
+- **R12** The chosen resolution applies to the output frame size only. Export MUST
+  NOT rewrite the project canvas or clip transforms.
+- **R13** A job MUST report the encoder it actually opened, including a fallback
+  reason, in its snapshot detail and in the receipt.
+
+### Correctness of the produced file
+
+- **R14** An export MUST produce exactly the requested stream set: expected codec,
+  expected dimensions, audio at 48 kHz stereo, duration covering the video frame
+  count, and a positive size.
+- **R15** Preview and export MUST share one timeline evaluation, renderer, text
+  rasteriser and effect path. Resolution, quality and scheduling may differ;
+  semantics may not.
+- **R16** The pipeline MUST NOT change the picture relative to the same
+  composition rendered for preview: the defined check is PSNR ≥30 dB, ink
+  centroid ≤0.5 px, and black stays black. Two readback layouts (RGBA for preview,
+  NV12 for hardware H.264) are held to this by one test.
+- **R17** Performance changes to the writer MUST NOT change the produced bytes for
+  a fixed input, revision and profile at a fixed frame count, or MUST prove
+  equivalence by identical decoded video and audio hashes.
+
+### Throughput
+
+- **R18** Throughput requirements are stated per profile, host and build, with the
+  workload named. A single small benchmark MUST NOT be presented as the user's
+  experience. The current measured basis is recorded in
+  [reference/export-performance.md](../../../reference/export-performance.md);
+  the requirement is that a change MUST be justified against a paired measurement
+  on the same binary and host, with at least three interleaved runs per arm.
+- **R19** A benchmark row MUST state its environment: host, revision, build lane,
+  FFmpeg configure flags, encoder actually opened, and whether the process ran in
+  an interactive desktop session. A row that cannot state these MUST NOT be used
+  to claim a regression or an improvement.
+
+## Data model and invariants
+
+- `ExportRequest::Start` carries profile, quality, optional performance mode,
+  optional encoder name, destination and canvas. Every field is optional except
+  the destination and profile, so an older client keeps working.
+- Staging paths are `.{name}.or-export-{pid}-{sequence}` beside the destination;
+  a staging directory belongs to exactly one job.
+- A profile identity is `(container, video codec, audio codec, audio rate,
+  channels)`; two names for the same identity are the same profile.
+
+## Component responsibilities and contracts
+
+| Component | Owns |
+|---|---|
+| `or_core::hardware` | candidate list, canvas floor, encoding plan, fallback reasons |
+| `or_media::probe_h264_encoders` | what this machine can open, and why not |
+| `or_media::describe_export_capability` | which profiles this build can write |
+| `or_media::check_export_destination` | destination refusal before encode |
+| `or_media` writer | staging, encode, mux, audio, atomic publish |
+| bridge/UI | dialog gating, progress, cancel, receipt, surfaced reasons |
+
+## Errors, cancellation and recovery
+
+- Cancellation MUST leave no partial file at the destination.
+- An encode failure MUST name the failing stage and preserve the previous file.
+- A missing encoder for a profile MUST be reported as unavailable for this build,
+  not as a corrupt project.
+- An export whose audio exceeds the in-memory cache cap MUST fall back to the
+  streaming path rather than fail.
+
+## Cross-platform behaviour
+
+- macOS carries VideoToolbox; Windows carries NVENC and Media Foundation; Linux
+  carries NVENC, VAAPI and x264 (x264 is the GPL text shipped only with the Linux
+  package).
+- Media Foundation's `h264_mf` on the measured Windows host resolves to the
+  **software** MFT. Hardware `hw_encoding=1` produced 22 668 163 B against
+  2 602 736 B and a CLI encode writing 0 bytes, so hardware Media Foundation is
+  rejected, not merely unverified.
+- VAAPI is the Linux path for Intel and AMD; `libva` stays a system library and
+  the `.deb` declares it instead of bundling one driver generation.
+- An FFmpeg built with `--disable-asm` degrades shipped artifacts measurably
+  (RGBA→YUV420P conversion 4.63 ms/frame against 1.63 ms, H.264 decode 4.3 ms vs
+  33.9 ms/frame class of gap). The packaged build MUST NOT be configured with
+  `--disable-asm` for release lanes. Current state: the Windows and macOS build
+  recipes still pass it via `.github/workflows/platform-verification.yml:23-40`,
+  so a shipped build is degraded — an open, externally blocked item, recorded here
+  as a defect rather than a limit.
+
+## Acceptance criteria
+
+- **AC1** Each profile produces a file whose independent probe reads the expected
+  container, video codec and audio codec.
+- **AC2** On a host without a working H.264 encoder, the dialog omits MP4, names
+  the reason, and still starts a WebM export.
+- **AC3** A destination that is a directory, or a folder that refuses a new
+  directory, is refused before encoding with the folder named.
+- **AC4** Cancelling mid-export leaves an existing destination unchanged and no
+  new destination.
+- **AC5** A failed encode leaves no staging directory behind.
+- **AC6** A 32×32 canvas does not get `h264_mf`; the plan either picks another
+  encoder or names the canvas.
+- **AC7** A requested encoder that did not open produces a completed export with
+  the fallback recorded in the receipt.
+- **AC8** Export leaves the project revision unchanged.
+- **AC9** Preview/export parity holds: PSNR ≥30 dB, ink centroid ≤0.5 px, black
+  stays black, on a composited frame with text.
+- **AC10** A writer optimisation reproduces identical decoded video and audio
+  hashes for a fixed input at a fixed frame count.
+
+## Test mapping
+
+| Criterion | Check | Kind |
+|---|---|---|
+| AC1 | `crates/or_media/tests/software_export.rs::writer_publishes_matroska_with_ffv1_and_pcm_s16le_streams`, `::writer_publishes_webm_with_vp9_and_opus_streams`, `::writer_publishes_mp4_with_the_host_h264_encoder_and_aac_streams` | integration |
+| AC1, AC3, AC4, AC5 | `crates/or_media/tests/software_export.rs::export_rejects_a_folder_destination_before_creating_staging`, `::exporting_over_an_existing_destination_replaces_it_atomically`, `::dropping_an_incomplete_export_preserves_destination_and_removes_staging`, `::webm_missing_encoder_preserves_an_existing_destination` | integration |
+| AC1, AC3 | `scripts/ui_scenarios/export-blocked-destination.json`; `python3 scripts/or_export_probe.py` | journey + probe |
+| AC2 | `apps/or_app/test/export_flow_test.dart`, `apps/or_app/test/widget_test.dart` | widget |
+| AC6 | `crates/or_core/src/hardware.rs` canvas-floor unit tests | unit |
+| AC7 | `crates/or_core/src/hardware.rs` plan tests; `apps/or_app/test/export_flow_test.dart` | unit + widget |
+| AC8 | `crates/or_ipc/tests/live_host.rs::export_job_requests_share_the_live_application_and_ipc_route_without_mutation` | integration |
+| AC9 | `crates/or_render/tests/preview_export_parity.rs::preview_rgba_and_export_nv12_agree_on_one_composition` | integration |
+| AC10 | `crates/or_media/src/encoder.rs` prep-pipeline tests; decoded-hash tables in [export-performance.md](../../../reference/export-performance.md) | unit + measurement |
+| AC1, AC4 end to end | `scripts/ui_scenarios/export-encode.json`, `export-text.json`, `export-formats.json` | journey |
+
+## Non-goals and rejected alternatives
+
+- Not offered: MOV, H.265/AV1 delivery, QSV, AMF, hardware Media Foundation. Each
+  needs a licence, platform or build-configuration review this project cannot
+  evidence; QSV and AMF would also add build dependencies without a test surface.
+- Rejected on measurement: `h264_mf` with `hw_encoding=1` (larger file, CLI wrote
+  0 bytes); VP9 `tile-columns` 3/4 with `threads` 8 (no gain on the Windows host,
+  identical bytes); FFV1 slices 4/8/16 (a size reduction accompanies the 3.4 %
+  gain, so the layout change is not free); concurrent render lanes (one shared
+  `wgpu` device serialises at `poll(PollType::Wait)`).
+- A performance-mode tier list was retired: there is one mode, Automatic. The old
+  `recommended`, `maximum_performance`, `balanced` and `compatibility` names still
+  parse and resolve to that one mode.
+- Hardware decode with CPU copy-back, queue-depth increases in the decoder, and
+  proxy/staged export caches were considered and not adopted.
+
+## Open decisions
+
+- The release build lane still passes `--disable-asm`, which measurably degrades
+  shipped exports on Windows and macOS. Fixing it requires a change outside this
+  repository's local work, so the item is recorded as BLOCKED on that external
+  change, not resolved.
+- No export runtime exists on a headless `or session serve` host; whether the CLI
+  should be able to export without the app attached is undecided.

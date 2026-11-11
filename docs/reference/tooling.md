@@ -1,6 +1,6 @@
 # Tooling Inventory
 
-Last reviewed: 2026-11-05
+Last reviewed: 2026-11-11
 
 Scope: the scripts and machine-local tools an agent uses, and what each is for.
 Host-specific commands are in [operations/local-macos.md](../operations/local-macos.md).
@@ -23,7 +23,7 @@ Host-specific commands are in [operations/local-macos.md](../operations/local-ma
 | `scripts/stage_macos_ffmpeg.sh` | build the pinned LGPL FFmpeg 8.1.3 prefix (codec sources, packaged helpers, VideoToolbox) that macOS app packaging consumes |
 | `scripts/build_linux_ffmpeg.sh` | build the Linux FFmpeg 8.1.3 prefix from the repository recipe: pinned x264, VAAPI and NVENC, asserts the encoders compiled in `config_components.h`, verifies the helper binaries and records the build info; the linux CI lane calls it |
 | `scripts/build_windows_ffmpeg.sh` | build the Windows prefix with Media Foundation (`h264_mf`), NVENC, VP9 and AAC; requires the codec prefix to carry `ffnvcodec.pc` first |
-| `scripts/check_doc_links.py`, `scripts/check_doc_freshness.sh`, `scripts/check_claims.py` | documentation and claim gates |
+| `scripts/check_doc_links.py`, `scripts/check_doc_freshness.sh`, `scripts/check_doc_routing.py`, `scripts/check_claims.py` | documentation, routing and claim gates |
 | `scripts/check_or_core_deps.py` | keeps `or_core` free of GPU/media/audio/text/AI dependencies |
 | `scripts/run_local_lane.sh`, `scripts/run_android_lane.sh` | platform lanes for future/other-platform work |
 | `scripts/stage_desktop_runtime.py` | stage the pinned Whisper engine, the speech adapter and the `or` CLI into any desktop bundle, then start the staged binaries when the target matches the host; the one copy rule for macOS, Linux and Windows |

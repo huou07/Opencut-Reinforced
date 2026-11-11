@@ -7,8 +7,9 @@ description: Add or fix OR media import, decode/playback, audio, compositing, FF
 
 Keep media behaviour inside the existing Rust media, audio and render layers,
 with Flutter as presentation. Read `docs/architecture/media-pipeline.md`,
-`docs/architecture/realtime-plane.md` and the owning feature document from
-[AGENTS.md](AGENTS.md).
+`docs/architecture/realtime-plane.md`, the owning spec under `docs/specs/`
+(export, media-import, renderer, decoder, encoder, audio-mixer) and the owning
+feature document, routed from [AGENTS.md](AGENTS.md).
 
 ## Boundaries
 

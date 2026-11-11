@@ -1,16 +1,20 @@
 # Change Workflow
 
-Last reviewed: 2026-11-05
+Last reviewed: 2026-11-11
 
 Scope: the path from a requested outcome to a verified local increment. Read the
-feature and architecture document that owns the area, not all of them.
+specification, feature and architecture documents that own the area, not all of
+them.
 
 ## Work loop
 
 1. **Inspect the checkout.** Record branch, HEAD, dirty files and worktrees.
    Preserve unrelated work and user data.
-2. **Pick the blocker.** Use [reference/roadmap.md](../reference/roadmap.md) and the
-   user's requested journey; open only the owning feature document.
+2. **Pick the blocker and read its contract.** Use
+   [reference/roadmap.md](../reference/roadmap.md) for the owner-selected focus and
+   the user's requested journey for the acceptance target. Route from
+   `AGENTS.md` to the owning specification in `docs/specs/` and open only the
+   documents that area actually needs.
 3. **Inspect the real implementation.** Use CodeGraph before searching or reading
    indexed source; trace callers and reuse the existing command, media and render
    paths.
@@ -37,6 +41,31 @@ whether CI passes: a draft PR costs a full matrix and pushes verification into
 a queue. Finish the local work, run the local gates, then open a single PR whose
 CI run is the release run. A hosted failure at that point is a bug in the local
 gates and is fixed by extending them, not by re-running CI repeatedly.
+
+## Spec first
+
+A specification is the contract a change is judged against, so it is read before
+the code and improved before it is implemented.
+
+- **Before**: compare the request with the owning spec, the architecture, the
+  current behaviour and the existing tests. If the spec is missing, thin or wrong,
+  improve it first — clearer, more precise, more complete, better testable — and
+  say why. If a product decision is needed and cannot be inferred safely, record it
+  as an open decision instead of inventing behaviour.
+- **During**: the implementation follows the spec. Code that disagrees with the
+  spec is not automatically right because it runs. A deliberate contract change
+  needs evidence and a stated impact; a spec edit must never hide a regression or a
+  quality drop. Never lower a requirement, delete an acceptance criterion, drop an
+  edge case or relax a target so the current implementation passes.
+- **After**: walk every requirement and acceptance criterion, run the test that
+  proves the behaviour rather than a test that the code does not crash, and record
+  any requirement with no covering test as a test gap.
+
+A change is done when the spec is current, the implementation matches it, the
+acceptance criteria are verified, the important edge cases are covered, no quality
+or behaviour regressed, and the routing and documents are updated. The template,
+status labels and catalogue are in [specs/README.md](../specs/README.md); the
+evidence classes are in [verification.md](verification.md).
 
 ## Repair discipline
 

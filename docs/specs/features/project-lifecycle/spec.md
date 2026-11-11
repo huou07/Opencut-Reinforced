@@ -1,0 +1,168 @@
+# Specification — Project lifecycle
+
+Status: READY
+Last reviewed: 2026-11-11
+
+Scope: create, open, save, recover, close and relink — the contract that decides
+whether the user's work survives. Project-file structure is in
+[architecture/project-format.md](../../../architecture/project-format.md); the
+save/recovery invariants it inherits are in
+[architecture/spec.md](../../architecture/spec.md) R17–R20.
+
+Owning documents: [features/project-lifecycle.md](../../../features/project-lifecycle.md),
+[architecture/project-format.md](../../../architecture/project-format.md).
+Implementation: `crates/or_core/src/project/`, `crates/or_core/src/application/`,
+`apps/or_app/lib/shell/`.
+
+## Purpose
+
+A video project represents hours of work that exists nowhere else. The lifecycle
+contract exists so that no ordinary action — closing, crashing, switching
+projects, saving over a newer file, opening a project whose media moved — can
+silently destroy it.
+
+## User-visible behaviour
+
+- New project: enter a title, the save dialog suggests a safe `.orproj` name, the
+  user may choose another location.
+- Editing never implies saving. Save is explicit and atomic.
+- Closing, switching or quitting with unsaved work asks first and names the
+  consequence.
+- After a crash, opening the project offers the recovery checkpoint; the user can
+  inspect it, apply it or discard it.
+- A save over a file another writer has updated is reported as a conflict, not
+  silently applied.
+- A project whose media moved still opens; the media show as offline and can be
+  relinked one at a time.
+
+## Requirements
+
+- **R1** A new project MUST derive a safe `.orproj` filename suggestion from the
+  entered title and MUST let the user choose another location or name through the
+  platform save dialog.
+- **R2** Save MUST be explicit, MUST write atomically through a temporary sibling,
+  and MUST be guarded by an exact-base check so a concurrent writer cannot be
+  clobbered. A failed save MUST preserve the existing destination byte-for-byte.
+- **R3** Autosave MUST write only the recovery sidecar — every 30 s while dirty —
+  and MUST NOT overwrite the canonical project file.
+- **R4** Recovery inspection, apply and discard MUST be explicit user actions; the
+  checkpoint MUST NOT be applied automatically on open.
+- **R5** Opening MUST validate stored media URIs without opening or probing the
+  sources. An offline source MUST NOT prevent the project from opening.
+- **R6** A save whose base revision is stale MUST be rejected as a conflict the
+  user resolves. There is no silent overwrite and no automatic retry.
+- **R7** Schema migrations MUST run on open: every stored older version MUST load
+  at the current schema; an unknown future version MUST be rejected with a typed
+  error rather than partially read.
+- **R8** Relink MUST replace one item's source under the existing `MediaId`,
+  re-probe it, preserve every timeline reference to that item, and be undoable.
+- **R9** Recent projects MUST show the saved name; renaming a project MUST update
+  the recent display name without changing its last-opened time.
+- **R10** A project file over the size limit, a non-regular path, an invalid UTF-8
+  or an invalid codec payload MUST be rejected before decoding, and MUST NOT
+  create or truncate a destination.
+- **R11** Closing a dirty project MUST be refused unless the user confirms, and a
+  host shutdown with a dirty project MUST NOT discard the recovery checkpoint.
+- **R12** The canonical file MUST remain the single source of truth: runtime
+  session history MUST NOT be persisted into it.
+
+## Data model and invariants
+
+- The document is a versioned envelope carrying project identity, instance
+  identity, revision, media, timeline and captions.
+- The recovery sidecar is a separate file holding a candidate document plus the
+  base it was derived from; applying it produces a new canonical save, not a
+  mutation of the file in place.
+- `ProjectInstanceId` distinguishes two open copies of the same file; a mismatch
+  is a conflict signal, not a merge opportunity.
+- Save is all-or-nothing: a partially written destination is never observable.
+
+## Component responsibilities and contracts
+
+| Component | Owns |
+|---|---|
+| `or_core` storage | envelope encode/decode, size and format limits, atomic publish |
+| `or_core` recovery | sidecar write/read, inspection, apply, discard |
+| `or_core` application | dirty state, revision guards, conflict detection |
+| Flutter shell | dialogs, dirty guards, autosave timer, recent-project list |
+
+## Errors, cancellation and recovery
+
+- A rejected save names the violated condition (conflict, permission, size,
+  format) and leaves both files intact.
+- A crash between staging and publish leaves the previous canonical file valid.
+- An interrupted recovery write MUST NOT leave a half-applied canonical file.
+- A failed relink MUST leave the previous source and every reference intact.
+
+## Performance and resources
+
+- `project-open` and `project-save` MUST stay inside the documented budget in
+  `scripts/bench_quality.py` on the named host class, including the per-platform
+  overrides for APFS and Windows flush-and-rename costs. These are regression
+  guards in debug builds, not release claims.
+- Autosave MUST NOT block editing: it writes the sidecar outside the command path
+  and MUST NOT hold the host lock while the user types.
+- The saved document MUST stay well under the documented 25 MiB repository cap;
+  the encoder MUST refuse to create a temporary file for an oversized state.
+
+## Cross-platform behaviour
+
+- macOS and Linux publish through `rename`; Windows publishes through a
+  flush-and-rename that costs materially more (measured p50 4.0 / p95 20.7 ms for
+  a 256 KiB probe), which is why `command.create` carries a 12 ms ceiling there.
+- Atomic-replacement semantics are identical on all release hosts; only the cost
+  differs.
+- Android SAF rebind exists and is not a release target; its recovery behaviour is
+  `UNVERIFIED` on a physical device.
+
+## Acceptance criteria
+
+- **AC1** Create → edit → save → close → reopen reproduces the edited state exactly.
+- **AC2** A failed save leaves the previous file unchanged and removes its
+  temporary sibling.
+- **AC3** An autosaved checkpoint is inspectable, applicable and discardable, and
+  applying it produces a valid canonical save.
+- **AC4** Closing with unsaved changes is refused until confirmed.
+- **AC5** A stale-base save is rejected as a conflict and changes nothing.
+- **AC6** A project whose source is missing opens, shows the source offline, and
+  probes nothing during open.
+- **AC7** A v1 file loads and saves at the current schema; an unknown future
+  version is rejected.
+- **AC8** Relink preserves the `MediaId` and every timeline reference, and undo
+  restores the old source.
+- **AC9** An oversized or malformed file is rejected before any destination is
+  created.
+- **AC10** A host shutdown with a dirty project preserves the recovery checkpoint.
+
+## Test mapping
+
+| Criterion | Check | Kind |
+|---|---|---|
+| AC1 | `crates/or_core/tests/project_storage.rs::saves_and_loads_canonical_state_without_runtime_session_history`, `::application_timeline_commands_save_reopen_exactly_and_do_not_persist_history`; `scripts/ui_scenarios/save-reopen.json`, `reopen-twice.json` | integration + journey |
+| AC2, AC9 | `crates/or_core/tests/project_storage.rs::failed_replacement_preserves_destination_and_removes_the_temporary_sibling`, `::rejects_oversized_encoded_state_before_creating_a_temporary_file`, `::rejects_files_over_the_limit_before_decoding_them`, `::rejects_missing_files_and_does_not_create_missing_parent_directories` | integration |
+| AC3 | `crates/or_core/tests/project_recovery.rs::no_sidecar_inspects_none_and_apply_is_controlled`, `::valid_checkpoint_inspects_candidate_with_metadata_and_recovered_document`, `::dirty_timeline_commands_round_trip_through_recovery_snapshot_and_apply`; `apps/or_app/test/project_recovery_test.dart`, `apps/or_app/test/autosave_controller_test.dart` | integration + widget |
+| AC4, AC10 | `crates/or_ipc/tests/live_host.rs::dirty_host_refuses_implicit_shutdown_and_teardown_preserves_recovery_checkpoint`, `::explicit_session_discard_removes_its_checkpoint_before_shutdown`; `apps/or_app/test/widget_test.dart` | integration + widget |
+| AC5 | `crates/or_ipc/tests/live_host.rs::revision_conflicts_reach_the_direct_host_without_automatic_retry` | integration |
+| AC6 | `crates/or_core/tests/project_storage.rs` (open validates URIs without probing) | integration |
+| AC7 | `crates/or_core/tests/project_recovery.rs::recovery_v1_preserves_typed_text_clips_through_a_current_schema_snapshot_and_apply`, `::recovery_v1_sidecar_still_reads_nested_v1_projects_and_applies_at_the_current_schema`, `::recovery_v3_snapshot_inspects_applies_and_reloads_timeline_at_the_current_schema_without_revision_change` | integration |
+| AC8 | `crates/or_core/src/application/tests/media.rs` (relink keeps identity and references) | unit |
+| AC1, AC3 end to end | `scripts/ui_scenarios/save-reopen.json` | journey |
+
+## Non-goals and rejected alternatives
+
+- Deferred: pinned/archived project organisation, snapshots and version history,
+  project consolidation, bulk offline relink, workspace presets, and clean-machine
+  install/upgrade/uninstall verification.
+- Writing the canonical file on a timer was rejected: an autosave that overwrites
+  the canonical file turns a model bug into data loss and makes "save" meaningless.
+- Applying the recovery checkpoint automatically on open was rejected: only the
+  user can judge whether the recovered state is the one they want.
+- Merging two divergent copies of a project was rejected; the contract is
+  conflict-and-resolve, not merge.
+
+## Open decisions
+
+- Whether history (undo stack) should ever be persisted is undecided and currently
+  answered "no" by R12.
+- Clean-machine install/upgrade/uninstall continuity is not verified on any host;
+  it needs a dedicated machine or a disposable VM.

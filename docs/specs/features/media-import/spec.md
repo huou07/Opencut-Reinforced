@@ -1,0 +1,191 @@
+# Specification — Media import
+
+Status: READY
+Last reviewed: 2026-11-11
+
+Scope: how an external file becomes a media item in a project — accepted
+containers and codecs, refusal semantics, batch behaviour, cancellation, probing
+fallbacks and the library surface that follows. What the media pipeline does after
+import is in [architecture/media-pipeline.md](../../../architecture/media-pipeline.md).
+
+Owning documents: [features/media-library.md](../../../features/media-library.md).
+Implementation: `crates/or_core/src/{media_probe,media_import}.rs`,
+`crates/or_app_bridge/src/api/project_media.rs`, `apps/or_app/lib/`.
+
+## Purpose
+
+Import is the first place a project can be made unopenable or unplayable. A file
+must be admitted only if this build, on this machine, can actually decode it, and
+a refusal must name the reason precisely enough that the user knows whether to
+transcode, install a build, or file a bug.
+
+## User-visible behaviour
+
+- Importing several files reports progress per file and a combined result.
+- A batch can be stopped; the file in flight finishes and keeps its place, and the
+  closing line states what happened.
+- An unsupported container or codec is reported as unsupported, never as
+  corruption.
+- The library lists imported media with metadata, thumbnails and waveforms;
+  search filters without touching the project; removing a referenced item is
+  guarded.
+- A missing source is shown as offline and can be relinked under the same identity.
+
+## Requirements
+
+### Admission
+
+- **R1** A source enters canonical state only through the `media.add` command. No
+  import path may write the project document directly.
+- **R2** Each source is probed independently. A failed item MUST leave project
+  state unchanged while successful items in the same batch remain imported.
+- **R3** The accepted matrix is defined in `or_core::media_probe` and MUST be the
+  single source of codec truth: MKV/WebM with AV1, VP8/VP9, H.264, H.265, FFV1,
+  ProRes, MJPEG, MPEG-4 and similar video codecs plus AAC, Opus, Vorbis, FLAC,
+  ALAC, AC-3/E-AC-3 and PCM audio; MOV/MP4/M4V with H.264/H.265/AAC; WAV, MP3,
+  Ogg, FLAC, AIFF and AVI single-container files; PNG, JPEG and WebP stills.
+- **R4** A container outside the matrix MUST be refused as `UNSUPPORTED_CONTAINER`
+  with the container named.
+- **R5** A codec outside the matrix, or one this build carries no decoder for,
+  MUST be refused as `UNSUPPORTED_CODEC`. A codec whose decoder exists but cannot
+  run on this machine MUST be refused as `DECODE_UNAVAILABLE` with the reason —
+  both before the item becomes a clip, never at the first preview frame.
+- **R6** Import MUST open one real decoder and decode the first video frame, so
+  "the decoder exists" is never mistaken for "this machine can decode it".
+- **R7** A failed `ffprobe` helper MUST NOT block import: the bridge falls back to
+  the in-process libavformat path and applies the identical matrix.
+- **R8** Folder import accepts at most 64 supported files, does not follow desktop
+  symlinks, and reports an empty or oversized selection before mutating anything.
+- **R9** A non-regular path (device, socket, directory) MUST be refused before
+  `ffprobe` is spawned.
+
+### Batch behaviour
+
+- **R10** Import progress MUST be reported as imported-of-total with the current
+  name, and a completed multi-file batch MUST report the count.
+- **R11** Cancellation MUST stop at a file boundary: the file in flight finishes
+  and is kept, nothing after it is attempted, and the closing line names how many
+  were imported and how many were not. The cancellation flag MUST reset at the
+  start of every batch so a stop never leaks into the next one.
+- **R12** A partially successful batch MUST name the failures individually; it
+  MUST NOT report a single aggregate error.
+
+### Library surface
+
+- **R13** Removing media referenced by timeline clips MUST be refused as a guarded
+  command.
+- **R14** Relink MUST replace one item's source under the same `MediaId`, preserve
+  timeline references, be undoable, and re-probe the new source.
+- **R15** Opening a project MUST NOT probe media; an offline source MUST be shown
+  as offline and MUST not be treated as corrupt.
+- **R16** Search filters the library without touching project state; a search with
+  no matches names the result and offers a way to clear it.
+- **R17** Generated previews (thumbnails, waveforms) are bounded background jobs in
+  disposable cache storage with a persistent LRU index; they MUST be regenerable
+  and MUST NOT be part of the project. A failed preview keeps a retry control.
+- **R18** A library page that fails MUST say so in a footer with its own retry that
+  reloads project state rather than appending a duplicate page; that retry MUST be
+  unavailable while a request is in flight.
+
+## Data model and invariants
+
+- A media item holds `MediaId`, source URI, probed metadata and generated preview
+  identity. `MediaId` is stable across relink; the URI changes, the identity does
+  not.
+- Metadata carries duration, dimensions, stream list, sample rate and channel
+  layout; a probe that exceeds the stream cap is invalid metadata, not a partial
+  import.
+- Probe diagnostics are bounded (512 characters) and MUST NOT echo whole file
+  contents.
+- Cache entries are keyed by media identity plus content identity, never by path
+  alone.
+
+## Component responsibilities and contracts
+
+| Component | Owns |
+|---|---|
+| `or_core::media_probe` | accepted matrix, probe parsing, error codes |
+| `or_core::media_import` | admission decision, decoder gate, refusal reasons |
+| bridge | `ffprobe` invocation with in-process fallback, batch orchestration, cancellation flag |
+| `or_media` | decode of the first frame, generated previews, cache |
+| Flutter media panel | progress surface, retry controls, search, paging |
+
+## Errors, cancellation and recovery
+
+- Every refusal has a stable string code and a human message; a diagnostic is
+  attached only when it is actionable.
+- A cancel is not an error and MUST NOT be reported as a failure.
+- A retry after a failed preview re-queues exactly that item.
+- Import during playback MUST NOT starve the audio cache; the caches have
+  separate budgets.
+
+## Performance and resources
+
+- Import of one 1 s clip MUST stay at or under a p95 of 60 ms on the calibration
+  host, with a documented Windows override of 120 ms (measured 57.970/64.402 ms
+  there, dominated by process creation and Defender scanning). Measured by
+  `scripts/bench_quality.py` as `command.import`.
+- The library page MUST stay well inside the 1 MiB transport frame; large
+  libraries MUST page rather than load everything.
+- Generated previews MUST run inside the bounded background job pool; an unbounded
+  queue for previews is a defect.
+
+## Cross-platform behaviour
+
+- Desktop reads local files directly; Android uses persistable SAF grants with an
+  app-private working copy, bounded by depth and entry count. Android is not a
+  release target and its import claims are `UNVERIFIED` beyond the emulator path.
+- A packaged macOS build without a usable `ffprobe` falls back to libavformat; the
+  behaviour is identical, only the process boundary differs.
+- Windows import is materially slower per item because of process creation and
+  on-access scanning; that is a documented budget override, not a code defect.
+
+## Acceptance criteria
+
+- **AC1** A supported file imports and produces a timeline-usable media item.
+- **AC2** An unsupported container is refused as `UNSUPPORTED_CONTAINER` with the
+  container named, and the project is unchanged.
+- **AC3** An unsupported codec is refused as `UNSUPPORTED_CODEC`, and a codec whose
+  decoder cannot run is refused as `DECODE_UNAVAILABLE` with the reason.
+- **AC4** A batch with one bad file imports the good ones and names the failure.
+- **AC5** Cancelling mid-batch keeps the in-flight item, attempts nothing further,
+  and states the count.
+- **AC6** A second batch after a cancelled one is unaffected by the previous stop.
+- **AC7** Import works when `ffprobe` is pointed at a missing executable.
+- **AC8** Removing a referenced item is refused; relink preserves the `MediaId`
+  and timeline references and is undoable.
+- **AC9** Opening a project with a missing source does not probe it and does not
+  fail.
+- **AC10** Folder import refuses more than 64 files and non-regular entries before
+  mutating state.
+
+## Test mapping
+
+| Criterion | Check | Kind |
+|---|---|---|
+| AC1 | `crates/or_core/tests/media_probe_integration.rs`, `media_artifacts_integration.rs`; `scripts/ui_scenarios/existing-project-import.json` | integration + journey |
+| AC2, AC3, AC10 | `crates/or_core/src/media_import.rs` unit tests (`an_in_process_probe_is_held_to_the_same_import_matrix`, `a_decoder_that_cannot_run_on_this_machine_is_refused_with_the_reason`, `non_regular_path_is_rejected_before_spawning_ffprobe`) | unit |
+| AC3 | `crates/or_media/tests/software_decode.rs::the_import_decode_gate_admits_a_frame_it_can_decode` | integration |
+| AC4, AC5, AC6 | `apps/or_app/test/media_import_flow_test.dart` | widget |
+| AC7 | `scripts/ui_scenarios/mov-import.json` with `OR_FFPROBE_PATH` pointing at a missing executable | journey |
+| AC8 | `crates/or_core/src/application/tests/media.rs`; `apps/or_app/test/library_screen_test.dart` | unit + widget |
+| AC9 | `crates/or_core/tests/project_storage.rs` (open validates URIs without probing) | integration |
+| AC1 end to end | `scripts/ui_scenarios/existing-project-import.json` | journey |
+
+## Non-goals and rejected alternatives
+
+- Proxy generation exists as a cache foundation, not as an exposed workflow; a
+  user-facing proxy toggle is deferred.
+- Bulk offline relink, archive/pinned organisation and consolidation are deferred.
+- Admitting a file whose decoder fails and letting the first preview frame report
+  the error was rejected: it produces a clip that cannot play and a late, vague
+  error.
+- Reporting an unsupported codec as corruption was rejected: it sends the user to
+  the wrong remedy.
+
+## Open decisions
+
+- Representative camera-media compatibility is not measured; the matrix is a
+  container/codec claim, not a claim about every camera file.
+- Large-library cache behaviour under thousands of items is unmeasured.
+- Android physical-device import performance is `UNVERIFIED`.

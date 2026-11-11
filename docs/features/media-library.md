@@ -106,4 +106,5 @@ camera-media compatibility, and Android physical-device performance.
 ## Related
 
 - [editing.md](editing.md)
+- [specs/features/media-import/spec.md](../specs/features/media-import/spec.md) — the normative contract this document describes
 - [architecture/media-pipeline.md](../architecture/media-pipeline.md)

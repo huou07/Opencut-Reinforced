@@ -70,6 +70,30 @@ in_scope=(
   docs/reference/release.md
   docs/reference/developer-preview-install.md
   docs/evidence/claims/README.md
+  docs/specs/README.md
+  docs/specs/architecture/spec.md
+  docs/specs/features/editing/spec.md
+  docs/specs/features/preview-playback/spec.md
+  docs/specs/features/export/spec.md
+  docs/specs/features/media-import/spec.md
+  docs/specs/features/project-lifecycle/spec.md
+  docs/specs/components/renderer/spec.md
+  docs/specs/components/decoder/spec.md
+  docs/specs/components/encoder/spec.md
+  docs/specs/components/audio-mixer/spec.md
+  docs/architecture/README.md
+  docs/features/README.md
+  docs/operations/README.md
+  docs/reference/README.md
+  docs/design/README.md
+  docs/evidence/README.md
+  docs/platforms/README.md
+  docs/platforms/macos/README.md
+  docs/platforms/macos/performance/profiling.md
+  docs/platforms/linux/README.md
+  docs/platforms/linux/performance/profiling.md
+  docs/platforms/windows/README.md
+  docs/platforms/windows/performance/profiling.md
 )
 
 date_to_epoch() {

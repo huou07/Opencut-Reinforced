@@ -301,5 +301,7 @@ execute expressions or fetch remote assets.
 ## Related
 
 - [architecture/media-pipeline.md](../architecture/media-pipeline.md)
+- [specs/features/export/spec.md](../specs/features/export/spec.md) — the normative contract this document describes
+- [specs/components/encoder/spec.md](../specs/components/encoder/spec.md) — the writer's requirements
 - [text-captions.md](text-captions.md)
 - [reference/security-licensing.md](../reference/security-licensing.md) — codec obligations

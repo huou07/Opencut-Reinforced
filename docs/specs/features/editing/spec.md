@@ -1,0 +1,162 @@
+# Specification — Editing
+
+Status: READY
+Last reviewed: 2026-11-11
+
+Scope: the timeline editing contract — data model, command set, exact time
+semantics, interaction dispatch and undo. Playback is in
+[preview-playback](../preview-playback/spec.md); how the command path enforces
+ownership is in [architecture/spec.md](../../architecture/spec.md).
+
+Owning documents: [features/editing.md](../../../features/editing.md),
+[architecture/control-plane.md](../../../architecture/control-plane.md).
+Implementation: `crates/or_core/src/application/`, `crates/or_cli/src/`,
+`apps/or_app/lib/`.
+
+## Purpose
+
+An editor must be able to change a timeline from the UI, the CLI and an agent and
+get the same result, with an undo that always matches what happened. That requires
+one validated command path with exact, comparable values.
+
+## User-visible behaviour
+
+- A user selects clips, drags them, trims edges, splits at the playhead, ripples
+  a deletion, and undoes the whole gesture with one undo.
+- A dragging preview is presentation only; the timeline changes once, when the
+  gesture dispatches its command, so a cancelled drag leaves no trace.
+- Right-clicking a clip acts on that clip. A destructive action names its
+  consequence.
+- A command from the CLI or an agent produces the same state as the equivalent
+  gesture in the app.
+
+## Requirements
+
+- **R1** Track kinds are closed: Video, Audio, Text and Caption. Clip content is
+  closed: Media, Text and Caption. Adding a new kind is a schema and contract
+  change, not a local extension.
+- **R2** Clip identity is a stable ID that survives move, trim, split, undo and
+  save/reopen. A split MUST create the right-hand clip with a Rust-generated ID.
+- **R3** Time is exact and rational, expressible in seconds or frames, and
+  half-open at the content end. A duration of zero is not a clip.
+- **R4** Trimming changes the clip's source range losslessly; it MUST NOT
+  re-encode, resample or rewrite the referenced media.
+- **R5** Text and Caption clips carry no media ID and no source range. Any
+  operation that behaves as if they had one is a defect.
+- **R6** A move within a track and a move across tracks MUST be distinguishable
+  commands, and a multi-clip group move MUST be one command with one history
+  entry.
+- **R7** Ripple delete MUST shift only later clips on the same track. It MUST NOT
+  move other tracks.
+- **R8** Every mutation MUST be reachable from the CLI with the same validation
+  and the same resulting state as the UI (`timeline …`, `media …`).
+- **R9** Every gesture MUST dispatch exactly one command. Flutter MUST NOT apply
+  optimistic geometry and reconcile later.
+- **R10** Snapping MUST come from the canonical marker-aware query with revision
+  and project-instance guards, and visible feedback MUST appear before the
+  command is dispatched.
+- **R11** Keyboard shortcuts MUST resolve through one shell `Shortcuts`/`Actions`
+  map and MUST NOT fire while a text field has focus.
+- **R12** Timeline reads MUST be paged, with 100 clips per page and an explicit
+  "load more"; a page MUST NOT require loading subsequent pages.
+- **R13** Undo MUST restore state, not replay inverse commands; a failed command
+  MUST leave no history entry.
+- **R14** Freeze is one boolean on media content and MUST preserve the real
+  `source_range`, so unfreezing restores the footage and trim/split keep behaving
+  normally.
+- **R15** Playback speed is per-clip and exact (1/16×–16×); reverse is a separate
+  flag. Neither is a presentation-only setting.
+
+## Data model and invariants
+
+- A project holds ordered tracks; a track holds ordered non-overlapping clips.
+- Each clip holds `start`, `duration`, optional `source_range`, and content.
+- Half-open ranges: a clip occupying `[start, start + duration)` never overlaps
+  its neighbour's start.
+- Selection, viewport, drag previews and the playhead are presentation state and
+  are never persisted inside the project document.
+- Deleting a track requires it to be empty; a track with clips must be emptied
+  first or the deletion is rejected.
+
+## Component responsibilities and contracts
+
+| Component | Owns |
+|---|---|
+| `or_core` domain | timeline model, invariants, `ChangeSet`, history |
+| `or_core` application | command validation, revision checks, transactions, undo/redo |
+| `or_cli` | the same commands over IPC, with identical validation |
+| Flutter editor | gesture capture, drag previews, dispatching one command per gesture, rendering the paged read model |
+
+## Errors, cancellation and recovery
+
+- An out-of-range trim, an overlapping insert, a split at a non-interior point, a
+  stale revision or a non-empty-track removal MUST be rejected with a typed error
+  that names the violated condition, and must change nothing.
+- An interrupted drag MUST leave state untouched.
+- Undo across a save boundary MUST behave the same as before the save.
+- A rejected command MUST NOT consume an undo slot.
+
+## Performance and resources
+
+- On a 200-clip project, `timeline.track.add` and `timeline.clip.insert` MUST stay
+  at or under a p95 of 2.0 ms, and a trim/split/undo row MUST stay inside its
+  documented budget, measured by `scripts/bench_quality.py` in a debug build on
+  the named host class. These are regression guards for OR's own code, not
+  release throughput claims.
+- A timeline page MUST stay well inside the 1 MiB transport frame.
+
+## Cross-platform behaviour
+
+Editing is platform-independent; only gesture surfaces differ (pointer and
+keyboard on desktop, touch on Android, which is not a release target). No editing
+requirement is satisfied by a per-platform implementation.
+
+## Acceptance criteria
+
+- **AC1** Insert, move, trim, split, ripple delete, duplicate and delete each
+  produce the documented state through both the bridge and the CLI.
+- **AC2** A split at an exact interior point yields two clips whose durations sum
+  to the original and whose source ranges are contiguous.
+- **AC3** A ripple delete leaves later clips on other tracks untouched.
+- **AC4** A group move of three clips is one undo step.
+- **AC5** A stale-revision edit is rejected and changes nothing.
+- **AC6** Save and reopen reproduce the edited timeline exactly, with no history
+  persisted.
+- **AC7** A split, trim or unfreeze of a frozen clip restores real footage
+  behaviour.
+- **AC8** A gesture produces exactly one revision increment.
+- **AC9** Undo after a rejected command returns to the pre-command state with no
+  extra history entry.
+
+## Test mapping
+
+| Criterion | Check | Kind |
+|---|---|---|
+| AC1 | `crates/or_core/src/application/tests/{clips,tracks,trim,markers}.rs`; `crates/or_cli/tests/commands.rs` | unit + integration |
+| AC2 | `crates/or_core/src/application/tests/trim.rs` (split at an interior point) | unit |
+| AC3 | `crates/or_core/src/application/tests/clips.rs` (ripple delete scope) | unit |
+| AC4 | `crates/or_core/src/application/tests/clips.rs` (group move = one history entry) | unit |
+| AC5 | `crates/or_core/src/application/tests/history.rs`; `crates/or_ipc/tests/live_host.rs` | unit + integration |
+| AC6 | `crates/or_core/tests/project_storage.rs::application_timeline_commands_save_reopen_exactly_and_do_not_persist_history` | integration |
+| AC7 | `crates/or_core/src/application/tests/clips.rs` (freeze keeps `source_range`) | unit |
+| AC8 | `crates/or_core/src/application/tests/history.rs` | unit |
+| AC9 | `crates/or_core/src/application/tests/history.rs` | unit |
+| R9, R10, R11 | `apps/or_app/test/shortcut_sheet_test.dart`, `apps/or_app/test/widget_test.dart`, `scripts/ui_scenarios/compact-editor-journey.json` | widget + journey |
+| R12 | `crates/or_core/src/application/tests/queries.rs` (bounded page) | unit |
+
+## Non-goals and rejected alternatives
+
+- Not implemented and not promised: a graph editor, effect-parameter keyframes
+  (transform and opacity keyframes do ship), nested or compound clips, linked-clip
+  semantics, speed ramps, multicam, adjustment layers.
+- Optimistic local geometry reconciled after dispatch was rejected: a rejected
+  command would leave the UI showing an edit the project never had.
+- Storing whole-document snapshots per edit was rejected in favour of storing the
+  media item and its insertion index.
+
+## Open decisions
+
+- Linked-clip semantics (one source shared by video and audio) are undecided; until
+  then a split leaves independent clips.
+- The page size of 100 is a measured bound, not a product decision; it may change
+  with a query-cost measurement.

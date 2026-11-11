@@ -1,0 +1,43 @@
+# Evidence — routing
+
+Last reviewed: 2026-11-11
+
+Scope: dated receipts, measurements, verification claims and investigation history.
+Everything here is a record of what was observed at a revision, on a host, at a
+time. It is not a work selector and not a contract — current requirements are in
+[specs/](../specs/README.md), durable numbers are in
+[reference/](../reference/README.md), and per-OS method is in
+[platforms/](../platforms/README.md).
+
+| Name and purpose | When to read | Filepath |
+|---|---|---|
+| Claims — schema and rules for committed verification claim records | You are recording, auditing or superseding a hosted verification claim | `docs/evidence/claims/README.md` |
+| 2026-11-11 performance mission checkpoint — the session's original measurements, rejected experiments and open states | You need the raw record behind a 2026-11-11 row before the durable copies were written | `docs/evidence/2026-11-11/performance-mission-checkpoint.md` |
+| 2026-11-10 local-perfection checkpoint — the state and findings of that pass | You need that pass's detail | `docs/evidence/2026-11-10/local-perfection-checkpoint.md` |
+| 2026-11-10 local-perfection handover — what was left open and why | You are resuming the local-perfection thread | `docs/evidence/2026-11-10/local-perfection-handover.md` |
+| 2026-11-09 receipts index — per-host packaging and native-view receipts at `b8feb51f` | You are checking a 2026-11-09 packaging or visual claim | `docs/evidence/2026-11-09/README.md` |
+| 2026-11-09 local-perfection checkpoint — the state and commits of that pass | You need that pass's detail before 2026-11-10 | `docs/evidence/2026-11-09/local-perfection-checkpoint.md` |
+| 2026-11-09 local-perfection handover — what was open when that session ran out | You are resuming the local-perfection thread from its start | `docs/evidence/2026-11-09/local-perfection-handover.md` |
+| 2026-11-09 next-session prompt — the brief written for the following pass | You need the original framing of the following pass, as history | `docs/evidence/2026-11-09/next-session-prompt.md` |
+| 2026-11-09 public release evidence — what was checked before the 0.1.27 tag at `9f86d514` | You are checking a 0.1.27 release claim | `docs/evidence/2026-11-09/public-release.md` |
+| Roadmap history — preserved run-by-run receipts moved out of the active roadmap | You need the history behind a roadmap item; read it as history, not current scope | `docs/evidence/PRODUCT_ROADMAP_HISTORY.md` |
+
+## Where a finding belongs
+
+A finding is written once, in the document that owns it, and linked from here when
+the date matters:
+
+- a product behaviour or quality standard → the matching `docs/specs/**/spec.md`
+- an architecture decision, trade-off or limit → `docs/architecture/` or `docs/adr/`
+- a verified procedure → `docs/operations/`
+- a tool option, config or profiling method → `docs/reference/` or `docs/platforms/`
+- an OS-specific fact → `docs/platforms/<os>/`
+- a benchmark number and its environment → `docs/reference/export-performance.md` or
+  `docs/reference/media-capability-matrix.md`
+- a failed experiment → the reference or platform document it belonged to, with the
+  numbers and the condition that would reopen it
+- a dated session record → a folder here, named by date
+
+The rule is in [operations/docs-maintenance.md](../operations/docs-maintenance.md);
+the reporting vocabulary (CONFIRMED, UNVERIFIED, BLOCKED, DEFERRED, REJECTED) is in
+[operations/verification.md](../operations/verification.md).

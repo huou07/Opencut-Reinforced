@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Routing check for the documentation tree.
+
+A routing tree can break in ways the link gate cannot see. This checks the three
+that matter:
+
+1. every filepath in a routing entry exists on disk;
+2. every current document is reachable from `AGENTS.md` by following routing
+   links, so nothing is orphaned when a document moves;
+3. every routing entry carries all three fields (name/purpose, when to read,
+   filepath), and `AGENTS.md` stays a routing page rather than a runbook.
+
+Deterministic and dependency-free. Usage:
+
+    python3 scripts/check_doc_routing.py              # check this repository
+    python3 scripts/check_doc_routing.py --list       # print the derived tree
+    python3 scripts/check_doc_routing.py --root DIR   # check another tree
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+DEFAULT_ROOT = Path(__file__).resolve().parent.parent
+
+TABLE_ROW = re.compile(
+    r"^\|\s*(?P<name>[^|]+?)\s*\|\s*(?P<when>[^|]+?)\s*\|\s*`(?P<path>[^`]+)`\s*\|\s*$"
+)
+BULLET_NAME = re.compile(r"^- \*\*(?P<name>.+?)\*\*\s+—\s+")
+BULLET_WHEN = re.compile(r"^\s+When:\s*(?P<when>.+)$")
+BULLET_PATH = re.compile(r"^\s+Path:\s*`(?P<path>[^`]+)`\s*$")
+MD_LINK = re.compile(r"\[[^\]]*\]\((?P<target>[^)\s#]+)(?:#[^)]*)?\)")
+
+# Documents that must be reachable from AGENTS.md. History is excluded: the
+# archive keeps its original paths and dates, and dated receipts are reached
+# through the index of their day rather than one entry per file.
+MUST_ROUTE = [
+    "docs/specs/**/*.md",
+    "docs/architecture/*.md",
+    "docs/features/*.md",
+    "docs/design/*.md",
+    "docs/operations/*.md",
+    "docs/reference/*.md",
+    "docs/platforms/**/*.md",
+    "docs/adr/README.md",
+    "docs/evidence/README.md",
+    "docs/evidence/claims/README.md",
+    "docs/archive/README.md",
+    "README.md",
+]
+
+SKIP_DIRS = {".git", "node_modules", "target", "build", ".dart_tool", ".codegraph", ".opencode"}
+ROUTING_PAGES = {"AGENTS.md", "README.md"}
+MAX_AGENTS_LINES = 80
+
+
+def is_routing_page(path: Path) -> bool:
+    return path.name in ROUTING_PAGES
+
+
+def routing_entries(text: str, where: Path) -> list[tuple[str, str, str]]:
+    """Return (name, when, path) for every routing entry on a routing page.
+
+    Only AGENTS.md and README.md files are routing pages. Their entries are
+    either rows under an explicit three-column header (`Name and purpose |
+    When to read | Filepath`) or the bullet form defined in
+    docs/operations/docs-maintenance.md. Content tables elsewhere are not
+    routing entries and are ignored.
+    """
+    if not is_routing_page(where):
+        return []
+    entries: list[tuple[str, str, str]] = []
+    in_table = False
+    pending: dict[str, str] | None = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("|"):
+            cells = [c.strip().lower().strip("*_ ") for c in stripped.strip("|").split("|")]
+            if (
+                len(cells) == 3
+                and cells[0] in {"name", "name and purpose", "tên / công dụng"}
+                and cells[1] in {"when", "when to read", "khi nào cần đọc"}
+                and cells[2] in {"filepath", "path"}
+            ):
+                in_table = True
+                continue
+            if in_table:
+                if set(stripped) <= set("|-: "):
+                    continue
+                row = TABLE_ROW.match(line)
+                if row:
+                    entries.append(
+                        (row.group("name"), row.group("when"), row.group("path").strip())
+                    )
+                else:
+                    entries.append((line, "", ""))
+                continue
+        else:
+            in_table = False
+        if bullet := BULLET_NAME.match(line):
+            if pending:
+                entries.append((pending["name"], pending.get("when", ""), pending.get("path", "")))
+            pending = {"name": bullet.group("name")}
+            continue
+        if pending is not None:
+            if match := BULLET_WHEN.match(line):
+                pending["when"] = match.group("when").strip()
+                continue
+            if match := BULLET_PATH.match(line):
+                pending["path"] = match.group("path").strip()
+                continue
+            if not line.strip():
+                continue
+            entries.append((pending["name"], pending.get("when", ""), pending.get("path", "")))
+            pending = None
+    if pending:
+        entries.append((pending["name"], pending.get("when", ""), pending.get("path", "")))
+    return entries
+
+
+def walk(root: Path) -> tuple[dict[Path, list[tuple[str, str, str]]], set[Path], list[str]]:
+    """Walk the tree from AGENTS.md and return pages, reachable files and errors."""
+    routed: dict[Path, list[tuple[str, str, str]]] = {}
+    errors: list[str] = []
+    reachable: set[Path] = set()
+    queue = [root / "AGENTS.md"]
+    while queue:
+        doc = queue.pop()
+        if doc in reachable or not doc.is_file():
+            continue
+        reachable.add(doc)
+        text = doc.read_text(errors="replace")
+        entries = routing_entries(text, doc)
+        if entries:
+            routed[doc] = entries
+        for name, when, path in entries:
+            if not name.strip() or not when.strip() or not path.strip():
+                errors.append(f"{doc.relative_to(root)}: incomplete routing entry {name!r}")
+                continue
+            target = root / path
+            if not target.exists():
+                errors.append(f"{doc.relative_to(root)}: path does not exist: {path}")
+                continue
+            if target.suffix in {".md", ".markdown"}:
+                queue.append(target)
+        for match in MD_LINK.finditer(text):
+            target_rel = match.group("target")
+            if not target_rel.endswith((".md", ".markdown")):
+                continue
+            target = (doc.parent / target_rel).resolve()
+            try:
+                target.relative_to(root)
+            except ValueError:
+                continue
+            if target.suffix in {".md", ".markdown"} and target.parts[
+                len(root.parts) : len(root.parts) + 1
+            ] == ("docs",):
+                queue.append(target)
+    return routed, reachable, errors
+
+
+def check(root: Path, list_tree: bool = False) -> int:
+    routed, reachable, errors = walk(root)
+    reachable_rel = {p.relative_to(root) for p in reachable}
+    for pattern in MUST_ROUTE:
+        for doc in sorted(root.glob(pattern)):
+            rel = doc.relative_to(root)
+            if SKIP_DIRS & set(rel.parts):
+                continue
+            if rel not in reachable_rel:
+                errors.append(f"document is not reachable from AGENTS.md: {rel}")
+    agents = (root / "AGENTS.md").read_text().splitlines()
+    if len(agents) > MAX_AGENTS_LINES:
+        errors.append(
+            f"AGENTS.md is {len(agents)} lines; it is a routing page, not a runbook"
+        )
+    for line in agents:
+        if line.startswith(("## ", "### ")):
+            errors.append(f"AGENTS.md has a content section: {line.strip()!r}")
+
+    if list_tree:
+        for doc in sorted(routed):
+            print(doc.relative_to(root))
+            for name, _when, path in routed[doc]:
+                print(f"    {name} -> {path}")
+        print()
+        print(f"{len(routed)} routing page(s), {len(reachable_rel)} reachable document(s)")
+
+    if errors:
+        for error in errors:
+            print(f"FAIL: {error}", file=sys.stderr)
+        print(f"Doc routing: FAIL ({len(errors)} problem(s))", file=sys.stderr)
+        return 1
+    print(
+        f"Doc routing: PASS ({len(routed)} routing page(s), "
+        f"{len(reachable_rel)} reachable document(s))"
+    )
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
+    parser.add_argument("--list", action="store_true", dest="list_tree")
+    args = parser.parse_args(argv)
+    root = args.root.resolve()
+    if not (root / "AGENTS.md").is_file():
+        print(f"FAIL: no AGENTS.md under {root}", file=sys.stderr)
+        return 1
+    return check(root, args.list_tree)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

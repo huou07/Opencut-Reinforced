@@ -1,0 +1,191 @@
+# Specification — Preview and playback
+
+Status: READY
+Last reviewed: 2026-11-11
+
+Scope: the transport contract (what may be played, seeked and scrubbed), the
+canvas and sequence-rate rules, and the latency/lifetime requirements of the
+preview path. Compositing is in [components/renderer](../../components/renderer/spec.md);
+decode generations and cancellation are in [components/decoder](../../components/decoder/spec.md).
+
+Owning documents: [features/preview-playback.md](../../../features/preview-playback.md),
+[architecture/realtime-plane.md](../../../architecture/realtime-plane.md).
+Implementation: `crates/or_app_bridge/src/preview.rs`,
+`crates/or_render/`, `crates/or_audio/`, `apps/or_app/lib/`.
+
+## Purpose
+
+Playback is the only continuous real-time surface in the product. It must show the
+edit that was committed, at the requested exact time, without ever changing the
+project, and it must degrade predictably on a slow host instead of drifting or
+deadlocking.
+
+## User-visible behaviour
+
+- Play starts from the playhead and advances at the sequence rate; pressing play
+  at the content end replays from zero. Playback does not loop.
+- Scrubbing on the ruler or lanes moves the picture to the requested time; the
+  requested time is preserved exactly, not rounded to the nearest frame.
+- Frame step moves one frame at a time. `Space` plays/pauses, `←`/`→` seek ±1 s,
+  `Shift+←`/`Shift+→` step a frame, `Esc` exits full screen.
+- Speed is chosen from 0.25×, 0.5×, 0.75×, 1×, 1.5×, 2×. At any speed other than
+  1× the audio is silent, and the menu says so.
+- Zoom (fit, 25, 50, 100, 200 %) and the full-screen transport change nothing in
+  the project.
+- A timeline with no sequence frame rate cannot play and does not silently invent
+  one.
+
+## Requirements
+
+- **R1** `ProjectTimeline.sequence_frame_rate` is optional and exact: one rational
+  rate in fps. There MUST be no implicit default derived from the project, the
+  active source or the first clip.
+- **R2** Play and frame step MUST be unavailable until a sequence rate is set
+  through the validated project setting command.
+- **R3** The content end is half-open and includes audio-only duration. An empty
+  timeline has no playable frames.
+- **R4** Playback MUST NOT loop. Playing from the content end MUST restart at
+  zero.
+- **R5** The optional project canvas (`width`×`height`, both even) fixes the shape
+  preview and export draw. Without one, the first video clip decides. Setting or
+  clearing it MUST be the undoable command `timeline.sequence.set_canvas`, never a
+  view-only preference.
+- **R6** Playback speed is an exact rational applied to elapsed time and is
+  transport state: it MUST NOT mutate the project. Audio is mixed at 1×, so any
+  other speed plays silent audio rather than pitch-shifted or desynchronised
+  audio.
+- **R7** Seek and scrub MUST preserve the requested exact rational time; floating
+  point is for label formatting only.
+- **R8** Playback, seek, scrub, frame step, buffering and dropped frames MUST NOT
+  mutate the project or increment `ProjectRevision`.
+- **R9** Decode and presentation are bounded and cancel-aware: a newer request
+  replaces an obsolete one, a backward request seeks, an explicit seek starts a
+  fresh generation, and frames from a stale revision or generation are rejected.
+- **R10** The viewer MUST present frames in a bounded pixel-buffer texture; frame
+  bytes and GPU handles MUST NOT cross into Dart (see
+  [architecture/spec.md](../../architecture/spec.md) R13/R14).
+- **R11** Transport controls MUST be identical in the viewer header and in full
+  screen, and MUST be reachable by keyboard.
+- **R12** At 30 fps the transport MUST hold the sequence rate on every release
+  host; the acceptable tail is defined by the pacing requirement below, not by a
+  frame count alone.
+
+## Data model and invariants
+
+- The frame request is `(project id, instance id, revision, generation, exact
+  time)`; a frame is valid only for the generation and revision that produced it.
+- The playhead is presentation state and is never persisted in the project.
+- Sequence rate and canvas are project state and are undoable.
+- Audio and video may request different time ranges while sharing one clock; a
+  clock message naming a different project or revision is rejected.
+
+## Component responsibilities and contracts
+
+| Component | Owns |
+|---|---|
+| `or_app_bridge::preview` | request lifetime, generation tracking, frame publication |
+| `or_render` | compositing a snapshot into a frame at the requested size |
+| `or_audio` | device-neutral bounded buffer, exact master clock, video pacing decision |
+| Flutter viewer | presentation, controls, transport state (speed, zoom, full screen) |
+
+## Errors, cancellation and recovery
+
+- A superseded request MUST be dropped without error, and MUST NOT be reported as
+  a failure.
+- A backward seek MUST be served by seeking rather than by decoding forward.
+- When audio underruns, the callback emits silence and still advances device time;
+  playback MUST NOT stall.
+- A missing sequence rate MUST produce an actionable state, not an empty viewer.
+
+## Performance and resources
+
+Measurements are recorded in
+[reference/export-performance.md](../../../reference/export-performance.md) under
+"Preview and audio at this revision"; the requirement is stated here and the
+numbers there are the current basis, not a permanent target.
+
+- **P1** Frame pacing on the reference 1920×1080 30 fps workload at a release
+  build MUST NOT fall below the sequence rate in a steady-state run of at least
+  300 frames, and the frame-interval p95 MUST stay within one frame period plus
+  the recorded tolerance. Measured basis at `d2338eba`: presented 29.98/29.99/30.00
+  fps on macOS/Debian/Windows; tick p95 8.2–10.6 ms macOS, 16.6–21.4 ms Debian,
+  21.8–28.0 ms Windows against a 33.33 ms frame period.
+- **P2** Seek latency (p50) on the same workload MUST be recorded per host and MUST
+  NOT regress beyond the recorded spread without a named cause. Measured basis:
+  27.1 ms macOS, 60.5 ms Debian, 129.1 ms Windows; scrub p50 11.3/28.8/73.4 ms.
+- **P3** The largest single preview stage on any host MUST be identified in a
+  trace before that stage is optimised: on Windows the dominant cost is
+  `decoder_frame` after a cold seek (mean 10.43 ms, p99 69.13 ms, max 109.76 ms),
+  not the publish or readback path (2.17 ms publish, 2.71 ms `rb_repack`).
+- **P4** The runtime MUST stay inside its bounded queues and frame budget; an
+  unbounded queue is a defect, not a tuning choice.
+- Measurement discipline: a pacing claim names the build lane (release vs debug),
+  the host, the fixture and the aggregation. Debug-lane pacing is a measurement,
+  not a performance claim.
+
+## Cross-platform behaviour
+
+- All three release hosts hold the sequence rate, but the tail differs materially:
+  the Windows seek and scrub path is several times slower than macOS because of
+  cold-seek decode. A Windows preview complaint MUST be investigated as decode,
+  not as publish.
+- macOS readback is cheaper than Windows for the same size (`rb_alloc` 0.013 ms vs
+  1.06 ms; `rb_repack` 0.85 ms vs 2.71 ms). Requirements are stated for the
+  sequence rate, not for a per-stage path.
+- Android preview is a separate software path with SAF descriptors and no audio
+  output; it is not a release target, so Android playback is `UNVERIFIED`.
+
+## Acceptance criteria
+
+- **AC1** With no sequence rate set, play and frame step are unavailable and name
+  the missing setting.
+- **AC2** Setting a rate enables play; the command appears in history and in the
+  revision.
+- **AC3** Playing at the content end restarts from zero and does not loop.
+- **AC4** A scrub to an exact rational time presents the frame at that time, not the
+  nearest frame boundary.
+- **AC5** Playback, scrub, seek and frame step leave the revision unchanged.
+- **AC6** At 0.5× speed, audio is silent and the menu states it; the project is
+  unchanged when the speed changes.
+- **AC7** A stale frame from a previous generation is rejected, not presented.
+- **AC8** Sequence rate, canvas and zoom: rate and canvas are undoable, zoom is
+  not.
+- **AC9** The pacing requirement P1 holds on the reference workload at a release
+  build on each measured host.
+
+## Test mapping
+
+| Criterion | Check | Kind |
+|---|---|---|
+| AC1, AC2 | `apps/or_app/test/widget_test.dart`; `crates/or_cli/tests/commands.rs` (`timeline.sequence.set_frame_rate`) | widget + integration |
+| AC3 | `scripts/ui_scenarios/playback-pacing.json` | journey |
+| AC4 | `crates/or_media/tests/software_decode.rs::software_video_seek_produces_an_owned_exact_time_rgba_frame` | integration |
+| AC5 | `crates/or_core/src/application/tests/queries.rs`; preview revision guards in `crates/or_app_bridge/src/preview.rs` | unit + integration |
+| AC6 | `apps/or_app/test/widget_test.dart` (transport menu states the silent-audio rule) | widget |
+| AC7 | `crates/or_media/tests/software_decode.rs::cancelled_software_video_seek_returns_before_opening_media` | integration |
+| AC8 | `crates/or_app_bridge/src/preview.rs::a_canvas_exports_at_its_exact_size`; `apps/or_app/test/widget_test.dart` | unit + widget |
+| AC9 | `python3 scripts/or_ui.py run scripts/ui_scenarios/playback-pacing.json` (release build, `OR_PACING_LOG`) | journey |
+| P1–P3 | `scripts/ui_scenarios/performance-profiles.json` on each host | journey |
+
+## Non-goals and rejected alternatives
+
+- No looping playback and no variable-speed audio: resampling audio at arbitrary
+  rates is not implemented, and the UI states the limitation instead of shipping
+  pitched audio.
+- No hardware decode path is approved; 1080p software decode is the current path
+  and measures well under one core on the reference host, so decode is not the
+  preview bottleneck on macOS.
+- A hardware zero-copy texture path on Windows (D3D11/DXGI shared handle into
+  Flutter) is **DEFERRED**: the measured bottleneck is decode after a seek, not
+  the publish plus readback cost, so the copy path would optimise the wrong stage.
+- Rejected on evidence: exact-target fast path in `frame_at` (inside the
+  measurement spread), a decoder packet prefetch queue (gain did not survive
+  contention), and slice-threaded decode (slower on both measured hosts).
+
+## Open decisions
+
+- Whether the transport should hold a hard real-time deadline (drop frames to keep
+  the clock) or degrade by stretching is undecided for a heavily loaded host; the
+  current behaviour is bounded work with a latest-frame mailbox.
+- The frame-interval tolerance in P1 needs a stated percentile and a per-host
+  baseline before it can be enforced as a gate rather than reported.

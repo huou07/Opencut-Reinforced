@@ -1947,3 +1947,31 @@ deadline on Windows and overran it 7 times in 30 471 blocks. The cached chunks
 now carry an end time and the mixer jumps to the first chunk that can still
 overlap the block, so the same mix runs in 0.021 ms and never overruns, including
 while a preview plays and seeks at the same time.
+
+### Rejected at 2026-11-11, with the numbers
+
+Each item was implemented far enough to measure, then dropped. They are recorded so
+the next pass does not re-derive them; the conditions that would reopen one are
+named. The contract each belongs to is in
+[specs/components/decoder/spec.md](../specs/components/decoder/spec.md),
+[specs/components/encoder/spec.md](../specs/components/encoder/spec.md) and
+[specs/features/preview-playback/spec.md](../specs/features/preview-playback/spec.md).
+
+| Experiment | Measured | Why it was dropped | Reopens if |
+|---|---|---|---|
+| u32-masked RGBA→BGRA swap in `publish_rgba` | Windows 6.369 ms vs 4.665 baseline | Publish is memory-bound; the mask work costs more than it saves | The copy stops being the bottleneck |
+| Scan once for opaque pixels + branchless swap | 6.483 ms Windows, 1.687 ms macOS | Worse than baseline on both hosts | — |
+| Single contiguous readback copy | `rb_repack` 3.812 vs 3.806 ms | Page faults dominate, not the number of copies | The readback is re-laid-out to touch fewer pages |
+| Decoder packet prefetch (`in_flight` queue) | Windows MP4 43.0→44.3 fps, unchanged elsewhere | The gain did not survive contention with other work | Decode is isolated from the rest of the export |
+| Slice-threaded decode | macOS 123.9 vs 146.9 fps, Windows 35.5 vs 43.6 | Slower on both hosts | A codec path that actually parallelises slices |
+| VP9 `tile-columns` 3/4 with `threads` 8 | Windows 15.3–16.3 fps, identical bytes | Below the current row; the encoder is not tile-limited | A wider CPU, or a different libvpx build |
+| FFV1 slices 4/8/16 | s16 +3.4 % but 28 603 524 → 28 151 141 B | The layout change is not free for downstream tools | A consumer that needs that slice layout anyway |
+| `h264_mf` with `hw_encoding=1` | 22 668 163 B vs 2 602 736 B; CLI wrote 0 bytes | The reachable Media Foundation MFT is the software one | A machine with a real hardware MFT |
+| Exact-target fast path in `frame_at` | Windows seek p50 249.0 vs 260.2 ms, scrub 118.5 vs 119.1 | Inside the run-to-run spread; `av_seek_frame` lands before the target anyway | A codec whose seeks land far from the target |
+| `OR_DECODE_THREADS` sweep 2/4/6/auto | seek 358.5/232.1/202.7/249–260 ms, scrub 279.4/143.5/122.4/118.5 | `auto` wins scrub, and the 6-thread row is 7 samples | A larger sample on a part with different core counts |
+| Instruments Time Profiler on the export bench | Only harness and poll-loop stacks | Attaching it to the bench names nothing; `sample` gave the real thread inventory | — |
+
+Not repeated per the 2026-11-11 brief, because earlier receipts already cover them:
+hardware decode with CPU copy-back, queue-depth increases, the reverted RGBA
+readback queue, the reverted publish-lock change, release-only row copy,
+proxy/staged caches, and native Metal/VAAPI adapters.

@@ -53,4 +53,5 @@ A real app run must show the interaction and the resulting canonical state
 ## Related
 
 - [architecture/project-format.md](../architecture/project-format.md)
+- [specs/features/project-lifecycle/spec.md](../specs/features/project-lifecycle/spec.md) — the normative contract this document describes
 - [architecture/control-plane.md](../architecture/control-plane.md)

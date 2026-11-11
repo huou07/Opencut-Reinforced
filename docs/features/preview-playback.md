@@ -79,5 +79,6 @@ own pacing log, not a dedicated gate.
 ## Related
 
 - [editing.md](editing.md)
+- [specs/features/preview-playback/spec.md](../specs/features/preview-playback/spec.md) — the normative contract this document describes
 - [architecture/realtime-plane.md](../architecture/realtime-plane.md)
 - [operations/local-macos.md](../operations/local-macos.md) — how to measure

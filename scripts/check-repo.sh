@@ -81,10 +81,36 @@ required_files=(
   docs/reference/media-capability-matrix.md
   docs/reference/release.md
   docs/reference/developer-preview-install.md
+  docs/specs/README.md
+  docs/specs/architecture/spec.md
+  docs/specs/features/editing/spec.md
+  docs/specs/features/preview-playback/spec.md
+  docs/specs/features/export/spec.md
+  docs/specs/features/media-import/spec.md
+  docs/specs/features/project-lifecycle/spec.md
+  docs/specs/components/renderer/spec.md
+  docs/specs/components/decoder/spec.md
+  docs/specs/components/encoder/spec.md
+  docs/specs/components/audio-mixer/spec.md
+  docs/architecture/README.md
+  docs/features/README.md
+  docs/operations/README.md
+  docs/reference/README.md
+  docs/design/README.md
+  docs/evidence/README.md
+  docs/platforms/README.md
+  docs/platforms/macos/README.md
+  docs/platforms/macos/performance/profiling.md
+  docs/platforms/linux/README.md
+  docs/platforms/linux/performance/profiling.md
+  docs/platforms/windows/README.md
+  docs/platforms/windows/performance/profiling.md
   docs/evidence/claims/README.md
   scripts/stage_codec_licences.sh
   scripts/run_local_lane.sh
   scripts/run_android_lane.sh
+  scripts/check_doc_routing.py
+  scripts/test_check_doc_routing.py
   docs/adr/README.md
   docs/adr/0001-control-and-realtime-planes.md
   docs/adr/0002-wgpu-render-spine-and-native-interop.md
@@ -207,6 +233,19 @@ fi
 
 if ! bash scripts/check_doc_freshness.sh; then
   failed=1
+fi
+
+# A routing entry is only useful if its target exists and every current document
+# is actually reachable from AGENTS.md. Moving a document without fixing routing
+# used to fail only the link gate, which cannot see an orphan.
+if ! python3 scripts/check_doc_routing.py; then
+  failed=1
+fi
+
+# The routing validator is the only gate that sees an orphaned document, so its
+# reject-a-broken-tree behaviour needs its own regression guard.
+if ! python3 scripts/test_check_doc_routing.py; then
+  fail "the documentation routing validator regression checks failed"
 fi
 
 if ! python3 scripts/check_claims.py; then

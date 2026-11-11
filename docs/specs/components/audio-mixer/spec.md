@@ -1,0 +1,149 @@
+# Specification — Audio mixer and clock
+
+Status: READY
+Last reviewed: 2026-11-11
+
+Scope: mixing a block of timeline audio and delivering it on the device clock —
+block cost, chunk lookup, resampling, underrun behaviour and the overrun budget.
+Device-independent output buffering lives in `crates/or_audio`; the chunk cache and
+the mixer itself live in `crates/or_app_bridge/src/preview.rs`.
+
+Owning documents: [architecture/realtime-plane.md](../../../architecture/realtime-plane.md),
+[features/effects-audio.md](../../../features/effects-audio.md).
+Implementation: `crates/or_app_bridge/src/preview.rs`
+(`mix_audio_window_cached`, `mix_audio_window`), `crates/or_audio/`.
+
+## Purpose
+
+Audio runs on a device callback with a hard deadline. A mixer that scans the whole
+timeline per block spends the same fixed cost on a 93-clip project as on a small
+one, and the cost lands on the one thread that cannot be late. This contract fixes
+the block deadline, the lookup complexity and the evidence required to claim it.
+
+## Requirements
+
+- **R1** A 10 ms mix block MUST be produced within the audio deadline on every
+  release host; measured basis is a mean well under 0.05 ms and zero overruns in a
+  sustained run (see Performance).
+- **R2** The mixer MUST locate the chunks that can overlap the block without
+  scanning clips or chunks that cannot. The current implementation keeps an `end`
+  on each `CachedAudioChunk` and uses `partition_point` to find the first chunk
+  that can still overlap, stopping at the first chunk starting after the block.
+- **R3** Mixing MUST be sample-exact and independent of block boundaries: the
+  cached path and a full chunk scan MUST produce the same output for the same
+  window, including a window starting in the middle of a clip.
+- **R4** A clip's playback rate MUST be applied with a resampler, and a
+  non-1× playback speed that the engine cannot resample MUST be silent rather than
+  pitched or desynchronised (see
+  [features/preview-playback](../../features/preview-playback/spec.md) R6).
+- **R5** Chunk bounds MUST use the sample clock; an exact rational difference that
+  overflows integer arithmetic MUST NOT corrupt a chunk boundary.
+- **R6** The device callback MUST NOT allocate, lock or block. Preallocated
+  storage only.
+- **R7** An underrun MUST emit silence and MUST still advance device time; it MUST
+  NOT stall playback or throw the clock off.
+- **R8** Cached PCM MUST be bounded; the cache MUST account for its bytes and MUST
+  evict or stream rather than grow without limit.
+- **R9** The mixer MUST NOT mutate project state.
+- **R10** Gain, pan, mute and ducking MUST be applied in the audio engine, not in
+  the UI layer.
+
+## Data model and invariants
+
+- `CachedAudioChunk { timestamp, end, samples }` — `end` is the timestamp one past
+  the chunk's last sample, in the clip's timeline.
+- `CachedAudioClip` holds ordered chunks and reports its byte size.
+- Chunks are ordered by `timestamp`; `end` is monotonic with `timestamp` for a
+  clip at a fixed rate, which is what makes `partition_point` valid.
+- A block is `[block_start, block_end)` in exact rational time; membership is
+  half-open.
+
+## Component responsibilities and contracts
+
+| Component | Owns |
+|---|---|
+| `mix_audio_window_cached` | bounded chunk lookup, mixing, resampling per clip |
+| `mix_audio_window` | reference path over decoded chunks |
+| `or_audio::AudioBuffer` | device-independent bounded output buffer, clock, pacing decision |
+| shell / bridge | deciding which clips are audible and preparing the cached chunks |
+
+## Errors, cancellation and recovery
+
+- A missing audio output device MUST be reported as a device error per tick, not as
+  a mixer failure.
+- A resampler that cannot be constructed for a rate is a typed error for that clip,
+  not a silently silent clip.
+- An eviction MUST NOT corrupt an in-flight block; the block either has its chunks
+  or reports the miss.
+
+## Performance and resources
+
+- Block cost requirement: mean under 0.05 ms per 10 ms block and **zero overruns**
+  in a sustained run (≥30 000 blocks) on each measured host.
+- Measured basis before and after the chunk index (same workload, 10 ms blocks):
+
+  | Host | mean before | mean after | max before | max after | overruns before | after |
+  |---|---|---|---|---|---|---|
+  | Windows | 5.633 ms | 0.021 ms | 18.701 ms | 0.329 ms | 7 | 0 |
+  | macOS | 0.829 ms | 0.005–0.006 ms | 3.300 ms | 0.081 ms | 0 | 0 |
+  | Debian | 1.000 ms | 0.007 ms | 5.590 ms | 0.079 ms | 0 | 0 |
+
+- Under load (a preview benchmark plus three concurrent audio runs) Windows held
+  mean 0.022–0.024 ms, max 7.407 ms, and **0 overruns in 91 413 blocks**; the
+  remaining spikes are scheduler/DPC interference, not mixer work.
+- The mixer MUST stay O(chunks overlapping the block), not O(chunks in the project).
+  The original implementation scanned ~27 000 chunks across 93 clips per block.
+
+## Cross-platform behaviour
+
+- The requirement and its measurement are the same on all three hosts; the absolute
+  numbers differ by an order of magnitude because of callback scheduling.
+- Debian was measured without an audio output device (one
+  `could not inspect audio output device` error per tick), so real-device audio on
+  Debian is **UNVERIFIED**; the block-cost numbers there come from the same mixer
+  with a null sink.
+- Android has no audio output in the current preview path and is not a release
+  target.
+
+## Acceptance criteria
+
+- **AC1** The cached mixer and a full chunk scan produce identical output for the
+  same window.
+- **AC2** The same holds for a window that starts in the middle of a clip.
+- **AC3** A clip playback rate other than 1× is resampled, not pitch-shifted.
+- **AC4** Chunk bounds stay correct when an exact rational difference overflows.
+- **AC5** The device callback performs no allocation.
+- **AC6** A sustained run reports zero overruns and a mean under 0.05 ms per block
+  on a measured host.
+- **AC7** An underrun emits silence and device time still advances.
+- **AC8** A project with ~27 000 cached chunks shows no fixed per-block cost growth
+  compared with a small project.
+
+## Test mapping
+
+| Criterion | Check | Kind |
+|---|---|---|
+| AC1 | `crates/or_app_bridge/src/preview.rs::cached_export_mixer_matches_the_direct_mixer` | unit |
+| AC2 | `crates/or_app_bridge/src/preview.rs::cached_mixer_matches_a_full_chunk_scan_from_the_middle_of_a_clip` | unit |
+| AC3 | `crates/or_app_bridge/src/preview.rs::audio_mixer_resamples_at_the_clip_playback_rate` | unit |
+| AC4 | `crates/or_app_bridge/src/preview.rs::audio_chunk_bounds_use_sample_clock_when_exact_rational_difference_overflows` | unit |
+| AC5, AC7 | `crates/or_audio/tests/realtime.rs::device_callback_does_not_allocate` | integration |
+| AC6, AC8 | audio block rows recorded in [reference/export-performance.md](../../../reference/export-performance.md) (three hosts, load run) | measurement |
+
+## Non-goals and rejected alternatives
+
+- No mixer-side timeline scan, no per-block clip sort, no unbounded chunk cache.
+- Reading the whole timeline per block was the original defect; it was replaced by
+  the indexed lookup rather than by caching the scan result, because the scan cost
+  is per block and the cache was already in place.
+- Gain/pan/fades in Flutter widgets was rejected; DSP belongs to the audio engine.
+- Variable-speed audio was rejected for this revision: the transport states the
+  limitation instead of shipping resampled audio at arbitrary rates.
+
+## Open decisions
+
+- Real-device audio on Debian is UNVERIFIED; a device or a virtual sink with a
+  stable callback is needed before that gap can close.
+- Whether the mixer should resample at arbitrary speeds (removing the silent-audio
+  limitation) is undecided; it needs a resampler quality decision and a latency
+  measurement.

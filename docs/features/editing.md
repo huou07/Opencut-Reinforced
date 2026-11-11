@@ -69,5 +69,6 @@ scope and typed migration rules.
 ## Related
 
 - [workspace-ui.md](workspace-ui.md) — where these controls live
+- [specs/features/editing/spec.md](../specs/features/editing/spec.md) — the normative contract this document describes
 - [preview-playback.md](preview-playback.md) — playback of the result
 - [architecture/control-plane.md](../architecture/control-plane.md)

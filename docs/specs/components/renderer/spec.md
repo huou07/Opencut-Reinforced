@@ -1,0 +1,141 @@
+# Specification — Renderer and compositor
+
+Status: READY
+Last reviewed: 2026-11-11
+
+Scope: turning an evaluated snapshot plus layers into pixels — the compositing
+contract, the two readback layouts, preview/export agreement, and the job-priority
+guarantee. Frame production for export is in
+[components/encoder](../encoder/spec.md); frame lifetime for the viewer is in
+[architecture/spec.md](../../architecture/spec.md) R13–R14.
+
+Owning documents: [architecture/realtime-plane.md](../../../architecture/realtime-plane.md),
+[architecture/media-pipeline.md](../../../architecture/media-pipeline.md).
+Implementation: `crates/or_render/`, `crates/or_motion/`.
+
+## Purpose
+
+Preview and export must produce the same picture from the same edit. If they
+diverge, a user sees one thing and ships another. The renderer is therefore one
+implementation with two output layouts, and the layouts are held to a stated
+tolerance rather than assumed equal.
+
+## Requirements
+
+- **R1** There MUST be exactly one compositor implementation. Preview (RGBA
+  readback) and export (NV12 planes for hardware H.264) are two output paths of the
+  same composition, not two renderers.
+- **R2** Layers are ordered, composited with premultiplied alpha, in a defined
+  colour space (BT.709 / MPEG range for video output). A limited/full range mix-up
+  is a defect, not a tolerance.
+- **R3** The two layouts MUST agree: PSNR ≥30 dB between the RGBA and NV12 results
+  of the same composition, ink centroid within 0.5 px, and pure black staying
+  black.
+- **R4** An empty composition MUST produce a defined frame (black at the requested
+  size), not a failure.
+- **R5** Text layers MUST be cacheable by key so an unchanged title costs no
+  re-rasterisation; an uncached text layer MUST still render correctly.
+- **R6** A frame MUST be produced for the requested exact size; a size mismatch is
+  an error, never a silent scale.
+- **R7** Playback-critical render work MUST outrank opportunistic background work
+  (waveforms, previews, analysis) on the same job pool.
+- **R8** A GPU-less host MUST fall back to a software path and report that it is
+  software; it MUST NOT silently claim GPU performance.
+- **R9** Compositing MUST NOT mutate project state or bump the revision (see
+  [architecture/spec.md](../../architecture/spec.md) R6/R8).
+- **R10** MotionScene rasterisation feeds the same compositor; it MUST NOT have a
+  private compositing path.
+
+## Data model and invariants
+
+- A composition is `(snapshot at revision N, exact time, size, ordered layers)`.
+- A layer is a software RGBA surface or an NV12 video surface plus a transform and
+  opacity; effects are applied in layer order.
+- Output is either RGBA8888 (preview, packed RGBA profiles) or NV12 planes
+  (hardware H.264). Both are produced by the same shader path.
+- The renderer holds no project reference after the snapshot is adopted.
+
+## Component responsibilities and contracts
+
+| Component | Owns |
+|---|---|
+| `or_render` device | adapter selection, software fallback, capability report |
+| `or_render` compositor | layer ordering, blending, colour conversion, readback |
+| `or_motion` | rasterising scenes into layers the compositor accepts |
+| job manager | priority classes and queue bounds |
+
+## Errors, cancellation and recovery
+
+- No usable adapter is reported as `UNVERIFIED` with the reason, not as a product
+  failure.
+- A cancelled frame is dropped silently; it is not an error (see architecture
+  R15).
+- A failed text rasterisation fails that layer's composite with the reason and
+  does not corrupt cached layers.
+
+## Performance and resources
+
+- Offscreen frame cost is measured by the `render-frame-time` row (640×360
+  submission plus readback) on the host's real GPU, and MUST stay inside its
+  documented budget.
+- Playback-critical frames under a saturated job pool are measured by
+  `crates/or_render/tests/queue_priority.rs` and MUST keep their documented bound;
+  "playback outranks analysis" is measured, not asserted.
+- Stage costs (empty scene, one video layer, video plus cached text, video plus
+  uncached text, composited NV12) are reported by
+  `crates/or_render/tests/compose_stage_cost.rs` so a regression in one stage is
+  visible instead of averaged away.
+- Memory: the compositor holds at most the layers of one frame plus cached text
+  surfaces; it MUST NOT retain per-frame pixel copies beyond the bounded mailbox.
+
+## Cross-platform behaviour
+
+- macOS uses Metal through wgpu; Linux uses Vulkan (measured 62.60 dB parity on
+  Intel UHD 770/Mesa); Windows uses DX12. Parity is required on each, and the
+  measured PSNR is reported per adapter rather than as one global number.
+- A software rasteriser (lavapipe/llvmpipe) is reported as software and is never a
+  GPU claim.
+- Android preview does not use this path.
+
+## Acceptance criteria
+
+- **AC1** One composition rendered as RGBA and as NV12 reaches PSNR ≥30 dB, ink
+  centroid within 0.5 px, and black stays black, on a real adapter.
+- **AC2** An empty composition renders a defined black frame at the requested size.
+- **AC3** Cached and uncached text layers produce the same picture.
+- **AC4** A requested size that cannot be created is an error, and no frame is
+  published.
+- **AC5** A playback-critical frame keeps its bound while the job pool is
+  saturated with opportunistic work.
+- **AC6** With no usable GPU adapter, the render row reports `UNVERIFIED` with the
+  reason and the software fallback still produces correct frames.
+- **AC7** A composite leaves the project revision unchanged.
+- **AC8** Stage costs are reported separately for the five stage scenarios.
+
+## Test mapping
+
+| Criterion | Check | Kind |
+|---|---|---|
+| AC1 | `crates/or_render/tests/preview_export_parity.rs::preview_rgba_and_export_nv12_agree_on_one_composition` | integration (needs a real GPU) |
+| AC2, AC3, AC8 | `crates/or_render/tests/compose_stage_cost.rs` | integration |
+| AC4 | `crates/or_render/tests/render_frame_time.rs`; `crates/or_app_bridge/src/preview.rs::a_canvas_exports_at_its_exact_size` | integration |
+| AC5 | `crates/or_render/tests/queue_priority.rs::playback_critical_frame_time_survives_a_saturated_job_pool` | integration |
+| AC6 | `crates/or_render/tests/queue_priority.rs` (UNVERIFIED report path), `scripts/bench_quality.py` (`render-frame-time`) | integration + gate |
+| AC7 | `crates/or_ipc/tests/live_host.rs::export_job_requests_share_the_live_application_and_ipc_route_without_mutation` | integration |
+
+## Non-goals and rejected alternatives
+
+- No second compositor, no Metal-specific or VAAPI-specific adapter layer: one
+  wgpu spine (ADR 0002).
+- Sharing a GPU surface directly with the encoder is refused while wgpu external
+  texture support is absent (ADR 0011); the export path reads back planes instead.
+- Concurrent independent render lanes were rejected: one shared `wgpu` device
+  serialises at `poll(PollType::Wait)`, so apparent parallelism measured slower.
+
+## Open decisions
+
+- Whether the 30 dB parity floor should be raised per adapter is undecided; 62.60
+  dB measured means the current floor is loose for the measured adapters but has
+  not been tested on weaker hardware.
+- Software-fallback quality is unmeasured beyond correctness; there is no
+  performance requirement for a GPU-less host.
