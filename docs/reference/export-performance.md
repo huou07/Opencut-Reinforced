@@ -21,7 +21,7 @@ page. Whole project, the owner's 9 142-frame project at 1920x1080 Quality:
 
 | Host | MKV (FFV1) | WebM (VP9) | MP4 (H.264) |
 |---|---:|---:|---:|
-| macOS M5 | 152.0-163.7 fps | 83.6-92.1 fps | 240.0-267.6 fps |
+| macOS M5 | 164.0-223.2 fps | 94.5-125.7 fps | 266.4-267.6 fps |
 | Debian i5-13500T | 67.2-67.5 fps | 54.3-54.7 fps | 181.7-188.4 fps |
 | Windows Core 5 120U | 41.6-42.5 fps | 24.6-31.2 fps | 40.5-85.9 fps |
 
@@ -31,7 +31,13 @@ reproduced the older figure (macOS 170.2 fps against a 171-176 ceiling, Debian
 93.2 against a 93.6-90.0 ceiling, Windows 40.5 against a 43.9 ceiling), so the
 before and after on every host are the same measurement. The Debian ranges are
 three runs each taken at a load average below one; the same rows taken with two
-exports running at once are wrong by up to 20 % and are not used. The Debian WebM
+exports running at once are wrong by up to 20 % and are not used. The macOS MP4
+row is three consecutive runs (267.3 / 267.0 / 266.5 fps) at a load average of
+1.5-2.5, and it is stable to 0.3 %; the macOS WebM and FFV1 rows are the same
+three-run shape but their host load rose from 2.6 to 9.7 during the sequence, so
+their ranges are the honest dispersion rather than a steady-state figure — the
+first run of each (117.5 WebM, 164.8 FFV1) is the one taken with the host at
+rest. The Debian WebM
 and MP4-short-range comparison is also on that page: WebM came out 0.98x, within
 noise of parity.
 

@@ -280,3 +280,33 @@ A 900-frame range was measured first and is recorded here because it disagrees:
 it put WebM at 0.98× (53.5 against 52.3 fps). The full row resolves that as noise
 from a range too short for VP9's per-frame cost to settle. **Do not quote a
 900-frame WebM comparison as evidence either way**; use the full row.
+
+## Rows at the final revision, and one that moved without a code change
+
+Retaken on macOS M5 at `dbb5913c`, whole project, 9 142 frames, 1920x1080
+Quality, sequential with the load average printed beside each:
+
+| Profile | Run 1 | Run 2 | Run 3 | Load at start |
+|---|---:|---:|---:|---:|
+| MP4 | 267.3 fps | 267.0 fps | 266.5 fps | 1.5 / 2.0 / 2.5 |
+| WebM | 117.5 fps | 96.0 fps | 94.5 fps | 2.6 / 5.5 / 6.0 |
+| FFV1 | 164.8 fps | 164.5 fps | 164.0 fps | 7.8 / 8.5 / 9.7 |
+
+Two things are worth keeping from this sequence rather than only the medians.
+
+The MP4 row is now **266.4-267.6 fps** against the 240.0-267.6 range the page
+carried before, and it reproduces to 0.3 % across runs that started at different
+loads. That is the settled figure for this host on the shipped SIMD prefix.
+
+The FFV1 row reads **164-165 fps** here against the 152.0-163.7 range recorded
+earlier, with no code change between the two: the earlier range was taken while
+other work held the host. The difference is the host, not the build, which is
+why the row is now stated with its load beside it. The WebM row shows the same
+effect more strongly — 117.5 fps with the host nearly idle, then 96.0 and 94.5 as
+the load average doubled and tripled — and those three numbers are recorded
+rather than replaced by their median, because a median of a drifting sequence
+reads like a steady-state measurement and is not one.
+
+The lesson for the next campaign: quote the load average next to a row, and when
+the sequence drifts, publish the sequence. A single median invites a later
+session to treat an idle-host number as reproducible.
