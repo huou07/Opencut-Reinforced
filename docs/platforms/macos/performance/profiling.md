@@ -80,5 +80,6 @@ is composition, not copying.
 - FFmpeg shipped without SIMD until 2026-11-12 (`--disable-asm` forces `arch=c`).
   Conversion-heavy rows measured before that date are pre-change numbers and must
   be labelled as such; rows taken after it are 1.59×/2.28× faster on the writer
-  and decode paths respectively
+  and decode paths respectively, and the whole 9 142-frame project moved from
+  170.2 to 243.4 fps in MP4 against a control prefix rebuilt with the flag
   ([2026-11-12-simd-build.md](../../../reference/performance/2026-11-12-simd-build.md)).

@@ -2614,6 +2614,40 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a refused caption file says why it was refused', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..captionPreviewError = const ProjectGatewayException(
+        'CAPTION_FORMAT_UNSUPPORTED',
+        'Only SubRip (.srt) and WebVTT (.vtt) are supported.',
+      );
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/caption-refused.orproj'
+      ..captionPath = '/tmp/captions.ass';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Caption refusal');
+
+    await _tapTimelineCreate(tester, 'Import captions (SRT)…');
+
+    // The specific reason must survive the shell: a generic "could not be
+    // imported" leaves the user unable to tell a wrong format from a broken
+    // file, and the gateway used to drop the Rust error code on this path.
+    expect(gateway.captionPreviewCalls, 1);
+    expect(
+      find.text('Only SubRip (.srt) and WebVTT (.vtt) are supported.'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('The selected caption file could not be imported.'),
+      findsNothing,
+    );
+    expect(gateway.captionImportCalls, 0);
+    expect(picker.captionCleanupCalls, 1);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('caption review remains usable on a compact screen', (
     tester,
   ) async {
@@ -8409,9 +8443,12 @@ class _FakeProjectGateway implements ProjectGateway {
     height: 0,
   );
   int captionImportCalls = 0;
+  int captionPreviewCalls = 0;
   int startTranscriptionCalls = 0;
   String? importedCaptionPath;
   List<ProjectCaptionCue>? lastReviewedCaptions;
+  /// Lets a widget test exercise the gateway's refusal path.
+  ProjectGatewayException? captionPreviewError;
   ProjectCaptionImportPreview captionImportPreview =
       ProjectCaptionImportPreview(
         formatName: 'SubRip',
@@ -9274,7 +9311,12 @@ class _FakeProjectGateway implements ProjectGateway {
   Future<ProjectCaptionImportPreview> previewTimelineCaptions(
     ProjectSessionHandle handle,
     String path,
-  ) async => captionImportPreview;
+  ) async {
+    captionPreviewCalls++;
+    final error = captionPreviewError;
+    if (error != null) throw error;
+    return captionImportPreview;
+  }
 
   @override
   Future<ProjectTranscriptionModel> transcriptionModel(

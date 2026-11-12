@@ -3341,6 +3341,12 @@ class _AppShellState extends State<AppShell> {
       );
     } on ProjectSafStorageException catch (error) {
       _showUnavailable(error.message);
+    } on ProjectGatewayException catch (error) {
+      // The import path reports a precise reason for a file it cannot read:
+      // CAPTION_FILE_TOO_LARGE, CAPTION_FORMAT_UNSUPPORTED, CAPTION_FILE_INVALID
+      // or CAPTION_FILE_READ_FAILED. Replacing that with a generic sentence
+      // leaves the user with no way to tell a wrong format from a broken file.
+      _showUnavailable(error.message);
     } catch (_) {
       _showUnavailable('The selected caption file could not be imported.');
     } finally {

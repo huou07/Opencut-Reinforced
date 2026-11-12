@@ -51,7 +51,13 @@ compositing followed by `decoder_frame`.
 - The stage ladder above was taken in a `--disable-asm` prefix, which FFmpeg
   configure turns into `arch=c` (no SSE/AVX at all). The recipes stopped passing
   it on 2026-11-12, so a `decode`-heavy row from that table is a property of the
-  old build, not of the codec. Re-measure before comparing against it.
+  old build, not of the codec. The canonical `~/or-build/ffmpeg-8.1.3-install`
+  prefix on this host was rebuilt from the fixed recipe the same day
+  (`ARCH_X86_64 1`, `HAVE_SSE2 1`, `HAVE_AVX2 1`, `HAVE_X86ASM 1`), and its
+  whole-project MP4 row moved from 93.2 to 188.1 fps
+  ([2026-11-12-simd-build.md](../../../reference/performance/2026-11-12-simd-build.md)).
+  The ladder's stage shares have therefore shifted; treat the table as the
+  pre-change shape, not as a description of the current build.
 
 ## Known limits
 

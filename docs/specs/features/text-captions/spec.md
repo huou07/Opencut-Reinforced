@@ -74,7 +74,14 @@ time or style.
   (`MAX_IMPORTED_CAPTIONS`), and it reports `CAPTION_FILE_TOO_LARGE`,
   `CAPTION_LIMIT_EXCEEDED`, `CAPTION_FORMAT_UNSUPPORTED`, `CAPTION_FILE_INVALID`,
   `CAPTION_FILE_EMPTY`, `CAPTION_TEXT_TOO_LARGE`, `CAPTION_TIMING_INVALID` or
-  `CAPTION_TIME_OVERFLOW` rather than a generic failure.
+  `CAPTION_TIME_OVERFLOW` rather than a generic failure. A file that carries the
+  signature of a subtitle family this build does not import — ASS/SSA,
+  TTML/iTT/DFXP, SBV, LRC, SAMI, MPL2, MicroDVD, SubViewer, SCC or EBU STL — is
+  `CAPTION_FORMAT_UNSUPPORTED`, not `CAPTION_FILE_INVALID`; the sniff is bounded,
+  reads no more than 256 KiB, and only runs after the parser has already failed.
+  The code and its sentence reach the user unchanged: the app gateway translates
+  the engine error and the shell shows its message, because a generic "could not
+  be imported" leaves a wrong format indistinguishable from a corrupt file.
 - **R8** Import preserves exact rational cue times; it does not round them to the
   subtitle's millisecond grid on the way in.
 - **R9** Cue formatting that the canonical model cannot store is counted
@@ -209,6 +216,8 @@ time or style.
 | AC1 | `crates/or_core/src/timeline.rs::typed_text_and_caption_clips_validate_without_media_and_tracks_evaluate_flags_by_medium`; `crates/or_core/src/application/tests/tracks.rs::caption_track_import_is_one_atomic_revision_and_one_undo_entry` | unit |
 | AC2 | `crates/or_core/src/timeline.rs::text_style_fields_default_for_old_projects_and_round_trip_when_set` | unit |
 | AC3 | `crates/or_core/src/project_document.rs::v6_text_model_round_trips_and_rejects_open_or_out_of_bounds_values`; `crates/or_core/src/timeline.rs::text_style_fields_default_for_old_projects_and_round_trip_when_set` | unit |
+| R7 | `crates/or_core/src/subtitle_io.rs::reports_a_recognised_but_unsupported_subtitle_format`, `::keeps_the_generic_failure_for_text_that_is_not_a_subtitle`, `::foreign_format_signatures_do_not_capture_supported_files` | unit |
+| R7 | `apps/or_app/test/widget_test.dart::a refused caption file says why it was refused` (the shell shows the engine's sentence, not a generic one) | UI journey |
 | AC4 | `crates/or_core/src/subtitle_io.rs::imports_srt_as_exact_rational_times_and_reports_inline_style_loss`, `::imports_webvtt_and_reports_placement_settings_loss` | unit |
 | AC5 | `crates/or_core/src/application/tests/tracks.rs::caption_track_import_rejects_overlap_and_duplicate_ids_without_partial_change` | unit |
 | AC6 | `crates/or_core/src/subtitle_io.rs::refuses_to_round_project_times_for_subtitle_export` | unit |

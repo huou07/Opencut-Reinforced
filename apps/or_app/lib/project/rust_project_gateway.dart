@@ -878,7 +878,12 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String path,
   ) async {
-    final preview = await _host(session).previewTimelineCaptions(path: path);
+    final rust.ProjectCaptionImportPreviewView preview;
+    try {
+      preview = await _host(session).previewTimelineCaptions(path: path);
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
     return ProjectCaptionImportPreview(
       formatName: preview.formatName,
       cueCount: preview.cueCount,
