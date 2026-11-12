@@ -62,7 +62,15 @@ spends its time, but its absolute fps are the floor, not the current number.
 | WebM | 21.0 / 30.8 | `encode` 42.88 (p95 60.78), `frame` 43.68, `render` 14.72 |
 
 Preview holds 29.44/29.88/29.90 fps but with the widest tail of the three hosts:
-tick p95 21.8–28.0 ms, seek p50 129.1 ms, scrub p50 73.4 ms. The traced breakdown
+tick p95 21.8–28.0 ms, seek p50 129.1 ms, scrub p50 73.4 ms.
+
+Re-measured at `85b387be` with a SIMD prefix in the interactive session: 29.59 /
+29.95 / 29.90 fps, seek p50 155.8 ms, scrub p50 75.1 ms (p99 129.1), zero errors
+and at most two dropped frames per 20 s pass. Seek did not improve and is not
+expected to: it pays decoder open plus cold decode, and opening a container is not
+a colour conversion. The `cold-start` pass reads a 171 ms mean drift that the warm
+passes do not (11.8 / 12.3 ms) — the first pass spends its opening frames filling
+the device buffer — so the number to compare across hosts is the warm one. The traced breakdown
 (n=1858) puts `decoder_frame` at mean 10.43 ms with p99 69.13 and max 109.76, ahead
 of `composite` 6.80, `rb_repack` 2.71 and `preview_publish` 2.17 — **the seek cost is
 cold decode, not the copy path.**

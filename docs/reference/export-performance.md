@@ -50,7 +50,19 @@ is the session-0 demotion documented on the Windows profiling page.
 
 Preview at the same revision holds 30 fps on every host; the difference between
 hosts is in the tail, not the rate. Seek p50 is 27.1 ms on macOS, 60.5 ms on
-Debian and 129.1 ms on Windows; scrub p50 is 11.3 / 28.8 / 73.4 ms.
+Debian and 155.8 ms on Windows; scrub p50 is 11.3 / 28.8 / 75.1 ms. The Windows
+row was re-taken with a SIMD prefix and improved on scrub
+(73.4 -> 75.1 p50, 129.1 p99) while seek stayed flat, which matches the mechanism:
+a seek pays decoder open plus cold decode, and opening a container is not a
+conversion. The Windows `cold-start` pass also shows a 171 ms mean drift that the
+warm passes do not (11.8 / 12.3 ms), because the first pass spends its opening
+frames filling the audio device buffer; it settles rather than growing, so it is a
+startup transient, not A/V drift.
+
+Windows audio against the callback deadline at the same revision: 30 471 blocks,
+mix mean 0.022 ms, p99 0.039 ms, max 0.917 ms against a 10 ms deadline, zero
+overruns, every block sounding — the same shape as macOS (0.006 ms) and Debian
+(0.007 ms) with a wider tail, as expected on a 15 W part.
 
 ## Where the campaigns are
 
