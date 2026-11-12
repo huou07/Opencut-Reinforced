@@ -120,6 +120,7 @@ required_files=(
   scripts/run_android_lane.sh
   scripts/check_doc_routing.py
   scripts/test_check_doc_routing.py
+  scripts/test_check_doc_links.py
   docs/reference/performance/2026-11-06-compositing-and-stages.md
   docs/reference/performance/2026-11-07-conversion-and-matrix.md
   docs/reference/performance/2026-11-08-stage-trace-and-profiles.md
@@ -262,6 +263,14 @@ fi
 # reject-a-broken-tree behaviour needs its own regression guard.
 if ! python3 scripts/test_check_doc_routing.py; then
   fail "the documentation routing validator regression checks failed"
+fi
+
+# The link checker's archive and skill-root exemptions are prefix tests, and a
+# prefix test written against "docs/archive/" silently stops matching on Windows
+# because `Path` re-spells the separator. Its regression guard pins the
+# host-independent spelling.
+if ! python3 scripts/test_check_doc_links.py; then
+  fail "the documentation link checker regression checks failed"
 fi
 
 if ! python3 scripts/check_claims.py; then

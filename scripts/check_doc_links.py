@@ -48,13 +48,24 @@ def is_skipped(path: Path) -> bool:
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
+def repo_relative(doc: Path) -> str:
+    """`doc` with forward slashes, whatever separator the host produced.
+
+    `git ls-files` prints POSIX paths, but `Path` re-spells them with the host
+    separator, so a `str(doc).startswith("docs/archive/")` test silently stops
+    matching on Windows and the archive exemption, the skill-root exemption and
+    every prefix rule below turn into dead code on that host.
+    """
+    return doc.as_posix()
+
+
 def link_base(doc: Path) -> Path:
     """The directory a link in `doc` is written relative to.
 
     Documentation names files next to itself. Skill instructions name files in
     the project root the skill runs inside, so they resolve from the root.
     """
-    doc_path = str(doc)
+    doc_path = repo_relative(doc)
     for prefix in WORKSPACE_ROOTS:
         if doc_path.startswith(prefix):
             return REPO_ROOT
@@ -90,7 +101,7 @@ def main(argv: list[str]) -> int:
                 continue
             # Archived documents keep their historical paths verbatim as
             # evidence; rewriting them would falsify the record.
-            if str(doc).startswith(ARCHIVE_OK):
+            if repo_relative(doc).startswith(ARCHIVE_OK):
                 continue
             resolved = (link_base(doc) / path_part).resolve()
             if not resolved.exists():
