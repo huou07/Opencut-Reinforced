@@ -176,7 +176,9 @@ rendering.
   extension list, so NEON is gone as well. Measured on macOS arm64 against an
   otherwise identical build of the pinned 8.1.3, that costs 1.59× on the WebM
   writer's encode row (2.490 s against 1.567 s for 300 × 1080p frames) and 2.28×
-  on decode-to-RGBA. The packaged build MUST NOT be configured with
+  on decode-to-RGBA, and 1.43× on the whole 9 142-frame project in MP4 (170.2 fps
+  median against 243.4 fps, an `arch=c` control prefix of the exact staged profile
+  reproducing the old ceiling). The packaged build MUST NOT be configured with
   `--disable-asm` for release lanes. Current state: every recipe is clean, the
   macOS stage script refuses to reuse a prefix that carries the flag, and
   `scripts/verify_ffmpeg_helpers.py` rejects the option at build-verification time

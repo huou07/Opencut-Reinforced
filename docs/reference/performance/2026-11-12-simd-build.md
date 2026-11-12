@@ -108,10 +108,20 @@ asm-enabled by default, `HAVE_X86ASM 1`, `HAVE_AVX2 1`). Same binary
 | decode to NV12, 300 f | 0.341 median | 0.311 median | 1.10× |
 
 The x86 writer gain is larger than on arm64 (1.86× against 1.59×) because the
-shipped x86 build lost both the SSE/AVX paths and the hand-written x264/vp9
-assembly helpers. The decode rows move less than on arm64 (1.10–1.14× against
-1.35–2.28×) because this host's software H.264 decode was already fast enough that
-the conversion after it dominates less of the total.
+shipped x86 build lost both the SSE/AVX paths and the hand-written vp9 assembly
+helpers. The decode rows move less than on arm64 (1.10–1.14× against 1.35–2.28×)
+because this host's software H.264 decode was already fast enough that the
+conversion after it dominates less of the total.
+
+### The re-staged cache prefix is the same build
+
+After `scripts/stage_macos_ffmpeg.sh` rebuilt the default cache prefix from the
+fixed recipe, its rows match the standalone reference prefix to within run noise
+(webm encode row 1.364 s against 1.378 s, FFV1 0.899 s against 0.896 s), which is
+the check that the recipe change actually reaches the prefix the app links. The
+prefix now reports `ARCH_AARCH64 1 / HAVE_NEON 1 / HAVE_DOTPROD 1` and no
+`--disable-asm` in its configuration string, and a second run of the stage script
+short-circuits on `verify_prefix` as it should.
 
 ### The change
 
@@ -162,3 +172,61 @@ requirement (documented in
 `0xC0000005` is the one thing to re-check on that host; it came from an ad-hoc
 build, not this pinned lane, and this lane's macOS and Debian builds run the
 whole export suite clean.
+
+### Whole-project rows, and the control that makes them believable
+
+The synthetic rows above isolate the conversion. The number a person compares
+between builds is the whole project, so the same 9 142-frame project was exported
+on both prefixes from one shell, alternating.
+
+The first attempt at a control was built from a hand-trimmed configure list and
+could not run the row at all: `export_project_benchmark` aborted with
+`EXPORT_MEDIA_DECODE_FAILED: Invalid data found when processing input`, because a
+reduced profile drops decoders and demuxers the project needs. A control prefix
+has to be the *exact* staged profile plus `--disable-asm`; anything less fails at
+runtime, not at build time. `/tmp/or-c2-install` is that prefix, and its rows
+reproduce the ceiling recorded before this change, which is what earns it the
+right to be called a control.
+
+`OR_PROJECT_BENCH=$HOME/Movies/13.orproj`, 1 500-frame range, ABBA order, five
+pairs, macOS M5, same release binary:
+
+| Profile | shipped `arch=c` | this change | ratio |
+|---|---:|---:|---:|
+| MP4 (H.264 + AAC) | 176.0 / 177.2 / 168.1 / 170.2 / 162.4 (median 170.2) | 243.0 / 243.1 / 244.0 / 243.7 / 245.6 (median 243.4) | **1.43×** |
+| WebM (VP9 + Opus) | 89.8 / 86.8 / 86.2 / 85.3 / 84.2 (median 86.2) | 93.6 / 92.3 / 91.8 / 92.1 / 90.4 (median 92.1) | 1.07× |
+| MKV (FFV1 + PCM) | 155.4-161.3 | 152.1-163.7 | within noise |
+
+The full-project MP4 row on the new prefix measured 267.5 / 267.3 / 267.4 fps
+against a 171.0-175.9 fps ceiling recorded before the change. That ceiling was
+not wrong: it was the asm-less build's honest number, and the control above lands
+on it again.
+
+Why MP4 gains the most on the whole project while its synthetic row is unchanged:
+the synthetic MP4 row writes NV12 and never calls the scaler, but the real project
+is 35 video clips plus 194 text layers, so most frames are composited in RGBA and
+have to be converted before the encoder sees them. The conversion is exactly what
+the flag disabled.
+
+### Debian i5-13500T, whole project
+
+`13-debian.orproj` (94 media entries, every source local to that host), same
+release binary. Full 9 142-frame rows, one run per prefix per profile, alternating
+prefixes inside one session:
+
+| Profile | asm-less prefix | this change | ratio |
+|---|---:|---:|---:|
+| MP4 (H.264 + AAC) | 98.046 s / 93.2 fps | 48.6 s / **188.1 fps** | **2.02×** |
+| WebM (VP9 + Opus) | 170.881 s / 53.5 fps | 167.283 s / 54.6 fps | 1.02× |
+| MKV (FFV1 + PCM) | 138.675 s / 65.9 fps | 136.583 s / 66.9 fps | 1.02× (asm faster) |
+
+The asm-less MP4 row lands on the 93.6-90.0 fps ceiling recorded before this
+change and the MKV row on 66.5-66.6, which is what makes the before and after the
+same measurement. Only MP4 gains materially: it is the profile whose writer
+converts every composited RGBA frame, while VP9 and FFV1 spend their time
+elsewhere on this host.
+
+A 900-frame range was measured first and is recorded here because it disagrees:
+it put WebM at 0.98× (53.5 against 52.3 fps). The full row resolves that as noise
+from a range too short for VP9's per-frame cost to settle. **Do not quote a
+900-frame WebM comparison as evidence either way**; use the full row.

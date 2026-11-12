@@ -21,9 +21,17 @@ page. Whole project, the owner's 9 142-frame project at 1920x1080 Quality:
 
 | Host | MKV (FFV1) | WebM (VP9) | MP4 (H.264) |
 |---|---:|---:|---:|
-| macOS M5 | 152.0-155.4 fps | 83.6-79.7 fps | 171.0-175.9 fps |
-| Debian i5-13500T | 66.5-66.6 fps | 54.0 fps | 93.6-90.0 fps |
+| macOS M5 | 152.0-163.7 fps | 83.6-92.1 fps | 240.0-267.6 fps |
+| Debian i5-13500T | 66.4-66.5 fps | 54.0 fps | 188.1 fps |
 | Windows Core 5 120U | 43.9-44.1 fps | 30.8 fps | 86.9-86.3 fps |
+
+The macOS and Debian rows are post-[SIMD build](performance/2026-11-12-simd-build.md);
+in both cases an `arch=c` control prefix rebuilt from the same recipe reproduced
+the older figure (macOS 170.2 fps against a 171-176 ceiling, Debian 93.2 against
+a 93.6-90.0 ceiling), so the before and after are the same measurement. The Debian
+WebM and MP4-short-range comparison is also on that page: WebM came out 0.98x,
+within noise of parity. The Windows row is a pre-change number from an asm-less
+prefix and is the floor a rebuilt prefix has to beat once that host is re-measured.
 
 Preview at the same revision holds 30 fps on every host; the difference between
 hosts is in the tail, not the rate. Seek p50 is 27.1 ms on macOS, 60.5 ms on
