@@ -112,6 +112,14 @@ silently destroy it.
   a 256 KiB probe), which is why `command.create` carries a 12 ms ceiling there.
 - Atomic-replacement semantics are identical on all release hosts; only the cost
   differs.
+- Windows replacement is retried on `ERROR_ACCESS_DENIED` (5) and
+  `ERROR_SHARING_VIOLATION` (32) up to five attempts inside a 40 ms window,
+  because a scanner or the search indexer opens a freshly written `.orproj` for
+  a few milliseconds on its own schedule and `MoveFileExW` refuses while any
+  other handle holds the destination. Measured 2026-11-12: one gate run failed a
+  save with "Access is denied. (os error 5)" and four reruns were clean. Every
+  other failure is reported at once, so a genuinely read-only location still
+  fails immediately rather than after a pause.
 - Android SAF rebind exists and is not a release target; its recovery behaviour is
   `UNVERIFIED` on a physical device.
 
@@ -139,6 +147,7 @@ silently destroy it.
 | Criterion | Check | Kind |
 |---|---|---|
 | AC1 | `crates/or_core/tests/project_storage.rs::saves_and_loads_canonical_state_without_runtime_session_history`, `::application_timeline_commands_save_reopen_exactly_and_do_not_persist_history`; `scripts/ui_scenarios/save-reopen.json`, `reopen-twice.json` | integration + journey |
+| R2 | `crates/or_core/src/project_storage.rs::a_busy_destination_is_retried_but_a_permanent_failure_is_not`, `::the_replace_retry_window_stays_inside_one_frame` | unit |
 | AC2, AC9 | `crates/or_core/tests/project_storage.rs::failed_replacement_preserves_destination_and_removes_the_temporary_sibling`, `::rejects_oversized_encoded_state_before_creating_a_temporary_file`, `::rejects_files_over_the_limit_before_decoding_them`, `::rejects_missing_files_and_does_not_create_missing_parent_directories` | integration |
 | AC3 | `crates/or_core/tests/project_recovery.rs::no_sidecar_inspects_none_and_apply_is_controlled`, `::valid_checkpoint_inspects_candidate_with_metadata_and_recovered_document`, `::dirty_timeline_commands_round_trip_through_recovery_snapshot_and_apply`; `apps/or_app/test/project_recovery_test.dart`, `apps/or_app/test/autosave_controller_test.dart` | integration + widget |
 | AC4, AC10 | `crates/or_ipc/tests/live_host.rs::dirty_host_refuses_implicit_shutdown_and_teardown_preserves_recovery_checkpoint`, `::explicit_session_discard_removes_its_checkpoint_before_shutdown`; `apps/or_app/test/widget_test.dart` | integration + widget |

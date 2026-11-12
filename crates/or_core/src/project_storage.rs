@@ -1,4 +1,6 @@
 use crate::{ProjectCodecError, ProjectDocument, decode_project, encode_project};
+#[cfg(any(windows, test))]
+use std::time::Duration;
 use std::{
     error::Error,
     ffi::OsString,
@@ -320,19 +322,66 @@ fn replace_file(temporary_path: &Path, destination: &Path) -> io::Result<()> {
 
     let source = wide_path(temporary_path)?;
     let destination = wide_path(destination)?;
-    // Both names are same-directory siblings; replacement is atomic and requests write-through.
-    let moved = unsafe {
-        MoveFileExW(
-            source.as_ptr(),
-            destination.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-    };
-    if moved == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(())
+    // Both names are same-directory siblings; replacement is atomic and requests
+    // write-through.
+    //
+    // A replace can still fail with a sharing violation that has nothing to do
+    // with the caller: Windows refuses `MoveFileExW` while any other handle has
+    // the destination open, and an antivirus scanner or the search indexer opens
+    // a freshly written `.orproj` for a few milliseconds on its own schedule.
+    // Measured 2026-11-12: one `cargo test` run failed a save with "Access is
+    // denied. (os error 5)" and four reruns of the same test were clean.
+    //
+    // Retrying those two codes is safe because the operation is idempotent and
+    // the temporary sibling is untouched by a failed attempt: either the rename
+    // happened or it did not, and nothing was written in between. Every other
+    // error is returned at once, so a genuine permission problem is still
+    // reported immediately rather than after a delay.
+    let mut attempt = 0_u32;
+    loop {
+        let moved = unsafe {
+            MoveFileExW(
+                source.as_ptr(),
+                destination.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if moved != 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if !is_transient_replace_failure(&error) || attempt + 1 >= REPLACE_ATTEMPTS {
+            return Err(error);
+        }
+        attempt += 1;
+        std::thread::sleep(replace_backoff(attempt));
     }
+}
+
+/// How many times `replace_file` tries before reporting a Windows sharing
+/// violation. Five attempts over roughly 30 ms covers a scanner's first pass
+/// without turning a real permission error into a visible stall.
+#[cfg(any(windows, test))]
+pub(crate) const REPLACE_ATTEMPTS: u32 = 5;
+
+/// Whether a failed replacement may succeed if it is retried.
+///
+/// `ERROR_ACCESS_DENIED` (5) is how `MoveFileExW` reports a destination that is
+/// open elsewhere; `ERROR_SHARING_VIOLATION` (32) is the same condition reported
+/// by a different layer. Everything else — a read-only parent, a missing
+/// directory, a path that is not a file — is permanent for this call.
+#[cfg(any(windows, test))]
+pub(crate) fn is_transient_replace_failure(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(5) | Some(32))
+}
+
+/// Exponentially growing pause between replacement attempts, capped so the
+/// whole retry window stays inside a frame budget.
+#[cfg(any(windows, test))]
+pub(crate) fn replace_backoff(attempt: u32) -> Duration {
+    const CAP: Duration = Duration::from_millis(16);
+    let millis = 1_u64 << attempt.min(4);
+    Duration::from_millis(millis).min(CAP)
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -364,7 +413,10 @@ fn sync_parent(_parent: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{create_temporary_file, parent_directory, replace_file};
+    use super::{
+        REPLACE_ATTEMPTS, create_temporary_file, is_transient_replace_failure, parent_directory,
+        replace_backoff, replace_file,
+    };
     use std::{fs, path::PathBuf};
     use uuid::Uuid;
 
@@ -398,6 +450,47 @@ mod tests {
         assert!(temporary_path.exists());
         drop(file);
         fs::remove_file(temporary_path).unwrap();
+    }
+
+    #[test]
+    fn a_busy_destination_is_retried_but_a_permanent_failure_is_not() {
+        // The retry exists for the Windows case measured on 2026-11-12: a save
+        // failed with "Access is denied. (os error 5)" because a scanner had the
+        // destination open, and four reruns were clean. Retrying is only correct
+        // for the two sharing codes; a read-only parent or a missing directory
+        // must be reported at once instead of after a pause.
+        use std::io;
+        assert!(is_transient_replace_failure(&io::Error::from_raw_os_error(
+            5
+        )));
+        assert!(is_transient_replace_failure(&io::Error::from_raw_os_error(
+            32
+        )));
+        for permanent in [2, 3, 13, 183] {
+            assert!(
+                !is_transient_replace_failure(&io::Error::from_raw_os_error(permanent)),
+                "os error {permanent} is not a sharing violation"
+            );
+        }
+        assert!(!is_transient_replace_failure(&io::Error::from(
+            io::ErrorKind::NotFound
+        )));
+    }
+
+    #[test]
+    fn the_replace_retry_window_stays_inside_one_frame() {
+        // The window is only there to outlast a scanner's first pass, so it must
+        // not become a visible stall when the destination really is locked.
+        let total: std::time::Duration = (1..REPLACE_ATTEMPTS).map(replace_backoff).sum();
+        assert!(
+            total <= std::time::Duration::from_millis(40),
+            "a locked project file must not stall a save for {total:?}"
+        );
+        assert_eq!(
+            replace_backoff(9),
+            std::time::Duration::from_millis(16),
+            "the backoff must stay capped"
+        );
     }
 
     #[test]
