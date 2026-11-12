@@ -222,6 +222,7 @@ rendering.
 |---|---|---|
 | AC1 | `crates/or_media/tests/software_export.rs::writer_publishes_matroska_with_ffv1_and_pcm_s16le_streams`, `::writer_publishes_webm_with_vp9_and_opus_streams`, `::writer_publishes_mp4_with_the_host_h264_encoder_and_aac_streams` | integration |
 | AC1, AC3, AC4, AC5 | `crates/or_media/tests/software_export.rs::export_rejects_a_folder_destination_before_creating_staging`, `::exporting_over_an_existing_destination_replaces_it_atomically`, `::dropping_an_incomplete_export_preserves_destination_and_removes_staging`, `::webm_missing_encoder_preserves_an_existing_destination` | integration |
+| AC4, AC5 | `crates/or_app_bridge/src/preview.rs::a_cancelled_export_publishes_nothing` (cancels from another thread mid-run, requires the cancellation to be reported, the destination to be absent and the scratch directory to be empty) | unit |
 | AC1, AC3 | `scripts/ui_scenarios/export-blocked-destination.json`; `python3 scripts/or_export_probe.py` | journey + probe |
 | AC2 | `apps/or_app/test/export_flow_test.dart`, `apps/or_app/test/widget_test.dart` | widget |
 | AC6 | `crates/or_core/src/hardware.rs` canvas-floor unit tests | unit |

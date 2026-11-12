@@ -5397,6 +5397,121 @@ mod desktop {
     }
 
     #[cfg(test)]
+    mod cancelled_export_tests {
+        use super::*;
+
+        /// A cancelled export must leave nothing published.
+        ///
+        /// The writer publishes through a staging sibling and renames it only in
+        /// `finish()`. The writer loop returns `export was cancelled` before
+        /// reaching that call, so the writer is dropped uncommitted and its `Drop`
+        /// removes the staging file and directory. This pins the ordering: a
+        /// change that moved `finish()` above the cancellation check would publish
+        /// a truncated file that looks like a successful export.
+        #[test]
+        #[ignore = "encodes with the codec-enabled FFmpeg profile; run with the lane's helper"]
+        fn a_cancelled_export_publishes_nothing() {
+            const FRAMES: u64 = 240;
+            let directory =
+                std::env::temp_dir().join(format!("or-cancel-export-{}", std::process::id()));
+            std::fs::create_dir_all(&directory).expect("scratch directory");
+            let destination = directory.join("cancelled.mp4");
+            let _ = std::fs::remove_file(&destination);
+
+            let project = or_core::ProjectDocument::new("cancelled export");
+            let rate = RationalRate::new(30, 1).expect("rate");
+            let program = Arc::new(PreviewProgram {
+                canvas: None,
+                key: ProgramKey {
+                    project_id: project.id(),
+                    project_instance_id: ProjectInstanceId::generate(),
+                    revision: project.revision(),
+                },
+                frame_rate: Some(rate),
+                content_end: Some(RationalTime::new(8, 1).expect("duration")),
+                video_clips: Vec::new(),
+                text_clips: Vec::new(),
+                audio_clips: Vec::new(),
+            });
+            let render_resources = Arc::new(RenderResources {
+                budgets: RuntimeBudgets::new(
+                    BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
+                    BudgetLimits::new(AUDIO_DECODE_QUEUE_CAPACITY, 32 * 1024 * 1024)
+                        .expect("audio budget"),
+                    BudgetLimits::new(16, 256 * 1024 * 1024).expect("decode budget"),
+                ),
+                text_rasterizer: Mutex::new(TextRasterizer::new()),
+                video_sessions: Mutex::new(VecDeque::new()),
+            });
+
+            let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
+            let cancellation = CancellationToken::new();
+            let outcome: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
+            let slot = Arc::clone(&outcome);
+            let target = destination.clone();
+            let stop = cancellation.clone();
+            jobs.submit(JobKind::Export, move |job| {
+                // Cancel from another thread once the export has started, so the
+                // loop is guaranteed to observe a cancelled token mid-run rather
+                // than before the writer exists.
+                let watcher = stop.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(120));
+                    watcher.cancel();
+                });
+                let result = export_program(
+                    program,
+                    target,
+                    ExportProfile::Mp4H264Aac,
+                    ExportQuality::Quality,
+                    or_core::ExportPerformance::default(),
+                    (1920, 1080),
+                    FRAMES,
+                    rate,
+                    render_resources,
+                    job,
+                    &stop,
+                );
+                *slot.lock().expect("outcome slot") = Some(result);
+                Ok(())
+            })
+            .expect("export job submits");
+
+            let deadline = Instant::now() + Duration::from_secs(120);
+            while outcome.lock().expect("outcome slot").is_none() {
+                assert!(Instant::now() < deadline, "the export did not finish");
+                thread::sleep(Duration::from_millis(10));
+            }
+            let result = outcome
+                .lock()
+                .expect("outcome slot")
+                .take()
+                .expect("the export ran");
+            jobs.shutdown();
+
+            let message = result.expect_err("a cancelled export reports the cancellation");
+            assert!(
+                message.contains("cancelled"),
+                "expected a cancellation, got {message}"
+            );
+            assert!(
+                !destination.exists(),
+                "a cancelled export must not publish {}",
+                destination.display()
+            );
+            let orphans: Vec<_> = std::fs::read_dir(&directory)
+                .expect("scratch directory reads")
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect();
+            assert!(
+                orphans.is_empty(),
+                "a cancelled export left staging behind: {orphans:?}"
+            );
+        }
+    }
+
+    #[cfg(test)]
     mod export_pipeline_tests {
         use super::*;
 
