@@ -160,3 +160,26 @@ Two things this does not settle, recorded rather than smoothed over:
   `opus` pkg-config link probe under MSYS2 and was not pursued further.
 - The 2026-11-07 `0xC0000005` abort did not reproduce: all three whole-project
   profiles and 30 encode rows ran on an asm-enabled prefix without a crash.
+
+## An animated clip skipped its own keyframes on the direct path
+
+`clip_covers_output` decides whether a video clip can bypass the compositor and
+have its decoded frame handed straight to the viewer or the encoder. It checked
+the clip's static `transform`, `crop`, `opacity`, `effects` and transitions — but
+not `animation`. A clip whose static values are the identity therefore qualified
+even when its keyframes move it, and both preview and export showed the
+untransformed source frame.
+
+The failure is silent and shape-dependent, which is why it survived: a slide, zoom
+or fade animation on a full-canvas clip has identity static values by
+construction, so the exact case the feature exists for is the case that lost its
+animation. A project that never loads such a clip shows nothing; `13.orproj` has
+288 clips and 0 animated ones, so no benchmark row would ever have caught it.
+
+Fixed by adding `clip.animation.is_empty()` to the predicate, with a regression
+test that animates a clip whose static values are identity and asserts the direct
+path refuses it. Negative control: with the guard removed the test fails with
+`an animated clip must not take the untransformed direct path`; with it the test
+passes. The export spec's R15 gained the general rule — a compositor-bypassing
+shortcut must prove it leaves the picture unchanged, and an animated clip is never
+eligible — plus the test-mapping row.

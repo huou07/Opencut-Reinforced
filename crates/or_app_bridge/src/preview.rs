@@ -2144,6 +2144,12 @@ mod desktop {
             && clip.effects.is_empty()
             && clip.transition_in.is_none()
             && clip.transition_out.is_none()
+            // Keyframes move the transform and opacity away from the static
+            // values this test just checked, so an animated clip is not the
+            // untransformed full-canvas picture the direct path returns. Without
+            // this, a clip whose static values happen to be identity would skip
+            // its animation in both preview and export.
+            && clip.animation.is_empty()
     }
 
     /// The clip that fills the whole canvas with no compositing work, ignoring
@@ -2288,6 +2294,23 @@ mod desktop {
             program.video_clips[0].opacity.basis_points = 5_000;
             assert!(direct_video_clip_at(&program, middle, (1920, 1080)).is_none());
             program.video_clips[0].opacity = Opacity::OPAQUE;
+
+            // A keyframe moves the picture even when the static values are the
+            // identity, so the direct path must refuse the clip: it returns the
+            // untouched source frame and would skip the animation entirely.
+            program.video_clips[0].animation.x_milli_canvas = or_core::KeyframeTrack {
+                keyframes: vec![or_core::Keyframe {
+                    at: RationalTime::ZERO,
+                    value: 0,
+                    easing: or_core::KeyframeEasing::Linear,
+                }],
+            };
+            assert!(
+                direct_video_clip_at(&program, middle, (1920, 1080)).is_none(),
+                "an animated clip must not take the untransformed direct path"
+            );
+            program.video_clips[0].animation = ClipAnimation::default();
+            assert!(direct_video_clip_at(&program, middle, (1920, 1080)).is_some());
 
             program.video_clips.push(VideoClip {
                 playback_rate: RationalRate::ONE,
