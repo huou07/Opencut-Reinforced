@@ -234,6 +234,48 @@ class RoutingCheckTest(unittest.TestCase):
                 check_doc_routing.SATELLITE_INDEXES = original
                 check_doc_routing.TRACKED_CACHE.clear()
 
+    def test_a_bullet_index_survives_a_host_whose_default_encoding_is_not_utf8(self):
+        """The satellite index is parsed for an em dash, and must be read as UTF-8.
+
+        Windows defaults to cp1252, which turns that em dash into mojibake, so
+        the entry regex matches nothing and a routed satellite page silently
+        reads as an empty one: the page count drops with no error at all. The
+        simulation below makes `read_text()` without an explicit encoding
+        behave the way Windows does, which is the only way to exercise this on a
+        UTF-8 host.
+        """
+        utf8_default = Path.read_text
+
+        def windows_read_text(self, encoding=None, errors=None):
+            return utf8_default(self, encoding=encoding or "cp1252", errors=errors)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "docs").mkdir(parents=True)
+            # The bullet form is the one that depends on the em dash: it is
+            # the separator BULLET_NAME matches, so a degraded read loses every
+            # entry on the page. (The table form keys on the header cells and
+            # survives, which is why only the satellite catalogue regressed.)
+            (root / "AGENTS.md").write_text(
+                "# Agent Guide\n\n"
+                "- **Guide** \u2014 what the em dash separates.\n"
+                "  When: you are reading it.\n"
+                "  Path: `docs/guide.md`\n",
+                encoding="utf-8",
+            )
+            (root / "docs/guide.md").write_text("# Guide\n", encoding="utf-8")
+            Path.read_text = windows_read_text
+            try:
+                check_doc_routing.TRACKED_CACHE.clear()
+                routed, _, errors = check_doc_routing.walk(root)
+            finally:
+                Path.read_text = utf8_default
+                check_doc_routing.TRACKED_CACHE.clear()
+            self.assertEqual(errors, [])
+            self.assertEqual(
+                len(routed), 1, "the bullet index must still parse as routing"
+            )
+
     def test_a_content_table_is_not_read_as_routing(self):
         def mutate(root):
             page = root / "docs/reference/release.md"

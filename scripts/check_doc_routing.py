@@ -239,7 +239,12 @@ def walk(root: Path) -> tuple[dict[Path, list[tuple[str, str, str]]], set[Path],
         if doc in reachable or not doc.is_file():
             continue
         reachable.add(doc)
-        text = doc.read_text(errors="replace")
+        # An explicit encoding is not a style choice: this file is parsed for
+        # an em dash, and a host whose default encoding is cp1252 (Windows)
+        # turns every one into mojibake, so the entry regex matches nothing and
+        # a routed satellite page silently reads as an empty one. `errors`
+        # stays because a broken byte should not crash the gate.
+        text = doc.read_text(encoding="utf-8", errors="replace")
         satellite = satellite_root(doc, root)
         entries = routing_entries(text, doc, satellite)
         if entries:
@@ -291,7 +296,7 @@ def check(root: Path, list_tree: bool = False) -> int:
                 continue
             if rel not in reachable_rel:
                 errors.append(f"document is not reachable from AGENTS.md: {rel}")
-    agents = (root / "AGENTS.md").read_text().splitlines()
+    agents = (root / "AGENTS.md").read_text(encoding="utf-8", errors="replace").splitlines()
     if len(agents) > MAX_AGENTS_LINES:
         errors.append(
             f"AGENTS.md is {len(agents)} lines; it is a routing page, not a runbook"
