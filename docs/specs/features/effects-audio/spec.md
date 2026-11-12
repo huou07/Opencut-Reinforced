@@ -149,8 +149,10 @@ CLI without a second code path.
   no allocation per frame.
 - Keyframe count per channel is capped (R5), so animation cost per clip is
   bounded.
-- The noise gate runs per block in the mixer and per decoded clip in export; the
-  mixer requirement is the audio deadline in
+- The noise gate runs per block in the mixer; on the cached export path it runs
+  once over a decoded clip. Either way one gate instance covers the whole clip, so
+  the per-block cost is a multiply per sample and not a re-learning of the peak.
+  The mixer requirement is the audio deadline in
   [audio-mixer spec](../../components/audio-mixer/spec.md) R1, not a second budget
   invented here.
 - No measured end-to-end animation cost is claimed: the recorded numbers cover the

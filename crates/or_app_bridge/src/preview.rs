@@ -2544,7 +2544,7 @@ mod desktop {
     /// Which CPU layout a render request wants back.
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum RenderOutput {
-        /// Packed RGBA, for the viewer texture and the lossless encoder.
+        /// Packed RGBA, for the viewer texture and the lossless and VP9 encoders.
         Packed,
         /// NV12 planes, for the hardware H.264 encoder.
         Nv12,
@@ -3264,11 +3264,11 @@ mod desktop {
         // the two halves taking turns. Frames still reach the writer in index
         // order, and audio blocks are still written by this thread between them,
         // so the file is the one a frame-at-a-time loop produces.
-        // Any profile whose writer takes the GPU planes asks for them: the
-        // hardware H.264 encoder reads NV12 directly, and VP9 gets I420 from the
-        // same readback by splitting the interleaved chroma. Only the lossless
-        // FFV1 profile needs full-range RGB, so it is the one that reads back
-        // packed RGBA.
+        // Only a writer that accepts NV12 asks for the GPU planes: today that is
+        // the H.264 encoder, which reads them directly. VP9 takes planar I420
+        // through swscale from packed RGBA because that measured faster than
+        // splitting the interleaved chroma by hand, and the lossless FFV1
+        // profile needs full-range RGB. So those two read back packed RGBA.
         let render_output = if writer.accepts_nv12() {
             RenderOutput::Nv12
         } else {
@@ -5887,15 +5887,6 @@ mod desktop {
                 .video_clips
                 .first()
                 .and_then(|clip| clip.source_dimensions);
-            if let Some(clip) = program.video_clips.first() {
-                let resolved = clip.source.to_file_path();
-                println!(
-                    "OR_EXPORT_PROJECT_SOURCE uri={} path={:?} exists={:?}",
-                    clip.source.uri(),
-                    resolved.as_ref().map(|path| path.display().to_string()),
-                    resolved.as_ref().map(|path| path.exists()).ok(),
-                );
-            }
             let jobs = JobManager::new(JobManagerConfig::new(1, 1, 32).expect("job manager"));
             let cancellation = CancellationToken::new();
             let outcome: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
