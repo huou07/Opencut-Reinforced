@@ -139,6 +139,21 @@ mod desktop {
     /// keeps a very long timeline from exhausting the process; above it the export
     /// keeps the streaming path instead of swapping.
     const MAX_EXPORT_AUDIO_CACHE_BYTES: usize = 1024 * 1024 * 1024;
+
+    /// Whether the export may pre-decode its whole audio timeline.
+    ///
+    /// `OR_EXPORT_AUDIO=streaming` forces the block-by-block mixer, which is
+    /// otherwise only reached on a timeline whose audio exceeds the cache
+    /// budget. It exists so the streaming path can be measured and tested on a
+    /// single binary against the cached one; the two must produce the same
+    /// audio, and until this switch existed only a project over a gigabyte of
+    /// decoded samples could exercise it.
+    fn export_audio_cache_enabled() -> bool {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ENABLED.get_or_init(|| {
+            !std::env::var("OR_EXPORT_AUDIO").is_ok_and(|value| value.trim() == "streaming")
+        })
+    }
     /// Ceiling for the parallel audio pre-decode. The clips are independent files,
     /// so the cache scales with the machine instead of stopping at four workers;
     /// the memory reservation below, not the worker count, is what keeps it bounded.
@@ -3245,7 +3260,8 @@ mod desktop {
         i64::try_from(total_audio_frames)
             .map_err(|_| "audio duration exceeds the output sample clock".to_owned())?;
         let trace_audio_cache = or_render::trace::start();
-        let audio_cache = if estimated_export_audio_bytes(&program)? > MAX_EXPORT_AUDIO_CACHE_BYTES
+        let audio_cache = if !export_audio_cache_enabled()
+            || estimated_export_audio_bytes(&program)? > MAX_EXPORT_AUDIO_CACHE_BYTES
         {
             None
         } else {
@@ -4589,6 +4605,29 @@ mod desktop {
         /// rebuilt for every block re-learns its peak from that block's own
         /// first samples, so a hiss tail behind a loud burst comes back at
         /// full level every time a block boundary is crossed.
+        /// The default must stay the cached path: an export that silently
+        /// switched would change the audio it produces for the same project.
+        ///
+        /// The switch is read once per process, so a run that explicitly asked
+        /// for the streaming mixer is not contradicting this — it is the one
+        /// case where the environment overrides the default on purpose.
+        #[test]
+        fn the_export_pre_decodes_its_audio_unless_asked_otherwise() {
+            let asked_for_streaming =
+                std::env::var("OR_EXPORT_AUDIO").is_ok_and(|value| value.trim() == "streaming");
+            if asked_for_streaming {
+                assert!(
+                    !export_audio_cache_enabled(),
+                    "OR_EXPORT_AUDIO=streaming must select the streaming mixer"
+                );
+            } else {
+                assert!(
+                    export_audio_cache_enabled(),
+                    "the default export must pre-decode its audio timeline"
+                );
+            }
+        }
+
         #[test]
         fn the_streaming_export_keeps_one_noise_gate_across_audio_blocks() {
             const FRAMES: usize = 48_000;

@@ -291,3 +291,36 @@ exactly how a person investigates a docs change.
 Every filesystem question about a tracked path is now asked against
 `REPO_ROOT`, and the file list is pinned with `git -C`. From `apps/or_app` and
 from the root the gate reports the same 222 files.
+
+## The gate fix, proved through a real export (and a hole in the first attempt)
+
+The unit test above pins the map's lifetime. It does not prove that an exported
+file sounds different, and it does not reach the mixer the way a user does.
+
+A three-second project was built with the product's own CLI — a 1 s 440 Hz burst at
+0.8 amplitude followed by 2 s of ±0.004 hiss, `timeline set-clip-audio
+--noise-reduction-db 18` — and exported as FFV1/PCM. Compared with the open hiss
+energy of the same window:
+
+| Export | hiss at +50 ms | hiss mid | hiss end |
+|---|---:|---:|---:|
+| streaming path, one gate map (fixed) | 0.015 | 0.015 | 0.015 |
+| streaming path, a map per call (control) | **0.999** | **0.999** | **0.999** |
+
+So the streaming mixer left the tail at full level on every block boundary and the
+fix holds it at 1.5 % — uniformly across the whole timeline, not just at the start.
+
+**The first attempt at this measurement was worthless and said so.** The first
+export was compared against a control build and both read 0.015 at all three
+windows. The reason is that the export pre-decodes its audio when the timeline
+fits the cache budget, so it ran the *cached* path in both builds and never
+reached the code under test — the mixer the bug lives in is only reached above
+1 GiB of decoded audio, which is why the defect survived a release.
+
+That hole is now closed rather than worked around. `OR_EXPORT_AUDIO=streaming`
+forces the block mixer, mirroring the existing `OR_EXPORT_PREP=inline` switch, and
+`the_export_pre_decodes_its_audio_unless_asked_otherwise` pins the default so an
+export cannot silently change which path it takes. With both paths reachable from
+one binary the comparison is real: same project, same profile, decoded audio
+hashes identical, decoded first frame identical (byte-identical PNG), container
+bytes coincidentally equal at 632 864.

@@ -142,6 +142,7 @@ the block deadline, the lookup complexity and the evidence required to claim it.
 | AC5, AC7 | `crates/or_audio/tests/realtime.rs::device_callback_does_not_allocate` | integration |
 | AC6, AC8 | audio block rows recorded in [2026-11-10-preview-and-audio.md](../../../reference/performance/2026-11-10-preview-and-audio.md) (three hosts, load run) | measurement |
 | AC9 | `crates/or_app_bridge/src/preview.rs::the_streaming_export_keeps_one_noise_gate_across_audio_blocks` | unit |
+| AC1 (both paths) | `OR_EXPORT_AUDIO=streaming` forces the block mixer so the cached and streaming export paths can be compared on one binary; the two decoded audio hashes matched on a gated project | measurement |
 
 ## Non-goals and rejected alternatives
 

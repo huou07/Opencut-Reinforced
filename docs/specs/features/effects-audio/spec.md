@@ -193,6 +193,12 @@ CLI without a second code path.
   stays gated across a block boundary: the tail through one gate map is at most a
   tenth of its open energy, and a map rebuilt per block is more than four times
   louder — the two runs in the same test differ only in the map's lifetime.
+- **AC12** The cached and streaming export paths produce the same audio for the
+  same project. `OR_EXPORT_AUDIO=streaming` exists so both are reachable from one
+  binary: without it the streaming mixer could only be exercised by a project
+  whose decoded audio exceeds the cache budget, which is why the gate defect above
+  survived a release. Measured at `101d1f15` on a gated three-second project, the
+  decoded audio hashes are identical.
 
 ## Test mapping
 
@@ -209,6 +215,7 @@ CLI without a second code path.
 | AC9 | `crates/or_core/src/application/tests/ducking.rs::a_video_track_voice_ducks_the_music_under_its_own_soundtrack` | unit |
 | AC10 | `crates/or_audio/src/lib.rs::a_gate_keeps_a_sustained_tone_and_quiets_hiss_under_a_burst`, `::a_gate_holds_a_hiss_tail_down_for_seconds_after_a_burst`, `::a_gate_leaves_a_steady_tone_alone`; recorded export measurement in [effects-audio.md](../../../features/effects-audio.md) (−24.09 → −24.09 dBFS tone, −51.4 → −66.3 dBFS hiss) | unit + measured |
 | AC11 | `crates/or_app_bridge/src/preview.rs::the_streaming_export_keeps_one_noise_gate_across_audio_blocks` (one map across 30 mixer calls against a fresh map per call, real decoded WAV) | unit |
+| AC12 | `crates/or_app_bridge/src/preview.rs::the_export_pre_decodes_its_audio_unless_asked_otherwise`; `OR_EXPORT_AUDIO=streaming` with `export_project_benchmark` on a gated project, decoded audio hashes compared | unit + measurement |
 
 Recorded test gaps: no automated check asserts that an effect or a transition
 renders identically in preview and export (only the composition parity test
