@@ -8,6 +8,7 @@ Run directly or from scripts/check-repo.sh:
     python3 scripts/test_check_doc_routing.py
 """
 import importlib.util
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -156,6 +157,82 @@ class RoutingCheckTest(unittest.TestCase):
             finally:
                 check_doc_routing.SATELLITE_INDEXES = original
                 check_doc_routing.SATELLITE_STAGED = staged
+
+    def test_an_ignored_satellite_artifact_does_not_change_the_count(self):
+        """A gate's total must depend on the commit, not on local artifacts.
+
+        The assistant workspace git-ignores `videos/` and `work/` because they
+        hold a developer's productions. `rglob` sees them anyway, so the same
+        commit reported a different reachable total on a machine that had run a
+        production — the count is what people read to know the tree is intact.
+        """
+
+        def mutate(root):
+            satellite = root / "tooling/or-workspace"
+            (satellite / "docs").mkdir(parents=True)
+            (satellite / "AGENTS.md").write_text(
+                "# Satellite\n\n"
+                "| Name and purpose | When to read | Filepath |\n"
+                "|---|---|---|\n"
+                "| Workspace guide — layout and bounds | You are editing a guide | `docs/workspace.md` |\n"
+            )
+            (satellite / "docs/workspace.md").write_text("# Workspace\n")
+            agents = (root / "AGENTS.md").read_text()
+            row = (
+                "| Installed workspace — the shipped assistant catalogue | The task changes it | "
+                "`tooling/or-workspace/AGENTS.md` |\n"
+            )
+            agents = agents.replace(
+                "| Architecture — how it is built | You are changing a subsystem | `docs/architecture/README.md` |\n",
+                "| Architecture — how it is built | You are changing a subsystem | `docs/architecture/README.md` |\n"
+                + row,
+            )
+            (root / "AGENTS.md").write_text(agents)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build(root)
+            mutate(root)
+            original = check_doc_routing.SATELLITE_INDEXES
+            check_doc_routing.SATELLITE_INDEXES = {
+                **original,
+                "tooling/or-workspace": "AGENTS.md",
+            }
+            check_doc_routing.TRACKED_CACHE.clear()
+            try:
+                self.assertEqual(check_doc_routing.check(root), 0)
+                # Commit the tree so the tracked set exists, then drop a
+                # production into it the way a real run does.
+                subprocess.run(["git", "init", "-q", str(root)], check=True)
+                subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+                subprocess.run(
+                    ["git", "-C", str(root),
+                     "-c", "user.email=t@example.com", "-c", "user.name=t",
+                     "commit", "-q", "-m", "fixture"],
+                    check=True,
+                )
+                (root / ".gitignore").write_text(
+                    "tooling/or-workspace/work/\n", encoding="utf-8"
+                )
+                check_doc_routing.TRACKED_CACHE.clear()
+                _, before, _ = check_doc_routing.walk(root)
+                self.assertEqual(check_doc_routing.check(root), 0)
+                production = root / "tooling/or-workspace/work" / "notes.md"
+                production.parent.mkdir(parents=True)
+                production.write_text("# A developer's local notes\n")
+                check_doc_routing.TRACKED_CACHE.clear()
+                _, after, _ = check_doc_routing.walk(root)
+                self.assertEqual(check_doc_routing.check(root), 0)
+                # The bug this pins is a changed total, not a failure: the
+                # gate still passed on both machines and reported 174 against
+                # 170, which is what a reader takes as the tree's health.
+                self.assertEqual(
+                    len(after), len(before),
+                    "an ignored production must not change the reachable count",
+                )
+            finally:
+                check_doc_routing.SATELLITE_INDEXES = original
+                check_doc_routing.TRACKED_CACHE.clear()
 
     def test_a_content_table_is_not_read_as_routing(self):
         def mutate(root):

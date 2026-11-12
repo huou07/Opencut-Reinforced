@@ -188,6 +188,46 @@ def _resolve_entry(path: str, base: Path | None) -> str:
     return (base / path).as_posix()
 
 
+TRACKED_CACHE: dict[Path, set[str] | None] = {}
+
+
+def tracked_markdown(root: Path) -> set[str] | None:
+    """Repository-relative POSIX paths of every markdown file Git tracks.
+
+    `rglob` sees whatever the working tree happens to hold, and this repository
+    git-ignores the assistant workspace's `videos/` and `work/` directories
+    because they are a developer's productions. Reading them makes a gate's
+    result depend on the host rather than the commit, which is exactly the
+    non-determinism a gate exists to rule out.
+
+    Returns None when `root` is not a Git work tree, which is the case for the
+    fixture trees the regression tests build: there is no tracked set to filter
+    by, so the caller must not filter rather than filtering everything away.
+    """
+    if root not in TRACKED_CACHE:
+        try:
+            out = subprocess.run(
+                ["git", "-C", str(root), "ls-files", "-z", "*.md", "*.markdown"],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            out = None
+        TRACKED_CACHE[root] = (
+            None if out is None else {path for path in out.split("\0") if path}
+        )
+    return TRACKED_CACHE[root]
+
+
+def repo_relative(root: Path, doc: Path) -> str:
+    """`doc` relative to `root` with forward slashes, on every host."""
+    try:
+        return doc.relative_to(root).as_posix()
+    except ValueError:
+        return doc.as_posix()
+
+
 def walk(root: Path) -> tuple[dict[Path, list[tuple[str, str, str]]], set[Path], list[str]]:
     """Walk the tree from AGENTS.md and return pages, reachable files and errors."""
     routed: dict[Path, list[tuple[str, str, str]]] = {}
@@ -225,11 +265,19 @@ def walk(root: Path) -> tuple[dict[Path, list[tuple[str, str, str]]], set[Path],
                 continue
             if target.suffix in {".md", ".markdown"}:
                 queue.append(target)
+    tracked = tracked_markdown(root)
     for directory in SATELLITE_INDEXES:
         index = root / directory / SATELLITE_INDEXES[directory]
         if index in reachable:
             for doc in sorted((root / directory).rglob("*.md")):
-                reachable.add(doc)
+                # A satellite is copied out as a unit, so every document it
+                # ships must be reachable from its index. Local artifacts are
+                # not documents: `videos/` and `work/` hold a developer's
+                # productions and are git-ignored, and counting them makes the
+                # reachable total depend on whether that machine happens to
+                # have run one. Tracking is the test for "ships".
+                if tracked is None or repo_relative(root, doc) in tracked:
+                    reachable.add(doc)
     return routed, reachable, errors
 
 
