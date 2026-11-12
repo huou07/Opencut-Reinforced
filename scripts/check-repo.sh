@@ -314,6 +314,15 @@ if ! python3 scripts/test_stage_codec_licences.py; then
   fail "the codec licence stager checks failed"
 fi
 
+# `--disable-asm` does not merely drop the hand-written assembly: FFmpeg's
+# configure falls back to `arch=c` and compiles every NEON/SSE path out, which
+# cost 1.59x on the WebM writer row and 1.5x on decode. The flag is now absent
+# from every recipe, and a prefix that still carries it must fail verification
+# instead of being reused from the build cache.
+if ! python3 scripts/test_verify_ffmpeg_helpers.py; then
+  fail "the FFmpeg build-configuration checks failed"
+fi
+
 # The local Android lane must keep reporting BLOCKED for a host precondition and
 # DIRTY for a dirty tree, and must never claim acceptance. Those rules are what
 # stop a local guest run from being mistaken for Android acceptance, so they are

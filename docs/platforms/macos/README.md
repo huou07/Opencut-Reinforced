@@ -41,9 +41,11 @@ published image is arm64 only.
 
 - Preview and export share the `wgpu` device; concurrent render lanes serialise at
   `poll(PollType::Wait)` and measured slower than one lane.
-- FFmpeg conversion for WebM runs at 4.63 ms/frame in a shipped
-  `--disable-asm` build against 1.63 ms with asm. The release lane still passes
-  `--disable-asm`; this is an open, externally blocked packaging defect recorded in
-  [specs/features/export/spec.md](../../specs/features/export/spec.md).
+- FFmpeg conversion for WebM ran at 4.63 ms/frame in the previously shipped
+  `--disable-asm` build against 1.63 ms with asm. The flag is gone from every
+  recipe as of 2026-11-12, and the first-party A/B on this host priced it at
+  1.59× on the WebM writer row and 2.28× on decode; a prefix built before that
+  change no longer verifies and is rebuilt on the next stage run. See
+  [performance/2026-11-12-simd-build.md](../../reference/performance/2026-11-12-simd-build.md).
 - Whole-project FFV1 output is not byte-identical between runs because of container
   timing metadata; decoded pixels plus audio are the correctness gate.

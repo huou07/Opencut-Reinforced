@@ -100,11 +100,12 @@ obsolete.
 
 - All release hosts use software decode. Windows additionally pays a cold-seek
   penalty several times larger than macOS for the same workload.
-- An FFmpeg built with `--disable-asm` decodes H.264 several times slower (33.9 →
-  4.3 ms/frame class of gap in the measured rows). The release build lane still
-  passes `--disable-asm`, so shipped builds are degraded; this is an open,
-  externally blocked defect recorded in
-  [features/export/spec.md](../../features/export/spec.md).
+- An FFmpeg built with `--disable-asm` decodes H.264 several times slower in the
+  measured rows (33.9 → 4.3 ms/frame class of gap), because the flag forces
+  `arch=c` and removes SSE/NEON rather than only hand-written assembly. Every
+  recipe stopped passing it on 2026-11-12, and the macOS first-party A/B measured
+  decode-to-RGBA at 2.28× and decode-to-NV12 at 1.35×. See
+  [performance/2026-11-12-simd-build.md](../../../reference/performance/2026-11-12-simd-build.md).
 - Android SAF decoding is supported through seekable I/O but is not a release
   target; its device performance is `UNVERIFIED`.
 

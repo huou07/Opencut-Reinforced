@@ -76,8 +76,10 @@ cold decode, not the copy path.**
 
 ## Shipped-build gap
 
-The Windows asm-enabled FFmpeg is a **local** prefix only. The shipped lane still
-configures `--disable-asm`
-(`.github/workflows/platform-verification.yml:23-40`), so users do not receive the
-33.9→4.3 ms/frame decode improvement — the largest measured unshipped win. This is
-BLOCKED on an external workflow change, not on code.
+The shared recipe no longer configures `--disable-asm` (removed 2026-11-12), so a
+Windows build from that revision onward keeps its SIMD paths and gets the
+33.9→4.3 ms/frame decode class of improvement. **This host has not re-measured
+it**: SSH was refused for the whole session and the interactive desktop session
+the numbers require cannot be driven remotely. The 2026-11-07 `0xC0000005` abort
+from an ad-hoc MSVC asm build is still unexplained, so the first task on this host
+is re-running the export suite against a lane-built asm prefix.

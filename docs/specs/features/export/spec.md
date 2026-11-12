@@ -171,13 +171,18 @@ rendering.
   rejected, not merely unverified.
 - VAAPI is the Linux path for Intel and AMD; `libva` stays a system library and
   the `.deb` declares it instead of bundling one driver generation.
-- An FFmpeg built with `--disable-asm` degrades shipped artifacts measurably
-  (RGBA→YUV420P conversion 4.63 ms/frame against 1.63 ms, H.264 decode 4.3 ms vs
-  33.9 ms/frame class of gap). The packaged build MUST NOT be configured with
-  `--disable-asm` for release lanes. Current state: the Windows and macOS build
-  recipes still pass it via `.github/workflows/platform-verification.yml:23-40`,
-  so a shipped build is degraded — an open, externally blocked item, recorded here
-  as a defect rather than a limit.
+- An FFmpeg built with `--disable-asm` does not merely drop hand-written
+  assembly: `configure` falls back to `arch=c` and disables the whole architecture
+  extension list, so NEON is gone as well. Measured on macOS arm64 against an
+  otherwise identical build of the pinned 8.1.3, that costs 1.59× on the WebM
+  writer's encode row (2.490 s against 1.567 s for 300 × 1080p frames) and 2.28×
+  on decode-to-RGBA. The packaged build MUST NOT be configured with
+  `--disable-asm` for release lanes. Current state: every recipe is clean, the
+  macOS stage script refuses to reuse a prefix that carries the flag, and
+  `scripts/verify_ffmpeg_helpers.py` rejects the option at build-verification time
+  (pinned by `scripts/test_verify_ffmpeg_helpers.py`). Windows is verified by
+  recipe and by that gate only; the host itself has not run this lane — see
+  [performance/2026-11-12-simd-build.md](../../../reference/performance/2026-11-12-simd-build.md).
 
 ## Acceptance criteria
 
@@ -233,9 +238,10 @@ rendering.
 
 ## Open decisions
 
-- The release build lane still passes `--disable-asm`, which measurably degrades
-  shipped exports on Windows and macOS. Fixing it requires a change outside this
-  repository's local work, so the item is recorded as BLOCKED on that external
-  change, not resolved.
+- The 2026-11-07 Windows experiment with an ad-hoc asm-enabled MSVC FFmpeg
+  aborted the export path with `0xC0000005`, and that crash was never explained.
+  The pinned lane now builds asm-enabled and runs the whole export suite clean on
+  macOS and Debian, but until the Windows host re-runs it, whether that crash was
+  a property of asm or of that unversioned build stays undecided.
 - No export runtime exists on a headless `or session serve` host; whether the CLI
   should be able to export without the app attached is undecided.

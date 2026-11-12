@@ -28,7 +28,6 @@ env:
     --disable-doc
     --disable-autodetect
     --disable-everything
-    --disable-asm
     --disable-avdevice
     --disable-avfilter
     --enable-protocol=file
@@ -86,7 +85,9 @@ jobs:
       - name: Install FFmpeg tools and link-probe build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg build-essential clang libclang-dev libasound2-dev pkg-config xz-utils
+          # nasm is required because the link-probe FFmpeg build keeps its x86
+          # assembly paths; configure hard-fails without it on x86_64.
+          sudo apt-get install -y ffmpeg build-essential clang libclang-dev libasound2-dev nasm pkg-config xz-utils
           ffmpeg -version
           ffprobe -version
 

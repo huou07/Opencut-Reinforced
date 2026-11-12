@@ -571,6 +571,11 @@ pub struct FfmpegExportWriter {
     audio_time_base: ffmpeg::Rational,
     audio_frame_size: usize,
     pending_audio: VecDeque<i16>,
+    /// Scratch for the right channel of an AAC frame: FFmpeg hands a planar
+    /// frame back as two separately allocated planes, so the interleaved queue
+    /// cannot be written into both in one pass. Reusing one buffer keeps the
+    /// per-frame encode path allocation-free.
+    aac_right_plane: Vec<f32>,
     audio_frames_submitted: u64,
     audio_frames_encoded: u64,
     /// Set the first time a caller hands over an owned frame buffer; from then
@@ -1171,6 +1176,7 @@ impl FfmpegExportWriter {
             audio_time_base,
             audio_frame_size,
             pending_audio: VecDeque::new(),
+            aac_right_plane: Vec::new(),
             audio_frames_submitted: 0,
             audio_frames_encoded: 0,
             packed_prep: None,
@@ -1455,6 +1461,11 @@ impl FfmpegExportWriter {
         let sample_count = frame_count
             .checked_mul(2)
             .ok_or_else(|| ExportEncodeError("audio frame size overflowed".to_owned()))?;
+        if self.pending_audio.len() < sample_count {
+            return Err(ExportEncodeError(
+                "Opus input queue ended inside an audio frame".to_owned(),
+            ));
+        }
         let mut encoded = frame::Audio::new(
             Sample::I16(Type::Packed),
             frame_count,
@@ -1471,10 +1482,12 @@ impl FfmpegExportWriter {
             ));
         }
         let (sample_bytes, _) = data[..byte_count].as_chunks_mut::<2>();
-        for bytes in sample_bytes {
-            let sample = self.pending_audio.pop_front().ok_or_else(|| {
-                ExportEncodeError("Opus input queue ended inside an audio frame".to_owned())
-            })?;
+        // The length check above makes this zip exact, so no sample is dropped
+        // and no queue read can fail inside the frame.
+        for (bytes, sample) in sample_bytes
+            .iter_mut()
+            .zip(self.pending_audio.drain(..sample_count))
+        {
             bytes.copy_from_slice(&sample.to_le_bytes());
         }
         encoded.set_pts(Some(i64::try_from(self.audio_frames_encoded).map_err(
@@ -1510,18 +1523,39 @@ impl FfmpegExportWriter {
                 "FFmpeg allocated a short AAC frame".to_owned(),
             ));
         }
-        let mut right_plane = Vec::with_capacity(frame_count);
+        let sample_count = frame_count
+            .checked_mul(2)
+            .ok_or_else(|| ExportEncodeError("AAC audio frame size overflowed".to_owned()))?;
+        if self.pending_audio.len() < sample_count {
+            return Err(ExportEncodeError(
+                "AAC input queue ended inside an encoder frame".to_owned(),
+            ));
+        }
+        // Planar stereo splits the interleaved queue across two planes, so the
+        // right channel is staged in a reused buffer while the left channel is
+        // written in place. The length check above makes every read infallible.
+        let right_plane = &mut self.aac_right_plane;
+        right_plane.clear();
+        right_plane.reserve(frame_count);
+        let mut queue = self.pending_audio.drain(..sample_count);
         for sample in encoded.plane_mut::<f32>(0) {
-            let left_sample = self.pending_audio.pop_front().ok_or_else(|| {
+            let left_sample = queue.next().ok_or_else(|| {
                 ExportEncodeError("AAC input queue ended inside an encoder frame".to_owned())
             })?;
-            let right_sample = self.pending_audio.pop_front().ok_or_else(|| {
+            let right_sample = queue.next().ok_or_else(|| {
                 ExportEncodeError("AAC input queue ended inside an encoder frame".to_owned())
             })?;
             *sample = f32::from(left_sample) / 32768.0;
             right_plane.push(f32::from(right_sample) / 32768.0);
         }
-        encoded.plane_mut::<f32>(1).copy_from_slice(&right_plane);
+        drop(queue);
+        let right_plane_frame = encoded.plane_mut::<f32>(1);
+        if right_plane_frame.len() < frame_count {
+            return Err(ExportEncodeError(
+                "FFmpeg allocated a short AAC frame".to_owned(),
+            ));
+        }
+        right_plane_frame[..frame_count].copy_from_slice(right_plane);
         encoded.set_pts(Some(i64::try_from(self.audio_frames_encoded).map_err(
             |_| ExportEncodeError("audio sample offset exceeds the output time base".to_owned()),
         )?));

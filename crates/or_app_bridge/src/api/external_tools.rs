@@ -262,7 +262,7 @@ mod tests {
     }
 
     #[test]
-    fn a_job_that_needs_a_file_says_which_file() {
+    fn a_job_says_which_file_it_needs_and_a_jobless_tool_says_nothing() {
         let tools = list_external_tools();
         let lottie = tools
             .iter()
@@ -274,13 +274,31 @@ mod tests {
             "the row must ask for the animation by name"
         );
         assert_eq!(lottie.job_input_extensions, vec!["json".to_owned()]);
+        // The FFmpeg job compresses a clip the user picks, so it must ask for
+        // one; a tool with no job at all must not.
         let ffmpeg = tools
             .iter()
             .find(|tool| tool.id == "ffmpeg")
             .expect("ffmpeg is in the catalog");
+        assert_eq!(
+            ffmpeg.job_input_label.as_deref(),
+            Some("Video"),
+            "the compress job must ask for the clip it compresses"
+        );
         assert!(
-            ffmpeg.job_input_label.is_none(),
-            "a job that needs nothing must not ask for a file"
+            ffmpeg
+                .job_input_extensions
+                .iter()
+                .any(|extension| extension == "mp4"),
+            "the clip picker must offer the formats the job accepts"
+        );
+        let node = tools
+            .iter()
+            .find(|tool| tool.id == "node")
+            .expect("Node.js is in the catalog");
+        assert!(
+            node.job_label.is_none() && node.job_input_label.is_none(),
+            "a tool with no job must not describe one or ask for a file"
         );
     }
 

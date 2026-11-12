@@ -400,8 +400,10 @@ FFmpeg frame: 3.1 MB of planes replaces all of that.
 Five candidates were measured on the same host and refused. They are recorded in
 one place so the next attempt does not repeat the work:
 [performance/rejected-experiments.md](performance/rejected-experiments.md#measured-dead-ends-2026-10-27).
-One of them — the assembly finding — is superseded in part by the 2026-11-11
-measurement that made `--disable-asm` a 2.8x cost on the writer's conversion.
+One of them — the assembly finding — was superseded by the 2026-11-11 measurement
+that made `--disable-asm` a 2.8x cost on the writer's conversion, and closed on
+2026-11-12 when the flag came off every recipe (1.59x on the WebM writer row,
+2.28x on decode, first-party on macOS arm64).
 
 ## Seam sizes (2026-10-30, round 188)
 

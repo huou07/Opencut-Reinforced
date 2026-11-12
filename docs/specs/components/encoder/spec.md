@@ -95,8 +95,11 @@ picture or the file.
 - The writer is measured against libvpx alone: app 5.857 s (102 fps) against CLI
   5.167 s (116 fps), i.e. 88 % of the encoder's own ceiling, so the remaining head
   room in the writer is small.
-- Conversion cost with a shipped `--disable-asm` FFmpeg is 4.63 ms/frame against
-  1.63 ms with asm; that gap is a packaging defect, not a writer limit.
+- Conversion cost with a `--disable-asm` FFmpeg was 4.63 ms/frame against
+  1.63 ms with asm. That gap was a packaging defect, not a writer limit, and it
+  was closed on 2026-11-12: the encode row measured 1.59× (2.490 s against
+  1.567 s for 300 × 1080p frames) after the flag came off every recipe. See
+  [performance/2026-11-12-simd-build.md](../../../reference/performance/2026-11-12-simd-build.md).
 - Memory added by the pipeline MUST stay at one prepared picture
   (`PACKED_PREP_DEPTH = 1`).
 

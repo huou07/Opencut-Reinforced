@@ -58,8 +58,10 @@ Rules that follow:
 
 The WebM writer reaches **88 % of libvpx on its own**: app 5.857 s against a
 libvpx CLI 5.167 s at 10 threads on the same frames. There is no large win left in
-the writer; the remaining gap is RGBA→YUV420P conversion, which costs 4.63 ms/frame
-in the shipped `--disable-asm` build against 1.63 ms with asm.
+the writer's own code; the remaining gap was RGBA→YUV420P conversion, and that gap
+was the build: 4.63 ms/frame in the `--disable-asm` prefix against 1.63 ms with
+asm. Those rows were taken at `d2338eba`, before the flag was removed on
+2026-11-12, so treat them as pre-change numbers.
 
 ## Preview
 
@@ -75,5 +77,8 @@ is composition, not copying.
   `poll(PollType::Wait)` and measured slower than a single lane.
 - Whole-project FFV1 is not byte-identical between runs (container timing
   metadata). Compare decoded video and audio hashes, not file bytes.
-- The shipped FFmpeg is built `--disable-asm`; every conversion-heavy number here is
-  a shipped-code number and should be labelled as such.
+- FFmpeg shipped without SIMD until 2026-11-12 (`--disable-asm` forces `arch=c`).
+  Conversion-heavy rows measured before that date are pre-change numbers and must
+  be labelled as such; rows taken after it are 1.59×/2.28× faster on the writer
+  and decode paths respectively
+  ([2026-11-12-simd-build.md](../../../reference/performance/2026-11-12-simd-build.md)).

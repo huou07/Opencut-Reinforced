@@ -76,11 +76,14 @@ info_dir="$root/build-info"
 source_dir="$root/build/ffmpeg-$FFMPEG_VERSION"
 archive="$root/src/ffmpeg-$FFMPEG_VERSION.tar.xz"
 
-# The minimal library-only profile, copied from FFMPEG_COMMON_CONFIGURE_ARGS.
+# The minimal library-only profile, copied from FFMPEG_COMMON_CONFIGURE_ARGS so
+# the guest runtime matches what a desktop ships. `--disable-asm` is deliberately
+# absent: on FFmpeg it forces `arch=c` and compiles out every SIMD kernel, which
+# is why the desktop lanes dropped it (the x86_64 ABI already requires nasm).
 # shellcheck disable=SC2054  # FFmpeg's comma-separated lists are single arguments.
 common_configure_args=(
   --disable-static --enable-shared --disable-programs --disable-doc
-  --disable-autodetect --disable-everything --disable-asm --disable-avdevice
+  --disable-autodetect --disable-everything --disable-avdevice
   --disable-avfilter --enable-protocol=file
   --enable-demuxer=matroska,mov,wav,mp3,ogg,flac,aiff,avi,image2,image2pipe,png_pipe,jpeg_pipe,webp_pipe
   --enable-muxer=matroska,mov,mp4
@@ -103,7 +106,6 @@ done
 [[ -x "$clang" && -x "$clangxx" ]] || fail_precondition "missing API $API_LEVEL clang wrappers under $toolchain (need NDK $NDK_VERSION)"
 [[ -f "$ROOT/scripts/build_desktop_export_codecs.sh" ]] || fail_precondition "missing scripts/build_desktop_export_codecs.sh"
 # libvpx's x86 assembly needs nasm; the workflow installs it for the same reason.
-[[ "$abi" == x86_64 ]] && command -v nasm >/dev/null 2>&1 || true
 if [[ "$abi" == x86_64 ]] && ! command -v nasm >/dev/null 2>&1; then
   fail_precondition "missing nasm, which the pinned x86_64 libvpx build requires"
 fi

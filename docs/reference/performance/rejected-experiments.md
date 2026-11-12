@@ -57,15 +57,29 @@ the next attempt from repeating the work:
   in 4.63 ms against 1.63 ms for an asm-enabled build (11.08 ms against 3.07 ms
   on a loaded host) — the same 2.8× on the single hottest stage. See
   [2026-11-11-webm-writer.md](2026-11-11-webm-writer.md), "What is left on WebM".
+  **Closed on 2026-11-12:** the flag was removed from every recipe, and a
+  same-version same-binary A/B on macOS arm64 priced it at 1.59× on the WebM
+  writer's encode row and 2.28× on decode-to-RGBA. The 2026-10-27 numbers above
+  were taken on a different host with FFmpeg 9.0.1, which is why they disagreed.
+  See
+  [2026-11-12-simd-build.md](2026-11-12-simd-build.md). Do not re-open this with
+  a probe that only measures decode-to-BGRA or YUV→RGB; those were never the
+  affected direction.
 - **Assembly on Windows (2026-11-07).** A local FFmpeg 8.1.3 for MSVC with
   `--disable-asm` removed decoded the same 1080p H.264 clip to NV12 at 218.8,
   221.7 and 220.2 fps against 211.7 and 213.3 fps for the shipped
   `--disable-asm` DLLs on the Windows host (Intel Core 5 120U, 12 threads, 300
   frames). That ~4% is inside the gap to the Debian host (768.6 fps NV12, 20
   CPUs), which the host's 14-core i5-13500T explains, not the flag: Debian's
-  packaged build also ships `--disable-asm` and still decodes at 768.6. The
+  packaged build shipped `--disable-asm` at that time too and still decoded at
+  768.6. The
   ad-hoc build also aborted the full export path with `0xC0000005`, so it was not
-  adopted; the shipped flag stays.
+  adopted; the shipped flag stays. **Superseded on 2026-11-12:** the flag was
+  removed from the shared recipe, and the pinned lane (not that ad-hoc MSVC
+  build) runs the whole export suite clean on macOS and Debian. The
+  `0xC0000005` crash is still unexplained and must be re-checked on the Windows
+  host before that host's rows are quoted as asm evidence; the 4 % NV12 figure
+  above was already inside host noise and is not the claim.
 - **VideoToolbox decode.** Software 1080p H.264 decode already runs at 309 fps
   and spends 0.97 CPU-seconds on ten seconds of video — about a tenth of one
   core. VideoToolbox would remove most of that tenth, and the vendored build does

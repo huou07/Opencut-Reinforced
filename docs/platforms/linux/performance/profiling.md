@@ -29,7 +29,7 @@ commands live in
 
 | Profile | fps | Dominant stages (median) |
 |---|---|---|
-| MP4 | 85.9 | `decode` 10.03 (software H.264, `--disable-asm`) → `wait` 5.88 → `encode` 2.23 (VAAPI) |
+| MP4 | 85.9 | `decode` 10.03 (software H.264 in the then-shipped `--disable-asm` prefix) → `wait` 5.88 → `encode` 2.23 (VAAPI) |
 | MKV | 63.3 | `render` 15.69 (`compose` 13.37), `encode` 10.75, `wait` 4.70 |
 | WebM | 51.3 | `encode` 16.94 (p95 22.54), `render` 16.17 (`compose` 13.77) |
 
@@ -48,7 +48,10 @@ compositing followed by `decoder_frame`.
   [reference/quality.md](../../../reference/quality.md).
 - **NVIDIA and AMD are UNVERIFIED.** Only Intel VAAPI and software paths have
   measurements; do not generalise an Intel row to other vendors.
-- A `--disable-asm` decode row is a property of the build here, not of the codec.
+- The stage ladder above was taken in a `--disable-asm` prefix, which FFmpeg
+  configure turns into `arch=c` (no SSE/AVX at all). The recipes stopped passing
+  it on 2026-11-12, so a `decode`-heavy row from that table is a property of the
+  old build, not of the codec. Re-measure before comparing against it.
 
 ## Known limits
 

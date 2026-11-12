@@ -39,6 +39,7 @@ Debian and 129.1 ms on Windows; scrub p50 is 11.3 / 28.8 / 73.4 ms.
 | The owner's project across three hosts (2026-11-10) | Where each format is bounded on real footage, the copy and core accounting, and the render-call breakdown that stopped copying an RGB frame into planes | [performance/2026-11-10-owner-project.md](performance/2026-11-10-owner-project.md) |
 | Preview, decode and audio rows (2026-11-10) | The preview measurements this reference was missing, the Windows build that was 10x slow, sharing the decoded frame, in-place viewer publish, and audio against the callback deadline | [performance/2026-11-10-preview-and-audio.md](performance/2026-11-10-preview-and-audio.md) |
 | The writer thread was the WebM serializer (2026-11-11) | Splitting the writer into preparation and encode, the next-frame preparation worker, paired 600-frame and whole-project runs, and what is left on WebM | [performance/2026-11-11-webm-writer.md](performance/2026-11-11-webm-writer.md) |
+| The packaged FFmpeg had every SIMD path compiled out (2026-11-12) | What `--disable-asm` really does (`arch=c`, no NEON), the same-version same-binary A/B across writer and decoder rows, and the recipe plus verifier change that shipped it | [performance/2026-11-12-simd-build.md](performance/2026-11-12-simd-build.md) |
 | Rejected experiments, with the numbers | Every path already paid for, the measurement that dropped it, and the condition that would reopen it | [performance/rejected-experiments.md](performance/rejected-experiments.md) |
 
 ## Measuring method

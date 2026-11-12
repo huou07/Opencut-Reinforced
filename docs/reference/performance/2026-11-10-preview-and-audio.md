@@ -55,12 +55,12 @@ harness times.
 
 ### The Windows build is the Windows bottleneck
 
-The FFmpeg install OR links on Windows (`C:\orb\tmp\ffmpeg-8.1.3-install`, MSVC
-19.44, libavcodec 62.28.103) is configured with `--disable-asm`, and that flag is
+The FFmpeg install OR linked on Windows (`C:\orb\tmp\ffmpeg-8.1.3-install`, MSVC
+19.44, libavcodec 62.28.103) was configured with `--disable-asm`, and that flag sat
 in `FFMPEG_COMMON_CONFIGURE_ARGS` in `.github/workflows/platform-verification.yml`,
-so every host's pinned build carries it. macOS survives it because Apple clang
-auto-vectorises the C fallbacks; MSVC does not, and the same FFV1 `bgra` 1920×1080
-frame costs:
+so every host's pinned build carried it. The macOS row is much cheaper than the
+Windows one even so; this page does not establish how much of that is the compiler
+and how much is the host. The same FFV1 `bgra` 1920×1080 frame cost:
 
 | Measurement | Time per frame |
 | --- | --- |

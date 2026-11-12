@@ -13,6 +13,39 @@ from pathlib import Path
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
+# `--disable-asm` does not only drop hand-written assembly: FFmpeg's configure
+# falls back to `arch=c` and disables every architecture extension (NEON,
+# ARMv8, DotProd, SSE/AVX), so every vectorised scaler and DSP kernel in the
+# shipped runtime is compiled out. Measured on macOS arm64 at 8.1.3: H.264
+# decode 0.53 s -> 0.35 s of CPU per 12 s of 1080p, and the RGBA->YUV420P
+# conversion a VP9 export pays per frame 2.30 s -> 1.38 s for 300 frames.
+# A packaged helper must therefore never be built that way.
+FORBIDDEN_BUILD_OPTIONS = ("--disable-asm",)
+
+# Options that are only acceptable on a lane whose delivery profile requires
+# them; ADR 0011 records the Linux x264 decision.
+LICENSE_OPTIONS = ("--enable-gpl", "--enable-version3", "--enable-nonfree")
+
+
+def reject_unsupported_build_configuration(build_configuration: str, *, linux: bool) -> None:
+    """Fail when a packaged helper was built in a mode the product forbids.
+
+    ``linux`` selects the platform's delivery profile: the Linux build links
+    x264 (GPL) so MP4 export works without a GPU, every other lane stays LGPL.
+    """
+    allowed_options = ("--enable-gpl",) if linux else ()
+    restricted = tuple(
+        option for option in LICENSE_OPTIONS if option not in allowed_options
+    )
+    if any(option in build_configuration for option in restricted):
+        raise SystemExit("The packaged helper build enables a restricted FFmpeg license mode.")
+    for option in FORBIDDEN_BUILD_OPTIONS:
+        if option in build_configuration:
+            raise SystemExit(
+                f"The packaged helper was built with {option}, so its SIMD paths are "
+                "compiled out; rebuild the prefix without it."
+            )
+
 
 def _run(label: str, command: list[str], env: dict[str, str]) -> bytes:
     result = subprocess.run(command, capture_output=True, env=env)
@@ -69,17 +102,9 @@ def main() -> int:
         [str(ffmpeg), "-hide_banner", "-buildconf"],
         env,
     ).decode("utf-8", errors="replace")
-    # The Linux delivery build links x264 (GPL-2.0-or-later) so MP4 export works
-    # there without a GPU; ADR 0011 records that decision. Every other platform
-    # build stays LGPL, and version3/nonfree are forbidden everywhere.
-    allowed_options = ("--enable-gpl",) if sys.platform.startswith("linux") else ()
-    restricted_options = tuple(
-        option
-        for option in ("--enable-gpl", "--enable-version3", "--enable-nonfree")
-        if option not in allowed_options
+    reject_unsupported_build_configuration(
+        build_configuration, linux=sys.platform.startswith("linux")
     )
-    if any(option in build_configuration for option in restricted_options):
-        raise SystemExit("The packaged helper build enables a restricted FFmpeg license mode.")
     encoders = _run(
         "VP9 and Opus encoder discovery",
         [str(ffmpeg), "-hide_banner", "-encoders"],

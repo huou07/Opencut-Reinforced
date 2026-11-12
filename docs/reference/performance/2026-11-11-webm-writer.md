@@ -142,6 +142,11 @@ used for these Windows rows already has asm enabled; the shipped Windows DLLs do
 not. Note that the asm reference is a different FFmpeg version (9.0.1 against the
 pinned 8.1.3), so the ratio is the claim, not the absolute value.
 
+**Resolved on 2026-11-12.** The recipes no longer pass `--disable-asm`, and a
+same-version A/B on macOS arm64 put the writer's encode row at 1.59× (2.490 s
+against 1.567 s for 300 frames) and decode-to-RGBA at 2.28×. See
+[2026-11-12-simd-build.md](2026-11-12-simd-build.md).
+
 ### Preview and audio at this revision
 
 | Host | Preview fps (cold/warm/middle) | dropped | seek p50 | scrub p50 | Audio mix mean / max | Overruns |
