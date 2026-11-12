@@ -36,8 +36,11 @@ Rules that follow:
 - **Export throughput**: `cargo test -q -p or_app_bridge --release --lib
   export_media_benchmark --no-run`, then run the binary with
   `OR_BENCH_SOURCE`/`OR_BENCH_FRAMES`. The same binary drives inline and pipelined
-  WebM (`OR_EXPORT_PREP=inline` selects the serialized path), which is what makes a
-  paired comparison possible.
+  WebM (`OR_EXPORT_PREP=inline` selects the serialized path) and cached and
+  streaming export audio (`OR_EXPORT_AUDIO=streaming` forces the block mixer), which
+  is what makes a paired comparison possible. Both switches are read once per
+  process, so each side of a pair is a separate run of the same binary rather than
+  two modes inside one run.
 - **Stage ladders**: the writer records per-frame `render`, `compose`, `decode`,
   `encode`, `wait` and `frame` timings; medians plus p95 are the reporting shape.
   Take the ladder before optimizing — it names the stage, and guessing has been
