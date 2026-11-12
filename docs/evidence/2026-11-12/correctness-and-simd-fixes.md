@@ -278,3 +278,16 @@ next time a "passes here" gate is trusted across hosts.
 
 After the three fixes, Windows reports **12 routing pages and 170 reachable
 documents**, the same as macOS, and the link gate passes on both.
+
+**4. The link checker checked whatever directory it was launched from.**
+`git ls-files` without `-C` answers for the current directory, and the checker
+used the returned paths relative to that directory too. Invoked from
+`apps/or_app` it printed `PASS (0 markdown file(s) checked)` — a gate passing
+because it looked at nothing, which is worse than a failure because the output
+reads as success. It also never appeared in `check-repo.sh`, which runs from the
+root; it appeared when the gate was run by hand from a subdirectory, which is
+exactly how a person investigates a docs change.
+
+Every filesystem question about a tracked path is now asked against
+`REPO_ROOT`, and the file list is pinned with `git -C`. From `apps/or_app` and
+from the root the gate reports the same 222 files.

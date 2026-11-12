@@ -7,6 +7,7 @@ would and assert the checker classifies them identically.
 """
 from __future__ import annotations
 
+import os
 import pathlib
 import sys
 import unittest
@@ -38,8 +39,32 @@ class RepoRelativeTests(unittest.TestCase):
 
 class LinkBaseTests(unittest.TestCase):
     def test_ordinary_documentation_resolves_next_to_itself(self) -> None:
+        # Tracked paths are repository-relative, so the base has to be too: a
+        # gate invoked from `apps/or_app` must resolve the same links the same
+        # way as one invoked from the root.
         doc = Path("docs/specs/features/export/spec.md")
-        self.assertEqual(checker.link_base(doc), doc.parent)
+        self.assertEqual(checker.link_base(doc), checker.REPO_ROOT / doc.parent)
+        self.assertEqual(
+            (checker.link_base(doc) / "spec.md").resolve(),
+            (checker.REPO_ROOT / doc).resolve(),
+        )
+
+    def test_the_tracked_list_is_the_same_from_any_directory(self) -> None:
+        """`git ls-files` answers for the cwd, so the gate must pin it.
+
+        Invoked from `apps/or_app` it used to report
+        `PASS (0 markdown file(s) checked)`: a gate that passes because it
+        looked at nothing is worse than one that fails.
+        """
+        here = checker.tracked_markdown()
+        self.assertGreater(len(here), 100)
+        original = os.getcwd()
+        try:
+            os.chdir(checker.REPO_ROOT / "apps" / "or_app")
+            from_subdirectory = checker.tracked_markdown()
+        finally:
+            os.chdir(original)
+        self.assertEqual(here, from_subdirectory)
 
     def test_a_skill_resolves_against_the_repository_root(self) -> None:
         # A skill's relative links name project files, not files next to the

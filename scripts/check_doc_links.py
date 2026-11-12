@@ -32,9 +32,20 @@ WORKSPACE_ROOTS = ("tooling/dsh-or-skills/",)
 
 
 def tracked_markdown() -> list[Path]:
+    """Tracked markdown, relative to the repository root whatever the cwd is.
+
+    `git ls-files` without `-C` answers for the current directory, so a gate
+    invoked from a subdirectory silently checked a subset — from `apps/or_app`
+    it reported `PASS (0 markdown file(s) checked)`, which is worse than a
+    failure because it looks like a pass.
+    """
     try:
-        out = subprocess.run(["git", "ls-files", "-z", "*.md", "*.markdown"],
-                             capture_output=True, text=True, check=True).stdout
+        out = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "ls-files", "-z", "*.md", "*.markdown"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
     except (subprocess.CalledProcessError, FileNotFoundError):
         return []
     return [Path(p) for p in out.split("\0") if p]
@@ -69,7 +80,9 @@ def link_base(doc: Path) -> Path:
     for prefix in WORKSPACE_ROOTS:
         if doc_path.startswith(prefix):
             return REPO_ROOT
-    return doc.parent
+    if doc.is_absolute():
+        return doc.parent
+    return REPO_ROOT / doc.parent
 
 
 def main(argv: list[str]) -> int:
@@ -77,10 +90,13 @@ def main(argv: list[str]) -> int:
     broken: list[tuple[Path, str, str]] = []
 
     for doc in targets:
-        if is_skipped(doc) or not doc.is_file():
+        # Tracked paths are repository-relative, so every filesystem question
+        # about one is asked against the root rather than the current directory.
+        absolute = (REPO_ROOT / doc).resolve() if not doc.is_absolute() else doc
+        if is_skipped(doc) or not absolute.is_file():
             continue
         try:
-            text = doc.read_text(encoding="utf-8", errors="ignore")
+            text = absolute.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
         # Fenced code blocks quote paths as examples; a broken link there is
