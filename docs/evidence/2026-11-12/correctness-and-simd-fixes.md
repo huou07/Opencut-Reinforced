@@ -392,3 +392,49 @@ git call".
 Lesson kept here because it is the second time a gate passed by looking at less
 than it claimed: a gate that reports a count must be checked against the count
 the repository can prove, not against its own exit code.
+
+## A rotated phone video that could not be exported at all
+
+Found 2026-11-13 while checking that the NV12 direct path handles every source
+shape, not only the unrotated case the fixtures mostly are.
+
+Reproduction, entirely on this host: take the repository's own
+`crates/or_media/tests/fixtures/phone_portrait_90_h264_aac.mp4` (a 1920x1080
+H.264 file carrying a 90-degree display rotation), build a one-clip project from
+it with the product CLI, and export the hardware H.264 profile. Every export
+failed in 0.03 s with
+
+```
+RENDER_FAILED: viewer source frame has an invalid size or pixel buffer
+```
+
+The decoder has handled rotated media correctly since the rotation support
+landed: `make_video_frame` checks `display_rotation == DisplayRotation::None`
+before taking the NV12 branch and otherwise packs RGBA rows with the rotation
+applied, producing a frame whose descriptor says `Rgba8` and whose dimensions are
+the rotated ones. The bridge then threw that information away:
+
+```rust
+.map(|frame| frame.map(DecodedVideoFrame::Nv12))   // before
+```
+
+The frame was tagged by the layout that was *requested* rather than the layout
+the decoder *produced*, so the plane layer received packed RGBA bytes, rejected
+its length, and the export failed. `DecodedVideoFrame::from_decoded` now reads
+`frame.descriptor().pixel_format()` and tags accordingly; the same route also
+covers any future decoder that returns something other than what was asked for.
+
+Evidence:
+- `crates/or_app_bridge/src/preview.rs::a_rotated_source_exports_through_the_nv12_path`
+  exports six frames of the rotated fixture through `ExportProfile::Mp4H264Aac`
+  and requires success and a non-empty file. With `from_decoded` replaced by the
+  old unconditional tag the test fails with the exact message above; restored,
+  it passes and the output probes as 32x24 with 12 frames for the 12-frame clip
+  used in the manual run.
+- The manual run before and after is recorded above: same project, same
+  revision, same profile, first a panic, then
+  `OR_EXPORT_PROJECT ... frames=12 ... fps=75.9`.
+
+The general lesson is in the spec now (R15): a frame is routed by the pixel
+format it carries, not by the format a caller asked for, and a shortcut that
+assumes otherwise fails loudly rather than silently.

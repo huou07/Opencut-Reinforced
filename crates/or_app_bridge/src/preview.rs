@@ -1573,7 +1573,7 @@ mod desktop {
                         size,
                         cancellation,
                     )
-                    .map(|frame| frame.map(DecodedVideoFrame::Nv12))
+                    .map(|frame| frame.map(DecodedVideoFrame::from_decoded))
                 } else {
                     self.decode_video_frame(program.key, &clip.source, source_time, cancellation)
                         .map(|frame| frame.map(DecodedVideoFrame::Rgba))
@@ -2133,7 +2133,7 @@ mod desktop {
         Some(clip)
     }
 
-    /// One decoded video frame, tagged with the layout it was decoded to.
+    /// One decoded video frame, tagged with the layout it actually carries.
     enum DecodedVideoFrame {
         Rgba(or_media::VideoFrame),
         Nv12(or_media::VideoFrame),
@@ -2143,6 +2143,25 @@ mod desktop {
         const fn descriptor(&self) -> &or_runtime::FrameDescriptor {
             match self {
                 Self::Rgba(frame) | Self::Nv12(frame) => frame.descriptor(),
+            }
+        }
+
+        /// Tags a frame by the layout the decoder produced, not by the layout
+        /// that was requested.
+        ///
+        /// The two differ for rotated media: a display rotation cannot be
+        /// expressed as swscale planes, so the decoder applies it while packing
+        /// RGBA rows and returns RGBA even when NV12 was asked for. Tagging
+        /// such a frame as `Nv12` handed its pixels to the plane layer, which
+        /// rejected them, and the export died with
+        /// `RENDER_FAILED: viewer source frame has an invalid size or pixel
+        /// buffer` — measured 2026-11-13 on a 90-degree-rotated MP4, where the
+        /// same clip exported fine after this check was added.
+        fn from_decoded(frame: or_media::VideoFrame) -> Self {
+            if frame.descriptor().pixel_format() == or_runtime::FramePixelFormat::Nv12 {
+                Self::Nv12(frame)
+            } else {
+                Self::Rgba(frame)
             }
         }
     }
@@ -5239,6 +5258,144 @@ mod desktop {
             host.shutdown(false).unwrap();
         }
     }
+    #[cfg(test)]
+    mod rotated_source_export_tests {
+        use super::*;
+
+        /// A rotated source is decoded as RGBA even when NV12 was requested, and
+        /// the export must still work: measured 2026-11-13, a 90-degree-rotated MP4
+        /// failed every NV12 export with `RENDER_FAILED: viewer source frame has an
+        /// invalid size or pixel buffer` because the frame was tagged by the layout
+        /// that was asked for rather than the layout the decoder produced.
+        #[test]
+        fn a_rotated_source_exports_through_the_nv12_path() {
+            // `Url::from_file_path` refuses a path with `..` in it, so the fixture
+            // has to be canonical before it can become a source URI.
+            let fixture = std::fs::canonicalize(
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../or_media/tests/fixtures/phone_portrait_90_h264_aac.mp4"),
+            )
+            .unwrap_or_else(|_| std::path::PathBuf::from("missing-fixture.mp4"));
+            if !fixture.is_file() {
+                println!(
+                    "OR_ROTATED_EXPORT skipped: {} is missing",
+                    fixture.display()
+                );
+                return;
+            }
+            let source =
+                MediaSourceRef::from_file_path(&fixture).expect("fixture is a local file path");
+            let probe = or_core::prepare_media_import(&fixture).expect("fixture probes");
+            let metadata = probe.metadata();
+            let video = metadata
+                .streams()
+                .iter()
+                .find_map(|stream| match stream {
+                    or_core::MediaStreamMetadata::Video(video) => Some(video),
+                    _ => None,
+                })
+                .expect("fixture has video");
+            // A phone portrait recording stores 1920x1080 and rotates on display, so
+            // the clip's source size is the rotated one — exactly the case that made
+            // the export fail while the frame was tagged by the requested layout.
+            let dimensions = (video.width(), video.height());
+            let duration = video.duration().expect("video duration");
+
+            let frames = 6_u64;
+            let directory =
+                std::env::temp_dir().join(format!("or-rotated-export-{}", std::process::id()));
+            std::fs::create_dir_all(&directory).expect("scratch directory");
+            let destination = directory.join("rotated.mp4");
+            let _ = std::fs::remove_file(&destination);
+
+            let project = or_core::ProjectDocument::new("rotated export");
+            let rate = RationalRate::new(24, 1).expect("rate");
+            let program = Arc::new(PreviewProgram {
+                canvas: None,
+                key: ProgramKey {
+                    project_id: project.id(),
+                    project_instance_id: ProjectInstanceId::generate(),
+                    revision: project.revision(),
+                },
+                frame_rate: Some(rate),
+                content_end: Some(duration),
+                video_clips: vec![VideoClip {
+                    source,
+                    source_dimensions: Some(dimensions),
+                    packed_rgb: false,
+                    timeline_start: RationalTime::ZERO,
+                    source_start: RationalTime::ZERO,
+                    duration,
+                    playback_rate: RationalRate::ONE,
+                    reversed: false,
+                    frozen: false,
+                    transform: Transform::IDENTITY,
+                    crop: Crop::NONE,
+                    opacity: Opacity::OPAQUE,
+                    animation: ClipAnimation::default(),
+                    effects: Vec::new(),
+                    transition_in: None,
+                    transition_out: None,
+                }],
+                text_clips: Vec::new(),
+                audio_clips: Vec::new(),
+            });
+            let render_resources = Arc::new(RenderResources {
+                budgets: RuntimeBudgets::new(
+                    BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
+                    BudgetLimits::new(AUDIO_DECODE_QUEUE_CAPACITY, 32 * 1024 * 1024)
+                        .expect("audio budget"),
+                    BudgetLimits::new(16, 256 * 1024 * 1024).expect("decode budget"),
+                ),
+                text_rasterizer: Mutex::new(TextRasterizer::new()),
+                video_sessions: Mutex::new(VecDeque::new()),
+            });
+
+            let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
+            let cancellation = CancellationToken::new();
+            let outcome: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
+            let slot = Arc::clone(&outcome);
+            let target = destination.clone();
+            jobs.submit(JobKind::Export, move |job| {
+                let result = export_program(
+                    program,
+                    target,
+                    ExportProfile::Mp4H264Aac,
+                    ExportQuality::Quality,
+                    or_core::ExportPerformance::default(),
+                    dimensions,
+                    frames,
+                    rate,
+                    render_resources,
+                    job,
+                    &cancellation,
+                );
+                *slot.lock().expect("outcome slot") = Some(result);
+                Ok(())
+            })
+            .expect("export job submits");
+
+            let deadline = Instant::now() + Duration::from_secs(120);
+            while outcome.lock().expect("outcome slot").is_none() {
+                assert!(Instant::now() < deadline, "the export did not finish");
+                thread::sleep(Duration::from_millis(10));
+            }
+            let result = outcome
+                .lock()
+                .expect("outcome slot")
+                .take()
+                .expect("the export ran");
+            jobs.shutdown();
+            result.expect("a rotated source exports without a render failure");
+            assert!(
+                std::fs::metadata(&destination)
+                    .expect("output exists")
+                    .len()
+                    > 0
+            );
+        }
+    }
+
     #[cfg(test)]
     mod export_pipeline_tests {
         use super::*;

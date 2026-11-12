@@ -92,7 +92,12 @@ rendering.
   the picture unchanged: a clip's static transform, crop, opacity, effects and
   transitions plus whether it is animated at all decide whether handing the
   decoded frame through untouched is the same picture, and an animated clip is
-  never eligible even when its static values are the identity.
+  never eligible even when its static values are the identity. The same rule
+  applies to the layout a shortcut expects: a frame MUST be routed by the pixel
+  format the decoder actually produced, not by the format that was requested,
+  because rotated media cannot be turned by swscale and arrives packed even when
+  planes were asked for. Routing it as planes fails the export outright
+  (`RENDER_FAILED: viewer source frame has an invalid size or pixel buffer`).
 - **R16** The pipeline MUST NOT change the picture relative to the same
   composition rendered for preview: the defined check is PSNR ≥30 dB, ink
   centroid ≤0.5 px, and black stays black. Two readback layouts (RGBA for preview,
@@ -222,7 +227,7 @@ rendering.
 | AC6 | `crates/or_core/src/hardware.rs` canvas-floor unit tests | unit |
 | AC7 | `crates/or_core/src/hardware.rs` plan tests; `apps/or_app/test/export_flow_test.dart` | unit + widget |
 | AC8 | `crates/or_ipc/tests/live_host.rs::export_job_requests_share_the_live_application_and_ipc_route_without_mutation` | integration |
-| R15 | `crates/or_app_bridge/src/preview.rs::direct_frame_requires_an_identity_full_size_uncomposited_video` (an animated clip is refused by the direct path even when its static values are the identity), `::an_animated_title_paints_the_whole_layer_instead_of_its_rest_pose` (a title whose keyframes move it is not scissored to its rest-pose ink rectangle) | unit |
+| R15 | `crates/or_app_bridge/src/preview.rs::direct_frame_requires_an_identity_full_size_uncomposited_video` (an animated clip is refused by the direct path even when its static values are the identity), `::an_animated_title_paints_the_whole_layer_instead_of_its_rest_pose` (a title whose keyframes move it is not scissored to its rest-pose ink rectangle), `::a_rotated_source_exports_through_the_nv12_path` (a display-rotated clip exports through the NV12-requesting path, where the decoder returns packed frames) | unit |
 | AC9 | `crates/or_render/tests/preview_export_parity.rs::preview_rgba_and_export_nv12_agree_on_one_composition` | integration |
 | AC10 | `crates/or_media/src/encoder.rs` prep-pipeline tests; decoded-hash tables in [2026-11-11-webm-writer.md](../../../reference/performance/2026-11-11-webm-writer.md) | unit + measurement |
 | AC1, AC4 end to end | `scripts/ui_scenarios/export-encode.json`, `export-text.json`, `export-formats.json` | journey |
