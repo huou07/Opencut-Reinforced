@@ -243,9 +243,12 @@ processing under load; no Debian or Windows noise-gate run.
   outputs the way the compositor parity test does for plain composition. Adding
   one requires a tolerance decision for blur and gradient rendering; until then
   the requirement stands and the gap is recorded, not lowered.
-- **Cost under load.** No measurement records effect or noise-gate CPU cost while
-  playback runs. A headless stage-cost row for blur and for a gated clip would
-  answer it.
+- **Cost under load.** Measured 2026-11-12 for the noise gate, on macOS, a
+  one-clip 3 s gated project through the mixer: mix mean 0.004 ms with the gate
+  at 18 dB against 0.003 ms with it at 0 dB, p99 0.006 against 0.005, zero
+  overruns either way. The gate is therefore a rounding error against the 10 ms
+  deadline on this material, not a stage worth budgeting separately. Blur and the
+  other spatial effects are still unmeasured; that part of the item stays open.
 - **Non-macOS audio runs.** Noise-gate behaviour is measured on one host; Debian
   and Windows runs are UNVERIFIED.
 - **Effect stack semantics.** More than one instance of the same effect is
