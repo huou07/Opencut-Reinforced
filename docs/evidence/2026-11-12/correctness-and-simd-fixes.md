@@ -226,3 +226,55 @@ A one-clip project was built with the product's own CLI (`project create`,
 
 Same project, same revision, same one-frame export, one predicate changed. So the
 bug was visible in exported pixels, not only in a predicate's return value.
+
+## Three gates that only passed on the machine they were written on
+
+Bringing the Windows host to the same revision and running the full gate set
+there exposed three defects in the gates themselves. All three passed on macOS
+and failed, or silently differed, on Windows — which is the failure mode a gate
+exists to prevent.
+
+**1. The link checker's exemptions were dead on Windows.**
+`check_doc_links.py` decides a document's exemption from a prefix of its path and
+built that prefix with `str(Path)`. `git ls-files` prints POSIX paths, but `Path`
+re-spells them with the host separator, so every `startswith("docs/archive/")`
+test stopped matching: the archive exemption and the skill-root exemption both
+became dead code. The same tree reported **91 broken links instead of none**.
+Fixed with `repo_relative()`, which normalises to forward slashes before any
+prefix test. It survived review because under MSYS bash the gate runs the MSYS
+Python, where `Path` uses POSIX separators and the rules still match — the gate
+passed in one shell and failed in another on the same host.
+
+**2. The routing total depended on local artifacts.**
+The satellite walk used `rglob` over the whole directory, so it counted files Git
+ignores. The assistant workspace ignores `videos/` and `work/` because they hold a
+developer's productions, so the same commit reported **174 reachable documents
+here and 170 on the Windows host** — a passing gate with two totals, which is what
+a reader takes as the tree's health. The walk now filters by `git ls-files` and
+falls back to counting everything when the root is not a work tree, so the
+fixture trees the tests build still work.
+
+**3. A UTF-8 assumption that only held off Windows.**
+The satellite index uses the bullet form, whose name and purpose are separated by
+an em dash. Python reads text with the host default encoding, which on Windows is
+cp1252: the em dash became mojibake, `BULLET_NAME` never matched, and **a routed
+satellite page silently parsed as an empty one** — 12 routing pages here against
+11 there, both runs printing PASS. Both reads now name UTF-8 explicitly, and
+`probe_media_matrix.py` (which read a Rust source with non-ASCII comments the same
+way) got the same fix.
+
+Each fix ships a regression test wired into `check-repo.sh`, and each test was
+checked against a deliberate revert:
+
+| Test | Failure when the fix is reverted |
+|---|---|
+| `test_check_doc_links.py` (4 tests) | the `PureWindowsPath` case stops matching |
+| `::test_an_ignored_satellite_artifact_does_not_change_the_count` | `9 != 8`, the count moves |
+| `::test_a_bullet_index_survives_a_host_whose_default_encoding_is_not_utf8` | `0 != 1`, the page parses to nothing |
+
+The third test needed a `Path.read_text` stand-in that defaults to cp1252,
+because a UTF-8 host cannot otherwise reproduce the condition — worth knowing the
+next time a "passes here" gate is trusted across hosts.
+
+After the three fixes, Windows reports **12 routing pages and 170 reachable
+documents**, the same as macOS, and the link gate passes on both.
