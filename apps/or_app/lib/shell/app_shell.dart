@@ -415,6 +415,7 @@ class _AppShellState extends State<AppShell> {
     _motionInsertLog.dispose();
     _mediaPreviewUpdates.dispose();
     FocusManager.instance.removeListener(_handleFocusChange);
+    _shellFocus.dispose();
     _autosave.stop();
     _export.dispose();
     _lifecycleListener.dispose();
@@ -686,6 +687,7 @@ class _AppShellState extends State<AppShell> {
               ),
             },
             child: Focus(
+              focusNode: _shellFocus,
               autofocus: true,
               child: PlatformMenus(
                 isEditor: editor,
@@ -833,6 +835,13 @@ class _AppShellState extends State<AppShell> {
     debugLabel: 'editor shell preview',
   );
 
+  /// The node that owns the keyboard when no field and no dialog does. Without
+  /// it the shell only had `autofocus`, which hands focus to the node once at
+  /// mount: after a dialog closed, `primaryFocus` was null, so a shortcut like
+  /// `C` for the blade tool reached no handler at all and the keystroke was
+  /// silently dropped.
+  final FocusNode _shellFocus = FocusNode(debugLabel: 'or shell');
+
   /// Tracks whether a text field owns the keyboard. The shell rebuilds its key
   /// map when this changes, because a matching shortcut would otherwise consume
   /// typing keys before the field receives them.
@@ -852,7 +861,34 @@ class _AppShellState extends State<AppShell> {
       if (settled != _textInputFocused) {
         setState(() => _textInputFocused = settled);
       }
+      _reclaimShellFocus();
     });
+  }
+
+  /// Puts the keyboard back on the shell when nothing holds it.
+  ///
+  /// A dialog that pops, a panel that rebuilds its subtree or a field that is
+  /// disposed mid-edit all leave `primaryFocus` null for a moment. At that
+  /// point a shortcut key reaches no handler: it is not swallowed, it simply
+  /// never arrives. Measured 2026-11-12 on the blade-cut journey, where `C`
+  /// arrived with `primaryFocus == null` and the timeline stayed in select
+  /// mode. The shell must never leave the keyboard ownerless; a text field that
+  /// asks for focus later still wins, because this only acts when the slot is
+  /// empty.
+  void _reclaimShellFocus() {
+    if (!mounted) return;
+    if (_shellFocus.hasFocus) return;
+    final primary = FocusManager.instance.primaryFocus;
+    // A `FocusScopeNode` is not a key handler. Unfocusing, or a route that pops
+    // without restoring focus, leaves the primary focus on the enclosing modal
+    // scope; the shell's `Shortcuts` widget is a descendant of that scope, and
+    // key dispatch walks up from the focused node, so the map is never reached.
+    // The key is not swallowed and not handled elsewhere: it arrives nowhere.
+    final ownerless = primary == null || (primary is FocusScopeNode && !primary.hasFocus);
+    final scopeOnly = primary is FocusScopeNode && primary.hasFocus;
+    if (!ownerless && !scopeOnly) return;
+    if (!_shellFocus.canRequestFocus) return;
+    _shellFocus.requestFocus();
   }
 
   TimelineClipClipboard? _clipboardClip;

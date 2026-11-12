@@ -6691,6 +6691,44 @@ void main() {
     }
   });
 
+  testWidgets('a shortcut still works when no node owns the keyboard', (
+    tester,
+  ) async {
+    // Measured 2026-11-12 on the blade-cut journey: `C` arrived while
+    // `primaryFocus` was null, because the shell root only had `autofocus` and
+    // that runs once at mount. The key did not fall through to another handler,
+    // it reached no handler at all, and the timeline stayed in select mode. The
+    // shell now reclaims the keyboard when the slot is empty, so dropping focus
+    // cannot silently disable every shortcut.
+    await _mountClipWorkspace(
+      tester,
+      size: const Size(1280, 800),
+      name: 'Shortcut focus',
+    );
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    expect(
+      FocusManager.instance.primaryFocus?.hasFocus ?? false,
+      isTrue,
+      reason: 'the shell must not leave the keyboard ownerless',
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+    await tester.pumpAndSettle();
+    final handle = tester.ensureSemantics();
+    final toggle = tester.getSemantics(
+      find.byKey(const ValueKey('timeline-blade-toggle')),
+    );
+    final armed = toggle.getSemanticsData().flagsCollection.isSelected;
+    handle.dispose();
+    expect(
+      armed,
+      ui.Tristate.isTrue,
+      reason: 'C must arm the blade tool even after focus was dropped',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('compact controls meet the 44 px contact floor', (tester) async {
     // The compact presentation is the touch one. These controls were 40x40
     // (transport), 38 px (toolbar actions) and 33 px (timeline view controls),

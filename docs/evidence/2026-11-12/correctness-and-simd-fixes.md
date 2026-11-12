@@ -324,3 +324,46 @@ export cannot silently change which path it takes. With both paths reachable fro
 one binary the comparison is real: same project, same profile, decoded audio
 hashes identical, decoded first frame identical (byte-identical PNG), container
 bytes coincidentally equal at 632 864.
+
+## A shortcut that reached no handler, and the journey that only sometimes showed it
+
+Measured 2026-11-12 while running the UI journeys. The `blade-cut` scenario
+failed one run in five at the tap that expects two clips after a cut. The
+evidence, from the artifacts of the failing run:
+
+- `tree-blade-armed-18.txt` showed `tooltip: "Blade tool (C) · click a clip to
+  cut it"` with no `isSelected` flag, where a passing run showed `tooltip:
+  "Blade tool on · … (V selects)"` with `flags: isSelected`.
+- The failing semantics tree contained **zero** `isFocused` nodes; the passing
+  tree had one.
+- Temporary probes in the shell's `SetBladeModeIntent` handler recorded either
+  zero invocations (failing run) or an invocation with `textFocused=false` and a
+  real primary focus node (passing run). A probe on
+  `orShellShortcuts(textInputFocused:)` showed the map was never starved of its
+  editing shortcuts, so the key was not being filtered — it was never delivered.
+
+The root cause is the shape of the focus tree rather than a missing shortcut.
+The shell root was `Focus(autofocus: true)`, and `autofocus` runs once at mount.
+When focus is dropped later — a dialog popping, a field disposed mid-edit, a
+route handing control back — `primaryFocus` falls back to the enclosing modal
+`FocusScopeNode`. A scope node is not a key handler, and `Shortcuts` dispatch
+walks *upward* from the focused node, so a map placed below that scope is never
+reached. The keystroke is not swallowed by another handler, produces no error,
+and leaves no trace: pressing `C` simply does nothing.
+
+The fix gives the shell root an owned `FocusNode` and reclaims the keyboard in
+the existing post-frame focus hook whenever the slot is empty or holds only the
+enclosing scope. It is a no-op while a text field or any other real node holds
+focus, so a shortcut still cannot fire while the user is typing.
+
+Evidence:
+- `apps/or_app/test/widget_test.dart::a shortcut still works when no node owns
+  the keyboard` unfocuses the tree, asserts the shell reclaimed it, and asserts
+  `C` still arms the blade tool. With the reclaim disabled the test fails with
+  `Expected: Tristate:<Tristate.isTrue>, Actual: Tristate:<Tristate.isFalse>`.
+- `scripts/ui_scenarios/blade-cut.json` passes five consecutive runs after the
+  fix. It also passed five consecutive runs with the reclaim disabled, which is
+  stated here rather than hidden: the journey reproduces the flake about once in
+  five runs, so five green runs do not prove the fix. The deterministic widget
+  test is what proves the mechanism, and the journey is evidence that the path
+  works end to end.

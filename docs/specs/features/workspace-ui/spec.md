@@ -59,6 +59,15 @@ grow in Dart.
   command; simple and advanced are visibility preferences over one state and one
   command set.
 - **R10** Shortcuts never fire while a text field holds focus.
+- **R10a** The shell never leaves the keyboard ownerless. When nothing holds
+  focus — after a dialog pops, a field is disposed mid-edit, or a route hands
+  control back without restoring focus — the shell reclaims it, because a key
+  delivered with the primary focus on the enclosing modal scope reaches no
+  handler: the shell's shortcut map is a descendant of that scope and dispatch
+  walks upward from the focused node. The key is not swallowed by another
+  handler and produces no error; it simply does nothing, which is why this is
+  invisible until a journey that depends on it fails. Reclaiming is a no-op
+  while a field or any other real node holds focus, so R10 still holds.
 - **R11** The compact layout exposes the same semantics as the desktop rail, with
   selection carried by fill and border rather than colour alone; the editor stacks
   below 980 px and reaches every tool through the dock sheet.
@@ -154,6 +163,7 @@ grow in Dart.
 | AC1, AC2 | `apps/or_app/test/library_screen_test.dart` (18), `widget_test.dart` | widget |
 | AC3, AC4 | `apps/or_app/test/shortcut_sheet_test.dart`; `apps/or_app/test/library_catalog_test.dart::shortcut rows do not hard-code one desktop modifier` | widget |
 | AC5 | `scripts/ui_scenarios/compact-editor-journey.json` | journey |
+| R10a | `apps/or_app/test/widget_test.dart::a shortcut still works when no node owns the keyboard` (unfocuses the tree, then `C` must still arm the blade tool); `scripts/ui_scenarios/blade-cut.json` | widget + journey |
 | AC6 | `apps/or_app/test/platform_copy_test.dart`; menu tests | widget |
 | AC7 | `apps/or_app/test/library_catalog_test.dart::every template has a unique id and a usable canvas`, `::every starter overlay resolves to a text preset`; `library_template_previews_test.dart` (3) | widget |
 | AC8 | `apps/or_app/test/library_catalog_test.dart::renders a real 16-bit mono PCM WAV at the requested rate`, `::is deterministic and audible but never clips` | widget |
