@@ -208,3 +208,21 @@ Negative control: removing the guard makes the test fail with
 Both bugs share a root cause worth naming: eligibility for a picture-changing
 shortcut was expressed as a list of the settings someone remembered, not as "is
 the picture the same". The export spec's R15 is written the second way now.
+
+### End-to-end proof that the picture changes
+
+A unit test proves the predicate returns false; it does not prove the exported
+pixels differ. That check was run on a real artifact.
+
+A one-clip project was built with the product's own CLI (`project create`,
+`media add`, `timeline add-track`, `insert-clip`, `add-keyframe --channel x`,
+`set-frame-rate`), an `x` keyframe moving the clip 200 milli-canvas units over
+1 s, then a single FFV1 frame was exported 24 frames in:
+
+| Build | Content x-range in the decoded frame |
+|---|---|
+| with the guard | 312–1912 (shifted, the keyframe applied) |
+| guard removed (control) | 0–1912 (unshifted, same as the un-animated project) |
+
+Same project, same revision, same one-frame export, one predicate changed. So the
+bug was visible in exported pixels, not only in a predicate's return value.
