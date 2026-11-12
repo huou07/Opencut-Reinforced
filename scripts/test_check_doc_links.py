@@ -66,6 +66,46 @@ class LinkBaseTests(unittest.TestCase):
             os.chdir(original)
         self.assertEqual(here, from_subdirectory)
 
+    def test_the_tracked_list_does_not_depend_on_the_git_pathspec_dialect(
+        self,
+    ) -> None:
+        """A path filter must not be delegated to whichever git is on `PATH`.
+
+        Measured 2026-11-12 on the Windows host: with an MSYS2 bin directory
+        ahead of Git for Windows, `git ls-files '*.md'` answered with the five
+        root-level files only, so this gate printed
+        `PASS (5 markdown file(s) checked)` while 222 documents were tracked.
+        The gate now lists every file and filters the suffix in Python.
+        """
+        real_run = checker.subprocess.run
+
+        def fake_run(command, **kwargs):  # noqa: ANN001 - test double
+            self.assertEqual(
+                command[:4],
+                ["git", "-C", str(checker.REPO_ROOT), "ls-files"],
+            )
+            self.assertEqual(
+                command[4:],
+                ["-z"],
+                "a pathspec glob leaked into the git call",
+            )
+            return real_run(command, **kwargs)
+
+        checker.subprocess.run = fake_run
+        try:
+            tracked = checker.tracked_markdown()
+        finally:
+            checker.subprocess.run = real_run
+        self.assertTrue(tracked, "the repository must report tracked markdown")
+        self.assertTrue(
+            all(path.suffix in (".md", ".markdown") for path in tracked),
+            "a non-markdown file survived the suffix filter",
+        )
+        self.assertTrue(
+            any("/" in path.as_posix() for path in tracked),
+            "a root-only list means the suffix filter was dropped",
+        )
+
     def test_a_skill_resolves_against_the_repository_root(self) -> None:
         # A skill's relative links name project files, not files next to the
         # skill, and that rule has to hold whatever separator the host uses.

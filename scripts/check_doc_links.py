@@ -31,6 +31,9 @@ ARCHIVE_OK = ("docs/archive/",)
 WORKSPACE_ROOTS = ("tooling/dsh-or-skills/",)
 
 
+MARKDOWN_SUFFIXES = (".md", ".markdown")
+
+
 def tracked_markdown() -> list[Path]:
     """Tracked markdown, relative to the repository root whatever the cwd is.
 
@@ -39,16 +42,28 @@ def tracked_markdown() -> list[Path]:
     it reported `PASS (0 markdown file(s) checked)`, which is worse than a
     failure because it looks like a pass.
     """
+    # The suffix filter is applied here rather than as a pathspec glob. A
+    # pathspec is interpreted by the git that happens to be first on `PATH`, and
+    # they do not agree: MSYS2's git, when it is launched by a Windows process
+    # with a MSYS2 bin directory ahead of Git for Windows, answers `*.md`
+    # with the five root-level files and no others. Measured 2026-11-12 on the
+    # Windows host: this gate reported `PASS (5 markdown file(s) checked)` while
+    # 217 tracked documents were unlinted. Listing every file and matching the
+    # extension in Python gives the same answer on every host and every git.
     try:
         out = subprocess.run(
-            ["git", "-C", str(REPO_ROOT), "ls-files", "-z", "*.md", "*.markdown"],
+            ["git", "-C", str(REPO_ROOT), "ls-files", "-z"],
             capture_output=True,
             text=True,
             check=True,
         ).stdout
     except (subprocess.CalledProcessError, FileNotFoundError):
         return []
-    return [Path(p) for p in out.split("\0") if p]
+    return [
+        Path(p)
+        for p in out.split("\0")
+        if p and p.endswith(MARKDOWN_SUFFIXES)
+    ]
 
 
 def is_skipped(path: Path) -> bool:

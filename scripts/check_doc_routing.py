@@ -206,8 +206,13 @@ def tracked_markdown(root: Path) -> set[str] | None:
     """
     if root not in TRACKED_CACHE:
         try:
+            # Every tracked file, filtered by suffix in Python: a pathspec
+            # glob is interpreted by whichever git is first on `PATH`, and
+            # MSYS2's answers `*.md` with the root-level files only. That made
+            # this gate count 152 reachable documents on Windows against 170
+            # here, on one commit.
             out = subprocess.run(
-                ["git", "-C", str(root), "ls-files", "-z", "*.md", "*.markdown"],
+                ["git", "-C", str(root), "ls-files", "-z"],
                 capture_output=True,
                 text=True,
                 check=True,
@@ -215,7 +220,13 @@ def tracked_markdown(root: Path) -> set[str] | None:
         except (subprocess.CalledProcessError, FileNotFoundError):
             out = None
         TRACKED_CACHE[root] = (
-            None if out is None else {path for path in out.split("\0") if path}
+            None
+            if out is None
+            else {
+                path
+                for path in out.split("\0")
+                if path and path.endswith((".md", ".markdown"))
+            }
         )
     return TRACKED_CACHE[root]
 

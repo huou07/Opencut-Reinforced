@@ -367,3 +367,28 @@ Evidence:
   five runs, so five green runs do not prove the fix. The deterministic widget
   test is what proves the mechanism, and the journey is evidence that the path
   works end to end.
+
+## A gate that passed by checking five files instead of 222
+
+Measured 2026-11-12 while running the gates on the Windows host. The link gate
+printed `Doc links: PASS (5 markdown file(s) checked)`, and the repository tracks
+222 markdown files. Five is exactly the number of markdown files at the
+repository root, which named the mechanism: `git ls-files -z '*.md'
+'*.markdown'` was interpreted by MSYS2's git, launched from a Windows process
+with an MSYS2 bin directory ahead of Git for Windows, and it treated the glob as
+root-only. Git for Windows, given the same arguments, answers 222. The same
+script therefore checked a different set depending on which `git.exe` came
+first on `PATH` - and both answers printed `PASS`.
+
+The routing gate had the same shape and had already drifted: it counted 152
+reachable documents on Windows against 170 on macOS for one commit.
+
+Both gates now list every tracked file and filter the extension in Python, so
+the answer depends on the commit and not on the host's `PATH`. The regression
+test swaps in a stand-in that fails if any pathspec reaches the git call;
+restoring the pathspec form makes it fail with "a pathspec glob leaked into the
+git call".
+
+Lesson kept here because it is the second time a gate passed by looking at less
+than it claimed: a gate that reports a count must be checked against the count
+the repository can prove, not against its own exit code.
