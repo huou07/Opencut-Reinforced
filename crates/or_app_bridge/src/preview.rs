@@ -2477,6 +2477,12 @@ mod desktop {
         (untouched
             && clip.transform == or_core::Transform::IDENTITY
             && clip.crop == or_core::Crop::NONE
+            // The scissor is the rectangle the glyphs occupy at rest. A title
+            // whose keyframes move or scale it leaves that rectangle while the
+            // clip plays, so clipping to it would cut the animation off at its
+            // start pose. Opacity keyframes do not move ink, so a fade keeps the
+            // cheaper scissored path.
+            && !moves_geometry(&clip.animation)
             && ink.width > 0
             && ink.height > 0)
             .then_some((ink.x, ink.y, ink.width, ink.height))
@@ -2494,6 +2500,18 @@ mod desktop {
         pub(super) effects: Vec<EffectReference>,
         pub(super) transition_in: Option<TransitionReference>,
         pub(super) transition_out: Option<TransitionReference>,
+    }
+
+    /// True when any keyframe track changes where a layer's ink lands.
+    ///
+    /// Opacity is excluded: fading a layer does not move it, so a scissor taken
+    /// from the rest pose still bounds every pixel the layer can paint.
+    fn moves_geometry(animation: &ClipAnimation) -> bool {
+        !animation.x_milli_canvas.is_empty()
+            || !animation.y_milli_canvas.is_empty()
+            || !animation.scale_x_milli.is_empty()
+            || !animation.scale_y_milli.is_empty()
+            || !animation.rotation_milli_degrees.is_empty()
     }
 
     /// The transform and opacity a clip has at `time`, after animation.
@@ -6424,6 +6442,32 @@ mod text_scissor_tests {
             ..Transform::IDENTITY
         };
         assert_eq!(text_scissor(&clip(moved), true, ink()), None);
+    }
+
+    #[test]
+    fn an_animated_title_paints_the_whole_layer_instead_of_its_rest_pose() {
+        // A slide-in title has identity static values, so the rest-pose scissor
+        // would be taken and the glyphs would be cut off as soon as they move.
+        let mut animated = clip(Transform::IDENTITY);
+        animated.animation.x_milli_canvas = or_core::KeyframeTrack {
+            keyframes: vec![or_core::Keyframe {
+                at: RationalTime::new(0, 1).expect("valid"),
+                value: 0,
+                easing: or_core::KeyframeEasing::Linear,
+            }],
+        };
+        assert_eq!(text_scissor(&animated, true, ink()), None);
+        // Opacity-only keyframes do not move the glyphs, so the scissor still
+        // holds and the cheaper path stays available for a fade.
+        let mut fading = clip(Transform::IDENTITY);
+        fading.animation.opacity_basis_points = or_core::KeyframeTrack {
+            keyframes: vec![or_core::Keyframe {
+                at: RationalTime::new(0, 1).expect("valid"),
+                value: 10_000,
+                easing: or_core::KeyframeEasing::Linear,
+            }],
+        };
+        assert_eq!(text_scissor(&fading, true, ink()), Some((10, 20, 100, 40)));
     }
 
     #[test]

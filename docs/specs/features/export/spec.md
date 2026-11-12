@@ -222,7 +222,7 @@ rendering.
 | AC6 | `crates/or_core/src/hardware.rs` canvas-floor unit tests | unit |
 | AC7 | `crates/or_core/src/hardware.rs` plan tests; `apps/or_app/test/export_flow_test.dart` | unit + widget |
 | AC8 | `crates/or_ipc/tests/live_host.rs::export_job_requests_share_the_live_application_and_ipc_route_without_mutation` | integration |
-| R15 | `crates/or_app_bridge/src/preview.rs::direct_frame_requires_an_identity_full_size_uncomposited_video` (an animated clip is refused by the direct path even when its static values are the identity) | unit |
+| R15 | `crates/or_app_bridge/src/preview.rs::direct_frame_requires_an_identity_full_size_uncomposited_video` (an animated clip is refused by the direct path even when its static values are the identity), `::an_animated_title_paints_the_whole_layer_instead_of_its_rest_pose` (a title whose keyframes move it is not scissored to its rest-pose ink rectangle) | unit |
 | AC9 | `crates/or_render/tests/preview_export_parity.rs::preview_rgba_and_export_nv12_agree_on_one_composition` | integration |
 | AC10 | `crates/or_media/src/encoder.rs` prep-pipeline tests; decoded-hash tables in [2026-11-11-webm-writer.md](../../../reference/performance/2026-11-11-webm-writer.md) | unit + measurement |
 | AC1, AC4 end to end | `scripts/ui_scenarios/export-encode.json`, `export-text.json`, `export-formats.json` | journey |

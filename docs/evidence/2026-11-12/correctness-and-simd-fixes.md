@@ -183,3 +183,28 @@ path refuses it. Negative control: with the guard removed the test fails with
 passes. The export spec's R15 gained the general rule — a compositor-bypassing
 shortcut must prove it leaves the picture unchanged, and an animated clip is never
 eligible — plus the test-mapping row.
+
+## The same shape twice more: a shortcut that ignored keyframes
+
+The first bug is above. Looking for its class — a fast path that decides from a
+clip's *static* settings — found a second instance in the same release.
+
+`text_scissor` clips a title layer's blend to the rectangle its glyphs occupy, so a
+mostly-transparent text canvas does not cost a full-canvas blend. It required an
+untouched rasterisation, identity transform and no crop. It did not consider
+`animation`, so a title that slides, zooms or spins kept the scissor taken from its
+**rest pose** and the glyphs were cut off the moment they moved outside it. A
+slide-in title is the canonical case: identity static transform, keyframes doing
+all the work.
+
+The fix distinguishes the two kinds of keyframe instead of banning animation
+outright. `moves_geometry` returns true for x, y, scale and rotation tracks and
+false when only opacity is keyframed, because a fade does not move ink and keeps
+the cheaper scissored path. The regression test asserts both halves: a
+translate-keyframed title is not scissored, an opacity-keyframed one still is.
+Negative control: removing the guard makes the test fail with
+`left: Some((10, 20, 100, 40)) right: None`.
+
+Both bugs share a root cause worth naming: eligibility for a picture-changing
+shortcut was expressed as a list of the settings someone remembered, not as "is
+the picture the same". The export spec's R15 is written the second way now.
