@@ -244,3 +244,17 @@ processing under load; no Debian or Windows noise-gate run.
 - **Effect stack semantics.** More than one instance of the same effect is
   permitted up to the bound, but the ordering rule between instances of different
   effects is fixed by the stored vector, not by an explicit product decision.
+- **Reversed clips and audio.** `timeline set-clip-playback --reversed true` is
+  described to the model and to the user as flipping "direction for video and
+  audio", and the video path does mirror its source mapping inside the clip span.
+  The audio path does not: `AudioClip` carries no `reversed` field, so a reversed
+  clip with audio plays its audio forward under a backwards picture. This is a
+  behaviour question with two defensible answers — reverse the sample walk (the
+  literal reading of the current copy) or declare reversed clips silent the way
+  non-1x speeds already are, because reversing audio as a sample walk is not what
+  a reversed clip usually means and a reversed music bed is rarely wanted. Which
+  one ships is a product decision, so this is recorded rather than changed: the
+  requirement that both paths agree is what makes it a defect today, and the fix
+  is whichever answer the product picks. The same untested surface includes
+  `frozen`, which the CLI documents as video-only; the audio path already ignores
+  it, which is consistent.
