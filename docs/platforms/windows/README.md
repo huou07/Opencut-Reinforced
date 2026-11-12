@@ -44,13 +44,15 @@ traps. Commands are in [operations/local-lab.md](../../operations/local-lab.md).
   after a seek (p99 69–110 ms), not the 2.17 ms publish plus readback, and the
   Impeller DXGI path needs a stability demonstration this host cannot run.
 - **FFmpeg asm.** The `--disable-asm` flag was removed from the shared recipe on
-  2026-11-12, so a packaged build from this revision onward keeps its SIMD paths
-  (the local A/B measured 33.9→4.3 ms/frame decode for this class of build).
-  Verifying it on this host is BLOCKED: the SSH service refused connections for
-  the whole session and the required interactive desktop session cannot be driven
-  over SSH. The 2026-11-07 `0xC0000005` abort from an ad-hoc MSVC asm build is
-  still unexplained and must be re-checked here before this host's numbers are
-  quoted as asm evidence.
+  2026-11-12, so a packaged build from this revision onward keeps its SIMD paths.
+  Measured on this host at `366fbe6a` in the interactive desktop session: WebM
+  encode-online 1.88x, whole-project MP4 2.2–2.6x, FFV1 unchanged — the split a
+  conversion-only win predicts. The 2026-11-07 `0xC0000005` abort did not
+  reproduce in that session (all three profiles plus 30 encode rows ran clean on
+  an asm-enabled prefix), so the item narrows to that one artifact. A strictly
+  flag-only A/B here is still UNVERIFIED: the SIMD prefix available on this host
+  is an ad-hoc build with extra components, and rebuilding the control through
+  `scripts/build_windows_ffmpeg.sh` failed its `opus` link probe under MSYS2.
 - Import and project-create rows carry higher budgets here (120 ms import, 12 ms
   create) because process creation, flush-and-rename and Defender scans dominate
   them; these are measured overrides, not loosened gates.

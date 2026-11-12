@@ -164,14 +164,48 @@ that re-runs a packaging lane will get a *faster* binary than the one it shipped
 before, so an A/B against an older artifact is comparing two different builds, not
 two versions of the code.
 
-The Windows lane remains **BLOCKED** for direct measurement: the host's SSH
-service was refused for the whole session, and the interactive desktop session
-requirement (documented in
-[local-lab.md](../../operations/local-lab.md)) cannot be met over SSH anyway. The
-2026-11-07 note that an ad-hoc MSVC asm build aborted the export path with
-`0xC0000005` is the one thing to re-check on that host; it came from an ad-hoc
-build, not this pinned lane, and this lane's macOS and Debian builds run the
-whole export suite clean.
+### Windows, measured on the third host
+
+The Windows host came back mid-session and was measured at the same revision as
+the other two, in the interactive desktop session through `schtasks /IT` — a
+session-0 run over SSH is demoted by Power Throttling and reads about 25 % low, as
+[the Windows profiling page](../../platforms/windows/performance/profiling.md)
+records.
+
+Encode-only, 300 synthetic 1080p frames, five interleaved rounds, ABCA/ABBA order,
+`Get-Process.Modules` used to confirm which prefix each run actually loaded (the
+two prefixes share DLL names, so PATH order alone would not prove it):
+
+| Row | `arch=c` median | SIMD median | Change |
+|---|---:|---:|---:|
+| WebM (RGBA→YUV420P + VP9) | 30.6 fps | 57.4 fps | **1.88x** |
+| MP4 (NV12, no scaler) | 273.4 fps | 277.9 fps | within noise |
+| MKV/FFV1 (BGRA, no scaler) | 66.3 fps | 66.0 fps | within noise |
+
+Whole project, 9 142 frames, alternating prefixes in one session: MP4 33.8/33.3
+fps (`arch=c`) against 86.9/72.5 fps (SIMD), i.e. **2.2–2.6x**; WebM 24.6 against
+31.2 (**1.27x**); MKV/FFV1 41.6 against 42.5 (within noise, encode-bound). A
+forward-only pair taken earlier in the same session (40.5 against 85.9 fps for
+MP4) bounds the same gap less tightly; the interleaved pair is the quoted one
+because a 15 W Core 5 drifts under sustained load.
+
+CONFOUND, stated rather than hidden: the SIMD prefix on this host is an ad-hoc
+MSVC build from an earlier session, not this repository's recipe — it enables
+`null`, `rawvideo`, `wrapped_avframe` and `image2` components the shared profile
+does not. That extra surface cannot explain the split, because the rows that moved
+are exactly the two that call the RGBA→YUV420P scaler (`WebM` and the whole-project
+MP4 row, which composites 35 video and 194 text layers in RGBA) while the two rows
+that never call it are unchanged within noise. A rebuild of the control prefix from
+`scripts/build_windows_ffmpeg.sh` was attempted for a flag-only pair and did not
+complete — `configure` failed its `opus` pkg-config link probe under MSYS2 in the
+time available — so a strictly flag-only Windows A/B is **UNVERIFIED** and the
+numbers above are the evidence that exists.
+
+The 2026-11-07 note that an ad-hoc MSVC asm build aborted the export path with
+`0xC0000005` did **not** reproduce: this session ran all three whole-project
+profiles plus 30 encode rows on an asm-enabled Windows prefix with no crash. The
+open question is therefore narrowed to that one 2026-11-07 artifact, not to asm
+builds in general.
 
 ### Whole-project rows, and the control that makes them believable
 

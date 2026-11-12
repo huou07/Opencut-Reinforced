@@ -130,3 +130,33 @@ matching invariant and AC9. Both name the same test.
 - The caption sniff recognises families by signature. A malformed file that
   happens to carry one of those signatures is reported as unsupported rather than
   invalid; that is the intended trade, since the parser has already refused it.
+
+## The third host, finally measured
+
+The Windows host (Core 5 120U) came back online late in the session and was
+measured at the same revision as the other two. Everything ran in the interactive
+desktop session through `schtasks /IT`, because a session-0 process is demoted by
+Power Throttling — the same encode row read 41.2 fps over SSH against 60.3 fps in
+the desktop session.
+
+Gates on that host at `366fbe6a`: `cargo fmt --check`, `cargo clippy --workspace
+--all-targets -D warnings`, `cargo test -p or_media -p or_core -p or_tools -p
+or_cli`, `flutter analyze`, `flutter test` (633 passed, 5 host-skipped) all green.
+Its working tree carried an uncommitted copy of the packed-prep encoder work that
+is already committed upstream; it was stashed so the host could be brought to the
+same revision, not discarded.
+
+Encode-only, five interleaved rounds, prefix identity confirmed through
+`Get-Process.Modules` rather than PATH order: WebM 30.6 → 57.4 fps median
+(**1.88x**), MP4 and FFV1 unchanged within noise. Whole project: MP4 33.8/33.3 →
+86.9/72.5 fps (**2.2–2.6x**), WebM 24.6 → 31.2 (**1.27x**), FFV1 41.6 → 42.5.
+
+Two things this does not settle, recorded rather than smoothed over:
+
+- The Windows SIMD prefix is an ad-hoc MSVC build with extra FFmpeg components,
+  so it is not a flag-only control. The mechanism signature (only the scaler rows
+  move) rules that out as an explanation, but a clean flag-only pair is still
+  UNVERIFIED — a rebuild through `scripts/build_windows_ffmpeg.sh` failed its
+  `opus` pkg-config link probe under MSYS2 and was not pursued further.
+- The 2026-11-07 `0xC0000005` abort did not reproduce: all three whole-project
+  profiles and 30 encode rows ran on an asm-enabled prefix without a crash.

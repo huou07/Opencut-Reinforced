@@ -242,8 +242,12 @@ rendering.
 
 - The 2026-11-07 Windows experiment with an ad-hoc asm-enabled MSVC FFmpeg
   aborted the export path with `0xC0000005`, and that crash was never explained.
-  The pinned lane now builds asm-enabled and runs the whole export suite clean on
-  macOS and Debian, but until the Windows host re-runs it, whether that crash was
-  a property of asm or of that unversioned build stays undecided.
+  The Windows host re-ran the whole export suite at `366fbe6a` on an asm-enabled
+  prefix (all three profiles over 9 142 frames, plus 30 encode rows) with no
+  crash, so the item is narrowed to that one 2026-11-07 artifact rather than to
+  asm builds in general. What remains undecided is why that particular build
+  aborted; a strictly flag-only Windows A/B is also still open, because the SIMD
+  prefix on that host is an ad-hoc build with extra components and the control
+  rebuild did not complete.
 - No export runtime exists on a headless `or session serve` host; whether the CLI
   should be able to export without the app attached is undecided.

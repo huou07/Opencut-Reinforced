@@ -44,6 +44,15 @@ Consequences:
   `STATUS_DLL_NOT_FOUND`; `command.*` budget rows stay unverified without an lavfi
   helper.
 
+## Re-measured at `366fbe6a` with a SIMD prefix
+
+The rows below this section were taken on the asm-less prefix. At `366fbe6a` the
+same host, project and session produced MP4 85.9 fps (against 40.5 on `arch=c`),
+WebM 31.2 (24.6) and MKV/FFV1 42.5 (41.6) over the whole 9 142-frame project, and
+the encode-only rows show 1.88x on WebM with MP4 and FFV1 unchanged. The stage
+ladder below is therefore the *pre-change* shape — it still describes where a row
+spends its time, but its absolute fps are the floor, not the current number.
+
 ## Stage ladder at `d2338eba` (600 frames, 1080p Quality)
 
 | Profile | fps | Dominant stages (median) |

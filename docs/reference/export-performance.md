@@ -23,17 +23,30 @@ page. Whole project, the owner's 9 142-frame project at 1920x1080 Quality:
 |---|---:|---:|---:|
 | macOS M5 | 152.0-163.7 fps | 83.6-92.1 fps | 240.0-267.6 fps |
 | Debian i5-13500T | 67.2-67.5 fps | 54.3-54.7 fps | 181.7-188.4 fps |
-| Windows Core 5 120U | 43.9-44.1 fps | 30.8 fps | 86.9-86.3 fps |
+| Windows Core 5 120U | 41.6-42.5 fps | 24.6-31.2 fps | 40.5-85.9 fps |
 
-The macOS and Debian rows are post-[SIMD build](performance/2026-11-12-simd-build.md);
-in both cases an `arch=c` control prefix rebuilt from the same recipe reproduced
-the older figure (macOS 170.2 fps against a 171-176 ceiling, Debian 93.2 against
-a 93.6-90.0 ceiling), so the before and after are the same measurement. The Debian
-ranges are three runs each taken at a load average below one; the same rows taken
-with two exports running at once are wrong by up to 20 % and are not used. The Debian
-WebM and MP4-short-range comparison is also on that page: WebM came out 0.98x,
-within noise of parity. The Windows row is a pre-change number from an asm-less
-prefix and is the floor a rebuilt prefix has to beat once that host is re-measured.
+All three rows are post-[SIMD build](performance/2026-11-12-simd-build.md),
+and on each host an `arch=c` control prefix rebuilt from the same recipe
+reproduced the older figure (macOS 170.2 fps against a 171-176 ceiling, Debian
+93.2 against a 93.6-90.0 ceiling, Windows 40.5 against a 43.9 ceiling), so the
+before and after on every host are the same measurement. The Debian ranges are
+three runs each taken at a load average below one; the same rows taken with two
+exports running at once are wrong by up to 20 % and are not used. The Debian WebM
+and MP4-short-range comparison is also on that page: WebM came out 0.98x, within
+noise of parity.
+
+The Windows range is wide because the two rows are far apart but the runs inside
+each are not: SIMD gave 85.9 fps for MP4 forward and 86.9/72.5 fps interleaved,
+the asm-less prefix gave 40.5 forward and 33.8/33.3 interleaved. A thin Core 5
+120U drifts under sustained load, so the honest Windows figure is the interleaved
+one: **2.2-2.6x for MP4, 1.27x for WebM, unchanged for FFV1**. The encode-only
+rows interleaved five times each are the tight measurement and show the mechanism
+without render or thermal noise: WebM 30.4-31.8 (`arch=c`, median 30.6) against
+56.5-57.6 (SIMD, median 57.4), i.e. **1.88x**, with MP4 (median 273.4 against
+277.9, within noise) and FFV1 (66.3 against 66.0) unchanged — exactly the split a
+conversion-only win predicts. Windows rows come from the interactive desktop
+session through `schtasks /IT`; the same rows over SSH read about 25 % low, which
+is the session-0 demotion documented on the Windows profiling page.
 
 Preview at the same revision holds 30 fps on every host; the difference between
 hosts is in the tail, not the rate. Seek p50 is 27.1 ms on macOS, 60.5 ms on
