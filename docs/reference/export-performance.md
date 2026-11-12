@@ -55,8 +55,13 @@ session through `schtasks /IT`; the same rows over SSH read about 25 % low, whic
 is the session-0 demotion documented on the Windows profiling page.
 
 Preview at the same revision holds 30 fps on every host; the difference between
-hosts is in the tail, not the rate. Seek p50 is 27.1 ms on macOS, 60.5 ms on
-Debian and 155.8 ms on Windows; scrub p50 is 11.3 / 28.8 / 75.1 ms. The Windows
+hosts is in the tail, not the rate. Seek p50 is 27.1 ms on macOS, 64.5-75.1 ms on
+Debian and 155.8 ms on Windows; scrub p50 is 11.3 / 26.6-30.5 / 75.1 ms. The
+Debian preview row is read with one caveat the bench prints itself: that host has
+no audio output device, so every tick of the playback loop records
+`could not inspect audio output device`, and the frame rate and seek figures come
+from a run whose audio path never opened. The Debian preview numbers are
+therefore video-path evidence, not an A/V claim. The Windows
 row was re-taken with a SIMD prefix and improved on scrub
 (73.4 -> 75.1 p50, 129.1 p99) while seek stayed flat, which matches the mechanism:
 a seek pays decoder open plus cold decode, and opening a container is not a
@@ -68,7 +73,10 @@ startup transient, not A/V drift.
 Windows audio against the callback deadline at the same revision: 30 471 blocks,
 mix mean 0.022 ms, p99 0.039 ms, max 0.917 ms against a 10 ms deadline, zero
 overruns, every block sounding — the same shape as macOS (0.006 ms) and Debian
-(0.007 ms) with a wider tail, as expected on a 15 W part.
+(0.008 ms, p99 0.016, max 0.135, also zero overruns and every block sounding) with
+a wider tail, as expected on a 15 W part. Debian's number is measured on the
+mixer, not through a device: that host has no audio output, so the loop is timed
+directly rather than from a callback.
 
 ## Where the campaigns are
 
