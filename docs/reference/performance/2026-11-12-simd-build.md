@@ -226,6 +226,22 @@ same measurement. Only MP4 gains materially: it is the profile whose writer
 converts every composited RGBA frame, while VP9 and FFV1 spend their time
 elsewhere on this host.
 
+The post-change rows were taken again later the same day, three runs per profile,
+one profile at a time, after the load average had fallen below one:
+
+| Profile | run 1 | run 2 | run 3 | median |
+|---|---:|---:|---:|---:|
+| MP4 (H.264 + AAC) | 48.532 s / 188.4 fps | 48.930 s / 186.8 fps | 50.314 s / 181.7 fps | **186.8 fps** |
+| WebM (VP9 + Opus) | 168.076 s / 54.4 fps | 167.197 s / 54.7 fps | 168.263 s / 54.3 fps | **54.4 fps** |
+| MKV (FFV1 + PCM) | 136.134 s / 67.2 fps | 135.363 s / 67.5 fps | 135.449 s / 67.5 fps | **67.5 fps** |
+
+Two whole-project exports were started in parallel during the first attempt at
+these rows and produced 51.4, 41.1 and 55.0 fps for WebM and MKV, with the host
+at a load average of 9.4 and the benchmark process itself holding 601 % CPU.
+Those numbers are wrong and are not quoted anywhere: a whole-project row needs
+the host at rest, one profile at a time. The MP4 spread above (181.7 to 188.4) is
+the honest dispersion of a quiet host.
+
 A 900-frame range was measured first and is recorded here because it disagrees:
 it put WebM at 0.98× (53.5 against 52.3 fps). The full row resolves that as noise
 from a range too short for VP9's per-frame cost to settle. **Do not quote a
