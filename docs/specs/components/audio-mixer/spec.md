@@ -50,6 +50,9 @@ the block deadline, the lookup complexity and the evidence required to claim it.
 - **R9** The mixer MUST NOT mutate project state.
 - **R10** Gain, pan, mute and ducking MUST be applied in the audio engine, not in
   the UI layer.
+- **R11** A stateful per-clip DSP stage MUST outlive the block it processes. The
+  export scopes the noise-gate map to the export, not to a mixer call: a map
+  rebuilt per block re-opens the tail the gate exists to hold down.
 
 ## Data model and invariants
 
@@ -60,6 +63,9 @@ the block deadline, the lookup complexity and the evidence required to claim it.
   clip at a fixed rate, which is what makes `partition_point` valid.
 - A block is `[block_start, block_end)` in exact rational time; membership is
   half-open.
+- One `NoiseGate` belongs to one clip id and lives for as long as the render does:
+  `produce_audio` hoists the map outside its playback loop and `export_program`
+  hoists it outside the writer loop, so both paths carry the same invariant.
 
 ## Component responsibilities and contracts
 
@@ -121,6 +127,9 @@ the block deadline, the lookup complexity and the evidence required to claim it.
 - **AC7** An underrun emits silence and device time still advances.
 - **AC8** A project with ~27 000 cached chunks shows no fixed per-block cost growth
   compared with a small project.
+- **AC9** A gated clip's tail holds across a block boundary on the streaming path:
+  the same assertion as the export's AC11 in
+  [features/effects-audio](../../features/effects-audio/spec.md).
 
 ## Test mapping
 
@@ -132,6 +141,7 @@ the block deadline, the lookup complexity and the evidence required to claim it.
 | AC4 | `crates/or_app_bridge/src/preview.rs::audio_chunk_bounds_use_sample_clock_when_exact_rational_difference_overflows` | unit |
 | AC5, AC7 | `crates/or_audio/tests/realtime.rs::device_callback_does_not_allocate` | integration |
 | AC6, AC8 | audio block rows recorded in [2026-11-10-preview-and-audio.md](../../../reference/performance/2026-11-10-preview-and-audio.md) (three hosts, load run) | measurement |
+| AC9 | `crates/or_app_bridge/src/preview.rs::the_streaming_export_keeps_one_noise_gate_across_audio_blocks` | unit |
 
 ## Non-goals and rejected alternatives
 

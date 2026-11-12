@@ -94,6 +94,9 @@ CLI without a second code path.
   export and one undo step per change. The DSP is a peak-keyed expander with one
   gate per clip, applied at decode before gain, pan and fades, and the streaming
   mixer keeps gate state across blocks so a hiss tail is not re-opened per block.
+  The gate map belongs to the export, not to a block: a mixer call that rebuilds
+  it starts every clip at unity gain on a peak learned from its own first samples,
+  which re-opens exactly the tail this rule protects.
 - **R16** Preview and export apply the same settings through the same evaluation
   path: a difference between them is a defect, not a tolerance.
 - **R17** Colour assumptions are fixed: SDR delivery is Rec.709 / sRGB with
@@ -184,6 +187,10 @@ CLI without a second code path.
   track.
 - **AC10** A 3 s tone followed by 7 s of hiss with 18 dB reduction keeps the tone
   level and lowers the hiss by ≥15 dB in the exported file.
+- **AC11** On the streaming (no audio cache) export path, the hiss after a burst
+  stays gated across a block boundary: the tail through one gate map is at most a
+  tenth of its open energy, and a map rebuilt per block is more than four times
+  louder — the two runs in the same test differ only in the map's lifetime.
 
 ## Test mapping
 
@@ -199,6 +206,7 @@ CLI without a second code path.
 | AC8 | `crates/or_core/src/application/tests/ducking.rs::ducking_splits_and_lowers_overlapping_segments_in_one_undo_entry`, `::ducking_refuses_a_voice_track_that_does_not_overlap` | unit |
 | AC9 | `crates/or_core/src/application/tests/ducking.rs::a_video_track_voice_ducks_the_music_under_its_own_soundtrack` | unit |
 | AC10 | `crates/or_audio/src/lib.rs::a_gate_keeps_a_sustained_tone_and_quiets_hiss_under_a_burst`, `::a_gate_holds_a_hiss_tail_down_for_seconds_after_a_burst`, `::a_gate_leaves_a_steady_tone_alone`; recorded export measurement in [effects-audio.md](../../../features/effects-audio.md) (−24.09 → −24.09 dBFS tone, −51.4 → −66.3 dBFS hiss) | unit + measured |
+| AC11 | `crates/or_app_bridge/src/preview.rs::the_streaming_export_keeps_one_noise_gate_across_audio_blocks` (one map across 30 mixer calls against a fresh map per call, real decoded WAV) | unit |
 
 Recorded test gaps: no automated check asserts that an effect or a transition
 renders identically in preview and export (only the composition parity test

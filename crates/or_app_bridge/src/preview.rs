@@ -3252,6 +3252,10 @@ mod desktop {
         // pays one larger audio block on its first frame rather than a wrong
         // timeline.
         let mut audio_cursor = 0_u64;
+        // One gate per clip for the whole export. The streaming mixer decodes
+        // block by block, so a gate map rebuilt per call would re-open a hiss
+        // tail every time the block boundary moved.
+        let mut noise_gates: HashMap<String, NoiseGate> = HashMap::new();
         job.report_progress(0, frame_count);
 
         // Rendering a frame and writing one share no state, so the renderer runs
@@ -3385,14 +3389,19 @@ mod desktop {
                     .max(0) as u64;
                 let audio_started = std::time::Instant::now();
                 write_export_audio_until(
-                    &mut writer,
                     &program,
                     audio_cache.as_deref(),
                     &render_resources.budgets,
+                    &mut noise_gates,
                     &mut audio_cursor,
                     audio_until.min(total_audio_frames),
                     job,
                     cancellation,
+                    &mut |pcm, offset| {
+                        writer
+                            .write_audio_frames(pcm, offset)
+                            .map_err(|error| error.to_string())
+                    },
                 )?;
                 if let Some(trace) = &trace {
                     ExportStageTrace::record(&trace.audio, audio_started);
@@ -3409,14 +3418,19 @@ mod desktop {
             }
             let tail_audio_started = std::time::Instant::now();
             write_export_audio_until(
-                &mut writer,
                 &program,
                 audio_cache.as_deref(),
                 &render_resources.budgets,
+                &mut noise_gates,
                 &mut audio_cursor,
                 exported_audio_frames,
                 job,
                 cancellation,
+                &mut |pcm, offset| {
+                    writer
+                        .write_audio_frames(pcm, offset)
+                        .map_err(|error| error.to_string())
+                },
             )?;
             or_render::trace::record_at("writer_tail_audio", Some(tail_audio_started));
             or_render::trace::record_at("writer_loop", Some(writer_loop_started));
@@ -3763,18 +3777,22 @@ mod desktop {
         Ok(())
     }
 
+    /// Mixes and writes the audio samples the video frames up to `audio_until`
+    /// need. The gate map outlives the call: it is the export's, not this
+    /// block's, so a hiss tail is not re-opened every time the cursor crosses a
+    /// block boundary.
     #[allow(clippy::too_many_arguments)]
     fn write_export_audio_until(
-        writer: &mut or_media::MatroskaFfv1PcmS16leWriter,
         program: &PreviewProgram,
         cache: Option<&[CachedAudioClip]>,
         budgets: &RuntimeBudgets,
+        noise_gates: &mut HashMap<String, NoiseGate>,
         audio_cursor: &mut u64,
         audio_until: u64,
         job: &JobContext,
         cancellation: &CancellationToken,
+        write_frames: &mut impl FnMut(&[i16], u64) -> Result<(), String>,
     ) -> Result<(), String> {
-        let mut noise_gates: HashMap<String, NoiseGate> = HashMap::new();
         while *audio_cursor < audio_until {
             if job.is_cancelled() || cancellation.is_cancelled() {
                 return Err("export was cancelled".to_owned());
@@ -3796,7 +3814,7 @@ mod desktop {
                     mix_audio_window(
                         &mut mixed,
                         &program.audio_clips,
-                        &mut noise_gates,
+                        noise_gates,
                         program.key,
                         block_start,
                         budgets.clone(),
@@ -3813,9 +3831,7 @@ mod desktop {
                 return Err("export was cancelled".to_owned());
             }
             let pcm: Vec<i16> = mixed.into_iter().map(float_to_s16).collect();
-            writer
-                .write_audio_frames(&pcm, *audio_cursor)
-                .map_err(|error| error.to_string())?;
+            write_frames(&pcm, *audio_cursor)?;
             *audio_cursor += frame_count;
         }
         Ok(())
@@ -4524,6 +4540,162 @@ mod desktop {
             assert!(
                 after > before * 0.25,
                 "the tone was gated: {after} vs {before}"
+            );
+        }
+
+        /// The export mixes audio block by block, one call per video frame.
+        /// The gate map has to belong to the export, not the call: a gate
+        /// rebuilt for every block re-learns its peak from that block's own
+        /// first samples, so a hiss tail behind a loud burst comes back at
+        /// full level every time a block boundary is crossed.
+        #[test]
+        fn the_streaming_export_keeps_one_noise_gate_across_audio_blocks() {
+            const FRAMES: usize = 48_000;
+            const BURST_FRAMES: usize = 9_600;
+            const FRAME_STEP: u64 = 1_600;
+            const TAIL_FROM: usize = 12_000;
+
+            let path =
+                std::env::temp_dir().join(format!("or-streaming-gate-{}.wav", std::process::id()));
+            let mut samples = Vec::with_capacity(FRAMES);
+            for frame in 0..FRAMES {
+                let value = if frame < BURST_FRAMES {
+                    0.8 * (frame as f32 * 0.05).sin()
+                } else if frame % 7 == 0 {
+                    0.004
+                } else {
+                    -0.004
+                };
+                samples.push(value);
+            }
+            let mut data = Vec::with_capacity(FRAMES * 4);
+            for value in &samples {
+                let pcm = (value.clamp(-1.0, 1.0) * 32_767.0).round() as i16;
+                data.extend_from_slice(&pcm.to_le_bytes());
+                data.extend_from_slice(&pcm.to_le_bytes());
+            }
+            let mut bytes = Vec::with_capacity(44 + data.len());
+            bytes.extend_from_slice(b"RIFF");
+            bytes.extend_from_slice(&((36 + data.len()) as u32).to_le_bytes());
+            bytes.extend_from_slice(b"WAVE");
+            bytes.extend_from_slice(b"fmt ");
+            bytes.extend_from_slice(&16u32.to_le_bytes());
+            bytes.extend_from_slice(&1u16.to_le_bytes());
+            bytes.extend_from_slice(&2u16.to_le_bytes());
+            bytes.extend_from_slice(&AUDIO_SAMPLE_RATE.to_le_bytes());
+            bytes.extend_from_slice(&(AUDIO_SAMPLE_RATE * 4).to_le_bytes());
+            bytes.extend_from_slice(&4u16.to_le_bytes());
+            bytes.extend_from_slice(&16u16.to_le_bytes());
+            bytes.extend_from_slice(b"data");
+            bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            bytes.extend_from_slice(&data);
+            std::fs::write(&path, &bytes).expect("the fixture writes");
+
+            let source = MediaSourceRef::local_file(format!("file://{}", path.display()))
+                .expect("the fixture is a file URI");
+            let clip = AudioClip {
+                id: "bursty".to_owned(),
+                source,
+                timeline_start: RationalTime::ZERO,
+                source_start: RationalTime::ZERO,
+                duration: RationalTime::new(1, 1).expect("one second"),
+                playback_rate: RationalRate::new(1, 1).expect("rate"),
+                settings: AudioSettings {
+                    noise_reduction_decibels: 18,
+                    ..AudioSettings::DEFAULT
+                },
+            };
+            let program = Arc::new(PreviewProgram {
+                canvas: None,
+                key: ProgramKey {
+                    project_id: or_core::ProjectId::generate(),
+                    project_instance_id: ProjectInstanceId::generate(),
+                    revision: or_core::ProjectRevision::INITIAL,
+                },
+                frame_rate: Some(RationalRate::new(30, 1).expect("rate")),
+                content_end: Some(RationalTime::new(1, 1).expect("content")),
+                video_clips: Vec::new(),
+                text_clips: Vec::new(),
+                audio_clips: vec![clip],
+            });
+            let budgets = RuntimeBudgets::new(
+                BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
+                BudgetLimits::new(AUDIO_DECODE_QUEUE_CAPACITY, 32 * 1024 * 1024)
+                    .expect("audio budget"),
+                BudgetLimits::new(16, 256 * 1024 * 1024).expect("decode budget"),
+            );
+            let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
+            let cancellation = CancellationToken::new();
+            type Energies = Arc<Mutex<Option<Result<(f64, f64), String>>>>;
+            let outcome: Energies = Arc::new(Mutex::new(None));
+            let slot = Arc::clone(&outcome);
+            jobs.submit(JobKind::Export, move |job| {
+                let run = |shared: bool| -> Result<f64, String> {
+                    let mut kept: HashMap<String, NoiseGate> = HashMap::new();
+                    let mut written: Vec<i16> = Vec::new();
+                    let mut cursor = 0_u64;
+                    for frame in 1..=30_u64 {
+                        let mut gates = if shared {
+                            None
+                        } else {
+                            Some(HashMap::<String, NoiseGate>::new())
+                        };
+                        let map = gates.as_mut().unwrap_or(&mut kept);
+                        write_export_audio_until(
+                            &program,
+                            None,
+                            &budgets,
+                            map,
+                            &mut cursor,
+                            frame * FRAME_STEP,
+                            job,
+                            &cancellation,
+                            &mut |pcm, _offset| {
+                                written.extend_from_slice(pcm);
+                                Ok(())
+                            },
+                        )?;
+                    }
+                    let tail = &written[TAIL_FROM * 2..];
+                    Ok(tail
+                        .iter()
+                        .map(|sample| {
+                            let value = f64::from(*sample) / 32_768.0;
+                            value * value
+                        })
+                        .sum())
+                };
+                let shared = run(true);
+                let reset = run(false);
+                *lock(&slot) = Some(shared.and_then(|quiet| reset.map(|loud| (quiet, loud))));
+                Ok(())
+            })
+            .expect("the audio job submits");
+
+            let deadline = Instant::now() + Duration::from_secs(300);
+            while lock(&outcome).is_none() {
+                assert!(Instant::now() < deadline, "the audio run did not finish");
+                thread::sleep(Duration::from_millis(10));
+            }
+            let result = lock(&outcome).take().expect("the run finished");
+            jobs.shutdown();
+            let _ = std::fs::remove_file(&path);
+            let (quiet, loud) = result.expect("both mixes decode the fixture");
+
+            // Energy the tail would carry if the gate were wide open. The shared
+            // map has to hold it far below that, because the burst in front of it
+            // is what the gate remembers.
+            let open_energy = 0.004_f64 * 0.004 * ((FRAMES - TAIL_FROM) * 2) as f64;
+            assert!(
+                quiet < open_energy * 0.1,
+                "the export re-opened the hiss tail: {quiet} against {open_energy} open"
+            );
+            // A gate rebuilt per block re-learns the peak from the hiss itself, so
+            // the tail comes back at its own level: the difference between the two
+            // runs is the whole point of the test.
+            assert!(
+                loud > quiet * 4.0,
+                "a per-block gate did not reopen the tail: quiet {quiet}, per-block {loud}"
             );
         }
 
