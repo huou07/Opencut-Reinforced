@@ -78,6 +78,14 @@ a wider tail, as expected on a 15 W part. Debian's number is measured on the
 mixer, not through a device: that host has no audio output, so the loop is timed
 directly rather than from a callback.
 
+Audio continuity under a concurrent full export (macOS, the 9 142-frame WebM row
+running in the background while the audio loop is timed): 30 471 blocks, mean
+0.006 ms, p99 0.014 ms, max 0.684 ms against the same 10 ms deadline, **zero
+overruns**, every block sounding. The mixer's max rises from 0.083 ms alone to
+0.684 ms with an export saturating the machine while the mean does not move,
+which is the intended behaviour: the work per block is unchanged and the tail
+absorbs the scheduling jitter.
+
 ## Where the campaigns are
 
 | Campaign | What it settled | Filepath |
