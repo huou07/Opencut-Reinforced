@@ -360,6 +360,11 @@ fn replace_file(temporary_path: &Path, destination: &Path) -> io::Result<()> {
     // reported immediately rather than after a delay.
     let mut attempt = 0_u32;
     loop {
+        // SAFETY: both pointers are NUL-terminated UTF-16 buffers owned by the
+        // caller for the whole retry loop; `MOVEFILE_WRITE_THROUGH` is a constant
+        // flag and the call has no out-parameters. Each attempt is idempotent, so
+        // repeating it after a transient sharing violation changes nothing that
+        // the previous attempt already completed.
         let moved = unsafe {
             MoveFileExW(
                 source.as_ptr(),

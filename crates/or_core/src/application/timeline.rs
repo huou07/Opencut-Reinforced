@@ -254,10 +254,13 @@ impl ProjectSession {
                 }
                 // The new clip lands on this one's tail, so the head survives
                 // with its own entrance and loses the exit the cut replaced.
-                after.push(TimelineClipState {
-                    content: trim_content_end(&existing.content, duration)?,
-                    ..existing.recut(RationalTime::ZERO, duration, true, false)
-                });
+                after.push(existing.recut(
+                    RationalTime::ZERO,
+                    duration,
+                    trim_content_end(&existing.content, duration)?,
+                    true,
+                    false,
+                ));
                 continue;
             }
             if covers_head {
@@ -275,8 +278,13 @@ impl ProjectSession {
                 // keyframes rebase onto the new start so they stay on the picture.
                 after.push(TimelineClipState {
                     timeline_start: new_end,
-                    content: trim_content_start(&existing.content, delta, duration)?,
-                    ..existing.recut(delta, duration, false, true)
+                    ..existing.recut(
+                        delta,
+                        duration,
+                        trim_content_start(&existing.content, delta, duration)?,
+                        false,
+                        true,
+                    )
                 });
                 continue;
             }
@@ -300,15 +308,23 @@ impl ProjectSession {
             // The new clip lands inside this one and divides it in two: the
             // head fragment keeps the original entrance, the tail fragment keeps
             // the original exit, and the cut this introduces belongs to neither.
-            after.push(TimelineClipState {
-                content: trim_content_end(&existing.content, head_duration)?,
-                ..existing.recut(RationalTime::ZERO, head_duration, true, false)
-            });
+            after.push(existing.recut(
+                RationalTime::ZERO,
+                head_duration,
+                trim_content_end(&existing.content, head_duration)?,
+                true,
+                false,
+            ));
             after.push(TimelineClipState {
                 clip_id: fragment_id,
                 timeline_start: new_end,
-                content: trim_content_start(&existing.content, tail_delta, tail_duration)?,
-                ..existing.recut(tail_delta, tail_duration, false, true)
+                ..existing.recut(
+                    tail_delta,
+                    tail_duration,
+                    trim_content_start(&existing.content, tail_delta, tail_duration)?,
+                    false,
+                    true,
+                )
             });
         }
         let index = after
@@ -624,14 +640,22 @@ impl ProjectSession {
         // entrance. Both halve-and-shift rules land in `recut`, which is what
         // keeps a transition on the right edge of a rolled pair from being
         // copied onto the new boundary as well.
-        let after_left = TimelineClipState {
-            content: trim_content_end(&left.content, left_duration)?,
-            ..left.recut(RationalTime::ZERO, left_duration, true, false)
-        };
+        let after_left = left.recut(
+            RationalTime::ZERO,
+            left_duration,
+            trim_content_end(&left.content, left_duration)?,
+            true,
+            false,
+        );
         let after_right = TimelineClipState {
             timeline_start: new_boundary,
-            content: trim_content_start(&right.content, delta, right_duration)?,
-            ..right.recut(delta, right_duration, false, true)
+            ..right.recut(
+                delta,
+                right_duration,
+                trim_content_start(&right.content, delta, right_duration)?,
+                false,
+                true,
+            )
         };
         let mut after = before.clone();
         after[index] = after_left;
@@ -724,18 +748,26 @@ impl ProjectSession {
             return Err(OperationError::new(OperationErrorCode::InvalidArguments));
         }
         let mut after = before.clone();
-        after[index - 1] = TimelineClipState {
-            content: trim_content_end(&previous.content, previous_duration)?,
-            ..previous.recut(RationalTime::ZERO, previous_duration, true, false)
-        };
+        after[index - 1] = previous.recut(
+            RationalTime::ZERO,
+            previous_duration,
+            trim_content_end(&previous.content, previous_duration)?,
+            true,
+            false,
+        );
         after[index] = TimelineClipState {
             timeline_start: new_start,
             ..moving
         };
         after[index + 1] = TimelineClipState {
             timeline_start: new_end,
-            content: trim_content_start(&next.content, delta, next_duration)?,
-            ..next.recut(delta, next_duration, false, true)
+            ..next.recut(
+                delta,
+                next_duration,
+                trim_content_start(&next.content, delta, next_duration)?,
+                false,
+                true,
+            )
         };
         validate_track_states(&self.project, track_kind, &after)?;
         let clips = states_into_domain(after.clone())?;
@@ -932,8 +964,13 @@ impl ProjectSession {
                 // animated clip impossible to trim shorter than its last keyframe.
                 TimelineClipState {
                     timeline_start: target,
-                    content: trim_content_start(&before.content, delta, duration)?,
-                    ..before.recut(delta, duration, true, true)
+                    ..before.recut(
+                        delta,
+                        duration,
+                        trim_content_start(&before.content, delta, duration)?,
+                        true,
+                        true,
+                    )
                 }
             }
             TimelineTrimEdge::End => {
@@ -943,10 +980,7 @@ impl ProjectSession {
                 let duration = target
                     .checked_sub(before.timeline_start)
                     .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
-                TimelineClipState {
-                    content: trim_content_end(&before.content, duration)?,
-                    ..before.reflowed(duration)
-                }
+                before.reflowed(duration, trim_content_end(&before.content, duration)?)
             }
         };
 
@@ -1117,15 +1151,17 @@ impl ProjectSession {
             let right_head = boundary
                 .checked_sub(music.timeline_start)
                 .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
-            segments.push(TimelineClipState {
-                content: left_content,
-                ..current.recut(left_head, left_duration, left_head.is_zero(), false)
-            });
+            segments.push(current.recut(
+                left_head,
+                left_duration,
+                left_content,
+                left_head.is_zero(),
+                false,
+            ));
             current = TimelineClipState {
                 clip_id: ClipId::generate(),
                 timeline_start: boundary,
-                content: right_content,
-                ..current.recut(right_head, right_duration, false, true)
+                ..current.recut(right_head, right_duration, right_content, false, true)
             };
         }
         segments.push(current);
@@ -1221,17 +1257,11 @@ impl ProjectSession {
         // that now belongs to its sibling, and each half's keyframes are rebased
         // onto its own span so the two halves replay the animation once between
         // them instead of twice from the top.
-        let left_after = TimelineClipState {
-            timeline_duration: left_duration,
-            content: left_content,
-            ..before.recut(RationalTime::ZERO, left_duration, true, false)
-        };
+        let left_after = before.recut(RationalTime::ZERO, left_duration, left_content, true, false);
         let right_after = TimelineClipState {
             clip_id: arguments.new_clip_id,
             timeline_start: split_time,
-            timeline_duration: right_duration,
-            content: right_content,
-            ..before.recut(left_duration, right_duration, false, true)
+            ..before.recut(left_duration, right_duration, right_content, false, true)
         };
         let mut states = track_states(&self.project, track_index)?;
         states[index] = left_after.clone();

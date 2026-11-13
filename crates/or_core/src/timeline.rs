@@ -881,13 +881,14 @@ impl KeyframeTrack {
     ///
     /// A keyframe's time is an offset from the clip start, so a piece cut out of
     /// the middle of a clip carries the curve it was showing, not a copy of the
-    /// whole original curve. The result holds the same value the original track
-    /// held at every instant of the piece:
+    /// whole original curve:
     ///
     /// - the piece's first frame is pinned on the value the original showed at
-    ///   `head`, with the easing of the segment that was running there, so a cut
-    ///   through an eased ramp keeps ramping instead of snapping to a hold;
-    /// - the original points that fall strictly inside the piece are rebased;
+    ///   `head`, so a cut through an eased ramp keeps ramping instead of snapping
+    ///   to a hold;
+    /// - the original points that fall strictly inside the piece are rebased, and
+    ///   the segments between them are whole original segments, so their easing
+    ///   is unchanged and they stay exact;
     /// - the piece's last frame is pinned on the value the original showed at
     ///   `head + duration`, so the end of a cut ramp is not lost;
     /// - a piece whose whole span holds one value keeps a single keyframe rather
@@ -895,17 +896,37 @@ impl KeyframeTrack {
     ///   value" rule already says that. Keeping it (instead of emptying the
     ///   channel) matters: an empty channel falls back to the clip's static
     ///   field, which is not what a clip holding a curve was showing.
-    fn recut(self, head: RationalTime, duration: RationalTime) -> Self {
+    ///
+    /// Only the two links that touch a piece edge can be partial segments, and a
+    /// partial segment is the one thing this model cannot carry exactly: an
+    /// easing is anchored to its own segment's endpoints, so re-anchoring it over
+    /// a shorter span bends the curve. A link whose stored curve drifts more than
+    /// [`KeyframeTrack::rebasing_tolerance`] from the picture the clip showed is
+    /// therefore subdivided into straight pieces until it tracks within that
+    /// tolerance, which is one thousandth of the channel's own travel — the same
+    /// thousandth the sampler already quantizes time to.
+    fn recut(self, head: RationalTime, duration: RationalTime, bounds: KeyframeBounds) -> Self {
         if self.keyframes.is_empty() {
             return self;
         }
+        if !duration.is_positive() {
+            // A piece with no span cannot hold two distinct points; one pin is
+            // the whole picture and keeps the channel non-empty.
+            return Self {
+                keyframes: vec![self.pin(head, bounds)],
+            };
+        }
         let Ok(end) = head.checked_add(duration) else {
-            return Self::default();
+            // Unrepresentable end: hold the value the piece starts on rather than
+            // emptying the channel, which would silently fall back to the static
+            // field the clip was never showing.
+            return Self {
+                keyframes: vec![self.pin(head, bounds)],
+            };
         };
-        let start_value = self.sample_at(head, 0);
-        let end_value = self.sample_at(end, 0);
-        let mut keyframes: Vec<Keyframe> = Vec::with_capacity(self.keyframes.len().min(64));
-        let mut interior = 0_usize;
+        let tolerance = self.rebasing_tolerance();
+        let mut points: Vec<Keyframe> = Vec::with_capacity(MAX_KEYFRAMES_PER_CHANNEL);
+        points.push(self.pin(head, bounds));
         for keyframe in &self.keyframes {
             if keyframe.at <= head || keyframe.at >= end {
                 continue;
@@ -913,41 +934,176 @@ impl KeyframeTrack {
             let Ok(at) = keyframe.at.checked_sub(head) else {
                 continue;
             };
-            if keyframes.last().is_some_and(|last| at <= last.at) {
+            if points.last().is_some_and(|last| at <= last.at) {
                 continue;
             }
-            keyframes.push(Keyframe { at, ..*keyframe });
-            interior += 1;
+            points.push(Keyframe {
+                at,
+                value: bounds.clamp(keyframe.value),
+                easing: keyframe.easing,
+            });
         }
-        if interior == 0 && start_value == end_value {
+        points.push(Keyframe {
+            at: duration,
+            value: bounds.clamp(self.sample_at(end, 0)),
+            easing: points.last().map(|last| last.easing).unwrap_or_default(),
+        });
+
+        if points.len() == 2
+            && points[0].value == points[1].value
+            && self.link_drift(head, &points[0], &points[1]) <= tolerance
+        {
+            // One value from edge to edge: a single point says that, and it keeps
+            // the channel non-empty so the clip still reads as animated.
             return Self {
-                keyframes: vec![Keyframe {
-                    at: RationalTime::ZERO,
-                    value: start_value,
-                    easing: self.easing_at(head),
-                }],
+                keyframes: vec![points[0]],
             };
         }
-        keyframes.insert(
-            0,
-            Keyframe {
-                at: RationalTime::ZERO,
-                value: start_value,
-                easing: self.easing_at(head),
-            },
-        );
-        keyframes.push(Keyframe {
-            at: duration,
-            value: end_value,
-            easing: keyframes.last().map(|last| last.easing).unwrap_or_default(),
-        });
-        if keyframes.len() > MAX_KEYFRAMES_PER_CHANNEL {
-            // Two boundary pins replace however many points fell outside the
-            // piece, so a piece never holds more points than the whole clip did;
-            // this bound only guards against a head that moves backwards.
-            keyframes.truncate(MAX_KEYFRAMES_PER_CHANNEL);
+
+        self.subdivide_partial_links(head, &mut points, tolerance, bounds);
+        if points.len() > MAX_KEYFRAMES_PER_CHANNEL {
+            // Both pins have to survive — they are the picture at the piece's own
+            // edges — so thin the original points between them evenly instead of
+            // truncating, which would drop the last value the piece shows.
+            points = thin_to_limit(points, MAX_KEYFRAMES_PER_CHANNEL);
         }
-        Self { keyframes }
+        Self { keyframes: points }
+    }
+
+    /// The value the original showed at `head`, as a keyframe pinned at the
+    /// piece's own start.
+    fn pin(&self, head: RationalTime, bounds: KeyframeBounds) -> Keyframe {
+        Keyframe {
+            at: RationalTime::ZERO,
+            value: bounds.clamp(self.sample_at(head, 0)),
+            easing: self.easing_at(head),
+        }
+    }
+
+    /// One thousandth of this channel's travel, never zero.
+    ///
+    /// A rebased piece may drift from the picture the clip showed by less than
+    /// this: the sampler already expresses time inside a segment as whole
+    /// permille, so a smaller value difference is below the resolution the
+    /// animation itself is described at.
+    fn rebasing_tolerance(&self) -> i32 {
+        let (mut lowest, mut highest) = (i32::MAX, i32::MIN);
+        for keyframe in &self.keyframes {
+            lowest = lowest.min(keyframe.value);
+            highest = highest.max(keyframe.value);
+        }
+        (highest - lowest).abs() / 1_000
+    }
+
+    /// The worst value difference between the curve stored in `points[link]` ..
+    /// `points[link + 1]` and the picture the clip showed over the same span.
+    fn link_drift(&self, head: RationalTime, from: &Keyframe, to: &Keyframe) -> i32 {
+        const SAMPLES: u32 = 16;
+        let mut worst = 0;
+        for step in 1..SAMPLES {
+            let Some(at) = scaled_time(from.at, to.at, step, SAMPLES) else {
+                continue;
+            };
+            let Ok(absolute) = head.checked_add(at) else {
+                continue;
+            };
+            let stored = interpolate(from, to, at);
+            let shown = self.sample_at(absolute, 0);
+            worst = worst.max((stored - shown).abs());
+        }
+        worst
+    }
+
+    /// Splits links that drift from the original picture, spending the keyframe
+    /// budget on the two edges that can drift.
+    ///
+    /// Points between two original keyframes are whole segments and never drift,
+    /// so at most the first and the last link qualify, and the budget is shared
+    /// between them.
+    fn subdivide_partial_links(
+        &self,
+        head: RationalTime,
+        points: &mut Vec<Keyframe>,
+        tolerance: i32,
+        bounds: KeyframeBounds,
+    ) {
+        let drifting: Vec<usize> = (0..points.len().saturating_sub(1))
+            .filter(|&link| self.link_drift(head, &points[link], &points[link + 1]) > tolerance)
+            .collect();
+        if drifting.is_empty() {
+            return;
+        }
+        let budget = MAX_KEYFRAMES_PER_CHANNEL.saturating_sub(points.len()) / drifting.len();
+        // Back to front: inserting after a link would shift the later indices.
+        for link in drifting.into_iter().rev() {
+            let inserted = self.subdivide_link(head, points, link, budget, tolerance, bounds);
+            debug_assert!(inserted <= budget);
+        }
+    }
+
+    /// Replaces one drifting link with `count` straight pieces that track the
+    /// original picture, and returns how many points that took.
+    fn subdivide_link(
+        &self,
+        head: RationalTime,
+        points: &mut Vec<Keyframe>,
+        link: usize,
+        budget: usize,
+        tolerance: i32,
+        bounds: KeyframeBounds,
+    ) -> usize {
+        let from = points[link];
+        let to = points[link + 1];
+        if budget == 0 || to.at <= from.at {
+            return 0;
+        }
+        // Every doubling consumes `pieces - 1` points, so the budget is also the
+        // largest number of straight pieces this link may be split into.
+        let limit = u32::try_from(budget.saturating_add(1)).unwrap_or(2).max(2);
+        let mut pieces = 2_u32;
+        let mut best: Vec<Keyframe> = Vec::new();
+        while pieces <= limit {
+            let mut candidate: Vec<Keyframe> = Vec::with_capacity(pieces as usize - 1);
+            let mut drift = 0;
+            let mut previous = from;
+            for step in 1..pieces {
+                let Some(at) = scaled_time(from.at, to.at, step, pieces) else {
+                    return 0;
+                };
+                let point = Keyframe {
+                    at,
+                    value: bounds.clamp(
+                        head.checked_add(at)
+                            .map(|absolute| self.sample_at(absolute, 0))
+                            .unwrap_or(previous.value),
+                    ),
+                    easing: KeyframeEasing::Linear,
+                };
+                drift = drift.max(self.link_drift(head, &previous, &point));
+                candidate.push(point);
+                previous = point;
+            }
+            drift = drift.max(self.link_drift(head, &previous, &to));
+            best = candidate;
+            if drift <= tolerance || best.len() >= budget {
+                break;
+            }
+            pieces *= 2;
+            if pieces > limit {
+                // The next doubling cannot fit; the last candidate is the best
+                // this link can do inside the channel's bound.
+                break;
+            }
+        }
+        if best.is_empty() {
+            return 0;
+        }
+        let inserted = best.len();
+        // The pieces are straight by construction, so the anchor they hang from
+        // must not keep re-applying the curve they were sampled from.
+        points[link].easing = KeyframeEasing::Linear;
+        points.splice(link + 1..link + 1, best);
+        inserted
     }
 
     /// The easing in force at `at`: the easing of the segment that starts at or
@@ -960,6 +1116,100 @@ impl KeyframeTrack {
             .map(|keyframe| keyframe.easing)
             .unwrap_or_default()
     }
+}
+
+/// The value range a channel's keyframes must stay inside.
+///
+/// The validator checks these bounds on every stored keyframe
+/// ([`ClipAnimation::is_valid_for_duration`]), and an easing may overshoot or
+/// bounce past its segment's endpoints, so a value sampled at a cut can sit
+/// outside the range a keyframe is allowed to hold. A pinned point is clamped
+/// into range: the alternative is a settings object the clip's own validator
+/// refuses, which turns a legal edit into `INVALID_ARGUMENTS`.
+#[derive(Clone, Copy, Debug)]
+struct KeyframeBounds {
+    lowest: i32,
+    highest: i32,
+}
+
+impl KeyframeBounds {
+    const OPACITY: Self = Self {
+        lowest: 0,
+        highest: 10_000,
+    };
+    const POSITION: Self = Self {
+        lowest: -MAX_TRANSFORM_POSITION_MILLI_CANVAS,
+        highest: MAX_TRANSFORM_POSITION_MILLI_CANVAS,
+    };
+    const SCALE: Self = Self {
+        lowest: 1,
+        highest: MAX_TRANSFORM_SCALE_MILLI as i32,
+    };
+    const ROTATION: Self = Self {
+        lowest: -360_000,
+        highest: 360_000,
+    };
+
+    fn clamp(self, value: i32) -> i32 {
+        value.clamp(self.lowest, self.highest)
+    }
+}
+
+/// `from + (to - from) * step / pieces`, the instant `step` of `pieces` even
+/// pieces into the span, kept exact rather than rounded.
+fn scaled_time(
+    from: RationalTime,
+    to: RationalTime,
+    step: u32,
+    pieces: u32,
+) -> Option<RationalTime> {
+    if pieces == 0 || step == 0 || step >= pieces {
+        return None;
+    }
+    let span = to.checked_sub(from).ok()?;
+    if !span.is_positive() {
+        return None;
+    }
+    let numerator = i128::from(span.numerator()) * i128::from(step);
+    let denominator = u128::from(span.denominator()) * u128::from(pieces);
+    let divisor = gcd_wide(numerator.unsigned_abs(), denominator);
+    let numerator = i64::try_from(numerator / i128::try_from(divisor).ok()?).ok()?;
+    let denominator = u32::try_from(denominator / divisor).ok()?;
+    from.checked_add(RationalTime::new(numerator, denominator).ok()?)
+        .ok()
+}
+
+fn gcd_wide(mut left: u128, mut right: u128) -> u128 {
+    while right != 0 {
+        let remainder = left % right;
+        left = right;
+        right = remainder;
+    }
+    left.max(1)
+}
+
+/// `points` thinned down to `limit` while keeping its first and last point.
+///
+/// The two ends are the picture at the piece's own edges, so they are never the
+/// ones dropped; the points between them are spread evenly over the original
+/// interior, which keeps the shape over the whole piece instead of truncating
+/// its tail.
+fn thin_to_limit(points: Vec<Keyframe>, limit: usize) -> Vec<Keyframe> {
+    let last = points.len().saturating_sub(1);
+    if points.len() <= limit || limit < 2 {
+        return points;
+    }
+    let interior = limit - 2;
+    let mut kept = Vec::with_capacity(limit);
+    kept.push(points[0]);
+    for index in 0..interior {
+        let source = 1 + index * (last - 1) / interior;
+        if let Some(point) = points.get(source) {
+            kept.push(*point);
+        }
+    }
+    kept.push(points[last]);
+    kept
 }
 
 fn sample_scale(track: &KeyframeTrack, elapsed: RationalTime, fallback: u32) -> u32 {
@@ -1112,12 +1362,28 @@ impl ClipAnimation {
     /// channel is therefore rebased onto the piece and clipped to its span.
     pub(crate) fn recut(self, head: RationalTime, duration: RationalTime) -> Self {
         Self {
-            opacity_basis_points: self.opacity_basis_points.recut(head, duration),
-            x_milli_canvas: self.x_milli_canvas.recut(head, duration),
-            y_milli_canvas: self.y_milli_canvas.recut(head, duration),
-            scale_x_milli: self.scale_x_milli.recut(head, duration),
-            scale_y_milli: self.scale_y_milli.recut(head, duration),
-            rotation_milli_degrees: self.rotation_milli_degrees.recut(head, duration),
+            opacity_basis_points: self.opacity_basis_points.recut(
+                head,
+                duration,
+                KeyframeBounds::OPACITY,
+            ),
+            x_milli_canvas: self
+                .x_milli_canvas
+                .recut(head, duration, KeyframeBounds::POSITION),
+            y_milli_canvas: self
+                .y_milli_canvas
+                .recut(head, duration, KeyframeBounds::POSITION),
+            scale_x_milli: self
+                .scale_x_milli
+                .recut(head, duration, KeyframeBounds::SCALE),
+            scale_y_milli: self
+                .scale_y_milli
+                .recut(head, duration, KeyframeBounds::SCALE),
+            rotation_milli_degrees: self.rotation_milli_degrees.recut(
+                head,
+                duration,
+                KeyframeBounds::ROTATION,
+            ),
         }
     }
 }

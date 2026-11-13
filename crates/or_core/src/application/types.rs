@@ -1182,16 +1182,22 @@ impl TimelineClipState {
         &self,
         head: RationalTime,
         duration: RationalTime,
+        content: ClipContent,
         keeps_entrance: bool,
         keeps_exit: bool,
     ) -> Self {
+        // The caller has already computed the piece's content, so it is moved in
+        // rather than cloned and replaced: a title's text is a `String`, and the
+        // old copy was allocated only to be dropped one line later.
         Self {
+            clip_id: self.clip_id,
+            timeline_start: self.timeline_start,
             timeline_duration: duration,
+            content,
             settings: self
                 .settings
                 .clone()
                 .recut(head, duration, keeps_entrance, keeps_exit),
-            ..self.clone()
         }
     }
 
@@ -1203,8 +1209,8 @@ impl TimelineClipState {
     /// them. Use this instead of passing the old settings through verbatim: a
     /// verbatim copy is what made a legal speed change fail validation once the
     /// shorter clip could not fit a keyframe or a transition its source had.
-    pub(super) fn reflowed(&self, duration: RationalTime) -> Self {
-        self.recut(RationalTime::ZERO, duration, true, true)
+    pub(super) fn reflowed(&self, duration: RationalTime, content: ClipContent) -> Self {
+        self.recut(RationalTime::ZERO, duration, content, true, true)
     }
 }
 

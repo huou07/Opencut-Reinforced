@@ -201,19 +201,21 @@ fn a_split_keeps_the_transitions_and_fades_each_half_still_owns() {
     let mut session = session_with_state("recut-split-edges", 0);
     seed_media_and_track(&mut session, MEDIA_A, TRACK_A);
     insert_clip_at(&mut session, CLIP_A, TRACK_A, MEDIA_A, (0, 1), (4, 1));
-    let mut visual = VisualSettings::default();
-    visual.transition_in = Some(TransitionReference {
-        kind: TransitionKind::CrossDissolve,
-        duration: RationalTime::new(1, 2).unwrap(),
-    });
-    visual.transition_out = Some(TransitionReference {
-        kind: TransitionKind::FadeThroughBlack,
-        duration: RationalTime::new(1, 2).unwrap(),
-    });
-    visual.audio = AudioSettings {
-        fade_in: RationalTime::new(1, 2).unwrap(),
-        fade_out: RationalTime::new(1, 2).unwrap(),
-        ..AudioSettings::DEFAULT
+    let visual = VisualSettings {
+        transition_in: Some(TransitionReference {
+            kind: TransitionKind::CrossDissolve,
+            duration: RationalTime::new(1, 2).unwrap(),
+        }),
+        transition_out: Some(TransitionReference {
+            kind: TransitionKind::FadeThroughBlack,
+            duration: RationalTime::new(1, 2).unwrap(),
+        }),
+        audio: AudioSettings {
+            fade_in: RationalTime::new(1, 2).unwrap(),
+            fade_out: RationalTime::new(1, 2).unwrap(),
+            ..AudioSettings::DEFAULT
+        },
+        ..VisualSettings::default()
     };
     set_visual(&mut session, CLIP_A, visual);
 
@@ -245,11 +247,13 @@ fn a_split_near_the_edge_shrinks_a_transition_that_no_longer_fits() {
     let mut session = session_with_state("recut-split-short", 0);
     seed_media_and_track(&mut session, MEDIA_A, TRACK_A);
     insert_clip_at(&mut session, CLIP_A, TRACK_A, MEDIA_A, (0, 1), (4, 1));
-    let mut visual = VisualSettings::default();
-    visual.transition_in = Some(TransitionReference {
-        kind: TransitionKind::Wipe,
-        duration: time(1),
-    });
+    let visual = VisualSettings {
+        transition_in: Some(TransitionReference {
+            kind: TransitionKind::Wipe,
+            duration: time(1),
+        }),
+        ..VisualSettings::default()
+    };
     set_visual(&mut session, CLIP_A, visual);
 
     // A half-second left half cannot hold a one-second transition. Before this
@@ -789,5 +793,122 @@ fn a_slide_does_not_change_the_picture_of_the_neighbour_it_shortens() {
         picture_at(&after[2], RationalTime::ZERO).1.basis_points,
         5_000,
         "the surviving piece starts on the value the original painted at one second"
+    );
+}
+
+/// A keyframe at `at` seconds with the given value and easing.
+fn eased_keyframe(at: i64, value: i32, easing: KeyframeEasing) -> Keyframe {
+    Keyframe {
+        at: time(at),
+        value,
+        easing,
+    }
+}
+
+/// The opacity `clip` paints at `at` seconds into itself.
+fn opacity_at(clip: &TimelineClip, at: RationalTime) -> i32 {
+    i32::from(picture_at(clip, at).1.basis_points)
+}
+
+#[test]
+fn a_trim_through_an_eased_segment_keeps_the_curve_it_was_painting() {
+    let mut session = session_with_state("recut-eased-trim", 0);
+    seed_media_and_track(&mut session, MEDIA_A, TRACK_A);
+    insert_clip_at(&mut session, CLIP_A, TRACK_A, MEDIA_A, (0, 1), (4, 1));
+    let mut visual = VisualSettings::default();
+    visual.animation.opacity_basis_points.keyframes = vec![
+        eased_keyframe(0, 0, KeyframeEasing::EaseIn),
+        eased_keyframe(4, 10_000, KeyframeEasing::Linear),
+    ];
+    set_visual(&mut session, CLIP_A, visual);
+
+    let before = only_clip(&session);
+    trim_start(&mut session, CLIP_A, (2, 1));
+    let after = only_clip(&session);
+
+    // Re-anchoring a cubic ease over the second half of its span is a different
+    // curve, so the piece has to subdivide the link it cut through: the values it
+    // paints must stay within the tolerance the rule states, at every instant.
+    for step in 1..8 {
+        let elapsed = RationalTime::new(step, 8).unwrap();
+        let shown = opacity_at(&before, time(2).checked_add(elapsed).unwrap());
+        let kept = opacity_at(&after, elapsed);
+        assert!(
+            (shown - kept).abs() <= 10,
+            "at {step}/8 the trim changed the opacity from {shown} to {kept}"
+        );
+    }
+    let kept = &visual_settings(&after).animation.opacity_basis_points;
+    assert!(
+        kept.keyframes.len() > 2,
+        "a cut through an eased segment needs intermediate points, not one chord"
+    );
+}
+
+#[test]
+fn a_split_through_an_overshooting_easing_is_still_accepted() {
+    let mut session = session_with_state("recut-overshoot", 0);
+    seed_media_and_track(&mut session, MEDIA_A, TRACK_A);
+    insert_clip_at(&mut session, CLIP_A, TRACK_A, MEDIA_A, (0, 1), (4, 1));
+    let mut visual = VisualSettings::default();
+    visual.animation.opacity_basis_points.keyframes = vec![
+        eased_keyframe(0, 0, KeyframeEasing::EaseOutBack),
+        eased_keyframe(4, 10_000, KeyframeEasing::Linear),
+    ];
+    set_visual(&mut session, CLIP_A, visual);
+
+    // EaseOutBack peaks past 10 000 inside its segment. A pin sampled there is
+    // outside the range a keyframe may hold, and shipping it would make the clip
+    // its own validator rejects — the defect this rule set out to end.
+    let (left, right) = split_at(&mut session, (1, 1));
+    for clip in [left, right] {
+        for keyframe in &visual_settings(&clip)
+            .animation
+            .opacity_basis_points
+            .keyframes
+        {
+            assert!(
+                (0..=10_000).contains(&keyframe.value),
+                "a pin left the opacity range: {}",
+                keyframe.value
+            );
+        }
+    }
+}
+
+#[test]
+fn a_full_channel_follows_its_own_rule_instead_of_dropping_its_last_value() {
+    let mut session = session_with_state("recut-bounded-channel", 0);
+    seed_media_and_track(&mut session, MEDIA_A, TRACK_A);
+    insert_clip_at(&mut session, CLIP_A, TRACK_A, MEDIA_A, (0, 1), (64, 1));
+    let mut visual = VisualSettings::default();
+    visual.animation.opacity_basis_points.keyframes = (0..64)
+        .map(|index| {
+            let value = i32::try_from(index * 100).unwrap_or(10_000);
+            eased_keyframe(index, value.min(10_000), KeyframeEasing::EaseInOut)
+        })
+        .collect();
+    set_visual(&mut session, CLIP_A, visual);
+
+    // The channel is exactly at the bound, and every segment is eased, so a cut
+    // through any of them wants interior points it has no room for. The rule is
+    // that the piece keeps the value it ends on: dropping the tail would change
+    // the last frame the clip paints without saying so.
+    let before = only_clip(&session);
+    let shown_end = opacity_at(
+        &before,
+        time(62)
+            .checked_add(RationalTime::new(1, 2).unwrap())
+            .unwrap(),
+    );
+    trim_end(&mut session, CLIP_A, (62, 1));
+    let after = only_clip(&session);
+
+    let kept = &visual_settings(&after).animation.opacity_basis_points;
+    assert!(kept.keyframes.len() <= MAX_KEYFRAMES_PER_CHANNEL);
+    let kept_end = opacity_at(&after, time(62));
+    assert!(
+        (kept_end - shown_end).abs() <= 200,
+        "the piece ends on {kept_end} but the clip painted {shown_end} there"
     );
 }
