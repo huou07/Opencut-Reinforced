@@ -319,6 +319,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
   final FocusNode _timelineFocusNode = FocusNode(debugLabel: 'Timeline');
 
   final ScrollController _horizontalController = ScrollController();
+  final ScrollController _verticalController = ScrollController();
   _TimelinePointerGesture? _gesture;
   _TimelineSnapGuide? _snapGuide;
 
@@ -403,6 +404,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     _gestureToken++;
     _timelineFocusNode.dispose();
     _horizontalController.dispose();
+    _verticalController.dispose();
     super.dispose();
   }
 
@@ -764,7 +766,15 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
               if (constraints.maxHeight >= 60) _timelineViewControls(),
               Expanded(
                 child: Scrollbar(
+                  // The vertical scroll needs its own controller. A Scrollbar
+                  // without one reaches for the PrimaryScrollController on
+                  // desktop, finds no attached position, and then either
+                  // asserts on the next notification or silently paints no
+                  // thumb — which is what a user sees as a timeline that
+                  // cannot be scrolled with the bar.
+                  controller: _verticalController,
                   child: SingleChildScrollView(
+                    controller: _verticalController,
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [

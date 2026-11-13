@@ -491,6 +491,34 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a clip click paints the timeline bar instead of asserting', (
+    tester,
+  ) async {
+    // The timeline's vertical Scrollbar had no controller, so it reached for
+    // the PrimaryScrollController, found no attached position and asserted on
+    // the first scroll notification — which a clip click produces. The user saw
+    // a bar that never appears and a debug build full of framework errors.
+    await _mountClipWorkspace(
+      tester,
+      size: const Size(1280, 800),
+      name: 'Timeline scrollbar',
+    );
+
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-layout-clip')));
+    await tester.pumpAndSettle();
+
+    final vertical = tester
+        .widget<Scrollbar>(find.byType(Scrollbar).first)
+        .controller;
+    expect(
+      vertical,
+      isNotNull,
+      reason: 'a desktop scrollbar without a controller cannot paint',
+    );
+    expect(vertical!.hasClients, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('new project filename avoids Windows device names', (
     tester,
   ) async {
