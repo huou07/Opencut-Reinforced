@@ -4779,8 +4779,14 @@ mod desktop {
             bytes.extend_from_slice(&data);
             std::fs::write(&path, &bytes).expect("the fixture writes");
 
-            let source = MediaSourceRef::local_file(format!("file://{}", path.display()))
-                .expect("the fixture is a file URI");
+            // Built through the same path the app uses, not by gluing
+            // "file://" onto a display string: on Windows that string is
+            // `C:\Users\...`, which produces `file://C:\...` and is not a valid
+            // file URI. The production helper percent-encodes and adds the third
+            // slash, so this test measures the noise gate on every host instead
+            // of failing on one.
+            let source =
+                MediaSourceRef::from_file_path(&path).expect("the fixture is a file URI");
             let clip = AudioClip {
                 id: "bursty".to_owned(),
                 source,

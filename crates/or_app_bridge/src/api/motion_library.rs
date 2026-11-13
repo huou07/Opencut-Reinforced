@@ -1201,20 +1201,20 @@ mod tests {
         }
     }
 
-    /// A file URI for a native path. Windows needs the drive letter behind the
-    /// third slash and backslashes turned into separators; Unix already starts
-    /// with one. A project travels between platforms, so the same helper has to
-    /// produce a URI that both accept.
+    /// A file URI for a native path, through the same conversion the app uses.
+    ///
+    /// Hand-rolled here until 2026-11-13, and it turned out to be a smaller copy
+    /// of a solved problem: it percent-encoded only spaces, so a path containing
+    /// `#`, `%` or a non-ASCII character produced a URI that meant something else.
+    /// `MediaSourceRef::from_file_path` already handles the drive letter, the
+    /// separators and every reserved character, and is what production calls, so a
+    /// test that builds its own fixture source can be wrong about the thing under
+    /// test.
     fn file_uri(path: &Path) -> String {
-        let path = path
-            .to_string_lossy()
-            .replace('\\', "/")
-            .replace(' ', "%20");
-        if path.starts_with('/') {
-            format!("file://{path}")
-        } else {
-            format!("file:///{path}")
-        }
+        MediaSourceRef::from_file_path(path)
+            .expect("a template still path is absolute")
+            .uri()
+            .to_owned()
     }
 
     fn first_frame_pixels(path: &Path) -> Vec<u8> {
