@@ -3506,17 +3506,14 @@ mod desktop {
                 let mut presentation = frame?;
                 // The conversion was queued a frame ago; waiting for it here
                 // keeps the render thread decoding instead of blocking on the GPU.
+                // `into_export_frame` resolves it, so a queued conversion cannot
+                // be dropped on the way to the encoder.
                 let resolve_started = std::time::Instant::now();
-                presentation
-                    .resolve_planes()
+                let mut frame = presentation
+                    .into_export_frame()
                     .map_err(|error| error.to_string())?;
                 if let Some(trace) = &trace {
                     ExportStageTrace::record(&trace.resolve, resolve_started);
-                }
-                let convert_started = std::time::Instant::now();
-                let mut frame = ExportFrame::from(presentation);
-                if let Some(trace) = &trace {
-                    ExportStageTrace::record(&trace.convert, convert_started);
                 }
                 let encode_started = std::time::Instant::now();
                 if let Some(planes) = &frame.planes {
@@ -3642,14 +3639,21 @@ mod desktop {
         planes: Option<or_render::Nv12Planes>,
     }
 
-    impl From<Presentation> for ExportFrame {
-        fn from(presentation: Presentation) -> Self {
-            Self {
-                width: presentation.width,
-                height: presentation.height,
-                pixels: presentation.pixels,
-                planes: presentation.planes,
-            }
+    impl Presentation {
+        /// Turns a finished presentation into the frame the encoder takes.
+        ///
+        /// There is no `From` conversion on purpose: a `From` that copied the
+        /// fields would silently drop `pending_planes`, and an export that
+        /// dropped a queued conversion would encode the previous frame's
+        /// colours. Resolving here makes that impossible to forget.
+        fn into_export_frame(mut self) -> Result<ExportFrame, PreviewError> {
+            self.resolve_planes()?;
+            Ok(ExportFrame {
+                width: self.width,
+                height: self.height,
+                pixels: self.pixels,
+                planes: self.planes,
+            })
         }
     }
 
