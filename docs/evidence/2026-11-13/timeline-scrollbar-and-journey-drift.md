@@ -82,8 +82,24 @@ false claim whether or not the app is at fault.
 
 ## What this page does not claim
 
-- The scroll-bar fix was verified on macOS only. The defect is platform-neutral
-  (it is Flutter's desktop `Scrollbar` contract, not a macOS quirk); the journey
-  was not re-run on Debian or Windows for this single change.
+- The scroll-bar fix was verified by a widget test on macOS only. The defect is
+  platform-neutral (it is Flutter's desktop `Scrollbar` contract, not a macOS
+  quirk), and the journey that found it is not committed as a scenario, so no
+  per-host rerun exists for that one change.
 - The bar's appearance was not compared against a design reference; the claim is
   only that it now has a position to draw from.
+
+## The repaired journey on all three hosts
+
+`video-clip-audio` is committed, so it was re-run where the inspector layout is a
+different size:
+
+| Host | How | Result |
+|---|---|---|
+| macOS M5 | `python3 scripts/or_ui.py --report-dir … run …` | **PASS**, 35 steps |
+| Debian i5-13500T | headless Weston on the real GPU, `--target linux` | **PASS**, 35 steps |
+| Windows Core 5 120U | `schtasks /run /tn OrVca` in the interactive desktop session | **PASS**, 35 steps, `RESULT: exit=0` |
+
+The scroll-drag path the fix relies on (`scroll_until`) therefore reaches the
+sound fields at all three window sizes, which is what makes the journey evidence
+rather than a macOS accident.
