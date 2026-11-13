@@ -67,7 +67,10 @@ about locally: whatever a feature does, it cannot break any rule below.
   rejects remote callers. The server MUST NOT accept arbitrary paths or shell
   commands.
 - **R11** One request per connection, one live session per project. A second
-  server MUST NOT open a project another host already owns.
+  server MUST NOT open a project another host already owns. The connection MUST
+  also be bounded in time: a client that connects and sends no frame is dropped
+  at the handshake deadline on every platform, and no idle connection may hold a
+  worker or a transport instance for the life of the host.
 - **R12** Paginated queries MUST stay well under the 1 MiB frame limit; a client
   fetches the next page explicitly rather than requesting a whole timeline.
 
@@ -159,6 +162,7 @@ in CI, so any Android claim is scoped as unverified.
 
 | Criterion | Check | Kind |
 |---|---|---|
+| R11 | `crates/or_ipc/src/windows.rs::a_client_that_says_nothing_is_dropped_at_the_handshake_deadline` (named-pipe read deadline); the same bound on Unix is `HANDSHAKE_READ_TIMEOUT` in `crates/or_ipc/src/server.rs` | unit (Windows-only for the pipe path) |
 | AC1, AC2 | `crates/or_core/src/application/tests/{history,clips,trim}.rs`; `crates/or_ipc/tests/live_host.rs::revision_conflicts_reach_the_direct_host_without_automatic_retry` | unit + integration |
 | AC3 | `crates/or_ipc/tests/live_host.rs::motion_materialisation_is_a_runtime_request_that_never_moves_the_revision`, `::export_job_requests_share_the_live_application_and_ipc_route_without_mutation` | integration |
 | AC4 | `crates/or_ipc/tests/live_host.rs::direct_access_and_attached_ipc_share_one_session_history_save_and_events`, `crates/or_cli/tests/{commands,semantic_cli}.rs` | integration |
