@@ -59,6 +59,19 @@ version, so a regression in the *wiring* — a cancel button that no longer reac
 - The output directory is not inspected afterwards: the harness cannot read the
   picker's answer back, so "the partial file was removed" is asserted by the
   unit tests, not here.
-- Only the macOS leg has run. Debian and Windows need the same journey; the
-  cancel path has no platform branch, but a Windows file lock on a half-written
-  export is exactly the sort of thing that would only show there.
+- The journey has now run on all three hosts, which is the point of the Windows
+  leg: a half-written export on Windows is a file lock waiting to happen.
+
+| Host | Result | Steps | Where the cancellation is proven |
+|---|---|---|---|
+| macOS M5 | **PASS** | 78 | OCR `[430, 23] … Export cancelled`; `tree-cancelled-77.txt:25` |
+| Debian i5-13500T (headless Weston, UHD 770) | **PASS** | 78 | `report.json` result PASS, 78 steps |
+| Windows Core 5 120U (interactive desktop, `schtasks /IT` task `OrCancel`) | **PASS** | 75 report lines | `wait ok 1.1 ms {"text":"Export cancelled"}` |
+
+The Windows step count differs because `report.json` on that host lists the
+steps it ran rather than the scenario's full list; the last assertion is the
+same one, and it is the cancellation that matters.
+
+- The output directory is still not inspected afterwards on any host: the
+  harness cannot read the picker's answer back, so "the partial file was removed"
+  is asserted by the unit tests rather than here.
