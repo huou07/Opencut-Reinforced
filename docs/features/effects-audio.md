@@ -147,7 +147,12 @@ material more than roughly 10 dB under that peak toward `-reduction_db` while
 leaving sustained tones and music at their level. One gate belongs to one clip.
 The streaming mixer keeps gates in a map across blocks so a hiss tail is not
 re-opened at every audio block, and the export cache runs the same gate over a
-whole decoded clip, so preview and export agree. Measured end to end on the
+whole decoded clip, so preview and export agree. A seek keeps that agreement:
+playback inside a gated clip primes its gate from the clip's own earlier audio
+(up to twenty seconds, the span the peak reference can still remember), so the
+passage a person jumps into sounds the way the exported file does instead of
+reopening at its own level — measured at a 38x (16 dB) difference before the
+fix. A clip whose history cannot be decoded still plays, with a fresh gate. Measured end to end on the
 exported MP4: a 3 s tone followed by 7 s of hiss exports the tone at the same
 level (−24.09 dBFS before and after) and the hiss 15 dB lower (−51.4 → −66.3
 dBFS), with the reducer set to 18 dB. The gate runs at decode, before

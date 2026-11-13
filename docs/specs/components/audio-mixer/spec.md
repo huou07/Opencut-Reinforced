@@ -53,6 +53,12 @@ the block deadline, the lookup complexity and the evidence required to claim it.
 - **R11** A stateful per-clip DSP stage MUST outlive the block it processes. The
   export scopes the noise-gate map to the export, not to a mixer call: a map
   rebuilt per block re-opens the tail the gate exists to hold down.
+- **R12** A seek MUST NOT change how a stateful stage treats the audio it lands
+  on. Playback that starts inside a gated clip primes that clip's gate from the
+  clip's own earlier audio — at most `GATE_PRIME_SECONDS` (20 s) of it, the span
+  the peak reference can still remember — so the preview plays the same take the
+  export wrote. Priming is an improvement, never a refusal: a clip whose history
+  cannot be decoded plays with a fresh gate, as it did before.
 
 ## Data model and invariants
 
@@ -138,6 +144,9 @@ the block deadline, the lookup complexity and the evidence required to claim it.
 - **AC9** A gated clip's tail holds across a block boundary on the streaming path:
   the same assertion as the export's AC11 in
   [features/effects-audio](../../features/effects-audio/spec.md).
+- **AC10** A seek into a gated clip plays the tail the export wrote: the primed
+  preview's energy at the landing instant differs from an unprimed one by the
+  gate's whole attenuation, and priming never refuses to play.
 
 ## Test mapping
 
@@ -150,6 +159,7 @@ the block deadline, the lookup complexity and the evidence required to claim it.
 | AC5, AC7 | `crates/or_audio/tests/realtime.rs::device_callback_does_not_allocate` | integration |
 | AC6, AC8 | audio block rows recorded in [2026-11-10-preview-and-audio.md](../../../reference/performance/2026-11-10-preview-and-audio.md) (three hosts, load run) | measurement |
 | AC9 | `crates/or_app_bridge/src/preview.rs::the_streaming_export_keeps_one_noise_gate_across_audio_blocks` | unit |
+| AC10 (R12) | `crates/or_app_bridge/src/preview.rs::playback_that_starts_inside_a_gated_clip_hears_the_same_tail_as_the_export` (a seek one second into a burst-then-hiss clip: primed energy 0.023 against 1.534 unprimed, 38x / 16 dB quieter; the unprimed run is the defect, kept in the test) | unit |
 | AC1 (both paths) | `OR_EXPORT_AUDIO=streaming` forces the block mixer so the cached and streaming export paths can be compared on one binary; the two decoded audio hashes matched on a gated project | measurement |
 
 ## Non-goals and rejected alternatives

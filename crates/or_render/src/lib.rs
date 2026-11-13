@@ -2075,12 +2075,9 @@ impl PendingNv12Planes {
             .take()
             .expect("a pending readback holds its mapping until it resolves");
         let trace_wait = crate::trace::start();
-        if let Err(error) = self
-            .device
-            .poll(wgpu::PollType::WaitForSubmissionIndex(
-                self.submission.clone(),
-            ))
-        {
+        if let Err(error) = self.device.poll(wgpu::PollType::WaitForSubmissionIndex(
+            self.submission.clone(),
+        )) {
             // Put the receiver back: `Drop` still owns this frame's buffer and
             // needs the mapping to drain before it can unmap.
             self.mapping = Some(mapping);
