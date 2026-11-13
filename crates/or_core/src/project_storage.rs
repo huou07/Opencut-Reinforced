@@ -146,8 +146,11 @@ pub(crate) fn atomic_replace_bytes(
         let _ = fs::remove_file(&temporary_path);
         // A transient code that survived every retry means the destination was
         // busy for the whole window, which is a different thing from a bad path
-        // and deserves a message the user can act on.
-        return Err(if is_busy_replace_error(&error) {
+        // and deserves a message the user can act on. The exception is a
+        // destination that is a directory: Windows answers that with the same
+        // ERROR_ACCESS_DENIED, but no amount of waiting frees it, and "close the
+        // project in the other program" is then advice that cannot work.
+        return Err(if is_busy_replace_error(&error) && !path.is_dir() {
             ProjectStorageError::DestinationBusy(error)
         } else {
             ProjectStorageError::Replace(error)
@@ -442,7 +445,7 @@ fn sync_parent(_parent: &Path) -> io::Result<()> {
 mod tests {
     use super::{
         ProjectStorageError, REPLACE_ATTEMPTS, create_temporary_file, is_transient_replace_failure,
-        parent_directory, replace_backoff, replace_file,
+        parent_directory, replace_backoff, replace_file, save_project_file_atomic,
     };
     use std::{error::Error, fs, io, path::PathBuf};
     use uuid::Uuid;
@@ -502,6 +505,25 @@ mod tests {
         assert!(!is_transient_replace_failure(&io::Error::from(
             io::ErrorKind::NotFound
         )));
+    }
+
+    #[test]
+    fn a_directory_destination_is_not_reported_as_a_busy_file() {
+        // Windows answers `MoveFileExW` into a directory with ERROR_ACCESS_DENIED,
+        // the same code a file held open by another program produces. Telling the
+        // user to close the other program cannot help here, so the directory case
+        // has to keep the raw replacement error.
+        let directory = std::env::temp_dir().join(format!("or-core-locked-{}", Uuid::new_v4()));
+        fs::create_dir(&directory).expect("create the target directory");
+        let outcome = save_project_file_atomic(&directory, &crate::ProjectDocument::new("busy"));
+        let preserved = directory.is_dir();
+        let _ = fs::remove_dir_all(&directory);
+        assert!(preserved, "the directory must survive a failed save");
+        match outcome {
+            Err(ProjectStorageError::Replace(_)) => {}
+            Err(other) => panic!("a directory destination reported {other:?}"),
+            Ok(()) => panic!("saving onto a directory must fail"),
+        }
     }
 
     #[test]

@@ -165,9 +165,11 @@ waved through.
 | RGBA readback vs NV12 readback of one composition | **PSNR ≥30 dB**, ink centroid ≤0.5 px, black stays black | 4:2:0 carries a quarter of the chroma samples, so a coloured edge is lossy by construction | `preview_export_parity.rs` |
 | A composition rendered at two sizes | **equal share of the frame** within 0.02 for ink height and 0.006 for a blur ramp, plus genuinely different absolute pixels | resampling a picture changes pixels; the picture's shape must not change | `preview_export_parity.rs::a_half_size_canvas…`, `or_render` unit `a_blur_covers_the_same_share…` |
 
-Observed values, local M5 / Metal: plain composition 62.60 dB, effected
-composition 55.40 dB — both far above the floor, so the floor is not being
-consumed by slack. No adapter-relative tolerance is granted: an adapter that cannot
+Observed values: plain composition **62.60 dB**, effected composition **55.40 dB**
+— the same 55.40 dB on Apple M5 / Metal and on Intel UHD 770 / Mesa, so the floor
+is met by two independent backends and is not being consumed by slack. Both are far
+above 30 dB; the floor exists for weaker hardware that has not been measured, not
+for the hardware that has. No adapter-relative tolerance is granted: an adapter that cannot
 reach 30 dB fails and loses its parity claim rather than getting a lower number.
 
 ## Test mapping
