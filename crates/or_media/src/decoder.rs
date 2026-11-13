@@ -754,6 +754,10 @@ impl SoftwareMediaDecoder {
         write_pcm_wav_header(writer)?;
         let mut input = self.open_input(cancellation)?;
         let (stream_index, time_base, media_start, context) = {
+            // SAFETY: `input` is an open `AVFormatContext` owned by this scope
+            // and no other reference to it is taken here, so reading the
+            // `start_time` field of the live context cannot observe freed
+            // memory. The field is a plain `i64`; the borrow ends with the copy.
             let media_start = unsafe { (*input.as_ptr()).start_time };
             let media_start = if media_start == ffmpeg::ffi::AV_NOPTS_VALUE {
                 RationalTime::ZERO
@@ -1134,6 +1138,12 @@ fn pending_output_samples_at(
     output_rate: u32,
 ) -> Result<usize, DecodeError> {
     // The wrapper's delay helper loses sub-second delay; query in output samples.
+    //
+    // SAFETY: `swr_get_delay` only reads the resampler's state; it does not
+    // mutate or free it, and the `*mut` the FFI signature asks for is the same
+    // pointer the context hands out. `resampler` is borrowed for this call, so
+    // the context cannot be dropped while it runs, and `output_rate` is a
+    // checked `u32` widened to `i64`.
     let delay =
         unsafe { ffmpeg::ffi::swr_get_delay(resampler.as_ptr() as *mut _, i64::from(output_rate)) };
     usize::try_from(delay).map_err(|_| DecodeError::AudioFrameTooLarge)
@@ -1190,6 +1200,13 @@ fn stream_display_rotation(
     let parameters = parameters.as_ptr();
     // FFmpeg 8 stores stream-wide display transforms on AVCodecParameters.
     // Copy the small matrix while the stream-owned parameter object is borrowed.
+    //
+    // SAFETY: `parameters` comes from a live `ParametersRef`, which borrows the
+    // stream that owns it, so the pointer is valid for the whole call. The
+    // negative `nb_coded_side_data` check runs before the length is handed to
+    // `av_packet_side_data_get`, that function only reads the array it is given,
+    // and the returned pointer is checked for null before any dereference. The
+    // six integers are copied out inside this block; nothing borrowed escapes.
     unsafe {
         let parameters = &*parameters;
         if parameters.nb_coded_side_data < 0 {
@@ -1437,6 +1454,11 @@ fn av_time_base_rate() -> RationalRate {
 }
 
 fn seek_to_pts(input: &mut format::context::Input, stream_index: i32, pts: i64) -> bool {
+    // SAFETY: the `&mut Input` guarantees exclusive access for this call, so no
+    // other code can be reading or seeking the same context concurrently, and
+    // FFmpeg's seek only touches this context and its own indexes. `pts` is an
+    // arbitrary timestamp, which is what the call is for; the boolean return
+    // value is the documented success signal.
     let result = unsafe {
         ffmpeg::ffi::av_seek_frame(
             input.as_mut_ptr(),

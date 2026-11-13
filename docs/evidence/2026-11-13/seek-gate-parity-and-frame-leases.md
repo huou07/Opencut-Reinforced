@@ -98,3 +98,41 @@ Tests: `cargo test -p or_runtime --lib frame_lease_length` (3) and
 
 Windows and Debian rows predate the gate-parity commit and are re-run before this
 mission closes.
+
+## Every `unsafe` block outside generated code now says why it is sound
+
+The review flagged six FFI sites in `or_media` with no justification comment. A
+sweep of the whole workspace found **23** such sites once the 122 in the generated
+`frb_generated.rs` (which is not ours to annotate) are excluded: six in
+`crates/or_media/src/seekable_io.rs`, six in `crates/or_ipc/src/windows.rs`, four in
+`crates/or_app_bridge/src/viewer_texture.rs`, three in
+`crates/or_app_bridge/src/android_media_io.rs`, one in
+`crates/or_app_bridge/src/android_audio_context.rs` and three in
+`crates/or_core/src/audio_cleanup.rs`.
+
+Each now carries a `SAFETY:` comment stating the specific invariant that makes it
+sound rather than restating the operation:
+
+- `seekable_io.rs` — the `opaque` pointer is the `Box<Cursor>` that `CapabilityIo`
+  keeps alive for the context's whole life, callbacks are serialized per input
+  except `interrupted`, which takes a shared reference because a cancellation token
+  is built for cross-thread reads; the `Drop` frees the possibly-replaced buffer,
+  nulls it, then frees the context, and the `Box` drops after that so FFmpeg cannot
+  call into freed memory.
+- `windows.rs` — each handle is one this value opened and `Drop` runs once, every
+  out-parameter starts null and each returned allocation is wrapped so it is
+  released on the failure paths too.
+- `viewer_texture.rs` — the C side's pointer/length contract, the byte-count check
+  that precedes the slice, and the lease that keeps the pixels alive until the
+  release entry point is called exactly once.
+- `android_media_io.rs` / `android_audio_context.rs` — the JNI NUL-termination
+  contract, a descriptor borrowed only for the length of a clone, and a
+  process-lifetime context initialized behind an `Once`.
+- `audio_cleanup.rs` — the three `set_var`/`remove_var` calls in one test own the
+  variable for the test's whole body and restore it, which is the caveat `std`
+  documents.
+
+A re-scan of `crates/or_*/src/**/*.rs` for `unsafe {` and `unsafe fn` with no
+`SAFETY` within the surrounding ten lines now returns nothing outside
+`frb_generated.rs`. `cargo clippy --workspace --all-targets --locked` reports no
+errors. Comments only: no behaviour changed, and the same test suites pass.

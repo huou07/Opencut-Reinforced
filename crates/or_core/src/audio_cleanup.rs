@@ -623,6 +623,11 @@ mod tests {
         // The resolver takes the override first, so a path that cannot exist makes
         // the spawn fail without touching the real helper.
         let previous = std::env::var_os(crate::media_helpers::FFMPEG_PATH_ENVIRONMENT_VARIABLE);
+        // SAFETY: `set_var`/`remove_var` are unsafe because an environment change
+        // races any other thread reading the environment. This test owns the
+        // variable for its whole body, runs no concurrent helper spawn of its
+        // own, and restores the previous value below; the caveat is the one
+        // `std` documents, not a data race this code introduces.
         unsafe {
             std::env::set_var(
                 crate::media_helpers::FFMPEG_PATH_ENVIRONMENT_VARIABLE,
@@ -637,12 +642,16 @@ mod tests {
         )
         .unwrap_err();
         match previous {
+            // SAFETY: see above; this is the restore half of the same
+            // single-owner window.
             Some(value) => unsafe {
                 std::env::set_var(
                     crate::media_helpers::FFMPEG_PATH_ENVIRONMENT_VARIABLE,
                     value,
                 )
             },
+            // SAFETY: the variable was unset before the test and no other thread
+            // reads it during the window; this restores that state.
             None => unsafe {
                 std::env::remove_var(crate::media_helpers::FFMPEG_PATH_ENVIRONMENT_VARIABLE)
             },

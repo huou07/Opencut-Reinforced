@@ -156,6 +156,9 @@ impl PipeHandle {
 impl Drop for PipeHandle {
     fn drop(&mut self) {
         if !self.raw.is_null() && self.raw != INVALID_HANDLE_VALUE {
+            // SAFETY: `raw` is a handle this value opened itself and no other
+            // owner holds; `Drop` runs once, and `INVALID_HANDLE_VALUE` is
+            // refused above, so this closes exactly one live handle.
             unsafe {
                 CloseHandle(self.raw);
             }
@@ -180,6 +183,9 @@ impl PipeStream {
 impl Drop for PipeStream {
     fn drop(&mut self) {
         if !self.raw.is_null() && self.raw != INVALID_HANDLE_VALUE {
+            // SAFETY: `raw` is the named-pipe handle this value created and
+            // adopted; `Drop` runs once and the invalid-value case is refused
+            // above, so exactly one live handle is closed here.
             unsafe {
                 CloseHandle(self.raw);
             }
@@ -412,6 +418,9 @@ mod tests {
     impl Drop for LocalAllocation {
         fn drop(&mut self) {
             if !self.0.is_null() {
+                // SAFETY: `0` was returned by one of the `Local*` allocations
+                // and is freed exactly once, here; the null case is refused
+                // above. `LocalFree` takes the same pointer type it returned.
                 unsafe {
                     LocalFree(self.0);
                 }
@@ -420,6 +429,11 @@ mod tests {
     }
 
     fn has_owner_only_dacl(handle: HANDLE, object_type: i32) -> io::Result<bool> {
+        // SAFETY: `handle` is a live handle of the object named by
+        // `object_type`, borrowed for this call. Every out-parameter is a local
+        // that Windows either fills or leaves as the null it started as, and
+        // each returned allocation is wrapped in `LocalAllocation` so it is
+        // released on every path, including the early returns below.
         unsafe {
             let mut owner = null_mut();
             let mut dacl = null_mut();
@@ -476,6 +490,10 @@ mod tests {
 
     fn open_directory_for_security(path: &std::path::Path) -> io::Result<HANDLE> {
         let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        // SAFETY: `path` is NUL-terminated UTF-16 that outlives the call, the
+        // file template argument is null, and `FILE_FLAG_BACKUP_SEMANTICS` is
+        // what makes a directory openable by `CreateFileW`. The result is
+        // checked against `INVALID_HANDLE_VALUE` by the caller.
         let handle = unsafe {
             CreateFileW(
                 path.as_ptr(),
@@ -509,6 +527,8 @@ mod tests {
         assert!(has_owner_only_dacl(file.as_raw_handle() as HANDLE, SE_FILE_OBJECT).unwrap());
         assert!(has_owner_only_dacl(pipe.raw, SE_KERNEL_OBJECT).unwrap());
 
+        // SAFETY: the test opened this handle for the length of the assertion
+        // above and closes it exactly once here.
         unsafe {
             CloseHandle(directory_handle);
         }

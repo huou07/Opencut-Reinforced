@@ -84,7 +84,12 @@ unsafe extern "C" fn read_packet(opaque: *mut c_void, buffer: *mut u8, bytes: i3
     if opaque.is_null() || buffer.is_null() || bytes <= 0 {
         return -EINVAL;
     }
-    // FFmpeg owns the writable buffer; its callback is serialized for this input.
+    // SAFETY: FFmpeg passes the `opaque` pointer this file registered, which is
+    // the `Box<Cursor>` kept alive by `CapabilityIo` for as long as the AVIO
+    // context exists, and its callbacks are serialized per input so no second
+    // `&mut` exists at the same time. `buffer`/`bytes` describe the writable
+    // buffer FFmpeg allocated for this read, the null and non-positive cases
+    // were refused above, and the slice does not outlive the call.
     let cursor = unsafe { &mut *opaque.cast::<Cursor>() };
     let output = unsafe { std::slice::from_raw_parts_mut(buffer, bytes as usize) };
     cursor.read(output)
@@ -93,12 +98,18 @@ unsafe extern "C" fn seek(opaque: *mut c_void, offset: i64, whence: i32) -> i64 
     if opaque.is_null() {
         return -i64::from(EINVAL);
     }
+    // SAFETY: same registration and serialization argument as `read_packet`;
+    // the null case was refused above, and `seek` only reads and writes the
+    // `Cursor` behind that pointer.
     unsafe { &mut *opaque.cast::<Cursor>() }.seek(offset, whence)
 }
 unsafe extern "C" fn interrupted(opaque: *mut c_void) -> i32 {
     if opaque.is_null() {
         return 1;
     }
+    // SAFETY: FFmpeg may call this from another thread while a read is running,
+    // which is why it takes a shared reference: `CancellationToken` is built for
+    // exactly that, and no `&mut` to the cursor is created here.
     i32::from(
         unsafe { &*opaque.cast::<Cursor>() }
             .cancellation
@@ -135,6 +146,10 @@ impl CapabilityIo {
             deadline,
         });
         let opaque = (&mut *cursor as *mut Cursor).cast::<c_void>();
+        // SAFETY: `buffer` is freshly allocated by FFmpeg with the length passed
+        // beside it, and the null case is refused before it is used. The
+        // `Box<Cursor>` moves into `CapabilityIo`, so `opaque` stays valid for
+        // the whole life of the context; both are freed together in `Drop`.
         unsafe {
             let buffer = ffi::av_malloc(BUFFER_BYTES).cast::<u8>();
             if buffer.is_null() {
@@ -209,6 +224,12 @@ pub(crate) fn probe(
 
 impl Drop for CapabilityIo {
     fn drop(&mut self) {
+        // SAFETY: `context` came from `avio_alloc_context` in `open_until` and is
+        // freed exactly once, here. FFmpeg may have replaced the buffer pointer
+        // while probing, so the current one is what gets freed and it is nulled
+        // before the context is released to make a double free impossible. The
+        // `Box<Cursor>` the context points at is dropped after this block, i.e.
+        // only after FFmpeg can no longer call back into it.
         unsafe {
             // FFmpeg may replace the original av_malloc buffer while probing.
             ffi::av_free((*self.context).buffer.cast());

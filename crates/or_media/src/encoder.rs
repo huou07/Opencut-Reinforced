@@ -240,6 +240,10 @@ fn hardware_device_available(name: &str) -> bool {
     let Some(device_type) = hardware_device_type(name) else {
         return true;
     };
+    // SAFETY: the device name is a NUL-terminated C string built beside this
+    // block and kept alive for the call; every out-parameter starts as a null
+    // pointer that FFmpeg either fills or leaves null, and each ref is released
+    // on the same path it was created, including the failure path below.
     unsafe {
         let mut device: *mut ffmpeg::sys::AVBufferRef = std::ptr::null_mut();
         let status = ffmpeg::sys::av_hwdevice_ctx_create(
@@ -989,6 +993,11 @@ impl FfmpegExportWriter {
         ) {
             video_context.set_colorspace(ffmpeg::color::Space::BT709);
             video_context.set_color_range(ffmpeg::color::Range::MPEG);
+            // SAFETY: the encoder context is owned by `video_context` and is not
+            // open yet, so no encoder thread is reading these fields; the
+            // wrapper's own setters cover `colorspace` and `color_range`, and
+            // the three remaining enum fields have no wrapper. The pointer is
+            // used only inside this block and stores plain enum-sized integers.
             unsafe {
                 let context = video_context.as_mut_ptr();
                 (*context).color_primaries = ffmpeg::color::Primaries::BT709.into();
@@ -1764,6 +1773,10 @@ fn yuv_scaler(
         scaling::flag::Flags::BILINEAR,
     )
     .map_err(ExportEncodeError::from)?;
+    // SAFETY: `sws_getCoefficients` is a pure lookup of a static table for a
+    // constant argument; it allocates nothing and borrows nothing. The pointer
+    // it returns is checked for null before it is handed to
+    // `sws_setColorspaceDetails`, and that table outlives every FFmpeg context.
     let coefficients = unsafe { ffmpeg::ffi::sws_getCoefficients(ffmpeg::ffi::SWS_CS_ITU709) };
     if coefficients.is_null() {
         return Err(ExportEncodeError(
@@ -1771,6 +1784,11 @@ fn yuv_scaler(
         ));
     }
     // Renderer output is full-range RGB; WebM SDR output uses BT.709 studio-range YUV.
+    //
+    // SAFETY: `scaler` is the live `SwsContext` this function just built and
+    // owns, `coefficients` was checked for null above, and the four range
+    // arguments are plain integers. Nothing in the call allocates or transfers
+    // ownership, so the scaler stays owned by the caller.
     let status = unsafe {
         ffmpeg::ffi::sws_setColorspaceDetails(
             scaler.as_mut_ptr(),
