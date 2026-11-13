@@ -28,11 +28,17 @@ Phase-by-phase historical coverage records are in `docs/archive/legacy/TESTING.m
 
 ## Why the Flutter count differs per host
 
-`flutter test` reports a different total on macOS than on Debian and Windows, and
-that is a property of five tests, not of five lost assertions. The runner counts a
-whole-file `skip:` as a passing test whose body never runs, so a host-skipped test
-appears in the total on every platform and simply does nothing on the others. On
-this tree the five are:
+All three hosts discover the same 645 tests. What differs is how many of them
+skip, and the reason is host privilege, not lost assertions. Measured
+2026-11-14 by running the lane on each host and reading its own skip lines:
+
+| Host | Discovered | Passed | Skipped | Why |
+|---|---|---|---|---|
+| macOS | 645 | 645 | 0 | — |
+| Debian | 645 | 640 | 5 | the macOS-only file picker and `say` tests |
+| Windows | 645 | 637 | 8 | those five, plus three that need a symlink |
+
+The five platform skips:
 
 | Test | Skipped unless |
 |---|---|
@@ -42,17 +48,22 @@ this tree the five are:
 | `apps/or_app/test/voiceover_service_test.dart:140` | same |
 | `apps/or_app/test/voiceover_service_test.dart:164` | same |
 
-So macOS runs `644` of which all pass, and Debian and Windows run `639` plus the
-five skips the runner still counts — the same
-`+639 ~5` total, with `~5` naming the skips. (The five tests themselves are the
-constant; only the passing total moves as tests are added, which is why the numbers
-here are quoted with the date they were taken.) `source_path_test.dart`'s symlink
-couple (`:48`, `:63`) is often assumed to be part of this set and is not: it skips
-only when the host cannot create symlinks, so it runs on all three of these hosts.
+The three that only a Windows account without Developer Mode or elevation skips
+are `apps/or_app/test/source_path_test.dart:48` and `:63` (declared through
+`_symlinkSkipReason`) and `apps/or_app/test/resource_center_test.dart:249`
+(a runtime `markTestSkipped`), all reporting
+`A required privilege is not held by the client`. They run on macOS and Debian.
 
-A green `flutter test` on one host is therefore a statement about that host's test
-set. It is not a three-platform claim, and the two numbers must never be quoted as
-if one of them covered all three.
+Two different mechanisms, so two different reporting shapes: a declared `skip:`
+is counted by the runner as a passing test whose body never runs (`~5` on
+Debian), while a runtime `markTestSkipped` is not (`~8` on Windows, of which
+three are the symlink trio). That is why Debian shows `~5` and Windows `~8` for
+the same suite, and why the totals must not be compared across hosts as if one
+host's number covered another.
+
+`source_path_test.dart`'s symlink couple is therefore *conditionally* skipped,
+not always: on a Windows host with Developer Mode it runs, and the `~8` becomes
+`~6`.
 
 ### The Rust lane differs per host for a second, separate reason
 
@@ -63,9 +74,9 @@ each host and diffing the sets, not by comparing totals:
 
 | Host | Tests discovered | Passed | Ignored | Source files absent |
 |---|---|---|---|---|
-| macOS | 1 027 | 994 | 33 | — |
-| Debian | 1 026 | 993 | 33 | 2 macOS socket-path tests |
-| Windows | 1 005 | 972 | 33 | 23 Unix-only tests |
+| macOS | 1 029 | 996 | 33 | — |
+| Debian | 1 028 | 995 | 33 | 2 macOS socket-path tests |
+| Windows | 1 007 | 974 | 33 | 23 Unix-only tests |
 
 Every host discovers 33 ignored tests, so the ignored set is identical and the
 whole difference is in what is compiled at all. (This table is re-taken at each
