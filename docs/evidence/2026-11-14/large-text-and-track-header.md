@@ -76,10 +76,16 @@ reason the product cannot fix and would have hidden the vertical track-header
 defect inside that noise. The integration run renders with the real bundled
 fonts, which is the only setting in which this defect exists.
 
+## All three hosts
+
+| Host | Result | Steps |
+|---|---|---|
+| macOS M5 | **PASS** | 45 |
+| Debian i5-13500T (headless Weston, UHD 770) | **PASS** | 45 |
+| Windows Core 5 120U (interactive desktop, `schtasks /IT` task `OrT200`) | **PASS** | 45 |
+
 ## Limits
 
-- Only the macOS leg has run. The clamp is arithmetic on shared constants with no
-  platform branch, and both other hosts render the same widget.
 - 200 % is the largest setting tested. Above it the header simply stops growing,
   which is the designed behaviour rather than a second failure mode.
 - The horizontal overflows the Ahem run reports are not investigated here, because
