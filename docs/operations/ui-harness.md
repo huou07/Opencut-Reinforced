@@ -85,7 +85,13 @@ A scenario may also declare `hosts` (the targets it is honest on) and
 `precondition` (host state it needs, printed before the run). A `hosts` list is
 enforced: a run on any other target is BLOCKED with the settling command rather
 than FAIL, because a scenario that describes itself as macOS-excluded and then
-fails on macOS is a false defect report.
+fails on macOS is a false defect report. `precondition` is reported, not
+enforced: the harness cannot know whether `~/.or/companions` holds the tool a
+journey expects to install, so it prints the requirement before the run and
+writes it into `report.json`. A sweep that collects every scenario should read
+that field and run the preconditioned ones only on a host that meets it —
+`companion-install-uninstall` needs the glTF row to be *missing*, so it fails on
+a host where a previous run installed it.
 
 ## Artifacts
 

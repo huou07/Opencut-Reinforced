@@ -660,6 +660,7 @@ def finish(report_dir: Path, artifacts: Path, payload: dict, target: str) -> int
         "steps": steps,
         "screens": load_json(artifacts / "screen-inventory.json"),
         "not_run": payload.get("not_run", []),
+        "precondition": payload.get("precondition"),
     }
     (report_dir / "report.json").write_text(json.dumps(report, indent=2) + "\n")
 
