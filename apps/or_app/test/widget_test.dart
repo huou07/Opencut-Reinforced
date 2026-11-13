@@ -1127,6 +1127,77 @@ void main() {
     expect(gateway.illustrationRequests, isEmpty);
   });
 
+  testWidgets('opening a scene asks for a scene file, not for media', (
+    tester,
+  ) async {
+    // The button is labelled "Open a scene file (.ormotion.json)", so it must ask
+    // the labelled scene dialog. It used to reuse the multi-select media panel:
+    // that panel offers video and audio this action cannot open, cannot say which
+    // file was meant when several are chosen, and on macOS takes no type filter
+    // at all — so a person following the label met a dialog that contradicted it.
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/scene-picker-check.orproj'
+      ..companionInputPath = '/tmp/fixture-demo.ormotion.json';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Scene picker');
+
+    await tester.tap(find.byKey(const ValueKey('editor-tool-motion')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('motion-library-import-scene')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      picker.companionInputCalls,
+      1,
+      reason: 'the scene button must use the labelled scene dialog',
+    );
+    expect(picker.lastCompanionInputLabel, 'Motion scene');
+    expect(
+      picker.lastCompanionInputExtensions,
+      contains('json'),
+      reason: 'the dialog must be filtered to scene files',
+    );
+    // It must NOT have gone through the general media panel, which is the defect
+    // this test pins.
+    expect(
+      picker.mediaOpenCalls,
+      0,
+      reason: 'a scene is not media; the multi-select media panel is the wrong '
+          'dialog for a control that promises one scene file',
+    );
+  });
+
+  testWidgets('a non-scene file chosen for a scene names the requirement', (
+    tester,
+  ) async {
+    // A platform file dialog is a hint, not a guarantee: a person can still type
+    // a path or override the filter. The action must say what it needs instead of
+    // carrying a video into a scene reader.
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/scene-wrong-file.orproj'
+      ..companionInputPath = '/tmp/not-a-scene.mov';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Scene wrong file');
+
+    await tester.tap(find.byKey(const ValueKey('editor-tool-motion')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('motion-library-import-scene')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Choose a motion scene file (.ormotion.json).'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('a compact window reaches the tools through the dock sheet', (
     tester,
   ) async {

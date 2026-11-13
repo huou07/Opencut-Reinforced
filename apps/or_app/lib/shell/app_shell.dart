@@ -1401,19 +1401,29 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
-  /// Picks one `.ormotion.json` scene through the shared picker so a scene
-  /// authored by the CLI or an agent can be opened and edited in the canvas.
+  /// Picks one `.ormotion.json` scene so a scene authored by the CLI or an
+  /// agent can be opened and edited in the canvas.
+  ///
+  /// This asks the picker for a scene file rather than reusing the multi-select
+  /// media panel. The button is labelled "Open a scene file (.ormotion.json)",
+  /// and a media panel that accepts video and audio is the wrong dialog for that
+  /// promise: it offers files this action cannot open, it cannot be told which
+  /// one the person meant when several are chosen, and on macOS the media panel
+  /// takes no type filter at all. One labelled file dialog matches the control,
+  /// and the extension is still checked afterwards because a platform picker is
+  /// a hint, not a guarantee.
   Future<String?> _pickMotionScene() async {
     try {
-      final sources = await widget.projectFilePicker.openMediaSources();
-      final scenes = sources
-          .where((source) => source.toLowerCase().endsWith('.json'))
-          .toList(growable: false);
-      if (scenes.isEmpty) {
+      final source = await widget.projectFilePicker.openCompanionInput(
+        label: 'Motion scene',
+        extensions: const ['ormotion.json', 'json'],
+      );
+      if (source == null || source.isEmpty) return null;
+      if (!source.toLowerCase().endsWith('.json')) {
         _showUnavailable('Choose a motion scene file (.ormotion.json).');
         return null;
       }
-      return scenes.first;
+      return source;
     } on ProjectSafStorageException catch (error) {
       _showUnavailable(error.message);
       return null;
