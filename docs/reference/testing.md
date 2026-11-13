@@ -51,36 +51,32 @@ only when the host cannot create symlinks, so it runs on all three of these host
 A green `flutter test` on one host is therefore a statement about that host's test
 set. It is not a three-platform claim, and the two numbers must never be quoted as
 if one of them covered all three.
-- Export: inspect the artifact independently (`ffprobe`, decode), never the job
-  status.
 
-## Determinism rules
+### The Rust lane differs per host for a second, separate reason
 
-- Domain and CPU reference paths are deterministic; assert exact behaviour there.
-- GPU/image comparisons must not assume bit-identical pixels across backends:
-  use per-channel tolerance, max error, differing-pixel percentage or perceptual
-  thresholds as appropriate, and fail clearly on semantic regressions.
-- Preview and export golden cases verify the same edit semantics while allowing
-  different resolution, quality, scheduling and encoders.
-- No wall-clock dependence and no network in deterministic tests.
+`cargo test --workspace` also counts differently, and the cause is entirely
+different from the Flutter one — it is `#[cfg]` on test functions, not the runner's
+skip accounting. Measured at the end of this pass by listing every test name on
+each host and diffing the sets, not by comparing totals:
 
-## Widget-test trap: no real I/O inside `testWidgets`
+| Host | Tests discovered | Passed | Ignored | Source files absent |
+|---|---|---|---|---|
+| macOS | 996 | 964 | 32 | — |
+| Debian | 995 | 963 | 32 | 2 macOS socket-path tests |
+| Windows | 974 | 942 | 32 | 23 Unix-only tests |
 
-A `testWidgets` body runs inside fake async, so a real `dart:io` future — reading
-a settings file, writing a temp directory — never completes and the test hangs
-instead of failing. Anything the UI reads before showing a surface takes an
-injected seam: `EditorSettingsStore(loader:, saver:)` exists for exactly that,
-and `apps/or_app/test/widget_test.dart` builds an in-memory store so the export
-dialog opens. Injecting the user's real file, or awaiting `File` APIs in the test
-body, is a defect in the test, not the app.
+Every host discovers 32 ignored tests, so the ignored set is identical and the
+whole difference is in what is compiled at all. The diff is exact and short:
 
-## Fixtures
+- **macOS only, 2 tests** — `server::tests::macos_runtime_directory_*`, which
+  require `TMPDIR` and a bindable Unix socket path.
+- **Debian only, 1 test** — `android_media_io::tests::clear_and_final_capability_drop_close_the_actual_duplicate_fd`, gated `target_os = "linux"`.
+- **Windows only, 1 test** — `windows::tests::runtime_directory_descriptor_and_named_pipe_have_owner_only_dacls`, the Windows ACL counterpart.
+- **Absent on Windows, 23 tests** — the `cfg(unix)` set: SAF descriptor and seekable-IO cases (`android_media_io`, `seekable_io`, `software_decode`), symlink-reconciling cache tests, an OS-string path test, a symlink-refusing managed-input test, four `encoder::destination_tests` that make a folder refuse writes with `chmod`, and one IPC client test over a Unix socket.
 
-Use generated or lawfully reusable small fixtures. Real-media fixtures are pinned
-by exact source and licence. Do not commit generated media or model weights.
-
-## Related
-
-- [quality.md](quality.md)
-- [operations/verification.md](../operations/verification.md)
-- [operations/ui-harness.md](../operations/ui-harness.md)
+So the Windows number is not evidence that tests were lost or disabled. It is the
+same suite on a platform where `chmod`, symlinks and Unix sockets do not exist, and
+the difference is visible only because the audit diffed the test **names** per host
+instead of trusting one host's total. That is the rule this section exists to
+record: a per-host total is a claim about that host, and a cross-platform claim
+needs the sets.
