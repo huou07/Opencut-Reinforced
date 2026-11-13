@@ -110,6 +110,16 @@ def load_scenario(path: Path) -> dict:
         payload["name"] = path.stem
     if not isinstance(payload.get("steps"), list) or not payload["steps"]:
         raise ScenarioError(f"{path} has no steps")
+    hosts = payload.get("hosts")
+    if hosts is not None and (
+        not isinstance(hosts, list)
+        or not hosts
+        or any(host not in HARNESS_TARGETS for host in hosts)
+    ):
+        raise ScenarioError(
+            f"{path}: hosts must be a non-empty list drawn from "
+            + ", ".join(sorted(HARNESS_TARGETS))
+        )
     for index, step in enumerate(payload["steps"]):
         if not isinstance(step, dict) or not step.get("op"):
             raise ScenarioError(f"{path}: step {index} has no op")
@@ -193,6 +203,29 @@ def ensure_ui_apk() -> Path:
         f"no built UI harness APK at {apk}",
         "bash scripts/build_android_case_apks.sh apps/or_app/build/local-lanes/"
         "android-case-apks  # builds ui.apk with the other cases",
+    )
+
+
+# Every host this harness can drive. A scenario may narrow this with `hosts`.
+HARNESS_TARGETS = frozenset({"macos", "linux", "windows", "android"})
+
+
+def require_supported_host(payload: dict, target: str) -> None:
+    """Refuses a scenario on a host its own text says it cannot run on.
+
+    `speech-runtime-install` describes installing the speech engine on the hosts
+    whose package does not ship one, and says macOS is excluded because the
+    engine is inside the bundle there. Nothing enforced that, so a sweep ran it
+    on macOS, where no Install control exists, and it hung for four minutes
+    inside a download dialog before failing. A declaration the runner ignores is
+    worse than no declaration: it looks like coverage.
+    """
+    hosts = payload.get("hosts")
+    if hosts is None or target in hosts:
+        return
+    raise Blocked(
+        f"this scenario declares hosts={','.join(hosts)} and not {target}",
+        f"run it on one of {', '.join(hosts)} instead",
     )
 
 
@@ -773,6 +806,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
+        require_supported_host(payload, args.target)
         if args.target == "macos":
             return run_macos(payload, report_dir)
         if args.target == "linux":
