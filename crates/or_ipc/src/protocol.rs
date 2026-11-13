@@ -192,6 +192,7 @@ pub enum IpcErrorCode {
     ServerStateError,
     ProjectFileChanged,
     RecoveryRequired,
+    DestinationBusy,
     UnsavedChanges,
     EndpointUnavailable,
     UnsupportedPlatform,

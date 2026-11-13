@@ -144,7 +144,14 @@ pub(crate) fn atomic_replace_bytes(
 
     if let Err(error) = replace_file(&temporary_path, path) {
         let _ = fs::remove_file(&temporary_path);
-        return Err(ProjectStorageError::Replace(error));
+        // A transient code that survived every retry means the destination was
+        // busy for the whole window, which is a different thing from a bad path
+        // and deserves a message the user can act on.
+        return Err(if is_busy_replace_error(&error) {
+            ProjectStorageError::DestinationBusy(error)
+        } else {
+            ProjectStorageError::Replace(error)
+        });
     }
 
     sync_parent(parent).map_err(ProjectStorageError::DurabilityUncertain)
@@ -164,6 +171,14 @@ pub enum ProjectStorageError {
         source: io::Error,
     },
     Replace(io::Error),
+    /// The destination is held open by another program, so the atomic replace
+    /// could not land inside the retry window.
+    ///
+    /// Distinct from [`Self::Replace`] because the cause is actionable and the
+    /// raw Windows code is not: a sharing violation surfaces as
+    /// `ERROR_ACCESS_DENIED` (5), which reports itself as "Access is denied" and
+    /// sends the user to look at permissions that were never the problem.
+    DestinationBusy(io::Error),
     DestinationExists,
     Install(io::Error),
     DurabilityUncertain(io::Error),
@@ -185,6 +200,8 @@ impl fmt::Display for ProjectStorageError {
                 )
             }
             Self::Replace(error) => write!(formatter, "project file replacement failed: {error}"),
+            Self::DestinationBusy(_) => formatter
+                .write_str("the project file is open in another program; close it and save again"),
             Self::DestinationExists => {
                 formatter.write_str("a file already exists at the new project location")
             }
@@ -204,6 +221,7 @@ impl Error for ProjectStorageError {
         match self {
             Self::Io(error)
             | Self::Replace(error)
+            | Self::DestinationBusy(error)
             | Self::Install(error)
             | Self::DurabilityUncertain(error)
             | Self::TemporaryFile { source: error, .. } => Some(error),
@@ -375,6 +393,15 @@ pub(crate) fn is_transient_replace_failure(error: &io::Error) -> bool {
     matches!(error.raw_os_error(), Some(5) | Some(32))
 }
 
+/// Whether an exhausted replacement failure was the destination being busy.
+///
+/// Compiled everywhere because the error the caller builds has to name this case
+/// on every platform; only Windows produces these codes, so on other platforms it
+/// answers false and the raw `Replace` error stands.
+fn is_busy_replace_error(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(5) | Some(32))
+}
+
 /// Exponentially growing pause between replacement attempts, capped so the
 /// whole retry window stays inside a frame budget.
 #[cfg(any(windows, test))]
@@ -414,10 +441,10 @@ fn sync_parent(_parent: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        REPLACE_ATTEMPTS, create_temporary_file, is_transient_replace_failure, parent_directory,
-        replace_backoff, replace_file,
+        ProjectStorageError, REPLACE_ATTEMPTS, create_temporary_file, is_transient_replace_failure,
+        parent_directory, replace_backoff, replace_file,
     };
-    use std::{fs, path::PathBuf};
+    use std::{error::Error, fs, io, path::PathBuf};
     use uuid::Uuid;
 
     struct TestDirectory(PathBuf);
@@ -482,6 +509,13 @@ mod tests {
         // The window is only there to outlast a scanner's first pass, so it must
         // not become a visible stall when the destination really is locked.
         let total: std::time::Duration = (1..REPLACE_ATTEMPTS).map(replace_backoff).sum();
+        // Measured on the Windows host: 2+4+8+16 = 30 ms of backoff and about
+        // 1.1 ms of failed `MoveFileExW` calls, so the true wall is ~36 ms and a
+        // lock released at 35.9 ms already loses the save. The bound here is the
+        // retry budget, which must stay inside one frame at 30 fps (33.3 ms of
+        // *sleep* is what a user would feel as a stall); the wall figure lives in
+        // the lifecycle spec because it is what an outside observer measures.
+        assert_eq!(total, std::time::Duration::from_millis(30));
         assert!(
             total <= std::time::Duration::from_millis(40),
             "a locked project file must not stall a save for {total:?}"
@@ -491,6 +525,37 @@ mod tests {
             std::time::Duration::from_millis(16),
             "the backoff must stay capped"
         );
+    }
+
+    /// A destination that stays busy must say so, in words a user can act on.
+    ///
+    /// `MoveFileExW` reports a file held open elsewhere as `ERROR_ACCESS_DENIED`,
+    /// so the raw error reads "Access is denied" and sends the user to look at
+    /// permissions. Measured on Windows: a lock released 35.9 ms after the save
+    /// starts already fails, and the message the GUI showed was
+    /// "project file replacement failed: Access is denied. (os error 5)" while the
+    /// CLI showed "local IPC server state rejected the request" — the first
+    /// misleading, the second simply wrong. Both now come from this variant.
+    #[test]
+    fn an_exhausted_sharing_violation_names_the_real_cause() {
+        let mut busy = ProjectStorageError::DestinationBusy(io::Error::from_raw_os_error(5));
+        let message = busy.to_string();
+        assert!(
+            message.contains("open in another program"),
+            "the message must name the cause: {message}"
+        );
+        assert!(
+            !message.contains("denied"),
+            "a sharing violation is not a permission problem: {message}"
+        );
+        // The underlying error is still reachable for a bug report.
+        assert!(busy.source().is_some());
+        let _ = &mut busy;
+
+        // A genuinely permanent replacement failure keeps the raw detail, because
+        // the operating system's words are the only clue for that class.
+        let permanent = ProjectStorageError::Replace(io::Error::from_raw_os_error(3));
+        assert!(permanent.to_string().contains("replacement failed"));
     }
 
     #[test]

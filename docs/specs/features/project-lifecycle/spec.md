@@ -1,7 +1,7 @@
 # Specification — Project lifecycle
 
 Status: READY
-Last reviewed: 2026-11-11
+Last reviewed: 2026-11-13
 
 Scope: create, open, save, recover, close and relink — the contract that decides
 whether the user's work survives. Project-file structure is in
@@ -113,13 +113,37 @@ silently destroy it.
 - Atomic-replacement semantics are identical on all release hosts; only the cost
   differs.
 - Windows replacement is retried on `ERROR_ACCESS_DENIED` (5) and
-  `ERROR_SHARING_VIOLATION` (32) up to five attempts inside a 40 ms window,
-  because a scanner or the search indexer opens a freshly written `.orproj` for
-  a few milliseconds on its own schedule and `MoveFileExW` refuses while any
-  other handle holds the destination. Measured 2026-11-12: one gate run failed a
-  save with "Access is denied. (os error 5)" and four reruns were clean. Every
-  other failure is reported at once, so a genuinely read-only location still
-  fails immediately rather than after a pause.
+  `ERROR_SHARING_VIOLATION` (32) up to five attempts, because a scanner or the
+  search indexer opens a freshly written `.orproj` for a few milliseconds on its
+  own schedule and `MoveFileExW` refuses while any other handle holds the
+  destination. Measured 2026-11-12: one gate run failed a save with "Access is
+  denied. (os error 5)" and four reruns were clean. Every other failure is
+  reported at once, so a genuinely read-only location still fails immediately
+  rather than after a pause.
+  **The window is ~36 ms wall, not 40 ms** (measured 2026-11-13 on this host):
+  backoff is 2+4+8+16 = 30 ms of sleeping plus about 1.1 ms of five failed
+  `MoveFileExW` calls (single call min 0.19 / mean 0.22 / max 0.29 ms). A lock
+  released **35.9 ms** after the save starts already loses the save, and the
+  empirical boundary over 72 trials is `MAX_SUCCESS_OFFSET_MS=34.03` against
+  `MIN_FAILURE_OFFSET_MS=35.98`. Any test that calibrates to "40 ms" is wrong by
+  about 4 ms and will flake at the edge.
+  **The window is sufficient and must not be widened.** Against a real
+  adversarial holder it passes with margin: with Defender's on-access scan on the
+  destination, the longest observed un-replaceable stretch was **5.25 ms** over 6
+  rounds, and 5 000 unattended write-and-replace cycles produced **zero**
+  failures — about 6.5x margin against the 34 ms ceiling. Widening it would only
+  lengthen the stall a genuinely locked file causes.
+  **A destination that stays busy is reported as such.** When the retries are
+  exhausted the storage layer returns a distinct busy state, not the raw Windows
+  code, because `ERROR_ACCESS_DENIED` reads "Access is denied" and sends the user
+  to look at permissions that were never the problem. Every surface that can show
+  the failure maps it to "the project file is open in another program; close it
+  and save again": the in-process GUI, and — via a dedicated IPC code rather than
+  the generic server-state error, which was actively wrong — the `or` CLI over
+  `--attach`. Prove atomicity and preservation with: the original file still
+  opens and keeps its SHA-256 after every failed save, no temporary sibling is
+  left behind, and concurrent readers never observe a torn file (measured 24 198
+  reads over 60 saves with 15 contended, zero torn, zero undecodable).
 - Android SAF rebind exists and is not a release target; its recovery behaviour is
   `UNVERIFIED` on a physical device.
 
@@ -147,7 +171,7 @@ silently destroy it.
 | Criterion | Check | Kind |
 |---|---|---|
 | AC1 | `crates/or_core/tests/project_storage.rs::saves_and_loads_canonical_state_without_runtime_session_history`, `::application_timeline_commands_save_reopen_exactly_and_do_not_persist_history`; `scripts/ui_scenarios/save-reopen.json`, `reopen-twice.json` | integration + journey |
-| R2 | `crates/or_core/src/project_storage.rs::a_busy_destination_is_retried_but_a_permanent_failure_is_not`, `::the_replace_retry_window_stays_inside_one_frame` | unit |
+| R2 | `crates/or_core/src/project_storage.rs::a_busy_destination_is_retried_but_a_permanent_failure_is_not`, `::the_replace_retry_window_stays_inside_one_frame` (asserts the measured 30 ms of backoff), `::an_exhausted_sharing_violation_names_the_real_cause` (the busy variant's message names the cause and does not say "denied"; the permanent variant keeps the OS detail) | unit |
 | AC2, AC9 | `crates/or_core/tests/project_storage.rs::failed_replacement_preserves_destination_and_removes_the_temporary_sibling`, `::rejects_oversized_encoded_state_before_creating_a_temporary_file`, `::rejects_files_over_the_limit_before_decoding_them`, `::rejects_missing_files_and_does_not_create_missing_parent_directories` | integration |
 | AC3 | `crates/or_core/tests/project_recovery.rs::no_sidecar_inspects_none_and_apply_is_controlled`, `::valid_checkpoint_inspects_candidate_with_metadata_and_recovered_document`, `::dirty_timeline_commands_round_trip_through_recovery_snapshot_and_apply`; `apps/or_app/test/project_recovery_test.dart`, `apps/or_app/test/autosave_controller_test.dart` | integration + widget |
 | AC4, AC10 | `crates/or_ipc/tests/live_host.rs::dirty_host_refuses_implicit_shutdown_and_teardown_preserves_recovery_checkpoint`, `::explicit_session_discard_removes_its_checkpoint_before_shutdown`; `apps/or_app/test/widget_test.dart` | integration + widget |

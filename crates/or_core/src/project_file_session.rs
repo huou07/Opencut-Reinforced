@@ -20,6 +20,9 @@ pub enum ProjectFileSessionErrorCode {
     RecoveryRequired,
     ProjectFileChanged,
     DestinationExists,
+    /// The destination was held open by another program for the whole retry
+    /// window. Distinct from `StorageFailure` because the user can fix it.
+    DestinationBusy,
     StorageFailure,
 }
 
@@ -99,6 +102,7 @@ impl ProjectFileSessionErrorCode {
             Self::RecoveryRequired => "RECOVERY_REQUIRED",
             Self::ProjectFileChanged => "PROJECT_FILE_CHANGED",
             Self::DestinationExists => "DESTINATION_EXISTS",
+            Self::DestinationBusy => "DESTINATION_BUSY",
             Self::StorageFailure => "STORAGE_FAILURE",
         }
     }
@@ -344,6 +348,7 @@ fn check_recovery(path: &Path) -> Result<(), ProjectFileSessionError> {
 fn storage_error(error: ProjectStorageError) -> ProjectFileSessionError {
     let code = match &error {
         ProjectStorageError::DestinationExists => ProjectFileSessionErrorCode::DestinationExists,
+        ProjectStorageError::DestinationBusy(_) => ProjectFileSessionErrorCode::DestinationBusy,
         _ => ProjectFileSessionErrorCode::StorageFailure,
     };
     ProjectFileSessionError {

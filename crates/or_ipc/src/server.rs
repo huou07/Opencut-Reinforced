@@ -623,6 +623,7 @@ fn map_file_error(code: ProjectFileSessionErrorCode) -> IpcErrorCode {
         ProjectFileSessionErrorCode::RecoveryRequired => IpcErrorCode::RecoveryRequired,
         ProjectFileSessionErrorCode::ProjectFileChanged => IpcErrorCode::ProjectFileChanged,
         ProjectFileSessionErrorCode::DestinationExists => IpcErrorCode::ServerStateError,
+        ProjectFileSessionErrorCode::DestinationBusy => IpcErrorCode::DestinationBusy,
         ProjectFileSessionErrorCode::StorageFailure => IpcErrorCode::ServerStateError,
     }
 }

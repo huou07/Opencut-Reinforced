@@ -6215,6 +6215,9 @@ fn error_message_for_remote(code: IpcErrorCode) -> String {
         IpcErrorCode::ServerStateError => "local IPC server state rejected the request",
         IpcErrorCode::ProjectFileChanged => "the project file changed outside this session",
         IpcErrorCode::RecoveryRequired => "a recovery checkpoint needs explicit attention",
+        IpcErrorCode::DestinationBusy => {
+            "the project file is open in another program; close it and save again"
+        }
         IpcErrorCode::UnsavedChanges => "the session has unsaved changes",
         IpcErrorCode::EndpointUnavailable => "local IPC endpoint is unavailable",
         IpcErrorCode::UnsupportedPlatform => "local IPC is unsupported on this platform",
