@@ -2799,6 +2799,52 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'a clip whose media sits on an unloaded library page still names its file',
+    (tester) async {
+      // The library arrives one page at a time. Before the bridge carried the
+      // name on the clip, every clip outside the loaded page was drawn as
+      // `Media <id>`, which is an internal identifier a person must never see.
+      _setViewport(tester, const Size(1280, 800));
+      final gateway = _FakeProjectGateway()
+        ..initialTimelineTracks = const [
+          ProjectTimelineTrack(
+            trackId: 'paged-track',
+            kind: ProjectTimelineTrackKind.video,
+            clipCount: 1,
+          ),
+        ]
+        ..initialTimelineClips = {
+          'paged-track': [
+            ProjectTimelineClip(
+              clipId: 'paged-clip',
+              mediaId: 'media-on-another-page',
+              mediaName: 'narration-42.wav',
+              timelineStart: ProjectRationalTime(BigInt.zero, 1),
+              sourceStart: ProjectRationalTime(BigInt.zero, 1),
+              timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
+            ),
+          ],
+        };
+      await _mount(
+        tester,
+        gateway: gateway,
+        picker: _FakeProjectPicker()
+          ..savePath = '/tmp/paged-clip.orproj',
+      );
+      await _createProject(tester, 'Paged clip');
+      await tester.pumpAndSettle();
+
+      expect(find.text('narration-42.wav'), findsWidgets);
+      expect(
+        find.textContaining(RegExp(r'Media [0-9a-f]{8}')),
+        findsNothing,
+        reason: 'an internal media id reached the timeline',
+      );
+      expect(find.textContaining('media-on-another-page'), findsNothing);
+    },
+  );
+
   testWidgets('timeline clip exposes an executable semantic activation', (
     tester,
   ) async {
@@ -2816,6 +2862,7 @@ void main() {
           ProjectTimelineClip(
             clipId: 'semantic-clip',
             mediaId: 'semantic-media',
+            mediaName: 'mo1.wav',
             timelineStart: ProjectRationalTime(BigInt.zero, 1),
             sourceStart: ProjectRationalTime(BigInt.zero, 1),
             timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
@@ -2838,8 +2885,8 @@ void main() {
       reason: node.toStringDeep(),
     );
     for (final label in [
-      'Trim start of Media semantic',
-      'Trim end of Media semantic',
+      'Trim start of mo1.wav',
+      'Trim end of mo1.wav',
     ]) {
       final trim = tester.getSemantics(find.bySemanticsLabel(label));
       expect(
@@ -5667,6 +5714,7 @@ void main() {
     final clip = ProjectTimelineClip(
       clipId: 'compact-clip',
       mediaId: 'missing-media',
+      mediaName: 'compact.mp4',
       timelineStart: ProjectRationalTime(BigInt.one, 2),
       sourceStart: ProjectRationalTime(BigInt.zero, 1),
       timelineDuration: ProjectRationalTime(BigInt.from(2), 1),

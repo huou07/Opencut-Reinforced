@@ -8020,6 +8020,7 @@ impl SseDecode for crate::api::views::ProjectTimelineClipView {
         let mut var_clipId = <String>::sse_decode(deserializer);
         let mut var_contentKind =
             <crate::api::views::TimelineClipContentKindView>::sse_decode(deserializer);
+        let mut var_mediaName = <Option<String>>::sse_decode(deserializer);
         let mut var_playbackRate = <crate::api::views::RationalRateView>::sse_decode(deserializer);
         let mut var_reversed = <bool>::sse_decode(deserializer);
         let mut var_frozen = <bool>::sse_decode(deserializer);
@@ -8036,6 +8037,7 @@ impl SseDecode for crate::api::views::ProjectTimelineClipView {
         return crate::api::views::ProjectTimelineClipView {
             clip_id: var_clipId,
             content_kind: var_contentKind,
+            media_name: var_mediaName,
             playback_rate: var_playbackRate,
             reversed: var_reversed,
             frozen: var_frozen,
@@ -10619,6 +10621,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineClipVie
         [
             self.clip_id.into_into_dart().into_dart(),
             self.content_kind.into_into_dart().into_dart(),
+            self.media_name.into_into_dart().into_dart(),
             self.playback_rate.into_into_dart().into_dart(),
             self.reversed.into_into_dart().into_dart(),
             self.frozen.into_into_dart().into_dart(),
@@ -12518,6 +12521,7 @@ impl SseEncode for crate::api::views::ProjectTimelineClipView {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.clip_id, serializer);
         <crate::api::views::TimelineClipContentKindView>::sse_encode(self.content_kind, serializer);
+        <Option<String>>::sse_encode(self.media_name, serializer);
         <crate::api::views::RationalRateView>::sse_encode(self.playback_rate, serializer);
         <bool>::sse_encode(self.reversed, serializer);
         <bool>::sse_encode(self.frozen, serializer);

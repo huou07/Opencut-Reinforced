@@ -1892,21 +1892,21 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       name = switch (clip.contentKind) {
         ProjectTimelineClipContentKind.text => 'Text clip',
         ProjectTimelineClipContentKind.caption => 'Caption clip',
-        ProjectTimelineClipContentKind.media => 'Clip',
+        ProjectTimelineClipContentKind.media =>
+          clip.mediaName ?? _loadedMediaName(clip) ?? 'Clip',
       };
-      final mediaId = clip.mediaId;
-      if (mediaId != null) {
-        for (final item in widget.mediaItems) {
-          if (item.mediaId == mediaId) {
-            name = mediaDisplayName(item.sourceUri);
-            break;
-          }
-        }
-      }
     }
     final start = clockLabel(rationalSeconds(clip.timelineStart));
     final end = clockLabel(rationalSeconds(clip.timelineEnd));
     return '$name · $start – $end';
+  }
+
+  /// The name of a clip's media, when the library page on screen holds it.
+  String? _loadedMediaName(ProjectTimelineClip clip) {
+    final mediaId = clip.mediaId;
+    if (mediaId == null) return null;
+    final media = _findMedia(widget.mediaItems, mediaId);
+    return media == null ? null : mediaDisplayName(media.sourceUri);
   }
 
   void _duplicateSelectedClip() {
@@ -3533,13 +3533,20 @@ class _TimelineTrackLane extends StatelessWidget {
     final clipWidth = math.min(math.max(2.0, rawWidth), width - left);
     if (clipWidth <= 0) return const SizedBox.shrink();
     final mediaId = clip.mediaId;
+    // The preview artifact still comes from the loaded library page; only the
+    // name comes with the clip.
     final media = mediaId == null ? null : _findMedia(mediaItems, mediaId);
     final textLabel = (clip.text ?? '').replaceAll('\n', ' ');
     final title = switch (clip.contentKind) {
+      // The bridge names the media with the clip, so a clip whose file sits on
+      // a library page this screen has not loaded still reads `mo1.wav` rather
+      // than an identifier. The library is only consulted when the view did not
+      // carry a name, as in a gateway that predates the field.
       ProjectTimelineClipContentKind.media =>
-        media == null
-            ? 'Media ${mediaId == null ? '' : mediaId.substring(0, math.min(8, mediaId.length))}'
-            : mediaDisplayName(media.sourceUri),
+        clip.mediaName ??
+            (media == null
+                ? 'Clip'
+                : mediaDisplayName(media.sourceUri)),
       ProjectTimelineClipContentKind.text => 'Text: $textLabel',
       ProjectTimelineClipContentKind.caption => 'Caption: $textLabel',
     };
@@ -3644,7 +3651,7 @@ class _TimelineTrackLane extends StatelessWidget {
     final bodyInset = math.min(6.0, clipWidth / 2);
     final contentDetails = switch (clip.contentKind) {
       ProjectTimelineClipContentKind.media =>
-        'Media ID: ${mediaId ?? ''}\nSource range: ${clip.sourceStart?.canonical ?? ''} + ${clip.timelineDuration.canonical}',
+        '${clip.mediaName ?? 'Media'}\nSource range: ${clip.sourceStart?.canonical ?? ''} + ${clip.timelineDuration.canonical}',
       ProjectTimelineClipContentKind.text => 'Title: ${clip.text ?? ''}',
       ProjectTimelineClipContentKind.caption => 'Caption: ${clip.text ?? ''}',
     };

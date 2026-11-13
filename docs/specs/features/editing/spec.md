@@ -58,7 +58,10 @@ one validated command path with exact, comparable values.
 - **R11** Keyboard shortcuts MUST resolve through one shell `Shortcuts`/`Actions`
   map and MUST NOT fire while a text field has focus.
 - **R12** Timeline reads MUST be paged, with 100 clips per page and an explicit
-  "load more"; a page MUST NOT require loading subsequent pages.
+  "load more"; a page MUST NOT require loading subsequent pages. A clip's media
+  name MUST therefore arrive with the clip: a presentation layer that resolves
+  the name from the media library can only name what its loaded page holds, and
+  the fallback for everything else was an internal media id.
 - **R13** Undo MUST restore state, not replay inverse commands; a failed command
   MUST leave no history entry.
 - **R14** Freeze is one boolean on media content and MUST preserve the real
@@ -160,7 +163,7 @@ requirement is satisfied by a per-platform implementation.
 | AC8 | `crates/or_core/src/application/tests/history.rs` | unit |
 | AC9 | `crates/or_core/src/application/tests/history.rs` | unit |
 | R9, R10, R11 | `apps/or_app/test/shortcut_sheet_test.dart`, `apps/or_app/test/widget_test.dart`, `scripts/ui_scenarios/compact-editor-journey.json` | widget + journey |
-| R12 | `crates/or_core/src/application/tests/queries.rs` (bounded page) | unit |
+| R12 | `crates/or_core/src/application/tests/queries.rs` (bounded page); `crates/or_app_bridge/src/api/project.rs::media_display_name_tests` (a file URI, a percent-escaped name, a raw path on either separator, a source with no name) and the clip page view test asserting `media_name`; `apps/or_app/test/widget_test.dart` "a clip whose media sits on an unloaded library page still names its file" | unit + widget |
 
 ## Non-goals and rejected alternatives
 

@@ -8160,23 +8160,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectTimelineClipView dco_decode_project_timeline_clip_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return ProjectTimelineClipView(
       clipId: dco_decode_String(arr[0]),
       contentKind: dco_decode_timeline_clip_content_kind_view(arr[1]),
-      playbackRate: dco_decode_rational_rate_view(arr[2]),
-      reversed: dco_decode_bool(arr[3]),
-      frozen: dco_decode_bool(arr[4]),
-      mediaId: dco_decode_opt_String(arr[5]),
-      text: dco_decode_opt_String(arr[6]),
+      mediaName: dco_decode_opt_String(arr[2]),
+      playbackRate: dco_decode_rational_rate_view(arr[3]),
+      reversed: dco_decode_bool(arr[4]),
+      frozen: dco_decode_bool(arr[5]),
+      mediaId: dco_decode_opt_String(arr[6]),
+      text: dco_decode_opt_String(arr[7]),
       formatting: dco_decode_opt_box_autoadd_project_text_formatting_view(
-        arr[7],
+        arr[8],
       ),
-      timelineStart: dco_decode_rational_time_view(arr[8]),
-      timelineDuration: dco_decode_rational_time_view(arr[9]),
-      sourceStart: dco_decode_opt_box_autoadd_rational_time_view(arr[10]),
-      animated: dco_decode_bool(arr[11]),
+      timelineStart: dco_decode_rational_time_view(arr[9]),
+      timelineDuration: dco_decode_rational_time_view(arr[10]),
+      sourceStart: dco_decode_opt_box_autoadd_rational_time_view(arr[11]),
+      animated: dco_decode_bool(arr[12]),
     );
   }
 
@@ -10394,6 +10395,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_contentKind = sse_decode_timeline_clip_content_kind_view(
       deserializer,
     );
+    var var_mediaName = sse_decode_opt_String(deserializer);
     var var_playbackRate = sse_decode_rational_rate_view(deserializer);
     var var_reversed = sse_decode_bool(deserializer);
     var var_frozen = sse_decode_bool(deserializer);
@@ -10410,6 +10412,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return ProjectTimelineClipView(
       clipId: var_clipId,
       contentKind: var_contentKind,
+      mediaName: var_mediaName,
       playbackRate: var_playbackRate,
       reversed: var_reversed,
       frozen: var_frozen,
@@ -12408,6 +12411,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.clipId, serializer);
     sse_encode_timeline_clip_content_kind_view(self.contentKind, serializer);
+    sse_encode_opt_String(self.mediaName, serializer);
     sse_encode_rational_rate_view(self.playbackRate, serializer);
     sse_encode_bool(self.reversed, serializer);
     sse_encode_bool(self.frozen, serializer);

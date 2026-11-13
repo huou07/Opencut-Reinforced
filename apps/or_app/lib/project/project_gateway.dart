@@ -640,6 +640,7 @@ class ProjectTimelineClip {
     this.reversed = false,
     this.frozen = false,
     this.mediaId,
+    this.mediaName,
     this.text,
     this.formatting,
     required this.timelineStart,
@@ -658,6 +659,14 @@ class ProjectTimelineClip {
   /// Whether the clip holds one frame for its whole duration.
   final bool frozen;
   final String? mediaId;
+
+  /// The media file's own name, e.g. `mo1.wav`.
+  ///
+  /// The bridge sends it with the clip so the timeline never has to look the
+  /// media up: the library arrives one page at a time, and a clip whose media
+  /// sat on an unloaded page fell back to `Media <id>` — an internal
+  /// identifier a person must never be shown.
+  final String? mediaName;
   final String? text;
   final ProjectTextFormatting? formatting;
   final ProjectRationalTime timelineStart;

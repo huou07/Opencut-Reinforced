@@ -7,6 +7,9 @@ use crate::frb_generated::StreamSink;
 use crate::preview::PreviewRuntime;
 use crate::transcription::TranscriptionService;
 use flutter_rust_bridge::frb;
+use or_core::MediaSourceRef;
+#[cfg(target_os = "android")]
+use or_core::prepare_media_import_from_probe;
 use or_core::{
     ApplicationRequest, ApplicationResponse, AudioSettings, CacheArtifactKind, CaptionFileFormat,
     ClipContent, ClipId, ClipSettings, CommandEnvelope, EffectReference, ExportRequest,
@@ -25,13 +28,12 @@ use or_core::{
     inspect_project_recovery, parse_caption_file, prepare_media_import,
     prepare_media_import_with_probe,
 };
-#[cfg(target_os = "android")]
-use or_core::{MediaSourceRef, prepare_media_import_from_probe};
 use or_ipc::{
     ExportRequestHandler, LiveProjectHost, LiveProjectHostError, MotionMaterializeHandler,
     ProjectHostEvent, ProjectHostEventKind, TranscriptionRequestHandler,
 };
 use std::{
+    collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::Path,
@@ -734,7 +736,42 @@ impl ProjectHostHandle {
             .timeline_clip_page_v2
             .as_ref()
             .ok_or_else(unexpected_response_error)?;
-        Ok(timeline_clip_page_view(&result, page))
+        Ok(timeline_clip_page_view(&result, page, &self.media_names()))
+    }
+
+    /// Every library item's file name, keyed by media id.
+    ///
+    /// One paged read over the library is cheaper than resolving each clip's
+    /// title from the UI, which only holds the page it has loaded and therefore
+    /// showed `Media <id>` for everything else.
+    fn media_names(&self) -> HashMap<MediaId, String> {
+        let Ok(described) = self.host.describe() else {
+            return HashMap::new();
+        };
+        let mut names = HashMap::new();
+        let mut offset = 0usize;
+        loop {
+            let request = QueryEnvelope::media_list(
+                described.summary.project_id,
+                described.summary.project_instance_id,
+                offset,
+                or_core::MAX_MEDIA_PAGE_SIZE,
+            );
+            let Ok(result) = self.query(request) else {
+                break;
+            };
+            let Some(page) = result.media_page else {
+                break;
+            };
+            for item in &page.items {
+                names.insert(item.id(), media_display_name(item.source().uri()));
+            }
+            match page.next_offset {
+                Some(next) if next > offset => offset = next,
+                _ => break,
+            }
+        }
+        names
     }
 
     pub fn list_timeline_markers(
@@ -1789,6 +1826,31 @@ fn duration_label(duration: RationalTime) -> String {
     format!("{text} s")
 }
 
+/// The file's own name, from a source URI.
+///
+/// `file:///Users/me/Movies/mo1.wav` names `mo1.wav`; a URI with no path falls
+/// back to the whole string rather than to an identifier. This is the one place
+/// the bridge decides what a clip is called, so the timeline, the inspector and
+/// the library cannot disagree about it.
+fn media_display_name(source_uri: &str) -> String {
+    // A `file:` URI resolves to the path core itself reads, so a percent-escaped
+    // name (`my clip #2.mov`) is named the way the file is named. Anything else
+    // — an Android SAF document, a raw path — is split on both separators, which
+    // is what the media library has always done.
+    if let Ok(source) = MediaSourceRef::local_file(source_uri)
+        && let Ok(path) = source.to_file_path()
+        && let Some(name) = path.file_name()
+        && !name.is_empty()
+    {
+        return name.to_string_lossy().into_owned();
+    }
+    let normalized = source_uri.replace('\\', "/");
+    match normalized.rsplit('/').next() {
+        Some(name) if !name.is_empty() => name.to_owned(),
+        _ => source_uri.to_owned(),
+    }
+}
+
 fn media_item_view(item: &MediaItem) -> ProjectMediaItemView {
     let metadata = item.metadata();
     let video_details = metadata.streams().iter().find_map(|stream| match stream {
@@ -1957,13 +2019,18 @@ fn timeline_track_view(track: &TimelineTrackSummaryV2) -> ProjectTimelineTrackVi
 fn timeline_clip_page_view(
     result: &QueryResult,
     page: &TimelineClipPageV2,
+    media_names: &HashMap<MediaId, String>,
 ) -> ProjectTimelineClipPageView {
     ProjectTimelineClipPageView {
         project_id: result.summary.project_id.to_string(),
         project_instance_id: result.summary.project_instance_id.to_string(),
         project_revision: result.summary.project_revision.value(),
         track_id: page.track_id.to_string(),
-        items: page.items.iter().map(timeline_clip_view).collect(),
+        items: page
+            .items
+            .iter()
+            .map(|clip| timeline_clip_view(clip, media_names))
+            .collect(),
         total_count: u64::try_from(page.total_count).expect("bounded count fits in u64"),
         offset: u64::try_from(page.offset).expect("bounded offset fits in u64"),
         limit: u64::try_from(page.limit).expect("bounded limit fits in u64"),
@@ -1973,7 +2040,10 @@ fn timeline_clip_page_view(
     }
 }
 
-fn timeline_clip_view(clip: &TimelineClipState) -> ProjectTimelineClipView {
+fn timeline_clip_view(
+    clip: &TimelineClipState,
+    media_names: &HashMap<MediaId, String>,
+) -> ProjectTimelineClipView {
     let (content_kind, media_id, text, formatting, source_start) = match &clip.content {
         ClipContent::Media {
             media_id,
@@ -2006,6 +2076,10 @@ fn timeline_clip_view(clip: &TimelineClipState) -> ProjectTimelineClipView {
     ProjectTimelineClipView {
         clip_id: clip.clip_id.to_string(),
         content_kind,
+        media_name: media_id
+            .as_deref()
+            .and_then(|id| MediaId::from_str(id).ok())
+            .and_then(|id| media_names.get(&id).cloned()),
         playback_rate: rational_rate_view(clip.content.playback_rate()),
         reversed: clip.content.reversed(),
         frozen: clip.content.frozen(),
@@ -2962,7 +3036,9 @@ mod tests {
             limit: 5,
             next_offset: Some(9),
         };
-        let view = timeline_clip_page_view(&result, &clip_page);
+        let media_names =
+            std::collections::HashMap::from([(media_id, "narration/mo1.wav".to_owned())]);
+        let view = timeline_clip_page_view(&result, &clip_page, &media_names);
         assert_eq!(view.project_id, project_id.to_string());
         assert_eq!(view.project_instance_id, project_instance_id.to_string());
         assert_eq!(view.project_revision, 17);
@@ -2978,6 +3054,10 @@ mod tests {
             clip.media_id.as_deref(),
             Some(media_id.to_string().as_str())
         );
+        // A clip is named by its file, not by the id the library happens to
+        // have loaded a page of.
+        assert_eq!(clip.media_name.as_deref(), Some("narration/mo1.wav"));
+        assert_eq!(view.items[1].media_name, None);
         assert_eq!(
             clip.timeline_start,
             rational_time_view(RationalTime::new(3003, 1001).unwrap())
@@ -3346,6 +3426,54 @@ mod tests {
             unknown,
             TranscriptionResponse::Failure(failure) if failure.code == "PROPOSAL_UNAVAILABLE"
         ));
+    }
+}
+
+#[cfg(test)]
+mod media_display_name_tests {
+    use super::media_display_name;
+
+    #[test]
+    fn a_file_uri_is_named_by_its_file() {
+        assert_eq!(
+            media_display_name("file:///Users/me/Movies/narration/mo1.wav"),
+            "mo1.wav"
+        );
+        assert_eq!(
+            media_display_name("file:///home/huou/Videos/13.mp4"),
+            "13.mp4"
+        );
+    }
+
+    #[test]
+    fn a_percent_escaped_name_is_decoded() {
+        assert_eq!(
+            media_display_name("file:///Users/me/Movies/my%20clip%20%232.mov"),
+            "my clip #2.mov"
+        );
+        assert_eq!(
+            media_display_name("file:///Users/me/Movies/%E5%AA%92%E4%BD%93.mkv"),
+            "媒体.mkv"
+        );
+    }
+
+    #[test]
+    fn a_raw_path_is_named_on_either_separator() {
+        assert_eq!(
+            media_display_name("C:\\Users\\hp\\Videos\\13.mp4"),
+            "13.mp4"
+        );
+        assert_eq!(media_display_name("/Users/me/13.mp4"), "13.mp4");
+        assert_eq!(media_display_name("13.mp4"), "13.mp4");
+    }
+
+    #[test]
+    fn a_source_with_no_name_stays_whole_rather_than_becoming_an_identifier() {
+        assert_eq!(media_display_name(""), "");
+        assert_eq!(
+            media_display_name("content://com.android.providers/document/123"),
+            "123"
+        );
     }
 }
 

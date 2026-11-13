@@ -479,6 +479,13 @@ pub struct ExportCapabilityView {
 pub struct ProjectTimelineClipView {
     pub clip_id: String,
     pub content_kind: TimelineClipContentKindView,
+    /// The media file's own name, e.g. `mo1.wav`, for a media clip.
+    ///
+    /// The timeline draws its clip titles from this rather than looking the
+    /// media up in the library: the library arrives one page at a time, so a
+    /// clip whose media sat on an unloaded page fell back to `Media <id>`, and
+    /// a media id is an internal identifier a person must never be shown.
+    pub media_name: Option<String>,
     pub playback_rate: RationalRateView,
     /// True when the clip walks its source backwards.
     pub reversed: bool,

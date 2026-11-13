@@ -406,6 +406,7 @@ class RustProjectGateway implements ProjectGateway {
                     ProjectTimelineClipContentKind.caption,
                 },
                 mediaId: clip.mediaId,
+                mediaName: clip.mediaName,
                 text: clip.text,
                 formatting: clip.formatting == null
                     ? null

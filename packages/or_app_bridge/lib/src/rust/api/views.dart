@@ -899,6 +899,14 @@ class ProjectTimelineClipPageView {
 class ProjectTimelineClipView {
   final String clipId;
   final TimelineClipContentKindView contentKind;
+
+  /// The media file's own name, e.g. `mo1.wav`, for a media clip.
+  ///
+  /// The timeline draws its clip titles from this rather than looking the
+  /// media up in the library: the library arrives one page at a time, so a
+  /// clip whose media sat on an unloaded page fell back to `Media <id>`, and
+  /// a media id is an internal identifier a person must never be shown.
+  final String? mediaName;
   final RationalRateView playbackRate;
 
   /// True when the clip walks its source backwards.
@@ -917,6 +925,7 @@ class ProjectTimelineClipView {
   const ProjectTimelineClipView({
     required this.clipId,
     required this.contentKind,
+    this.mediaName,
     required this.playbackRate,
     required this.reversed,
     required this.frozen,
@@ -933,6 +942,7 @@ class ProjectTimelineClipView {
   int get hashCode =>
       clipId.hashCode ^
       contentKind.hashCode ^
+      mediaName.hashCode ^
       playbackRate.hashCode ^
       reversed.hashCode ^
       frozen.hashCode ^
@@ -951,6 +961,7 @@ class ProjectTimelineClipView {
           runtimeType == other.runtimeType &&
           clipId == other.clipId &&
           contentKind == other.contentKind &&
+          mediaName == other.mediaName &&
           playbackRate == other.playbackRate &&
           reversed == other.reversed &&
           frozen == other.frozen &&
