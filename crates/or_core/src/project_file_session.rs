@@ -330,8 +330,39 @@ impl ProjectFileSession {
         }
         save_project_file_atomic(&self.project_path, current_project).map_err(storage_error)?;
         self.last_saved_project = current_project.clone();
-        self.last_autosaved_project = None;
+        if let Some(autosaved) = self.last_autosaved_project.take() {
+            self.discard_superseded_checkpoint(&autosaved);
+        }
         Ok(())
+    }
+
+    /// Removes the checkpoint this save made redundant.
+    ///
+    /// The saved file now holds everything the snapshot held, so keeping the
+    /// snapshot only lets a later open report a stale recovery copy for a
+    /// project that was saved cleanly — the app's own litter read back as news.
+    /// Only this session's own snapshot is removed, identified by its project
+    /// and recovery revision after the save: a checkpoint another session wrote,
+    /// or one for another lineage, is not this save's to delete. A failed
+    /// cleanup leaves the save successful and the checkpoint in place, where the
+    /// next open reports it as stale and the person can discard it deliberately.
+    fn discard_superseded_checkpoint(&self, autosaved: &ProjectDocument) {
+        let is_this_session = match inspect_project_recovery(&self.project_path) {
+            // After the save the canonical file is at or past the snapshot, so
+            // this session's own checkpoint reads back as stale.
+            Ok(RecoveryInspection::Stale(metadata)) => {
+                metadata.project_id == autosaved.id()
+                    && metadata.recovery_revision == autosaved.revision()
+            }
+            Ok(RecoveryInspection::Candidate(candidate)) => {
+                candidate.recovery_project() == autosaved
+            }
+            Ok(RecoveryInspection::None | RecoveryInspection::Conflict { .. }) | Err(_) => false,
+        };
+        if !is_this_session {
+            return;
+        }
+        let _ = discard_project_recovery(&self.project_path);
     }
 }
 
@@ -691,6 +722,30 @@ mod tests {
     }
 
     #[test]
+    fn a_save_removes_the_snapshot_it_supersedes() {
+        let directory = TestDirectory::new();
+        let path = directory.project_path();
+        let base = document("A", 4);
+        save_project_file_atomic(&path, &base).unwrap();
+        let mut session = ProjectFileSession::open(&path).unwrap();
+        session.handle_application_request(rename(session.session(), "B"));
+        assert!(session.autosave_checkpoint().unwrap());
+        let checkpoint = directory.0.join(".sample.orproj.or-recovery");
+        assert!(checkpoint.is_file());
+
+        session.save().unwrap();
+
+        // The save now holds everything the checkpoint held, so the checkpoint
+        // is the app's own litter: a later open must not be told a stale
+        // recovery copy exists for a project that was saved cleanly.
+        assert!(!checkpoint.exists(), "the superseded checkpoint was kept");
+        assert!(matches!(
+            inspect_project_recovery(&path).unwrap(),
+            RecoveryInspection::None
+        ));
+    }
+
+    #[test]
     fn explicit_discard_removes_only_this_sessions_autosaved_checkpoint() {
         let directory = TestDirectory::new();
         let path = directory.project_path();
@@ -754,7 +809,7 @@ mod tests {
         );
         assert!(matches!(
             inspect_project_recovery(&path).unwrap(),
-            RecoveryInspection::Stale(_)
+            RecoveryInspection::None
         ));
     }
 
@@ -784,7 +839,7 @@ mod tests {
         );
         assert!(matches!(
             inspect_project_recovery(&path).unwrap(),
-            RecoveryInspection::Stale(_)
+            RecoveryInspection::None
         ));
     }
 
@@ -916,6 +971,28 @@ mod tests {
         let mut session = ProjectFileSession::open(&path).unwrap();
         session.handle_application_request(rename(session.session(), "C"));
         write_recovery_checkpoint(&path, &base, &recovery).unwrap();
+        assert_eq!(
+            session.save().unwrap_err().code(),
+            ProjectFileSessionErrorCode::RecoveryRequired
+        );
+        assert!(matches!(
+            inspect_project_recovery(&path).unwrap(),
+            RecoveryInspection::Candidate(_)
+        ));
+    }
+
+    #[test]
+    fn a_save_leaves_a_checkpoint_it_never_wrote_alone() {
+        let directory = TestDirectory::new();
+        let path = directory.project_path();
+        let base = document("A", 4);
+        let recovery = document("B", 5);
+        save_project_file_atomic(&path, &base).unwrap();
+        let mut session = ProjectFileSession::open(&path).unwrap();
+        // Another session's snapshot, not this session's: saving must not eat it.
+        write_recovery_checkpoint(&path, &base, &recovery).unwrap();
+        session.handle_application_request(rename(session.session(), "Local edit"));
+
         assert_eq!(
             session.save().unwrap_err().code(),
             ProjectFileSessionErrorCode::RecoveryRequired

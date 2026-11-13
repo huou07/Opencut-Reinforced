@@ -44,7 +44,10 @@ silently destroy it.
   and MUST be guarded by an exact-base check so a concurrent writer cannot be
   clobbered. A failed save MUST preserve the existing destination byte-for-byte.
 - **R3** Autosave MUST write only the recovery sidecar — every 30 s while dirty —
-  and MUST NOT overwrite the canonical project file.
+  and MUST NOT overwrite the canonical project file. A successful save MUST remove
+  the checkpoint it supersedes, so the app never reports its own saved litter as a
+  stale recovery copy. A checkpoint this session did not write is never removed by
+  a save.
 - **R4** Recovery inspection, apply and discard MUST be explicit user actions; the
   checkpoint MUST NOT be applied automatically on open.
 - **R5** Opening MUST validate stored media URIs without opening or probing the
@@ -173,13 +176,13 @@ silently destroy it.
 | AC1 | `crates/or_core/tests/project_storage.rs::saves_and_loads_canonical_state_without_runtime_session_history`, `::application_timeline_commands_save_reopen_exactly_and_do_not_persist_history`; `scripts/ui_scenarios/save-reopen.json`, `reopen-twice.json` | integration + journey |
 | R2 | `crates/or_core/src/project_storage.rs::a_busy_destination_is_retried_but_a_permanent_failure_is_not`, `::the_replace_retry_window_stays_inside_one_frame` (asserts the measured 30 ms of backoff), `::an_exhausted_sharing_violation_names_the_real_cause` (the busy variant's message names the cause and does not say "denied"; the permanent variant keeps the OS detail) | unit |
 | AC2, AC9 | `crates/or_core/tests/project_storage.rs::failed_replacement_preserves_destination_and_removes_the_temporary_sibling`, `::rejects_oversized_encoded_state_before_creating_a_temporary_file`, `::rejects_files_over_the_limit_before_decoding_them`, `::rejects_missing_files_and_does_not_create_missing_parent_directories` | integration |
-| AC3 | `crates/or_core/tests/project_recovery.rs::no_sidecar_inspects_none_and_apply_is_controlled`, `::valid_checkpoint_inspects_candidate_with_metadata_and_recovered_document`, `::dirty_timeline_commands_round_trip_through_recovery_snapshot_and_apply`; `apps/or_app/test/project_recovery_test.dart`, `apps/or_app/test/autosave_controller_test.dart` | integration + widget |
+| AC3 | `crates/or_core/src/project_file_session.rs::a_save_removes_the_snapshot_it_supersedes`, `::explicit_save_promotes_its_autosaved_snapshot_to_the_canonical_project`, `::explicit_save_promotes_newer_live_state_over_its_own_autosave_checkpoint`, `::a_save_leaves_a_checkpoint_it_never_wrote_alone`, `::stale_recovery_allows_open_and_save_without_sidecar_cleanup`; `scripts/ui_scenarios/autosave-checkpoint.json`, `recovery-apply.json`, `recovery-discard.json`; `crates/or_core/tests/project_recovery.rs::no_sidecar_inspects_none_and_apply_is_controlled`, `::valid_checkpoint_inspects_candidate_with_metadata_and_recovered_document`, `::dirty_timeline_commands_round_trip_through_recovery_snapshot_and_apply`; `apps/or_app/test/project_recovery_test.dart`, `apps/or_app/test/autosave_controller_test.dart` | integration + widget |
 | AC4, AC10 | `crates/or_ipc/tests/live_host.rs::dirty_host_refuses_implicit_shutdown_and_teardown_preserves_recovery_checkpoint`, `::explicit_session_discard_removes_its_checkpoint_before_shutdown`; `apps/or_app/test/widget_test.dart` | integration + widget |
 | AC5 | `crates/or_ipc/tests/live_host.rs::revision_conflicts_reach_the_direct_host_without_automatic_retry` | integration |
 | AC6 | `crates/or_core/tests/project_storage.rs` (open validates URIs without probing) | integration |
 | AC7 | `crates/or_core/tests/project_recovery.rs::recovery_v1_preserves_typed_text_clips_through_a_current_schema_snapshot_and_apply`, `::recovery_v1_sidecar_still_reads_nested_v1_projects_and_applies_at_the_current_schema`, `::recovery_v3_snapshot_inspects_applies_and_reloads_timeline_at_the_current_schema_without_revision_change` | integration |
 | AC8 | `crates/or_core/src/application/tests/media.rs` (relink keeps identity and references) | unit |
-| AC1, AC3 end to end | `scripts/ui_scenarios/save-reopen.json` | journey |
+| AC1, AC3 end to end | `scripts/ui_scenarios/save-reopen.json`, `scripts/ui_scenarios/autosave-checkpoint.json` | journey |
 
 ## Non-goals and rejected alternatives
 

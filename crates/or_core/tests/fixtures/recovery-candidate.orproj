@@ -1,0 +1,19 @@
+{
+  "format": "opencut-reinforced-project",
+  "schema_version": 11,
+  "project": {
+    "id": "54d60617-de1b-4392-b2db-a26eccbbbbe5",
+    "revision": 1,
+    "name": "Recovery candidate",
+    "media": [],
+    "timeline": {
+      "tracks": [],
+      "markers": [],
+      "sequence_frame_rate": {
+        "numerator": 30,
+        "denominator": 1
+      },
+      "sequence_canvas": null
+    }
+  }
+}

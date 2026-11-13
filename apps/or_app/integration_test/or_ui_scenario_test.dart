@@ -685,6 +685,34 @@ class _Runner {
         picker.next = '${step['next']}';
         result.detail = 'next pick: ${picker.next}';
         return;
+      case 'dir':
+        // What a journey can see on disk is the difference between the app
+        // saying it saved something and something being there. Recorded as
+        // evidence, never asserted by position.
+        final listing = _scenarioListing(step);
+        artifacts.writeJson('dir-${step['name'] ?? result.index}.json', {
+          'directory': artifacts.replacements.path,
+          'files': listing,
+        });
+        result.detail = listing.isEmpty ? 'directory is empty' : listing.join(', ');
+        return;
+      case 'expect_file':
+        if (!_scenarioHas(step)) {
+          throw _StepFailure(
+            'file_missing',
+            'no file matching ${step['name_regex']} is in the project directory',
+          );
+        }
+        result.detail = _scenarioListing(step).join(', ');
+        return;
+      case 'expect_no_file':
+        if (_scenarioHas(step)) {
+          throw _StepFailure(
+            'file_present',
+            'a file matching ${step['name_regex']} is still in the project directory',
+          );
+        }
+        return;
       case 'scroll':
         final finder = _requireFinder(step);
         await tester.drag(
@@ -992,6 +1020,28 @@ class _Runner {
     }
     return inline.isEmpty ? null : inline;
   }
+
+  /// The names beside the staged project, filtered to the step's regex when
+  /// it gives one. The project and its sidecar are the app's own files: the
+  /// harness reads the directory, it never writes there.
+  List<String> _scenarioListing(Map<String, Object?> step) {
+    final directory = Directory(artifacts.replacements.path);
+    if (!directory.existsSync()) return const [];
+    final pattern = step['name_regex'];
+    final regex = pattern == null ? null : RegExp('$pattern');
+    final names = [
+      for (final entry in directory.listSync())
+        if (entry.path.split(Platform.pathSeparator).last.isNotEmpty)
+          entry.path.split(Platform.pathSeparator).last,
+    ]..sort();
+    return [
+      for (final name in names)
+        if (regex == null || regex.hasMatch(name)) name,
+    ];
+  }
+
+  bool _scenarioHas(Map<String, Object?> step) =>
+      _scenarioListing(step).isNotEmpty;
 
   Finder _anyFinder(Map<String, Object?> step) {
     final selector = _selector(step);
@@ -1488,17 +1538,24 @@ class _FixturePicker extends FileSelectorProjectPicker {
     // media, which keeps the import path (picker -> Rust probe) real.
     String? copied;
     String? projectFixture;
+    String? recoveryFixture;
     for (final fixture in fixtures) {
       // `copy:` is the media an import picks; `input:` is the file a companion
-      // job's dialog answers, which may be a video rather than a scene.
+      // job's dialog answers, which may be a video rather than a scene;
+      // `recovery:` is the sidecar a crashed session leaves beside its project.
       final isInput = fixture.startsWith('input:');
-      if (!fixture.startsWith('copy:') && !isInput) continue;
-      final prefix = isInput ? 'input:' : 'copy:';
+      final isRecovery = fixture.startsWith('recovery:');
+      if (!fixture.startsWith('copy:') && !isInput && !isRecovery) continue;
+      final prefix = isRecovery ? 'recovery:' : (isInput ? 'input:' : 'copy:');
       final source = _fixtureSource(fixture.substring(prefix.length));
       if (!source.existsSync()) continue;
       // A copied `.orproj` fixture is the project the scenario opens; it lives
       // in the scenario directory so a save writes there, not into the
       // repository fixture.
+      if (isRecovery) {
+        recoveryFixture ??= source.path;
+        continue;
+      }
       if (source.path.toLowerCase().endsWith('.orproj')) {
         projectFixture ??= source.path;
         continue;
@@ -1538,6 +1595,11 @@ class _FixturePicker extends FileSelectorProjectPicker {
     project = '${directory.path}/scenario.orproj';
     if (projectFixture != null) {
       File(projectFixture).copySync(project);
+    }
+    // The sidecar is named after the project file it belongs to, so staging it
+    // under the project's own name is what a real crash leaves on disk.
+    if (recoveryFixture != null) {
+      File(recoveryFixture).copySync('${directory.path}/.scenario.orproj.or-recovery');
     }
   }
 

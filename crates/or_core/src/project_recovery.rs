@@ -436,7 +436,11 @@ fn decode_project_value(
     Ok(project)
 }
 
-fn recovery_sidecar_path(project_path: &Path) -> Result<PathBuf, ProjectRecoveryError> {
+/// The sidecar a project's recovery checkpoint lives in.
+///
+/// Exposed so a caller can notice that the checkpoint it may supersede is still
+/// the same file it read, instead of deleting whatever happens to be there.
+pub fn recovery_sidecar_path(project_path: &Path) -> Result<PathBuf, ProjectRecoveryError> {
     let target_name = project_path.file_name().ok_or_else(|| {
         ProjectRecoveryError::Io(io::Error::new(
             io::ErrorKind::InvalidInput,

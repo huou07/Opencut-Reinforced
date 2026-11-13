@@ -1,0 +1,135 @@
+{
+  "name": "recovery-apply",
+  "harness": "or_ui",
+  "description": "A session that crashed while dirty leaves a recovery sidecar beside its project. Opening the project asks first, applies the checkpoint when the person says Recover, paints the recovered timeline, and leaves no checkpoint behind, so opening again is a plain open.",
+  "precondition": "none; the sidecar is staged beside the staged project",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "fixtures": [
+    "copy:crates/or_core/tests/fixtures/recovery-candidate.orproj",
+    "recovery:crates/or_core/tests/fixtures/recovery-candidate.or-recovery"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-open-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Recovery checkpoint found",
+      "budget_ms": 30000
+    },
+    {
+      "op": "wait",
+      "text": "Saved revision: 1"
+    },
+    {
+      "op": "wait",
+      "text": "Recovery revision: 3"
+    },
+    {
+      "op": "shot",
+      "name": "checkpoint-offered"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Cancel",
+        "within": {
+          "type": "AlertDialog"
+        }
+      }
+    },
+    {
+      "op": "wait_absent",
+      "text": "Recovery checkpoint found"
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "projects-open-project"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-open-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Recovery checkpoint found",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Recover",
+        "within": {
+          "type": "AlertDialog"
+        }
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Marker Recovered edit at 1/1",
+      "budget_ms": 45000
+    },
+    {
+      "op": "shot",
+      "name": "recovered"
+    },
+    {
+      "op": "tree",
+      "name": "recovered"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "workspace-close"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Quick actions",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "closed"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^(home|projects)-open-project$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Marker Recovered edit at 1/1",
+      "budget_ms": 45000
+    },
+    {
+      "op": "expect_absent",
+      "text": "Recovery checkpoint found"
+    },
+    {
+      "op": "shot",
+      "name": "reopened-without-checkpoint"
+    },
+    {
+      "op": "tree",
+      "name": "reopened-without-checkpoint"
+    }
+  ]
+}

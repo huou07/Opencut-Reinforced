@@ -1,0 +1,63 @@
+{
+  "format": "opencut-reinforced-recovery",
+  "schema_version": 1,
+  "base_project": {
+    "format": "opencut-reinforced-project",
+    "schema_version": 11,
+    "project": {
+      "id": "54d60617-de1b-4392-b2db-a26eccbbbbe5",
+      "revision": 1,
+      "name": "Recovery candidate",
+      "media": [],
+      "timeline": {
+        "tracks": [],
+        "markers": [],
+        "sequence_frame_rate": {
+          "numerator": 30,
+          "denominator": 1
+        },
+        "sequence_canvas": null
+      }
+    }
+  },
+  "recovery_project": {
+    "format": "opencut-reinforced-project",
+    "schema_version": 11,
+    "project": {
+      "id": "54d60617-de1b-4392-b2db-a26eccbbbbe5",
+      "revision": 3,
+      "name": "Recovery candidate",
+      "media": [],
+      "timeline": {
+        "tracks": [
+          {
+            "id": "aaaaaaaa-5555-4000-8000-000000000001",
+            "kind": "video",
+            "state": {
+              "locked": false,
+              "visible": true,
+              "muted": false,
+              "solo": false
+            },
+            "clips": []
+          }
+        ],
+        "markers": [
+          {
+            "id": "bbbbbbbb-7777-4000-8000-000000000002",
+            "timeline_time": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "label": "Recovered edit"
+          }
+        ],
+        "sequence_frame_rate": {
+          "numerator": 30,
+          "denominator": 1
+        },
+        "sequence_canvas": null
+      }
+    }
+  }
+}

@@ -245,9 +245,13 @@ def stage_fixtures(payload: dict, report_dir: Path) -> None:
     staged: list[str] = []
     for fixture in fixtures:
         text = str(fixture)
-        # `input:` stages the file a companion job's dialog answers; the same
-        # bytes need staging because the app still reads them from disk.
-        prefix = "input:" if text.startswith("input:") else "copy:"
+        # `input:` stages the file a companion job's dialog answers and
+        # `recovery:` stages the sidecar a crashed session leaves beside its
+        # project; both need staging because the app still reads them from disk.
+        prefix = next(
+            (name for name in ("input:", "recovery:", "copy:") if text.startswith(name)),
+            "copy:",
+        )
         if text.startswith(prefix):
             source = Path(text[len(prefix) :])
             if not source.is_absolute():
