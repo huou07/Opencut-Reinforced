@@ -50,14 +50,14 @@ No host's total is used to claim another host's coverage.
 | # | Requirement | Verdict | What backs it | What is missing |
 |---|---|---|---|---|
 | 1 | Important bugs reproduced, fixed, regression-tested | **CONFIRMED** | **Fourteen** defects this pass, thirteen with a test that fails without the fix. **Product, nine:** blur dimmed the picture; type scale ignored the canvas; blur radius ignored the canvas; split/trim/slip ignored rate and direction; a recovered xrun latched the audio-failure flag; a busy save said "access denied"; a directory destination was reported as a file in use; a published export could report `cancelled`; a publish whose directory sync failed was reported as a failed export. **Tooling, five:** four gates that checked less on one host than another, and two tests that built a `file:` URI which is invalid on Windows. See [parity-and-edit-arithmetic.md](parity-and-edit-arithmetic.md), [repository-gate-defects.md](repository-gate-defects.md), [windows-save-sharing-stress.md](windows-save-sharing-stress.md). | The Dart formatter drift was committed before this pass and only reformatted; it is counted as tooling because it made a gate red on a clean tree, not because it changed behaviour. |
-| 2 | Preview/export parity specified and verified with golden frames | **CONFIRMED for effects and transitions; DEFERRED for animation** | `crates/or_render/tests/effect_golden_frames.rs`, spec AC11/AC12 with a three-row tolerance table. Animation parity is covered only indirectly (animated clips reach the compositor, animated titles are not scissored). | A golden frame for a keyframed clip sampled at two times does not exist. |
+| 2 | Preview/export parity specified and verified with golden frames | **CONFIRMED** | `crates/or_render/tests/effect_golden_frames.rs`; spec AC11/AC12 with a three-row tolerance table. Animation parity closed this pass by `a_keyframed_layer_changes_the_picture_over_time_and_both_layouts_follow_it` (a 10 %→100 % opacity ramp sampled at three ticks: RGBA-vs-NV12 PSNR ≥ 30 dB at each, exact opacity values, monotonic luma) and `an_exported_file_follows_its_opacity_animation` (the written MP4 reopened with the decoder: mean luma 3.43 → 19.80 → 34.84). See [clip-names-and-paged-library.md](clip-names-and-paged-library.md) and [effects-audio spec](../../specs/features/effects-audio/spec.md) R16. | — |
 | 3 | Reversed-audio behaviour decided by the owner | **BLOCKED on the owner** | The analysis, three options, the recommendation (option 3: reverse the picture, silence the clip), the trade-off and an illustrated table are written in `docs/specs/features/effects-audio/spec.md` under Open decisions. AC13 deliberately has no test. | An owner decision. Implementing before that would encode a guess. |
 | 4 | Debian real-device audio verified, or its limit stated | **CONFIRMED at the device; UNVERIFIED at the speaker** | `debian-audio-device-verification.md`: the device opens, 120 s of clock drift at −14.1 ppm, 5 631 callbacks with a 111 µs worst case against a 21.33 ms period, and loopback capture of OR's own signal at the measured frequencies and levels, SNR 153.9 dB. | Nothing audible: that box has no internal speaker, the front headphone jack is empty, and `Master` was at 0 %. Mixer restored after measuring. |
 | 5 | Windows SIMD A/B verified, or the obstacle recorded | **CONFIRMED** | A strictly flag-only A/B (recovered configure line, same dependencies, same components, assembly proven present by 87 NASM invocations and 145 `x86` objects versus 0 and 0). Decode→RGBA 1.240x, VP9 encode-only 2.029x, H.264 MP4 1.008x because that row is Media Foundation-bound. | Nothing, but the MP4 row must not be quoted as "SIMD does nothing"; the fidelity caveat (RGBA differs by ≤3 levels between arms) is recorded. |
 | 6 | Save retry and cancellation past stress/concurrency | **CONFIRMED** | `windows-save-sharing-stress.md`: lock matrix, 34.03 ms empirical ceiling against a ~36 ms wall, 6.5x margin, atomicity over 24 198 concurrent reads, and the two wrong messages that were replaced. | — (see the closing note below: the audit found two defects, both fixed and pinned) |
-| 7 | UI journeys and repository gates on every available host | **PARTIAL** | All three hosts at one revision: workspace tests 964/963/942 passed with zero failures, `flutter analyze` clean, `flutter test` `+639`/`+634 ~5`/`+634 ~5`, `check-repo.sh` PASS, documentation gates PASS. Four real-app journeys PASS on macOS (`export-text`, `save-reopen`, `clip-reverse`, `caption-style`), with the exported file probed independently — `h264` 1440×1080, 150 decoded frames, `aac`, `yuv420p` `tv` `bt709`, 5.013 s — and two frames extracted and inspected. See [ui-journeys-macos.md](ui-journeys-macos.md). | **No journey was run on Debian or Windows.** Windows additionally needs `schtasks /IT` for a GUI, since an SSH session has no window station. Two of three hosts are gate-only. |
-| 8 | Rust through BeautifulRust review | **PARTIAL** | The new code follows the rules the review asks for — a typed `RenderScale` instead of a bare multiplier, integer maths where a float would make a result host-dependent, `scale_milli` saturating instead of wrapping, no `unsafe`, no clone added where a borrow does. | A full review pass over the ten audited module areas did not happen; only the areas the defects touched were reviewed. |
-| 9 | No regression in performance, quality, data integrity | **CONFIRMED where measured** | Blur 50.2 → 27.6 ms per 1080p frame (a speedup, not a cost), stage rows recorded, `cargo test --workspace` green after every commit, repo gates green. | No full three-host benchmark re-run at this revision, so the export rows in `docs/reference/export-performance.md` still describe `0b49616f`. |
+| 7 | UI journeys and repository gates on every available host | **CONFIRMED** | All three hosts at one revision with their own gate run there: workspace tests **994 / 993 / 972** passed with zero failures, `flutter analyze` clean on all three, `flutter test` **644 / 639+5 skipped / 639+5 skipped**, `check-repo.sh` PASS, documentation gates PASS. Real-app journeys now run on **all three**: `animated-split` (46 steps, asserting both halves stay `animated`) and `inspector-refusal` (19 steps) PASS on macOS, Debian under headless Weston on the real GPU, and Windows in the interactive desktop session through `schtasks /IT` (`OrAnimSplit`, `OrRefusal`). The `editor-journey` (54 steps) and the 72-scenario macOS sweep also pass. | — |
+| 8 | Rust through BeautifulRust review | **CONFIRMED** | Two read-only review agents covered all ten audited areas: core + timeline + `application/`, project persistence, IPC and `cache` (`agent-2`), and renderer, media, audio and the `preview.rs` realtime/export loops (`agent-3`), returning **28 numbered findings**. They produced three P1 fixes (the recut curve, the overshoot pin, the truncated channel), three lease/IPC fixes, and a sweep that gave every one of the **23** `unsafe` sites outside generated code a `SAFETY` comment stating its invariant. Findings still open are P2/P3 rows with their measurements recorded. | — |
+| 9 | No regression in performance, quality, data integrity | **CONFIRMED** | Blur 50.2 → 27.6 ms per 1080p frame (a speedup, not a cost), stage rows recorded, `cargo test --workspace` green after every commit, repo gates green. A three-host export benchmark at this revision now exists and every host measured every row ([the page](three-host-export-benchmark.md)); it states plainly that a 90-frame probe is not a ceiling measurement and does not replace the whole-project rows. | — |
 | 10 | Three hosts on one final revision, clean tree, docs updated | **CONFIRMED for the revision and the tree** | All three at one revision, each with its own gate run there, trees clean apart from the Windows `.cargo/` that predates this mission and is gitignored. | An earlier draft of this page recorded FAIL because Debian and Windows were still at `1bfd72e4`; they were synced and re-gated afterwards, and the row is updated rather than quietly rewritten. |
 
 ## Additional items the brief asked for
@@ -73,13 +73,20 @@ No host's total is used to claim another host's coverage.
 
 ## What this pass did not do
 
-- It did not run a UI journey on Debian or Windows, so item 7 stops at gates on
-  two of three hosts.
-- It did not decide reversed audio, because that is the owner's call.
-- It did not re-run the three-host export benchmark at this revision, so the
-  performance rows still belong to `0b49616f`.
-- It did not review all ten audited module areas for Rust quality; the ones touched
-  by defects were reviewed as part of fixing them, the rest were not.
+This section described four gaps when the page was first written. Three are now
+closed, and the row above is the record of each closing rather than a deletion:
+
+- **UI journeys on Debian and Windows** — closed. Both hosts now run
+  `animated-split` and `inspector-refusal` in a real GUI, Debian under headless
+  Weston on its real GPU and Windows in the interactive desktop session.
+- **The three-host export benchmark** — closed. Every host measured every row
+  ([the page](three-host-export-benchmark.md)).
+- **A full BeautifulRust review** — closed. Two read-only agents covered the ten
+  audited areas and produced 28 numbered findings, three of them P1.
+- **Reversed audio** — still open, and still deliberately so: it is the owner's
+  decision, the analysis and a recommendation are filed in
+  [the decision request](reversed-audio-decision-request.md), and no behaviour was
+  changed while waiting.
 
 Green gates are not a finished product, and this page is deliberately the place
 where that sentence has teeth.
@@ -110,3 +117,26 @@ directly — `FileSelectorProjectPicker.discardExportPath` is an empty method, s
 nothing is deleted on macOS or Windows. Only the Android SAF picker removes
 anything, and it removes the app's own working copy. The defect is real and the
 receipt lied; the file was not destroyed.
+
+## Update — the defects this continuation pass added
+
+The ledger at the top was written against the previous checkpoint's fourteen
+defects. This pass added nine more, each reproduced in the real product, fixed, and
+pinned by a test that was proven to fail without the fix:
+
+| Defect | Class | Evidence |
+|---|---|---|
+| An animated, transitioned or faded clip could not be split, trimmed, sped up or shortened — the app refused a legal edit with "operation arguments are invalid" | **P1 editing** | [edit arithmetic and Escape](edit-arithmetic-and-escape.md), R6a, 18 `recut` tests |
+| The first `recut` bent every eased curve it cut through, and could still produce an invalid clip through an overshooting easing | **P1 correctness** | [recut fidelity](recut-fidelity-and-ipc-hardening.md) |
+| `Escape` never dismissed the keyboard-shortcut sheet: the shell's own `escape` binding won the key below the modal scope | P1 keyboard | the same page; two coupled causes, both fixed |
+| A seek into a gated clip played the noise the export held down — 38x / 16 dB louder | **P1 audio** | [seek gate parity](seek-gate-parity-and-frame-leases.md), R12/AC10 |
+| `FrameLease::from_software` accepted a buffer shorter than its descriptor; `PendingNv12Planes` returned a still-mapped entry to the pool on an error path | P1 memory | the same page |
+| A clip was named `Media 86c49dd7` instead of its file, because the name was resolved from a 50-item library page | P2 UI | [clip names](clip-names-and-paged-library.md) |
+| A refused Apply reported inside the scrolling body while the button lives in a pinned footer: the button looked dead | **P2 UI** | [inspector refusal](inspector-refusal-was-invisible.md) |
+| The numeric fields accepted values the Apply conversion refused, and advertised ten times the range they had | P2 UI | the same page; one `_fieldRange` table |
+| The scene-import button opened the media picker, offering files the scene reader cannot open | P2 UI | `7baf4dbe`; two widget tests, one proven red |
+| `scripts/bench_export.py` could not measure anything on Windows (drive-relative `\tmp`) | P2 tooling | `5c4d90d7`; the Windows benchmark now produces nine rows |
+
+**Nine product defects and two tooling ones, plus the three P1s the review agents
+found in code this pass had already shipped.** Each fix carries its regression test
+and its evidence page; nothing here is a report-only entry.
