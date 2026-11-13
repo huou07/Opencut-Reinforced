@@ -70,6 +70,31 @@ int? _pixelsToMilliPixels(String text) {
   return milli <= 128000 ? milli : null;
 }
 
+/// The range a numeric inspector field shows and accepts, in the field's own
+/// units -- percents for a percentage, degrees for an angle.
+///
+/// One table, because the input formatter and the Apply-time conversion used to
+/// disagree: the field allowed a value the conversion then refused, so `X (%)`
+/// kept `-20000` while Apply silently declined to write it. The stored units are
+/// milli-values, so a percent range of ±10 000 is ±100 000 milli-canvas, and the
+/// field has to say the same number the conversion enforces.
+(int, int) _fieldRange(String key) => switch (key) {
+  'x' || 'y' => (-10000, 10000),
+  'scale_x' || 'scale_y' => (1, 10000),
+  'rotation' => (-360, 360),
+  'anchor_x' ||
+  'anchor_y' ||
+  'crop_left' ||
+  'crop_top' ||
+  'crop_right' ||
+  'crop_bottom' ||
+  'opacity' => (0, 100),
+  'brightness' => (-100, 100),
+  'contrast' || 'saturation' => (0, 400),
+  'blur' => (0, 128),
+  _ => (-1000, 1000),
+};
+
 class EditorInspectorPanel extends StatefulWidget {
   const EditorInspectorPanel({
     super.key,
@@ -783,20 +808,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     final expression = RegExp(
       signed ? r'^-?\d{0,7}(?:\.\d{0,3})?$' : r'^\d{0,7}(?:\.\d{0,3})?$',
     );
-    final limit = switch (key) {
-      'x' || 'y' => 100000,
-      'rotation' => 360000,
-      'scale_x' || 'scale_y' => 100000,
-      'brightness' => 1000,
-      'blur' => 128000,
-      'contrast' || 'saturation' => 4000,
-      _ => 10000,
-    };
-    final minimum = switch (key) {
-      'x' || 'y' || 'rotation' => -limit,
-      'scale_x' || 'scale_y' => 1,
-      _ => 0,
-    };
+    final (minimum, limit) = _fieldRange(key);
     return TextField(
       key: ValueKey('inspector-visual-$key'),
       controller: _fields[key],

@@ -1,7 +1,7 @@
 {
   "name": "inspector-refusal",
   "harness": "macos",
-  "description": "Pressing Apply with a value the inspector refuses must say why on screen, next to the button that refused, without the person having to discover that the inspector scrolls. The clearing half is the widget test 'an out-of-range Apply says so next to the button that refused'.",
+  "description": "A field the inspector cannot convert when Apply is pressed must say why on screen, next to the button that refused, without the person having to discover that the inspector scrolls. The clearing half is the widget test 'an Apply that cannot convert a field says so next to the button'.",
   "fixtures": [
     "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
   ],
@@ -88,7 +88,7 @@
       "selector": {
         "key": "inspector-visual-x"
       },
-      "value": "-20000"
+      "value": "."
     },
     {
       "op": "tap",

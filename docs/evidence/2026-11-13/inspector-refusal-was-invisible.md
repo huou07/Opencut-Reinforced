@@ -49,17 +49,32 @@ that produced it are in one glance.
   "moved off screen".
 - `flutter analyze` clean; `flutter test` 644 passed.
 
-## A second thing this exposed
+## The second half: the field allowed what the conversion refused
 
-The numeric fields and the Apply-time conversion disagree about bounds. The input
-formatter for `x`/`y` allows ±100000, while `_percentToMilli` bounds the *milli*
-value to ±100000, i.e. ±10000 in the field's own percent units. So the field happily
-keeps `-20000` and the conversion refuses it — which is how this defect became
-reachable at all, and it means a person can type a value the UI accepted and watch
-Apply reject it.
+The message was only one of two defects. The numeric fields and the Apply-time
+conversion disagreed about bounds: the input formatter for `x`/`y` allowed
+±100000 (in percent units) while `_percentToMilli` bounds the *milli* value to
+±100000, i.e. ±10000 percent. So the field kept `-20000`, the clip's own limit, and
+the conversion refused it — a person could type a value the UI had explicitly
+accepted and watch Apply decline it. The helper text under each field said the
+same wrong number, so the field told the person a range it did not have.
 
-That mismatch is worth closing, but it is a behaviour change to the field contract
-rather than a message placement, and the refusal is now at least audible and
-visible. Recorded here rather than fixed in the same commit so the two changes can
-be judged separately; the regression test pins the current, now-honest behaviour
-(`-20000` is accepted by the field, refused by Apply, and said so).
+`_fieldRange(key)` is now the single table both the formatter and the helper text
+read, expressed in the field's own units: position ±10000 %, scale 1–10000 %,
+rotation ±360°, anchors/crops/opacity 0–100 %, brightness ±100 %, contrast and
+saturation 0–400 %, blur 0–128 px. A value outside that range never reaches the
+field, and the range shown under it is the range enforced.
+
+What still reaches Apply is text that is incomplete rather than out of range — a
+lone `.` — and that is now the case the regression test drives: the formatter
+allows it while typing, `_readSettings` cannot convert it, and the message appears
+above the button.
+
+## Sequencing note
+
+The two halves were committed separately on purpose: moving the message is a
+presentation fix that cannot change any command, while the range table changes what
+the fields accept. The first commit's journey and test used `-20000` as the refused
+value and pinned the then-current behaviour; the second changed that to `.` and
+asserted the field itself now refuses `-20000`. Both statements were true when
+written, and the final tree carries only the second.

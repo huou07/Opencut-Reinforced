@@ -3057,7 +3057,7 @@ void main() {
   });
 
   testWidgets(
-    'an out-of-range Apply says so next to the button that refused',
+    'an Apply that cannot convert a field says so next to the button',
     (tester) async {
       // The message used to render at the end of the scrolling body while Apply
       // stayed pinned in the footer, so pressing Apply with a bad value moved
@@ -3093,11 +3093,40 @@ void main() {
       await tester.pumpAndSettle();
 
       final before = gateway.updateVisualSettingsCalls;
-      // The field accepts -20000; the percent-to-milli conversion is what
-      // refuses it (the position bound is 100000 milli-canvas, i.e. 10000 %).
+      // The field itself now enforces the range the conversion enforces, so a
+      // typed value the clip cannot hold never lands in the field at all: this
+      // is the half of the defect the range table closed. What remains is that
+      // a refused Apply says why where the person is looking.
       await tester.enterText(
         find.byKey(const ValueKey('inspector-visual-x')),
         '-20000',
+      );
+      expect(
+        tester
+            .widget<TextField>(
+              find.byKey(const ValueKey('inspector-visual-x')),
+            )
+            .controller!
+            .text,
+        '0',
+        reason: 'an out-of-range keystroke must not reach the field',
+      );
+      // A lone decimal point is text the formatter lets through while typing,
+      // and `_readSettings` cannot turn it into a number: the refusal the field
+      // cannot pre-empt because it is incomplete rather than out of range.
+      await tester.enterText(
+        find.byKey(const ValueKey('inspector-visual-x')),
+        '.',
+      );
+      expect(
+        tester
+            .widget<TextField>(
+              find.byKey(const ValueKey('inspector-visual-x')),
+            )
+            .controller!
+            .text,
+        '.',
+        reason: 'an unfinished number is allowed while typing',
       );
       await tester.tap(find.byKey(const ValueKey('inspector-visual-apply')));
       await tester.pumpAndSettle();
