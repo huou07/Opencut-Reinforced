@@ -65,6 +65,14 @@ project the scenario opens (copied to `scenario.orproj` in the scenario
 directory, so a save never writes into the repository fixture); other `copy:`
 fixtures are media.
 
+**One file per picker answer.** The harness picker stub returns exactly one staged
+file from `openMediaSources()`, so a scenario can import one file per gesture even
+though the real picker is multi-select. A journey that needs a video and an audio
+clip on two tracks therefore cannot be written against this stub; it is a limit of
+the stand-in, not of the product, and the multi-select path itself is covered by
+`apps/or_app/test/widget_test.dart` ("Import Media adds each selected source through
+the gateway").
+
 `assistant-panel` covers the assistant the harness can actually judge: the panel
 connects, the empty state and composer appear, a turn is sent. `assistant-edit`
 adds what only a live provider can answer — the reply and the edit it makes — so
