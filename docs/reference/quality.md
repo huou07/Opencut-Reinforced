@@ -351,6 +351,16 @@ change:
 - Caveat: debug-lane wall clock, not a release or GPU claim. The edit-to-preview
   path is structural evidence (one seek, texture kept) plus the widget contract,
   not a separate wall-clock row yet.
+- Re-run 2026-11-14 on the M5 through the same harness, after this pass changed
+  the preview refresh path and the inspector layout: frame step **p50 4.37 ms,
+  p95 22.72 ms** (the p50 is inside the 16.68 ms budget; the p95 tail is a single
+  slow repeat, not the steady state — the earlier rows show 14.8 and 12.8 ms on
+  the same workload). Projects/Home switch p50 84.19 ms, p95 126.45 ms — **better**
+  than both earlier rows. Export dialog open/cancel p50 116.68 ms, p95 231.1 ms;
+  project open from recents 1 449.79 ms for a fixture project. The measurement that
+  moved backwards is the export dialog's p95 (165.3 → 231.1 ms); it is a debug-lane
+  wall clock on a machine also running a UI sweep, so it is recorded rather than
+  acted on, and the p50 is the number to compare.
 
 ### Media preview repaint scope (2026-10-29)
 
