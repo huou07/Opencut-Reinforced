@@ -5920,6 +5920,190 @@ mod desktop {
             );
         }
 
+        /// The exported FILE follows a keyframed opacity ramp, measured by
+        /// decoding the file back.
+        ///
+        /// Every other animation check in the tree stops at the renderer: they
+        /// prove the compositor was handed the right opacity, not that the
+        /// encoder wrote the frames it was handed. A pipeline that dropped the
+        /// animated settings between the compositor and the writer — or reused one
+        /// rendered frame for every output frame, which is a real shape of defect
+        /// in a render-ahead loop — would pass all of them and still ship a video
+        /// that does not fade. This decodes the written MP4 at three timestamps and
+        /// asserts the picture gets brighter in the order the curve says.
+        #[test]
+        #[ignore = "encodes with the codec-enabled FFmpeg profile; run with the lane's helper"]
+        fn an_exported_file_follows_its_opacity_animation() {
+            let directory =
+                std::env::temp_dir().join(format!("or-export-animation-{}", std::process::id()));
+            std::fs::create_dir_all(&directory).expect("scratch directory");
+            let destination = directory.join("animated.mp4");
+            let _ = std::fs::remove_file(&destination);
+
+            let project = or_core::ProjectDocument::new("animated export");
+            let rate = RationalRate::new(24, 1).expect("rate");
+            let duration = RationalTime::new(1, 1).expect("duration");
+            // One title over black, ramping from 10 % to 100 % opacity over the
+            // second the file lasts. A title is used rather than footage so the
+            // measurement does not depend on what a video codec did to a decoded
+            // source frame.
+            let program = Arc::new(PreviewProgram {
+                canvas: None,
+                key: ProgramKey {
+                    project_id: project.id(),
+                    project_instance_id: ProjectInstanceId::generate(),
+                    revision: project.revision(),
+                },
+                frame_rate: Some(rate),
+                content_end: Some(duration),
+                video_clips: Vec::new(),
+                text_clips: vec![TextClip {
+                    text: "Animated".to_owned(),
+                    formatting: TextFormatting {
+                        size_milli_points: 72_000,
+                        alignment: or_core::TextAlignment::Center,
+                        color: or_core::TextColor {
+                            red: 255,
+                            green: 255,
+                            blue: 255,
+                            alpha: 255,
+                        },
+                        ..TextFormatting::default()
+                    },
+                    timeline_start: RationalTime::ZERO,
+                    duration,
+                    transform: Transform::IDENTITY,
+                    crop: Crop::NONE,
+                    opacity: Opacity::OPAQUE,
+                    animation: ClipAnimation {
+                        opacity_basis_points: or_core::KeyframeTrack {
+                            keyframes: vec![
+                                or_core::Keyframe {
+                                    at: RationalTime::ZERO,
+                                    value: 1_000,
+                                    easing: or_core::KeyframeEasing::Linear,
+                                },
+                                or_core::Keyframe {
+                                    at: duration,
+                                    value: 10_000,
+                                    easing: or_core::KeyframeEasing::Linear,
+                                },
+                            ],
+                        },
+                        ..ClipAnimation::default()
+                    },
+                    effects: Vec::new(),
+                    transition_in: None,
+                    transition_out: None,
+                }],
+                audio_clips: Vec::new(),
+            });
+            let render_resources = Arc::new(RenderResources {
+                budgets: RuntimeBudgets::new(
+                    BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
+                    BudgetLimits::new(AUDIO_DECODE_QUEUE_CAPACITY, 32 * 1024 * 1024)
+                        .expect("audio budget"),
+                    BudgetLimits::new(16, 256 * 1024 * 1024).expect("decode budget"),
+                ),
+                text_rasterizer: Mutex::new(TextRasterizer::new()),
+                video_sessions: Mutex::new(VecDeque::new()),
+            });
+            let size = (320_u32, 180_u32);
+            let frames = 24_u64;
+
+            let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
+            let cancellation = CancellationToken::new();
+            let outcome: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
+            let slot = Arc::clone(&outcome);
+            let target = destination.clone();
+            jobs.submit(JobKind::Export, move |job| {
+                let result = export_program(
+                    program,
+                    target,
+                    ExportProfile::Mp4H264Aac,
+                    ExportQuality::Quality,
+                    or_core::ExportPerformance::default(),
+                    size,
+                    frames,
+                    rate,
+                    render_resources,
+                    job,
+                    &cancellation,
+                );
+                *lock(&slot) = Some(result);
+                Ok(())
+            })
+            .expect("export job submits");
+
+            let deadline = Instant::now() + Duration::from_secs(180);
+            while lock(&outcome).is_none() {
+                assert!(Instant::now() < deadline, "the export did not finish");
+                thread::sleep(Duration::from_millis(10));
+            }
+            lock(&outcome)
+                .take()
+                .expect("the export ran")
+                .expect("the animated export succeeded");
+            jobs.shutdown();
+            assert!(
+                std::fs::metadata(&destination)
+                    .expect("output exists")
+                    .len()
+                    > 0,
+                "the export produced no bytes"
+            );
+
+            // Decode the written file back and measure how bright it is at the
+            // start, the middle and the end. The file is the product here; the
+            // renderer's own output is not evidence about it.
+            let source = MediaSourceRef::from_file_path(&destination)
+                .expect("the exported file is a readable path");
+            let decoder = media_decoder(
+                &source,
+                RuntimeBudgets::new(
+                    BudgetLimits::new(4, 64 * 1024 * 1024).expect("decode budget"),
+                    BudgetLimits::new(4, 16 * 1024 * 1024).expect("audio budget"),
+                    BudgetLimits::new(4, 16 * 1024 * 1024).expect("queue budget"),
+                ),
+            )
+            .expect("the exported file opens");
+            let read_cancellation = CancellationToken::new();
+            let mut means = Vec::new();
+            for ticks in [0_i64, 12, 23] {
+                let at = RationalTime::new(ticks, 24).expect("time");
+                let frame = decoder
+                    .decode_video_frame_at(at, &read_cancellation)
+                    .expect("the exported frame decodes")
+                    .unwrap_or_else(|| panic!("the exported file has no frame at {at:?}"));
+                let pixels = frame.pixels();
+                let total: f64 = pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|pixel| {
+                        0.2126 * f64::from(pixel[0])
+                            + 0.7152 * f64::from(pixel[1])
+                            + 0.0722 * f64::from(pixel[2])
+                    })
+                    .sum();
+                means.push(total / (pixels.len() / 4) as f64);
+            }
+            eprintln!(
+                "OR_EXPORT_ANIMATION path={} mean_luma={means:?}",
+                destination.display()
+            );
+            assert!(
+                means[0] < means[1] && means[1] < means[2],
+                "the exported file does not follow the opacity ramp: mean luma {means:?}"
+            );
+            // The ramp is 10 % -> 100 %, so the last frame must be markedly
+            // brighter than the first rather than a rounding step apart.
+            assert!(
+                means[2] - means[0] > 4.0,
+                "the exported frames barely differ: {means:?}"
+            );
+        }
+
         #[test]
         #[ignore = "encodes with the codec-enabled FFmpeg profile; run with the lane's helper"]
         fn a_render_ahead_export_writes_a_probeable_file() {

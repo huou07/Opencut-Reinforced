@@ -178,6 +178,32 @@ agree within the 30 dB floor at each instant, and the picture follows the curve
 (mean luma rises monotonically, by more than four levels at each segment). The
 sampled opacity values are asserted to be exactly `1 000`, `5 500` and `10 000`.
 
+## Defect 4 — nothing proved the exported FILE followed the animation
+
+The three defects above are all in the model or the renderer input. None of them
+proves what leaves the encoder, and a render-ahead pipeline has a failure shape
+that no renderer-level test can see: the queue hands the writer one rendered frame
+twice, or drops the animated settings between the compositor and the writer. Every
+existing animation test would still pass, and the shipped video would not fade.
+
+`crates/or_app_bridge/src/preview.rs::an_exported_file_follows_its_opacity_animation`
+closes that. It builds a one-second title ramping 10 % → 100 % opacity, exports it
+through the real `export_program` path to a real MP4 at 320×180 and 24 fps, then
+re-opens the written file with the production decoder and measures mean luma at
+three timestamps. Measured on macOS:
+
+```
+OR_EXPORT_ANIMATION path=/var/folders/.../animated.mp4
+                   mean_luma=[3.4253993055555556, 19.80375, 34.84171875]
+```
+
+The file gets brighter in the order the curve says, by 16.4 and 15.0 levels. The
+assertion is monotonicity plus a floor of four levels per segment, so a file that
+merely carried encoder noise between frames cannot pass.
+
+The lane is `#[ignore]`d behind the codec-enabled FFmpeg profile, like its
+neighbours in that module, because it encodes with the packaged H.264 runtime.
+
 ## What this session did not do
 
 - The reversed-audio open decision is still open and its behaviour was not
