@@ -790,20 +790,16 @@ mod desktop {
                 };
                 let Some(request) = next.map_err(transport_error)? else {
                     if let Some(audio) = state.audio_playback.as_ref() {
-                        state.audio_error = audio.error().or_else(|| {
-                            audio
-                                .failed()
-                                .then(|| "The audio output device stopped.".to_owned())
-                        });
+                        state.audio_error = audio
+                            .error()
+                            .or_else(|| audio.failed().then(|| audio.stopped_message()));
                     }
                     return Ok(state.snapshot());
                 };
                 if let Some(audio) = state.audio_playback.as_ref() {
-                    state.audio_error = audio.error().or_else(|| {
-                        audio
-                            .failed()
-                            .then(|| "The audio output device stopped.".to_owned())
-                    });
+                    state.audio_error = audio
+                        .error()
+                        .or_else(|| audio.failed().then(|| audio.stopped_message()));
                 }
                 let generation = self.generation.load(Ordering::SeqCst);
                 let cancellation = lock(&self.cancellation).clone();
@@ -4070,6 +4066,21 @@ mod desktop {
 
         fn failed(&self) -> bool {
             self.output.failed()
+        }
+
+        /// The message to show when the output has genuinely stopped.
+        ///
+        /// A recovered buffer underrun is not a stop, so it must not produce this
+        /// message; it is counted instead, and folded in here so a bug report says
+        /// whether the device had been glitching before it went away. The count is
+        /// omitted entirely when zero, because "0 glitches" is noise.
+        fn stopped_message(&self) -> String {
+            match self.output.xruns() {
+                0 => "The audio output device stopped.".to_owned(),
+                xruns => format!(
+                    "The audio output device stopped after {xruns} recovered buffer underrun(s)."
+                ),
+            }
         }
 
         fn error(&self) -> Option<String> {

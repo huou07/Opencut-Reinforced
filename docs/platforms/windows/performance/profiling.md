@@ -1,6 +1,6 @@
 # Windows — profiling
 
-Last reviewed: 2026-11-11
+Last reviewed: 2026-11-13
 
 Scope: how to measure on the Windows host, the session policy that invalidates
 benchmarks, the measured stage ladders, and which hardware paths this host has
@@ -91,12 +91,65 @@ cold decode, not the copy path.**
   decode after a seek; the Impeller DXGI path also needs a stability demonstration
   this host cannot run.
 
-## Shipped-build gap
+## Shipped-build gap — closed 2026-11-13 with a strictly flag-only A/B
 
 The shared recipe no longer configures `--disable-asm` (removed 2026-11-12), so a
-Windows build from that revision onward keeps its SIMD paths and gets the
-33.9→4.3 ms/frame decode class of improvement. **This host has not re-measured
-it**: SSH was refused for the whole session and the interactive desktop session
-the numbers require cannot be driven remotely. The 2026-11-07 `0xC0000005` abort
-from an ad-hoc MSVC asm build is still unexplained, so the first task on this host
-is re-running the export suite against a lane-built asm prefix.
+Windows build from that revision onward keeps its SIMD paths. What was missing was
+a control that differed in nothing else; that gap is now closed.
+
+**The prefixes.** The shipped asm prefix's configure line was *recovered*, not
+reconstructed: it is line 1 of its own `ffbuild/config.log`, written by
+`C:\orb	mpsm-rebuild.sh`, and `ffmpeg -version` echoes it. Two other scripts on
+that host (`asm-configure.sh`, `asm-build.sh`) are stale earlier attempts and do
+not match the installed prefix — using them is what produced the earlier
+`opus not found using pkg-config` blocker, because they omit the zlib include.
+The control was configured in a fresh extract of the same `ffmpeg-8.1.3.tar.xz`
+(SHA-512 `acc7dbac…f0c1`, `configure` SHA-256 `90a34b12…9f47` identical to the asm
+tree) with the same zlib 1.3.2, opus 1.6.1, vpx 1.17.0, ffnvcodec 12.2.72.0, the
+same MSVC 19.44.35229, and the same component list. Normalising `--prefix` and
+`--enable-asm`→`--disable-asm`, the two lines are **token-identical** (90 tokens
+each) and `config_components.h` is byte-identical at 90 enabled components; both
+report LGPL 2.1-or-later. The only remaining differences are the ones the flag
+itself causes: no `config.asm`, `ARCH_X86_64 1→0`, `HAVE_X86ASM 1→0`,
+`AV_HAVE_FAST_UNALIGNED 1→0`, and one dropped internal symbol.
+
+**Assembly present vs absent, not merely flagged.**
+
+| evidence | asm prefix | control |
+|---|---|---|
+| configure summary | `standalone assembly yes`, `x86 assembler nasm`, MMX…AVX-512ICL yes | `ARCH c (generic)`, no assembler line |
+| `config.h` | `ARCH_X86_64 1`, `HAVE_X86ASM 1` | `ARCH_X86_64 0`, `HAVE_X86ASM 0` |
+| NASM invocations in build log | 87 | 0 |
+| `.o` under `libav*/x86/` | 145 | 0 |
+| `avcodec-62.dll` | 9 727 488 B | 7 944 192 B |
+
+**Conditions.** Interactive Console session 1 (`schtasks /IT`, `explorer.exe`
+running), never SSH/session 0. One benchmark binary for both arms — only `PATH`
+and `FFMPEG_INSTALL_PREFIX` switched — with `Get-Process … .Modules` confirming
+which `avcodec-62.dll` each arm loaded. Fixture `bench1080.mp4`, SHA-256
+`877f78da…5ea52`. Six interleaved iterations, asm→noasm→asm→noasm, and no build
+ran concurrently (control build 10:37, binary 10:47, A/B 10:49–10:52).
+
+| Row | frames | asm p50 | noasm p50 | ratio | paired ratios | verdict |
+|---|---|---|---|---|---|---|
+| decode→RGBA | 300 | 203.2 | 163.9 | **1.240x** | 1.225–1.250 | VERIFIED |
+| H.264 MP4 | 300 | 167.4 | 166.1 | 1.008x | 0.980–1.038 | VERIFIED, no effect |
+| VP9 WebM | 120 | 20.2 | 19.0 | 1.063x | 1.047–1.069 | VERIFIED (small) |
+| FFV1 MKV | 300 | 46.7 | 44.3 | 1.054x | 1.020–1.093 | VERIFIED (small) |
+
+**Where the gain is.** Decode→NV12 1.246x, render-only scaled 1.156x, encode-only
+`h264_mf` 0.993x, encode-only VP9 2.029x, encode-only FFV1 1.004x, and raw
+`ffmpeg -benchmark -f null` decode 1032 → 706 fps (1.46x). So the flag's effect is
+FFmpeg's own x86 SIMD in **libswscale** (RGBA↔YUV) and **libavcodec H.264
+decode**. The MP4 export row is bound by the Media Foundation encoder, which is
+why it shows nothing; it must not be cited as "SIMD gives nothing".
+
+**Fidelity caveat.** YUV420P and NV12 decode of frame 1 are bit-identical across
+arms (`5f6b7c16…` / `9bccacab…`), but RGBA is not: 28.64 % of bytes differ with
+max |Δ| 3, because swscale's SIMD and C paths round differently. The RGBA row
+therefore compares throughput, not bits, and no bit-exactness claim is made for it.
+
+**The 2026-11-07 `0xC0000005` abort** did not reproduce in this session either —
+all four rows ran clean on the asm prefix — so it remains an unexplained
+historical artifact of that ad-hoc build rather than a property of asm-enabled
+fixes.

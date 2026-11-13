@@ -1,7 +1,7 @@
 # Specification — Renderer and compositor
 
 Status: READY
-Last reviewed: 2026-11-11
+Last reviewed: 2026-11-13
 
 Scope: turning an evaluated snapshot plus layers into pixels — the compositing
 contract, the two readback layouts, preview/export agreement, and the job-priority

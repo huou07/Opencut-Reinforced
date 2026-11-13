@@ -1,6 +1,6 @@
 # Evidence — routing
 
-Last reviewed: 2026-11-12
+Last reviewed: 2026-11-13
 
 Scope: dated receipts, measurements, verification claims and investigation history.
 Everything here is a record of what was observed at a revision, on a host, at a
@@ -14,6 +14,7 @@ time. It is not a work selector and not a contract — current requirements are 
 | 2026-11-12 documentation corrective pass — the audit, the export-performance split, the ADR renumber, the nine new specs and the gate results | You need the reasoning and the numbers behind a 2026-11-12 documentation change | `docs/evidence/2026-11-12/documentation-corrective-pass.md` |
 | 2026-11-12 correctness fixes — the stale external-tools assertion, the unreachable caption format code, the streaming export's re-opened noise-gate tail, and the SIMD prefix defect they sit beside | You need the evidence behind a 2026-11-12 correctness change | `docs/evidence/2026-11-12/correctness-and-simd-fixes.md` |
 | 2026-11-13 mission checkpoint — every defect this pass found and fixed, the numbers that justify each one, and the three claims the hosts could not support | You are picking this work up, or asking what it did not verify | `docs/evidence/2026-11-13/mission-checkpoint.md` |
+| 2026-11-13 parity and edit arithmetic — the blur that dimmed the picture, the type scale that ignored the canvas, the split/trim/slip rate defect they exposed, and the effect stage costs | You need the evidence behind a 2026-11-13 renderer or timeline-arithmetic change | `docs/evidence/2026-11-13/parity-and-edit-arithmetic.md` |
 | Claims — schema and rules for committed verification claim records | You are recording, auditing or superseding a hosted verification claim | `docs/evidence/claims/README.md` |
 | 2026-11-11 performance mission checkpoint — the session's original measurements, rejected experiments and open states | You need the raw record behind a 2026-11-11 row before the durable copies were written | `docs/evidence/2026-11-11/performance-mission-checkpoint.md` |
 | 2026-11-10 local-perfection checkpoint — the state and findings of that pass | You need that pass's detail | `docs/evidence/2026-11-10/local-perfection-checkpoint.md` |

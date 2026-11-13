@@ -1,6 +1,6 @@
 # Export and render performance
 
-Last reviewed: 2026-11-12
+Last reviewed: 2026-11-13
 
 Scope: how export and render throughput is measured on a real host, the hosts it
 is measured on, what the rows prove, the current ceilings, and the index of the
@@ -189,6 +189,32 @@ export row. Leave `OR_BENCH_MODE` unset for a full-pipeline number.
   host and asserts the encoders in `config_components.h` before `make`.
 - VAAPI carries a quality ladder (`[h264_vaapi] No quality level set; using
   default (20)` is gone) and the audio pre-decode scales with the machine.
+
+## Spatial effect cost
+
+The export rows above pay the CPU effects once per affected frame before the
+layer reaches the compositor, so their cost is invisible in an encode-bound row.
+Measured on the local M5 through
+`crates/or_render/tests/compose_stage_cost.rs::visual_effect_stage_cost`, one
+1080p RGBA frame whose source is a real rasterised title:
+
+| row | ms | note |
+|---|---:|---|
+| copy | 0.405 | the floor: a full pass with no effect |
+| brightness | 3.064 | |
+| contrast | 3.473 | |
+| saturation | 3.785 | |
+| blur 8 px | 27.560 | 50.154 before the sliding-window rewrite |
+| blur 64 px | 27.962 | flat: the pass count is radius-independent |
+| blur 128 px | 28.294 | the stored maximum |
+| all four | 36.701 | 59.123 before the rewrite |
+
+Reading: a blur is ~70x a colour grade and is the only effect that needs a budget
+of its own; the colour effects sit inside a frame's decode cost. The blur's
+radius-invariance is a property of the formulation (two separable passes at any
+radius), not a measurement artefact, and it is why the row does not need a ladder.
+These are macOS rows; Debian and Windows stage rows are unmeasured, so no
+cross-host claim is made.
 
 ## Known limits
 

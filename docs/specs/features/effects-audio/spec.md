@@ -1,7 +1,7 @@
 # Specification — Visual settings, effects, colour and audio controls
 
 Status: READY
-Last reviewed: 2026-11-12
+Last reviewed: 2026-11-13
 
 Scope: per-clip visual parameters (transform, crop, opacity, animation), the
 closed effect and transition set, the colour assumptions shared by preview and
@@ -98,7 +98,16 @@ CLI without a second code path.
   it starts every clip at unity gain on a peak learned from its own first samples,
   which re-opens exactly the tail this rule protects.
 - **R16** Preview and export apply the same settings through the same evaluation
-  path: a difference between them is a defect, not a tolerance.
+  path: a difference between them is a defect, not a tolerance. Agreement is
+  measured, not assumed: the effects that preview and export share are checked by
+  unit tests that pin the exact pixels of a typed effect and by the compositor
+  parity lane that compares the two output layouts. Two defects were found and
+  fixed under this rule on 2026-11-13 — a blur that averaged straight-alpha colour
+  and so dimmed a white glyph to 56 % of its luminance, and a type scale that
+  ignored the render canvas and made a 4K project's preview draw titles at twice
+  their exported size. Both are now pinned by tests that fail without the fix.
+  An effect whose cost is measured separately from its correctness is a
+  measurement gap, not a tolerance.
 - **R17** Colour assumptions are fixed: SDR delivery is Rec.709 / sRGB with
   linear-light working space and premultiplied-alpha compositing; VP9 export
   converts bounded BGRA to YUV420P tagged BT.709 limited range. HDR is out of
@@ -199,6 +208,12 @@ CLI without a second code path.
   whose decoded audio exceeds the cache budget, which is why the gate defect above
   survived a release. Measured at `101d1f15` on a gated three-second project, the
   decoded audio hashes are identical.
+- **AC13** A reversed or non-1× clip's audio obeys the behaviour the owner picks
+  from the three options recorded under Open decisions, and preview and export
+  agree in every case. This criterion is intentionally without a test until that
+  decision is made: writing one now would encode a guess as a contract. What is
+  asserted today is only that the two paths cannot disagree silently once the
+  choice lands, which the existing R16 rule already requires.
 
 ## Test mapping
 
@@ -217,10 +232,11 @@ CLI without a second code path.
 | AC11 | `crates/or_app_bridge/src/preview.rs::the_streaming_export_keeps_one_noise_gate_across_audio_blocks` (one map across 30 mixer calls against a fresh map per call, real decoded WAV) | unit |
 | AC12 | `crates/or_app_bridge/src/preview.rs::the_export_pre_decodes_its_audio_unless_asked_otherwise`; `OR_EXPORT_AUDIO=streaming` with `export_project_benchmark` on a gated project, decoded audio hashes compared | unit + measurement |
 
-Recorded test gaps: no automated check asserts that an effect or a transition
-renders identically in preview and export (only the composition parity test
-covers the base path); no CPU-cost measurement of keyframe sampling or gate
-processing under load; no Debian or Windows noise-gate run.
+Recorded test gaps: no automated check yet compares a *transition* between
+preview and export (a typed effect and a size-scaled caption composition are
+covered); no CPU-cost measurement of keyframe sampling under load; no Debian or
+Windows noise-gate run; AC13 has no test by design until the reversed-audio
+decision is made.
 
 ## Non-goals and rejected alternatives
 
@@ -238,33 +254,124 @@ processing under load; no Debian or Windows noise-gate run.
 
 ## Open decisions
 
-- **Effect and transition parity check.** Preview and export share the evaluation
-  path (R16), but no check compares an effect or transition between the two
-  outputs the way the compositor parity test does for plain composition. Adding
-  one requires a tolerance decision for blur and gradient rendering; until then
-  the requirement stands and the gap is recorded, not lowered.
-- **Cost under load.** Measured 2026-11-12 for the noise gate, on macOS, a
-  one-clip 3 s gated project through the mixer: mix mean 0.004 ms with the gate
-  at 18 dB against 0.003 ms with it at 0 dB, p99 0.006 against 0.005, zero
-  overruns either way. The gate is therefore a rounding error against the 10 ms
-  deadline on this material, not a stage worth budgeting separately. Blur and the
-  other spatial effects are still unmeasured; that part of the item stays open.
+- **Effect and transition parity check — partly closed 2026-11-13.** Preview and
+  export share one evaluation path (R16), and that path is now pinned where the
+  defects were: a typed-effect unit test fixes the exact pixels of brightness,
+  contrast, saturation and blur; two more fix the two ways the blur went wrong
+  (light conservation over transparent neighbours, and a transparent hole taking
+  its neighbours' colour); and the compositor parity lane gained a size-scaled
+  caption row so the two output layouts are compared at a non-unity render scale,
+  not only at 1:1. What remains open is narrower than before: no test yet compares
+  a *transition* (cross dissolve, fade through black, wipe) between the two
+  outputs, and the per-effect tolerance table for a future effect whose preview and
+  export legitimately differ is still a product decision rather than a recorded
+  number. The 30 dB / 0.5 px floor from the renderer spec applies until one is
+  written, and it is not lowered for a new effect.
+- **Cost under load — partly closed 2026-11-13.** The noise gate was measured
+  2026-11-12 on macOS, one-clip 3 s gated project through the mixer: mix mean
+  0.004 ms at 18 dB against 0.003 ms at 0 dB, p99 0.006 against 0.005, zero
+  overruns. The gate is a rounding error against the 10 ms deadline on this
+  material. The spatial effects were measured on the same host through
+  `crates/or_render/tests/compose_stage_cost.rs::visual_effect_stage_cost`, one
+  1080p RGBA frame whose source is a real rasterised title: copy 0.4 ms,
+  brightness 3.1, contrast 3.5, saturation 3.8, blur 27.6 ms (8 px, and flat to
+  128 px because the pass count is radius-independent), full four-effect stack
+  36.7 ms. So a blur is ~70x a colour grade and is the only effect that needs a
+  budget of its own; the others sit inside the frame's decode cost. The blur was
+  50.2 ms before its sliding-window rewrite in the same change. Debian and Windows
+  stage rows are still unmeasured, so no cross-host claim is made.
 - **Non-macOS audio runs.** Noise-gate behaviour is measured on one host; Debian
   and Windows runs are UNVERIFIED.
 - **Effect stack semantics.** More than one instance of the same effect is
   permitted up to the bound, but the ordering rule between instances of different
   effects is fixed by the stored vector, not by an explicit product decision.
-- **Reversed clips and audio.** `timeline set-clip-playback --reversed true` is
-  described to the model and to the user as flipping "direction for video and
-  audio", and the video path does mirror its source mapping inside the clip span.
-  The audio path does not: `AudioClip` carries no `reversed` field, so a reversed
-  clip with audio plays its audio forward under a backwards picture. This is a
-  behaviour question with two defensible answers — reverse the sample walk (the
-  literal reading of the current copy) or declare reversed clips silent the way
-  non-1x speeds already are, because reversing audio as a sample walk is not what
-  a reversed clip usually means and a reversed music bed is rarely wanted. Which
-  one ships is a product decision, so this is recorded rather than changed: the
-  requirement that both paths agree is what makes it a defect today, and the fix
-  is whichever answer the product picks. The same untested surface includes
-  `frozen`, which the CLI documents as video-only; the audio path already ignores
-  it, which is consistent.
+- **Reversed clips and audio — DECISION REQUIRED, with a recommendation.**
+  This is the one item on this page that is a product choice rather than an
+  engineering gap, so it is written out in full and left un-implemented. The
+  states below are what the tree does **today** at `1bfd72e4`; the recommendation
+  is what this document proposes should happen instead.
+
+  **The defect.** `timeline set-clip-playback --reversed true` is documented to
+  the model and to the user as flipping "direction for video and audio"
+  (`crates/or_cli/src/mcp.rs:1686`), and the capability is offered in the UI as
+  "Reverse Selected Clip" for any media clip. The video path honours it: the
+  mapping mirrors inside the clip span (`crates/or_app_bridge/src/preview.rs:2103`,
+  `mapped_source_time`). The audio path does not: `AudioClip`
+  (`crates/or_app_bridge/src/preview.rs:2629`) has no `reversed` field, and both
+  construction sites that drop it are the ones that build a *video track's own
+  soundtrack* (`reversed,` at `:2891` and `reversed,` at `:2907`) and the audio
+  track's clip (`reversed: _,` at `:2961`). So a reversed clip with sound plays
+  its picture backwards over audio that still runs forwards. The two paths
+  disagree, which R16 makes a defect whichever answer is chosen.
+
+  **Three behaviours a user could plausibly mean**, each with what it would
+  require:
+
+  1. **Reverse picture and sound together (synchronous reversal).** What the
+     current capability text literally promises. The export and preview mixers
+     would walk the decoded audio window backwards and resample it in the reverse
+     direction; the noise gate, fades and gain apply to the reversed signal in the
+     same positions. Cost: the mixer's position arithmetic
+     (`mix_audio_samples`, which advances `position_numerator` forward) gains a
+     direction, the streaming path gains a reversed block walk, and the cached
+     path's chunk order reverses. Audibly this makes a reversed clip's ambience
+     run backwards — which is correct for the "reverse a moment" effect and wrong
+     for anything with speech or music, because reversed speech is unintelligible
+     and reversed music is not a thing users ask for.
+  2. **Reverse picture, keep sound forward (today's actual behaviour).** Cheap,
+     already shipped, and defensible only if it is *stated*: the reverse flag
+     becomes a picture-only operation and the capability text says so. The
+     problem is that it is currently indistinguishable from a bug for the user who
+     noticed the mismatch, and the CLI copy promises otherwise.
+  3. **Reverse picture, silence the clip.** Treat reverse like a non-1× preview
+     speed, which already turns audio off
+     (`crates/or_app_bridge/src/preview.rs:659`, with the reasoning at `:737`:
+     "the mixer renders at 1x; a speed other than 1x is therefore silent"). One
+     rule — "the mixer only ever plays a media clip's audio forward at 1×" —
+     covers reverse, freeze and the rate cases together, and no user is misled by
+     a soundtrack that silently disagrees with the picture.
+
+  **Recommendation: option 3 for this product, with option 1 recorded as the
+  roadmap answer if reversed-audio ever becomes a requested feature.** Reasons:
+  (a) it is the only option that makes the existing non-1× audio rule apply
+  uniformly instead of carving a second exception; (b) the capability text and the
+  CLI description then change in one place from "direction for video and audio" to
+  "direction for picture; reversed and slowed clips play silent", which is a
+  sentence a user can act on; (c) it needs no new mixer arithmetic on the real-time
+  path, so it cannot regress the 10 ms deadline the audio-mixer spec sets; and
+  (d) the "reverse a moment" effect that option 1 serves is rare compared with the
+  mis-click that would silently reverse a music bed. The trade-off is explicit and
+  should be shown in the UI: **a user who reverses a clip with sound gets a silent
+  clip, and the reverse action must say so before it is applied** rather than after
+  playback surprises them.
+
+  **Illustrated behaviour**, for one 4 s clip whose audio is
+  `A B C D` (one letter per second) and whose picture frames are `1 2 3 4`:
+
+  | state | picture (today, all options) | audio option 1 | audio option 2 (today) | audio option 3 (recommended) |
+  |---|---|---|---|---|
+  | forward | `1 2 3 4` | `A B C D` | `A B C D` | `A B C D` |
+  | reversed | `4 3 2 1` | `D C B A` | `A B C D` (mismatched) | silence |
+  | reversed, then split at 2 s | `4 3` + `2 1` | `D C` + `B A` | `A B` + `C D` | silence + silence |
+  | frozen (video only) | `1 1 1 1` | — | — | audio untouched, as today |
+
+  **Coverage the decision must carry.** Whichever option is chosen, it has to hold
+  in all five places a reversed clip can be observed, and the choice must be
+  recorded in each: preview playback, streaming export (`OR_EXPORT_AUDIO` unset),
+  cached export, save/reopen (the flag round-trips and is asserted by
+  `a_reversed_media_clip_round_trips_and_stays_forward_by_default`), and undo/redo
+  — which today already works for the flag itself because it is ordinary clip
+  content. Option 1 additionally needs a decoder-level reverse read: a backward
+  `frame_at`/`samples_at` walk, because seeking a compressed audio stream backwards
+  once per block is not viable. That is the engineering cost that separates option
+  1 from the other two, and it is why this page does not implement it speculatively.
+
+  **What the split/trim work in this pass already changed for reverse.** The
+  source-range arithmetic for a reversed clip is now correct in
+  `split_content`, `trim_content_start` and `slip_content`
+  ([editing spec](../editing/spec.md) AC2): splitting a reversed clip gives the
+  later half the earlier source, and trimming a reversed head does not move the
+  source start. So if option 1 is chosen later, the timeline state it would have to
+  render backwards is already consistent; only the audio walk is missing.
+  `frozen` is documented as video-only and the audio path already ignores it, which
+  stays consistent under all three options.

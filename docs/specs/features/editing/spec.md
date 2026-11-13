@@ -1,7 +1,7 @@
 # Specification — Editing
 
 Status: READY
-Last reviewed: 2026-11-11
+Last reviewed: 2026-11-13
 
 Scope: the timeline editing contract — data model, command set, exact time
 semantics, interaction dispatch and undo. Playback is in

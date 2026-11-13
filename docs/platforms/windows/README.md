@@ -1,6 +1,6 @@
 # Windows — platform notes
 
-Last reviewed: 2026-11-11
+Last reviewed: 2026-11-13
 
 Scope: what is specific to running and shipping Opencut Reinforced on Windows
 (x64, Windows 10 or newer) — toolchain order, installer and portable packaging, the
@@ -49,10 +49,31 @@ traps. Commands are in [operations/local-lab.md](../../operations/local-lab.md).
   encode-online 1.88x, whole-project MP4 2.2–2.6x, FFV1 unchanged — the split a
   conversion-only win predicts. The 2026-11-07 `0xC0000005` abort did not
   reproduce in that session (all three profiles plus 30 encode rows ran clean on
-  an asm-enabled prefix), so the item narrows to that one artifact. A strictly
-  flag-only A/B here is still UNVERIFIED: the SIMD prefix available on this host
-  is an ad-hoc build with extra components, and rebuilding the control through
-  `scripts/build_windows_ffmpeg.sh` failed its `opus` link probe under MSYS2.
+  an asm-enabled prefix), so the item narrows to that one artifact.
+  **A strictly flag-only A/B is now VERIFIED on this host** (2026-11-13). The
+  shipped prefix's configure line was recovered from its own `ffbuild/config.log`
+  rather than reconstructed, and a control was built from the same
+  `ffmpeg-8.1.3.tar.xz` (same SHA-512), the same zlib/opus/vpx/ffnvcodec, the same
+  MSVC 19.44.35229 and the same `--enable-*` component list, differing only in
+  `--prefix` and `--enable-asm` → `--disable-asm`; the two lines are token-identical
+  after normalising those two tokens and `config_components.h` is byte-identical.
+  Assembly really was present/absent, not merely flagged: the asm tree logs 87
+  NASM invocations and 145 `.o` files under `libav*/x86/`, the control logs 0 and
+  0, and its configure summary reads `ARCH c (generic)` with no assembler line.
+  Interleaved runs in the interactive desktop session (session 1, `schtasks /IT`)
+  with one binary and only `PATH`/`FFMPEG_INSTALL_PREFIX` switched:
+  H.264 decode→RGBA **203.2 → 163.9 fps (1.240x)**, VP9 WebM **1.063x**,
+  FFV1 MKV **1.054x**, and H.264 MP4 **1.008x — no effect**, because that row is
+  bound by the Media Foundation encoder rather than by decode. The gain localises
+  to libswscale (RGBA↔YUV) and libavcodec H.264 decode; `h264_mf` encode-only is
+  0.993x and FFV1 encode-only 1.004x, while encode-only VP9 is 2.029x because the
+  writer hands it RGBA and swscale converts first. The MP4 row must therefore not
+  be cited as "SIMD gives nothing" — only as "SIMD is not on that row's critical
+  path". Fidelity note: YUV420P and NV12 decode of a frame are bit-identical
+  across arms, but RGBA is not (28.64 % of bytes differ, max |Δ| 3) because
+  swscale's SIMD and C paths round differently, so the RGBA row compares
+  throughput, not bits. Method and full tables:
+  [performance/profiling.md](performance/profiling.md).
 - Import and project-create rows carry higher budgets here (120 ms import, 12 ms
   create) because process creation, flush-and-rename and Defender scans dominate
   them; these are measured overrides, not loosened gates.

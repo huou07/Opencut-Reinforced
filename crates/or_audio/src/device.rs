@@ -25,6 +25,7 @@ pub struct AudioDeviceOutput {
     clock: AudioClockMessage,
     device_frames: Arc<AtomicU64>,
     failed: Arc<AtomicBool>,
+    xruns: Arc<AtomicU64>,
     callback_cancellation: CancellationToken,
 }
 
@@ -54,10 +55,12 @@ impl AudioDeviceOutput {
         let (producer, consumer): (AudioProducer, AudioConsumer) = audio_buffer.split(clock);
         let device_frames = Arc::new(AtomicU64::new(0));
         let failed = Arc::new(AtomicBool::new(false));
+        let xruns = Arc::new(AtomicU64::new(0));
         let callback_cancellation = CancellationToken::new();
         let state = CallbackState::new(device_rate);
 
         let build_failed = Arc::clone(&failed);
+        let build_xruns = Arc::clone(&xruns);
         let build_frames = Arc::clone(&device_frames);
         let build_cancellation = callback_cancellation.clone();
         let stream = match selection.sample_format {
@@ -70,6 +73,7 @@ impl AudioDeviceOutput {
                 build_cancellation,
                 build_frames,
                 build_failed,
+                build_xruns,
             ),
             SampleFormat::I16 => build_stream::<i16>(
                 &device,
@@ -80,6 +84,7 @@ impl AudioDeviceOutput {
                 build_cancellation,
                 build_frames,
                 build_failed,
+                build_xruns,
             ),
             SampleFormat::U16 => build_stream::<u16>(
                 &device,
@@ -90,6 +95,7 @@ impl AudioDeviceOutput {
                 build_cancellation,
                 build_frames,
                 build_failed,
+                build_xruns,
             ),
             _ => return Err(AudioDeviceOutputError::NoSupportedConfiguration),
         }?;
@@ -101,6 +107,7 @@ impl AudioDeviceOutput {
                 clock,
                 device_frames,
                 failed,
+                xruns,
                 callback_cancellation,
             },
         ))
@@ -117,8 +124,28 @@ impl AudioDeviceOutput {
             .with_device_frames(self.device_frames.load(Ordering::Relaxed))
     }
 
+    /// True only when the output cannot be trusted any more.
+    ///
+    /// A buffer underrun or overrun is NOT such a condition: ALSA recovers from
+    /// one by re-preparing and re-starting the stream, and cpal reports it through
+    /// the same error callback as a fatal device loss. Latching on both made a
+    /// healthy device look broken — measured on Debian, where the `default` dmix
+    /// PCM raises a startup xrun within 0.13-0.6 s of every run while the callback
+    /// keeps its deadline and the pointer keeps advancing. The user then saw
+    /// "The audio output device stopped." while audio played. Recoverable xruns
+    /// are counted by [`Self::xruns`] and surfaced as a statistic; only a stream
+    /// that is genuinely gone latches here.
     pub fn failed(&self) -> bool {
         self.failed.load(Ordering::Relaxed)
+    }
+
+    /// How many buffer underruns/overruns the device reported and recovered from.
+    ///
+    /// Nonzero means the audio may have glitched, not that it stopped. A caller
+    /// that wants to tell the user something should say so with this count rather
+    /// than claiming the device failed.
+    pub fn xruns(&self) -> u64 {
+        self.xruns.load(Ordering::Relaxed)
     }
 }
 
@@ -232,6 +259,18 @@ impl CallbackState {
     }
 }
 
+/// Whether a stream error describes a glitch the backend already recovered from.
+///
+/// cpal reports a recovered buffer underrun/overrun through the same error
+/// callback as a fatal device loss, and the ALSA backend re-prepares and restarts
+/// the stream itself before returning. Treating the two the same is what made a
+/// healthy dmix device report "The audio output device stopped." on Debian while
+/// it kept playing. Split out as a pure function so the classification is
+/// testable without an audio device.
+fn is_recoverable_stream_error(kind: cpal::ErrorKind) -> bool {
+    matches!(kind, cpal::ErrorKind::Xrun)
+}
+
 // The callback owns six pieces of stream wiring plus the device and config; a
 // wrapper struct would only move the same values behind one more name.
 #[allow(clippy::too_many_arguments)]
@@ -244,12 +283,14 @@ fn build_stream<S>(
     cancellation: CancellationToken,
     device_frames: Arc<AtomicU64>,
     failed: Arc<AtomicBool>,
+    xruns: Arc<AtomicU64>,
 ) -> Result<Stream, AudioDeviceOutputError>
 where
     S: SizedSample + FromSample<f32> + Send + 'static,
 {
     let callback_failed = Arc::clone(&failed);
     let error_failed = Arc::clone(&failed);
+    let error_xruns = Arc::clone(&xruns);
     device
         .build_output_stream::<S, _, _>(
             *config,
@@ -263,7 +304,18 @@ where
                 Ok(frames) => device_frames.store(frames, Ordering::Relaxed),
                 Err(_) => callback_failed.store(true, Ordering::Relaxed),
             },
-            move |_| error_failed.store(true, Ordering::Relaxed),
+            move |error| {
+                if is_recoverable_stream_error(error.kind()) {
+                    // The callback may have glitched, but cpal has already
+                    // re-prepared the stream and the device is still ours.
+                    error_xruns.fetch_add(1, Ordering::Relaxed);
+                } else {
+                    // The device went away, the host stopped, the configuration is
+                    // invalid, or a backend-specific fault surfaced. Only this
+                    // latches, because only this means the sound cannot come back.
+                    error_failed.store(true, Ordering::Relaxed);
+                }
+            },
             Some(Duration::from_secs(5)),
         )
         .map_err(|error| AudioDeviceOutputError::Stream(error.to_string()))
@@ -366,8 +418,8 @@ impl From<AudioBufferError> for AudioDeviceOutputError {
 
 #[cfg(test)]
 mod tests {
-    use super::write_channels;
-    use cpal::Sample;
+    use super::{is_recoverable_stream_error, write_channels};
+    use cpal::{ErrorKind, Sample};
 
     #[test]
     fn stereo_is_copied_and_mono_is_a_downmix() {
@@ -383,5 +435,32 @@ mod tests {
         let mut surround = [1f32; 4];
         write_channels(&stereo, 1, 4, &mut surround);
         assert_eq!(surround, [0.5, -0.5, 0.0, 0.0]);
+    }
+
+    /// An xrun is a glitch the backend repairs; everything else is a loss.
+    ///
+    /// The opposite classification is what shipped, and it produced a visible
+    /// false alarm: on Debian's `default` dmix PCM a startup xrun arrives within
+    /// 0.13-0.6 s of every run, the callback never misses a deadline, the pointer
+    /// keeps advancing, and yet the editor told the user the device had stopped.
+    #[test]
+    fn only_an_xrun_counts_as_recoverable() {
+        assert!(is_recoverable_stream_error(ErrorKind::Xrun));
+        for kind in [
+            ErrorKind::DeviceNotAvailable,
+            ErrorKind::DeviceBusy,
+            ErrorKind::HostUnavailable,
+            ErrorKind::StreamInvalidated,
+            ErrorKind::UnsupportedConfig,
+            ErrorKind::UnsupportedOperation,
+            ErrorKind::PermissionDenied,
+            ErrorKind::ResourceExhausted,
+            ErrorKind::BackendError,
+        ] {
+            assert!(
+                !is_recoverable_stream_error(kind),
+                "{kind:?} must latch the failure, not be counted as a recovered glitch"
+            );
+        }
     }
 }
