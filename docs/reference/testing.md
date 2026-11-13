@@ -42,9 +42,11 @@ this tree the five are:
 | `apps/or_app/test/voiceover_service_test.dart:140` | same |
 | `apps/or_app/test/voiceover_service_test.dart:164` | same |
 
-So macOS runs `639` of which all pass, and Debian and Windows run `634` plus the
+So macOS runs `644` of which all pass, and Debian and Windows run `639` plus the
 five skips the runner still counts — the same
-`+634 ~5` total, with `~5` naming the skips. `source_path_test.dart`'s symlink
+`+639 ~5` total, with `~5` naming the skips. (The five tests themselves are the
+constant; only the passing total moves as tests are added, which is why the numbers
+here are quoted with the date they were taken.) `source_path_test.dart`'s symlink
 couple (`:48`, `:63`) is often assumed to be part of this set and is not: it skips
 only when the host cannot create symlinks, so it runs on all three of these hosts.
 
@@ -61,12 +63,14 @@ each host and diffing the sets, not by comparing totals:
 
 | Host | Tests discovered | Passed | Ignored | Source files absent |
 |---|---|---|---|---|
-| macOS | 996 | 964 | 32 | — |
-| Debian | 995 | 963 | 32 | 2 macOS socket-path tests |
-| Windows | 974 | 942 | 32 | 23 Unix-only tests |
+| macOS | 1 027 | 994 | 33 | — |
+| Debian | 1 026 | 993 | 33 | 2 macOS socket-path tests |
+| Windows | 1 005 | 972 | 33 | 23 Unix-only tests |
 
-Every host discovers 32 ignored tests, so the ignored set is identical and the
-whole difference is in what is compiled at all. The diff is exact and short:
+Every host discovers 33 ignored tests, so the ignored set is identical and the
+whole difference is in what is compiled at all. (This table is re-taken at each
+revision; the counts above are the tree as of 2026-11-13, after this pass added 30
+tests.) The diff is exact and short:
 
 - **macOS only, 2 tests** — `server::tests::macos_runtime_directory_*`, which
   require `TMPDIR` and a bindable Unix socket path.
