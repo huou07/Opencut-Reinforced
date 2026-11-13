@@ -4499,8 +4499,18 @@ mod desktop {
         gates: &mut HashMap<String, NoiseGate>,
         samples: &mut [f32],
     ) {
-        let gate = gates.entry(clip.id.clone()).or_default();
-        gate.process(samples, clip.settings.noise_reduction_decibels);
+        // A gated clip keeps its state across blocks, so the common case is a
+        // hit: looking the clip up by reference avoids cloning its id on every
+        // 250 ms chunk of a long track. The clone is paid once, on the first
+        // chunk that clip contributes.
+        if let Some(gate) = gates.get_mut(&clip.id) {
+            gate.process(samples, clip.settings.noise_reduction_decibels);
+            return;
+        }
+        gates
+            .entry(clip.id.clone())
+            .or_default()
+            .process(samples, clip.settings.noise_reduction_decibels);
     }
 
     fn mix_audio_chunk(
