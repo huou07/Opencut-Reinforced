@@ -96,8 +96,53 @@ Three for three, so the responsive gate is not one host's window manager
 inventing a width the others do not honour.
 
 ## Limits
-- The 900×620 window used while investigating is smaller than the shortest
-  supported desktop layout: its bottom rail and the timeline's empty-state import
-  button do not both fit, and the harness tap then lands on nothing while
-  reporting `ok`. That is a harness honesty gap — a tap that hits no hit-testable
-  widget should fail — and it is recorded here rather than fixed in this pass.
+- The 900×620 window used while investigating is below the editor's stacked
+  breakpoint (`OrBreakpoints.editorCompact = 980`). The import itself *worked*
+  there — the empty timeline's Import Media button took the tap, the media list
+  went to one item, and the picture previewed by dragging — but the media
+  *library* panel is not built at that width, so the tile named `long720` exists
+  only after opening the Media dock (`tap {label_regex: "Media library"}`). The
+  journey's own assertion was therefore wrong for that width, not the app.
+
+## A third defect, in the harness: a tap that landed on nothing said `ok`
+
+While checking whether 900×620 is a supported width, a tap reported success
+without acting. `WidgetTester.tap` sends the pointer at the centre of the
+widget's box and does not care what is painted over it, and the harness only
+checked that the widget *existed*:
+
+```dart
+await _scrollIntoView(finder, ...);
+await tester.tap(finder);          // no hit test
+```
+
+So a control scrolled outside its clip, or one behind a modal barrier, took a
+silent no-op and the step passed. The failure then surfaced a step later as a
+timeout naming the wrong thing — the same shape as the two product defects
+above, where a missing state was reported as something else entirely.
+
+**Fix.** `_requireHitTestable` (in
+`apps/or_app/integration_test/or_ui_scenario_test.dart`, beside
+`_scrollIntoView`) hit-tests the widget's centre on the binding and refuses the
+step when the innermost hit target is not that widget's own render object:
+
+```
+step 24 (tap) not_hittable: {'key_regex': '^timeline-clip-[0-9a-f-]+$'} -
+the centre of … is covered: tap would land on another widget and report success
+without acting
+```
+
+**Proof it fires and proof it does not misfire.** A probe taps a timeline clip
+while the export dialog's barrier is up → refused (`not_hittable`, above). Ten
+real journeys run unchanged with the guard active — `editor-journey`,
+`animated-split`, `video-clip-audio`, `inspector-refusal`, `shortcut-sheet`,
+`text-journey`, `keyframes`, `timeline-scrub`, `workspace-layout`,
+`ui-audit-editor` — and all ten still PASS, so the guard is not turning ordinary
+taps into false failures.
+
+**Correction to the investigation above.** The 900×620 run that first suggested
+a covered tap turned out to be an honest one: the import did work, the media
+count went to one, and only the media *library* panel is absent at that width
+(it opens from the Media dock). The harness guard is still worth having — the
+barrier probe proves it — but the specific 900 px failure was my scenario
+asserting on a panel that width does not build.

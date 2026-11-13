@@ -489,6 +489,7 @@ class _Runner {
       case 'tap':
         await _act(step, (finder) async {
           await _scrollIntoView(finder, settle: step['settle'] != false);
+          _requireHitTestable('tap', finder, step);
           await tester.tap(finder);
         });
         // `settle: false` keeps a measured interaction honest: a fixed settle
@@ -1129,6 +1130,32 @@ class _Runner {
   Future<void> _scrollIntoView(Finder finder, {bool settle = true}) async {
     await tester.ensureVisible(finder);
     if (settle) await _settle();
+  }
+
+  /// Refuses a tap that would land on nothing.
+  ///
+  /// `WidgetTester.tap` sends the pointer at the centre of the widget's box and
+  /// does not care what is painted on top of it, so a control that is scrolled
+  /// out of its clip — or covered by another lane — takes the tap as a silent
+  /// no-op while the step reports `ok`. Measured 2026-11-14 at 900x620: the
+  /// empty timeline's Import Media button sat under the tool dock, the tap hit
+  /// the dock, the step passed, and the failure surfaced a step later as a
+  /// timeout that named the wrong thing.
+  void _requireHitTestable(String op, Finder finder, Map<String, Object?> step) {
+    final center = tester.getCenter(finder.first);
+    final result = tester.hitTestOnBinding(center, viewId: tester.view.viewId);
+    final hit = result.path.any((entry) {
+      final target = entry.target;
+      if (target is! RenderObject) return false;
+      final box = finder.first.evaluate().first.renderObject;
+      return identical(target, box);
+    });
+    if (hit) return;
+    throw _StepFailure(
+      'not_hittable',
+      'the centre of ${_selector(step)} is covered: $op would land on another '
+      'widget and report success without acting',
+    );
   }
 
   // -- observation -------------------------------------------------------

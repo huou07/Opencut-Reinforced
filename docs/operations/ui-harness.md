@@ -81,6 +81,12 @@ run it where a model is configured, not as a regression check.
 Right-click a clip by its own label rather than a key regex with
 `allow_multiple`: the first clip in the lane is rarely the one under test.
 
+A `tap` is hit-tested before it is sent: if the widget's centre is covered — a
+modal barrier above it, or a lane that clipped it — the step fails with
+`not_hittable` instead of reporting a success that did nothing. `WidgetTester.tap`
+does not check this itself, so without the guard a scenario can pass a step that
+never reached the app and then fail later naming the wrong control.
+
 `real-project-edit` is the one journey that runs against a person's own project
 (`13.orproj` at `/Users/meomeo/Movies/13.orproj`, five tracks, 288 clips, 94
 media files). It declares `hosts: ["macos"]` because the fixture is that host's
