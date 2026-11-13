@@ -375,6 +375,12 @@ decision is made.
      covers reverse, freeze and the rate cases together, and no user is misled by
      a soundtrack that silently disagrees with the picture.
 
+  **A decision request for the owner is at
+  [evidence/2026-11-13/reversed-audio-decision-request.md](../../../evidence/2026-11-13/reversed-audio-decision-request.md)**,
+  which states the impact of each answer on preview, export, timeline and
+  undo/redo in one table and separates what is blocked on the answer from what is
+  not. Nothing below has been implemented while the question is open.
+
   **Recommendation: option 3 for this product, with option 1 recorded as the
   roadmap answer if reversed-audio ever becomes a requested feature.** Reasons:
   (a) it is the only option that makes the existing non-1× audio rule apply
