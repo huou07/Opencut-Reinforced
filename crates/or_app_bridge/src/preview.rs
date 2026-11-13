@@ -1522,6 +1522,10 @@ mod desktop {
                                 }
                             }
                             or_render::trace::count("direct_frames", 1);
+                            // The decode budget owns these bytes and releases them
+                            // when the frame is dropped, so this copy is the price
+                            // of the lease rather than a redundant one: the
+                            // readback type's owning accessor cannot be used here.
                             let trace_copy = or_render::trace::start();
                             let pixels = frame.pixels().to_vec();
                             or_render::trace::record_at("direct_copy", trace_copy);
