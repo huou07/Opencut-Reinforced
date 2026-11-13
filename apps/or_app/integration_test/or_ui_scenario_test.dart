@@ -1142,14 +1142,21 @@ class _Runner {
   /// the dock, the step passed, and the failure surfaced a step later as a
   /// timeout that named the wrong thing.
   void _requireHitTestable(String op, Finder finder, Map<String, Object?> step) {
+    // The control can disappear between the existence check in `_act` and this
+    // call — an export that finishes while the step is being prepared, a panel
+    // that closes under the pointer. That is a real refusal too: the tap would
+    // hit nothing.
+    final elements = finder.evaluate();
+    if (elements.isEmpty) {
+      throw _StepFailure(
+        'not_found',
+        '${_selector(step)} disappeared before $op could reach it',
+      );
+    }
     final center = tester.getCenter(finder.first);
     final result = tester.hitTestOnBinding(center, viewId: tester.view.viewId);
-    final hit = result.path.any((entry) {
-      final target = entry.target;
-      if (target is! RenderObject) return false;
-      final box = finder.first.evaluate().first.renderObject;
-      return identical(target, box);
-    });
+    final box = elements.first.renderObject;
+    final hit = result.path.any((entry) => identical(entry.target, box));
     if (hit) return;
     throw _StepFailure(
       'not_hittable',
