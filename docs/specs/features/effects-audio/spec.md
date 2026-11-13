@@ -173,7 +173,12 @@ CLI without a second code path.
 - The same settings and the same evaluation path apply on macOS, Linux and
   Windows; there is no per-platform effect or audio branch.
 - Noise-gate behaviour was verified end to end on the local macOS host only;
-  identical audibility on Debian and Windows is **UNVERIFIED**.
+  identical audibility on Debian and Windows is **UNVERIFIED**. Debian's audio
+  device path itself is now verified (device, clock, callback deadline, bit-exact
+  loopback signal) and a recovered-xrun false alarm was fixed as a result — see
+  [linux README](../../../platforms/linux/README.md) — but that host has no
+  transducer on its selected output route, so audibility stays unproven there for
+  a reason unrelated to this component.
 - Hardware effects are out of scope; a software fallback must produce the same
   result as any accelerated path, and none is claimed today.
 
@@ -280,8 +285,10 @@ decision is made.
   budget of its own; the others sit inside the frame's decode cost. The blur was
   50.2 ms before its sliding-window rewrite in the same change. Debian and Windows
   stage rows are still unmeasured, so no cross-host claim is made.
-- **Non-macOS audio runs.** Noise-gate behaviour is measured on one host; Debian
-  and Windows runs are UNVERIFIED.
+- **Non-macOS audio runs.** Noise-gate behaviour is measured on one host; Windows
+  is UNVERIFIED. Debian now has its device path verified and the loopback signal
+  measured, but not the gate's audible effect, because that host cannot be
+  listened to.
 - **Effect stack semantics.** More than one instance of the same effect is
   permitted up to the bound, but the ordering rule between instances of different
   effects is fixed by the stored vector, not by an explicit product decision.

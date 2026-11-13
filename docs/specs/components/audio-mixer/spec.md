@@ -1,7 +1,7 @@
 # Specification — Audio mixer and clock
 
 Status: READY
-Last reviewed: 2026-11-12
+Last reviewed: 2026-11-13
 
 Scope: mixing a block of timeline audio and delivering it on the device clock —
 block cost, chunk lookup, resampling, underrun behaviour and the overrun budget.
@@ -107,10 +107,18 @@ the block deadline, the lookup complexity and the evidence required to claim it.
 
 - The requirement and its measurement are the same on all three hosts; the absolute
   numbers differ by an order of magnitude because of callback scheduling.
-- Debian was measured without an audio output device (one
-  `could not inspect audio output device` error per tick), so real-device audio on
-  Debian is **UNVERIFIED**; the block-cost numbers there come from the same mixer
-  with a null sink.
+- Debian now has a working output device and was re-measured on it (2026-11-13):
+  `alsa:default` opens as F32/2 ch/48 kHz through `plug` at `S32_LE`, the stream
+  reaches `RUNNING`, and the device clock drifts −14.1 ppm over 120 s. Callback
+  cost on the real device is mean 22.3–23.6 µs, p99 40 µs, max 111.1 µs against a
+  21.33 ms period with zero overruns, which is the same order as the null-sink
+  rows, so the mixer's own cost was never hidden by the sink. A loopback capture of
+  OR's output reproduces a 440 Hz tone at −18.00 dBFS with 153.9 dB SNR and a
+  bit-exact 1.000021 s silence, so samples reach a PCM sink unaltered. What is
+  still **UNVERIFIED** is physical audibility: that host's only output route is a
+  front headphone jack with nothing plugged in and no internal speaker, so no
+  microphone in the room picks the tone up. Device, clock, callback and digital
+  signal are verified; a person hearing it is not.
 - Android has no audio output in the current preview path and is not a release
   target.
 
@@ -156,8 +164,11 @@ the block deadline, the lookup complexity and the evidence required to claim it.
 
 ## Open decisions
 
-- Real-device audio on Debian is UNVERIFIED; a device or a virtual sink with a
-  stable callback is needed before that gap can close.
+- Physical audibility on Debian cannot be closed on that host: the device, its
+  clock, its callback deadlines and a bit-exact loopback capture are verified, but
+  the codec's only output path is a front headphone jack with nothing attached.
+  Closing it needs a speaker or a plugged-in jack on that machine, not a code
+  change.
 - Whether the mixer should resample at arbitrary speeds (removing the silent-audio
   limitation) is undecided; it needs a resampler quality decision and a latency
   measurement.

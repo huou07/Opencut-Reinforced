@@ -419,7 +419,17 @@ if command -v shellcheck >/dev/null 2>&1; then
     fi
   done < <(find scripts -name '*.sh' -not -path 'scripts/archive/*' | sort)
 else
-  printf 'WARN: shellcheck not available; shell gates were not linted\n' >&2
+  # A gate that silently shrinks its own scope is the same defect as a gate that
+  # checks nothing: two hosts reporting "check-repo.sh passed" while one of them
+  # linted 34 scripts and the other linted none is not the same result. This is a
+  # hard failure under OR_REQUIRE_SHELLCHECK (set by the hosted lanes, where the
+  # tool is installed) and a loud warning everywhere else, so a local run on a host
+  # without the tool is possible but can never be mistaken for a linted run.
+  if [[ -n "${OR_REQUIRE_SHELLCHECK:-}" ]]; then
+    fail "shellcheck is required by OR_REQUIRE_SHELLCHECK but not installed; $(find scripts -name '*.sh' -not -path 'scripts/archive/*' | wc -l | tr -d ' ') shell scripts would go unlinted"
+  fi
+  printf 'WARN: shellcheck not available; %s shell scripts were NOT linted\n' \
+    "$(find scripts -name '*.sh' -not -path 'scripts/archive/*' | wc -l | tr -d ' ')" >&2
 fi
 
 if (( failed != 0 )); then

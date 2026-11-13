@@ -1,6 +1,6 @@
 # Linux — platform notes
 
-Last reviewed: 2026-11-11
+Last reviewed: 2026-11-13
 
 Scope: what is specific to running and shipping Opencut Reinforced on Linux
 (Debian/Ubuntu amd64 as the release target) — toolchain, `.deb` and Flatpak
@@ -36,9 +36,35 @@ environment gaps. Commands are in
   installs, but the sandbox cannot start: `bwrap` fails to create the required
   namespaces in this environment (`CapEff: 0`). Recorded in
   [reference/quality.md](../../reference/quality.md).
-- **No audio output device on the measurement host.** Every tick reports
-  `could not inspect audio output device` (`errors=1200` over a run), so real-device
-  audio on Debian is **UNVERIFIED**; mixer block-cost numbers come from a null sink.
+- **Audio output on Debian is now verified at the device, not at a speaker.**
+  The earlier state was worse than it looked: every tick reported
+  `could not inspect audio output device` (`errors=1200` over a run), which was a
+  host configuration fault rather than an OR one, and mixer numbers came from a
+  null sink. On 2026-11-13 the host's `card 0: PCH [HDA Intel PCH]` / `ALC3246
+  Analog` was available again and the path was re-checked end to end. cpal host
+  `Alsa` selects `alsa:default` (F32, 2 channels, 48 kHz); `open` and `start` both
+  succeed; ALSA opens through `plug` as `S32_LE`, 48 kHz, 2 channels, period 1024,
+  buffer 16384, state `RUNNING`. Over 120 s the device-frame clock advanced
+  5 766 145 frames in 120.085 s and its post-warmup drift was **−14.1 ppm**
+  (hardware pointer −13.9 ppm), with a stable 52.6 ms clock-to-pointer offset and
+  no cumulative drift. Callback cost over 5 631 callbacks: mean 22.3–23.6 µs,
+  p99 40 µs, max 111.1 µs against a 21.33 ms period, zero overruns and zero
+  callback errors; underrun accounting was proven to work by starving the feeder
+  on purpose (276 769–290 817 frames lost), so the zero is a real zero rather
+  than an unwired counter. Through `snd-aloop`, OR's own output captured
+  **440.000 Hz and 1000.000 Hz at exactly −18.00 dBFS**, bit-identical channels,
+  an ideal-sine fit of 2.5e-09 and **153.9 dB SNR**, with 2.999979 s of tone and
+  1.000021 s of exact digital silence — samples reach a PCM sink unaltered through
+  the real `AudioDeviceOutput`.
+  **Physical audibility remains UNVERIFIED and cannot be closed on this box.**
+  The codec routes output to the front headphone jack (`Pin-ctls: 0xc0: OUT HP`)
+  and this Micro has no internal speaker; with the mixer unmuted and auto-mute
+  disabled, a microphone in the room recorded no 440 Hz component (every 2 s
+  window ≤ −90.74 dBFS) because nothing is plugged into that jack. So the claim
+  this host supports is "the device is opened, its clock is sound, and OR's samples
+  reach the digital output bit-exactly", not "a person heard it". The mixer's own
+  block cost was measurable on the real device and is unchanged from the null-sink
+  rows.
 - NVIDIA and AMD GPUs are **UNVERIFIED**; only Intel VAAPI and software paths have
   measurements.
 - Single render engine: the UHD 770 is 89.9 % busy on an FFV1 export with the video

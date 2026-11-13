@@ -145,7 +145,7 @@ esac
 unverified_lane 'or_render tests' \
   'not selected by this bounded local gate; GPU/offscreen-render behaviour is hosted-CI authority'
 unverified_lane 'or_audio tests' \
-  'not selected by this bounded local gate; there is no audio device on this host and audio behaviour is hosted-CI authority'
+  'not selected by this bounded local gate because the mixer tests need a real device; the device path itself is verified on Debian (see docs/evidence/2026-11-13/debian-audio-device-verification.md) and hosted CI is the authority for the crate'
 unverified_lane 'or_ai tests' \
   'not selected by this bounded local gate; provider credentials and hosted model runtimes are owner/hosted-CI authority'
 unverified_lane 'or_whisper_provider tests' \

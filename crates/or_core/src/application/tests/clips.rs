@@ -1027,9 +1027,8 @@ fn trimming_a_clip_at_another_speed_keeps_its_rate_and_direction() {
     .expect("a 2x reversed clip trims at a legal point");
 
     let clip = &session.project().timeline().tracks()[0].clips()[0];
-    assert_eq!(
+    assert!(
         clip.content().reversed(),
-        true,
         "trimming must not turn a reversed clip forward"
     );
     let range = clip
