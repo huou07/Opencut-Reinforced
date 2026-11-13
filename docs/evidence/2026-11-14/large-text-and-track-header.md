@@ -90,3 +90,27 @@ fonts, which is the only setting in which this defect exists.
   which is the designed behaviour rather than a second failure mode.
 - The horizontal overflows the Ahem run reports are not investigated here, because
   Ahem's metrics are not a user's; the real-font run reports none at 200 %.
+
+## HiDPI, the same pass's other missing axis
+
+`text_scale` closed one way the suite had never described a real person's
+screen; the other was pixel density. Every journey ran at
+`tester.view.devicePixelRatio = 1.0`, which is not what a Mac laptop, a Debian
+desktop on a scaled monitor or a Windows machine at 150 % uses.
+
+`device_pixel_ratio` is now a scenario field beside `text_scale`, applied to the
+test view and echoed into the transcript. `scripts/ui_scenarios/first-video-hidpi.json`
+runs the whole first-video journey at **2880×1800 physical / 2.0 density**
+(1440×900 logical) and passes on all three hosts; its screenshots are correctly
+1440×900, which is the check that the logical geometry, not the pixel buffer, is
+what the layout saw:
+
+| Host | Result | Steps | Screenshot |
+|---|---|---|---|
+| macOS M5 | **PASS** | 45 | 1440×900 |
+| Debian i5-13500T | **PASS** | 45 | 1440×900 |
+| Windows Core 5 120U | **PASS** | 45 | 1440×900 |
+
+No defect was found on this axis in this pass. That is a result worth recording
+precisely because it was unmeasured before: the claim is now "renders correctly
+at 2.0 density", not "has never been tried at 2.0 density".
