@@ -138,7 +138,7 @@ and passes at 44 steps with the fix in place.
 |---|---|---|
 | Debian (headless Weston, UHD 770) | PASS, 44 steps | texture present; viewer mean brightness 66.0, centre `(0, 254, 0)` — the same green frame Windows shows |
 | macOS M5 | PASS, 44 steps | texture present |
-| Windows Core 5 120U | PASS, 43 steps before the new steps; the added steps are host-neutral and the Windows shot already matches | centre `(0, 254, 0)` |
+| Windows Core 5 120U | PASS, 44 steps at `3785d94b`; steps 18–19 (`wait_key` 6.0 ms, `expect_absent` 3.9 ms) both ok | centre `(0, 254, 0)` in the earlier shot |
 
 The mean-brightness comparison is the objective check that a picture reached the
 panel: 66.0 (fixed Debian) and 65.9 (Windows) against 15.0 (broken Debian) over
