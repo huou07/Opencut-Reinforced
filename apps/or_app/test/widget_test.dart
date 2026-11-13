@@ -3057,6 +3057,96 @@ void main() {
   });
 
   testWidgets(
+    'an out-of-range Apply says so next to the button that refused',
+    (tester) async {
+      // The message used to render at the end of the scrolling body while Apply
+      // stayed pinned in the footer, so pressing Apply with a bad value moved
+      // nothing on screen and the clip kept its old settings: the button read
+      // as dead rather than as a refusal.
+      _setViewport(tester, const Size(1280, 800));
+      final clip = ProjectTimelineClip(
+        clipId: 'range-clip',
+        mediaId: 'range-media',
+        mediaName: 'range.mp4',
+        timelineStart: ProjectRationalTime(BigInt.zero, 1),
+        sourceStart: ProjectRationalTime(BigInt.zero, 1),
+        timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
+      );
+      final gateway = _FakeProjectGateway()
+        ..initialTimelineTracks = const [
+          ProjectTimelineTrack(
+            trackId: 'range-track',
+            kind: ProjectTimelineTrackKind.video,
+            clipCount: 1,
+          ),
+        ]
+        ..initialTimelineClips = {
+          'range-track': [clip],
+        };
+      await _mount(
+        tester,
+        gateway: gateway,
+        picker: _FakeProjectPicker()..savePath = '/tmp/range-clip.orproj',
+      );
+      await _createProject(tester, 'Range clip');
+      await tester.tap(find.byKey(const ValueKey('timeline-clip-range-clip')));
+      await tester.pumpAndSettle();
+
+      final before = gateway.updateVisualSettingsCalls;
+      // The field accepts -20000; the percent-to-milli conversion is what
+      // refuses it (the position bound is 100000 milli-canvas, i.e. 10000 %).
+      await tester.enterText(
+        find.byKey(const ValueKey('inspector-visual-x')),
+        '-20000',
+      );
+      await tester.tap(find.byKey(const ValueKey('inspector-visual-apply')));
+      await tester.pumpAndSettle();
+
+      expect(
+        gateway.updateVisualSettingsCalls,
+        before,
+        reason: 'a refused value must not reach the project',
+      );
+      final error = find.byKey(const ValueKey('inspector-error'));
+      expect(error, findsOneWidget);
+      expect(
+        tester.widget<Text>(error).data,
+        contains('supported ranges'),
+        reason: 'the refusal must name the requirement',
+      );
+      // It must be reachable without scrolling: it belongs to the pinned bar
+      // that the person just pressed.
+      final bar = find.byKey(const ValueKey('inspector-commit-bar'));
+      expect(
+        find.descendant(of: bar, matching: find.byKey(const ValueKey('inspector-error'))),
+        findsOneWidget,
+        reason: 'the message must sit in the commit bar, not in the scroll',
+      );
+      expect(
+        tester.getRect(error).top,
+        greaterThan(0),
+        reason: 'a message above the fold is one a person can read',
+      );
+      expect(
+        tester.getRect(error).bottom,
+        lessThanOrEqualTo(tester.getRect(bar).bottom),
+      );
+
+      // A valid value then applies and clears the message.
+      await tester.enterText(
+        find.byKey(const ValueKey('inspector-visual-x')),
+        '25',
+      );
+      await tester.tap(find.byKey(const ValueKey('inspector-visual-apply')));
+      await tester.pumpAndSettle();
+      expect(gateway.updateVisualSettingsCalls, 1);
+      expect(gateway.lastVisualSettings?.xMilliCanvas, 250);
+      expect(find.byKey(const ValueKey('inspector-error')), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'timeline selection supports Ctrl+D and zoom stays presentation-only',
     (tester) async {
       _setViewport(tester, const Size(1280, 800));

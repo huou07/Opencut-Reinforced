@@ -1168,24 +1168,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   Widget _audioEditor() => ListView(
     key: const ValueKey('inspector-scroll'),
     padding: const EdgeInsets.all(OrSpacing.x2),
-    children: [
-      _playbackRateEditor(),
-      ..._audioFieldWidgets(),
-      if (_error != null) ...[
-        const SizedBox(height: OrSpacing.x2),
-        Semantics(
-          liveRegion: true,
-          child: Text(
-            _error!,
-            key: const ValueKey('inspector-error'),
-            style: TextStyle(
-              color: Theme.of(context).colorScheme.error,
-              fontSize: OrType.tinySize,
-            ),
-          ),
-        ),
-      ],
-    ],
+    children: [_playbackRateEditor(), ..._audioFieldWidgets()],
   );
 
   /// The audio controls, shared by an audio clip and by a video clip that
@@ -1253,6 +1236,11 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// The commit bar is pinned to the panel instead of the end of a 20-field
   /// scroll: at 800x600 Apply sat below the fold and could not be reached
   /// without discovering that the inspector scrolls.
+  ///
+  /// A failed Apply reports here, next to the button that failed. The message
+  /// used to live at the end of the scrolling body, so pressing Apply with an
+  /// out-of-range value moved nothing on screen and the field kept its value:
+  /// the button looked dead while it had in fact refused.
   Widget _inspectorFooter() {
     final audio = widget.isAudioTrack;
     final disabled = widget.busy || _saving || widget.trackLocked || _loading;
@@ -1263,52 +1251,72 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         color: OrColors.backgroundRaised,
         border: Border(top: BorderSide(color: OrColors.border)),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(
-            child: OutlinedButton(
-              key: ValueKey(
-                audio ? 'inspector-audio-reset' : 'inspector-visual-reset',
+          if (_error != null) ...[
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                _error!,
+                key: const ValueKey('inspector-error'),
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.error,
+                  fontSize: OrType.tinySize,
+                ),
               ),
-              onPressed: disabled
-                  ? null
-                  : () => audio
-                        ? _applyAudio(ProjectTimelineAudioSettings.identity)
-                        : _apply(_resetTarget()),
-              child: const Text('Reset'),
             ),
-          ),
-          const SizedBox(width: OrSpacing.x2),
-          Expanded(
-            child: FilledButton(
-              key: ValueKey(
-                audio ? 'inspector-audio-apply' : 'inspector-visual-apply',
+            const SizedBox(height: OrSpacing.x2),
+          ],
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  key: ValueKey(
+                    audio ? 'inspector-audio-reset' : 'inspector-visual-reset',
+                  ),
+                  onPressed: disabled
+                      ? null
+                      : () => audio
+                            ? _applyAudio(ProjectTimelineAudioSettings.identity)
+                            : _apply(_resetTarget()),
+                  child: const Text('Reset'),
+                ),
               ),
-              onPressed: disabled
-                  ? null
-                  : () {
-                      if (audio) {
-                        final settings = _readAudioSettings();
-                        if (settings == null) {
-                          setState(
-                            () => _error = inspectorAudioValidationMessage,
-                          );
-                          return;
-                        }
-                        _applyAudio(settings);
-                        return;
-                      }
-                      final settings = _readSettings();
-                      if (settings == null) {
-                        setState(
-                          () => _error = 'Enter values within the supported ranges. Percentages may use decimals.',
-                        );
-                        return;
-                      }
-                      _apply(settings);
-                    },
-              child: const Text('Apply'),
-            ),
+              const SizedBox(width: OrSpacing.x2),
+              Expanded(
+                child: FilledButton(
+                  key: ValueKey(
+                    audio ? 'inspector-audio-apply' : 'inspector-visual-apply',
+                  ),
+                  onPressed: disabled
+                      ? null
+                      : () {
+                          if (audio) {
+                            final settings = _readAudioSettings();
+                            if (settings == null) {
+                              setState(
+                                () => _error = inspectorAudioValidationMessage,
+                              );
+                              return;
+                            }
+                            _applyAudio(settings);
+                            return;
+                          }
+                          final settings = _readSettings();
+                          if (settings == null) {
+                            setState(
+                              () => _error = 'Enter values within the supported ranges. Percentages may use decimals.',
+                            );
+                            return;
+                          }
+                          _apply(settings);
+                        },
+                  child: const Text('Apply'),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -1523,20 +1531,6 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   if (_showsClipAudio) ...[
                     const SizedBox(height: OrSpacing.x3),
                     ..._audioFieldWidgets(),
-                  ],
-                  if (_error != null) ...[
-                    const SizedBox(height: OrSpacing.x2),
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        _error!,
-                        key: const ValueKey('inspector-error'),
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
-                          fontSize: OrType.tinySize,
-                        ),
-                      ),
-                    ),
                   ],
                 ],
               ),
