@@ -69,18 +69,17 @@ No host's total is used to claim another host's coverage.
 | Cross-platform gate scope identical | **CONFIRMED as a defect, then fixed** | Four gates checked less on one host than another: the lock gate failing on a clean tree, shellcheck covering 34 scripts on macOS and 0 on Debian, an unnamed acceptance FAIL, and committed Dart formatter drift. See [repository-gate-defects.md](repository-gate-defects.md) |
 | Flutter test count 639 / 634 reconciled | **CONFIRMED** | Five tests skip on non-macOS (`project_file_picker_test.dart:61`, `voiceover_service_test.dart:99/131/140/164`, all `Platform.isMacOS`); `docs/reference/testing.md` carries the table |
 | Effect stage cost measured | **CONFIRMED** | `compose_stage_cost.rs::visual_effect_stage_cost`; numbers in `docs/reference/export-performance.md` |
-| Rejected experiments recorded with reopening conditions | **PARTIAL** | The four-pass versus fused blur comparison and the "do not widen the save window" finding are both recorded with numbers. | A consolidated rejected-experiments list does not exist; the findings sit in their own pages. |
+| Rejected experiments recorded with reopening conditions | **PARTIAL** | The four-pass versus fused blur comparison and the "do not widen the save window" finding are both recorded with numbers; a consolidated rejected-experiments list does not exist, so the findings sit in their own pages |
 
 ## What this pass did not do
 
-- It did not sync Debian or Windows, so item 10 fails and items 7 and 9 are
-  narrower than they look.
-- It did not get the export-cancellation audit back, so item 6 is half done.
+- It did not run a UI journey on Debian or Windows, so item 7 stops at gates on
+  two of three hosts.
 - It did not decide reversed audio, because that is the owner's call.
 - It did not re-run the three-host export benchmark at this revision, so the
   performance rows still belong to `0b49616f`.
-- It did not review all ten audited module areas for Rust quality; three of them
-  were touched by defects and reviewed as part of fixing them.
+- It did not review all ten audited module areas for Rust quality; the ones touched
+  by defects were reviewed as part of fixing them, the rest were not.
 
 Green gates are not a finished product, and this page is deliberately the place
 where that sentence has teeth.
