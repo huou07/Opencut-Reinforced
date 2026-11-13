@@ -59,6 +59,16 @@ grow in Dart.
   command; simple and advanced are visibility preferences over one state and one
   command set.
 - **R10** Shortcuts never fire while a text field holds focus.
+- **R10b** A workspace fact the top bar states MUST stay stated at every
+  supported desktop width. The save word and the transient status line are the
+  two the bar is for, and both are gated on width: below 1100 px the words do not
+  fit. What may collapse is the *words*, never the state — the dot carries
+  `Saved`/`Unsaved` as a semantics label when the word is hidden, and the
+  transient line (export progress, its completion, an import count, a failure)
+  keeps its text at every desktop width because it is the only visible statement
+  of what the app is doing. Only a phone-width bar may fold that line into a
+  tooltip. Measured 2026-11-14 at 1024 px: a finished export was a grey icon.
+  This is the responsive form of "status not communicated by colour alone".
 - **R10a** The shell never leaves the keyboard ownerless. When nothing holds
   focus — after a dialog pops, a field is disposed mid-edit, or a route hands
   control back without restoring focus — the shell reclaims it, because a key
@@ -163,6 +173,7 @@ grow in Dart.
 | AC1, AC2 | `apps/or_app/test/library_screen_test.dart` (18), `widget_test.dart` | widget |
 | AC3, AC4 | `apps/or_app/test/shortcut_sheet_test.dart`; `apps/or_app/test/library_catalog_test.dart::shortcut rows do not hard-code one desktop modifier` | widget |
 | AC5 | `scripts/ui_scenarios/compact-editor-journey.json` | journey |
+| R10b | `apps/or_app/test/widget_test.dart::a narrow top bar still states whether the project is saved` and `::a narrow top bar still says what the export is doing` (both proven red by stashing `apps/or_app/lib/shell/app_top_bar.dart`); `scripts/ui_scenarios/first-video-1024.json` (the whole journey at 1024×700) | widget + journey |
 | R10a | `apps/or_app/test/widget_test.dart::a shortcut still works when no node owns the keyboard` (unfocuses the tree, then `C` must still arm the blade tool); `scripts/ui_scenarios/blade-cut.json` | widget + journey |
 | AC6 | `apps/or_app/test/platform_copy_test.dart`; menu tests | widget |
 | AC7 | `apps/or_app/test/library_catalog_test.dart::every template has a unique id and a usable canvas`, `::every starter overlay resolves to a text preset`; `library_template_previews_test.dart` (3) | widget |
