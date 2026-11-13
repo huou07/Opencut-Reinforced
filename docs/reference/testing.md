@@ -1,6 +1,6 @@
 # Test Inventory and Strategy
 
-Last reviewed: 2026-11-13
+Last reviewed: 2026-11-14
 
 Scope: which layer proves which contract, and where the existing suites live.
 Phase-by-phase historical coverage records are in `docs/archive/legacy/TESTING.md`.
@@ -74,9 +74,9 @@ each host and diffing the sets, not by comparing totals:
 
 | Host | Tests discovered | Passed | Ignored | Source files absent |
 |---|---|---|---|---|
-| macOS | 1 029 | 996 | 33 | — |
-| Debian | 1 028 | 995 | 33 | 2 macOS socket-path tests |
-| Windows | 1 007 | 974 | 33 | 23 Unix-only tests |
+| macOS | 1 030 | 997 | 33 | — |
+| Debian | 1 029 | 996 | 33 | 2 macOS socket-path tests |
+| Windows | 1 008 | 975 | 33 | 23 Unix-only tests |
 
 Every host discovers 33 ignored tests, so the ignored set is identical and the
 whole difference is in what is compiled at all. (This table is re-taken at each
