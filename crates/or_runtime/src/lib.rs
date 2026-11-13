@@ -459,6 +459,26 @@ pub enum FramePixelFormat {
     P010,
 }
 
+impl FramePixelFormat {
+    /// Bytes this format needs for one picture, or `None` when the count
+    /// overflows.
+    ///
+    /// Packed RGB formats are four bytes per pixel. NV12 spends one byte per
+    /// pixel of luma and two bytes per pair of pixels of chroma, so a picture
+    /// costs `width * height * 3 / 2`; P010 holds each sample in two bytes, so
+    /// it costs twice that.
+    pub fn packed_len(self, width: u32, height: u32) -> Option<usize> {
+        let pixels = usize::try_from(width)
+            .ok()?
+            .checked_mul(usize::try_from(height).ok()?)?;
+        match self {
+            Self::Rgba8 | Self::Bgra8 => pixels.checked_mul(4),
+            Self::Nv12 => pixels.checked_mul(3).map(|bytes| bytes / 2),
+            Self::P010 => pixels.checked_mul(3),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum FrameAccess {
     ReadOnly,
@@ -584,6 +604,19 @@ impl FrameLease {
         if descriptor.memory_domain() != FrameMemoryDomain::Software {
             return Err(FrameLeaseError::SoftwareStorageRequiresSoftwareDomain);
         }
+        // A lease whose length disagrees with its descriptor fails later, in the
+        // consumer, as a slice panic or a silently truncated picture. Reject it
+        // where the two are still next to each other.
+        let expected = descriptor
+            .pixel_format()
+            .packed_len(descriptor.width(), descriptor.height())
+            .ok_or(FrameLeaseError::FrameBytesOverflow)?;
+        if bytes.len() < expected {
+            return Err(FrameLeaseError::FrameBytesTooShort {
+                expected,
+                found: bytes.len(),
+            });
+        }
         Ok(Self {
             descriptor,
             storage: Some(FrameLeaseStorage::Software(Arc::new(bytes))),
@@ -681,11 +714,29 @@ impl Drop for FrameLease {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FrameLeaseError {
     SoftwareStorageRequiresSoftwareDomain,
+    /// The descriptor's picture needs more bytes than the lease holds.
+    FrameBytesTooShort {
+        expected: usize,
+        found: usize,
+    },
+    /// The descriptor's picture size does not fit a `usize`.
+    FrameBytesOverflow,
 }
 
 impl fmt::Display for FrameLeaseError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("software frame storage requires a software frame descriptor")
+        match self {
+            Self::SoftwareStorageRequiresSoftwareDomain => {
+                formatter.write_str("software frame storage requires a software frame descriptor")
+            }
+            Self::FrameBytesTooShort { expected, found } => write!(
+                formatter,
+                "a frame lease holds {found} bytes but its descriptor needs {expected}"
+            ),
+            Self::FrameBytesOverflow => {
+                formatter.write_str("a frame descriptor's picture size overflowed")
+            }
+        }
     }
 }
 
@@ -1637,8 +1688,9 @@ mod tests {
 
         let software =
             FrameDescriptor::software(2, 2, FramePixelFormat::Rgba8, time(0, 1)).unwrap();
-        let lease = FrameLease::from_software(software, vec![1, 2, 3, 4]).unwrap();
-        assert_eq!(lease.software_bytes(), Some(&[1, 2, 3, 4][..]));
+        let pixels = vec![7; 2 * 2 * 4];
+        let lease = FrameLease::from_software(software, pixels.clone()).unwrap();
+        assert_eq!(lease.software_bytes(), Some(pixels.as_slice()));
         assert!(FrameLease::from_software(descriptor, Vec::new()).is_err());
     }
 
@@ -1825,5 +1877,54 @@ mod tests {
                 policy: RuntimeSelectionPolicy::HardwareOnly,
             })
         );
+    }
+}
+
+#[cfg(test)]
+mod frame_lease_length_tests {
+    use super::{FrameDescriptor, FrameLease, FrameLeaseError, FramePixelFormat};
+    use or_core::RationalTime;
+
+    fn descriptor(format: FramePixelFormat, width: u32, height: u32) -> FrameDescriptor {
+        FrameDescriptor::software(width, height, format, RationalTime::ZERO).unwrap()
+    }
+
+    #[test]
+    fn a_packed_picture_costs_four_bytes_a_pixel_and_a_planar_one_three_halves() {
+        assert_eq!(
+            FramePixelFormat::Rgba8.packed_len(1920, 1080),
+            Some(1920 * 1080 * 4)
+        );
+        assert_eq!(FramePixelFormat::Bgra8.packed_len(2, 2), Some(16));
+        assert_eq!(
+            FramePixelFormat::Nv12.packed_len(1920, 1080),
+            Some(1920 * 1080 * 3 / 2)
+        );
+        assert_eq!(FramePixelFormat::P010.packed_len(4, 4), Some(4 * 4 * 3));
+    }
+
+    #[test]
+    fn a_lease_shorter_than_its_descriptor_is_refused_at_construction() {
+        // The picture is 2x2 RGBA, so four bytes cannot be it. Before this
+        // check the lease was accepted and the consumer read past the end.
+        let short =
+            FrameLease::from_software(descriptor(FramePixelFormat::Rgba8, 2, 2), vec![1, 2, 3, 4]);
+        assert_eq!(
+            short.err(),
+            Some(FrameLeaseError::FrameBytesTooShort {
+                expected: 16,
+                found: 4,
+            })
+        );
+    }
+
+    #[test]
+    fn a_lease_that_holds_its_whole_picture_is_accepted() {
+        let lease = FrameLease::from_software(
+            descriptor(FramePixelFormat::Nv12, 4, 2),
+            vec![9; 4 * 2 * 3 / 2],
+        )
+        .unwrap();
+        assert_eq!(lease.software_bytes().map(<[u8]>::len), Some(4 * 2 * 3 / 2));
     }
 }

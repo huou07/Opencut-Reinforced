@@ -1980,6 +1980,16 @@ impl std::ops::Deref for Nv12ScratchLease {
     }
 }
 
+impl Nv12ScratchLease {
+    /// Drops the entry instead of returning it to the pool.
+    ///
+    /// Used when the device could not settle the buffer's mapping: a
+    /// half-mapped entry handed back would fail every later frame.
+    fn discard(mut self) {
+        self.entry = None;
+    }
+}
+
 impl Drop for Nv12ScratchLease {
     fn drop(&mut self) {
         if let Some(entry) = self.entry.take() {
@@ -2023,20 +2033,29 @@ impl Drop for PendingNv12Planes {
             return;
         }
         // An abandoned frame still owns a checked-out buffer with a mapping in
-        // flight. Waiting here keeps the pool honest: the next frame that
-        // checks this entry out must be able to map it again.
-        if self
+        // flight — a cancelled export drops the frame the writer had already
+        // queued. Waiting for exactly this frame's submission keeps the pool
+        // honest: the next frame that checks this entry out must be able to map
+        // it again.
+        let waited = self
             .device
             .poll(wgpu::PollType::WaitForSubmissionIndex(
                 self.submission.clone(),
             ))
-            .is_ok()
-            && let Some(mapping) = &self.mapping
-        {
-            let _ = mapping.recv_timeout(std::time::Duration::from_secs(5));
+            .is_ok();
+        if waited && let Some(mapping) = self.mapping.take() {
+            // The poll above waited for the submission that started this map,
+            // so the callback has run or is about to. A frame nobody is
+            // waiting for has no deadline to miss.
+            let _ = mapping.recv();
         }
-        if let Some(lease) = self.lease.take() {
-            lease.buffer.unmap();
+        match (waited, self.lease.take()) {
+            (true, Some(lease)) => lease.buffer.unmap(),
+            // A lost device can never settle the mapping. Returning a
+            // half-mapped buffer to the pool would poison the next frame, so
+            // the entry is dropped with it.
+            (false, Some(lease)) => lease.discard(),
+            (_, None) => {}
         }
     }
 }
@@ -2049,25 +2068,26 @@ impl PendingNv12Planes {
 
     /// Waits for this frame's conversion and reads the two planes back.
     pub fn resolve(mut self) -> Result<Nv12Planes, RenderError> {
-        self.resolved = true;
         let size = self.size;
         let layout = self.layout;
-        let lease = self
-            .lease
-            .take()
-            .expect("a pending readback holds its lease until it resolves");
         let mapping = self
             .mapping
             .take()
             .expect("a pending readback holds its mapping until it resolves");
         let trace_wait = crate::trace::start();
-        self.device
+        if let Err(error) = self
+            .device
             .poll(wgpu::PollType::WaitForSubmissionIndex(
                 self.submission.clone(),
             ))
-            .map_err(|error| RenderError::DevicePoll {
+        {
+            // Put the receiver back: `Drop` still owns this frame's buffer and
+            // needs the mapping to drain before it can unmap.
+            self.mapping = Some(mapping);
+            return Err(RenderError::DevicePoll {
                 message: error.to_string(),
-            })?;
+            });
+        }
         mapping
             .recv()
             .map_err(|error| RenderError::ReadbackMap {
@@ -2083,7 +2103,12 @@ impl PendingNv12Planes {
             .ok()
             .and_then(|width| width.checked_mul(usize::try_from(height).ok()?))
             .ok_or(RenderError::ReadbackSizeOverflow)?;
-        let slice = lease.buffer.slice(..);
+        let slice = self
+            .lease
+            .as_ref()
+            .expect("a pending readback holds its lease until it resolves")
+            .buffer
+            .slice(..);
         let (luma, chroma) = {
             let mapped = slice.get_mapped_range();
             match layout {
@@ -2118,8 +2143,14 @@ impl PendingNv12Planes {
             }
         };
         // Unmapping is a property of the buffer, not of this frame's slice, and
-        // the next checkout maps the same range again.
-        lease.buffer.unmap();
+        // the next checkout maps the same range again. Only now, with the
+        // picture copied out and the buffer unmapped, is this frame resolved:
+        // every failure above returns with the lease still held, so `Drop`
+        // drains the mapping and unmaps instead of leaving the pool poisoned.
+        if let Some(lease) = self.lease.take() {
+            lease.buffer.unmap();
+        }
+        self.resolved = true;
         crate::trace::record_at("nv12_repack", trace_copy);
         Ok(Nv12Planes {
             width,
