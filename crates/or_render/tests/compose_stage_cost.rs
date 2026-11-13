@@ -118,6 +118,27 @@ fn composited_nv12_stage_cost() {
         planes.luma().len() + planes.chroma().len()
     });
 
+    // The review called the per-layer 64-byte uniform buffer and its bind group
+    // a per-frame waste. A frame can answer whether it matters: one layer and
+    // four layers differ by three of those pairs, so the slope of these two rows
+    // is what a per-layer cost actually is on this device.
+    for layers in [1_usize, 4] {
+        let label = format!("layer_scaling_{layers}");
+        measure(&label, || {
+            let stack: Vec<CompositorLayer<'_>> = (0..layers)
+                .map(|_| {
+                    CompositorLayer::Nv12(
+                        Nv12VideoLayer::new(WIDTH, HEIGHT, &luma, &chroma).expect("a video layer"),
+                    )
+                })
+                .collect();
+            let planes = renderer
+                .composite_layers_nv12(size, &stack)
+                .expect("a composite");
+            planes.luma().len() + planes.chroma().len()
+        });
+    }
+
     measure("two_video_layers", || {
         let first = Nv12VideoLayer::new(WIDTH, HEIGHT, &luma, &chroma).expect("a video layer");
         let second = Nv12VideoLayer::new(WIDTH, HEIGHT, &luma, &chroma).expect("a video layer");

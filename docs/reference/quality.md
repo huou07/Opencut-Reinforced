@@ -362,6 +362,27 @@ change:
   wall clock on a machine also running a UI sweep, so it is recorded rather than
   acted on, and the p50 is the number to compare.
 
+### Per-layer compositor cost, measured before changing it (2026-11-14)
+
+- **Question.** A read-only review called the compositor's per-layer 64-byte
+  uniform buffer and its bind group a per-frame waste (one buffer creation and
+  one bind-group validation per layer per frame). The fix it proposed — one
+  device-sized uniform buffer with `queue.write_buffer` and dynamic offsets —
+  is real work on the frame path, so it needed a measurement first.
+- **Workload.** `cargo test -p or_render --test compose_stage_cost -- --ignored
+  --nocapture` on the M5, which composites the same 1920x1080 stack at 1 and 4
+  layers and reports the median of 20 runs after 3 warmups.
+- **Result.** one layer **1.98 ms**, four layers **4.53 ms**: 2.55 ms for three
+  extra layers, i.e. **0.85 ms per extra layer** of NV12 upload + draw + bind
+  group. The one-layer and two-layer rows agree (1.98 → 2.45 ms). The uniform
+  creation is a rounding error inside that: 64 identical 64-byte creations cost
+  less than a millisecond together.
+- **Verdict.** Not the bottleneck, so it is **not** changed. Skipping work that
+  a measurement says is invisible is the same rule as fixing what it says is
+  not. The row is committed so a future frame-path change can re-take it.
+- **Caveat.** `composite_layers_nv12` includes the GPU readback, so this is a
+  bound on the frame's cost rather than a profile of the draw alone.
+
 ### Media preview repaint scope (2026-10-29)
 
 - Workload: the widget test `a preview for media that is not on the timeline
