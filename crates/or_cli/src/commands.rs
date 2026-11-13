@@ -6213,6 +6213,12 @@ fn error_message_for_remote(code: IpcErrorCode) -> String {
         IpcErrorCode::FrameTooLarge => "local IPC frame exceeds the allowed size",
         IpcErrorCode::InvalidRequest => "local IPC request is invalid",
         IpcErrorCode::ServerStateError => "local IPC server state rejected the request",
+        IpcErrorCode::StorageFailure => {
+            "the project could not be written: check free space and the directory's write permission"
+        }
+        IpcErrorCode::DestinationExists => {
+            "a file already exists at the destination; choose another path or remove it"
+        }
         IpcErrorCode::ProjectFileChanged => "the project file changed outside this session",
         IpcErrorCode::RecoveryRequired => "a recovery checkpoint needs explicit attention",
         IpcErrorCode::DestinationBusy => {

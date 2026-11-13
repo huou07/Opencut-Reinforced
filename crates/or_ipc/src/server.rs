@@ -24,6 +24,73 @@ use std::{
 };
 use uuid::Uuid;
 
+/// How long the handshake frame may take before the connection is dropped.
+///
+/// A real client sends its frame immediately; this deadline exists so a local
+/// process that connects and says nothing cannot hold a worker forever. It is a
+/// handshake deadline, not an operation deadline: the read timeout is cleared
+/// once the request is in hand, so a render that takes a minute is unaffected.
+const CONNECTION_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How long a response write may take. A client that stops reading would
+/// otherwise block the worker on a full socket buffer.
+const CONNECTION_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Most connections served at once.
+///
+/// The server is one process on one machine, used by the app and a CLI. A cap
+/// keeps a local process that opens sockets in a loop from turning into unbounded
+/// threads; work beyond it is dropped rather than queued, so a caller retries
+/// instead of waiting behind a flood.
+const MAX_CONCURRENT_CONNECTIONS: usize = 64;
+
+/// A counting semaphore for worker permits.
+///
+/// Shared with the workers by `Arc` so a permit can outlive the accept loop's
+/// stack frame: the permit belongs to the thread it was issued to.
+struct ConnectionBudget {
+    live: std::sync::Mutex<usize>,
+    limit: usize,
+}
+
+/// One held permit. Dropping it returns the permit, including on a panic in the
+/// worker, which is what keeps the cap from leaking slots.
+struct ConnectionPermit {
+    budget: Arc<ConnectionBudget>,
+}
+
+impl ConnectionBudget {
+    fn new(limit: usize) -> Self {
+        Self {
+            live: std::sync::Mutex::new(0),
+            limit,
+        }
+    }
+
+    /// A permit when there is room. A poisoned lock reports no room rather than
+    /// panicking: refusing new work is the safe answer for a poisoned budget.
+    fn try_enter(self: &Arc<Self>) -> Option<ConnectionPermit> {
+        let mut live = self.live.lock().ok()?;
+        if *live >= self.limit {
+            return None;
+        }
+        *live += 1;
+        Some(ConnectionPermit {
+            budget: Arc::clone(self),
+        })
+    }
+}
+
+impl Drop for ConnectionPermit {
+    fn drop(&mut self) {
+        if let Ok(mut live) = self.budget.live.lock()
+            && *live > 0
+        {
+            *live -= 1;
+        }
+    }
+}
+
 /// One live local IPC host for one file-backed project session.
 pub struct LocalIpcServer {
     descriptor: EndpointDescriptor,
@@ -338,6 +405,7 @@ fn serve(
     listener
         .set_nonblocking(true)
         .map_err(IpcProtocolError::Io)?;
+    let connections = Arc::new(ConnectionBudget::new(MAX_CONCURRENT_CONNECTIONS));
     loop {
         if stopping.load(Ordering::SeqCst) {
             break;
@@ -354,6 +422,28 @@ fn serve(
         stream
             .set_nonblocking(false)
             .map_err(IpcProtocolError::Io)?;
+        // A client that connects and then says nothing must not park a thread
+        // forever: the read deadline is what makes "one thread per connection"
+        // a bounded offer rather than an unbounded one. It is applied before the
+        // handshake, because the unauthenticated frame is the cheap one to send
+        // and therefore the one a hostile local process would withhold.
+        stream
+            .set_read_timeout(Some(CONNECTION_READ_TIMEOUT))
+            .map_err(IpcProtocolError::Io)?;
+        stream
+            .set_write_timeout(Some(CONNECTION_WRITE_TIMEOUT))
+            .map_err(IpcProtocolError::Io)?;
+        // The read deadline covers the request frame only. A motion render takes
+        // its time *after* the frame is in hand, and that work touches the
+        // socket only when the response is written — under the write deadline
+        // below. So no operation is cut short at 30 s; only a connection that
+        // never speaks is.
+        let Some(entered) = connections.try_enter() else {
+            // At the cap, answer nothing and drop: a caller that retries gets
+            // its work served on the next attempt, and the accept loop keeps
+            // draining instead of growing without bound.
+            continue;
+        };
         // A motion render can take seconds. Serve each connection on its own
         // thread so a render never queues the preview, queries or edits behind
         // it; the project host state is still serialised by its own mutex.
@@ -361,6 +451,7 @@ fn serve(
         let auth_token = auth_token.clone();
         let worker_stopping = Arc::clone(&stopping);
         thread::spawn(move || {
+            let _permit = entered;
             let mut stream = stream;
             if let Ok(true) = handle_shared_connection(&mut stream, &shared, &auth_token) {
                 worker_stopping.store(true, Ordering::SeqCst);
@@ -424,11 +515,29 @@ fn handle_connection_with(
     mut dispatch_request: impl FnMut(IpcRequest) -> (IpcResponseResult, bool),
 ) -> Result<bool, IpcProtocolError> {
     let payload = read_frame(stream)?;
-    let request_text = std::str::from_utf8(&payload).map_err(|_| IpcProtocolError::InvalidUtf8)?;
-    let envelope: RequestEnvelope =
-        serde_json::from_str(request_text).map_err(|_| IpcProtocolError::InvalidRequest)?;
+    // A frame that arrived but cannot be read is the caller's fault, and saying
+    // so is the difference between "you sent bad JSON" and "the server died":
+    // the client otherwise sees only end-of-stream and reports `InvalidFrame`.
+    // The request id is echoed when the envelope is form enough to carry one, so
+    // the caller can match the refusal to its own request.
+    let request_text = match std::str::from_utf8(&payload) {
+        Ok(text) => text,
+        Err(_) => {
+            respond_with_code(stream, Uuid::nil(), IpcErrorCode::InvalidFrame)?;
+            return Ok(false);
+        }
+    };
+    let envelope: RequestEnvelope = match serde_json::from_str(request_text) {
+        Ok(envelope) => envelope,
+        Err(_) => {
+            let request_id = peek_request_id(request_text).unwrap_or_else(Uuid::nil);
+            respond_with_code(stream, request_id, IpcErrorCode::InvalidRequest)?;
+            return Ok(false);
+        }
+    };
     if !is_uuid_v4(envelope.request_id) {
-        return Err(IpcProtocolError::InvalidRequest);
+        respond_with_code(stream, Uuid::nil(), IpcErrorCode::InvalidRequest)?;
+        return Ok(false);
     }
 
     let (result, shutdown) = if envelope.protocol_version != OR_LOCAL_IPC_PROTOCOL_VERSION {
@@ -453,6 +562,35 @@ fn handle_connection_with(
     let encoded = serde_json::to_vec(&response).map_err(|_| IpcProtocolError::InvalidRequest)?;
     write_frame(stream, &encoded)?;
     Ok(shutdown)
+}
+
+/// Writes one refusal for a request that could not be dispatched, so the caller
+/// reads a reason instead of a closed socket.
+fn respond_with_code(
+    stream: &mut impl Write,
+    request_id: Uuid,
+    code: IpcErrorCode,
+) -> Result<(), IpcProtocolError> {
+    let response = IpcResponse {
+        protocol_version: OR_LOCAL_IPC_PROTOCOL_VERSION,
+        request_id,
+        result: IpcResponseResult::Error(code),
+    };
+    let encoded = serde_json::to_vec(&response).map_err(|_| IpcProtocolError::InvalidRequest)?;
+    write_frame(stream, &encoded)
+}
+
+/// The request id from a malformed envelope, when the text names one.
+///
+/// A refused request is easier to act on when it can be matched to the call that
+/// sent it, and `request_id` usually survives whatever made the rest unreadable.
+fn peek_request_id(request_text: &str) -> Option<Uuid> {
+    #[derive(Deserialize)]
+    struct Partial {
+        request_id: Uuid,
+    }
+    let partial: Partial = serde_json::from_str(request_text).ok()?;
+    Some(partial.request_id).filter(|id| is_uuid_v4(*id))
 }
 
 fn dispatch(session: &mut ProjectFileSession, request: IpcRequest) -> (IpcResponseResult, bool) {
@@ -618,13 +756,19 @@ fn describe(session: &ProjectFileSession) -> DescribeResponse {
     }
 }
 
+/// The code a caller can act on, not the state the server happens to be in.
+///
+/// Every one of these used to fold into `ServerStateError`, so a full disk, a
+/// read-only directory and a destination that already existed all reached the
+/// user as "the server is in an error state" — a sentence with no cause and no
+/// next step. The mapping is one-to-one now.
 fn map_file_error(code: ProjectFileSessionErrorCode) -> IpcErrorCode {
     match code {
         ProjectFileSessionErrorCode::RecoveryRequired => IpcErrorCode::RecoveryRequired,
         ProjectFileSessionErrorCode::ProjectFileChanged => IpcErrorCode::ProjectFileChanged,
-        ProjectFileSessionErrorCode::DestinationExists => IpcErrorCode::ServerStateError,
+        ProjectFileSessionErrorCode::DestinationExists => IpcErrorCode::DestinationExists,
         ProjectFileSessionErrorCode::DestinationBusy => IpcErrorCode::DestinationBusy,
-        ProjectFileSessionErrorCode::StorageFailure => IpcErrorCode::ServerStateError,
+        ProjectFileSessionErrorCode::StorageFailure => IpcErrorCode::StorageFailure,
     }
 }
 
@@ -689,6 +833,13 @@ mod tests {
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
+    }
+
+    /// The one response `output` holds, decoded the way the client decodes it.
+    fn decode_single_response(output: &[u8]) -> IpcResponse {
+        let mut reader = MemoryIo::new(output.to_vec());
+        let payload = read_frame(&mut reader).expect("a complete response frame");
+        serde_json::from_slice(&payload).expect("a well-formed response")
     }
 
     fn fixture() -> (PathBuf, ProjectFileSession) {
@@ -828,17 +979,31 @@ mod tests {
         let (directory, mut session) = fixture();
         let original = session.session().project().clone();
 
+        // A complete frame whose bytes are not text, and one whose text is not
+        // JSON: both are the caller's fault, and both used to close the socket
+        // with no answer at all — which the client reports as a broken frame,
+        // indistinguishable from a server that died. Each is now a readable
+        // refusal that still mutates nothing.
         let mut invalid_utf8 = MemoryIo::new(vec![0, 0, 0, 1, 0xff]);
         assert!(matches!(
             handle_connection(&mut invalid_utf8, &mut session, "token"),
-            Err(IpcProtocolError::InvalidUtf8)
+            Ok(false)
         ));
+        assert_eq!(
+            decode_single_response(&invalid_utf8.output).result,
+            IpcResponseResult::Error(IpcErrorCode::InvalidFrame)
+        );
 
         let mut invalid_json = MemoryIo::new(vec![0, 0, 0, 1, b'{']);
         assert!(matches!(
             handle_connection(&mut invalid_json, &mut session, "token"),
-            Err(IpcProtocolError::InvalidRequest)
+            Ok(false)
         ));
+        let refusal = decode_single_response(&invalid_json.output);
+        assert_eq!(
+            refusal.result,
+            IpcResponseResult::Error(IpcErrorCode::InvalidRequest)
+        );
         assert_eq!(session.session().project(), &original);
         fs::remove_dir_all(directory).unwrap();
     }

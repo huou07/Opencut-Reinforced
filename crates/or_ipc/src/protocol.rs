@@ -190,6 +190,13 @@ pub enum IpcErrorCode {
     FrameTooLarge,
     InvalidRequest,
     ServerStateError,
+    /// A save could not write the file: no space, a read-only directory, or a
+    /// path that went away. Distinct from [`Self::ServerStateError`] because the
+    /// caller can act on it, and because "the server is in an error state" told
+    /// a user nothing about a full disk.
+    StorageFailure,
+    /// A file already sits at the destination this save would publish to.
+    DestinationExists,
     ProjectFileChanged,
     RecoveryRequired,
     DestinationBusy,

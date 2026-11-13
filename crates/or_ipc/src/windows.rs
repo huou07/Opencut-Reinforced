@@ -46,6 +46,11 @@ impl PrivateSecurityAttributes {
     fn new(sddl: &str) -> io::Result<Self> {
         let sddl: Vec<u16> = sddl.encode_utf16().chain(Some(0)).collect();
         let mut descriptor = null_mut();
+        // SAFETY: `sddl` is a NUL-terminated UTF-16 buffer that outlives the call,
+        // `SDDL_REVISION_1` is the only revision the function accepts, `descriptor`
+        // is a live out-parameter owned here, and the size out-parameter is
+        // optional (passed null). On success the function hands over a
+        // `LocalAlloc`-owned descriptor that `Drop` frees.
         if unsafe {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(
                 sddl.as_ptr(),
@@ -75,6 +80,9 @@ impl PrivateSecurityAttributes {
 impl Drop for PrivateSecurityAttributes {
     fn drop(&mut self) {
         if !self.descriptor.is_null() {
+            // SAFETY: `descriptor` was returned by
+            // `ConvertStringSecurityDescriptorToSecurityDescriptorW` and is freed
+            // exactly once — `Drop` runs once and nulls nothing else into it.
             unsafe {
                 LocalFree(self.descriptor);
             }
@@ -83,12 +91,17 @@ impl Drop for PrivateSecurityAttributes {
 }
 
 fn last_windows_error() -> io::Error {
+    // SAFETY: `GetLastError` takes no arguments and only reads the calling
+    // thread's last-error slot, which is always safe to read.
     io::Error::from_raw_os_error(unsafe { GetLastError() } as i32)
 }
 
 pub(crate) fn create_private_directory(path: &std::path::Path) -> io::Result<()> {
     let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let security = PrivateSecurityAttributes::new(OWNER_ONLY_DIRECTORY_DACL)?;
+    // SAFETY: `path` is NUL-terminated UTF-16, and `security` owns the live
+    // `SECURITY_ATTRIBUTES` and its descriptor until the call returns; both
+    // outlive this statement.
     if unsafe { CreateDirectoryW(path.as_ptr(), security.as_ptr()) } == 0 {
         return Err(last_windows_error());
     }
@@ -98,6 +111,10 @@ pub(crate) fn create_private_directory(path: &std::path::Path) -> io::Result<()>
 pub(crate) fn create_private_file(path: &std::path::Path) -> io::Result<File> {
     let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let security = PrivateSecurityAttributes::new(OWNER_ONLY_DACL)?;
+    // SAFETY: `path` is NUL-terminated UTF-16, `security` outlives the call, the
+    // template handle argument is optional (null), and `CREATE_NEW` means this
+    // never truncates a file someone else owns. The returned handle is checked
+    // against `INVALID_HANDLE_VALUE` before it is adopted by `File`.
     let handle = unsafe {
         CreateFileW(
             path.as_ptr(),
@@ -112,6 +129,8 @@ pub(crate) fn create_private_file(path: &std::path::Path) -> io::Result<File> {
     if handle == INVALID_HANDLE_VALUE {
         return Err(last_windows_error());
     }
+    // SAFETY: the handle is valid (checked above), uniquely owned by this
+    // function, and never closed elsewhere — `File` takes sole ownership.
     Ok(unsafe { File::from_raw_handle(handle) })
 }
 
@@ -175,9 +194,14 @@ impl Read for PipeStream {
         }
         let count = buffer.len().min(u32::MAX as usize) as u32;
         let mut read = 0;
+        // SAFETY: `buffer` is a live mutable slice of `count` bytes and
+        // `count <= buffer.len()`, so the kernel writes only inside it; `read`
+        // is a live out-parameter and the overlapped pointer is optional (null,
+        // which is valid for a handle opened without `FILE_FLAG_OVERLAPPED`).
         let success =
             unsafe { ReadFile(self.raw, buffer.as_mut_ptr(), count, &mut read, null_mut()) };
         if success == 0 {
+            // SAFETY: reads the calling thread's last-error slot; no arguments.
             let code = unsafe { GetLastError() };
             if code == ERROR_BROKEN_PIPE {
                 return Ok(0);
@@ -195,9 +219,13 @@ impl Write for PipeStream {
         }
         let count = buffer.len().min(u32::MAX as usize) as u32;
         let mut written = 0;
+        // SAFETY: `buffer` is a live shared slice of `count` readable bytes and
+        // `count <= buffer.len()`; `written` is a live out-parameter and the
+        // overlapped pointer is optional (null).
         let success =
             unsafe { WriteFile(self.raw, buffer.as_ptr(), count, &mut written, null_mut()) };
         if success == 0 {
+            // SAFETY: reads the calling thread's last-error slot; no arguments.
             return Err(io::Error::from_raw_os_error(
                 unsafe { GetLastError() } as i32
             ));
@@ -213,6 +241,9 @@ impl Write for PipeStream {
 pub(crate) fn create_server_pipe(name: &str) -> Result<PipeHandle, IpcProtocolError> {
     let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
     let security = PrivateSecurityAttributes::new(OWNER_ONLY_DACL).map_err(IpcProtocolError::Io)?;
+    // SAFETY: `name` is NUL-terminated UTF-16, `security` owns a live descriptor
+    // for the duration of the call, and every other argument is a constant of the
+    // right type. `PIPE_REJECT_REMOTE_CLIENTS` keeps the pipe local.
     let raw = unsafe {
         CreateNamedPipeW(
             name.as_ptr(),
@@ -226,6 +257,7 @@ pub(crate) fn create_server_pipe(name: &str) -> Result<PipeHandle, IpcProtocolEr
         )
     };
     if raw == INVALID_HANDLE_VALUE {
+        // SAFETY: reads the calling thread's last-error slot; no arguments.
         return Err(IpcProtocolError::Io(io::Error::from_raw_os_error(
             unsafe { GetLastError() } as i32,
         )));
@@ -235,6 +267,9 @@ pub(crate) fn create_server_pipe(name: &str) -> Result<PipeHandle, IpcProtocolEr
 
 pub(crate) fn connect(name: &str) -> Result<PipeStream, IpcProtocolError> {
     let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: `name` is NUL-terminated UTF-16, the template handle and the
+    // security pointer are optional (null), and `OPEN_EXISTING` only attaches to
+    // an existing pipe. The handle is checked before being adopted.
     let raw = unsafe {
         CreateFileW(
             name.as_ptr(),
@@ -263,7 +298,10 @@ pub(crate) fn serve(
         if stopping.load(Ordering::SeqCst) {
             break;
         }
+        // SAFETY: `pipe.raw` is a live server-pipe handle owned by `pipe` for the
+        // whole loop, and the overlapped pointer is optional (null).
         let connected = unsafe { ConnectNamedPipe(pipe.raw, null_mut()) };
+        // SAFETY: reads the calling thread's last-error slot; no arguments.
         if connected == 0 && unsafe { GetLastError() } != ERROR_PIPE_CONNECTED {
             if stopping.load(Ordering::SeqCst) {
                 break;
@@ -290,6 +328,9 @@ pub(crate) fn serve(
         std::thread::spawn(move || {
             let shutdown = match handle_request(&mut stream) {
                 Ok(shutdown) => {
+                    // SAFETY: `stream` owns a live connected pipe handle. Flushing
+                    // it before disconnecting is what makes the last response
+                    // reach the client instead of being dropped with the instance.
                     unsafe {
                         FlushFileBuffers(stream.handle());
                     }
@@ -297,6 +338,8 @@ pub(crate) fn serve(
                 }
                 Err(_) => false,
             };
+            // SAFETY: same owned, still-open handle; `disconnect_and_reuse` is the
+            // only operation, and `stream` is dropped immediately after.
             unsafe {
                 DisconnectNamedPipe(stream.handle());
             }
