@@ -3507,7 +3507,7 @@ mod desktop {
                 if rendered_index != frame_index {
                     return Err("the renderer produced frames out of order".to_owned());
                 }
-                let mut presentation = frame?;
+                let presentation = frame?;
                 // The conversion was queued a frame ago; waiting for it here
                 // keeps the render thread decoding instead of blocking on the GPU.
                 // `into_export_frame` resolves it, so a queued conversion cannot
