@@ -14,14 +14,29 @@ Verdicts use [the vocabulary the verification page fixes](../../operations/verif
 
 ## Revision and hosts
 
-| Host | Revision at the end of this pass | Branch | Worktree |
-|---|---|---|---|
-| macOS (Apple M5, macOS 27.2) | `HEAD` of `main` in this page's commit series, **9 commits ahead of `1bfd72e4`** | `main` | clean |
-| Debian (i5-13500T, Debian 13) | `1bfd72e4` — **not yet synced** | `main-sync` | clean |
-| Windows (Core 5 120U, Win 11 26200) | `1bfd72e4` — **not yet synced** | `main` | clean apart from the pre-existing untracked `.cargo/` |
+| Host | Revision | Branch | Worktree | Repo gate |
+|---|---|---|---|---|
+| macOS (Apple M5, macOS 27.2) | `b3e3adb1` | `main` | clean | PASS, 1097 tracked files |
+| Debian (i5-13500T, Debian 13) | `b3e3adb1` | `main-sync` | clean | PASS, 1097 tracked files, shellcheck absent (32 scripts unlinted, said so) |
+| Windows (Core 5 120U, Win 11 26200) | `b3e3adb1` | `main-sync` | clean apart from the pre-existing untracked `.cargo/` | PASS, 1097 tracked files |
 
-The three hosts did **not** finish on one revision, so no cross-platform claim in
-this page is made by transitivity. Each row says which host produced it.
+All three hosts finish on one revision, and each one ran its own gate there rather
+than inheriting another host's answer. Nothing was pushed; the sync went over local
+git bundles.
+
+| Gate | macOS | Debian | Windows |
+|---|---|---|---|
+| `cargo test --workspace` | 964 passed, 0 failed | 963 passed, 0 failed | 942 passed, 0 failed |
+| `flutter analyze --no-pub` | no issues | no issues | no issues |
+| `flutter test --no-pub` | `+639` all passed | `+634 ~5` all passed | `+634 ~5` all passed |
+| `check-repo.sh` | PASS | PASS | PASS |
+| doc links / routing / claims | PASS 228 / 12·176 / 22 | — (same files, same content) | — |
+
+The test-count differences are explained in
+[the testing reference](../../reference/testing.md): the Flutter gap is five
+host-skipped tests the runner still counts, and the Rust gap is 23 `cfg(unix)`
+tests plus three platform-specific ones, confirmed by diffing test *names* per host.
+No host's total is used to claim another host's coverage.
 
 ## The mission's own completion conditions
 
@@ -33,10 +48,10 @@ this page is made by transitivity. Each row says which host produced it.
 | 4 | Debian real-device audio verified, or its limit stated | **CONFIRMED at the device; UNVERIFIED at the speaker** | `debian-audio-device-verification.md`: the device opens, 120 s of clock drift at −14.1 ppm, 5 631 callbacks with a 111 µs worst case against a 21.33 ms period, and loopback capture of OR's own signal at the measured frequencies and levels, SNR 153.9 dB. | Nothing audible: that box has no internal speaker, the front headphone jack is empty, and `Master` was at 0 %. Mixer restored after measuring. |
 | 5 | Windows SIMD A/B verified, or the obstacle recorded | **CONFIRMED** | A strictly flag-only A/B (recovered configure line, same dependencies, same components, assembly proven present by 87 NASM invocations and 145 `x86` objects versus 0 and 0). Decode→RGBA 1.240x, VP9 encode-only 2.029x, H.264 MP4 1.008x because that row is Media Foundation-bound. | Nothing, but the MP4 row must not be quoted as "SIMD does nothing"; the fidelity caveat (RGBA differs by ≤3 levels between arms) is recorded. |
 | 6 | Save retry and cancellation past stress/concurrency | **CONFIRMED** | `windows-save-sharing-stress.md`: lock matrix, 34.03 ms empirical ceiling against a ~36 ms wall, 6.5x margin, atomicity over 24 198 concurrent reads, and the two wrong messages that were replaced. | — (see the closing note below: the audit found two defects, both fixed and pinned) |
-| 7 | UI journeys and repository gates on every available host | **PARTIAL** | Gates green on macOS: workspace tests, `flutter analyze`, `flutter test` +639, `check-repo.sh`, three documentation gates. Gates on Debian reported by the gate audit. | Debian and Windows are one revision behind, so their gate results describe `1bfd72e4`, not this work. Windows UI journeys were not re-run this pass. |
+| 7 | UI journeys and repository gates on every available host | **PARTIAL** | All three hosts at `b3e3adb1`: workspace tests 964/963/942 passed with zero failures, `flutter analyze` clean, `flutter test` `+639`/`+634 ~5`/`+634 ~5`, `check-repo.sh` PASS, documentation gates PASS. The caveat is on the journey half, not the gate half. | **No UI journey was run on any host this pass.** A UI journey needs the real app and an interactive session, and time went to the defects instead. Gates are green; journeys are `NOT RUN`. |
 | 8 | Rust through BeautifulRust review | **PARTIAL** | The new code follows the rules the review asks for — a typed `RenderScale` instead of a bare multiplier, integer maths where a float would make a result host-dependent, `scale_milli` saturating instead of wrapping, no `unsafe`, no clone added where a borrow does. | A full review pass over the ten audited module areas did not happen; only the areas the defects touched were reviewed. |
 | 9 | No regression in performance, quality, data integrity | **CONFIRMED where measured** | Blur 50.2 → 27.6 ms per 1080p frame (a speedup, not a cost), stage rows recorded, `cargo test --workspace` green after every commit, repo gates green. | No full three-host benchmark re-run at this revision, so the export rows in `docs/reference/export-performance.md` still describe `0b49616f`. |
-| 10 | Three hosts on one final revision, clean tree, docs updated | **FAIL** | macOS is clean and documented. | Debian and Windows are at `1bfd72e4`. They must be synced and re-gated before this condition can be called met. |
+| 10 | Three hosts on one final revision, clean tree, docs updated | **CONFIRMED for the revision and the tree** | All three at `b3e3adb1`, each with its own gate run there, trees clean apart from the Windows `.cargo/` that predates this mission and is gitignored. | An earlier draft of this page recorded FAIL because Debian and Windows were still at `1bfd72e4`; they were synced and re-gated afterwards, and the row is updated rather than quietly rewritten. |
 
 ## Additional items the brief asked for
 
