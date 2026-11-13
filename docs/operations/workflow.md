@@ -1,6 +1,6 @@
 # Change Workflow
 
-Last reviewed: 2026-11-11
+Last reviewed: 2026-11-13
 
 Scope: the path from a requested outcome to a verified local increment. Read the
 specification, feature and architecture documents that own the area, not all of
@@ -38,7 +38,9 @@ build, the full test suite and the benchmark rows — before any hosted action.
 
 **One pull request, one CI run, one public release.** Do not open a PR to see
 whether CI passes: a draft PR costs a full matrix and pushes verification into
-a queue. Finish the local work, run the local gates, then open a single PR whose
+a queue. A gate that silently shrinks its own scope counts as broken: if a check
+runs fewer files on one host than another, fix the check rather than accepting the
+green. Finish the local work, run the local gates, then open a single PR whose
 CI run is the release run. A hosted failure at that point is a bug in the local
 gates and is fixed by extending them, not by re-running CI repeatedly.
 

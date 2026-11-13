@@ -884,7 +884,8 @@ class _AppShellState extends State<AppShell> {
     // scope; the shell's `Shortcuts` widget is a descendant of that scope, and
     // key dispatch walks up from the focused node, so the map is never reached.
     // The key is not swallowed and not handled elsewhere: it arrives nowhere.
-    final ownerless = primary == null || (primary is FocusScopeNode && !primary.hasFocus);
+    final ownerless =
+        primary == null || (primary is FocusScopeNode && !primary.hasFocus);
     final scopeOnly = primary is FocusScopeNode && primary.hasFocus;
     if (!ownerless && !scopeOnly) return;
     if (!_shellFocus.canRequestFocus) return;

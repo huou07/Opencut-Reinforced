@@ -1,6 +1,6 @@
 # Tooling Inventory
 
-Last reviewed: 2026-11-11
+Last reviewed: 2026-11-13
 
 Scope: the scripts and machine-local tools an agent uses, and what each is for.
 Host-specific commands are in [operations/local-macos.md](../operations/local-macos.md).
@@ -9,7 +9,7 @@ Host-specific commands are in [operations/local-macos.md](../operations/local-ma
 
 | Script | Purpose |
 |---|---|
-| `scripts/check-repo.sh` | source gate: required files, whitespace, licence, link/freshness/claim checks, `or_core` dependency boundary, shellcheck |
+| `scripts/check-repo.sh` | source gate: required files, whitespace, licence, link/freshness/claim checks, `or_core` dependency boundary, shellcheck. The shell lint is only as broad as the host: with the tool installed it lints every `scripts/*.sh`, without it prints a WARN naming how many went unlinted, and under `OR_REQUIRE_SHELLCHECK` it fails instead of warning, so a hosted lane cannot pass on an unlinted tree. |
 | `scripts/acceptance.sh` | source gate plus documented Rust/Flutter lanes and the local performance budget |
 | `scripts/check-locks.sh` | resolve every committed `Cargo.lock` with `cargo metadata --locked --offline`, so a workspace version bump that was not carried into `tools/ffmpeg-link-probe/Cargo.lock` fails here instead of in the hosted Rust lane |
 | `scripts/verify_pinned_assets.py` | check every pinned runtime download against the release it names: it reads the URL, byte count and SHA-256 out of `apps/or_app/lib/updates/resource_center.dart` and streams each archive from GitHub, so a stale constant fails here instead of when a user clicks Install; `--only` narrows to one archive and `--check` prints the recorded values without touching the network |

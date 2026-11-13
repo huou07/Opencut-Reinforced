@@ -2614,9 +2614,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a refused caption file says why it was refused', (
-    tester,
-  ) async {
+  testWidgets('a refused caption file says why it was refused', (tester) async {
     _setViewport(tester, const Size(1280, 800));
     final gateway = _FakeProjectGateway()
       ..captionPreviewError = const ProjectGatewayException(
@@ -8485,6 +8483,7 @@ class _FakeProjectGateway implements ProjectGateway {
   int startTranscriptionCalls = 0;
   String? importedCaptionPath;
   List<ProjectCaptionCue>? lastReviewedCaptions;
+
   /// Lets a widget test exercise the gateway's refusal path.
   ProjectGatewayException? captionPreviewError;
   ProjectCaptionImportPreview captionImportPreview =
