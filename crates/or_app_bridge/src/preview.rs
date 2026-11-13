@@ -3594,8 +3594,24 @@ mod desktop {
         } else {
             "export-packed"
         };
+        // The last chance to honour a cancel while nothing has been published.
+        // `finish()` below renames the staging file into place, so once it has
+        // been called the decision is made: a cancel that arrives after this
+        // point, or during the flush, cannot un-publish the file. This check used
+        // to sit after `finish()`, which reported `cancelled` for an export whose
+        // bytes were already at the destination — the receipt contradicted the
+        // filesystem, and the owner was told their export did not happen while a
+        // complete file sat at the path they chose.
+        if job.is_cancelled() || cancellation.is_cancelled() {
+            return Err("export was cancelled".to_owned());
+        }
         let trace_finish_writer = or_render::trace::start();
         writer.finish().map_err(|error| error.to_string())?;
+        // The file is published and complete. Everything after this is reporting,
+        // so the job is committed: a cancel racing the flush must not turn a
+        // delivered export into a `Cancelled` record. This is the only place the
+        // flag is set, and it is after the rename, never before it.
+        job.mark_committed();
         or_render::trace::record_at("finish_writer", trace_finish_writer);
         if let Some(trace) = &trace {
             trace.report("export");
@@ -3604,9 +3620,6 @@ mod desktop {
             or_render::trace::count("text_rasterized", text.rasterized);
         }
         or_render::trace::report(label);
-        if job.is_cancelled() || cancellation.is_cancelled() {
-            return Err("export was cancelled".to_owned());
-        }
         Ok(())
     }
 
@@ -4785,8 +4798,7 @@ mod desktop {
             // file URI. The production helper percent-encodes and adds the third
             // slash, so this test measures the noise gate on every host instead
             // of failing on one.
-            let source =
-                MediaSourceRef::from_file_path(&path).expect("the fixture is a file URI");
+            let source = MediaSourceRef::from_file_path(&path).expect("the fixture is a file URI");
             let clip = AudioClip {
                 id: "bursty".to_owned(),
                 source,
@@ -5603,6 +5615,119 @@ mod desktop {
                 orphans.is_empty(),
                 "a cancelled export left staging behind: {orphans:?}"
             );
+        }
+    }
+
+    #[cfg(test)]
+    mod export_cancellation_invariant_tests {
+        use super::*;
+
+        /// What a cancel may and may not do, at every point it can land.
+        ///
+        /// The invariant is one line: **a destination that exists must not come
+        /// with a cancellation verdict.** Either the cancel won and no file was
+        /// published, or the publish won and the export is reported as delivered.
+        /// The forbidden combination is the one that used to happen — the file
+        /// published, then a cancel observed after `finish()`, and the caller told
+        /// the export did not happen.
+        ///
+        /// This is deliberately an invariant test rather than one replayed
+        /// interleaving: the cancel time is swept across the whole run, so which
+        /// side wins differs per trial and no trial depends on hitting a window.
+        /// Both outcomes are correct and the assertion says so.
+        #[test]
+        fn a_published_export_is_never_reported_as_cancelled() {
+            let rate = RationalRate::new(30, 1).expect("rate");
+            for trial in 0..8 {
+                let directory = std::env::temp_dir().join(format!(
+                    "or-cancel-invariant-{}-{trial}",
+                    std::process::id()
+                ));
+                std::fs::create_dir_all(&directory).expect("scratch directory");
+                let destination = directory.join("out.mp4");
+                let _ = std::fs::remove_file(&destination);
+
+                let project = or_core::ProjectDocument::new("cancel invariant");
+                let program = Arc::new(PreviewProgram {
+                    canvas: None,
+                    key: ProgramKey {
+                        project_id: project.id(),
+                        project_instance_id: ProjectInstanceId::generate(),
+                        revision: project.revision(),
+                    },
+                    frame_rate: Some(rate),
+                    content_end: Some(RationalTime::new(45, 1).expect("duration")),
+                    video_clips: Vec::new(),
+                    text_clips: Vec::new(),
+                    audio_clips: Vec::new(),
+                });
+                let render_resources = Arc::new(RenderResources {
+                    budgets: RuntimeBudgets::new(
+                        BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
+                        BudgetLimits::new(AUDIO_DECODE_QUEUE_CAPACITY, 32 * 1024 * 1024)
+                            .expect("audio budget"),
+                        BudgetLimits::new(16, 256 * 1024 * 1024).expect("decode budget"),
+                    ),
+                    text_rasterizer: Mutex::new(TextRasterizer::new()),
+                    video_sessions: Mutex::new(VecDeque::new()),
+                });
+
+                let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
+                let cancellation = CancellationToken::new();
+                let outcome: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
+                let slot = Arc::clone(&outcome);
+                let target = destination.clone();
+                let stop = cancellation.clone();
+                jobs.submit(JobKind::Export, move |job| {
+                    // Sweep the cancel across the run: trial 0 cancels almost at
+                    // once, later trials cancel during the tail, where a flush and
+                    // a rename happen.
+                    let watcher = stop.clone();
+                    let delay = Duration::from_millis(5 + 15 * trial as u64);
+                    std::thread::spawn(move || {
+                        std::thread::sleep(delay);
+                        watcher.cancel();
+                    });
+                    let result = export_program(
+                        program,
+                        target,
+                        ExportProfile::Mp4H264Aac,
+                        ExportQuality::Speed,
+                        or_core::ExportPerformance::default(),
+                        (320, 180),
+                        45,
+                        rate,
+                        render_resources,
+                        job,
+                        &stop,
+                    );
+                    *slot.lock().expect("outcome slot") = Some(result);
+                    Ok(())
+                })
+                .expect("export job submits");
+
+                let deadline = Instant::now() + Duration::from_secs(120);
+                while outcome.lock().expect("outcome slot").is_none() {
+                    assert!(Instant::now() < deadline, "the export did not finish");
+                    thread::sleep(Duration::from_millis(5));
+                }
+                let result = outcome
+                    .lock()
+                    .expect("outcome slot")
+                    .take()
+                    .expect("the export ran");
+                jobs.shutdown();
+
+                let published = destination.is_file();
+                let cancelled = result.is_err();
+                assert!(
+                    !(published && cancelled),
+                    "trial {trial}: {} was published and the export still reported a \
+                     cancellation: {result:?}",
+                    destination.display()
+                );
+                let _ = std::fs::remove_dir_all(&directory);
+            }
         }
     }
 

@@ -86,6 +86,10 @@ pub struct JobContext {
     cancelled: Arc<std::sync::atomic::AtomicBool>,
     progress: Arc<Mutex<Option<JobProgress>>>,
     detail: Arc<Mutex<Option<String>>>,
+    /// Set by a body once its irreversible effect has landed. A cancel that
+    /// arrives after that point cannot un-land it, so the record must report
+    /// what actually happened rather than a cancellation.
+    committed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl JobContext {
@@ -110,6 +114,24 @@ impl JobContext {
     /// Shares this job's cancellation state with bounded runtime work.
     pub fn shared_cancellation_flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
         Arc::clone(&self.cancelled)
+    }
+
+    /// Declares that this job's irreversible effect has already happened.
+    ///
+    /// Cancellation is cooperative, so a cancel lands wherever the body happens
+    /// to be. Once a body has published its result there is nothing left to
+    /// cancel: the world already holds the effect. Reporting `Cancelled` at
+    /// that point makes a caller discard a result that exists, so the record
+    /// reports success instead. Call this at the commit point, after the
+    /// effect, never before it.
+    pub fn mark_committed(&self) {
+        self.committed
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether [`Self::mark_committed`] has been called for this job.
+    pub fn is_committed(&self) -> bool {
+        self.committed.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Reports bounded monotonic work progress when a total is known.
@@ -192,6 +214,7 @@ struct JobRecord {
     cancel: Arc<std::sync::atomic::AtomicBool>,
     progress: Arc<Mutex<Option<JobProgress>>>,
     detail: Arc<Mutex<Option<String>>>,
+    committed: Arc<std::sync::atomic::AtomicBool>,
     failure_message: Option<String>,
 }
 
@@ -273,6 +296,7 @@ impl JobManager {
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let progress = Arc::new(Mutex::new(None));
         let detail = Arc::new(Mutex::new(None));
+        let committed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let config = self.shared.config;
 
         let mut state = lock(&self.shared);
@@ -301,6 +325,7 @@ impl JobManager {
                 cancel,
                 progress,
                 detail,
+                committed,
                 failure_message: None,
             },
         );
@@ -449,7 +474,7 @@ fn worker_loop(shared: Arc<Shared>) {
             let Some(id) = state.pending.pop_front() else {
                 continue;
             };
-            let (cancel, progress, detail) = {
+            let (cancel, progress, detail, committed) = {
                 let Some(record) = state.records.get_mut(&id) else {
                     continue;
                 };
@@ -461,23 +486,31 @@ fn worker_loop(shared: Arc<Shared>) {
                     Arc::clone(&record.cancel),
                     Arc::clone(&record.progress),
                     Arc::clone(&record.detail),
+                    Arc::clone(&record.committed),
                 )
             };
             let body = state.tasks.remove(&id);
-            body.map(|body| (id, cancel, progress, detail, body))
+            body.map(|body| (id, cancel, progress, detail, committed, body))
         };
 
-        let Some((id, cancel, progress, detail, body)) = work else {
+        let Some((id, cancel, progress, detail, committed, body)) = work else {
             continue;
         };
         let context = JobContext {
             cancelled: Arc::clone(&cancel),
             progress,
             detail,
+            committed: Arc::clone(&committed),
         };
         let outcome = catch_unwind(AssertUnwindSafe(|| body(&context)));
         let was_cancelled = cancel.load(std::sync::atomic::Ordering::SeqCst);
+        // A body that published before the cancel arrived succeeded: the effect
+        // exists, so a `Cancelled` record would tell the caller to throw away a
+        // result that is already on disk. The commit flag is what separates
+        // "cancelled before the effect" from "cancelled after it".
+        let was_committed = committed.load(std::sync::atomic::Ordering::SeqCst);
         let (final_state, failure_message) = match (outcome, was_cancelled) {
+            (Ok(Ok(())), _) if was_committed => (JobState::Succeeded, None),
             (_, true) => (JobState::Cancelled, None),
             (Ok(Ok(())), false) => (JobState::Succeeded, None),
             (Ok(Err(failure)), false) => (JobState::Failed, failure.message),
@@ -729,6 +762,72 @@ mod tests {
         );
         wait_until(|| state_of(&manager, id) == JobState::Cancelled);
         assert!(observed.load(Ordering::SeqCst));
+        manager.shutdown();
+    }
+
+    #[test]
+    fn a_job_that_committed_before_the_cancel_succeeded() {
+        // Cancellation is cooperative, so a cancel lands wherever the body happens
+        // to be. Once the body has published its result there is nothing left to
+        // cancel — the world already holds the effect — and reporting `Cancelled`
+        // tells the caller to throw away a result that exists. The commit flag is
+        // what separates "cancelled before the effect" from "cancelled after it".
+        let manager = JobManager::new(JobManagerConfig::new(1, 4, 10).unwrap());
+        let committed = Arc::new(AtomicBool::new(false));
+        let id = {
+            let committed = Arc::clone(&committed);
+            manager
+                .submit(JobKind::Export, move |context| {
+                    context.mark_committed();
+                    committed.store(true, Ordering::SeqCst);
+                    // Spin until the cancel arrives, so the body returns having
+                    // committed and after a cancel was requested — exactly the
+                    // interleaving a real export reaches during its flush.
+                    while !context.is_cancelled() {
+                        std::thread::yield_now();
+                    }
+                    Ok(())
+                })
+                .unwrap()
+        };
+        wait_until(|| committed.load(Ordering::SeqCst));
+        assert_eq!(
+            manager.cancel(id),
+            Ok(JobCancelOutcome::CancellationRequested)
+        );
+        wait_until(|| {
+            matches!(
+                state_of(&manager, id),
+                JobState::Succeeded | JobState::Cancelled
+            )
+        });
+        assert_eq!(
+            state_of(&manager, id),
+            JobState::Succeeded,
+            "a job whose result was already published must not report a cancellation"
+        );
+        manager.shutdown();
+    }
+
+    #[test]
+    fn a_job_cancelled_before_it_committed_is_still_cancelled() {
+        // The other half of the pair: without the flag being set the old verdict
+        // must stand, or the fix would report every cancelled job as a success.
+        let manager = JobManager::new(JobManagerConfig::new(1, 4, 10).unwrap());
+        let id = manager
+            .submit(JobKind::Export, |context| {
+                while !context.is_cancelled() {
+                    std::thread::yield_now();
+                }
+                Ok(())
+            })
+            .unwrap();
+        wait_until(|| state_of(&manager, id) == JobState::Running);
+        assert_eq!(
+            manager.cancel(id),
+            Ok(JobCancelOutcome::CancellationRequested)
+        );
+        wait_until(|| state_of(&manager, id) == JobState::Cancelled);
         manager.shutdown();
     }
 
