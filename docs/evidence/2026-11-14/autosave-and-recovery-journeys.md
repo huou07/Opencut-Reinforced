@@ -105,3 +105,24 @@ or recovery status --file recovery-candidate.orproj
 - The recovery dialogs are asserted by their text and their buttons, not by
   keyboard dismissal; the Escape path through a modal is covered by
   `scripts/ui_scenarios/shortcut-sheet.json`.
+
+## The Windows gate caught a second gap in the same window
+
+Not part of the recovery work, but the same lesson: the compiler reported two
+dead constants — `CONNECTION_READ_TIMEOUT` and `CONNECTION_WRITE_TIMEOUT` — as
+unused on Windows, and they were unused because the deadlines they name were
+only ever applied by the Unix accept loop
+(`crates/or_ipc/src/server.rs`, `#[cfg(any(target_os = "linux", target_os = "macos"))]`).
+The Windows named-pipe server has no socket to set a timeout on, so it had none:
+a local process that connected and sent nothing held a worker thread for the life
+of the host, and eight of those consumed all eight pipe instances, after which
+every IPC command on Windows waited behind them.
+
+The fix polls the pipe with `PeekNamedPipe` and calls `ReadFile` only once the
+peer has sent something, so a silent client's read returns `TimedOut` at
+`HANDSHAKE_READ_TIMEOUT` (30 s, the same value the Unix transport uses). A peer
+that disconnects is still reported as end-of-stream, so the shutdown wake-up
+connection finishes immediately instead of waiting out the deadline.
+`crates/or_ipc/src/windows.rs::a_client_that_says_nothing_is_dropped_at_the_handshake_deadline`
+connects a real client, never writes, and asserts the read gives up at the
+deadline — it passes on Windows and is compiled out everywhere else.

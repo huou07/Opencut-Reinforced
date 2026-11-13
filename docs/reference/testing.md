@@ -74,19 +74,19 @@ each host and diffing the sets, not by comparing totals:
 
 | Host | Tests discovered | Passed | Ignored | Source files absent |
 |---|---|---|---|---|
-| macOS | 1 030 | 997 | 33 | — |
-| Debian | 1 029 | 996 | 33 | 2 macOS socket-path tests |
-| Windows | 1 008 | 975 | 33 | 23 Unix-only tests |
+| macOS | 1 032 | 999 | 33 | — |
+| Debian | 1 031 | 998 | 33 | 2 macOS socket-path tests |
+| Windows | 1 010 | 978 | 33 | 23 Unix-only tests, 1 Windows-only pipe test |
 
 Every host discovers 33 ignored tests, so the ignored set is identical and the
 whole difference is in what is compiled at all. (This table is re-taken at each
-revision; the counts above are the tree as of 2026-11-13, after this pass added 30
+revision; the counts above are the tree as of 2026-11-13, after this pass added 33
 tests.) The diff is exact and short:
 
 - **macOS only, 2 tests** — `server::tests::macos_runtime_directory_*`, which
   require `TMPDIR` and a bindable Unix socket path.
 - **Debian only, 1 test** — `android_media_io::tests::clear_and_final_capability_drop_close_the_actual_duplicate_fd`, gated `target_os = "linux"`.
-- **Windows only, 1 test** — `windows::tests::runtime_directory_descriptor_and_named_pipe_have_owner_only_dacls`, the Windows ACL counterpart.
+- **Windows only, 2 tests** — `windows::tests::runtime_directory_descriptor_and_named_pipe_have_owner_only_dacls`, the Windows ACL counterpart, and `windows::tests::a_client_that_says_nothing_is_dropped_at_the_handshake_deadline`, which needs a real named pipe to prove the read deadline. The Unix equivalent of that deadline is a socket option set in `crates/or_ipc/src/server.rs`, so its bound cannot be tested through the pipe path and has no Windows twin.
 - **Absent on Windows, 23 tests** — the `cfg(unix)` set: SAF descriptor and seekable-IO cases (`android_media_io`, `seekable_io`, `software_decode`), symlink-reconciling cache tests, an OS-string path test, a symlink-refusing managed-input test, four `encoder::destination_tests` that make a folder refuse writes with `chmod`, and one IPC client test over a Unix socket.
 
 So the Windows number is not evidence that tests were lost or disabled. It is the
