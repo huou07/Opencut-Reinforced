@@ -44,19 +44,26 @@ struct TextCacheKey {
     scale_milli: u32,
 }
 
-/// The size a text layer is drawn at, relative to the composition it belongs to.
+/// How much bigger the canvas being rendered is than the composition it belongs
+/// to, in milli units.
 ///
-/// A type size is stored in points, and a point has to mean the same fraction of
-/// the frame however many pixels the frame is rendered at. Without this the
-/// rasteriser drew `size_milli_points` as if the render canvas *were* the
-/// composition: a 4K project previewed at 1920 drew every title twice its
-/// exported size, and exporting a 1080p canvas at a 720 short side inflated it by
-/// 1.5x. Both were measured on this tree; the UI overlay already scales type by
-/// `display.width / canvasWidth`, so the renderer was the side that disagreed.
+/// Every authored size in a project — a type size in points, a blur radius in
+/// pixels — is written against the composition, because that is the only frame of
+/// reference the document has. A canvas smaller than the composition therefore has
+/// to draw them smaller, or the same project looks different at every render size.
+///
+/// Both quantities were wrong in exactly this way and both were measured on this
+/// tree. Type: a 4K project previewed at 1920 drew every title at twice its
+/// exported size, and a 1080p canvas delivered at a 720 short side inflated it by
+/// 1.5x. Blur: `radius_milli` was taken as raw pixels, so a 4 px edge became a
+/// ramp 8 px long at 320 wide (2.5 % of the frame) and 8 px long at 160 wide
+/// (5.0 %), doubling how soft the picture looked as the canvas halved. The UI
+/// overlay already scaled type by `display.width / canvasWidth`, so the renderer
+/// was the side that disagreed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TextLayerScale(u32);
+pub struct RenderScale(u32);
 
-impl TextLayerScale {
+impl RenderScale {
     /// Draw at the composition's own resolution: one point is `4/3` pixels.
     pub const UNITY: Self = Self(1_000);
 
@@ -82,9 +89,25 @@ impl TextLayerScale {
     pub const fn factor_permille(self) -> u32 {
         self.0
     }
+
+    /// Convert an authored milli-valued quantity — a blur radius, a stroke width —
+    /// from composition pixels into the canvas being rendered.
+    ///
+    /// Integer maths on purpose: the result feeds a pixel count, and a float here
+    /// would make a blur one pixel wider on one host than another for no reason.
+    /// At [`RenderScale::UNITY`] this returns its argument unchanged, which is why
+    /// switching the callers to this method cannot move an export.
+    pub const fn scale_milli(self, value_milli: u32) -> u32 {
+        let scaled = value_milli as u64 * self.0 as u64 / 1_000;
+        if scaled > u32::MAX as u64 {
+            u32::MAX
+        } else {
+            scaled as u32
+        }
+    }
 }
 
-impl Default for TextLayerScale {
+impl Default for RenderScale {
     fn default() -> Self {
         Self::UNITY
     }
@@ -252,7 +275,7 @@ impl TextRasterizer {
         width: u32,
         height: u32,
     ) -> Result<RasterizedText, TextRasterError> {
-        self.rasterize_cached_scaled(text, formatting, width, height, TextLayerScale::UNITY)
+        self.rasterize_cached_scaled(text, formatting, width, height, RenderScale::UNITY)
     }
 
     /// [`Self::rasterize_cached`] at a stated layer scale.
@@ -266,7 +289,7 @@ impl TextRasterizer {
         formatting: TextFormatting,
         width: u32,
         height: u32,
-        scale: TextLayerScale,
+        scale: RenderScale,
     ) -> Result<RasterizedText, TextRasterError> {
         self.rasterize_spans_cached(text, &[], formatting, width, height, scale)
     }
@@ -279,7 +302,7 @@ impl TextRasterizer {
         formatting: TextFormatting,
         width: u32,
         height: u32,
-        scale: TextLayerScale,
+        scale: RenderScale,
     ) -> Result<RasterizedText, TextRasterError> {
         let key = TextCacheKey {
             text: text.to_owned(),
@@ -334,7 +357,7 @@ impl TextRasterizer {
         formatting: TextFormatting,
         max_width: f32,
     ) -> TextMeasure {
-        self.measure_scaled(text, formatting, max_width, TextLayerScale::UNITY)
+        self.measure_scaled(text, formatting, max_width, RenderScale::UNITY)
     }
 
     /// [`Self::measure`] at a stated layer scale.
@@ -343,7 +366,7 @@ impl TextRasterizer {
         text: &str,
         formatting: TextFormatting,
         max_width: f32,
-        scale: TextLayerScale,
+        scale: RenderScale,
     ) -> TextMeasure {
         let points_to_pixels = (4.0 / 3.0) * scale.factor();
         let font_size = formatting.size_milli_points as f32 / 1_000.0 * points_to_pixels;
@@ -389,14 +412,7 @@ impl TextRasterizer {
         width: u32,
         height: u32,
     ) -> Result<Vec<u8>, TextRasterError> {
-        self.rasterize_spans_scaled(
-            text,
-            spans,
-            formatting,
-            width,
-            height,
-            TextLayerScale::UNITY,
-        )
+        self.rasterize_spans_scaled(text, spans, formatting, width, height, RenderScale::UNITY)
     }
 
     /// [`Self::rasterize_spans`] at a stated layer scale.
@@ -407,7 +423,7 @@ impl TextRasterizer {
         formatting: TextFormatting,
         width: u32,
         height: u32,
-        scale: TextLayerScale,
+        scale: RenderScale,
     ) -> Result<Vec<u8>, TextRasterError> {
         self.rasterize_spans_uncached(text, spans, formatting, width, height, scale)
     }
@@ -419,7 +435,7 @@ impl TextRasterizer {
         formatting: TextFormatting,
         width: u32,
         height: u32,
-        scale: TextLayerScale,
+        scale: RenderScale,
     ) -> Result<Vec<u8>, TextRasterError> {
         if !(MIN_TEXT_SIZE_MILLI_POINTS..=MAX_TEXT_SIZE_MILLI_POINTS)
             .contains(&formatting.size_milli_points)
@@ -707,7 +723,7 @@ fn styled_attrs<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{TextLayerScale, TextRasterError, TextRasterizer};
+    use super::{RenderScale, TextRasterError, TextRasterizer};
     use or_core::{TextAlignment, TextColor, TextFormatting, TextVerticalAnchor, TextWeight};
 
     #[test]
@@ -863,7 +879,7 @@ mod tests {
                 formatting,
                 full_width,
                 1080,
-                TextLayerScale::UNITY,
+                RenderScale::UNITY,
             )
             .unwrap();
         // The same composition drawn into a canvas at half the width, which is
@@ -875,7 +891,7 @@ mod tests {
                 formatting,
                 small_width,
                 540,
-                TextLayerScale::for_widths(small_width, full_width),
+                RenderScale::for_widths(small_width, full_width),
             )
             .unwrap();
 
@@ -905,14 +921,11 @@ mod tests {
     /// pixels. Making the scale opt-in is what keeps that behaviour intact.
     #[test]
     fn the_default_scale_draws_one_point_as_four_thirds_of_a_pixel() {
-        assert_eq!(TextLayerScale::default(), TextLayerScale::UNITY);
+        assert_eq!(RenderScale::default(), RenderScale::UNITY);
+        assert_eq!(RenderScale::for_widths(1920, 1920), RenderScale::UNITY);
         assert_eq!(
-            TextLayerScale::for_widths(1920, 1920),
-            TextLayerScale::UNITY
-        );
-        assert_eq!(
-            TextLayerScale::for_widths(960, 1920),
-            TextLayerScale::for_widths(1920, 3840)
+            RenderScale::for_widths(960, 1920),
+            RenderScale::for_widths(1920, 3840)
         );
         let formatting = TextFormatting {
             size_milli_points: 36_000,
@@ -923,7 +936,7 @@ mod tests {
             .rasterize("Title", formatting, 640, 360)
             .expect("default render");
         let explicit = rasterizer
-            .rasterize_spans_scaled("Title", &[], formatting, 640, 360, TextLayerScale::UNITY)
+            .rasterize_spans_scaled("Title", &[], formatting, 640, 360, RenderScale::UNITY)
             .expect("unity render");
         assert_eq!(implicit, explicit);
     }
@@ -931,8 +944,8 @@ mod tests {
     /// A zero-width composition cannot describe a scale and must not panic.
     #[test]
     fn a_malformed_composition_width_falls_back_to_unity_instead_of_dividing_by_zero() {
-        assert_eq!(TextLayerScale::for_widths(1920, 0), TextLayerScale::UNITY);
-        assert!(TextLayerScale::for_widths(0, 1920).factor() > 0.0);
+        assert_eq!(RenderScale::for_widths(1920, 0), RenderScale::UNITY);
+        assert!(RenderScale::for_widths(0, 1920).factor() > 0.0);
     }
 
     #[test]

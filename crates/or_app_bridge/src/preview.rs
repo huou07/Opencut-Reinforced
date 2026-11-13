@@ -91,7 +91,7 @@ mod desktop {
     use or_media::{DecodeOutput, SnapshotQueue, SoftwareMediaDecoder, VideoDecodeSession};
     use or_render::{
         CompositorLayer, Nv12VideoLayer, RenderDevice, RenderSize, RgbaVideoLayer, TextRasterizer,
-        VisualTransition, process_visual_rgba,
+        VisualTransition, process_visual_rgba_scaled,
     };
     use or_runtime::{
         BudgetLimits, CancellationToken, FramePixelFormat, PreviewFrameRequest, PreviewFrameStep,
@@ -1619,8 +1619,8 @@ mod desktop {
             // kept their absolute pixel size: measured 2.000x too large at 4K.
             let text_scale = program
                 .canvas
-                .map_or(or_render::TextLayerScale::UNITY, |canvas| {
-                    or_render::TextLayerScale::for_widths(width, canvas.width())
+                .map_or(or_render::RenderScale::UNITY, |canvas| {
+                    or_render::RenderScale::for_widths(width, canvas.width())
                 });
             let size = RenderSize::new(width, height)
                 .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?;
@@ -1640,12 +1640,28 @@ mod desktop {
                         if clip.effects.is_empty() && transitions.is_empty() {
                             None
                         } else {
-                            let pixels = process_visual_rgba(
+                            // A decoded frame is not necessarily the render canvas:
+                            // a source larger than the canvas stays at its own size
+                            // and the layer shader scales it down. Effects run on
+                            // the frame's pixels, so the scale has to describe the
+                            // frame, or a blur would be sized by a canvas it is not
+                            // being applied to.
+                            let frame_scale =
+                                program
+                                    .canvas
+                                    .map_or(or_render::RenderScale::UNITY, |canvas| {
+                                        or_render::RenderScale::for_widths(
+                                            rgba.descriptor().width(),
+                                            canvas.width(),
+                                        )
+                                    });
+                            let pixels = process_visual_rgba_scaled(
                                 rgba.descriptor().width(),
                                 rgba.descriptor().height(),
                                 rgba.pixels(),
                                 &clip.effects,
                                 &transitions,
+                                frame_scale,
                             )
                             .map_err(|error| {
                                 PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
@@ -1762,11 +1778,17 @@ mod desktop {
                 let processed = if clip.effects.is_empty() && transitions.is_empty() {
                     (pixels, Some(rasterized.id), ink)
                 } else {
-                    let processed =
-                        process_visual_rgba(width, height, &pixels, &clip.effects, &transitions)
-                            .map_err(|error| {
-                                PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
-                            })?;
+                    let processed = process_visual_rgba_scaled(
+                        width,
+                        height,
+                        &pixels,
+                        &clip.effects,
+                        &transitions,
+                        text_scale,
+                    )
+                    .map_err(|error| {
+                        PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
+                    })?;
                     processed_bytes = processed_bytes
                         .checked_add(processed.len())
                         .filter(|bytes| *bytes <= MAX_VISUAL_PROCESS_BYTES)
@@ -2280,16 +2302,15 @@ mod desktop {
             // What the viewer renders: the long edge capped at 1920.
             let (preview_width, _) = preview_canvas_size(four_k);
             assert_eq!(preview_width, 1920);
-            let preview_scale =
-                or_render::TextLayerScale::for_widths(preview_width, four_k.width());
+            let preview_scale = or_render::RenderScale::for_widths(preview_width, four_k.width());
             // What the export writes: the canvas itself.
             let (export_width, _) = export_size(Some(four_k), None, None);
             assert_eq!(export_width, 3840);
-            let export_scale = or_render::TextLayerScale::for_widths(export_width, four_k.width());
+            let export_scale = or_render::RenderScale::for_widths(export_width, four_k.width());
 
             assert_eq!(
                 export_scale,
-                or_render::TextLayerScale::UNITY,
+                or_render::RenderScale::UNITY,
                 "an export at the canvas size must draw at unity"
             );
             assert!(
@@ -2310,7 +2331,7 @@ mod desktop {
             let canvas_1080 = canvas(1920, 1080);
             let (width, height) = export_size(Some(canvas_1080), Some(720), None);
             assert_eq!((width, height), (1280, 720));
-            let scale = or_render::TextLayerScale::for_widths(width, canvas_1080.width());
+            let scale = or_render::RenderScale::for_widths(width, canvas_1080.width());
             assert_eq!(scale.factor_permille(), 666);
         }
     }

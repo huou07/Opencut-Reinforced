@@ -2,6 +2,16 @@
 
 Last reviewed: 2026-11-13
 
+**Superseded in part.** This page is the record at `0b49616f` and stays as it was
+written, because a checkpoint that is quietly rewritten is not a checkpoint. The
+pass that followed it is recorded in
+[parity-and-edit-arithmetic.md](parity-and-edit-arithmetic.md),
+[debian-audio-device-verification.md](debian-audio-device-verification.md),
+[windows-save-sharing-stress.md](windows-save-sharing-stress.md) and
+[repository-gate-defects.md](repository-gate-defects.md); the items below that are
+now closed, and the ones that are still open, are listed in
+[mission-status.md](mission-status.md) rather than edited into this page.
+
 Scope: the state of the OR Deep Optimization mission at revision `0b49616f`, on
 the three local hosts. Every defect below was reproduced before it was fixed, and
 each has a regression test that fails without the fix. The limits at the end are

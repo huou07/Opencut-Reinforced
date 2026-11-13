@@ -2714,6 +2714,33 @@ pub fn process_visual_rgba(
     effects: &[EffectReference],
     transitions: &[VisualTransition],
 ) -> Result<Vec<u8>, RenderError> {
+    process_visual_rgba_scaled(
+        width,
+        height,
+        pixels,
+        effects,
+        transitions,
+        RenderScale::UNITY,
+    )
+}
+
+/// Apply effects and transitions to a surface that may be smaller or larger than
+/// the composition it belongs to.
+///
+/// A blur radius is authored in composition pixels, so a surface rendered at a
+/// different size has to scale it: the radius is a distance, and a distance that
+/// covers 2.5 % of the frame cannot stay a fixed number of pixels when the frame
+/// changes size. Measured before this existed: a 4 px radius produced an 8 px
+/// ramp at 320 wide and an 8 px ramp at 160 wide — the same pixel count, so twice
+/// the softness relative to the picture.
+pub fn process_visual_rgba_scaled(
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    effects: &[EffectReference],
+    transitions: &[VisualTransition],
+    scale: RenderScale,
+) -> Result<Vec<u8>, RenderError> {
     let length = rgba_length(width, height)?;
     if pixels.len() != length {
         return Err(RenderError::InvalidSourceFrame);
@@ -2765,7 +2792,9 @@ pub fn process_visual_rgba(
                 }
             }
             EffectReference::GaussianBlur { radius_milli } => {
-                let radius = usize::try_from(radius_milli.div_ceil(1_000))
+                // The radius is authored against the composition, so it is scaled
+                // into this surface's pixels before it becomes a kernel size.
+                let radius = usize::try_from(scale.scale_milli(radius_milli).div_ceil(1_000))
                     .map_err(|_| RenderError::InvalidVideoSettings)?;
                 if radius != 0 {
                     if scratch.is_none() {
@@ -3796,6 +3825,94 @@ mod tests {
     /// This is the case the premultiplied round trip can get wrong in the other
     /// direction: dividing by a near-zero alpha can amplify rounding noise into a
     /// visible halo. A transparent result has to stay exactly transparent.
+    /// Length of the ramp a blur leaves on a hard vertical edge, in pixels: the
+    /// number of pixels that ended up neither black nor white.
+    fn blur_ramp_pixels(width: u32, height: u32, radius_milli: u32, scale: RenderScale) -> usize {
+        let mut pixels = vec![0u8; (width * height * 4) as usize];
+        for y in 0..height {
+            for x in 0..width {
+                let offset = ((y * width + x) * 4) as usize;
+                let value = if x < width / 2 { 255 } else { 0 };
+                pixels[offset] = value;
+                pixels[offset + 1] = value;
+                pixels[offset + 2] = value;
+                pixels[offset + 3] = 255;
+            }
+        }
+        let blurred = process_visual_rgba_scaled(
+            width,
+            height,
+            &pixels,
+            &[EffectReference::GaussianBlur { radius_milli }],
+            &[],
+            scale,
+        )
+        .expect("blur");
+        let row = height / 2;
+        (0..width)
+            .filter(|x| {
+                let offset = ((row * width + x) * 4) as usize;
+                blurred[offset] > 10 && blurred[offset] < 245
+            })
+            .count()
+    }
+
+    #[test]
+    fn a_blur_covers_the_same_share_of_the_frame_at_two_render_sizes() {
+        // A blur radius is a distance, and a distance cannot stay a fixed number
+        // of pixels when the canvas changes size. Measured before the scale was
+        // honoured: a 4 px radius left an 8 px ramp at 320 wide (2.5 % of the
+        // frame) and an 8 px ramp at 160 wide (5.0 %) — half the canvas, twice the
+        // softness.
+        let full = blur_ramp_pixels(320, 180, 4_000, RenderScale::UNITY);
+        let half = blur_ramp_pixels(160, 90, 4_000, RenderScale::for_widths(160, 320));
+        let full_share = full as f64 / 320.0;
+        let half_share = half as f64 / 160.0;
+        assert!(
+            (full_share - half_share).abs() < 0.006,
+            "the blur covered {full_share:.4} of the frame at 320 against {half_share:.4} at 160"
+        );
+        assert!(
+            half < full,
+            "the half-size render must use a smaller kernel: {half} px against {full} px"
+        );
+    }
+
+    #[test]
+    fn a_blur_at_unity_scale_is_the_unscaled_blur() {
+        // Every caller that has no composition keeps the old meaning of the
+        // radius, so an export at the composition's own size cannot move.
+        let width = 64;
+        let height = 32;
+        let pixels: Vec<u8> = (0..width * height * 4)
+            .map(|index| match index % 4 {
+                3 => 255,
+                channel => ((index * 7 + channel) % 256) as u8,
+            })
+            .collect();
+        let effects = [EffectReference::GaussianBlur {
+            radius_milli: 3_000,
+        }];
+        let plain = process_visual_rgba(width, height, &pixels, &effects, &[]).expect("blur");
+        let scaled =
+            process_visual_rgba_scaled(width, height, &pixels, &effects, &[], RenderScale::UNITY)
+                .expect("blur");
+        assert_eq!(plain, scaled);
+    }
+
+    #[test]
+    fn the_scaled_radius_rounds_up_so_a_blur_never_disappears() {
+        // A radius that scales to less than one pixel must still blur, or a small
+        // canvas would silently drop the effect the project asked for.
+        let scale = RenderScale::for_widths(64, 4_096);
+        assert_eq!(scale.factor_permille(), 15);
+        assert_eq!(scale.scale_milli(8_000), 120);
+        assert!(
+            scale.scale_milli(8_000).div_ceil(1_000) == 1,
+            "120 milli rounds up to one pixel"
+        );
+    }
+
     #[test]
     fn a_blur_leaves_a_transparent_hole_transparent() {
         let pixels = [
@@ -4274,9 +4391,7 @@ pub use motion_image::{
     MAX_MOTION_IMAGE_BYTES, MAX_MOTION_IMAGE_PIXELS, MotionImage, MotionImageError,
     decode_motion_image, load_motion_scene_images,
 };
-pub use text::{
-    TextInkBounds, TextLayerScale, TextRasterError, TextRasterizer, TextRasterizerStats,
-};
+pub use text::{RenderScale, TextInkBounds, TextRasterError, TextRasterizer, TextRasterizerStats};
 
 #[cfg(test)]
 mod readback_probe {

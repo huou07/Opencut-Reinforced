@@ -108,6 +108,16 @@ CLI without a second code path.
   their exported size. Both are now pinned by tests that fail without the fix.
   An effect whose cost is measured separately from its correctness is a
   measurement gap, not a tolerance.
+- **R16a** Every authored quantity that is a length is expressed in the
+  composition's pixels, so it scales with the canvas: a blur radius of 4 px
+  covers the same share of the frame at 320 wide as at 160 wide, because it is
+  the same distance across the same picture. Applying a length unscaled to a
+  canvas of another size is the type-scale defect of R16 in a second costume and
+  is measured the same way — a 4 px radius left an 8 px ramp in both canvases
+  before the fix, 2.5 % of the frame at 320 wide and 5.0 % at 160. A length that
+  scales below one pixel still applies at one pixel, so a small canvas cannot
+  silently drop an effect the project asked for. Colour grades are unitless
+  multipliers and do not scale.
 - **R17** Colour assumptions are fixed: SDR delivery is Rec.709 / sRGB with
   linear-light working space and premultiplied-alpha compositing; VP9 export
   converts bounded BGRA to YUV420P tagged BT.709 limited range. HDR is out of
@@ -213,6 +223,10 @@ CLI without a second code path.
   whose decoded audio exceeds the cache budget, which is why the gate defect above
   survived a release. Measured at `101d1f15` on a gated three-second project, the
   decoded audio hashes are identical.
+- **AC14** A blur covers the same share of the frame at any render size: a 4 px
+  radius on a 320-wide canvas and on a 160-wide canvas leaves ramps of the same
+  length *relative to the frame*, and the half-size render uses the smaller
+  kernel. At unity scale the radius is unchanged.
 - **AC13** A reversed or non-1× clip's audio obeys the behaviour the owner picks
   from the three options recorded under Open decisions, and preview and export
   agree in every case. This criterion is intentionally without a test until that
@@ -232,6 +246,7 @@ CLI without a second code path.
 | AC6 | `scripts/ui_scenarios/keyframes.json` (presets verified 2026-11-07 at `37f39a67`); `crates/or_core/src/application/tests` animation command tests | journey + unit |
 | AC7 | `scripts/ui_scenarios/keyframes.json` stagger path | journey |
 | AC8 | `crates/or_core/src/application/tests/ducking.rs::ducking_splits_and_lowers_overlapping_segments_in_one_undo_entry`, `::ducking_refuses_a_voice_track_that_does_not_overlap` | unit |
+| AC14 | `crates/or_render/src/lib.rs::tests::a_blur_covers_the_same_share_of_the_frame_at_two_render_sizes`, `::a_blur_at_unity_scale_is_the_unscaled_blur`, `::the_scaled_radius_rounds_up_so_a_blur_never_disappears` | unit |
 | AC9 | `crates/or_core/src/application/tests/ducking.rs::a_video_track_voice_ducks_the_music_under_its_own_soundtrack` | unit |
 | AC10 | `crates/or_audio/src/lib.rs::a_gate_keeps_a_sustained_tone_and_quiets_hiss_under_a_burst`, `::a_gate_holds_a_hiss_tail_down_for_seconds_after_a_burst`, `::a_gate_leaves_a_steady_tone_alone`; recorded export measurement in [effects-audio.md](../../../features/effects-audio.md) (−24.09 → −24.09 dBFS tone, −51.4 → −66.3 dBFS hiss) | unit + measured |
 | AC11 | `crates/or_app_bridge/src/preview.rs::the_streaming_export_keeps_one_noise_gate_across_audio_blocks` (one map across 30 mixer calls against a fresh map per call, real decoded WAV) | unit |

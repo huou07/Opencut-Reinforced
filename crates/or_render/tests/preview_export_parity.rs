@@ -18,7 +18,7 @@
 
 use or_core::{ProjectDocument, RationalTime, TextAlignment, TextColor, TextFormatting, TimeRange};
 use or_render::{
-    Nv12Planes, RenderDevice, RenderSize, RgbaVideoLayer, TextLayerScale, TextRasterizer,
+    Nv12Planes, RenderDevice, RenderScale, RenderSize, RgbaVideoLayer, TextRasterizer,
 };
 use or_runtime::RenderSnapshot;
 use std::{
@@ -114,13 +114,13 @@ fn a_half_size_canvas_draws_the_same_title_at_the_same_share_of_the_frame() {
     let snapshot = snapshot();
     // The composition is the full canvas; the small canvas is a render of it at
     // half the width, exactly what a downscaled preview of a larger project is.
-    let full = measure_ink(&renderer, snapshot, WIDTH, HEIGHT, TextLayerScale::UNITY);
+    let full = measure_ink(&renderer, snapshot, WIDTH, HEIGHT, RenderScale::UNITY);
     let half = measure_ink(
         &renderer,
         snapshot,
         WIDTH / 2,
         HEIGHT / 2,
-        TextLayerScale::for_widths(WIDTH / 2, WIDTH),
+        RenderScale::for_widths(WIDTH / 2, WIDTH),
     );
 
     let full_share = full.ink_height / f32::from(HEIGHT as u16);
@@ -161,7 +161,7 @@ fn measure_ink(
     snapshot: RenderSnapshot,
     width: u32,
     height: u32,
-    scale: TextLayerScale,
+    scale: RenderScale,
 ) -> InkRow {
     let layer = text_layer_scaled(width, height, scale);
     let layers = [layer];
@@ -198,7 +198,7 @@ fn ink_height(pixels: &[u8], width: u32, height: u32) -> f32 {
     bottom.saturating_sub(top) as f32
 }
 
-fn text_layer_scaled(width: u32, height: u32, scale: TextLayerScale) -> RgbaVideoLayer<'static> {
+fn text_layer_scaled(width: u32, height: u32, scale: RenderScale) -> RgbaVideoLayer<'static> {
     let mut rasterizer = TextRasterizer::new();
     let pixels = rasterizer
         .rasterize_spans_scaled(
