@@ -7,9 +7,6 @@ use crate::frb_generated::StreamSink;
 use crate::preview::PreviewRuntime;
 use crate::transcription::TranscriptionService;
 use flutter_rust_bridge::frb;
-use or_core::MediaSourceRef;
-#[cfg(target_os = "android")]
-use or_core::prepare_media_import_from_probe;
 use or_core::{
     ApplicationRequest, ApplicationResponse, AudioSettings, CacheArtifactKind, CaptionFileFormat,
     ClipContent, ClipId, ClipSettings, CommandEnvelope, EffectReference, ExportRequest,
@@ -28,6 +25,8 @@ use or_core::{
     inspect_project_recovery, parse_caption_file, prepare_media_import,
     prepare_media_import_with_probe,
 };
+#[cfg(target_os = "android")]
+use or_core::{MediaSourceRef, prepare_media_import_from_probe};
 use or_ipc::{
     ExportRequestHandler, LiveProjectHost, LiveProjectHostError, MotionMaterializeHandler,
     ProjectHostEvent, ProjectHostEventKind, TranscriptionRequestHandler,
@@ -1828,26 +1827,55 @@ fn duration_label(duration: RationalTime) -> String {
 
 /// The file's own name, from a source URI.
 ///
-/// `file:///Users/me/Movies/mo1.wav` names `mo1.wav`; a URI with no path falls
-/// back to the whole string rather than to an identifier. This is the one place
-/// the bridge decides what a clip is called, so the timeline, the inspector and
-/// the library cannot disagree about it.
+/// `file:///Users/me/Movies/mo1.wav` names `mo1.wav`; a source with no path
+/// falls back to the whole string rather than to an identifier. This is the one
+/// place the bridge decides what a clip is called, so the timeline, the
+/// inspector and the library cannot disagree about it.
+///
+/// The name is read out of the URI text, not through `to_file_path`: that maps
+/// a `file:` URI onto the *host's* path rules, so a POSIX-shaped URI on Windows
+/// fails to convert and the escaped name would come back undecoded. Decoding the
+/// last segment is host-independent and is what the name means either way.
 fn media_display_name(source_uri: &str) -> String {
-    // A `file:` URI resolves to the path core itself reads, so a percent-escaped
-    // name (`my clip #2.mov`) is named the way the file is named. Anything else
-    // — an Android SAF document, a raw path — is split on both separators, which
-    // is what the media library has always done.
-    if let Ok(source) = MediaSourceRef::local_file(source_uri)
-        && let Ok(path) = source.to_file_path()
-        && let Some(name) = path.file_name()
-        && !name.is_empty()
-    {
-        return name.to_string_lossy().into_owned();
-    }
     let normalized = source_uri.replace('\\', "/");
-    match normalized.rsplit('/').next() {
-        Some(name) if !name.is_empty() => name.to_owned(),
-        _ => source_uri.to_owned(),
+    let last = normalized.rsplit('/').find(|segment| !segment.is_empty());
+    match last {
+        Some(segment) => percent_decode(segment),
+        None => source_uri.to_owned(),
+    }
+}
+
+/// Decodes the percent-escapes a URI carries into the bytes the file system
+/// actually holds, so `my%20clip%20%232.mov` is named `my clip #2.mov`.
+///
+/// A malformed or non-UTF-8 escape is left as written: a name that is merely
+/// ugly is better than a name that is lost.
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut walk = 0;
+    while walk < bytes.len() {
+        if bytes[walk] == b'%'
+            && walk + 2 < bytes.len()
+            && let (Some(high), Some(low)) =
+                (hex_digit(bytes[walk + 1]), hex_digit(bytes[walk + 2]))
+        {
+            decoded.push(high * 16 + low);
+            walk += 3;
+            continue;
+        }
+        decoded.push(bytes[walk]);
+        walk += 1;
+    }
+    String::from_utf8(decoded).unwrap_or_else(|_| text.to_owned())
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
     }
 }
 
@@ -3468,11 +3496,25 @@ mod media_display_name_tests {
     }
 
     #[test]
+    fn a_name_that_only_looks_escaped_is_left_alone() {
+        // `+` means a space in a query string, never in a path segment, and a
+        // stray or truncated escape is not a character.
+        assert_eq!(media_display_name("file:///tmp/a+b.mov"), "a+b.mov");
+        assert_eq!(media_display_name("file:///tmp/100%.mov"), "100%.mov");
+        assert_eq!(media_display_name("file:///tmp/bad%zz.mov"), "bad%zz.mov");
+        assert_eq!(media_display_name("file:///tmp/trailing%2"), "trailing%2");
+    }
+
+    #[test]
     fn a_source_with_no_name_stays_whole_rather_than_becoming_an_identifier() {
         assert_eq!(media_display_name(""), "");
+        // An Android document URI names the document in its last segment; the
+        // library has always shown that rather than the whole URI.
         assert_eq!(
-            media_display_name("content://com.android.providers/document/123"),
-            "123"
+            media_display_name(
+                "content://com.android.providers.media.documents/document/video%3A1234"
+            ),
+            "video:1234"
         );
     }
 }

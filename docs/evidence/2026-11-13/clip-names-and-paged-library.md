@@ -40,10 +40,10 @@ The name now travels with the clip.
   `timeline_clip_view` take a `&HashMap<MediaId, String>` built once per page request by
   `ProjectHostHandle::media_names()`, which pages the library at
   `or_core::MAX_MEDIA_PAGE_SIZE` (100) and maps each item through the new
-  `media_display_name`. That helper reads the name from
-  `MediaSourceRef::local_file(uri)?.to_file_path()?.file_name()` so a percent-escaped
-  name decodes the way the file system spells it, and falls back to splitting on both
-  separators for a source that is not a `file:` URI.
+  `media_display_name`. That helper reads the last path segment out of the URI text and
+  percent-decodes it, which is host-independent: `to_file_path` maps a `file:` URI onto
+  the *host's* path rules, so the first version of this fix decoded `my%20clip%20%232.mov`
+  on macOS and returned it undecoded on Windows (found by the Windows gate, see below).
 - Flutter: `ProjectTimelineClip.mediaName`, mapped in
   `apps/or_app/lib/project/rust_project_gateway.dart`; the timeline draws
   `clip.mediaName`, and the clip tooltip no longer starts with `Media ID:`.
@@ -53,9 +53,17 @@ field, which is why the widget fixtures below still name their files through it.
 
 ## Evidence
 
-- `crates/or_app_bridge/src/api/project.rs::media_display_name_tests` (4 tests): a
-  `file:` URI, a percent-escaped name (`my clip #2.mov`), a raw Windows path and a
-  POSIX path, an empty source, and an Android `content:` URI.
+- `crates/or_app_bridge/src/api/project.rs::media_display_name_tests` (5 tests): a
+  `file:` URI, a percent-escaped name, a raw Windows path and a POSIX path, an empty
+  source, an Android `content:` document URI (`video%3A1234`), and names that only look
+  escaped (`a+b.mov`, `100%.mov`, `bad%zz.mov`, `trailing%2`) left as written.
+- **A platform difference the macOS run could not see.** The first version read the
+  name through `to_file_path()`, which on Windows cannot convert a POSIX-shaped
+  `file:///Users/...` URI at all; the fallback then returned the escaped segment, so
+  `my%20clip%20%232.mov` stayed escaped. The Windows gate failed exactly that test
+  (`left: "my%20clip%20%232.mov"`), and the helper now decodes the last segment from
+  the URI text, which means the same thing on every host. This is the reason the
+  unit is written against URI text rather than against a path.
 - The clip page view test asserts a clip is named from the map and that a text clip
   carries no name.
 - `apps/or_app/test/widget_test.dart` "a clip whose media sits on an unloaded library
