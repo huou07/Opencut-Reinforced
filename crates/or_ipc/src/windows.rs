@@ -9,7 +9,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::{
@@ -26,7 +26,7 @@ use windows_sys::Win32::{
     },
     System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, PeekNamedPipe,
     },
 };
 
@@ -149,7 +149,10 @@ impl PipeHandle {
 
     fn into_stream(mut self) -> PipeStream {
         let raw = std::mem::replace(&mut self.raw, null_mut());
-        PipeStream { raw }
+        PipeStream {
+            raw,
+            read_timeout: None,
+        }
     }
 }
 
@@ -168,6 +171,15 @@ impl Drop for PipeHandle {
 
 pub(crate) struct PipeStream {
     raw: HANDLE,
+    /// How long a read may wait for the client's bytes before it gives up.
+    ///
+    /// A named pipe opened with `PIPE_WAIT` blocks in `ReadFile` until the peer
+    /// sends something, and a blocking handle has no socket-style timeout to
+    /// set. The server therefore polls for readable bytes with `PeekNamedPipe`
+    /// and only calls `ReadFile` once there are some, so a client that connects
+    /// and says nothing is dropped at this deadline instead of parking a worker
+    /// forever.
+    read_timeout: Option<Duration>,
 }
 
 // The handle is uniquely owned and Windows kernel handles have no thread
@@ -177,6 +189,62 @@ unsafe impl Send for PipeStream {}
 impl PipeStream {
     fn handle(&self) -> HANDLE {
         self.raw
+    }
+
+    /// Bounds how long this stream waits for the peer's next byte.
+    pub(crate) fn set_read_timeout(&mut self, timeout: Option<Duration>) {
+        self.read_timeout = Some(timeout.unwrap_or(Duration::MAX));
+    }
+
+    /// Whether the peer has sent anything yet.
+    ///
+    /// Reports `false` for a closed peer so the caller's read reports the same
+    /// end-of-stream a blocking read would, rather than a timeout.
+    fn peer_has_bytes(&self) -> io::Result<bool> {
+        let mut available = 0;
+        // SAFETY: `self.raw` is a live connected pipe handle owned by this
+        // stream, the peek buffer is intentionally empty (null with a zero size,
+        // which asks only for the byte count), and the two message-mode
+        // out-parameters are optional (null). `available` is a live out-parameter.
+        let peeked = unsafe {
+            PeekNamedPipe(
+                self.raw,
+                null_mut(),
+                0,
+                null_mut(),
+                &mut available,
+                null_mut(),
+            )
+        };
+        if peeked == 0 {
+            // SAFETY: reads the calling thread's last-error slot; no arguments.
+            let code = unsafe { GetLastError() };
+            if code == ERROR_BROKEN_PIPE {
+                return Ok(true);
+            }
+            return Err(io::Error::from_raw_os_error(code as i32));
+        }
+        Ok(available > 0)
+    }
+
+    /// Waits until the peer has sent a byte or the read deadline passes.
+    fn wait_for_peer(&self, timeout: Duration) -> io::Result<()> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if self.peer_has_bytes()? {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the client sent nothing before the read deadline",
+                ));
+            }
+            // 2 ms is the same polling interval the accept loop uses for a busy
+            // pipe; a real client's frame is already in the buffer, so the first
+            // peek almost always succeeds and this sleep is never taken.
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 }
 
@@ -197,6 +265,9 @@ impl Read for PipeStream {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         if buffer.is_empty() {
             return Ok(0);
+        }
+        if let Some(timeout) = self.read_timeout {
+            self.wait_for_peer(timeout)?;
         }
         let count = buffer.len().min(u32::MAX as usize) as u32;
         let mut read = 0;
@@ -290,7 +361,10 @@ pub(crate) fn connect(name: &str) -> Result<PipeStream, IpcProtocolError> {
     if raw == INVALID_HANDLE_VALUE {
         return Err(IpcProtocolError::EndpointUnavailable);
     }
-    Ok(PipeStream { raw })
+    Ok(PipeStream {
+        raw,
+        read_timeout: None,
+    })
 }
 
 pub(crate) fn serve(
@@ -324,6 +398,11 @@ pub(crate) fn serve(
         // consecutive CLI connections do not race the server's rebind.
         let next_pipe = next_server_pipe(pipe_name, stopping)?;
         let mut stream = pipe.into_stream();
+        // The same handshake deadline the Unix accept loop sets. A blocking
+        // named-pipe read has no timeout of its own, so without this a local
+        // process that connects and says nothing parks a worker thread for as
+        // long as the host lives, and eight of them take every instance.
+        stream.set_read_timeout(Some(crate::server::HANDSHAKE_READ_TIMEOUT));
         let handle_request = Arc::clone(&handle_request);
         let worker_stopping = Arc::clone(stopping);
         let worker_name = pipe_name.to_string();
@@ -510,6 +589,46 @@ mod tests {
         } else {
             Ok(handle)
         }
+    }
+
+    #[test]
+    fn a_client_that_says_nothing_is_dropped_at_the_handshake_deadline() {
+        // A silent client is the cheapest local denial of service: it holds a
+        // worker thread and one pipe instance for as long as the host lives.
+        // The Unix accept loop bounds it with a socket read timeout; a blocking
+        // named pipe has no such timeout, so this stream polls instead. The
+        // proof is that a read against a connected-but-silent peer returns
+        // `TimedOut` after roughly the deadline instead of never returning.
+        let pipe_name = format!(r"\\.\pipe\or-ipc-silent-{}", uuid::Uuid::new_v4());
+        let pipe = create_server_pipe(&pipe_name).unwrap();
+        let connect_name = pipe_name.clone();
+        let client = std::thread::spawn(move || connect(&connect_name));
+        // SAFETY: `pipe.raw` is a live server-pipe instance owned by `pipe` for
+        // the whole call, and the overlapped pointer is optional (null).
+        let connected = unsafe { ConnectNamedPipe(pipe.raw, null_mut()) };
+        if connected == 0 {
+            // SAFETY: reads the calling thread's last-error slot; no arguments.
+            assert_eq!(unsafe { GetLastError() }, ERROR_PIPE_CONNECTED);
+        }
+        let client = client.join().unwrap().unwrap();
+        let mut stream = pipe.into_stream();
+        let deadline = Duration::from_millis(300);
+        stream.set_read_timeout(Some(deadline));
+
+        let started = Instant::now();
+        let error = stream.read(&mut [0u8; 4]).unwrap_err();
+        let waited = started.elapsed();
+
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error}");
+        // The polling interval must not turn the deadline into a spin or a
+        // stretch: the read gives up after the deadline and not much later.
+        assert!(waited >= deadline, "gave up after {waited:?}");
+        assert!(
+            waited < deadline + Duration::from_secs(2),
+            "the deadline was not honoured: {waited:?}"
+        );
+        drop(stream);
+        drop(client);
     }
 
     #[test]

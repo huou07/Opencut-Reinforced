@@ -30,11 +30,20 @@ use uuid::Uuid;
 /// process that connects and says nothing cannot hold a worker forever. It is a
 /// handshake deadline, not an operation deadline: the read timeout is cleared
 /// once the request is in hand, so a render that takes a minute is unaffected.
-const CONNECTION_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+///
+/// Both transports enforce it. The Unix socket sets it on the socket; a Windows
+/// named pipe cannot carry a read timeout, so its stream polls the pipe and
+/// gives up at this deadline instead (see `windows::PipeStream`).
+pub(crate) const HANDSHAKE_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// How long a response write may take. A client that stops reading would
 /// otherwise block the worker on a full socket buffer.
-const CONNECTION_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+///
+/// A socket write deadline; a Windows named pipe has no equivalent, because
+/// `WriteFile` on a blocking pipe is bounded by the pipe's own buffer and the
+/// client either reads or disconnects.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const HANDSHAKE_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Most connections served at once.
 ///
@@ -428,10 +437,10 @@ fn serve(
         // handshake, because the unauthenticated frame is the cheap one to send
         // and therefore the one a hostile local process would withhold.
         stream
-            .set_read_timeout(Some(CONNECTION_READ_TIMEOUT))
+            .set_read_timeout(Some(HANDSHAKE_READ_TIMEOUT))
             .map_err(IpcProtocolError::Io)?;
         stream
-            .set_write_timeout(Some(CONNECTION_WRITE_TIMEOUT))
+            .set_write_timeout(Some(HANDSHAKE_WRITE_TIMEOUT))
             .map_err(IpcProtocolError::Io)?;
         // The read deadline covers the request frame only. A motion render takes
         // its time *after* the frame is in hand, and that work touches the
