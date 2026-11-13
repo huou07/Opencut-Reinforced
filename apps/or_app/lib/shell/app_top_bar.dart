@@ -335,7 +335,14 @@ class AppTopBar extends StatelessWidget {
                         : OrColors.textMuted,
                   ),
                 ),
-                if (!compact && showSaveStateText) ...[
+                // The transient line is the only visible statement of what
+                // the app is doing — an export's progress, its completion, a
+                // failure — so it keeps its text at every desktop width. Only a
+                // phone-width bar folds it into the tooltip. Measured
+                // 2026-11-14 at 1024 px: "Export complete" existed only as a
+                // tooltip on a grey icon, so a person who looked away had no
+                // way to tell a finished export from a silent one.
+                if (!compact) ...[
                   const SizedBox(width: OrSpacing.x1),
                   // A batch import writes a long transient line ("Importing 2
                   // of 5 · recording-2026-11-06.wav") and the row also has to

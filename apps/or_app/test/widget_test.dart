@@ -156,6 +156,42 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a narrow top bar still says what the export is doing', (
+    tester,
+  ) async {
+    // The transient line was hidden below 1100 px, so "Export complete" existed
+    // only as a tooltip on a grey icon: a person who looked away could not tell
+    // a finished export from a silent one. Only a phone-width bar may fold it.
+    for (final width in [1024.0, 1280.0]) {
+      _setViewport(tester, Size(width, 700));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                AppTopBar(
+                  title: 'Export workspace',
+                  compact: false,
+                  onOpenCommandPalette: () {},
+                  onHome: () {},
+                  onExport: () {},
+                  statusLabel: 'Export complete',
+                ),
+                const Expanded(child: SizedBox()),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(
+        find.text('Export complete'),
+        findsOneWidget,
+        reason: 'at $width px the export result must be readable, not a hue',
+      );
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets(
     'compact top bar keeps export status accessible without overflow',
     (tester) async {
