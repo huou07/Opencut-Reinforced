@@ -805,6 +805,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"or_ui: {error}", file=sys.stderr)
         return 2
 
+    precondition = payload.get("precondition")
+    if precondition:
+        # Said before the run, not after it fails: a scenario that needs host
+        # state reads as a product defect otherwise, which is what these three
+        # did when a sweep ran them on a host without it.
+        print(f"== precondition: {precondition} ==")
     try:
         require_supported_host(payload, args.target)
         if args.target == "macos":

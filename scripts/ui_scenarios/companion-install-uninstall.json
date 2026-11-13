@@ -6,6 +6,7 @@
     "height": 900
   },
   "description": "A companion is installed and removed without a terminal. Settings \u2192 Resources \u2192 glTF offers one button while it is missing, that button installs the renderer into OR's own folder, the row then reads 'Installed' with the version it found, Uninstall removes it, and the row returns to 'Not installed' with the setup button back.",
+  "precondition": "the glTF companion is not installed in ~/.or/companions, so the row offers Setup; the run installs it (needs `npm` and network) and then removes it again",
   "fixtures": [],
   "steps": [
     {
@@ -65,7 +66,7 @@
     },
     {
       "op": "wait_label",
-      "label_regex": "Installed · ",
+      "label_regex": "Installed \u00b7 ",
       "budget_ms": 180000,
       "detail": "the row reads Installed with the version of what it installed"
     },

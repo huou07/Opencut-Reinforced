@@ -81,6 +81,12 @@ run it where a model is configured, not as a regression check.
 Right-click a clip by its own label rather than a key regex with
 `allow_multiple`: the first clip in the lane is rarely the one under test.
 
+A scenario may also declare `hosts` (the targets it is honest on) and
+`precondition` (host state it needs, printed before the run). A `hosts` list is
+enforced: a run on any other target is BLOCKED with the settling command rather
+than FAIL, because a scenario that describes itself as macOS-excluded and then
+fails on macOS is a false defect report.
+
 ## Artifacts
 
 `apps/or_app/build/ui-harness/<scenario>/` holds `scenario.json`, `run.log`,

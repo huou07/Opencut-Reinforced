@@ -2,6 +2,7 @@
   "name": "local-captions",
   "harness": "or_ui",
   "description": "Create a project, import a real Vietnamese speech WAV, run the installed local multilingual model through Generate Captions, and reach the reviewed transcript before applying it.",
+  "precondition": "the local speech runtime and the multilingual small model are both installed, so Generate Captions can run offline",
   "viewport": {
     "width": 1440,
     "height": 900
