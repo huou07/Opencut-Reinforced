@@ -17,7 +17,9 @@
 //! rather than passing on a machine that rendered nothing.
 
 use or_core::{ProjectDocument, RationalTime, TextAlignment, TextColor, TextFormatting, TimeRange};
-use or_render::{Nv12Planes, RenderDevice, RenderSize, RgbaVideoLayer, TextRasterizer};
+use or_render::{
+    Nv12Planes, RenderDevice, RenderSize, RgbaVideoLayer, TextLayerScale, TextRasterizer,
+};
 use or_runtime::RenderSnapshot;
 use std::{
     future::Future,
@@ -88,6 +90,142 @@ fn preview_rgba_and_export_nv12_agree_on_one_composition() {
     assert_eq!(background[0], 0);
     assert_eq!(background[1], 0);
     assert_eq!(background[2], 0);
+}
+
+/// A title carries the same share of the frame when the canvas shrinks.
+///
+/// The parity above proves the two OUTPUT layouts agree; it cannot see a
+/// composition whose content was drawn at the wrong size, because both layouts
+/// would agree on the same wrong picture. This row covers that: the same
+/// composition rendered into a full-size canvas at unity and into a half-size
+/// canvas at half scale must put its ink over the same fraction of the frame, and
+/// both of those layouts must still agree with each other. A rasteriser that drew
+/// type at an absolute pixel size — the defect R11 records — fails the first
+/// assertion, because the half canvas would hold the same absolute glyph size.
+#[test]
+fn a_half_size_canvas_draws_the_same_title_at_the_same_share_of_the_frame() {
+    let renderer = match block_on(RenderDevice::new()) {
+        Ok(renderer) => renderer,
+        Err(error) => {
+            eprintln!("skipping scaled-text parity: no usable wgpu adapter: {error}");
+            return;
+        }
+    };
+    let snapshot = snapshot();
+    // The composition is the full canvas; the small canvas is a render of it at
+    // half the width, exactly what a downscaled preview of a larger project is.
+    let full = measure_ink(&renderer, snapshot, WIDTH, HEIGHT, TextLayerScale::UNITY);
+    let half = measure_ink(
+        &renderer,
+        snapshot,
+        WIDTH / 2,
+        HEIGHT / 2,
+        TextLayerScale::for_widths(WIDTH / 2, WIDTH),
+    );
+
+    let full_share = full.ink_height / f32::from(HEIGHT as u16);
+    let half_share = half.ink_height / f32::from((HEIGHT / 2) as u16);
+    assert!(
+        (full_share - half_share).abs() < 0.02,
+        "a title changed its share of the frame with the canvas: {full_share:.4} at \
+         {WIDTH}x{HEIGHT} against {half_share:.4} at {}x{}",
+        WIDTH / 2,
+        HEIGHT / 2
+    );
+    // The half-size render is genuinely smaller in absolute pixels, so equal
+    // shares are a scaled picture and not one raster compared with itself.
+    assert!(
+        half.ink_height < full.ink_height,
+        "the half-size canvas did not shrink the glyphs: {} against {}",
+        half.ink_height,
+        full.ink_height
+    );
+    // Both layouts still agree at the scaled size.
+    assert!(
+        full.psnr >= 30.0 && half.psnr >= 30.0,
+        "a layout disagreed: PSNR {:.2} dB at full size, {:.2} dB at half size",
+        full.psnr,
+        half.psnr
+    );
+}
+
+struct InkRow {
+    psnr: f64,
+    ink_height: f32,
+}
+
+/// Renders one title into a `width`x`height` canvas at `scale` and reports how
+/// well the two layouts agree and how tall the ink is in pixels.
+fn measure_ink(
+    renderer: &RenderDevice,
+    snapshot: RenderSnapshot,
+    width: u32,
+    height: u32,
+    scale: TextLayerScale,
+) -> InkRow {
+    let layer = text_layer_scaled(width, height, scale);
+    let layers = [layer];
+    let size = RenderSize::new(width, height).expect("size");
+    let rgba = renderer
+        .render_rgba_layers(snapshot, size, &layers)
+        .expect("rgba readback")
+        .pixels()
+        .to_vec();
+    let planes = renderer
+        .render_rgba_layers_nv12(snapshot, size, &layers)
+        .expect("nv12 readback");
+    let decoded = nv12_to_rgba(&planes);
+    InkRow {
+        psnr: psnr(&rgba, &decoded),
+        ink_height: ink_height(&rgba, width, height),
+    }
+}
+
+fn ink_height(pixels: &[u8], width: u32, height: u32) -> f32 {
+    let mut top = height as usize;
+    let mut bottom = 0usize;
+    for (index, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+        let luma = 0.2126 * f32::from(pixel[0])
+            + 0.7152 * f32::from(pixel[1])
+            + 0.0722 * f32::from(pixel[2]);
+        if luma <= 8.0 {
+            continue;
+        }
+        let row = index / width as usize;
+        top = top.min(row);
+        bottom = bottom.max(row + 1);
+    }
+    bottom.saturating_sub(top) as f32
+}
+
+fn text_layer_scaled(width: u32, height: u32, scale: TextLayerScale) -> RgbaVideoLayer<'static> {
+    let mut rasterizer = TextRasterizer::new();
+    let pixels = rasterizer
+        .rasterize_spans_scaled(
+            "Preview\n= export",
+            &[],
+            text_formatting(),
+            width,
+            height,
+            scale,
+        )
+        .expect("rasterize the parity frame");
+    let leaked: &'static [u8] = Box::leak(pixels.into_boxed_slice());
+    RgbaVideoLayer::new(width, height, leaked).expect("layer")
+}
+
+fn text_formatting() -> TextFormatting {
+    TextFormatting {
+        size_milli_points: 36_000,
+        alignment: TextAlignment::Center,
+        color: TextColor {
+            red: 245,
+            green: 245,
+            blue: 245,
+            alpha: 255,
+        },
+        ..TextFormatting::default()
+    }
 }
 
 fn text_layer() -> RgbaVideoLayer<'static> {

@@ -1616,6 +1616,16 @@ mod desktop {
                     })
                     .unwrap_or((MAX_BLANK_WIDTH, MAX_BLANK_HEIGHT))
             });
+            // Type is authored against the composition, not against the canvas this
+            // call happens to render into. A 4K project previewed at 1920 and a
+            // 1080p export delivered at a 720 short side both draw a title into a
+            // canvas smaller than the composition, and without this ratio the glyphs
+            // kept their absolute pixel size: measured 2.000x too large at 4K.
+            let text_scale = program
+                .canvas
+                .map_or(or_render::TextLayerScale::UNITY, |canvas| {
+                    or_render::TextLayerScale::for_widths(width, canvas.width())
+                });
             let size = RenderSize::new(width, height)
                 .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?;
             let trace_layers = or_render::trace::start();
@@ -1742,7 +1752,7 @@ mod desktop {
             let trace_text_raster = or_render::trace::start();
             for clip in &active_text_clips {
                 let rasterized = lock(&self.text_rasterizer)
-                    .rasterize_cached(&clip.text, clip.formatting, width, height)
+                    .rasterize_cached_scaled(&clip.text, clip.formatting, width, height, text_scale)
                     .map_err(|error| PreviewError::new("TEXT_RENDER_FAILED", error.to_string()))?;
                 let pixels = rasterized.pixels;
                 let transitions = clip_transitions(
@@ -2259,6 +2269,53 @@ mod desktop {
                 (1280, 720)
             );
             assert_eq!(export_size(None, None, Some((3840, 2160))), (1920, 1080));
+        }
+
+        /// A preview and an export of one project must draw type at one scale.
+        ///
+        /// The composition is the unit the user authored against, so the ratio the
+        /// renderer needs is `render_width / canvas_width`. A 4K project previewed
+        /// at 1920 and exported at 3840 is the case that measured 2.000x before the
+        /// scale was wired here; this pins the two ratios against the sizes the two
+        /// paths actually compute.
+        #[test]
+        fn the_text_scale_follows_the_composition_not_the_render_canvas() {
+            let four_k = canvas(3840, 2160);
+            // What the viewer renders: the long edge capped at 1920.
+            let (preview_width, _) = preview_canvas_size(four_k);
+            assert_eq!(preview_width, 1920);
+            let preview_scale =
+                or_render::TextLayerScale::for_widths(preview_width, four_k.width());
+            // What the export writes: the canvas itself.
+            let (export_width, _) = export_size(Some(four_k), None, None);
+            assert_eq!(export_width, 3840);
+            let export_scale = or_render::TextLayerScale::for_widths(export_width, four_k.width());
+
+            assert_eq!(
+                export_scale,
+                or_render::TextLayerScale::UNITY,
+                "an export at the canvas size must draw at unity"
+            );
+            assert!(
+                preview_scale.factor_permille() < export_scale.factor_permille(),
+                "the downscaled preview must use a smaller points-to-pixels ratio"
+            );
+            // Both draw the same title over the same fraction of the frame: the
+            // preview covers half as many pixels over half the width.
+            assert_eq!(
+                preview_scale.factor_permille() * 2,
+                export_scale.factor_permille()
+            );
+        }
+
+        /// A delivery at a reduced short side is still authored against the canvas.
+        #[test]
+        fn a_short_side_export_scales_type_with_the_canvas() {
+            let canvas_1080 = canvas(1920, 1080);
+            let (width, height) = export_size(Some(canvas_1080), Some(720), None);
+            assert_eq!((width, height), (1280, 720));
+            let scale = or_render::TextLayerScale::for_widths(width, canvas_1080.width());
+            assert_eq!(scale.factor_permille(), 666);
         }
     }
 

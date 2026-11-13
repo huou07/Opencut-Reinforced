@@ -38,9 +38,24 @@ tolerance rather than assumed equal.
 - **R4** An empty composition MUST produce a defined frame (black at the requested
   size), not a failure.
 - **R5** Text layers MUST be cacheable by key so an unchanged title costs no
-  re-rasterisation; an uncached text layer MUST still render correctly.
+  re-rasterisation; an uncached text layer MUST still render correctly. The cache
+  key MUST include the layer scale (R11), because one title drawn into a preview
+  canvas and into a full-size export canvas is a different picture.
 - **R6** A frame MUST be produced for the requested exact size; a size mismatch is
   an error, never a silent scale.
+- **R11** A composition is resolution-independent: an element authored in
+  composition-relative or typographic units MUST cover the same fraction of the
+  frame at every render size. A point of type is `4/3` pixels only when the canvas
+  being rendered is the composition's own size; a render into a smaller or larger
+  canvas MUST scale every point-derived quantity (type size, tracking, background
+  padding) by `render_width / canvas_width`, so a downscaled preview and a
+  full-size export describe one picture. Drawing type at an absolute pixel size
+  regardless of the canvas is a defect: it made a title twice its exported size in
+  a 4K project's preview and 1.5× in a 1080p export delivered at a 720 short side.
+  This is the same invariant the viewer overlay already holds when it scales type
+  by `display.width / canvasWidth`; the renderer is not free to disagree with it.
+  MotionScene is exempt only in the narrow sense that it authors and rasterises at
+  one canvas size, so its scale is unity and its pixels are unchanged.
 - **R7** Playback-critical render work MUST outrank opportunistic background work
   (waveforms, previews, analysis) on the same job pool.
 - **R8** A GPU-less host MUST fall back to a software path and report that it is
@@ -115,6 +130,16 @@ tolerance rather than assumed equal.
   reason and the software fallback still produces correct frames.
 - **AC7** A composite leaves the project revision unchanged.
 - **AC8** Stage costs are reported separately for the five stage scenarios.
+- **AC9** One title composited into a canvas at half the composition's width covers
+  the same fraction of the frame as the same title at full width, and the scaled
+  render is smaller in absolute pixels — so the equality is a scaled picture, not
+  two identical rasters. A render at the composition's own size uses unity, and a
+  malformed zero-width composition falls back to unity rather than dividing by
+  zero.
+- **AC10** A blur conserves a white glyph's luminance over black to within 2 % and
+  keeps the glyph white, and a transparent hole between opaque neighbours fills
+  with the neighbours' colour rather than black — the two ways averaging
+  straight-alpha colour went wrong.
 
 ## Test mapping
 
@@ -126,6 +151,8 @@ tolerance rather than assumed equal.
 | AC5 | `crates/or_render/tests/queue_priority.rs::playback_critical_frame_time_survives_a_saturated_job_pool` | integration |
 | AC6 | `crates/or_render/tests/queue_priority.rs` (UNVERIFIED report path), `scripts/bench_quality.py` (`render-frame-time`) | integration + gate |
 | AC7 | `crates/or_ipc/tests/live_host.rs::export_job_requests_share_the_live_application_and_ipc_route_without_mutation` | integration |
+| AC9 | `crates/or_render/src/text.rs::a_title_covers_the_same_share_of_the_frame_at_two_render_sizes`, `::the_default_scale_draws_one_point_as_four_thirds_of_a_pixel`, `::a_malformed_composition_width_falls_back_to_unity_instead_of_dividing_by_zero`; `crates/or_app_bridge/src/preview.rs::the_text_scale_follows_the_composition_not_the_render_canvas`, `::a_short_side_export_scales_type_with_the_canvas` | unit |
+| AC10 | `crates/or_render/src/lib.rs::a_blur_conserves_a_white_glyphs_energy_instead_of_dimming_it`, `::a_blur_leaves_a_transparent_hole_transparent` | unit |
 
 ## Non-goals and rejected alternatives
 

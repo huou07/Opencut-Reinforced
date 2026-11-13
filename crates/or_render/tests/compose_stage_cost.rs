@@ -9,7 +9,11 @@
 //! every row is a full `composite_layers_nv12` call, so the numbers add up the
 //! way the product pays them. A software adapter is reported as such and never
 //! as device performance.
-use or_render::{CompositorLayer, Nv12VideoLayer, RenderDevice, RenderSize, RgbaVideoLayer};
+use or_core::EffectReference;
+use or_render::{
+    CompositorLayer, Nv12VideoLayer, RenderDevice, RenderSize, RgbaVideoLayer, TextRasterizer,
+    process_visual_rgba,
+};
 use std::future::Future;
 
 use std::task::{Context, Poll, Waker};
@@ -147,5 +151,121 @@ fn composited_nv12_stage_cost() {
             .composite_layers(size, &[CompositorLayer::Nv12(nv12)])
             .expect("a video composite");
         rendered.pixels().len()
+    });
+}
+
+/// The CPU cost of each spatial effect on one 1080p RGBA layer.
+///
+/// The effects run on the CPU before the layer reaches the compositor, so their
+/// cost is paid once per affected frame and is invisible in the NV12 stage rows
+/// above. `process_visual_rgba` is the one function preview and export both call,
+/// so these numbers apply to both. Before this row the effects had no measured
+/// cost at all: the checkpoint recorded that gap and the mission asked for it.
+///
+/// A blur is the only effect here whose cost depends on its radius, because it is
+/// two separable passes; the others are one pass over the pixels. The radii cover
+/// the range a user actually sets — 8 px is a soft background blur, 64 px is the
+/// heaviest useful value, and 128 px is the stored maximum.
+#[test]
+#[ignore]
+fn visual_effect_stage_cost() {
+    let width = WIDTH as usize;
+    let height = HEIGHT as usize;
+    // A real title rather than a flat fill: a flat canvas measures a different
+    // branch of the blur, because premultiplying and dividing back is free when
+    // every pixel is already opaque.
+    let formatting = or_core::TextFormatting {
+        size_milli_points: 96_000,
+        ..or_core::TextFormatting::default()
+    };
+    let pixels = TextRasterizer::new()
+        .rasterize("Effect cost\nmeasurement", formatting, WIDTH, HEIGHT)
+        .expect("rasterize the effect source");
+    let frames = || width * height * 4;
+
+    measure("effect_none", || {
+        let output = process_visual_rgba(WIDTH, HEIGHT, &pixels, &[], &[]).expect("copy");
+        assert_eq!(output.len(), frames());
+        output.len()
+    });
+
+    measure("effect_brightness", || {
+        let output = process_visual_rgba(
+            WIDTH,
+            HEIGHT,
+            &pixels,
+            &[EffectReference::Brightness { amount_milli: 200 }],
+            &[],
+        )
+        .expect("brightness");
+        output.len()
+    });
+
+    measure("effect_contrast", || {
+        let output = process_visual_rgba(
+            WIDTH,
+            HEIGHT,
+            &pixels,
+            &[EffectReference::Contrast {
+                amount_milli: 1_200,
+            }],
+            &[],
+        )
+        .expect("contrast");
+        output.len()
+    });
+
+    measure("effect_saturation", || {
+        let output = process_visual_rgba(
+            WIDTH,
+            HEIGHT,
+            &pixels,
+            &[EffectReference::Saturation {
+                amount_milli: 1_500,
+            }],
+            &[],
+        )
+        .expect("saturation");
+        output.len()
+    });
+
+    for radius_milli in [8_000_u32, 64_000, 128_000] {
+        let label = format!("effect_blur_{}px", radius_milli / 1_000);
+        measure(&label, || {
+            let output = process_visual_rgba(
+                WIDTH,
+                HEIGHT,
+                &pixels,
+                &[EffectReference::GaussianBlur { radius_milli }],
+                &[],
+            )
+            .expect("blur");
+            output.len()
+        });
+    }
+
+    // The stack the product permits, to show the effects compose additively
+    // rather than interacting.
+    measure("effect_all_four", || {
+        let output = process_visual_rgba(
+            WIDTH,
+            HEIGHT,
+            &pixels,
+            &[
+                EffectReference::Brightness { amount_milli: 200 },
+                EffectReference::Contrast {
+                    amount_milli: 1_200,
+                },
+                EffectReference::Saturation {
+                    amount_milli: 1_500,
+                },
+                EffectReference::GaussianBlur {
+                    radius_milli: 8_000,
+                },
+            ],
+            &[],
+        )
+        .expect("the closed effect set");
+        output.len()
     });
 }
