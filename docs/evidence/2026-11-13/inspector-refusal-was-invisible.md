@@ -78,3 +78,15 @@ the fields accept. The first commit's journey and test used `-20000` as the refu
 value and pinned the then-current behaviour; the second changed that to `.` and
 asserted the field itself now refuses `-20000`. Both statements were true when
 written, and the final tree carries only the second.
+
+## Where it was verified
+
+| Host | Journey | Result |
+|---|---|---|
+| macOS (M5) | `inspector-refusal`, real app, 1280x800 | **PASS**, message found in 1.7 ms with no scrolling, screenshot puts it at y=532 of 800 against buttons at y=592 |
+| Debian (i5-13500T) | `inspector-refusal` under headless Weston on the real GPU | **PASS** |
+| Windows (Core 5 120U) | `inspector-refusal` in the interactive desktop session via `schtasks /IT` (task `OrRefusal`) | **PASS**, all 19 steps, `RESULT: OR_UI=PASS` |
+
+The `animated-split` journey was also re-run on all three hosts at this revision to
+confirm the recut work still holds: 46 steps, **PASS** on macOS, Debian and Windows,
+with both halves of the split still reporting `animated`.
