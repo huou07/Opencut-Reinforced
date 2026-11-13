@@ -1,0 +1,140 @@
+{
+  "name": "real-project-edit",
+  "harness": "macos",
+  "description": "Open the real 13.orproj and edit it as a person would: confirm the viewer draws, select a video clip, step two frames, split it, check the clip count grew, undo, check it came back, and save.",
+  "fixtures": [
+    "copy:/Users/meomeo/Movies/13.orproj"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Projects"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-open-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "288 clips",
+      "budget_ms": 30000
+    },
+    {
+      "op": "wait_key",
+      "key_regex": "^or-viewer-texture-[0-9]+$",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "text": "Viewer texture unavailable"
+      }
+    },
+    {
+      "op": "shot",
+      "name": "opened"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      },
+      "allow_multiple": true
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "shot",
+      "name": "selected"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "preview-next-frame"
+      }
+    },
+    {
+      "op": "pump",
+      "frames": 6
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "preview-next-frame"
+      }
+    },
+    {
+      "op": "pump",
+      "frames": 6
+    },
+    {
+      "op": "shot",
+      "name": "stepped"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-selection-split"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 2500
+    },
+    {
+      "op": "shot",
+      "name": "split"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Video track V1, 35 clips",
+      "budget_ms": 20000
+    },
+    {
+      "op": "key",
+      "chord": "cmd+z"
+    },
+    {
+      "op": "pump",
+      "ms": 3000
+    },
+    {
+      "op": "shot",
+      "name": "undone"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Video track V1, 34 clips",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "workspace-save"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "saved"
+    }
+  ],
+  "hosts": [
+    "macos"
+  ],
+  "precondition": "the real project 13.orproj at /Users/meomeo/Movies/13.orproj, with its 94 media files"
+}

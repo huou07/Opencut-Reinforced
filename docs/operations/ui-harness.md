@@ -81,6 +81,15 @@ run it where a model is configured, not as a regression check.
 Right-click a clip by its own label rather than a key regex with
 `allow_multiple`: the first clip in the lane is rarely the one under test.
 
+`real-project-edit` is the one journey that runs against a person's own project
+(`13.orproj` at `/Users/meomeo/Movies/13.orproj`, five tracks, 288 clips, 94
+media files). It declares `hosts: ["macos"]` because the fixture is that host's
+file, and its assertions are the ones a gate cannot make: the viewer reaches a
+real texture (`wait_key ^or-viewer-texture-[0-9]+$`), a split raises the video
+track's clip count from 34 to 35, and `cmd+z` brings it back to 34. It is the
+journey that found the timeline Scrollbar assertion and the `Media 86c49dd7`
+clip names.
+
 A scenario may also declare `hosts` (the targets it is honest on) and
 `precondition` (host state it needs, printed before the run). A `hosts` list is
 enforced: a run on any other target is BLOCKED with the settling command rather
