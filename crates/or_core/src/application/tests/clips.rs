@@ -906,6 +906,212 @@ fn timeline_clip_trim_allows_exact_earlier_extension_and_enforces_source_bounds(
     assert_eq!(session.history, before_history);
 }
 
+/// Splitting a clip at speed other than 1x must convert timeline time to source
+/// time before advancing the right half's source range.
+///
+/// The right half's source range starts where the left half's ends, and the two
+/// halves' source durations must add up to the original source duration. At 1x
+/// the timeline duration IS the source duration, so a split that forgot the rate
+/// still looked right; at 2x it walks the source twice as fast, and the right
+/// half would start at twice the offset it should and claim twice the duration it
+/// should. This is the same root cause a reversed clip exposes: the mapping from
+/// timeline time to source time is not the identity.
+#[test]
+fn splitting_a_clip_at_another_speed_advances_the_source_range_by_the_rate() {
+    let mut session = fixed_session();
+    session
+        .execute_command(media_add(
+            media_item(MEDIA_A, "file:///missing/offline.mov"),
+            0,
+        ))
+        .unwrap();
+    add_track(&mut session, TRACK_A, "video").unwrap();
+    // Eight seconds of source shown in four seconds of timeline at 2x.
+    insert_clip(
+        &mut session,
+        CLIP_A,
+        TRACK_A,
+        MEDIA_A,
+        (2, 1),
+        (1, 1),
+        (8, 1),
+    )
+    .unwrap();
+    set_media_playback(&mut session, CLIP_A, MEDIA_A, (1, 1), (8, 1), (2, 1), false);
+
+    // Split one second into the clip, which is two seconds of source.
+    execute(
+        &mut session,
+        "timeline.clip.split",
+        json!({
+            "clip_id": CLIP_A,
+            "new_clip_id": CLIP_B,
+            "timeline_time": rational_json(3, 1),
+        }),
+    )
+    .unwrap();
+
+    let clips = session.project().timeline().tracks()[0].clips();
+    assert_eq!(clips.len(), 2);
+    let left = clips[0].source_range().expect("left keeps a source range");
+    let right = clips[1].source_range().expect("right keeps a source range");
+    assert_eq!(
+        left,
+        TimeRange::new(
+            RationalTime::new(1, 1).unwrap(),
+            RationalTime::new(2, 1).unwrap()
+        )
+        .unwrap(),
+        "one second of timeline at 2x is two seconds of source"
+    );
+    assert_eq!(
+        right,
+        TimeRange::new(
+            RationalTime::new(3, 1).unwrap(),
+            RationalTime::new(6, 1).unwrap()
+        )
+        .unwrap(),
+        "the right half starts where the left ends and keeps the rest"
+    );
+    assert_eq!(
+        left.duration().checked_add(right.duration()).unwrap(),
+        RationalTime::new(8, 1).unwrap(),
+        "the two halves still cover exactly the original source range"
+    );
+}
+
+/// A reversed clip's right half must continue the backward walk, not restart it.
+///
+/// Trimming a clip at speed other than 1x must convert the timeline delta to
+/// source time, and must keep the direction.
+///
+/// The trim helpers share the split's root cause: they take a timeline duration
+/// and write it straight into `source_range`. At 2x a one-second head trim moves
+/// the source start by one second instead of two and claims the new timeline
+/// duration as the source duration, so the clip no longer satisfies its own
+/// invariant and the trim is refused at a legal point. They also reset `reversed`
+/// and `frozen`, which silently turns a reversed clip forward.
+#[test]
+fn trimming_a_clip_at_another_speed_keeps_its_rate_and_direction() {
+    let mut session = fixed_session();
+    session
+        .execute_command(media_add(
+            media_item(MEDIA_A, "file:///missing/offline.mov"),
+            0,
+        ))
+        .unwrap();
+    add_track(&mut session, TRACK_A, "video").unwrap();
+    // Eight seconds of source in four seconds of timeline at 2x, reversed.
+    insert_clip(
+        &mut session,
+        CLIP_A,
+        TRACK_A,
+        MEDIA_A,
+        (2, 1),
+        (1, 1),
+        (8, 1),
+    )
+    .unwrap();
+    set_media_playback(&mut session, CLIP_A, MEDIA_A, (1, 1), (8, 1), (2, 1), true);
+
+    // Trim one second off the head, which is two seconds of source.
+    execute(
+        &mut session,
+        "timeline.clip.trim",
+        json!({
+            "clip_id": CLIP_A,
+            "edge": "start",
+            "timeline_time": rational_json(3, 1),
+        }),
+    )
+    .expect("a 2x reversed clip trims at a legal point");
+
+    let clip = &session.project().timeline().tracks()[0].clips()[0];
+    assert_eq!(
+        clip.content().reversed(),
+        true,
+        "trimming must not turn a reversed clip forward"
+    );
+    let range = clip
+        .source_range()
+        .expect("trimmed clip keeps a source range");
+    // Reversed: the head of the timeline shows the END of the source, so trimming
+    // the head drops the last two seconds and the range still starts where it did.
+    assert_eq!(
+        range,
+        TimeRange::new(
+            RationalTime::new(1, 1).unwrap(),
+            RationalTime::new(6, 1).unwrap()
+        )
+        .unwrap(),
+        "a one-second head trim at 2x drops two seconds of source"
+    );
+    assert_eq!(clip.timeline_duration(), RationalTime::new(3, 1).unwrap());
+}
+
+/// A reversed clip plays its source end-first. Splitting it at the middle means
+/// the right half shows the EARLIER part of the source, so its range starts at the
+/// original start and runs for the right half's source duration; the left half
+/// keeps the later part. Treating the right half as "source start + left source
+/// duration" would hand it the same footage as the left half, out of order.
+#[test]
+fn splitting_a_reversed_clip_gives_the_right_half_the_earlier_source() {
+    let mut session = fixed_session();
+    session
+        .execute_command(media_add(
+            media_item(MEDIA_A, "file:///missing/offline.mov"),
+            0,
+        ))
+        .unwrap();
+    add_track(&mut session, TRACK_A, "video").unwrap();
+    // Six seconds of source on a six-second clip, reversed.
+    insert_clip(
+        &mut session,
+        CLIP_A,
+        TRACK_A,
+        MEDIA_A,
+        (0, 1),
+        (0, 1),
+        (6, 1),
+    )
+    .unwrap();
+    set_media_playback(&mut session, CLIP_A, MEDIA_A, (0, 1), (6, 1), (1, 1), true);
+    execute(
+        &mut session,
+        "timeline.clip.split",
+        json!({
+            "clip_id": CLIP_A,
+            "new_clip_id": CLIP_B,
+            "timeline_time": rational_json(3, 1),
+        }),
+    )
+    .unwrap();
+
+    let clips = session.project().timeline().tracks()[0].clips();
+    let left = clips[0].source_range().expect("left keeps a source range");
+    let right = clips[1].source_range().expect("right keeps a source range");
+    // Playing 0..3 s of a reversed clip walks source 6..3, so the left half owns
+    // the TAIL of the source and the right half owns the head.
+    assert_eq!(
+        left,
+        TimeRange::new(
+            RationalTime::new(3, 1).unwrap(),
+            RationalTime::new(3, 1).unwrap()
+        )
+        .unwrap(),
+        "the first half of a reversed clip shows the later source"
+    );
+    assert_eq!(
+        right,
+        TimeRange::new(
+            RationalTime::new(0, 1).unwrap(),
+            RationalTime::new(3, 1).unwrap()
+        )
+        .unwrap(),
+        "the second half of a reversed clip shows the earlier source"
+    );
+}
+
 #[test]
 fn timeline_clip_split_partitions_exactly_and_restores_history() {
     let mut session = fixed_session();
@@ -2200,4 +2406,50 @@ fn every_timeline_edit_rejects_revision_overflow_before_mutation() {
         assert!(session.history.undo.is_empty());
         assert!(session.history.redo.is_empty());
     }
+}
+
+/// Replaces a media clip's content with an explicit rate and direction, keeping
+/// its settings. The typed command is the same one the CLI's `set-clip-playback`
+/// sends, so the test exercises the production path rather than a JSON shape.
+fn set_media_playback(
+    session: &mut ProjectSession,
+    clip_id: &str,
+    media_id: &str,
+    source_start: (i64, u32),
+    source_duration: (i64, u32),
+    rate: (u32, u32),
+    reversed: bool,
+) {
+    let playback_rate = RationalRate::new(rate.0, rate.1).expect("rate");
+    let source_duration =
+        RationalTime::new(source_duration.0, source_duration.1).expect("duration");
+    // The timeline duration follows from the source duration and the rate.
+    let inverse = RationalRate::new(rate.1, rate.0).expect("inverted rate");
+    let timeline_duration = inverse
+        .apply(source_duration)
+        .expect("the rate represents this source duration exactly");
+    let settings = session.project().timeline().tracks()[0].clips()[0]
+        .settings()
+        .clone();
+    session
+        .execute_command(CommandEnvelope::update_timeline_clip(
+            session.project_id(),
+            session.project_instance_id(),
+            session.project_revision(),
+            ClipId::from_str(clip_id).unwrap(),
+            timeline_duration,
+            ClipContent::Media {
+                media_id: MediaId::from_str(media_id).unwrap(),
+                source_range: TimeRange::new(
+                    RationalTime::new(source_start.0, source_start.1).unwrap(),
+                    source_duration,
+                )
+                .unwrap(),
+                playback_rate,
+                reversed,
+                frozen: false,
+            },
+            settings,
+        ))
+        .expect("the clip takes the requested playback settings");
 }

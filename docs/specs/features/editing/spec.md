@@ -115,8 +115,19 @@ requirement is satisfied by a per-platform implementation.
 
 - **AC1** Insert, move, trim, split, ripple delete, duplicate and delete each
   produce the documented state through both the bridge and the CLI.
-- **AC2** A split at an exact interior point yields two clips whose durations sum
-  to the original and whose source ranges are contiguous.
+- **AC2** A split at an exact interior point yields two clips whose timeline
+  durations sum to the original and whose source ranges are contiguous **in the
+  order the clip plays**. At 1× forward that is the plain case: the left half
+  covers `[start, start + left)` of the source and the right half continues from
+  there. The rule is general, not 1×-specific: a split converts each timeline
+  half's duration to source time through the clip's own `playback_rate`, so at 2× a
+  one-second left half consumes two seconds of source; and a reversed clip walks
+  its source backwards, so the half that plays later shows the EARLIER footage —
+  the left half owns the tail of the range and the right half owns the head. A
+  frozen clip holds one source time and both halves keep that range. Splitting a
+  clip at any valid rate or direction MUST succeed and MUST leave the two source
+  ranges covering exactly the original range, or the operation is refused with no
+  state change (a refusal at a legal split point is itself the defect).
 - **AC3** A ripple delete leaves later clips on other tracks untouched.
 - **AC4** A group move of three clips is one undo step.
 - **AC5** A stale-revision edit is rejected and changes nothing.
@@ -138,6 +149,7 @@ requirement is satisfied by a per-platform implementation.
 | AC4 | `crates/or_core/src/application/tests/clips.rs` (group move = one history entry) | unit |
 | AC5 | `crates/or_core/src/application/tests/history.rs`; `crates/or_ipc/tests/live_host.rs` | unit + integration |
 | AC6 | `crates/or_core/tests/project_storage.rs::application_timeline_commands_save_reopen_exactly_and_do_not_persist_history` | integration |
+| AC2 | `crates/or_core/src/application/tests/clips.rs::timeline_clip_split_partitions_exactly_and_restores_history`, `::splitting_a_clip_at_another_speed_advances_the_source_range_by_the_rate`, `::splitting_a_reversed_clip_gives_the_right_half_the_earlier_source` | unit |
 | AC7 | `crates/or_core/src/application/tests/clips.rs` (freeze keeps `source_range`) | unit |
 | AC8 | `crates/or_core/src/application/tests/history.rs` | unit |
 | AC9 | `crates/or_core/src/application/tests/history.rs` | unit |

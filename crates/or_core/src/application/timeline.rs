@@ -522,7 +522,7 @@ impl ProjectSession {
             return Ok(ChangeSet::default());
         }
         let after = TimelineClipState {
-            content: trim_content_start(&before.content, delta, before.timeline_duration)?,
+            content: slip_content(&before.content, delta)?,
             ..before.clone()
         };
         if before == after {
@@ -3316,6 +3316,59 @@ pub(super) fn clip_insertion_index(
     Ok(insertion_index)
 }
 
+/// Moves which part of the media a clip shows, without moving it on the timeline.
+///
+/// A slip is a trim-shaped operation with a different meaning: the timeline span
+/// stays and the SOURCE window slides. It therefore cannot share the trim-head
+/// rule, because trimming a reversed clip's head legitimately leaves the source
+/// start alone while slipping must still move the window. The delta is timeline
+/// time, so it converts through the clip's rate, and the direction is preserved.
+pub(super) fn slip_content(
+    content: &ClipContent,
+    delta: RationalTime,
+) -> Result<ClipContent, OperationError> {
+    match content {
+        ClipContent::Media {
+            media_id,
+            source_range,
+            playback_rate,
+            reversed,
+            frozen,
+        } => {
+            let invalid = || OperationError::new(OperationErrorCode::InvalidArguments);
+            if *frozen {
+                // A frozen clip holds one source time; it has no window to slide.
+                return Ok(content.clone());
+            }
+            let source_delta = playback_rate.apply(delta).map_err(|_| invalid())?;
+            let source_start = source_range
+                .start()
+                .checked_add(source_delta)
+                .map_err(|_| invalid())?;
+            let source_range =
+                TimeRange::new(source_start, source_range.duration()).map_err(|_| invalid())?;
+            Ok(ClipContent::Media {
+                media_id: *media_id,
+                source_range,
+                playback_rate: *playback_rate,
+                reversed: *reversed,
+                frozen: *frozen,
+            })
+        }
+        _ => Ok(content.clone()),
+    }
+}
+
+/// Trims a media clip's head to a new TIMELINE duration.
+///
+/// `delta` and `duration` are timeline time; `source_range` is source time, and the
+/// two are the identity only at 1x forward. The source start moves by the delta
+/// converted through the clip's rate, and the source duration becomes the new
+/// timeline duration converted the same way. A reversed clip walks its source
+/// backwards, so trimming the head drops the source's TAIL and the start does not
+/// move. `frozen` and `reversed` are carried through: a trim is not an instruction
+/// to change direction, and the previous form reset both to false, silently
+/// un-reversing every trimmed clip.
 pub(super) fn trim_content_start(
     content: &ClipContent,
     delta: RationalTime,
@@ -3326,27 +3379,42 @@ pub(super) fn trim_content_start(
             media_id,
             source_range,
             playback_rate,
-            reversed: _,
-            frozen: _,
+            reversed,
+            frozen,
         } => {
-            let source_start = source_range
-                .start()
-                .checked_add(delta)
-                .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
-            let source_range = TimeRange::new(source_start, duration)
-                .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+            let invalid = || OperationError::new(OperationErrorCode::InvalidArguments);
+            let source_duration = playback_rate.apply(duration).map_err(|_| invalid())?;
+            let source_start = if *frozen {
+                // A frozen clip shows one frame; trimming changes how long it holds.
+                source_range.start()
+            } else if *reversed {
+                // The head of a reversed clip is the end of the source.
+                source_range.start()
+            } else {
+                let source_delta = playback_rate.apply(delta).map_err(|_| invalid())?;
+                source_range
+                    .start()
+                    .checked_add(source_delta)
+                    .map_err(|_| invalid())?
+            };
+            let source_range =
+                TimeRange::new(source_start, source_duration).map_err(|_| invalid())?;
             Ok(ClipContent::Media {
                 media_id: *media_id,
                 source_range,
                 playback_rate: *playback_rate,
-                reversed: false,
-                frozen: false,
+                reversed: *reversed,
+                frozen: *frozen,
             })
         }
         _ => Ok(content.clone()),
     }
 }
 
+/// Trims a media clip's tail to a new TIMELINE duration.
+///
+/// Only the duration changes, and it changes in source units. The start and the
+/// direction stay as they were.
 pub(super) fn trim_content_end(
     content: &ClipContent,
     duration: RationalTime,
@@ -3356,23 +3424,43 @@ pub(super) fn trim_content_end(
             media_id,
             source_range,
             playback_rate,
-            reversed: _,
-            frozen: _,
+            reversed,
+            frozen,
         } => {
-            let source_range = TimeRange::new(source_range.start(), duration)
-                .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+            let invalid = || OperationError::new(OperationErrorCode::InvalidArguments);
+            let source_duration = playback_rate.apply(duration).map_err(|_| invalid())?;
+            let source_range =
+                TimeRange::new(source_range.start(), source_duration).map_err(|_| invalid())?;
             Ok(ClipContent::Media {
                 media_id: *media_id,
                 source_range,
                 playback_rate: *playback_rate,
-                reversed: false,
-                frozen: false,
+                reversed: *reversed,
+                frozen: *frozen,
             })
         }
         _ => Ok(content.clone()),
     }
 }
 
+/// Splits one clip's content into the halves a timeline split produces.
+///
+/// A timeline split is expressed in TIMELINE time, but a media clip's
+/// `source_range` is expressed in SOURCE time, and the two are only the identity
+/// at 1x playing forward. At 2x one second of timeline consumes two seconds of
+/// source, so the right half must begin two seconds further into the source, not
+/// one; and a reversed clip walks its source backwards, so the half that plays
+/// LATER shows the EARLIER source, which means the left half owns the tail and the
+/// right half owns the head.
+///
+/// The previous form added the timeline durations straight to the source range.
+/// That was right only at 1x forward, and it failed visibly: a 2x clip could not be
+/// split at all, because the halves' source durations no longer added up to the
+/// original range and the clip invariant rejected the result. A reversed clip
+/// split silently handed both halves the same footage in the same order.
+///
+/// `frozen` keeps its meaning: a frozen clip holds one source time, so neither half
+/// advances the source and both keep the original range.
 pub(super) fn split_content(
     content: &ClipContent,
     left_duration: RationalTime,
@@ -3386,23 +3474,50 @@ pub(super) fn split_content(
             reversed,
             frozen,
         } => {
-            let right_start = source_range
-                .start()
-                .checked_add(left_duration)
-                .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+            let invalid = || OperationError::new(OperationErrorCode::InvalidArguments);
+            // A frozen clip shows one frame for its whole length; there is no
+            // source span to divide, so both halves keep the source it holds.
+            let (left_parts, right_parts) = if *frozen {
+                (
+                    (source_range.start(), source_range.duration()),
+                    (source_range.start(), source_range.duration()),
+                )
+            } else {
+                let left_source = playback_rate.apply(left_duration).map_err(|_| invalid())?;
+                let right_source = playback_rate.apply(right_duration).map_err(|_| invalid())?;
+                if *reversed {
+                    // Walking backwards, the left half covers the END of the range.
+                    let left_start = source_range
+                        .start()
+                        .checked_add(source_range.duration())
+                        .and_then(|end| end.checked_sub(left_source))
+                        .map_err(|_| invalid())?;
+                    let right_start = source_range.start();
+                    ((left_start, left_source), (right_start, right_source))
+                } else {
+                    let right_start = source_range
+                        .start()
+                        .checked_add(left_source)
+                        .map_err(|_| invalid())?;
+                    (
+                        (source_range.start(), left_source),
+                        (right_start, right_source),
+                    )
+                }
+            };
             Ok((
                 ClipContent::Media {
                     media_id: *media_id,
-                    source_range: TimeRange::new(source_range.start(), left_duration)
-                        .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?,
+                    source_range: TimeRange::new(left_parts.0, left_parts.1)
+                        .map_err(|_| invalid())?,
                     playback_rate: *playback_rate,
                     reversed: *reversed,
                     frozen: *frozen,
                 },
                 ClipContent::Media {
                     media_id: *media_id,
-                    source_range: TimeRange::new(right_start, right_duration)
-                        .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?,
+                    source_range: TimeRange::new(right_parts.0, right_parts.1)
+                        .map_err(|_| invalid())?,
                     playback_rate: *playback_rate,
                     reversed: *reversed,
                     frozen: *frozen,
