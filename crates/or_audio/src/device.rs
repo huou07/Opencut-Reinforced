@@ -250,11 +250,21 @@ struct CallbackState {
 
 impl CallbackState {
     fn new(device_rate: u32) -> Self {
+        let mut resampler = LinearResampler::new(PROJECT_SAMPLE_RATE, device_rate)
+            .expect("both sample rates are nonzero");
+        // The callback runs on the realtime thread. Everything it touches is
+        // sized once here, from the largest block it can be handed, so a normal
+        // callback allocates nothing: a resampler queue that grows and a stereo
+        // scratch that resizes both mean the allocator can take a lock the
+        // mixer holds, and a lock wait on that thread is a dropped buffer.
+        // The resampler needs room for the input that produces a full output
+        // block, which is one more frame per output frame at the worst rate
+        // ratio, plus the retained overlap.
+        resampler.reserve_frames(MAX_CALLBACK_FRAMES + MAX_CALLBACK_FRAMES / 2 + 2);
         Self {
-            resampler: LinearResampler::new(PROJECT_SAMPLE_RATE, device_rate)
-                .expect("both sample rates are nonzero"),
+            resampler,
             scratch: vec![0.0; MAX_CALLBACK_FRAMES * PROJECT_CHANNELS],
-            stereo: Vec::new(),
+            stereo: vec![0.0; MAX_CALLBACK_FRAMES * PROJECT_CHANNELS],
         }
     }
 }
@@ -344,8 +354,17 @@ where
     let report = consumer.render_into(&mut state.scratch[..new_samples], cancellation)?;
     state.resampler.push(&state.scratch, new_frames);
 
-    state.stereo.resize(device_frames * PROJECT_CHANNELS, 0.0);
-    state.resampler.pull(&mut state.stereo, device_frames);
+    // `device_frames` is bounded by the device's own period, and the buffer was
+    // reserved for the largest block this driver can ask for, so this resize
+    // only clears already-allocated slots.
+    let needed = device_frames * PROJECT_CHANNELS;
+    if state.stereo.len() < needed {
+        state.stereo.resize(needed, 0.0);
+    }
+    state.stereo[..needed].fill(0.0);
+    state
+        .resampler
+        .pull(&mut state.stereo[..needed], device_frames);
     write_channels(&state.stereo, device_frames, device_channels, output);
     Ok(report.clock.device_frames())
 }
@@ -418,8 +437,14 @@ impl From<AudioBufferError> for AudioDeviceOutputError {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_recoverable_stream_error, write_channels};
+    use super::{CallbackState, MAX_CALLBACK_FRAMES, is_recoverable_stream_error, write_channels};
+    use crate::{AudioBuffer, AudioClockMessage};
     use cpal::{ErrorKind, Sample};
+    use or_core::{ProjectDocument, RationalTime};
+    use or_runtime::RenderSnapshot;
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::num::{NonZeroU32, NonZeroUsize};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn stereo_is_copied_and_mono_is_a_downmix() {
@@ -462,5 +487,110 @@ mod tests {
                 "{kind:?} must latch the failure, not be counted as a recovered glitch"
             );
         }
+    }
+
+    /// Counts this thread's allocations so the callback can be shown to make none.
+    ///
+    /// The count is thread-local because the test binary runs its cases in
+    /// parallel: a process-wide counter would count another test's `Vec`.
+    struct CountingAllocator;
+
+    thread_local! {
+        static ALLOCATIONS: AtomicUsize = const { AtomicUsize::new(0) };
+    }
+
+    fn allocations() -> usize {
+        ALLOCATIONS.with(|count| count.load(Ordering::Relaxed))
+    }
+
+    fn note_allocation() {
+        let _ = ALLOCATIONS.try_with(|count| {
+            count.fetch_add(1, Ordering::Relaxed);
+        });
+    }
+
+    // SAFETY: every method forwards to `System` unchanged; the only addition is
+    // a thread-local counter increment, which cannot observe the returned
+    // pointer and is skipped if the thread's local storage is being destroyed.
+    unsafe impl GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            note_allocation();
+            unsafe { System.alloc(layout) }
+        }
+
+        unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+            unsafe { System.dealloc(pointer, layout) }
+        }
+
+        unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+            note_allocation();
+            unsafe { System.realloc(pointer, layout, size) }
+        }
+    }
+
+    #[global_allocator]
+    static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+    fn callback_state(device_rate: u32) -> CallbackState {
+        let buffer = AudioBuffer::new(
+            NonZeroUsize::new(4_096).unwrap(),
+            NonZeroUsize::new(2).unwrap(),
+        )
+        .unwrap();
+        let (producer, consumer) = buffer.split(AudioClockMessage::new(
+            NonZeroU32::new(device_rate).unwrap(),
+            RenderSnapshot::at_time(&ProjectDocument::new("callback"), RationalTime::ZERO).unwrap(),
+        ));
+        drop(producer);
+        drop(consumer);
+        CallbackState::new(device_rate)
+    }
+
+    /// The callback runs on the realtime thread, where taking the allocator's
+    /// lock can miss a device deadline. Everything it grows is sized when the
+    /// stream is built, so a full-size block must not allocate.
+    ///
+    /// Measured before the reservation: the first callback of each block size
+    /// allocated (the resampler queue grew, the stereo scratch resized), and an
+    /// empty queue that refilled later grew again.
+    #[test]
+    fn a_full_size_callback_block_allocates_nothing() {
+        for device_rate in [48_000u32, 44_100] {
+            let mut state = callback_state(device_rate);
+            // The first block is the one that used to grow the queue.
+            for block in [256usize, 1_024, 4_096, MAX_CALLBACK_FRAMES] {
+                // The measurement buffers are the test's own allocations, so
+                // they are made before the counter is read; only the callee's
+                // allocations are being measured.
+                let mut stereo = vec![0.0f32; block * 2];
+                let scratch = vec![0.0f32; block * 2];
+                let before = allocations();
+                state.resampler.pull(&mut stereo, block);
+                let after_pull = allocations();
+                assert_eq!(
+                    after_pull, before,
+                    "pull of {block} frames at {device_rate} Hz allocated"
+                );
+                state.resampler.push(&scratch, block);
+                let after_push = allocations();
+                assert_eq!(
+                    after_push, before,
+                    "push of {block} frames at {device_rate} Hz allocated"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_resampler_queue_is_reserved_for_a_full_block() {
+        let state = callback_state(44_100);
+        // One input frame per output frame at worst, plus the overlap frame.
+        assert!(
+            state.resampler.input_capacity_frames() >= MAX_CALLBACK_FRAMES,
+            "capacity {} cannot hold a {MAX_CALLBACK_FRAMES}-frame block",
+            state.resampler.input_capacity_frames()
+        );
+        assert_eq!(state.scratch.len(), MAX_CALLBACK_FRAMES * 2);
+        assert_eq!(state.stereo.len(), MAX_CALLBACK_FRAMES * 2);
     }
 }

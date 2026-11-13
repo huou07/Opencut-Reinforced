@@ -186,6 +186,25 @@ impl LinearResampler {
         self.input.extend_from_slice(&samples[..take]);
     }
 
+    /// Reserves room so a later `push` of `frame_count` frames cannot allocate.
+    ///
+    /// The audio callback runs on the realtime thread, where an allocator call
+    /// can hold a lock the mixer's owner is using and stretch the callback past
+    /// its period. The caller sizes the queue from the largest block it will
+    /// hand over, and `push` then grows only if a caller ignores that bound.
+    pub fn reserve_frames(&mut self, frame_count: usize) {
+        self.input.reserve(frame_count * 2);
+    }
+
+    /// Drops the consumed head of the input queue without touching the tail.
+    ///
+    /// `pull` compacts with `drain`, which memmoves the retained overlap down;
+    /// that is a copy, not an allocation, but it also never returns capacity.
+    /// Keeping the queue's capacity bounded is what the reservation is for.
+    pub fn input_capacity_frames(&self) -> usize {
+        self.input.capacity() / 2
+    }
+
     /// Writes `output_frames` interleaved stereo frames; missing input is silence.
     pub fn pull(&mut self, out: &mut [f32], output_frames: usize) {
         let frames = output_frames.min(out.len() / 2);
