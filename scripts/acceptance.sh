@@ -30,6 +30,9 @@ unverified=()
 # passed. The report is runtime state under `.hub/` and is gitignored.
 not_run_checks=()
 covered_gates=()
+# Names of the lanes that failed, so the final line can say which check produced
+# the FAIL instead of only that some check did.
+failed_checks=()
 unverified_lane() {
   local name=$1 reason=$2
   printf '\n== %s ==\n' "$name"
@@ -49,8 +52,8 @@ run() {
   run_rc=$rc
   case "$rc" in
     0) printf 'RESULT: PASS — %s\n' "$name" ;;
-    124|137) printf 'RESULT: FAIL (timeout %ss) — %s\n' "$CHECK_TIMEOUT" "$name"; failed=1 ;;
-    *) printf 'RESULT: FAIL (exit %s) — %s\n' "$rc" "$name"; failed=1 ;;
+    124|137) printf 'RESULT: FAIL (timeout %ss) — %s\n' "$CHECK_TIMEOUT" "$name"; failed=1; failed_checks+=("$name (timeout)") ;;
+    *) printf 'RESULT: FAIL (exit %s) — %s\n' "$rc" "$name"; failed=1; failed_checks+=("$name (exit $rc)") ;;
   esac
 }
 
@@ -319,7 +322,10 @@ if (( failed == 0 )); then
 fi
 write_gate_report
 if (( failed )); then
-  printf '\nPROJECT_ACCEPTANCE=FAIL\n'
+  printf '\nPROJECT_ACCEPTANCE=FAIL — %d check(s) failed:\n' "${#failed_checks[@]}"
+  for check_name in "${failed_checks[@]}"; do
+    printf '  - %s\n' "$check_name"
+  done
   exit 1
 fi
 if (( ${#unverified[@]} )); then
