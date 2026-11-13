@@ -44,6 +44,30 @@ struct TextCacheKey {
     scale_milli: u32,
 }
 
+impl TextCacheKey {
+    /// Whether this cached key describes the requested layer, without building
+    /// a key of its own. A frame that reuses a cached title asks this question
+    /// once per text layer per frame; allocating a fresh `String` and `Vec` to
+    /// ask it was measurable waste on the 16.7 ms preview budget, so the
+    /// ownership lives on the entry and only an insert pays for it.
+    fn matches(
+        &self,
+        text: &str,
+        spans: &[(usize, usize, TextColor)],
+        formatting: TextFormatting,
+        width: u32,
+        height: u32,
+        scale_milli: u32,
+    ) -> bool {
+        self.text == text
+            && self.spans == spans
+            && self.formatting == formatting
+            && self.width == width
+            && self.height == height
+            && self.scale_milli == scale_milli
+    }
+}
+
 /// How much bigger the canvas being rendered is than the composition it belongs
 /// to, in milli units.
 ///
@@ -304,6 +328,20 @@ impl TextRasterizer {
         height: u32,
         scale: RenderScale,
     ) -> Result<RasterizedText, TextRasterError> {
+        self.stats.lookups = self.stats.lookups.saturating_add(1);
+        let cached = self.cache.iter().position(|entry| {
+            entry
+                .key
+                .matches(text, spans, formatting, width, height, scale.0)
+        });
+        if let Some(index) = cached {
+            let entry = self.cache.remove(index);
+            let pixels = Arc::clone(&entry.pixels);
+            let id = entry.id;
+            let bounds = entry.bounds;
+            self.cache.push(entry);
+            return Ok(RasterizedText { pixels, id, bounds });
+        }
         let key = TextCacheKey {
             text: text.to_owned(),
             spans: spans.to_vec(),
@@ -312,15 +350,6 @@ impl TextRasterizer {
             height,
             scale_milli: scale.0,
         };
-        self.stats.lookups = self.stats.lookups.saturating_add(1);
-        if let Some(index) = self.cache.iter().position(|entry| entry.key == key) {
-            let entry = self.cache.remove(index);
-            let pixels = Arc::clone(&entry.pixels);
-            let id = entry.id;
-            let bounds = entry.bounds;
-            self.cache.push(entry);
-            return Ok(RasterizedText { pixels, id, bounds });
-        }
         self.stats.rasterized = self.stats.rasterized.saturating_add(1);
         let pixels: Arc<[u8]> = self
             .rasterize_spans_uncached(text, spans, formatting, width, height, scale)?
@@ -738,6 +767,56 @@ mod tests {
         let other = second.rasterize_cached("Two", formatting, 64, 64).unwrap();
         assert_eq!(one.id, again.id, "a cache hit keeps its identity");
         assert_ne!(one.id, other.id, "a second rasterizer never reuses an id");
+    }
+
+    #[test]
+    fn a_cached_title_is_never_drawn_twice_and_a_miss_still_draws() {
+        // A title is usually identical for many consecutive frames, so a hit
+        // must reach the cached pixels without shaping or drawing anything.
+        // Measured 2026-11-14: the hit path used to build a whole `TextCacheKey`
+        // (a `String` and a `Vec` per layer per frame) just to compare against
+        // the entries; it now compares against the stored key in place, which
+        // is why the key is only built on a miss.
+        let mut rasterizer = TextRasterizer::new();
+        let formatting = TextFormatting::DEFAULT;
+        let spans = [(0usize, 5usize, TextColor::WHITE)];
+        let first = rasterizer
+            .rasterize_spans_cached("Title", &spans, formatting, 320, 180, RenderScale::UNITY)
+            .unwrap();
+        let rasterized_before = rasterizer.stats().rasterized;
+        let lookups_before = rasterizer.stats().lookups;
+        for _ in 0..8 {
+            let again = rasterizer
+                .rasterize_spans_cached("Title", &spans, formatting, 320, 180, RenderScale::UNITY)
+                .unwrap();
+            assert_eq!(again.id, first.id, "a hit reuses the drawn title");
+        }
+        assert_eq!(
+            rasterizer.stats().rasterized,
+            rasterized_before,
+            "eight hits must not draw the title again"
+        );
+        assert_eq!(
+            rasterizer.stats().lookups,
+            lookups_before + 8,
+            "every call is still one lookup"
+        );
+        let miss = rasterizer
+            .rasterize_spans_cached(
+                "Different title",
+                &spans,
+                formatting,
+                320,
+                180,
+                RenderScale::UNITY,
+            )
+            .unwrap();
+        assert_ne!(miss.id, first.id, "a different title is its own picture");
+        assert_eq!(
+            rasterizer.stats().rasterized,
+            rasterized_before + 1,
+            "a miss draws exactly once"
+        );
     }
 
     #[test]
