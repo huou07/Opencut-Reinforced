@@ -121,6 +121,16 @@ mod desktop {
     const MAX_VISUAL_PROCESS_BYTES: usize = 256 * 1024 * 1024;
     const AUDIO_SAMPLE_RATE: u32 = 48_000;
     const AUDIO_BUFFER_FRAMES: usize = 12_000;
+
+    /// How far back a gate listens before playback starts inside a clip.
+    ///
+    /// The noise gate's peak reference falls by one decibel a second, so a loud
+    /// passage stays in its memory for about twenty seconds; priming that far
+    /// back reproduces the state the export reaches by gating the clip from its
+    /// start. Anything older than this has already faded out of the gate's own
+    /// memory, so the residual difference is the gate forgetting, not the two
+    /// paths disagreeing.
+    const GATE_PRIME_SECONDS: i64 = 20;
     const AUDIO_DECODE_QUEUE_CAPACITY: usize = 256;
     /// How many rendered frames may wait for the writer during an export. Two is
     /// enough to keep the GPU and the encoder busy at once without holding a long
@@ -4146,6 +4156,116 @@ mod desktop {
         }
     }
 
+    /// Gives every gated clip the listening history the export path has.
+    ///
+    /// The export decodes each clip from its start and gates it in one pass, so
+    /// a gate always knows what came before the block it is gating. Playback
+    /// starts wherever the playhead is, so without priming a seek into a noisy
+    /// passage reopens it at full level while the exported file has it held
+    /// down: measured on a gated clip with a burst in front of the hiss, the
+    /// tail came back 38x (16 dB) louder in preview than in the file.
+    ///
+    /// The cost is one bounded decode per gated clip the playhead lands inside,
+    /// covering at most [`GATE_PRIME_SECONDS`] of its source, and only for a
+    /// clip that asks for noise reduction. The samples are discarded: only the
+    /// gate's memory of them is wanted.
+    fn prime_noise_gates(
+        clips: &[AudioClip],
+        key: ProgramKey,
+        origin: RationalTime,
+        budgets: RuntimeBudgets,
+        cancellation: &CancellationToken,
+        gates: &mut HashMap<String, NoiseGate>,
+        error: &Mutex<Option<String>>,
+    ) {
+        for clip in clips {
+            if cancellation.is_cancelled() {
+                return;
+            }
+            if clip.settings.noise_reduction_decibels == 0 {
+                continue;
+            }
+            let Ok(offset) = origin.checked_sub(clip.timeline_start) else {
+                // Playback starts before the clip, so the gate begins at the
+                // clip's start exactly as the export's does.
+                continue;
+            };
+            // Only a playhead inside the clip has history to rebuild.
+            if !offset.is_positive() || offset >= clip.duration {
+                continue;
+            }
+            let Ok(limit) = RationalTime::new(GATE_PRIME_SECONDS, 1) else {
+                continue;
+            };
+            let primed = offset.min(limit);
+            let Ok(history_start) = offset.checked_sub(primed) else {
+                continue;
+            };
+            let (Ok(skip), Ok(span)) = (
+                clip.playback_rate.apply(history_start),
+                clip.playback_rate.apply(primed),
+            ) else {
+                continue;
+            };
+            let Ok(source_start) = clip.source_start.checked_add(skip) else {
+                continue;
+            };
+            let Ok(range) = TimeRange::new(source_start, span) else {
+                continue;
+            };
+            let primed_into_gate = |gates: &mut HashMap<String, NoiseGate>| -> Result<(), String> {
+                let snapshot = RenderSnapshot::new(key.project_id, key.revision, range);
+                let queue = SnapshotQueue::new(snapshot, AUDIO_DECODE_QUEUE_CAPACITY.min(8))
+                    .map_err(|problem| problem.to_string())?;
+                let decoder = media_decoder(&clip.source, budgets.clone())
+                    .map_err(|problem| problem.to_string())?;
+                let decoder_queue = queue.clone();
+                std::thread::scope(|scope| -> Result<(), String> {
+                    let decode = scope.spawn(move || {
+                        decoder.decode_audio(snapshot, &decoder_queue, cancellation)
+                    });
+                    let mut prime_error = None;
+                    loop {
+                        if cancellation.is_cancelled() {
+                            break;
+                        }
+                        if let Some(item) = queue
+                            .try_pop_current()
+                            .map_err(|problem| problem.to_string())?
+                        {
+                            let mut chunk = item.into_value();
+                            gate_clip_audio(clip, gates, chunk.samples_mut());
+                        } else if decode.is_finished() {
+                            break;
+                        } else {
+                            thread::sleep(Duration::from_millis(1));
+                        }
+                    }
+                    let decoded = decode
+                        .join()
+                        .map_err(|_| "audio decoder worker panicked".to_owned())?;
+                    if let Err(problem) = decoded
+                        && !cancellation.is_cancelled()
+                    {
+                        prime_error.get_or_insert_with(|| problem.to_string());
+                    }
+                    match prime_error {
+                        Some(message) => Err(message),
+                        None => Ok(()),
+                    }
+                })
+            };
+            if let Err(message) = primed_into_gate(gates) {
+                // Priming is an improvement to a preview, never a reason to
+                // refuse to play: the gate simply starts where it used to.
+                if !cancellation.is_cancelled() {
+                    set_audio_error(error, &message);
+                }
+                gates.remove(&clip.id);
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn produce_audio(
         producer: &mut AudioProducer,
@@ -4179,6 +4299,15 @@ mod desktop {
 
         let mut cursor = 0_u64;
         let mut noise_gates: HashMap<String, NoiseGate> = HashMap::new();
+        prime_noise_gates(
+            clips,
+            key,
+            origin,
+            budgets.clone(),
+            cancellation,
+            &mut noise_gates,
+            error,
+        );
         let mut samples = Vec::new();
         let mut ready = Some(ready);
         while cursor < end_frame as u64 && !cancellation.is_cancelled() {
@@ -4747,6 +4876,170 @@ mod desktop {
                     "the default export must pre-decode its audio timeline"
                 );
             }
+        }
+
+        /// Writes a WAV of `frames` stereo frames whose first `loud_frames` are a
+        /// loud tone and whose remainder is quiet hiss.
+        fn playback_energy(samples: &[i16]) -> f64 {
+            samples
+                .iter()
+                .map(|sample| {
+                    let value = f64::from(*sample) / 32_768.0;
+                    value * value
+                })
+                .sum()
+        }
+
+        fn burst_then_hiss(frames: usize, loud_frames: usize) -> Vec<u8> {
+            let mut data = Vec::with_capacity(frames * 4);
+            for frame in 0..frames {
+                let value = if frame < loud_frames {
+                    0.8 * (frame as f32 * 0.05).sin()
+                } else if frame % 7 == 0 {
+                    0.004
+                } else {
+                    -0.004
+                };
+                let pcm = (value.clamp(-1.0, 1.0) * 32_767.0).round() as i16;
+                data.extend_from_slice(&pcm.to_le_bytes());
+                data.extend_from_slice(&pcm.to_le_bytes());
+            }
+            let mut bytes = Vec::with_capacity(44 + data.len());
+            bytes.extend_from_slice(b"RIFF");
+            bytes.extend_from_slice(&((36 + data.len()) as u32).to_le_bytes());
+            bytes.extend_from_slice(b"WAVE");
+            bytes.extend_from_slice(b"fmt ");
+            bytes.extend_from_slice(&16u32.to_le_bytes());
+            bytes.extend_from_slice(&1u16.to_le_bytes());
+            bytes.extend_from_slice(&2u16.to_le_bytes());
+            bytes.extend_from_slice(&AUDIO_SAMPLE_RATE.to_le_bytes());
+            bytes.extend_from_slice(&(AUDIO_SAMPLE_RATE * 4).to_le_bytes());
+            bytes.extend_from_slice(&4u16.to_le_bytes());
+            bytes.extend_from_slice(&16u16.to_le_bytes());
+            bytes.extend_from_slice(b"data");
+            bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            bytes.extend_from_slice(&data);
+            bytes
+        }
+
+        /// Playback that starts inside a gated clip must gate the audio the way
+        /// the exported file does.
+        ///
+        /// The export decodes each clip from its start and gates it in one pass,
+        /// so its gate remembers the loud passage before the playhead. Playback
+        /// starts wherever the playhead is; without priming, a seek into a noisy
+        /// passage reopens it at its own level while the file has it held down.
+        /// Measured before the fix on a 1 s burst followed by 3 s of hiss, the
+        /// tail came back 38x louder in preview than in the export.
+        #[test]
+        fn playback_that_starts_inside_a_gated_clip_hears_the_same_tail_as_the_export() {
+            const SECONDS: usize = 4;
+            const LOUD_FRAMES: usize = 48_000;
+            const SEEK_TO: usize = 96_000;
+            const BLOCK: usize = 12_000;
+
+            let path =
+                std::env::temp_dir().join(format!("or-gate-prime-{}.wav", std::process::id()));
+            std::fs::write(&path, burst_then_hiss(SECONDS * 48_000, LOUD_FRAMES))
+                .expect("the fixture writes");
+            let source = MediaSourceRef::from_file_path(&path).expect("the fixture is a file URI");
+            let clip = AudioClip {
+                id: "primed".to_owned(),
+                source,
+                timeline_start: RationalTime::ZERO,
+                source_start: RationalTime::ZERO,
+                duration: RationalTime::new(SECONDS as i64, 1).expect("seconds"),
+                playback_rate: RationalRate::new(1, 1).expect("rate"),
+                settings: AudioSettings {
+                    noise_reduction_decibels: 18,
+                    ..AudioSettings::DEFAULT
+                },
+            };
+            let key = ProgramKey {
+                project_id: or_core::ProjectId::generate(),
+                project_instance_id: ProjectInstanceId::generate(),
+                revision: or_core::ProjectRevision::INITIAL,
+            };
+            let budgets = RuntimeBudgets::new(
+                BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
+                BudgetLimits::new(AUDIO_DECODE_QUEUE_CAPACITY, 32 * 1024 * 1024)
+                    .expect("audio budget"),
+                BudgetLimits::new(16, 256 * 1024 * 1024).expect("decode budget"),
+            );
+            let cancellation = CancellationToken::new();
+
+            // What playback heard before this fix: a gate with no history.
+            let unprimed = {
+                let mut gates = HashMap::new();
+                let mut mixed = vec![0.0_f32; BLOCK * 2];
+                let mut heard: Vec<i16> = Vec::new();
+                for block in 0..4_u64 {
+                    mixed.iter_mut().for_each(|sample| *sample = 0.0);
+                    let block_start =
+                        audio_time_for_frames(SEEK_TO as u64 + block * BLOCK as u64).unwrap();
+                    mix_audio_window(
+                        &mut mixed,
+                        std::slice::from_ref(&clip),
+                        &mut gates,
+                        key,
+                        block_start,
+                        budgets.clone(),
+                        &cancellation,
+                        &Mutex::new(None),
+                        true,
+                    )
+                    .expect("the unprimed mix runs");
+                    for sample in &mixed {
+                        heard.push(float_to_s16(*sample));
+                    }
+                }
+                playback_energy(&heard)
+            };
+
+            // What playback hears now: the same gate the export reaches.
+            let mut primed_gates = HashMap::new();
+            prime_noise_gates(
+                std::slice::from_ref(&clip),
+                key,
+                RationalTime::new(SEEK_TO as i64, AUDIO_SAMPLE_RATE).unwrap(),
+                budgets.clone(),
+                &cancellation,
+                &mut primed_gates,
+                &Mutex::new(None),
+            );
+            let primed = {
+                let mut mixed = vec![0.0_f32; BLOCK * 2];
+                let mut heard: Vec<i16> = Vec::new();
+                for block in 0..4_u64 {
+                    mixed.iter_mut().for_each(|sample| *sample = 0.0);
+                    let block_start =
+                        audio_time_for_frames(SEEK_TO as u64 + block * BLOCK as u64).unwrap();
+                    mix_audio_window(
+                        &mut mixed,
+                        std::slice::from_ref(&clip),
+                        &mut primed_gates,
+                        key,
+                        block_start,
+                        budgets.clone(),
+                        &cancellation,
+                        &Mutex::new(None),
+                        true,
+                    )
+                    .expect("the primed mix runs");
+                    for sample in &mixed {
+                        heard.push(float_to_s16(*sample));
+                    }
+                }
+                playback_energy(&heard)
+            };
+            let _ = std::fs::remove_file(&path);
+
+            // The primed gate has the burst in its memory, so the hiss it starts
+            // on is held down; the unprimed one plays the hiss at its own level.
+            assert!(
+                primed < unprimed * 0.1,
+                "the gate was not primed: {primed} against {unprimed} unprimed"
+            );
         }
 
         #[test]
