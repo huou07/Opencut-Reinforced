@@ -84,11 +84,18 @@ assertion, which is why it is committed rather than kept in `/tmp`.
 Both assertions are also reachable without a window change, so the widget tests
 are the primary pin and the journey is the end-to-end one.
 
-## Limits
+## The journey on all three hosts
 
-- The 1024 run has not been repeated on Debian or Windows yet; the change is in
-  a shared Flutter widget with no platform branch, so the risk is the window
-  manager's own minimum size rather than this code.
+| Host | Result | Steps |
+|---|---|---|
+| macOS M5 | **PASS** | 45 |
+| Debian i5-13500T, headless Weston on the UHD 770 | **PASS** | 45 |
+| Windows Core 5 120U, interactive desktop session via `schtasks /IT` (`Or1024`) | **PASS** | 45 |
+
+Three for three, so the responsive gate is not one host's window manager
+inventing a width the others do not honour.
+
+## Limits
 - The 900×620 window used while investigating is smaller than the shortest
   supported desktop layout: its bottom rail and the timeline's empty-state import
   button do not both fit, and the harness tap then lands on nothing while
