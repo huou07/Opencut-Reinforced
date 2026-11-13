@@ -190,6 +190,71 @@ void main() {
     },
   );
 
+  testWidgets(
+    'a narrow top bar still states whether the project is saved',
+    (tester) async {
+      // The bar hides the word below 1100 px and kept only a coloured dot, so
+      // at a 1024 px window the single most important workspace fact — is my
+      // work on disk — was carried by a hue and by nothing a screen reader
+      // could announce. Measured 2026-11-14 on the real app: the save control
+      // read as a bare icon and the state as a grey or amber dot.
+      _setViewport(tester, const Size(1024, 700));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                AppTopBar(
+                  title: 'Narrow workspace',
+                  compact: false,
+                  projectDirty: false,
+                  onOpenCommandPalette: () {},
+                  onHome: () {},
+                  onExport: () {},
+                  onSaveProject: () {},
+                ),
+                const Expanded(child: SizedBox()),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Saved'), findsNothing);
+      expect(
+        tester.getSemantics(find.byKey(const ValueKey('project-save-dot'))).label,
+        'Saved',
+      );
+
+      // A dirty project says the other word, through the same surface.
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                AppTopBar(
+                  title: 'Narrow workspace',
+                  compact: false,
+                  projectDirty: true,
+                  onOpenCommandPalette: () {},
+                  onHome: () {},
+                  onExport: () {},
+                  onSaveProject: () {},
+                ),
+                const Expanded(child: SizedBox()),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(
+        tester.getSemantics(find.byKey(const ValueKey('project-save-dot'))).label,
+        'Unsaved',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   test('Focused Monochrome tokens and responsive policy are centralized', () {
     expect(OrColors.background.toARGB32(), 0xFF090909);
     expect(OrColors.surface.toARGB32(), 0xFF151516);
