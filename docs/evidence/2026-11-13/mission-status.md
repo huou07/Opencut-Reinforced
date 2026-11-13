@@ -32,7 +32,7 @@ this page is made by transitivity. Each row says which host produced it.
 | 3 | Reversed-audio behaviour decided by the owner | **BLOCKED on the owner** | The analysis, three options, the recommendation (option 3: reverse the picture, silence the clip), the trade-off and an illustrated table are written in `docs/specs/features/effects-audio/spec.md` under Open decisions. AC13 deliberately has no test. | An owner decision. Implementing before that would encode a guess. |
 | 4 | Debian real-device audio verified, or its limit stated | **CONFIRMED at the device; UNVERIFIED at the speaker** | `debian-audio-device-verification.md`: the device opens, 120 s of clock drift at −14.1 ppm, 5 631 callbacks with a 111 µs worst case against a 21.33 ms period, and loopback capture of OR's own signal at the measured frequencies and levels, SNR 153.9 dB. | Nothing audible: that box has no internal speaker, the front headphone jack is empty, and `Master` was at 0 %. Mixer restored after measuring. |
 | 5 | Windows SIMD A/B verified, or the obstacle recorded | **CONFIRMED** | A strictly flag-only A/B (recovered configure line, same dependencies, same components, assembly proven present by 87 NASM invocations and 145 `x86` objects versus 0 and 0). Decode→RGBA 1.240x, VP9 encode-only 2.029x, H.264 MP4 1.008x because that row is Media Foundation-bound. | Nothing, but the MP4 row must not be quoted as "SIMD does nothing"; the fidelity caveat (RGBA differs by ≤3 levels between arms) is recorded. |
-| 6 | Save retry and cancellation past stress/concurrency | **Save CONFIRMED; cancellation UNVERIFIED** | `windows-save-sharing-stress.md`: lock matrix, 34.03 ms empirical ceiling against a ~36 ms wall, 6.5x margin, atomicity over 24 198 concurrent reads, and the two wrong messages that were replaced. | The export-cancellation ordering audit did not return a result; the ordering is pinned by one test, not stress-tested. |
+| 6 | Save retry and cancellation past stress/concurrency | **CONFIRMED** | `windows-save-sharing-stress.md`: lock matrix, 34.03 ms empirical ceiling against a ~36 ms wall, 6.5x margin, atomicity over 24 198 concurrent reads, and the two wrong messages that were replaced. | — (see the closing note below: the audit found two defects, both fixed and pinned) |
 | 7 | UI journeys and repository gates on every available host | **PARTIAL** | Gates green on macOS: workspace tests, `flutter analyze`, `flutter test` +639, `check-repo.sh`, three documentation gates. Gates on Debian reported by the gate audit. | Debian and Windows are one revision behind, so their gate results describe `1bfd72e4`, not this work. Windows UI journeys were not re-run this pass. |
 | 8 | Rust through BeautifulRust review | **PARTIAL** | The new code follows the rules the review asks for — a typed `RenderScale` instead of a bare multiplier, integer maths where a float would make a result host-dependent, `scale_milli` saturating instead of wrapping, no `unsafe`, no clone added where a borrow does. | A full review pass over the ten audited module areas did not happen; only the areas the defects touched were reviewed. |
 | 9 | No regression in performance, quality, data integrity | **CONFIRMED where measured** | Blur 50.2 → 27.6 ms per 1080p frame (a speedup, not a cost), stage rows recorded, `cargo test --workspace` green after every commit, repo gates green. | No full three-host benchmark re-run at this revision, so the export rows in `docs/reference/export-performance.md` still describe `0b49616f`. |
@@ -62,3 +62,30 @@ this page is made by transitivity. Each row says which host produced it.
 
 Green gates are not a finished product, and this page is deliberately the place
 where that sentence has teeth.
+
+## Update — export cancellation is now closed
+
+The row for item 6 said cancellation was UNVERIFIED because the delegated audit had
+not returned. It has now, and it found two real defects rather than confirming the
+existing ordering:
+
+| Defect | Consequence | Fix |
+|---|---|---|
+| The cancel check sat **after** `writer.finish()`, which is the rename | A cancel during the flush made a published export report `cancelled`: a complete file at the destination, a receipt saying it never happened | Check moved above `finish()`; `JobContext::mark_committed()` after the rename, and the worker prefers `Succeeded` for a committed body |
+| `DurabilityUncertain` (rename landed, parent sync failed) was reported as a failed publish | A delivered export reported as failed, with the caller's cleanup free to delete it | The publish stands; the durability caveat is logged |
+
+Both are now pinned by tests that were proven to fail first — the invariant test
+reproduces the forbidden pair exactly (`trial 3: …/out.mp4 was published and the
+export still reported a cancellation`) and the durability test reproduces the
+mislabelled success. Spec: export AC4a and AC4b with their mappings.
+
+Item 6 is therefore **CONFIRMED** for both halves: the save retry was stress-tested
+on the Windows host, and the cancellation ordering now has a swept concurrency test
+plus a paired test per job-state rule.
+
+One correction to the audit's own report, kept because it matters for severity: it
+claimed the desktop UI deletes the finished export on a `cancelled` verdict. Checked
+directly — `FileSelectorProjectPicker.discardExportPath` is an empty method, so
+nothing is deleted on macOS or Windows. Only the Android SAF picker removes
+anything, and it removes the app's own working copy. The defect is real and the
+receipt lied; the file was not destroyed.

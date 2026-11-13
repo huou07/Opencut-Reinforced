@@ -1,7 +1,7 @@
 # Specification — Export
 
 Status: READY
-Last reviewed: 2026-11-12
+Last reviewed: 2026-11-13
 
 Scope: turning a project into a file — profile contract, encoder selection,
 destination safety, staging and publication, job behaviour, cancellation and the
@@ -205,6 +205,21 @@ rendering.
   directory, is refused before encoding with the folder named.
 - **AC4** Cancelling mid-export leaves an existing destination unchanged and no
   new destination.
+- **AC4a** A published export is never reported as cancelled. The cancel check is
+  the last one before the rename and sits above it; once `finish()` has renamed
+  the staging file into place the job marks itself committed, and the recorded
+  verdict follows the disk. The forbidden combination is a destination that exists
+  together with a cancellation verdict: before 2026-11-13 the check came *after*
+  `finish()`, so a cancel arriving during the flush or the trailer was observed
+  with a complete file already at the destination and the owner was told the export
+  did not happen. Both outcomes are legal — cancel wins and nothing is published,
+  or publish wins and the export is delivered — and a swept test asserts exactly
+  that disjunction over eight cancel times rather than replaying one interleaving.
+- **AC4b** A publish whose rename landed but whose parent-directory sync failed is
+  a delivered export with a logged durability caveat, not a failure. The rename is
+  what publishes; the directory sync is what makes the *name* survive a power cut.
+  Reporting the second as an export failure makes the receipt contradict the
+  filesystem, and a caller that cleans up on failure may then delete a good file.
 - **AC5** A failed encode leaves no staging directory behind.
 - **AC6** A 32×32 canvas does not get `h264_mf`; the plan either picks another
   encoder or names the canvas.
@@ -223,6 +238,8 @@ rendering.
 | AC1 | `crates/or_media/tests/software_export.rs::writer_publishes_matroska_with_ffv1_and_pcm_s16le_streams`, `::writer_publishes_webm_with_vp9_and_opus_streams`, `::writer_publishes_mp4_with_the_host_h264_encoder_and_aac_streams` | integration |
 | AC1, AC3, AC4, AC5 | `crates/or_media/tests/software_export.rs::export_rejects_a_folder_destination_before_creating_staging`, `::exporting_over_an_existing_destination_replaces_it_atomically`, `::dropping_an_incomplete_export_preserves_destination_and_removes_staging`, `::webm_missing_encoder_preserves_an_existing_destination` | integration |
 | AC4, AC5 | `crates/or_app_bridge/src/preview.rs::a_cancelled_export_publishes_nothing` (cancels from another thread mid-run, requires the cancellation to be reported, the destination to be absent and the scratch directory to be empty) | unit |
+| AC4a | `crates/or_app_bridge/src/preview.rs::a_published_export_is_never_reported_as_cancelled` (eight trials with the cancel swept across the run; forbids a published destination with a cancellation verdict, and fails on the old ordering with `trial 3: …/out.mp4 was published and the export still reported a cancellation`); `crates/or_core/src/jobs/manager.rs::a_job_that_committed_before_the_cancel_succeeded`, `::a_job_cancelled_before_it_committed_is_still_cancelled` | unit |
+| AC4b | `crates/or_media/src/encoder.rs::a_published_file_with_an_unsynced_directory_is_still_a_publish`, `::a_rename_that_did_not_happen_is_still_a_failure`, `::a_clean_publish_is_ok` | unit |
 | AC1, AC3 | `scripts/ui_scenarios/export-blocked-destination.json`; `python3 scripts/or_export_probe.py` | journey + probe |
 | AC2 | `apps/or_app/test/export_flow_test.dart`, `apps/or_app/test/widget_test.dart` | widget |
 | AC6 | `crates/or_core/src/hardware.rs` canvas-floor unit tests | unit |
