@@ -1762,6 +1762,33 @@ fn media_provenance(item: &MediaItem) -> Option<or_core::ToolProvenance> {
     or_core::ToolProvenance::from_json(&text).ok()
 }
 
+/// A duration in seconds, as a person reads it.
+///
+/// The duration is stored as an exact fraction, and the tile used to print it
+/// that way: a 5.885 875 s narration from an 8 kHz source read
+/// `47087/8000 s`. Nobody divides fractions in their head to find out how long
+/// a clip is, so the tile states seconds to millisecond precision and drops the
+/// trailing zeroes: `5.886 s`, `12 s`, `0.512 s`.
+fn duration_label(duration: RationalTime) -> String {
+    let denominator = duration.denominator();
+    if denominator == 0 {
+        return "0 s".to_owned();
+    }
+    let seconds = duration.numerator() as f64 / f64::from(denominator);
+    // A positive duration shorter than a millisecond would print as `0 s`,
+    // which reads as "empty"; spend the extra digits instead.
+    let decimals = if seconds != 0.0 && seconds.abs() < 0.001 {
+        6
+    } else {
+        3
+    };
+    let mut text = format!("{seconds:.decimals$}");
+    if text.contains('.') {
+        text = text.trim_end_matches('0').trim_end_matches('.').to_owned();
+    }
+    format!("{text} s")
+}
+
 fn media_item_view(item: &MediaItem) -> ProjectMediaItemView {
     let metadata = item.metadata();
     let video_details = metadata.streams().iter().find_map(|stream| match stream {
@@ -1802,15 +1829,7 @@ fn media_item_view(item: &MediaItem) -> ProjectMediaItemView {
         media_id: item.id().to_string(),
         source_uri: item.source().uri().to_owned(),
         format_names: metadata.format_names().to_vec(),
-        duration: metadata.duration().map(|duration| {
-            let value = duration.numerator();
-            let denominator = duration.denominator();
-            if denominator == 1 {
-                format!("{value} s")
-            } else {
-                format!("{value}/{denominator} s")
-            }
-        }),
+        duration: metadata.duration().map(duration_label),
         video_details,
         audio_details,
         provenance_tool: provenance.as_ref().map(|record| record.tool_name.clone()),
@@ -3327,5 +3346,34 @@ mod tests {
             unknown,
             TranscriptionResponse::Failure(failure) if failure.code == "PROPOSAL_UNAVAILABLE"
         ));
+    }
+}
+
+#[cfg(test)]
+mod duration_label_tests {
+    use super::duration_label;
+    use or_core::RationalTime;
+
+    fn at(numerator: i64, denominator: u32) -> RationalTime {
+        RationalTime::new(numerator, denominator).unwrap()
+    }
+
+    #[test]
+    fn a_duration_is_stated_in_seconds_not_as_a_fraction() {
+        // The real project's narration: an 8 kHz WAV whose exact duration is
+        // 47087/8000 s. The media tile printed the fraction verbatim.
+        assert_eq!(duration_label(at(47_087, 8_000)), "5.886 s");
+        assert_eq!(duration_label(at(47_087, 1)), "47087 s");
+        assert_eq!(duration_label(at(1, 2)), "0.5 s");
+        assert_eq!(duration_label(at(12, 1)), "12 s");
+        assert_eq!(duration_label(at(257, 500)), "0.514 s");
+    }
+
+    #[test]
+    fn a_sub_millisecond_duration_does_not_read_as_empty() {
+        // A single 48 kHz sample would round to `0 s`, which reads as a bug in
+        // the file rather than a very short one.
+        assert_eq!(duration_label(at(1, 48_000)), "0.000021 s");
+        assert_eq!(duration_label(at(0, 1)), "0 s");
     }
 }
