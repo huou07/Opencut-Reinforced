@@ -2346,6 +2346,19 @@ double _timelineTrackHeaderWidthFor(double availableWidth) =>
 const double _timelineRulerHeight = 38;
 const double _timelineLaneHeight = 58;
 
+/// The largest text scale a track header's two lines can honour.
+///
+/// The lane is a fixed [_timelineLaneHeight] because every clip on it is drawn
+/// against that height: the ruler, the drag maths and the clip bodies all agree
+/// on it. Two lines of [OrType.tinySize] at the theme's 1.3 line height need
+/// 28.6 px at 100 %, so a 2x system text size needs 57.2 px and the second line
+/// is clipped by a hair. Measured 2026-11-14: a 200 % preference raised
+/// "A RenderFlex overflowed by 7.0 pixels on the bottom" on every frame of the
+/// editor. Clamping here is the honest trade — the label cannot grow, so it
+/// grows as far as the lane allows instead of painting over the clip below it.
+const double _trackHeaderMaxTextScale =
+    (_timelineLaneHeight - 2) / (2 * OrType.tinySize * 1.3 + 4);
+
 /// How wide the playhead's grab band is in the lanes. Wide enough for a
 /// pointer, narrow enough that a clip press beside the line still selects.
 const double _playheadGrabWidth = 12;
@@ -2877,29 +2890,32 @@ class _TimelineTrackHeader extends StatelessWidget {
             Icon(icon, size: 15, color: OrColors.textSecondary),
             const SizedBox(width: OrSpacing.x1),
             Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: OrType.tinySize,
-                      fontWeight: FontWeight.w600,
+              child: MediaQuery.withClampedTextScaling(
+                maxScaleFactor: _trackHeaderMaxTextScale,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: OrType.tinySize,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
-                  Text(
-                    countLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: OrType.tinySize,
-                      color: OrColors.textMuted,
+                    Text(
+                      countLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: OrType.tinySize,
+                        color: OrColors.textMuted,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
             IconButton(

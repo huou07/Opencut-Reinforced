@@ -120,10 +120,16 @@ class _Spec {
     this.raw,
     this.pickList, {
     this.exportWriteDenied = false,
+    this.textScale = 1,
   });
 
   final String name;
   final ({double width, double height})? viewport;
+
+  /// The user's text-size preference. A desktop app is measured at 100 %, but
+  /// the same layout is what a person with a 130 % or 200 % system setting sees,
+  /// and nothing in the suite could express that before this field existed.
+  final double textScale;
   final List<Map<String, Object?>> steps;
   final Map<String, Object?> raw;
   final List<String> pickList;
@@ -154,6 +160,7 @@ class _Spec {
         height: (viewport['height'] as num).toDouble(),
       );
     }
+    final textScale = (decoded['text_scale'] as num?)?.toDouble() ?? 1;
     final steps = <Map<String, Object?>>[];
     for (final step in (decoded['steps'] as List? ?? const [])) {
       if (step is Map<String, Object?>) steps.add(step);
@@ -169,6 +176,7 @@ class _Spec {
       decoded,
       picks,
       exportWriteDenied: decoded['exportWriteDenied'] == true,
+      textScale: textScale,
     );
   }
 }
@@ -277,7 +285,9 @@ class _Runner {
     final viewport = spec.viewport ?? (width: 1280, height: 800);
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = Size(viewport.width, viewport.height);
+    tester.platformDispatcher.textScaleFactorTestValue = spec.textScale;
     addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
     picker = _FixturePicker(
       Directory(artifacts.replacements.path),
@@ -353,6 +363,7 @@ class _Runner {
       'viewport': spec.viewport == null
           ? null
           : {'width': spec.viewport!.width, 'height': spec.viewport!.height},
+      'text_scale': spec.textScale,
       'result': ok ? 'PASS' : 'FAIL',
       'steps': results.map((result) => result.toJson()).toList(),
     };

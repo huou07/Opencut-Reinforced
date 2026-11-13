@@ -1,0 +1,257 @@
+{
+  "name": "first-video-text-200",
+  "harness": "macos",
+  "description": "The first-video journey at a 200 % text-size preference. The track header's two fixed lines used to overflow the 58 px lane by 7 px on every editor frame; a person with a large system text setting saw stripes over the clip below.",
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Projects"
+    },
+    {
+      "op": "shot",
+      "name": "projects"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "First video"
+    },
+    {
+      "op": "shot",
+      "name": "name-dialog"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "empty-project"
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720",
+      "budget_ms": 30000
+    },
+    {
+      "op": "shot",
+      "name": "imported"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Insert Clip",
+      "budget_ms": 20000
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "timeline-insert-start"
+      },
+      "value": "0/1"
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "timeline-insert-duration"
+      },
+      "value": "3/1"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key_regex": "^or-viewer-texture-[0-9]+$",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "text": "Viewer texture unavailable"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Video track V1, 1 clip",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "inserted"
+    },
+    {
+      "op": "tree",
+      "name": "inserted"
+    },
+    {
+      "op": "secondary_tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      },
+      "allow_multiple": true
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Advanced clip actions\u2026"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-trim-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Trim Clip",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "trim-dialog"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-trim-edge"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "label": "End"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "timeline-trim-time"
+      },
+      "value": "2/1"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-trim"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "duration 2/1",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "trimmed"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "workspace-save"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "saved"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "export-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Export video",
+      "budget_ms": 15000
+    },
+    {
+      "op": "shot",
+      "name": "export-sheet"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "export-intent-smaller"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Continue"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Export complete",
+      "budget_ms": 240000
+    },
+    {
+      "op": "shot",
+      "name": "export-complete"
+    },
+    {
+      "op": "tree",
+      "name": "export-complete"
+    }
+  ],
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "hosts": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "text_scale": 2.0
+}

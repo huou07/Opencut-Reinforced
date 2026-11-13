@@ -69,6 +69,15 @@ grow in Dart.
   of what the app is doing. Only a phone-width bar may fold that line into a
   tooltip. Measured 2026-11-14 at 1024 px: a finished export was a grey icon.
   This is the responsive form of "status not communicated by colour alone".
+- **R10c** The layout MUST survive a system text-size preference of at least
+  200 %. Where a fixed geometry cannot grow — the timeline lane is drawn against
+  one height, so the ruler, the clip bodies and the drag maths all agree on it —
+  the text is clamped to what that geometry can state rather than allowed to
+  paint over the neighbouring clip, and the clamp is derived from the geometry
+  instead of chosen by hand. Only the surface with a fixed geometry is clamped;
+  everything else honours the preference in full. Measured 2026-11-14 at 200 %:
+  a track header overflowed its 58 px lane by 7 px on every frame, while the
+  same journey at 130 % was clean.
 - **R10a** The shell never leaves the keyboard ownerless. When nothing holds
   focus — after a dialog pops, a field is disposed mid-edit, or a route hands
   control back without restoring focus — the shell reclaims it, because a key
@@ -173,6 +182,7 @@ grow in Dart.
 | AC1, AC2 | `apps/or_app/test/library_screen_test.dart` (18), `widget_test.dart` | widget |
 | AC3, AC4 | `apps/or_app/test/shortcut_sheet_test.dart`; `apps/or_app/test/library_catalog_test.dart::shortcut rows do not hard-code one desktop modifier` | widget |
 | AC5 | `scripts/ui_scenarios/compact-editor-journey.json` | journey |
+| R10c | `scripts/ui_scenarios/first-video-text-200.json` (the whole first-video journey at `text_scale: 2.0`; failed at step 13 with the overflow before the clamp, passes with zero framework errors after it) | journey |
 | R10b | `apps/or_app/test/widget_test.dart::a narrow top bar still states whether the project is saved` and `::a narrow top bar still says what the export is doing` (both proven red by stashing `apps/or_app/lib/shell/app_top_bar.dart`); `scripts/ui_scenarios/first-video-1024.json` (the whole journey at 1024×700) | widget + journey |
 | R10a | `apps/or_app/test/widget_test.dart::a shortcut still works when no node owns the keyboard` (unfocuses the tree, then `C` must still arm the blade tool); `scripts/ui_scenarios/blade-cut.json` | widget + journey |
 | AC6 | `apps/or_app/test/platform_copy_test.dart`; menu tests | widget |
