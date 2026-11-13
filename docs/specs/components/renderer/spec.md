@@ -140,6 +140,35 @@ tolerance rather than assumed equal.
   keeps the glyph white, and a transparent hole between opaque neighbours fills
   with the neighbours' colour rather than black — the two ways averaging
   straight-alpha colour went wrong.
+- **AC11** Every effect and every transition has one exact expected result for a
+  fixed source, stated as bytes in the test rather than copied from a run:
+  brightness offsets each channel by its milli share of 255 and clamps; contrast
+  pivots on 128; saturation at 0 leaves each channel at the pixel's luma;
+  cross-dissolve scales alpha and leaves colour; fade-through-black scales colour
+  and leaves alpha; an entering wipe keeps the left, an exiting wipe the right.
+  Those frames are bit-exact, so no tolerance applies to them, and rendering one
+  twice gives the same bytes.
+- **AC12** The one tolerance that does apply is stated once and measured: an
+  effected frame composited to RGBA and to NV12 agrees at PSNR ≥30 dB. That floor
+  belongs to 4:2:0 chroma subsampling, not to the effect — an effect may not
+  become approximate and borrow the floor.
+
+### What each tolerance covers
+
+Three different comparisons happen in this component and they do not share a
+number. Reading them as one "pixel difference allowance" is how a real defect gets
+waved through.
+
+| Comparison | Requirement | Why | Where |
+|---|---|---|---|
+| Same effect run twice, or preview vs export of the effect's own arithmetic | **bit-exact** | integer 8-bit maths on one thread at a time; any drift is nondeterminism | `effect_golden_frames.rs`, `or_render` unit tests |
+| RGBA readback vs NV12 readback of one composition | **PSNR ≥30 dB**, ink centroid ≤0.5 px, black stays black | 4:2:0 carries a quarter of the chroma samples, so a coloured edge is lossy by construction | `preview_export_parity.rs` |
+| A composition rendered at two sizes | **equal share of the frame** within 0.02 for ink height and 0.006 for a blur ramp, plus genuinely different absolute pixels | resampling a picture changes pixels; the picture's shape must not change | `preview_export_parity.rs::a_half_size_canvas…`, `or_render` unit `a_blur_covers_the_same_share…` |
+
+Observed values, local M5 / Metal: plain composition 62.60 dB, effected
+composition 55.40 dB — both far above the floor, so the floor is not being
+consumed by slack. No adapter-relative tolerance is granted: an adapter that cannot
+reach 30 dB fails and loses its parity claim rather than getting a lower number.
 
 ## Test mapping
 
@@ -153,6 +182,8 @@ tolerance rather than assumed equal.
 | AC7 | `crates/or_ipc/tests/live_host.rs::export_job_requests_share_the_live_application_and_ipc_route_without_mutation` | integration |
 | AC9 | `crates/or_render/src/text.rs::a_title_covers_the_same_share_of_the_frame_at_two_render_sizes`, `::the_default_scale_draws_one_point_as_four_thirds_of_a_pixel`, `::a_malformed_composition_width_falls_back_to_unity_instead_of_dividing_by_zero`; `crates/or_app_bridge/src/preview.rs::the_text_scale_follows_the_composition_not_the_render_canvas`, `::a_short_side_export_scales_type_with_the_canvas` | unit |
 | AC10 | `crates/or_render/src/lib.rs::a_blur_conserves_a_white_glyphs_energy_instead_of_dimming_it`, `::a_blur_leaves_a_transparent_hole_transparent` | unit |
+| AC11 | `crates/or_render/tests/effect_golden_frames.rs::a_brightness_offset_moves_every_channel_by_its_stated_share_of_255`, `::contrast_pivots_around_mid_grey_and_saturation_leaves_grey_alone`, `::a_cross_dissolve_scales_alpha_and_a_fade_through_black_scales_colour`, `::a_wipe_reveals_from_the_left_when_entering_and_conceals_from_the_left_when_leaving`, `::the_effect_and_transition_frames_are_the_same_bytes_every_time` | integration (no GPU needed) |
+| AC12 | `crates/or_render/tests/effect_golden_frames.rs::an_effected_frame_survives_both_output_layouts_within_the_layout_floor` (55.40 dB measured on Metal) | integration (needs a real GPU) |
 
 ## Non-goals and rejected alternatives
 

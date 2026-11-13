@@ -13,8 +13,9 @@ The mission checkpoint at `1bfd72e4` listed five open items. Two were engineerin
 gaps this pass could close — effect/transition preview-export parity had no
 automated check, and the spatial effects had no stage cost — and one was a product
 decision that must not be guessed. All three were addressed, and the audit that
-went looking for parity gaps found a third defect in the timeline arithmetic that
-had nothing to do with rendering.
+went looking for parity gaps found two more defects of its own: a second authored
+length that ignored the canvas, and a timeline arithmetic bug that had nothing to
+do with rendering at all.
 
 ## Defects found and fixed
 
@@ -95,6 +96,60 @@ clip holds one source time and neither half advances it.
 The 1×-forward behaviour is unchanged, which the existing partition test still
 pins, and the general rule is now editing-spec AC2.
 
+### 4. A blur radius ignored the canvas (`1ae9f661`)
+
+Same root cause as the type scale, found by asking the question the type fix
+raised: *which other authored quantity is a length?* A blur radius is a distance
+across the picture, but `radius_milli` was taken as a raw pixel count, so the
+kernel kept its size while the frame shrank.
+
+Measured on a hard vertical edge, mid-tone pixel count as the ramp length:
+
+| radius | canvas | ramp | share of frame width |
+|---|---|---|---|
+| 4 000 | 320×180 | 8 px | 2.50 % |
+| 4 000 | 160×90 | 8 px | **5.00 %** |
+| 8 000 | 320×180 | 16 px | 5.00 % |
+| 8 000 | 160×90 | 16 px | **10.00 %** |
+| 16 000 | 320×180 | 30 px | 9.38 % |
+| 16 000 | 160×90 | 30 px | **18.75 %** |
+
+The absolute pixel count is constant, so the relative softness exactly doubles when
+the canvas halves. A 4K project previewed at 1920 — the viewer's cap — was
+previewing a blur half as strong, relative to the frame, as the export it
+represented.
+
+`RenderScale` (renamed from `TextLayerScale`) now carries the one fact both
+quantities need, and `scale_milli` converts a composition length into canvas
+pixels in integer maths. `process_visual_rgba_scaled` applies it;
+`process_visual_rgba` delegates at unity, which is why no export that renders at
+the composition's own size moved a byte.
+
+The two call sites are deliberately different. A text layer is rasterised straight
+into the render canvas, so it uses the canvas ratio. A decoded video frame is
+*not* the canvas — a source larger than the canvas keeps its own pixel size and the
+layer shader scales it afterwards — so the frame's descriptor decides the scale.
+Passing the canvas ratio there would have sized a blur by a surface it was never
+applied to, which is the same class of mistake in a new place.
+
+### 5. Preview/export parity for effects and transitions had no check
+
+The checkpoint named this as the largest open gap: the compositor parity lane
+compares the two *output layouts* of one composition, so a wrong picture rendered
+twice stays consistent and passes. `crates/or_render/tests/effect_golden_frames.rs`
+now pins the picture itself as exact bytes for a four-pixel source, and separates
+three comparisons that were previously one vague "pixel difference" idea:
+
+| Comparison | Requirement |
+|---|---|
+| An effect run twice, or preview vs export of the effect's arithmetic | **bit-exact** — integer 8-bit maths has no rounding freedom |
+| RGBA readback vs NV12 readback | PSNR ≥30 dB, centroid ≤0.5 px, black stays black — 4:2:0 chroma is lossy by construction |
+| One composition at two canvas sizes | equal share of the frame; resampling changes pixels but must not change the picture's shape |
+
+Observed: plain composition **62.60 dB**, effected composition **55.40 dB** on
+Metal. Both are far above the floor, so the floor is not consuming slack, and no
+adapter gets a relative tolerance.
+
 ## Measurements taken
 
 Effect stage cost, local M5, one 1080p RGBA frame from a real rasterised title
@@ -128,11 +183,14 @@ page presents it for the owner rather than choosing for them. Acceptance criteri
 AC13 is intentionally without a test until that happens: a test now would encode a
 guess as a contract.
 
-**Transition parity.** A typed effect and a size-scaled caption composition are now
-covered by tests. A *transition* — cross dissolve, fade through black, wipe — is
-still not compared between preview and export, and the per-effect tolerance table
-for an effect whose two paths may legitimately differ remains a product decision.
-The 30 dB / 0.5 px floor applies until one is written and is not lowered.
+**Transition parity — closed later in the same session.** A transition's own
+arithmetic is now pinned byte for byte (`effect_golden_frames.rs`), and the
+tolerance table the checkpoint asked for is written in
+[the renderer spec](../../specs/components/renderer/spec.md#what-each-tolerance-covers),
+which separates the bit-exact claims from the one 4:2:0 layout floor. What is still
+a product decision is narrower than it was: which *classes* of effect may carry a
+tolerance at all, once an effect exists whose two paths cannot be identical. The
+30 dB / 0.5 px floor applies until then and is not lowered.
 
 ## Limits of this page
 
