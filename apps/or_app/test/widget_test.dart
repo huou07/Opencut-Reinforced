@@ -385,6 +385,63 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'escape closes the shortcut sheet, and the shell gets the key back after',
+    (tester) async {
+      // Escape is the first key a user tries to close a dialog. It used to do
+      // nothing: the shell's own `Shortcuts` layer sits below the dialog's
+      // modal scope, so it matched escape first and ran the (no-op) clear
+      // selection intent, and the key never reached the modal route's
+      // `DismissIntent`.
+      await _mountClipWorkspace(
+        tester,
+        size: const Size(1280, 800),
+        name: 'Escape closes the sheet',
+      );
+
+      Future<void> pressQuestion() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.slash, character: '?');
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.slash);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.pumpAndSettle();
+      }
+
+      // A selected clip gives the shell an escape binding to lose: while the
+      // sheet is up, escape must dismiss the sheet and leave the selection
+      // alone; once the sheet is gone, escape must clear the selection again.
+      await tester.tap(find.byKey(const ValueKey('timeline-clip-layout-clip')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('timeline-selection-duplicate')),
+        findsOneWidget,
+      );
+
+      await pressQuestion();
+      expect(find.byKey(const ValueKey('shortcut-sheet')), findsOneWidget);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('shortcut-sheet')), findsNothing);
+      expect(find.text('Keyboard shortcuts'), findsNothing);
+      // Escape dismissed the dialog; it must not have also run the shell's
+      // clear-selection intent underneath it.
+      expect(
+        find.byKey(const ValueKey('timeline-selection-duplicate')),
+        findsOneWidget,
+      );
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('timeline-selection-duplicate')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('new project asks for a name and opens the created workspace', (
     tester,
   ) async {

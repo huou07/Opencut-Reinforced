@@ -73,6 +73,12 @@ one validated command path with exact, comparable values.
 - Each clip holds `start`, `duration`, optional `source_range`, and content.
 - Half-open ranges: a clip occupying `[start, start + duration)` never overlaps
   its neighbour's start.
+- A clip's keyframes, transitions and audio fades are measured from the clip
+  start, so every edit that re-cuts a clip rebases them onto the pieces it
+  produces; the rule and its acceptance tests live in
+  [effects-audio/spec.md](../effects-audio/spec.md) R6a. In one sentence: a
+  timeline edit never changes the picture a clip paints, and it is never refused
+  because an animation no longer fits.
 - Selection, viewport, drag previews and the playhead are presentation state and
   are never persisted inside the project document.
 - Deleting a track requires it to be empty; a track with clips must be emptied

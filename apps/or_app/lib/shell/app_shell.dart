@@ -244,12 +244,33 @@ const Map<ShortcutActivator, Intent> _editingShortcuts = {
 /// The split exists because [Shortcuts] resolves before the focused text field:
 /// an editor verb that merely checks focus inside its action still swallows the
 /// keystroke, which broke typing, Backspace, Space and copy/paste.
+///
+/// [shellRouteIsCurrent] is the same class of defect one layer up. Key dispatch
+/// walks up the focus tree, so a [Shortcuts] map below a pushed route's modal
+/// scope matches a key before that route's own bindings do. Flutter installs
+/// `escape` -> [DismissIntent] at the app root and the dismiss action for a
+/// modal route inside that route's `_ModalScope`; while the shell is not the
+/// current route, its `escape` -> [ClearTimelineSelectionIntent] won the key
+/// first, so a dialog could not be dismissed with Escape at all. The shell must
+/// only claim the key while its own route owns the keyboard: when a dialog is
+/// pushed the binding is absent, the shell's clear-selection action no-ops, and
+/// the key falls through to the modal route that actually wants it.
 @visibleForTesting
 Map<ShortcutActivator, Intent> orShellShortcuts({
   required bool textInputFocused,
-}) => textInputFocused
-    ? _alwaysShortcuts
-    : {..._alwaysShortcuts, ..._editingShortcuts};
+  bool shellRouteIsCurrent = true,
+}) {
+  final shortcuts = <ShortcutActivator, Intent>{..._alwaysShortcuts};
+  if (!textInputFocused) shortcuts.addAll(_editingShortcuts);
+  if (!shellRouteIsCurrent) {
+    shortcuts.removeWhere(
+      (activator, _) =>
+          activator is SingleActivator &&
+          activator.trigger == LogicalKeyboardKey.escape,
+    );
+  }
+  return shortcuts;
+}
 
 class _AppShellState extends State<AppShell> {
   late final AssistantController _assistant =
@@ -410,6 +431,12 @@ class _AppShellState extends State<AppShell> {
   final MotionInsertLog _motionInsertLog = MotionInsertLog();
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _shellRouteIsCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+  }
+
+  @override
   void dispose() {
     _welcomeDeadline?.cancel();
     _motionInsertLog.dispose();
@@ -448,6 +475,10 @@ class _AppShellState extends State<AppShell> {
   @override
   Widget build(BuildContext context) {
     _scheduleAssistantProjectSync();
+    // While another route owns the keyboard, the shell must not claim
+    // `escape`: a map below that route's modal scope would match the key first
+    // and the dialog's own `DismissIntent` would never run. The flag is refreshed
+    // by `didChangeDependencies` from the same `_ModalScopeStatus` dependency.
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = OrBreakpoints.isCompact(constraints.maxWidth);
@@ -457,7 +488,10 @@ class _AppShellState extends State<AppShell> {
             : _destination.label;
 
         return Shortcuts(
-          shortcuts: orShellShortcuts(textInputFocused: _textInputFocused),
+          shortcuts: orShellShortcuts(
+            textInputFocused: _textInputFocused,
+            shellRouteIsCurrent: _shellRouteIsCurrent,
+          ),
           child: Actions(
             actions: {
               OpenCommandPaletteIntent:
@@ -842,6 +876,15 @@ class _AppShellState extends State<AppShell> {
   /// silently dropped.
   final FocusNode _shellFocus = FocusNode(debugLabel: 'or shell');
 
+  /// Whether the shell's own route is the one currently on top.
+  ///
+  /// Kept in step by [didChangeDependencies]: `ModalRoute.of` registers a
+  /// dependency on the route's `_ModalScopeStatus`, so a push or pop notifies
+  /// this element and the flag updates before the next frame. The focus-reclaim
+  /// path reads the flag rather than the route, because it runs from a focus
+  /// notification, where registering an inherited dependency is not allowed.
+  bool _shellRouteIsCurrent = true;
+
   /// Tracks whether a text field owns the keyboard. The shell rebuilds its key
   /// map when this changes, because a matching shortcut would otherwise consume
   /// typing keys before the field receives them.
@@ -888,6 +931,12 @@ class _AppShellState extends State<AppShell> {
         primary == null || (primary is FocusScopeNode && !primary.hasFocus);
     final scopeOnly = primary is FocusScopeNode && primary.hasFocus;
     if (!ownerless && !scopeOnly) return;
+    // A dialog that just opened puts focus on its own modal scope, which looks
+    // exactly like the ownerless/scope-only case above. Reclaiming then would
+    // drag the keyboard back into the shell's route, and since key dispatch
+    // starts at the focused node, the dialog's own `DismissIntent` could never
+    // fire: Escape did nothing at all. A route on top owns the keyboard.
+    if (!_shellRouteIsCurrent) return;
     if (!_shellFocus.canRequestFocus) return;
     _shellFocus.requestFocus();
   }

@@ -16,7 +16,10 @@
 //! lanes. It also skips itself when no wgpu adapter is available, and says so,
 //! rather than passing on a machine that rendered nothing.
 
-use or_core::{ProjectDocument, RationalTime, TextAlignment, TextColor, TextFormatting, TimeRange};
+use or_core::{
+    ClipAnimation, Crop, Keyframe, KeyframeEasing, KeyframeTrack, Opacity, ProjectDocument,
+    RationalTime, TextAlignment, TextColor, TextFormatting, TimeRange, Transform,
+};
 use or_render::{
     Nv12Planes, RenderDevice, RenderScale, RenderSize, RgbaVideoLayer, TextRasterizer,
 };
@@ -347,4 +350,114 @@ fn block_on<F: Future>(future: F) -> F::Output {
             Poll::Pending => thread::park(),
         }
     }
+}
+
+/// An animated layer's picture must change with time, and both output layouts
+/// must agree at every sampled instant.
+///
+/// This is the gap the 2026-11-13 checkpoint recorded: the parity lanes above
+/// compare two layouts of ONE composition, and the golden-frame lane pins
+/// effects and transitions, but no lane sampled a keyframed layer at two
+/// different times. A preview that ignored the animation entirely and painted
+/// the rest pose would have passed every one of them, because both layouts would
+/// agree on the same still picture.
+///
+/// The animation here is the same arithmetic the app uses: `ClipAnimation::sample`
+/// offsets the requested time from the clip start, and the opacity that comes out
+/// is what the compositor multiplies the layer by. The claim is therefore about a
+/// value the renderer reads, not a value this test invents.
+#[test]
+fn a_keyframed_layer_changes_the_picture_over_time_and_both_layouts_follow_it() {
+    let renderer = match block_on(RenderDevice::new()) {
+        Ok(renderer) => renderer,
+        Err(error) => {
+            eprintln!("skipping animation parity: no usable wgpu adapter: {error}");
+            return;
+        }
+    };
+    let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
+    let snapshot = snapshot();
+    let start = RationalTime::ZERO;
+    // A ramp from 10 % to 100 % over one second, sampled at the two ends and in
+    // the middle: the picture must be dimmer, middling and brighter in that order.
+    let animation = ClipAnimation {
+        opacity_basis_points: KeyframeTrack {
+            keyframes: vec![
+                Keyframe {
+                    at: RationalTime::ZERO,
+                    value: 1_000,
+                    easing: KeyframeEasing::Linear,
+                },
+                Keyframe {
+                    at: RationalTime::new(1, 1).expect("time"),
+                    value: 10_000,
+                    easing: KeyframeEasing::Linear,
+                },
+            ],
+        },
+        ..ClipAnimation::default()
+    };
+
+    let mut samples = Vec::new();
+    for ticks in [0_i64, 12, 24] {
+        let time = RationalTime::new(ticks, 24).expect("time");
+        let elapsed = time.checked_sub(start).unwrap_or(RationalTime::ZERO);
+        let (_, opacity) = animation.sample(Transform::IDENTITY, Opacity::OPAQUE, elapsed);
+        let layer = text_layer()
+            .with_visual_settings(Transform::IDENTITY, Crop::NONE, opacity)
+            .expect("layer settings");
+        let layers = [layer];
+        let rgba = renderer
+            .render_rgba_layers(snapshot, size, &layers)
+            .expect("rgba readback")
+            .pixels()
+            .to_vec();
+        let planes = renderer
+            .render_rgba_layers_nv12(snapshot, size, &layers)
+            .expect("nv12 readback");
+        let decoded = nv12_to_rgba(&planes);
+        let psnr = psnr(&rgba, &decoded);
+        assert!(
+            psnr >= 30.0,
+            "the layouts disagreed at {time:?}: PSNR {psnr:.2} dB"
+        );
+        samples.push((time, opacity.basis_points, mean_luma(&rgba)));
+    }
+
+    let (_, first_opacity, first_luma) = samples[0];
+    let (_, mid_opacity, mid_luma) = samples[1];
+    let (_, last_opacity, last_luma) = samples[2];
+    assert_eq!(
+        (first_opacity, mid_opacity, last_opacity),
+        (1_000, 5_500, 10_000),
+        "the sampled curve is the one the keyframes describe"
+    );
+    // The ink gets brighter monotonically as opacity rises. A renderer that
+    // dropped the animated opacity would report three nearly equal means, and one
+    // that applied it in the wrong place would not be monotonic.
+    assert!(
+        first_luma < mid_luma && mid_luma < last_luma,
+        "the picture did not follow the animation: mean luma {first_luma:.2} at \
+         10 %, {mid_luma:.2} at 55 %, {last_luma:.2} at 100 %"
+    );
+    assert!(
+        mid_luma - first_luma > 4.0 && last_luma - mid_luma > 4.0,
+        "the opacity change barely moved the picture: {first_luma:.2}, {mid_luma:.2}, \
+         {last_luma:.2}"
+    );
+}
+
+/// Mean luma over a frame, the simplest honest measure of "how bright is this".
+fn mean_luma(pixels: &[u8]) -> f64 {
+    let total: f64 = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pixel| {
+            0.2126 * f64::from(pixel[0])
+                + 0.7152 * f64::from(pixel[1])
+                + 0.0722 * f64::from(pixel[2])
+        })
+        .sum();
+    total / (pixels.len() / 4) as f64
 }

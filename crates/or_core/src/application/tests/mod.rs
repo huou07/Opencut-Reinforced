@@ -38,6 +38,7 @@ mod markers;
 mod media;
 mod project;
 mod queries;
+mod recut;
 mod support;
 mod tracks;
 mod trim;

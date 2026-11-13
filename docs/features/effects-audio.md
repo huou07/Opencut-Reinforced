@@ -1,6 +1,6 @@
 # Feature — Visual Settings, Effects, Colour and Audio Controls
 
-Last reviewed: 2026-11-07
+Last reviewed: 2026-11-13
 
 Scope: per-clip visual and audio parameters, the closed effect/transition set, and
 the colour assumptions behind preview and export.
@@ -64,6 +64,37 @@ Weston headless session on the Intel UHD 770 (Mesa GL), and Windows 11 in an
 interactive desktop session. The run selects a clip, reaches Animation, adds a
 keyframe at the playhead, edits it to 50% and reads the chip back as
 `0.00s · 50.0% · Linear`.
+
+## What an edit does to an animation
+
+A keyframe, a transition and an audio fade are all measured from the clip start,
+so an edit that re-cuts a clip carries them onto the pieces it produces instead of
+copying them. Splitting a four-second fade at two seconds gives a first half that
+fades from transparent to half opaque and a second half that continues from half
+opaque to opaque — not two identical entrances. Trimming the head keeps the
+motion attached to the picture it animates, so a slide-in still slides in on the
+frame it slid in on. A piece that only holds one value of the curve keeps that
+value as a single keyframe, so the clip keeps its diamond badge and does not fall
+back to the static field, which would change the picture.
+
+A transition and an audio fade belong to a clip edge. A piece owns the clip's real
+entrance or exit only if it still has that edge; a cut invented inside the clip
+moves that edge to the neighbouring piece, so only one half fades in. A
+transition or fade longer than the piece that still owns it is shortened to the
+piece rather than dropped, and it is never a reason to refuse the edit: before
+this rule, splitting, trimming, speeding up or shortening an animated clip was
+refused with a bare "operation arguments are invalid" once a keyframe reached past
+the new end, which left an animated clip impossible to cut.
+
+The rule covers split, trim at either edge, roll, slide, overwrite insert, a
+speed change, a shorter title, and ducking's segmentation of a music clip. It is
+specified as R6a in
+[effects-audio/spec.md](../specs/features/effects-audio/spec.md) and pinned by
+`crates/or_core/src/application/tests/recut.rs`, which samples the transform and
+opacity the way preview and export do and asserts the picture is unchanged at
+every instant of the edit. `scripts/ui_scenarios/animated-split.json` runs the
+same claim through the real app: it adds a keyframe at 3 s, splits at 1 s, and
+asserts both halves report their spans and still carry the animated badge.
 
 ## Effects and transitions
 

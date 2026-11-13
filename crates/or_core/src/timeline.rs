@@ -638,7 +638,54 @@ pub struct VisualSettings {
     pub audio: AudioSettings,
 }
 
+impl TransitionReference {
+    /// The transition as it survives on a clip only `duration` long.
+    ///
+    /// A transition longer than the clip it sits on cannot be drawn, so an edit
+    /// that makes a clip shorter shrinks the transition with it instead of
+    /// refusing the edit. A clip is always at least one frame long, so the
+    /// shrunk duration stays positive and the transition stays visible rather
+    /// than silently disappearing.
+    fn fitted_to(self, duration: RationalTime) -> Self {
+        Self {
+            duration: self.duration.min(duration),
+            ..self
+        }
+    }
+}
+
 impl VisualSettings {
+    /// The visual settings a piece of this clip keeps when its content is
+    /// re-cut, as `TimelineClip::recut_settings` describes.
+    ///
+    /// `head` is how far into the clip the piece starts and `duration` is how
+    /// long it lasts. `keeps_entrance` and `keeps_exit` say whether the piece
+    /// still owns the clip's own first and last frame: a piece that starts or
+    /// ends at a cut invented inside the clip drops the transition and audio
+    /// fade at that edge, because the edge those belonged to now sits on
+    /// another piece. Effects are static grades and stay on every piece.
+    pub(crate) fn recut(
+        self,
+        head: RationalTime,
+        duration: RationalTime,
+        keeps_entrance: bool,
+        keeps_exit: bool,
+    ) -> Self {
+        Self {
+            animation: self.animation.recut(head, duration),
+            transition_in: self
+                .transition_in
+                .filter(|_| keeps_entrance)
+                .map(|transition| transition.fitted_to(duration)),
+            transition_out: self
+                .transition_out
+                .filter(|_| keeps_exit)
+                .map(|transition| transition.fitted_to(duration)),
+            audio: self.audio.recut(duration, keeps_entrance, keeps_exit),
+            ..self
+        }
+    }
+
     pub fn is_valid_for_duration(&self, duration: RationalTime) -> bool {
         self.transform.is_valid()
             && self.crop.is_valid()
@@ -828,6 +875,91 @@ impl KeyframeTrack {
         }
         true
     }
+
+    /// The keyframes this channel keeps on a piece that starts `head` seconds
+    /// into the clip and lasts `duration`, rebased onto the piece's own start.
+    ///
+    /// A keyframe's time is an offset from the clip start, so a piece cut out of
+    /// the middle of a clip carries the curve it was showing, not a copy of the
+    /// whole original curve. The result holds the same value the original track
+    /// held at every instant of the piece:
+    ///
+    /// - the piece's first frame is pinned on the value the original showed at
+    ///   `head`, with the easing of the segment that was running there, so a cut
+    ///   through an eased ramp keeps ramping instead of snapping to a hold;
+    /// - the original points that fall strictly inside the piece are rebased;
+    /// - the piece's last frame is pinned on the value the original showed at
+    ///   `head + duration`, so the end of a cut ramp is not lost;
+    /// - a piece whose whole span holds one value keeps a single keyframe rather
+    ///   than a flat two-point curve, because the track's "hold the nearest
+    ///   value" rule already says that. Keeping it (instead of emptying the
+    ///   channel) matters: an empty channel falls back to the clip's static
+    ///   field, which is not what a clip holding a curve was showing.
+    fn recut(self, head: RationalTime, duration: RationalTime) -> Self {
+        if self.keyframes.is_empty() {
+            return self;
+        }
+        let Ok(end) = head.checked_add(duration) else {
+            return Self::default();
+        };
+        let start_value = self.sample_at(head, 0);
+        let end_value = self.sample_at(end, 0);
+        let mut keyframes: Vec<Keyframe> = Vec::with_capacity(self.keyframes.len().min(64));
+        let mut interior = 0_usize;
+        for keyframe in &self.keyframes {
+            if keyframe.at <= head || keyframe.at >= end {
+                continue;
+            }
+            let Ok(at) = keyframe.at.checked_sub(head) else {
+                continue;
+            };
+            if keyframes.last().is_some_and(|last| at <= last.at) {
+                continue;
+            }
+            keyframes.push(Keyframe { at, ..*keyframe });
+            interior += 1;
+        }
+        if interior == 0 && start_value == end_value {
+            return Self {
+                keyframes: vec![Keyframe {
+                    at: RationalTime::ZERO,
+                    value: start_value,
+                    easing: self.easing_at(head),
+                }],
+            };
+        }
+        keyframes.insert(
+            0,
+            Keyframe {
+                at: RationalTime::ZERO,
+                value: start_value,
+                easing: self.easing_at(head),
+            },
+        );
+        keyframes.push(Keyframe {
+            at: duration,
+            value: end_value,
+            easing: keyframes.last().map(|last| last.easing).unwrap_or_default(),
+        });
+        if keyframes.len() > MAX_KEYFRAMES_PER_CHANNEL {
+            // Two boundary pins replace however many points fell outside the
+            // piece, so a piece never holds more points than the whole clip did;
+            // this bound only guards against a head that moves backwards.
+            keyframes.truncate(MAX_KEYFRAMES_PER_CHANNEL);
+        }
+        Self { keyframes }
+    }
+
+    /// The easing in force at `at`: the easing of the segment that starts at or
+    /// before it, which is how `sample_at` interpolates into the next point.
+    fn easing_at(&self, at: RationalTime) -> KeyframeEasing {
+        self.keyframes
+            .iter()
+            .rev()
+            .find(|keyframe| keyframe.at <= at)
+            .map(|keyframe| keyframe.easing)
+            .unwrap_or_default()
+    }
 }
 
 fn sample_scale(track: &KeyframeTrack, elapsed: RationalTime, fallback: u32) -> u32 {
@@ -969,6 +1101,25 @@ impl ClipAnimation {
         };
         (transform, opacity)
     }
+
+    /// This animation as it reads on a piece that starts `head` seconds into the
+    /// clip and lasts `duration`.
+    ///
+    /// A keyframe is an offset from the clip start, which is what makes a head
+    /// trim keep its animation attached to the picture. That same rule makes a
+    /// verbatim copy wrong on any piece that does not begin at the clip's own
+    /// frame zero: the copy would replay the whole curve from the cut. Every
+    /// channel is therefore rebased onto the piece and clipped to its span.
+    pub(crate) fn recut(self, head: RationalTime, duration: RationalTime) -> Self {
+        Self {
+            opacity_basis_points: self.opacity_basis_points.recut(head, duration),
+            x_milli_canvas: self.x_milli_canvas.recut(head, duration),
+            y_milli_canvas: self.y_milli_canvas.recut(head, duration),
+            scale_x_milli: self.scale_x_milli.recut(head, duration),
+            scale_y_milli: self.scale_y_milli.recut(head, duration),
+            rotation_milli_degrees: self.rotation_milli_degrees.recut(head, duration),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -1003,6 +1154,36 @@ impl AudioSettings {
             && self.fade_in <= duration
             && self.fade_out <= duration
             && self.noise_reduction_decibels <= MAX_NOISE_REDUCTION_DECIBELS
+    }
+
+    /// These audio settings as a piece `duration` long keeps them.
+    ///
+    /// Gain, pan and noise reduction belong to the sound, so every piece keeps
+    /// them. A fade belongs to an edge: a piece that owns the clip's own start
+    /// keeps the fade in, a piece that owns the clip's own end keeps the fade
+    /// out, and a cut made in the middle drops both because the edge those
+    /// fades described now lives on another piece. A fade longer than the piece
+    /// is shortened to it rather than dropped: the sound still comes up from
+    /// silence over the frames the piece has.
+    pub(crate) fn recut(
+        self,
+        duration: RationalTime,
+        keeps_entrance: bool,
+        keeps_exit: bool,
+    ) -> Self {
+        Self {
+            fade_in: if keeps_entrance {
+                self.fade_in.min(duration)
+            } else {
+                RationalTime::ZERO
+            },
+            fade_out: if keeps_exit {
+                self.fade_out.min(duration)
+            } else {
+                RationalTime::ZERO
+            },
+            ..self
+        }
     }
 }
 
@@ -1045,6 +1226,29 @@ impl ClipSettings {
                 settings.is_valid_for_duration(duration)
             }
             _ => false,
+        }
+    }
+
+    /// These settings as a piece of this clip keeps them.
+    ///
+    /// `head` is how far into the clip the piece starts, `duration` is how long it
+    /// lasts, and `keeps_entrance`/`keeps_exit` say whether the piece still owns
+    /// the clip's own first and last frame — an edit that cuts inside a clip
+    /// moves those edges to the pieces on either side.
+    pub(crate) fn recut(
+        self,
+        head: RationalTime,
+        duration: RationalTime,
+        keeps_entrance: bool,
+        keeps_exit: bool,
+    ) -> Self {
+        match self {
+            Self::Visual(settings) => {
+                Self::Visual(settings.recut(head, duration, keeps_entrance, keeps_exit))
+            }
+            Self::Audio(settings) => {
+                Self::Audio(settings.recut(duration, keeps_entrance, keeps_exit))
+            }
         }
     }
 }

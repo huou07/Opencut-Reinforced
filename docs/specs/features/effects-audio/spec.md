@@ -67,6 +67,20 @@ CLI without a second code path.
 - **R6** Keyframe time is an offset from the clip start, so trimming the head
   keeps keyframes attached to the picture they animate, and a seek samples the
   same value in preview and export.
+- **R6a** Every edit that re-cuts a clip — split, trim, roll, slide, overwrite
+  insert, speed change, a shorter title, and ducking's segmentation — **rebases**
+  the animation, the transitions and the audio fades onto each piece it produces
+  instead of copying them verbatim, and the edit is never refused because they no
+  longer fit. A piece paints, at every instant it covers, the value the original
+  clip painted at that same timeline instant; a cut through an eased ramp keeps
+  ramping, and a piece that holds one value of a curve keeps that value as a
+  single keyframe rather than falling back to the clip's static field. A piece
+  owns a transition or a fade only for the clip edge it still has: a cut invented
+  inside a clip moves that edge to the neighbouring piece, and a transition or
+  fade longer than the piece is shortened to it. Effects are static grades and
+  stay on every piece. A caller that sends a *different* settings payload is
+  making a deliberate settings edit and keeps the strict bounds of R2, R4 and R5;
+  only a payload identical to the clip's own means "this is a timing edit".
 - **R7** The six easings are a closed set with stable wire names: `linear`,
   `ease_in`, `ease_out`, `ease_in_out`, `ease_out_back`, `ease_out_bounce`.
   Interpolation may overshoot the target on `ease_out_back`; opacity and scale are
@@ -240,7 +254,8 @@ CLI without a second code path.
 |---|---|---|
 | AC1 | `crates/or_core/src/project_document.rs` visual/audio settings round-trip tests | unit |
 | AC2 | `crates/or_core/src/timeline.rs::noise_reduction_is_optional_in_old_settings_and_bounded_when_present`, `::animation_validation_rejects_unsorted_out_of_range_and_oversized_tracks` | unit |
-| AC3 | `crates/or_core/src/timeline.rs::linear_keyframes_interpolate_between_control_points`, `::keyframes_hold_the_nearest_value_outside_their_range`; `crates/or_render/tests/preview_export_parity.rs` | unit + integration |
+| AC3 | `crates/or_core/src/timeline.rs::linear_keyframes_interpolate_between_control_points`, `::keyframes_hold_the_nearest_value_outside_their_range`; `crates/or_render/tests/preview_export_parity.rs::a_keyframed_layer_changes_the_picture_over_time_and_both_layouts_follow_it` | unit + integration |
+| R6a | `crates/or_core/src/application/tests/recut.rs` (15 tests, including `::a_split_does_not_change_the_picture_at_any_instant`, `::a_head_trim_does_not_change_the_picture_it_keeps`, `::a_tail_trim_does_not_change_the_picture_it_keeps`, `::a_slide_does_not_change_the_picture_of_the_neighbour_it_shortens`, `::a_speed_change_rereads_the_curve_over_the_span_the_clip_now_has`); `scripts/ui_scenarios/animated-split.json` | unit + journey |
 | AC4 | `crates/or_core/src/timeline.rs::every_easing_round_trips_its_wire_name`, `::a_project_without_animation_serializes_without_the_field` | unit |
 | AC5 | `crates/or_core/src/timeline.rs::animation_validation_rejects_unsorted_out_of_range_and_oversized_tracks` | unit |
 | AC6 | `scripts/ui_scenarios/keyframes.json` (presets verified 2026-11-07 at `37f39a67`); `crates/or_core/src/application/tests` animation command tests | journey + unit |
@@ -286,7 +301,14 @@ decision is made.
   outputs, and the per-effect tolerance table for a future effect whose preview and
   export legitimately differ is still a product decision rather than a recorded
   number. The 30 dB / 0.5 px floor from the renderer spec applies until one is
-  written, and it is not lowered for a new effect.
+  written, and it is not lowered for a new effect. **Animation parity is closed
+  (2026-11-13)**: `crates/or_render/tests/preview_export_parity.rs::a_keyframed_layer_changes_the_picture_over_time_and_both_layouts_follow_it`
+  samples a keyframed layer at three times and asserts both that the two layouts
+  agree within the 30 dB floor at each instant and that the picture follows the
+  curve. Before it every parity lane compared two layouts of ONE still
+  composition, so a path that ignored the animation and painted the rest pose
+  would have passed all of them; what remains open here is only the transition
+  comparison and the per-effect tolerance table.
 - **Cost under load — partly closed 2026-11-13.** The noise gate was measured
   2026-11-12 on macOS, one-clip 3 s gated project through the mixer: mix mean
   0.004 ms at 18 dB against 0.003 ms at 0 dB, p99 0.006 against 0.005, zero

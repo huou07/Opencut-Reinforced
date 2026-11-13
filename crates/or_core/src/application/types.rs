@@ -1166,6 +1166,46 @@ impl TimelineClipState {
             self.settings,
         )
     }
+
+    /// This clip as a piece of an edit that re-cuts it at `head` from its own
+    /// start and keeps `duration` of it.
+    ///
+    /// Every command that shortens or divides a clip goes through here, so the
+    /// settings a piece keeps are decided in one place. Keyframes, transitions
+    /// and audio fades are measured from the clip start, so a verbatim copy is
+    /// only right for the piece that begins at frame zero; a piece cut out of
+    /// the middle rebases them onto its own span. `keeps_entrance`/`keeps_exit`
+    /// say whether the piece owns the clip's original first/last frame. Callers
+    /// that only move a boundary pass `true` to both, because the clip's outer
+    /// edges are unchanged there.
+    pub(super) fn recut(
+        &self,
+        head: RationalTime,
+        duration: RationalTime,
+        keeps_entrance: bool,
+        keeps_exit: bool,
+    ) -> Self {
+        Self {
+            timeline_duration: duration,
+            settings: self
+                .settings
+                .clone()
+                .recut(head, duration, keeps_entrance, keeps_exit),
+            ..self.clone()
+        }
+    }
+
+    /// This clip after an edit that keeps both of its own edges but changes how
+    /// long it lasts — a speed change, a shorter title, a trim of one end.
+    ///
+    /// The clip still owns frame zero and its last frame, so its transitions and
+    /// fades stay; they are only shortened when the clip no longer has room for
+    /// them. Use this instead of passing the old settings through verbatim: a
+    /// verbatim copy is what made a legal speed change fail validation once the
+    /// shorter clip could not fit a keyframe or a transition its source had.
+    pub(super) fn reflowed(&self, duration: RationalTime) -> Self {
+        self.recut(RationalTime::ZERO, duration, true, true)
+    }
 }
 
 /// Schema-v1 media-only timeline page retained for the existing Flutter bridge.
