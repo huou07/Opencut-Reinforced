@@ -121,10 +121,16 @@ class _Spec {
     this.pickList, {
     this.exportWriteDenied = false,
     this.textScale = 1,
+    this.devicePixelRatio = 1,
   });
 
   final String name;
   final ({double width, double height})? viewport;
+
+  /// The window's pixel density. A Retina or a 150 % Windows display is the
+  /// normal case, and a layout that only holds at 1.0 is a layout that fails on
+  /// most real machines.
+  final double devicePixelRatio;
 
   /// The user's text-size preference. A desktop app is measured at 100 %, but
   /// the same layout is what a person with a 130 % or 200 % system setting sees,
@@ -161,6 +167,8 @@ class _Spec {
       );
     }
     final textScale = (decoded['text_scale'] as num?)?.toDouble() ?? 1;
+    final devicePixelRatio =
+        (decoded['device_pixel_ratio'] as num?)?.toDouble() ?? 1;
     final steps = <Map<String, Object?>>[];
     for (final step in (decoded['steps'] as List? ?? const [])) {
       if (step is Map<String, Object?>) steps.add(step);
@@ -177,6 +185,7 @@ class _Spec {
       picks,
       exportWriteDenied: decoded['exportWriteDenied'] == true,
       textScale: textScale,
+      devicePixelRatio: devicePixelRatio,
     );
   }
 }
@@ -283,7 +292,7 @@ class _Runner {
 
   Future<void> run() async {
     final viewport = spec.viewport ?? (width: 1280, height: 800);
-    tester.view.devicePixelRatio = 1.0;
+    tester.view.devicePixelRatio = spec.devicePixelRatio;
     tester.view.physicalSize = Size(viewport.width, viewport.height);
     tester.platformDispatcher.textScaleFactorTestValue = spec.textScale;
     addTearDown(tester.view.reset);
@@ -364,6 +373,7 @@ class _Runner {
           ? null
           : {'width': spec.viewport!.width, 'height': spec.viewport!.height},
       'text_scale': spec.textScale,
+      'device_pixel_ratio': spec.devicePixelRatio,
       'result': ok ? 'PASS' : 'FAIL',
       'steps': results.map((result) => result.toJson()).toList(),
     };

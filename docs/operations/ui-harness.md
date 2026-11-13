@@ -81,6 +81,12 @@ run it where a model is configured, not as a regression check.
 Right-click a clip by its own label rather than a key regex with
 `allow_multiple`: the first clip in the lane is rarely the one under test.
 
+`viewport`, `text_scale` and `device_pixel_ratio` describe the window a person
+has. The last two exist because a layout that only holds at 100 % and 1.0 holds
+on almost no real machine: `text_scale` is the system text-size preference and
+`device_pixel_ratio` is the display density, and both are echoed into the run
+transcript so a report states the geometry it measured.
+
 A `tap` is hit-tested before it is sent: if the widget's centre is covered — a
 modal barrier above it, or a lane that clipped it — the step fails with
 `not_hittable` instead of reporting a success that did nothing. `WidgetTester.tap`
