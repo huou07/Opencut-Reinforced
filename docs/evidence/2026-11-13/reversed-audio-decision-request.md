@@ -6,7 +6,7 @@ Last reviewed: 2026-11-13
 
 Scope: one product question, and the impact each answer has on preview, timeline,
 undo/redo and export. The engineering analysis is in
-[effects-audio/spec.md](../specs/features/effects-audio/spec.md) under Open
+[effects-audio/spec.md](../../specs/features/effects-audio/spec.md) under Open
 decisions; this page is the decision request. Read that page for the code
 references.
 

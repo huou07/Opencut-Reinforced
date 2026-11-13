@@ -506,7 +506,11 @@ restored afterwards:
   the change, and `declared=audio/mpeg` with a successful retried speech after
   it. The reference was an MP3 encoded from `scripts/ui_scenarios/vi16.wav`.
 
-The fake server and its scenario are throwaway files; they are not committed.
+The scenario `scripts/ui_scenarios/voiceover-local.json` is committed, and the
+stand-in it needs is `scripts/fake_local_tts.py` (see
+`docs/operations/ui-harness.md`); the throwaway variations above — a fake
+that refuses a mismatched declared type, a settings file preset to a spare
+port — were scratch work and are not.
 
 ## Verification ideas not yet built
 - The inspector's validation line (`inspector-error`, a live region) is still not

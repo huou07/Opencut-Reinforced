@@ -79,6 +79,22 @@ Right-click a clip by its own label rather than a key regex with
 `report.json`, and `artifacts/` with the transcript, screenshots and semantics
 JSON. These are gitignored runtime state, not evidence records.
 
+## Precondition: the local speech server
+
+`voiceover-local` narrates through the local (keyless) speech server, so the
+scenario needs one listening at `http://127.0.0.1:8000` before it starts. The
+repository carries a stand-in for exactly that: run
+`python3 scripts/fake_local_tts.py --port 8000 --log /tmp/fake-tts.log` in
+another terminal. It answers `GET /health`, `GET /v1/voices`,
+`POST /v1/voices` and `POST /v1/audio/speech` with a real 24 kHz mono WAV, and
+it answers `404 Voice not found` for a voice it was not seeded with — the way
+a server that restarted would.
+
+Without it the run fails at step 19 waiting for `Connected`, which reads as a
+dialog defect but is a missing precondition. The stand-in is committed rather
+than left as a local scratch file: a journey the gate counts as evidence must
+not depend on a file that is not in the repository.
+
 ## Trap: injected keys do not drive text editing
 
 `tester.sendKeyEvent` reaches the shell's `Shortcuts`/`Focus` layer, but in the

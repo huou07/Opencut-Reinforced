@@ -74,7 +74,17 @@ CLI without a second code path.
   longer fit. A piece paints, at every instant it covers, the value the original
   clip painted at that same timeline instant; a cut through an eased ramp keeps
   ramping, and a piece that holds one value of a curve keeps that value as a
-  single keyframe rather than falling back to the clip's static field. A piece
+  single keyframe rather than falling back to the clip's static field. The two
+  links that touch a piece edge can be partial segments, and an easing is
+  anchored to its own segment's endpoints, so re-anchoring one over a shorter
+  span bends it: such a link is subdivided into straight pieces, within the
+  channel's 64-keyframe bound, until it tracks the original curve to within one
+  thousandth of the channel's own travel — the same thousandth the sampler
+  already quantizes time to. A pin sampled from an overshooting easing
+  (`ease_out_back`, `ease_out_bounce`) is clamped into the channel's legal range,
+  because a keyframe outside it makes the clip its own validator rejects; and a
+  channel at the bound drops interior points rather than its closing pin, so the
+  last frame a piece shows is never silently changed. A piece
   owns a transition or a fade only for the clip edge it still has: a cut invented
   inside a clip moves that edge to the neighbouring piece, and a transition or
   fade longer than the piece is shortened to it. Effects are static grades and
@@ -255,7 +265,7 @@ CLI without a second code path.
 | AC1 | `crates/or_core/src/project_document.rs` visual/audio settings round-trip tests | unit |
 | AC2 | `crates/or_core/src/timeline.rs::noise_reduction_is_optional_in_old_settings_and_bounded_when_present`, `::animation_validation_rejects_unsorted_out_of_range_and_oversized_tracks` | unit |
 | AC3 | `crates/or_core/src/timeline.rs::linear_keyframes_interpolate_between_control_points`, `::keyframes_hold_the_nearest_value_outside_their_range`; `crates/or_render/tests/preview_export_parity.rs::a_keyframed_layer_changes_the_picture_over_time_and_both_layouts_follow_it` | unit + integration |
-| R6a | `crates/or_app_bridge/src/preview.rs::an_exported_file_follows_its_opacity_animation` (decodes the written MP4 at three timestamps: mean luma 3.43 → 19.80 → 34.84); `crates/or_core/src/application/tests/recut.rs` (15 tests, including `::a_split_does_not_change_the_picture_at_any_instant`, `::a_head_trim_does_not_change_the_picture_it_keeps`, `::a_tail_trim_does_not_change_the_picture_it_keeps`, `::a_slide_does_not_change_the_picture_of_the_neighbour_it_shortens`, `::a_speed_change_rereads_the_curve_over_the_span_the_clip_now_has`); `scripts/ui_scenarios/animated-split.json` | unit + journey |
+| R6a | `crates/or_app_bridge/src/preview.rs::an_exported_file_follows_its_opacity_animation` (decodes the written MP4 at three timestamps: mean luma 3.43 → 19.80 → 34.84); `crates/or_core/src/application/tests/recut.rs` (18 tests, including `::a_trim_through_an_eased_segment_keeps_the_curve_it_was_painting`, `::a_split_through_an_overshooting_easing_is_still_accepted`, `::a_full_channel_follows_its_own_rule_instead_of_dropping_its_last_value`,  `::a_split_does_not_change_the_picture_at_any_instant`, `::a_head_trim_does_not_change_the_picture_it_keeps`, `::a_tail_trim_does_not_change_the_picture_it_keeps`, `::a_slide_does_not_change_the_picture_of_the_neighbour_it_shortens`, `::a_speed_change_rereads_the_curve_over_the_span_the_clip_now_has`); `scripts/ui_scenarios/animated-split.json` | unit + journey |
 | AC4 | `crates/or_core/src/timeline.rs::every_easing_round_trips_its_wire_name`, `::a_project_without_animation_serializes_without_the_field` | unit |
 | AC5 | `crates/or_core/src/timeline.rs::animation_validation_rejects_unsorted_out_of_range_and_oversized_tracks` | unit |
 | AC6 | `scripts/ui_scenarios/keyframes.json` (presets verified 2026-11-07 at `37f39a67`); `crates/or_core/src/application/tests` animation command tests | journey + unit |
