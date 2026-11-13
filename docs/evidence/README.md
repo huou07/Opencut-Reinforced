@@ -1,6 +1,6 @@
 # Evidence — routing
 
-Last reviewed: 2026-11-13
+Last reviewed: 2026-11-14
 
 Scope: dated receipts, measurements, verification claims and investigation history.
 Everything here is a record of what was observed at a revision, on a host, at a
@@ -13,6 +13,7 @@ time. It is not a work selector and not a contract — current requirements are 
 |---|---|---|
 | 2026-11-12 documentation corrective pass — the audit, the export-performance split, the ADR renumber, the nine new specs and the gate results | You need the reasoning and the numbers behind a 2026-11-12 documentation change | `docs/evidence/2026-11-12/documentation-corrective-pass.md` |
 | 2026-11-12 correctness fixes — the stale external-tools assertion, the unreachable caption format code, the streaming export's re-opened noise-gate tail, and the SIMD prefix defect they sit beside | You need the evidence behind a 2026-11-12 correctness change | `docs/evidence/2026-11-12/correctness-and-simd-fixes.md` |
+| 2026-11-14 Linux viewer texture lifetime — the Debian viewer that read `Viewer texture unavailable` because the plugin anchored its state to a registrar the registrant drops immediately, and the journey step that now proves a picture reached the panel | You are asking why Linux showed no picture, or changing the viewer texture plugin | `docs/evidence/2026-11-14/linux-viewer-texture-lifetime.md` |
 | 2026-11-13 timeline scroll bar and journey drift — a controllerless Scrollbar that asserted on every clip click, and a journey that could no longer reach the sound fields it was written for | You are changing the timeline's scroll views, or asking why a clip click raised framework errors | `docs/evidence/2026-11-13/timeline-scrollbar-and-journey-drift.md` |
 | 2026-11-13 UI journeys on macOS — four real-app journeys at the closing revision, plus an independent probe and two extracted frames of the exported file | You need to know whether a person could use the thing, not whether a gate passed | `docs/evidence/2026-11-13/ui-journeys-macos.md` |
 | 2026-11-13 mission status — one row per mission requirement with its verdict, the evidence behind it, and the exact thing missing where the verdict is not PASS | You need the current state of the continuation pass, or you are checking a claim that a gate was green | `docs/evidence/2026-11-13/mission-status.md` |

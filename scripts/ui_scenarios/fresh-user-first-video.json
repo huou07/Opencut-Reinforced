@@ -103,6 +103,17 @@
       }
     },
     {
+      "op": "wait_key",
+      "key_regex": "^or-viewer-texture-[0-9]+$",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "text": "Viewer texture unavailable"
+      }
+    },
+    {
       "op": "wait_label",
       "label_regex": "Video track V1, 1 clip",
       "budget_ms": 20000

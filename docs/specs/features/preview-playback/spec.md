@@ -63,7 +63,13 @@ deadlocking.
   fresh generation, and frames from a stale revision or generation are rejected.
 - **R10** The viewer MUST present frames in a bounded pixel-buffer texture; frame
   bytes and GPU handles MUST NOT cross into Dart (see
-  [architecture/spec.md](../../architecture/spec.md) R13/R14).
+  [architecture/spec.md](../../architecture/spec.md) R13/R14). A host whose
+  native texture adapter is registered MUST keep that registration for the life
+  of the engine's messenger: a plugin that anchors its state to the
+  `FlPluginRegistrar` loses both the texture and its channel handler as soon as
+  `fl_register_plugins` returns, because the generated registrant holds that
+  registrar in a `g_autoptr`. The panel MUST NOT report a missing picture as an
+  idle viewer.
 - **R11** Transport controls MUST be identical in the viewer header and in full
   screen, and MUST be reachable by keyboard.
 - **R12** At 30 fps the transport MUST hold the sequence rate on every release
@@ -165,6 +171,7 @@ the numbers there are the current basis, not a permanent target.
 | AC7 | `crates/or_media/tests/software_decode.rs::cancelled_software_video_seek_returns_before_opening_media` | integration |
 | AC8 | `crates/or_app_bridge/src/preview.rs::a_canvas_exports_at_its_exact_size`; `apps/or_app/test/widget_test.dart` | unit + widget |
 | AC9 | `python3 scripts/or_ui.py run scripts/ui_scenarios/playback-pacing.json` (release build, `OR_PACING_LOG`) | journey |
+| R10 (texture lifetime) | `scripts/ui_scenarios/fresh-user-first-video.json` steps 18–19 (`wait_key ^or-viewer-texture-[0-9]+$`, `expect_absent Viewer texture unavailable`); proven red on Debian with `packages/or_viewer_texture/linux/or_viewer_texture_plugin.cc` reverted | journey |
 | P1–P3 | `scripts/ui_scenarios/performance-profiles.json` on each host | journey |
 
 ## Non-goals and rejected alternatives

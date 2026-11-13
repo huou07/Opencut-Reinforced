@@ -1,6 +1,6 @@
 # Feature — Preview and Playback
 
-Last reviewed: 2026-11-01
+Last reviewed: 2026-11-14
 
 Scope: the viewer and transport — seek, scrub, play/pause, frame step, and the
 timing contract they obey.
@@ -48,6 +48,13 @@ Decode and presentation are bounded and cancel-aware: a newer request replaces a
 obsolete one, a backward request seeks, and an explicit seek starts a fresh
 generation. Frames from a stale revision or generation are rejected. See
 [architecture/realtime-plane.md](../architecture/realtime-plane.md).
+
+The picture reaches the panel through a native pixel-buffer texture, so the
+adapter's lifetime is part of the contract: on Linux the plugin keeps its state
+on the engine's binary messenger, because a registrar-anchored state is torn down
+as soon as the generated registrant returns and the panel then reads
+`Viewer texture unavailable` for the whole session. Measured and fixed
+2026-11-14 — [evidence](../evidence/2026-11-14/linux-viewer-texture-lifetime.md).
 
 ## Evidence
 
