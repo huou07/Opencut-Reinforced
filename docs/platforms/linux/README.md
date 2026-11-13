@@ -1,6 +1,6 @@
 # Linux — platform notes
 
-Last reviewed: 2026-11-13
+Last reviewed: 2026-11-14
 
 Scope: what is specific to running and shipping Opencut Reinforced on Linux
 (Debian/Ubuntu amd64 as the release target) — toolchain, `.deb` and Flatpak
@@ -26,6 +26,13 @@ environment gaps. Commands are in
 - **GPU session.** Evidence that claims GPU behaviour needs a real compositor:
   headless Weston on the UHD 770. `xvfb-run` with `LIBGL_ALWAYS_SOFTWARE=1` is a
   software path and must never be presented as GPU evidence.
+- **Plugin state lifetime.** The generated registrant holds each plugin's
+  `FlPluginRegistrar` in a `g_autoptr` and drops it when `fl_register_plugins`
+  returns, so a plugin that anchors long-lived state to the registrar is torn
+  down before the first frame. `packages/or_viewer_texture` anchors to the
+  engine's binary messenger for this reason; anything else that registers a
+  texture or a channel must do the same. See
+  [evidence](../../evidence/2026-11-14/linux-viewer-texture-lifetime.md).
 - **Lane lock.** The native UI lane holds `/tmp/aeh-native-ui-<uid>.lock`. A killed
   lane can leave a child holding it; find the holder with `fuser` and let it exit,
   never delete the lock.
