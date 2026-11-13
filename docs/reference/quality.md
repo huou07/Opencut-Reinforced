@@ -362,7 +362,22 @@ change:
   wall clock on a machine also running a UI sweep, so it is recorded rather than
   acted on, and the p50 is the number to compare.
 
-### Per-layer compositor cost, measured before changing it (2026-11-14)
+### A cached title costs no key (2026-11-14)
+
+A text layer is identical for many consecutive frames, and the preview budget is
+16.7 ms, so the cached path matters more than the drawing path. The cache lookup
+used to build a `TextCacheKey` — a `String` plus a `Vec<(usize, usize, TextColor)>`
+— on every layer of every frame merely to compare against the stored keys. The key
+now compares against the entry in place (`TextCacheKey::matches`) and is only
+built on a miss, where the insert needs it anyway.
+
+The rasterizer's own counters are the check: eight cached calls at 320x180 leave
+`rasterized` unchanged and advance `lookups` by eight, and a different title still
+draws exactly once. Test:
+`crates/or_render/src/text.rs` →
+`a_cached_title_is_never_drawn_twice_and_a_miss_still_draws`.
+
+## Per-layer compositor cost, measured before changing it (2026-11-14)
 
 - **Question.** A read-only review called the compositor's per-layer 64-byte
   uniform buffer and its bind group a per-frame waste (one buffer creation and
