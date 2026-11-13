@@ -94,17 +94,33 @@ or recovery status --file recovery-candidate.orproj
   Without them a journey could only prove what the *UI says* about saving, never
   that a file is or is not on disk.
 
+## Three-host result
+
+Each journey was run on the real app on all three hosts at `e6d367f2`:
+
+| Journey | macOS | Debian | Windows |
+|---|---|---|---|
+| `autosave-checkpoint` | PASS (30 steps) | PASS (30) | PASS (30) |
+| `recovery-apply` | PASS (23) | PASS (23) | PASS (23) |
+| `recovery-discard` | PASS (15) | PASS (15) | PASS (15) |
+
+The Debian runs used headless Weston on the real GPU and the Windows runs went
+through a scheduled task in the interactive desktop session, as
+`docs/operations/ui-harness.md` requires. Reports: `/tmp/or-as4`, `/tmp/ui-ev-as`;
+`/tmp/or-rec4`, `/tmp/ui-ev-rec`; `/tmp/or-rec5`, `/tmp/ui-ev-rec2`;
+`C:\Users\hp\ui-ev-autosave`, `ui-ev-rec`, `ui-ev-recdiscard`.
+
 ## Limits of this evidence
 
-- macOS only so far; the Debian and Windows runs are recorded separately in the
-  three-host table when they land.
 - The journey waits for the real 30-second autosave interval rather than
   shortening it, so `autosave-checkpoint` takes about 40 s of wall clock. A
-  shortened interval would test a different code path than the one a person
-  runs.
+  shortened interval would test a different code path than the one a person runs.
 - The recovery dialogs are asserted by their text and their buttons, not by
   keyboard dismissal; the Escape path through a modal is covered by
   `scripts/ui_scenarios/shortcut-sheet.json`.
+- The journeys assert the sidecar's presence and absence by name. They do not
+  compare the saved file's bytes before and after, which
+  `crates/or_core/tests/project_storage.rs` does instead.
 
 ## The Windows gate caught a second gap in the same window
 
