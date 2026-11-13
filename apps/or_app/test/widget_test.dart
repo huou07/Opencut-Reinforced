@@ -507,8 +507,15 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('timeline-clip-layout-clip')));
     await tester.pumpAndSettle();
 
+    // The bar is found through the scroll view it wraps: which `Scrollbar` is
+    // first in the tree depends on how many auto-wrapped scroll views the
+    // platform's ScrollBehavior adds, and that differs per host.
+    final scroller = find.byKey(const ValueKey('timeline-vertical-scroll'));
+    expect(scroller, findsOneWidget);
     final vertical = tester
-        .widget<Scrollbar>(find.byType(Scrollbar).first)
+        .widget<Scrollbar>(
+          find.ancestor(of: scroller, matching: find.byType(Scrollbar)).first,
+        )
         .controller;
     expect(
       vertical,

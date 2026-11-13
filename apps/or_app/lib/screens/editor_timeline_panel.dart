@@ -774,6 +774,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   // cannot be scrolled with the bar.
                   controller: _verticalController,
                   child: SingleChildScrollView(
+                    key: const ValueKey('timeline-vertical-scroll'),
                     controller: _verticalController,
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
