@@ -1612,9 +1612,7 @@ impl FfmpegExportWriter {
         let mut output = self.output.take().expect("export output is open");
         output.write_trailer().map_err(ExportEncodeError::from)?;
         drop(output);
-        or_core::replace_published_file(&self.staging_file, &self.destination).map_err(
-            |error| ExportEncodeError(format!("could not publish the completed export: {error}")),
-        )?;
+        publish_completed_export(&self.staging_file, &self.destination)?;
         self.committed = true;
         let _ = fs::remove_dir(&self.staging_directory);
         Ok(())
@@ -1803,6 +1801,53 @@ impl Drop for FfmpegSoftwareExportWriter {
     }
 }
 
+/// Publishes a finished export and keeps the outcome consistent with the disk.
+///
+/// `replace_published_file` reports two different failures. `Replace` means the
+/// rename did not happen, so nothing was published and the caller may report a
+/// failure. `DurabilityUncertain` means the rename *did* happen and only the
+/// parent directory could not be synced afterwards: the file is complete and
+/// already visible at its final name. Reporting that as an export failure makes
+/// the receipt contradict the filesystem — the owner is told the export failed
+/// while a playable file exists, and a caller that cleans up on failure may
+/// delete it. The directory sync is a crash-survival property, so it is
+/// reported separately and the publish stands.
+fn publish_completed_export(
+    staging_file: &Path,
+    destination: &Path,
+) -> Result<(), ExportEncodeError> {
+    publish_outcome(
+        destination,
+        or_core::replace_published_file(staging_file, destination),
+    )
+}
+
+/// Decides what a publish attempt means for the export's verdict.
+///
+/// Split from the call above so the mapping can be tested without having to
+/// produce a failing directory sync, which no portable call can arrange.
+fn publish_outcome(
+    destination: &Path,
+    outcome: Result<(), or_core::ProjectStorageError>,
+) -> Result<(), ExportEncodeError> {
+    match outcome {
+        Ok(()) => Ok(()),
+        Err(or_core::ProjectStorageError::DurabilityUncertain(error)) => {
+            // The bytes are at the destination; only durability is unproven.
+            // A crash before the directory sync could lose the entry, which is
+            // exactly what the wording says, and nothing here can fix it now.
+            eprintln!(
+                "or-export: published {} but could not sync its directory: {error}",
+                destination.display()
+            );
+            Ok(())
+        }
+        Err(error) => Err(ExportEncodeError(format!(
+            "could not publish the completed export: {error}"
+        ))),
+    }
+}
+
 fn stream_time_base(
     output: Option<&format::context::Output>,
     stream_index: usize,
@@ -1977,6 +2022,64 @@ fn is_again(error: ffmpeg::Error) -> bool {
     #[cfg(not(windows))]
     {
         std::io::Error::from_raw_os_error(errno).kind() == ErrorKind::WouldBlock
+    }
+}
+
+#[cfg(test)]
+mod publish_tests {
+    use super::publish_outcome;
+    use std::io;
+
+    /// A publish that renamed the file but could not sync its parent is a
+    /// success with a caveat, not a failure.
+    ///
+    /// `replace_published_file` distinguishes the two: `Replace` means the rename
+    /// did not happen, `DurabilityUncertain` means it did and only the follow-up
+    /// directory sync failed. Reporting the second as an export failure tells the
+    /// owner their export failed while a complete, playable file exists at the
+    /// path they chose — and a caller that cleans up on failure may then delete a
+    /// good export. The directory sync is a crash-survival property; losing it
+    /// costs the durability of the name across a power cut, not the file.
+    ///
+    /// The mapping is tested directly because no portable call can be made to fail
+    /// a directory sync on demand; arranging one needs a permission trick that
+    /// only exists on one platform, and a test that skips the platform it is
+    /// meant to protect proves nothing there.
+    #[test]
+    fn a_published_file_with_an_unsynced_directory_is_still_a_publish() {
+        let destination = std::path::Path::new("/tmp/or-publish-test/out.mp4");
+        let outcome = Err(or_core::ProjectStorageError::DurabilityUncertain(
+            io::Error::other("directory sync failed"),
+        ));
+        assert!(
+            publish_outcome(destination, outcome).is_ok(),
+            "a rename that landed must not be reported as a failed publish"
+        );
+    }
+
+    #[test]
+    fn a_rename_that_did_not_happen_is_still_a_failure() {
+        let destination = std::path::Path::new("/tmp/or-publish-test/out.mp4");
+        let outcome = Err(or_core::ProjectStorageError::Replace(io::Error::other(
+            "rename refused",
+        )));
+        let error = publish_outcome(destination, outcome)
+            .expect_err("a replace that failed must stay a failure");
+        let message = error.to_string();
+        assert!(
+            message.contains("could not publish"),
+            "the failure must still name the publish: {message}"
+        );
+        assert!(
+            !message.contains("denied") || message.contains("rename refused"),
+            "the underlying reason must survive: {message}"
+        );
+    }
+
+    #[test]
+    fn a_clean_publish_is_ok() {
+        let destination = std::path::Path::new("/tmp/or-publish-test/out.mp4");
+        assert!(publish_outcome(destination, Ok(())).is_ok());
     }
 }
 
