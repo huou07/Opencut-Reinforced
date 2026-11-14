@@ -114,6 +114,20 @@ pub fn rasterize_motion_frame_with_images(
     rasterize_with(frame, images, &mut text)
 }
 
+/// Rasterises a frame and reports where each node's ink landed.
+///
+/// The pixels are identical to [`rasterize_motion_frame`]; the extra answer is the
+/// box each node actually covered, which is what a scene audit needs. An authoring
+/// tool can then say "this label leaves the frame" or "this block sits in the
+/// subtitle band" without decoding a PNG and guessing thresholds.
+pub fn rasterize_motion_frame_with_ink(
+    frame: &MotionFrame,
+    images: &BTreeMap<String, MotionImage>,
+) -> Result<(RasterizedMotionFrame, BTreeMap<String, InkExtent>), MotionRasterError> {
+    let mut text = TextRasterizer::new();
+    rasterize_with_ink(frame, images, &mut text)
+}
+
 /// Rasterises one frame with a caller-owned text engine.
 ///
 /// A sequence keeps one engine per worker, so the bundled font database is loaded
@@ -125,6 +139,15 @@ fn rasterize_with(
     images: &BTreeMap<String, MotionImage>,
     text: &mut TextRasterizer,
 ) -> Result<RasterizedMotionFrame, MotionRasterError> {
+    let (frame, _ink) = rasterize_with_ink(frame, images, text)?;
+    Ok(frame)
+}
+
+fn rasterize_with_ink(
+    frame: &MotionFrame,
+    images: &BTreeMap<String, MotionImage>,
+    text: &mut TextRasterizer,
+) -> Result<(RasterizedMotionFrame, BTreeMap<String, InkExtent>), MotionRasterError> {
     let width = frame.canvas.width;
     let height = frame.canvas.height;
     if width == 0 || height == 0 || width.saturating_mul(height) > MAX_MOTION_CANVAS_PIXELS {
@@ -135,15 +158,26 @@ fn rasterize_with(
         width,
         height,
         pixels: vec![0; byte_len],
+        ink: Some(BTreeMap::new()),
+        drawing: None,
     };
     for instruction in &frame.instructions {
+        // Only a node that draws its own pixels is attributed; a group is a
+        // container, and charging its children's ink to it would report a box the
+        // author cannot act on.
+        canvas.drawing = Some(instruction.node_id.clone());
         draw_instruction(&mut canvas, text, instruction, images)?;
+        canvas.drawing = None;
     }
-    Ok(RasterizedMotionFrame {
-        width,
-        height,
-        pixels: canvas.pixels,
-    })
+    let ink = canvas.ink.take().unwrap_or_default();
+    Ok((
+        RasterizedMotionFrame {
+            width,
+            height,
+            pixels: canvas.pixels,
+        },
+        ink,
+    ))
 }
 
 use crate::text::TextRasterizer;
@@ -152,16 +186,27 @@ pub(crate) struct Canvas {
     width: u32,
     height: u32,
     pixels: Vec<u8>,
+    /// Set when the caller wants to know where each node's ink landed. `None`
+    /// for a plain render, so the ordinary path pays nothing for the question.
+    ink: Option<BTreeMap<String, InkExtent>>,
+    /// The node currently being drawn, so `blend` can attribute a pixel to it.
+    drawing: Option<String>,
 }
 
 impl Canvas {
     /// Source-over blend of one straight-alpha colour onto the canvas.
     pub(crate) fn blend(&mut self, x: i64, y: i64, color: [f64; 4]) {
-        if x < 0 || y < 0 || x >= self.width as i64 || y >= self.height as i64 {
-            return;
-        }
         let source_alpha = color[3].clamp(0.0, 1.0);
         if source_alpha <= 0.0 {
+            return;
+        }
+        let inside = x >= 0 && y >= 0 && x < self.width as i64 && y < self.height as i64;
+        // Recorded before the bounds check, so ink that falls outside the canvas
+        // is described instead of silently dropped.
+        if let (Some(ink), Some(node)) = (self.ink.as_mut(), self.drawing.as_ref()) {
+            ink.entry(node.clone()).or_default().grow(x, y, inside);
+        }
+        if !inside {
             return;
         }
         let offset = ((y as usize * self.width as usize) + x as usize) * 4;
@@ -181,6 +226,65 @@ impl Canvas {
             destination[channel] = (blended * 255.0).round().clamp(0.0, 255.0) as u8;
         }
         destination[3] = (out_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+    }
+}
+
+/// The axis-aligned box a node's ink actually covered, in canvas pixels.
+///
+/// This is the answer a scene author needs and an evaluated node box cannot give:
+/// the box a text node declares is a character-count estimate, so "does this
+/// title collide with that label" or "is anything in the subtitle band" cannot be
+/// answered from it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InkExtent {
+    /// Canvas pixels, signed: a node can reach past an edge, and where it lands
+    /// outside is the answer a scene audit needs. Clamping here would turn
+    /// "40 px past the right edge" into "ends exactly at the edge".
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+    /// Pixels inside the canvas the node touched. Zero means it drew nothing
+    /// visible at all — invisible, or entirely out of frame.
+    pub pixels: u32,
+    /// Pixels the node would have covered outside the canvas.
+    pub clipped_pixels: u32,
+}
+
+impl Default for InkExtent {
+    fn default() -> Self {
+        Self {
+            left: i32::MAX,
+            top: i32::MAX,
+            right: i32::MIN,
+            bottom: i32::MIN,
+            pixels: 0,
+            clipped_pixels: 0,
+        }
+    }
+}
+
+impl InkExtent {
+    fn grow(&mut self, x: i64, y: i64, inside: bool) {
+        let x = i32::try_from(x).unwrap_or(if x < 0 { i32::MIN } else { i32::MAX });
+        let y = i32::try_from(y).unwrap_or(if y < 0 { i32::MIN } else { i32::MAX });
+        self.left = self.left.min(x);
+        self.top = self.top.min(y);
+        self.right = self.right.max(x + 1);
+        self.bottom = self.bottom.max(y + 1);
+        if inside {
+            self.pixels = self.pixels.saturating_add(1);
+        } else {
+            self.clipped_pixels = self.clipped_pixels.saturating_add(1);
+        }
+    }
+
+    /// The box in canvas pixels, or `None` when the node drew nothing anywhere.
+    pub fn bounds(&self) -> Option<(i32, i32, i32, i32)> {
+        if self.left > self.right || self.top > self.bottom {
+            return None;
+        }
+        Some((self.left, self.top, self.right, self.bottom))
     }
 }
 
@@ -1653,5 +1757,99 @@ mod tests {
     #[test]
     fn rasterising_the_same_frame_twice_produces_identical_pixels() {
         assert_eq!(raster().pixels(), raster().pixels());
+    }
+}
+
+#[cfg(test)]
+mod ink_extent_tests {
+    use super::*;
+    use or_motion::{MotionScene, parse_motion_scene};
+
+    fn scene_with(nodes: serde_json::Value) -> MotionScene {
+        let value = serde_json::json!({
+            "format": "opencut-reinforced-motion-scene",
+            "schema_version": 1,
+            "scene_id": "11111111-1111-4111-8111-111111111111",
+            "name": "ink",
+            "duration": {"numerator": 1, "denominator": 1},
+            "canvas": {"width": 200, "height": 100},
+            "assets": [],
+            "nodes": nodes,
+            "animations": [],
+        });
+        parse_motion_scene(value.to_string().as_bytes()).expect("a valid probe scene")
+    }
+
+    fn text_node(id: &str, content: &str, x: f64, y: f64) -> serde_json::Value {
+        serde_json::json!({
+            "node_id": id,
+            "kind": "text",
+            "text": content,
+            "position": {"x": x, "y": y},
+            "font_size": 24,
+            "fill": {"red": 255, "green": 255, "blue": 255, "alpha": 255}
+        })
+    }
+
+    fn ink_of(scene: &MotionScene) -> BTreeMap<String, InkExtent> {
+        let frame =
+            or_motion::evaluate_scene(scene, or_core::RationalTime::new(0, 1).unwrap()).unwrap();
+        let (_canvas, ink) = rasterize_motion_frame_with_ink(&frame, &BTreeMap::new()).unwrap();
+        ink
+    }
+
+    #[test]
+    fn ink_reports_where_the_pixels_are_not_where_the_box_is() {
+        let scene = scene_with(serde_json::json!([text_node("t", "HELLO", 20.0, 20.0)]));
+        let ink = ink_of(&scene);
+        let extent = ink.get("t").expect("the text node drew something");
+        let (left, top, right, bottom) = extent.bounds().unwrap();
+        assert!(extent.pixels > 0, "the node painted pixels");
+        assert_eq!(extent.clipped_pixels, 0, "nothing left the canvas");
+        assert!(left >= 20 && top >= 20, "ink starts at the declared origin");
+        assert!(right > left && bottom > top, "the box is not empty");
+        // The declared box is a character-count estimate (5 x 24 x 0.56 = 67 px);
+        // real shaped ink for "HELLO" is wider, which is exactly why an audit needs
+        // the measurement instead of the estimate.
+        assert_ne!(
+            right - left,
+            (5.0 * 24.0 * 0.56) as i32,
+            "ink width is measured, not estimated"
+        );
+    }
+
+    #[test]
+    fn ink_outside_the_frame_is_reported_instead_of_clamped() {
+        // Text placed near the right edge paints where no pixel exists. Clamping
+        // would report "ends exactly at the edge", which reads as a clean fit.
+        let scene = scene_with(serde_json::json!([text_node("t", "BOOM", 190.0, 20.0)]));
+        let ink = ink_of(&scene);
+        let extent = ink.get("t").expect("some of the text is on canvas");
+        let (_, _, right, _) = extent.bounds().unwrap();
+        assert!(
+            right > 200,
+            "the ink box records the overflow past the 200 px canvas: {right}"
+        );
+        assert!(
+            extent.clipped_pixels > 0,
+            "pixels that fell outside are counted"
+        );
+    }
+
+    #[test]
+    fn a_node_that_draws_nothing_has_no_bounds() {
+        let scene = scene_with(serde_json::json!([serde_json::json!({
+            "node_id": "hidden",
+            "kind": "text",
+            "text": "GONE",
+            "position": {"x": 20, "y": 20},
+            "font_size": 24,
+            "opacity": 0.0,
+            "fill": {"red": 255, "green": 255, "blue": 255, "alpha": 255}
+        })]));
+        let ink = ink_of(&scene);
+        let extent = ink.get("hidden").copied().unwrap_or_default();
+        assert_eq!(extent.pixels, 0);
+        assert_eq!(extent.bounds(), None);
     }
 }

@@ -1322,6 +1322,133 @@ fn motion_node_kind_label(kind: or_motion::MotionNodeKind) -> &'static str {
 
 /// Prints the evaluated node boxes, which is how an agent reads a scene's
 /// composition instead of looking at a screenshot.
+/// One laid-out text block: where its ink landed and what it says.
+struct TextInk {
+    node_id: String,
+    /// `(left, top, right, bottom)` in canvas pixels, possibly reaching past an edge.
+    bounds: (i32, i32, i32, i32),
+    text: String,
+}
+
+/// What a scene audit asks about a laid-out frame, answered from ink and boxes.
+///
+/// Deliberately narrow: only what a viewer would notice and an author can act on.
+/// A background rectangle or a decorative glow reaches past every edge on purpose,
+/// so shape bleed is not a finding — reading text that leaves the frame, a visible
+/// text node that drew nothing, and two text blocks overlapping in the subtitle
+/// band are.
+fn scene_findings(
+    nodes: &[serde_json::Value],
+    canvas_width: u32,
+    canvas_height: u32,
+) -> Vec<serde_json::Value> {
+    let mut findings = Vec::new();
+    // The bottom tenth of the frame is where a caption track draws. A scene that
+    // puts readable text there fights the subtitle for the same pixels.
+    let band_top = f64::from(canvas_height) * 0.9;
+    let mut text_boxes: Vec<TextInk> = Vec::new();
+    for node in nodes {
+        let Some(id) = node.get("node_id").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let is_text = node.get("kind").and_then(serde_json::Value::as_str) == Some("text");
+        if node
+            .get("draws_nothing")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+        {
+            findings.push(json!({ "node_id": id, "kind": "draws_nothing" }));
+        }
+        let Some(ink) = node.get("ink").filter(|ink| !ink.is_null()) else {
+            continue;
+        };
+        let bounds = (
+            ink.get("left").and_then(serde_json::Value::as_i64),
+            ink.get("top").and_then(serde_json::Value::as_i64),
+            ink.get("right").and_then(serde_json::Value::as_i64),
+            ink.get("bottom").and_then(serde_json::Value::as_i64),
+        );
+        let (Some(left), Some(top), Some(right), Some(bottom)) = bounds else {
+            continue;
+        };
+        if !is_text {
+            continue;
+        }
+        let (left, top, right, bottom) = (
+            i32::try_from(left).unwrap_or(0),
+            i32::try_from(top).unwrap_or(0),
+            i32::try_from(right).unwrap_or(0),
+            i32::try_from(bottom).unwrap_or(0),
+        );
+        if ink
+            .get("inside_canvas")
+            .and_then(serde_json::Value::as_bool)
+            == Some(false)
+        {
+            findings.push(json!({
+                "node_id": id,
+                "kind": "text_clipped_by_frame",
+                "clipped_pixels": ink.get("clipped_pixels"),
+                "ink": { "left": left, "top": top, "right": right, "bottom": bottom },
+            }));
+        }
+        if f64::from(bottom) > band_top && top < canvas_height as i32 {
+            findings.push(json!({
+                "node_id": id,
+                "kind": "text_in_subtitle_band",
+                "band_top": band_top.round(),
+                "ink": { "left": left, "top": top, "right": right, "bottom": bottom },
+            }));
+        }
+        let text = node
+            .get("text")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        for other_ink in &text_boxes {
+            let TextInk {
+                node_id: other_id,
+                bounds: other,
+                text: other_text,
+            } = other_ink;
+            let overlap_x = left.max(other.0) < right.min(other.2);
+            let overlap_y = top.max(other.1) < bottom.min(other.3);
+            if overlap_x && overlap_y {
+                findings.push(json!({
+                    "node_id": id,
+                    "kind": "text_overlaps_text",
+                    "other_node_id": other_id,
+                    "texts": [text, other_text],
+                }));
+            }
+        }
+        text_boxes.push(TextInk {
+            node_id: id.to_owned(),
+            bounds: (left, top, right, bottom),
+            text,
+        });
+    }
+    let _ = canvas_width;
+    findings
+}
+
+/// Where each node's ink lands at [time], in canvas pixels.
+///
+/// Rasterises one transparent frame through the same renderer that draws the
+/// scene, which is the only way to know where a glyph, an arc or a rotated card
+/// actually put pixels. `Err` means the frame could not be drawn at all, and the
+/// caller reports boxes without ink rather than failing the query.
+fn scene_ink_at(
+    scene: &or_motion::MotionScene,
+    time: RationalTime,
+) -> Result<std::collections::BTreeMap<String, or_render::InkExtent>, ()> {
+    let frame = or_motion::evaluate_scene(scene, time).map_err(|_| ())?;
+    let images = or_render::load_motion_scene_images(scene, Path::new(".")).map_err(|_| ())?;
+    let (_canvas, ink) =
+        or_render::rasterize_motion_frame_with_ink(&frame, &images).map_err(|_| ())?;
+    Ok(ink)
+}
+
 fn run_motion_layout(args: &[OsString], json: bool) -> Result<String, CliError> {
     let options = Options::parse(args, &["--file", "--at"], &[], json)?;
     let scene = read_motion_scene(&options, json)?;
@@ -1346,14 +1473,74 @@ fn run_motion_layout(args: &[OsString], json: bool) -> Result<String, CliError> 
         ));
     }
     let boxes = or_motion::scene_node_boxes_at(&scene, time);
+    // Where the ink actually lands, measured from the same rasterizer that draws
+    // the frame. The declared box above is a character-count estimate, so it
+    // cannot answer "does this title leave the frame" or "does it sit in the
+    // subtitle band" — questions a scene audit has to ask.
+    let ink = scene_ink_at(&scene, time).unwrap_or_default();
+    let canvas_width = scene.canvas.width;
+    let canvas_height = scene.canvas.height;
     if json {
+        let nodes: Vec<serde_json::Value> = boxes
+            .into_iter()
+            .map(|node| {
+                let extent = ink.get(&node.node_id).copied();
+                let bounds = extent.and_then(|extent| extent.bounds());
+                // A node entirely outside the canvas can have ink the blend was
+                // never even asked to paint, so `pixels == 0` on its own is both
+                // "invisible" and "off screen". `clipped_pixels` separates them.
+                let clipped = extent.map(|extent| extent.clipped_pixels).unwrap_or(0);
+                let box_outside = node.position.x < 0.0
+                    || node.position.y < 0.0
+                    || node.position.x + node.size.width > f64::from(canvas_width)
+                    || node.position.y + node.size.height > f64::from(canvas_height);
+                let mut value = serde_json::to_value(&node).expect("a node box is serializable");
+                if let Some(object) = value.as_object_mut() {
+                    object.insert(
+                        "ink".to_owned(),
+                        match bounds {
+                            Some((left, top, right, bottom)) => json!({
+                                "left": left,
+                                "top": top,
+                                "right": right,
+                                "bottom": bottom,
+                                "pixels": extent.map(|extent| extent.pixels).unwrap_or(0),
+                                "clipped_pixels": clipped,
+                                "inside_canvas": left >= 0
+                                    && top >= 0
+                                    && right <= canvas_width as i32
+                                    && bottom <= canvas_height as i32,
+                            }),
+                            None => serde_json::Value::Null,
+                        },
+                    );
+                    object.insert("box_outside_canvas".to_owned(), json!(box_outside));
+                    // A text node that should be visible and drew nothing is a
+                    // defect. An intentionally transparent node is not: opacity
+                    // is how a scene hides something, so it is excluded.
+                    object.insert(
+                        "draws_nothing".to_owned(),
+                        json!(
+                            bounds.is_none()
+                                && clipped == 0
+                                && node.kind == or_motion::MotionNodeKind::Text
+                                && node.opacity > 0.0
+                                && !node.text.trim().is_empty()
+                        ),
+                    );
+                }
+                value
+            })
+            .collect();
+        let findings = scene_findings(&nodes, canvas_width, canvas_height);
         return Ok(json_string(json!({
             "scene_id": scene.scene_id,
             "name": scene.name,
             "at": rational_value(time),
             "canvas": scene.canvas,
-            "node_count": boxes.len(),
-            "nodes": boxes,
+            "node_count": nodes.len(),
+            "nodes": nodes,
+            "findings": findings,
         })));
     }
     let mut lines = vec![format!(
@@ -1948,10 +2135,72 @@ fn read_motion_scene(options: &Options, json: bool) -> Result<or_motion::MotionS
     or_motion::parse_motion_scene(&bytes).map_err(|error| CliError::motion(error, json))
 }
 
+/// Text a scene asks to draw that the bundled faces cannot render.
+///
+/// A scene is validated structurally, but a character with no glyph is not a
+/// structural fault: shaping substitutes `.notdef`, which draws no ink, so the
+/// scene stays "valid" and a `⋮` inside an on-screen formula silently leaves a
+/// gap. This is the question `motion validate` could not answer, and why the
+/// production scripts rasterised characters one at a time to find it.
+fn unrenderable_text(scene: &or_motion::MotionScene) -> Vec<serde_json::Value> {
+    let mut reports = Vec::new();
+    let mut rasterizer = or_render::TextRasterizer::new();
+    let text_layer = or_core::TextFormatting::default();
+    for node in &scene.nodes {
+        let Some(text) = node.text.as_deref() else {
+            continue;
+        };
+        let missing = rasterizer.uncovered_characters(text, text_layer);
+        if missing.is_empty() {
+            continue;
+        }
+        reports.push(serde_json::json!({
+            "node_id": node.node_id,
+            "text": text,
+            "characters": missing
+                .iter()
+                .map(|entry| serde_json::json!({
+                    "character": entry.character.to_string(),
+                    "code_point": entry.code_point,
+                }))
+                .collect::<Vec<_>>(),
+        }));
+    }
+    reports
+}
+
 fn run_motion_validate(args: &[OsString], json: bool) -> Result<String, CliError> {
     let options = Options::parse(args, &["--file"], &[], json)?;
     let scene = read_motion_scene(&options, json)?;
-    let validation = or_motion::validate_scene(&scene);
+    let mut validation = or_motion::validate_scene(&scene);
+    // A character the bundled faces cannot draw is a defect in the scene as
+    // written, not a rendering accident: shaping substitutes `.notdef`, which
+    // draws nothing, so the picture loses a character and the scene still looks
+    // structurally sound. Reported alongside the structural errors so `ok` and
+    // `errors` keep agreeing.
+    for entry in unrenderable_text(&scene) {
+        validation.ok = false;
+        validation.errors.push(or_motion::MotionDiagnostic {
+            code: "MOTION_UNRENDERABLE_TEXT".to_owned(),
+            path: format!(
+                "nodes[{}]",
+                entry.get("node_id").and_then(|v| v.as_str()).unwrap_or("?")
+            ),
+            message: format!(
+                "{} would draw nothing: {} is not in the bundled Inter or Be Vietnam Pro faces",
+                entry.get("text").and_then(|v| v.as_str()).unwrap_or("?"),
+                entry
+                    .get("characters")
+                    .and_then(|v| v.as_array())
+                    .map(|characters| characters
+                        .iter()
+                        .filter_map(|c| c.get("code_point").and_then(|v| v.as_str()))
+                        .collect::<Vec<_>>()
+                        .join(", "))
+                    .unwrap_or_default()
+            ),
+        });
+    }
     if json {
         return Ok(json_string(
             serde_json::to_value(&validation).expect("validation is serializable"),

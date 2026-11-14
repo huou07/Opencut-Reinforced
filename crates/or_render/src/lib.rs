@@ -4411,15 +4411,17 @@ mod motion_image;
 mod text;
 pub mod trace;
 pub use motion::{
-    MAX_MOTION_CANVAS_PIXELS, MAX_MOTION_FRAMES, MotionRasterError, MotionSequenceError,
+    InkExtent, MAX_MOTION_CANVAS_PIXELS, MAX_MOTION_FRAMES, MotionRasterError, MotionSequenceError,
     RasterizedMotionFrame, encode_png, for_each_motion_frame, for_each_motion_frame_with_images,
-    rasterize_motion_frame, rasterize_motion_frame_with_images,
+    rasterize_motion_frame, rasterize_motion_frame_with_images, rasterize_motion_frame_with_ink,
 };
 pub use motion_image::{
     MAX_MOTION_IMAGE_BYTES, MAX_MOTION_IMAGE_PIXELS, MotionImage, MotionImageError,
     decode_motion_image, load_motion_scene_images,
 };
-pub use text::{RenderScale, TextInkBounds, TextRasterError, TextRasterizer, TextRasterizerStats};
+pub use text::{
+    MissingGlyph, RenderScale, TextInkBounds, TextRasterError, TextRasterizer, TextRasterizerStats,
+};
 
 #[cfg(test)]
 mod readback_probe {

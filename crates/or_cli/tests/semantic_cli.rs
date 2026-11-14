@@ -4215,3 +4215,174 @@ fn headless_project_create_refuses_to_replace_a_project() {
         "the existing project is left untouched"
     );
 }
+
+/// A scene audit has to answer "does this text leave the frame / sit in the
+/// subtitle band / collide with another label". The declared node box cannot
+/// answer it: a text box is a character-count estimate. `motion layout` now
+/// measures the ink the same rasteriser draws, so the audit stops decoding PNGs.
+#[test]
+fn motion_layout_measures_ink_beside_the_declared_box() {
+    let directory = TestDirectory::new();
+    let scene_path = directory.0.join("audit.ormotion.json");
+    let scene = serde_json::json!({
+        "format": "opencut-reinforced-motion-scene",
+        "schema_version": 1,
+        "scene_id": "55555555-5555-4555-8555-555555555555",
+        "name": "audit probe",
+        "duration": {"numerator": 1, "denominator": 1},
+        "canvas": {"width": 400, "height": 120},
+        "assets": [],
+        "nodes": [
+            {"node_id": "inside", "kind": "text", "text": "OK",
+             "position": {"x": 20, "y": 20}, "font_size": 24,
+             "fill": {"red": 255, "green": 255, "blue": 255, "alpha": 255}},
+            {"node_id": "band", "kind": "text", "text": "SUBTITLE",
+             "position": {"x": 20, "y": 96}, "font_size": 24,
+             "fill": {"red": 255, "green": 255, "blue": 255, "alpha": 255}},
+            {"node_id": "clash", "kind": "text", "text": "WORLD",
+             "position": {"x": 30, "y": 26}, "font_size": 24,
+             "fill": {"red": 255, "green": 255, "blue": 255, "alpha": 255}},
+            {"node_id": "hidden", "kind": "text", "text": "GONE",
+             "position": {"x": 200, "y": 20}, "font_size": 24, "opacity": 0.0,
+             "fill": {"red": 255, "green": 255, "blue": 255, "alpha": 255}}
+        ],
+        "animations": []
+    });
+    fs::write(&scene_path, serde_json::to_vec(&scene).unwrap()).unwrap();
+
+    let (layout, _) = json_success(path_args(
+        &["motion", "layout"],
+        "--file",
+        &scene_path,
+        &["--at", "0/1", "--json"],
+    ));
+    let nodes = layout["nodes"].as_array().unwrap();
+    let by_id = |id: &str| {
+        nodes
+            .iter()
+            .find(|node| node["node_id"] == id)
+            .unwrap_or_else(|| panic!("{id} is in the layout"))
+            .clone()
+    };
+
+    let inside = by_id("inside");
+    assert!(
+        inside["ink"]["pixels"].as_u64().unwrap() > 0,
+        "a drawn node reports its ink"
+    );
+    assert_eq!(inside["ink"]["clipped_pixels"], 0);
+    assert_eq!(inside["ink"]["inside_canvas"], true);
+    assert_eq!(inside["draws_nothing"], false);
+    assert_ne!(
+        inside["size"]["width"],
+        inside["ink"]["right"].as_i64().unwrap() - inside["ink"]["left"].as_i64().unwrap(),
+        "ink is measured, not the character-count estimate"
+    );
+
+    // A node past the bottom edge records the overflow rather than clamping to it.
+    let band = by_id("band");
+    assert_eq!(band["ink"]["inside_canvas"], false);
+    assert!(
+        band["ink"]["clipped_pixels"].as_u64().unwrap() > 0,
+        "pixels below the frame are counted"
+    );
+    assert!(
+        band["ink"]["bottom"].as_i64().unwrap() > 120,
+        "the ink box reaches past the 120 px canvas"
+    );
+
+    // An intentionally transparent node is not a defect; an invisible one is.
+    let hidden = by_id("hidden");
+    assert!(hidden["ink"].is_null());
+    assert_eq!(hidden["draws_nothing"], false);
+
+    let findings = layout["findings"].as_array().unwrap();
+    let kinds = |id: &str| -> Vec<String> {
+        findings
+            .iter()
+            .filter(|finding| finding["node_id"] == id)
+            .map(|finding| finding["kind"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert!(kinds("band").contains(&"text_clipped_by_frame".to_owned()));
+    assert!(kinds("band").contains(&"text_in_subtitle_band".to_owned()));
+    assert!(
+        kinds("clash").contains(&"text_overlaps_text".to_owned()),
+        "two text blocks on the same pixels are named: {findings:?}"
+    );
+    assert!(kinds("inside").is_empty(), "a clean node has no findings");
+}
+
+/// A character the bundled faces cannot draw is not a rendering accident to be
+/// found by rendering: shaping substitutes `.notdef`, which paints nothing, so the
+/// picture silently loses the character. The production scripts rasterised each
+/// character separately to catch it. `motion validate` answers it directly.
+#[test]
+fn motion_validate_names_text_the_bundled_faces_cannot_draw() {
+    let directory = TestDirectory::new();
+    let scene_path = directory.0.join("glyph.ormotion.json");
+    let scene = serde_json::json!({
+        "format": "opencut-reinforced-motion-scene",
+        "schema_version": 1,
+        "scene_id": "44444444-4444-4444-8444-444444444444",
+        "name": "glyph probe",
+        "duration": {"numerator": 1, "denominator": 1},
+        "canvas": {"width": 400, "height": 120},
+        "assets": [],
+        "nodes": [
+            {"node_id": "formula", "kind": "text", "text": "AB\u{22ee}CD",
+             "position": {"x": 20, "y": 20}, "font_size": 48,
+             "fill": {"red": 255, "green": 255, "blue": 255, "alpha": 255}},
+            {"node_id": "vietnamese", "kind": "text", "text": "M\u{1ed8}T C\u{c1}I T\u{ca}N",
+             "position": {"x": 20, "y": 80}, "font_size": 24,
+             "fill": {"red": 255, "green": 255, "blue": 255, "alpha": 255}}
+        ],
+        "animations": []
+    });
+    fs::write(&scene_path, serde_json::to_vec(&scene).unwrap()).unwrap();
+
+    let (validation, _) = json_success(path_args(
+        &["motion", "validate"],
+        "--file",
+        &scene_path,
+        &["--json"],
+    ));
+    assert_eq!(
+        validation["ok"], false,
+        "a scene that would lose a character is not valid: {validation}"
+    );
+    let errors = validation["errors"].as_array().unwrap();
+    let glyph_error = errors
+        .iter()
+        .find(|error| error["code"] == "MOTION_UNRENDERABLE_TEXT")
+        .unwrap_or_else(|| panic!("the missing glyph is named: {errors:?}"));
+    assert_eq!(glyph_error["path"], "nodes[formula]");
+    assert!(
+        glyph_error["message"].as_str().unwrap().contains("U+22EE"),
+        "the message names the code point: {glyph_error}"
+    );
+    assert!(
+        !errors
+            .iter()
+            .any(|error| error["path"] == "nodes[vietnamese]"),
+        "Vietnamese is covered and must not be reported"
+    );
+
+    // The same scene on screen: the node that cannot draw is marked, and the ink
+    // of the one that can is measured.
+    let (layout, _) = json_success(path_args(
+        &["motion", "layout"],
+        "--file",
+        &scene_path,
+        &["--at", "0/1", "--json"],
+    ));
+    let nodes = layout["nodes"].as_array().unwrap();
+    let vietnamese = nodes
+        .iter()
+        .find(|node| node["node_id"] == "vietnamese")
+        .unwrap();
+    assert!(
+        vietnamese["ink"]["pixels"].as_u64().unwrap() > 0,
+        "covered text draws ink"
+    );
+}

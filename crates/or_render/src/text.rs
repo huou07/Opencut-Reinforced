@@ -1089,3 +1089,140 @@ mod tests {
         );
     }
 }
+
+/// One character a scene asked to draw that the bundled faces cannot render.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MissingGlyph {
+    /// The character, as the scene wrote it.
+    pub character: char,
+    /// `U+XXXX` for the character, so a log line names the code point even when
+    /// the terminal cannot display it.
+    pub code_point: String,
+}
+
+impl MissingGlyph {
+    fn new(character: char) -> Self {
+        Self {
+            character,
+            code_point: format!("U+{:04X}", character as u32),
+        }
+    }
+}
+
+impl fmt::Display for MissingGlyph {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "'{}' ({}) has no glyph in the bundled faces, so it draws nothing",
+            self.character, self.code_point
+        )
+    }
+}
+
+impl TextRasterizer {
+    /// Reports every character of [text] the bundled faces cannot draw, in order
+    /// and without duplicates.
+    ///
+    /// A missing glyph is silent by construction: shaping substitutes the font's
+    /// `.notdef` (glyph 0), which draws no ink, so a `\u{22EE}` inside a title
+    /// leaves a gap and nothing reports it. The check shapes the same text the
+    /// rasterizer would shape and reads the glyph ids the shaper chose, so it
+    /// cannot disagree with what rendering draws.
+    pub fn uncovered_characters(
+        &mut self,
+        text: &str,
+        formatting: TextFormatting,
+    ) -> Vec<MissingGlyph> {
+        let mut missing = Vec::new();
+        if text.is_empty() {
+            return missing;
+        }
+        let metrics = Metrics::new(
+            formatting.size_milli_points as f32 / 1_000.0,
+            formatting.size_milli_points as f32 / 1_000.0
+                * f32::from(formatting.line_height_permille.max(1))
+                / 1_000.0,
+        );
+        let mut buffer = Buffer::new(&mut self.font_system, metrics);
+        let attrs = Attrs::new().weight(match formatting.weight {
+            TextWeight::Regular => Weight(400),
+            TextWeight::Medium => Weight(500),
+            TextWeight::Semibold => Weight(600),
+            TextWeight::Bold => Weight(700),
+        });
+        buffer.set_text(text, &attrs, Shaping::Advanced, None);
+        buffer.shape_until_scroll(&mut self.font_system, false);
+        for run in buffer.layout_runs() {
+            for glyph in run.glyphs {
+                if glyph.glyph_id != 0 {
+                    continue;
+                }
+                let Some(character) = run.text[glyph.start..glyph.end].chars().next() else {
+                    continue;
+                };
+                if character.is_whitespace() || character.is_control() {
+                    continue;
+                }
+                if missing
+                    .iter()
+                    .any(|entry: &MissingGlyph| entry.character == character)
+                {
+                    continue;
+                }
+                missing.push(MissingGlyph::new(character));
+            }
+        }
+        missing
+    }
+}
+
+#[cfg(test)]
+mod missing_glyph_tests {
+    use super::*;
+
+    fn formatting() -> TextFormatting {
+        TextFormatting {
+            size_milli_points: 48_000,
+            ..TextFormatting::default()
+        }
+    }
+
+    #[test]
+    fn a_character_the_bundled_faces_lack_is_reported() {
+        let mut rasterizer = TextRasterizer::new();
+        // U+22EE VERTICAL ELLIPSIS is not in Inter or Be Vietnam Pro. Rendering it
+        // draws nothing at all, so the only way to notice is to ask.
+        let missing = rasterizer.uncovered_characters("AB\u{22EE}CD", formatting());
+        assert_eq!(missing.len(), 1, "one character has no glyph: {missing:?}");
+        assert_eq!(missing[0].character, '\u{22EE}');
+        assert_eq!(missing[0].code_point, "U+22EE");
+    }
+
+    #[test]
+    fn covered_text_and_repeats_report_nothing_and_once() {
+        let mut rasterizer = TextRasterizer::new();
+        // Vietnamese is the reason Be Vietnam Pro ships at all.
+        assert!(
+            rasterizer
+                .uncovered_characters("MỘT CÁI TÊN · 01", formatting())
+                .is_empty(),
+            "the bundled faces cover Vietnamese and the interpunct"
+        );
+        let repeated = rasterizer.uncovered_characters("\u{22EE}\u{22EE}x\u{22EE}", formatting());
+        assert_eq!(
+            repeated.len(),
+            1,
+            "the same character is reported once: {repeated:?}"
+        );
+        assert!(
+            rasterizer.uncovered_characters("", formatting()).is_empty(),
+            "empty text asks nothing"
+        );
+        assert!(
+            rasterizer
+                .uncovered_characters("  \n\t ", formatting())
+                .is_empty(),
+            "whitespace is not a glyph anyone expects to see"
+        );
+    }
+}
