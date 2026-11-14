@@ -140,3 +140,31 @@ pinned by a test that was proven to fail without the fix:
 **Nine product defects and two tooling ones, plus the three P1s the review agents
 found in code this pass had already shipped.** Each fix carries its regression test
 and its evidence page; nothing here is a report-only entry.
+
+## Update — the defects the product-reality round added
+
+The continuation round drove the real app on all three hosts (the 94-media project
+`13.orproj`, fresh projects, and the committed journeys) and found six more, each
+reproduced, root-caused, fixed and pinned by a test proven to fail without the fix:
+
+| Defect | Class | Evidence |
+|---|---|---|
+| On Debian the viewer read `Viewer texture unavailable` for the whole session: the Linux plugin anchored its state to a registrar the generated registrant drops as soon as `fl_register_plugins` returns, so the texture was unregistered in the same millisecond it was created | **P1 platform** | [Linux viewer texture lifetime](../2026-11-14/linux-viewer-texture-lifetime.md), preview-playback R10 |
+| A save left its own autosave sidecar on disk, so reopening a cleanly saved project reported `A stale recovery checkpoint is present` | **P1 data trust** | [autosave and recovery journeys](../2026-11-14/autosave-and-recovery-journeys.md), project-lifecycle R3 |
+| Below 1100 px the top bar dropped both the save word and the export status: "is my work on disk" and "did the export finish" were a hue and a tooltip | **P1 UX** | [narrow-window states](../2026-11-14/narrow-window-states.md), workspace-ui R10b |
+| At a 200 % system text size the track header overflowed its fixed 58 px lane by 7 px on every editor frame | P2 layout | [large text and the track header](../2026-11-14/large-text-and-track-header.md), workspace-ui R10c |
+| A silent IPC client parked a Windows worker forever: the named-pipe server had no handshake deadline, so eight idle connections took all eight instances | **P1 availability (Windows)** | [autosave and recovery journeys](../2026-11-14/autosave-and-recovery-journeys.md#the-windows-gate-caught-a-second-gap-in-the-same-window), architecture R11 |
+| Undoing back to the saved picture still said `Unsaved`, because the dirty comparison included the revision counter — the only way back to Saved was to save again | **P1 data trust** | [undo to saved](../2026-11-14/undo-to-saved-is-saved.md), project-lifecycle R2a |
+
+Each row names the spec requirement it now satisfies and a test that fails without
+the fix: the Debian journey step (`wait_key ^or-viewer-texture-[0-9]+$`), the
+sidecar `expect_file`/`expect_no_file` pair, the 1024 px and 200 % journeys, the
+named-pipe deadline test, and the undo-to-saved journey with its unit and CLI
+twins.
+
+**Two harness defects were fixed in the same round, because a journey that cannot
+see a failure is worse than no journey.** `WidgetTester.tap` does not hit-test, so
+a tap through a modal barrier reported `ok` while acting on nothing; the harness now
+hit-tests every tap and refuses with `not_hittable`. And `scripts/fake_local_tts.py`
+is now committed, so the voiceover journey's precondition is reproducible instead of
+depending on a throwaway file.
