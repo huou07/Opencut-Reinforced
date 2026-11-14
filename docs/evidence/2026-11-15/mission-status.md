@@ -1,7 +1,7 @@
 # 2026-11-15 — the AI production workflow pass: what changed and what is still open
 
 Date: 2026-11-15
-Revision: `5e704556`, all three hosts synced, working trees clean
+Revision: `afdae2aa`, all three hosts synced, working trees clean
 Mission: make OR able to produce a long AI-narrated video **inside OR**, with no
 external baking and no scripts patching basic gaps.
 
@@ -53,7 +53,7 @@ as `assemble.flat-bake.mjs.retired` beside the new one.
 
 ## Three hosts
 
-At `5e704556`, working trees clean (Windows carries only its pre-existing
+At `afdae2aa`, working trees clean (Windows carries only its pre-existing
 gitignored `.cargo/`):
 
 | Lane | macOS M5 | Debian i5-13500T | Windows Core 5 120U |
