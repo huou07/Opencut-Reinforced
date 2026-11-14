@@ -74,7 +74,10 @@ tolerance rather than assumed equal.
   reported as a validation error naming the node and the code point. Shaping
   substitutes `.notdef` silently, so an unsupported character removes itself from
   the picture with no other symptom; the answer MUST come from the shaper that
-  draws the glyphs, not from a coverage table maintained beside it.
+  draws the glyphs, not from a coverage table maintained beside it. Every verb
+  that accepts a scene for use MUST apply the same check, and MUST refuse the
+  scene; a verb that draws a still MAY still draw it, because refusing would hide
+  the defect instead of showing it.
 
 ## Data model and invariants
 

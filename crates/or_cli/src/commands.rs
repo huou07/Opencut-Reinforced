@@ -961,7 +961,8 @@ fn run_motion_publish(args: &[OsString], json: bool) -> Result<String, CliError>
         }
         _ => unreachable!("exactly one input was required above"),
     };
-    let validation = or_motion::validate_scene(&scene);
+    let mut validation = or_motion::validate_scene(&scene);
+    crate::renderable::with_unrenderable_text(&scene, &mut validation);
     if !validation.ok {
         return Err(CliError::new(
             5,
@@ -2135,72 +2136,11 @@ fn read_motion_scene(options: &Options, json: bool) -> Result<or_motion::MotionS
     or_motion::parse_motion_scene(&bytes).map_err(|error| CliError::motion(error, json))
 }
 
-/// Text a scene asks to draw that the bundled faces cannot render.
-///
-/// A scene is validated structurally, but a character with no glyph is not a
-/// structural fault: shaping substitutes `.notdef`, which draws no ink, so the
-/// scene stays "valid" and a `⋮` inside an on-screen formula silently leaves a
-/// gap. This is the question `motion validate` could not answer, and why the
-/// production scripts rasterised characters one at a time to find it.
-fn unrenderable_text(scene: &or_motion::MotionScene) -> Vec<serde_json::Value> {
-    let mut reports = Vec::new();
-    let mut rasterizer = or_render::TextRasterizer::new();
-    let text_layer = or_core::TextFormatting::default();
-    for node in &scene.nodes {
-        let Some(text) = node.text.as_deref() else {
-            continue;
-        };
-        let missing = rasterizer.uncovered_characters(text, text_layer);
-        if missing.is_empty() {
-            continue;
-        }
-        reports.push(serde_json::json!({
-            "node_id": node.node_id,
-            "text": text,
-            "characters": missing
-                .iter()
-                .map(|entry| serde_json::json!({
-                    "character": entry.character.to_string(),
-                    "code_point": entry.code_point,
-                }))
-                .collect::<Vec<_>>(),
-        }));
-    }
-    reports
-}
-
 fn run_motion_validate(args: &[OsString], json: bool) -> Result<String, CliError> {
     let options = Options::parse(args, &["--file"], &[], json)?;
     let scene = read_motion_scene(&options, json)?;
     let mut validation = or_motion::validate_scene(&scene);
-    // A character the bundled faces cannot draw is a defect in the scene as
-    // written, not a rendering accident: shaping substitutes `.notdef`, which
-    // draws nothing, so the picture loses a character and the scene still looks
-    // structurally sound. Reported alongside the structural errors so `ok` and
-    // `errors` keep agreeing.
-    for entry in unrenderable_text(&scene) {
-        validation.ok = false;
-        validation.errors.push(or_motion::MotionDiagnostic {
-            code: "MOTION_UNRENDERABLE_TEXT".to_owned(),
-            path: format!(
-                "nodes[{}]",
-                entry.get("node_id").and_then(|v| v.as_str()).unwrap_or("?")
-            ),
-            message: format!(
-                "{} would draw nothing: {} is not in the bundled Inter or Be Vietnam Pro faces",
-                entry.get("text").and_then(|v| v.as_str()).unwrap_or("?"),
-                entry
-                    .get("characters")
-                    .and_then(|v| v.as_array())
-                    .map(|characters| characters
-                        .iter()
-                        .filter_map(|c| c.get("code_point").and_then(|v| v.as_str()))
-                        .collect::<Vec<_>>()
-                        .join(", "))
-                    .unwrap_or_default()
-            ),
-        });
-    }
+    crate::renderable::with_unrenderable_text(&scene, &mut validation);
     if json {
         return Ok(json_string(
             serde_json::to_value(&validation).expect("validation is serializable"),

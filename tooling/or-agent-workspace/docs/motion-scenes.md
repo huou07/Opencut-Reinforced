@@ -58,10 +58,22 @@ Validate before rendering:
 tools/or motion validate --file scenes/title.ormotion.json --json
 ```
 
+`tools/or motion validate` also refuses text the bundled Inter and Be Vietnam Pro
+faces cannot draw (`MOTION_UNRENDERABLE_TEXT`, naming the node and the code
+point). Shaping substitutes `.notdef` for a missing character and `.notdef` paints
+nothing, so the character disappears from the picture while the scene still looks
+sound. Do not check glyph coverage yourself: this is the same answer the publish
+path gives.
+
 `tools/or motion inspect` summarises nodes and animation counts;
 `tools/or motion layout --file ... --at 1/2 --json` lists every node's evaluated
-box (position, size, rotation, opacity, text, animated flag) at one exact time —
-this is how you read the composition, without a screenshot. `tools/or motion
+box (position, size, rotation, opacity, text, animated flag) at one exact time, and
+`ink` beside it — where the pixels actually landed, measured by the rasterizer, in
+signed canvas coordinates, with `clipped_pixels` for what fell outside and
+`draws_nothing` for a visible text node that painted nothing. `findings` rolls that
+up into `text_clipped_by_frame`, `text_in_subtitle_band` and
+`text_overlaps_text`. The declared box is a character-count estimate and cannot
+answer any of those questions, so read `ink` instead of measuring screenshots. `tools/or motion
 evaluate --file ... --at 1/2` shows the resolved paint instructions. Neither
 touches a project or the encoder. `tools/or motion render` rasterises one frame to
 a PNG when a still is enough. `tools/or motion from-code` writes a scene from a

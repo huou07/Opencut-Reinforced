@@ -2,6 +2,7 @@
 
 mod commands;
 mod mcp;
+mod renderable;
 
 use std::ffi::{OsStr, OsString};
 use std::process::ExitCode;

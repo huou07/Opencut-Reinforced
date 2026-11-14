@@ -819,7 +819,8 @@ impl Server {
             .map_err(|error| format!("the scene could not be read: {error}"))?;
         let scene = or_motion::parse_motion_scene(&bytes)
             .map_err(|error| format!("{}: {error}", error.code()))?;
-        let validation = or_motion::validate_scene(&scene);
+        let mut validation = or_motion::validate_scene(&scene);
+        crate::renderable::with_unrenderable_text(&scene, &mut validation);
         if !validation.ok {
             return Err(format!(
                 "the scene does not validate: {}",

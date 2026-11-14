@@ -4386,3 +4386,90 @@ fn motion_validate_names_text_the_bundled_faces_cannot_draw() {
         "covered text draws ink"
     );
 }
+
+/// Every verb that accepts a scene for use must refuse the same content, or an
+/// author validates one thing and ships another. A scene carrying a character the
+/// bundled faces cannot draw used to validate, publish and materialise: shaping
+/// dropped the character and every surface reported success.
+#[test]
+fn every_scene_authoring_verb_refuses_text_that_cannot_be_drawn() {
+    let directory = TestDirectory::new();
+    let scene_path = directory.0.join("unrenderable.ormotion.json");
+    let scene = serde_json::json!({
+        "format": "opencut-reinforced-motion-scene",
+        "schema_version": 1,
+        "scene_id": "33333333-3333-4333-8333-333333333333",
+        "name": "unrenderable",
+        "duration": {"numerator": 2, "denominator": 1},
+        "canvas": {"width": 640, "height": 360},
+        "assets": [],
+        "nodes": [
+            {"node_id": "formula", "kind": "text", "text": "2i\u{22ee}3",
+             "position": {"x": 40, "y": 40}, "font_size": 48,
+             "fill": {"red": 255, "green": 255, "blue": 255, "alpha": 255}}
+        ],
+        "animations": []
+    });
+    fs::write(&scene_path, serde_json::to_vec(&scene).unwrap()).unwrap();
+
+    // `motion validate` says no.
+    let (validation, _) = json_success(path_args(
+        &["motion", "validate"],
+        "--file",
+        &scene_path,
+        &["--json"],
+    ));
+    assert_eq!(validation["ok"], false, "{validation}");
+
+    // `motion render` still draws a frame: a still of a scene with a missing
+    // character is useful while fixing it, and refusing to draw would hide the
+    // defect instead of showing it.
+    let output = directory.0.join("frame.png");
+    let rendered = cli(path_args(
+        &["motion", "render"],
+        "--file",
+        &scene_path,
+        &[
+            "--at",
+            "0/1",
+            "--output",
+            output.to_str().unwrap(),
+            "--json",
+        ],
+    ));
+    assert!(
+        rendered.status.success(),
+        "a still of an unrenderable scene is still drawn: {rendered:?}"
+    );
+
+    // `motion publish` refuses it, at the authoring gate rather than after the
+    // picture is written.
+    // Publish validates before it attaches, so a descriptor that does not exist
+    // still reaches the gate — the refusal is about the content, not the session.
+    let unpublished = directory.0.join("no-such-descriptor.json");
+    let published = cli(path_args(
+        &["motion", "publish"],
+        "--scene",
+        &scene_path,
+        &[
+            "--attach",
+            unpublished.to_str().unwrap(),
+            "--no-library",
+            "--json",
+        ],
+    ));
+    assert_eq!(
+        published.status.code(),
+        Some(5),
+        "publish refuses unrenderable text: {published:?}"
+    );
+    let value: Value = serde_json::from_slice(&published.stdout).unwrap();
+    assert_eq!(value["error"]["code"], "MOTION_SCENE_INVALID");
+    assert!(
+        value["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("MOTION_UNRENDERABLE_TEXT"),
+        "the refusal names the diagnostic: {value}"
+    );
+}

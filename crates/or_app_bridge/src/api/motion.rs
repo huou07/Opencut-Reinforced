@@ -181,7 +181,38 @@ fn materialize_parsed_scene(
             output,
         );
     }
-    let validation = validate_scene(scene);
+    let mut validation = validate_scene(scene);
+    // A character the bundled faces lack draws nothing, so materialising it would
+    // write a picture with a character missing and report success. Refused here,
+    // where the author is still looking at the scene, with the code point named.
+    for node in &scene.nodes {
+        let Some(text) = node.text.as_deref() else {
+            continue;
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        let missing = or_render::TextRasterizer::new()
+            .uncovered_characters(text, or_core::TextFormatting::default());
+        if missing.is_empty() {
+            continue;
+        }
+        validation.ok = false;
+        validation.errors.push(or_motion::MotionDiagnostic {
+            code: "MOTION_UNRENDERABLE_TEXT".to_owned(),
+            path: format!("nodes[{}]", node.node_id),
+            message: format!(
+                "{} would draw nothing: {} {} not in the bundled faces",
+                text,
+                missing
+                    .iter()
+                    .map(|entry| entry.code_point.clone())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                if missing.len() == 1 { "is" } else { "are" },
+            ),
+        });
+    }
     if !validation.ok {
         let first = validation
             .errors
