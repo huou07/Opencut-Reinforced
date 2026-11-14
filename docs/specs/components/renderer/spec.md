@@ -185,7 +185,7 @@ reach 30 dB fails and loses its parity claim rather than getting a lower number.
 | AC9 | `crates/or_render/src/text.rs::a_title_covers_the_same_share_of_the_frame_at_two_render_sizes`, `::the_default_scale_draws_one_point_as_four_thirds_of_a_pixel`, `::a_malformed_composition_width_falls_back_to_unity_instead_of_dividing_by_zero`; `crates/or_app_bridge/src/preview.rs::the_text_scale_follows_the_composition_not_the_render_canvas`, `::a_short_side_export_scales_type_with_the_canvas` | unit |
 | AC10 | `crates/or_render/src/lib.rs::a_blur_conserves_a_white_glyphs_energy_instead_of_dimming_it`, `::a_blur_leaves_a_transparent_hole_transparent` | unit |
 | AC11 | `crates/or_render/tests/effect_golden_frames.rs::a_brightness_offset_moves_every_channel_by_its_stated_share_of_255`, `::contrast_pivots_around_mid_grey_and_saturation_leaves_grey_alone`, `::a_cross_dissolve_scales_alpha_and_a_fade_through_black_scales_colour`, `::a_wipe_reveals_from_the_left_when_entering_and_conceals_from_the_left_when_leaving`, `::the_effect_and_transition_frames_are_the_same_bytes_every_time` | integration (no GPU needed) |
-| AC12 | `crates/or_render/tests/effect_golden_frames.rs::an_effected_frame_survives_both_output_layouts_within_the_layout_floor` (55.40 dB measured on Metal) | integration (needs a real GPU) |
+| AC12 | `crates/or_render/tests/effect_golden_frames.rs::an_effected_frame_survives_both_output_layouts_within_the_layout_floor` (55.40 dB measured on Metal); `crates/or_render/tests/preview_export_parity.rs::a_transitioned_layer_is_the_same_picture_in_both_output_layouts` (all three kinds, both directions, at 0/50/100 % progress) | integration (needs a real GPU) |
 
 ## Non-goals and rejected alternatives
 

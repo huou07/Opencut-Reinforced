@@ -317,8 +317,14 @@ decision is made.
   agree within the 30 dB floor at each instant and that the picture follows the
   curve. Before it every parity lane compared two layouts of ONE still
   composition, so a path that ignored the animation and painted the rest pose
-  would have passed all of them; what remains open here is only the transition
-  comparison and the per-effect tolerance table.
+  would have passed all of them. **Transition parity is closed (2026-11-14)** by
+  `crates/or_render/tests/preview_export_parity.rs::a_transitioned_layer_is_the_same_picture_in_both_output_layouts`,
+  which runs all three kinds, entering and leaving, at 0 / 50 / 100 % progress
+  through the same `process_visual_rgba` the app calls, and asserts the two output
+  layouts agree at the 30 dB floor with the ink in the same place — plus that an
+  entering wipe and an entering cross dissolve actually reveal more of the frame as
+  they progress, which is the half a two-layout comparison cannot see. What remains
+  open here is only the per-effect tolerance table.
 - **Cost under load — partly closed 2026-11-13.** The noise gate was measured
   2026-11-12 on macOS, one-clip 3 s gated project through the mixer: mix mean
   0.004 ms at 18 dB against 0.003 ms at 0 dB, p99 0.006 against 0.005, zero

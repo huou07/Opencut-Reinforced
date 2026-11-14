@@ -18,10 +18,11 @@
 
 use or_core::{
     ClipAnimation, Crop, Keyframe, KeyframeEasing, KeyframeTrack, Opacity, ProjectDocument,
-    RationalTime, TextAlignment, TextColor, TextFormatting, TimeRange, Transform,
+    RationalTime, TextAlignment, TextColor, TextFormatting, TimeRange, Transform, TransitionKind,
 };
 use or_render::{
     Nv12Planes, RenderDevice, RenderScale, RenderSize, RgbaVideoLayer, TextRasterizer,
+    VisualTransition, process_visual_rgba,
 };
 use or_runtime::RenderSnapshot;
 use std::{
@@ -445,6 +446,128 @@ fn a_keyframed_layer_changes_the_picture_over_time_and_both_layouts_follow_it() 
         "the opacity change barely moved the picture: {first_luma:.2}, {mid_luma:.2}, \
          {last_luma:.2}"
     );
+}
+
+/// A transition is a per-pixel change to the layer before it is composited, so
+/// both output layouts must carry the same transitioned picture.
+///
+/// The lanes above compare two layouts of one still composition. A transition
+/// reaches the compositor through a different door — `process_visual_rgba`
+/// rewrites the RGBA bytes and the compositor then draws the rewritten layer — and
+/// nothing compared that rewritten layer between the two layouts. A path that
+/// applied the transition only on the RGBA readback, or that handed the NV12
+/// conversion the untransitioned source, would have passed every lane in the tree.
+///
+/// Three progress values per kind, because a transition is mostly interesting in
+/// the middle: at 0 % and 100 % it is a no-op, so those two alone would not notice
+/// a missing transition at all.
+#[test]
+fn a_transitioned_layer_is_the_same_picture_in_both_output_layouts() {
+    let renderer = match block_on(RenderDevice::new()) {
+        Ok(renderer) => renderer,
+        Err(error) => {
+            eprintln!("skipping transition parity: no usable wgpu adapter: {error}");
+            return;
+        }
+    };
+    let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
+    let snapshot = snapshot();
+    let untransitioned = text_layer_pixels();
+
+    let mut measured = Vec::new();
+    for kind in [
+        TransitionKind::CrossDissolve,
+        TransitionKind::FadeThroughBlack,
+        TransitionKind::Wipe,
+    ] {
+        for entering in [true, false] {
+            for progress in [0_u16, 5_000, 10_000] {
+                let pixels = process_visual_rgba(
+                    WIDTH,
+                    HEIGHT,
+                    &untransitioned,
+                    &[],
+                    &[VisualTransition {
+                        kind,
+                        visibility_basis_points: progress,
+                        entering,
+                    }],
+                )
+                .expect("transition");
+                let leaked: &'static [u8] = Box::leak(pixels.into_boxed_slice());
+                let layer = RgbaVideoLayer::new(WIDTH, HEIGHT, leaked).expect("layer");
+                let layers = [layer];
+                let rgba = renderer
+                    .render_rgba_layers(snapshot, size, &layers)
+                    .expect("rgba readback")
+                    .pixels()
+                    .to_vec();
+                let planes = renderer
+                    .render_rgba_layers_nv12(snapshot, size, &layers)
+                    .expect("nv12 readback");
+                let decoded = nv12_to_rgba(&planes);
+                let psnr = psnr(&rgba, &decoded);
+                assert!(
+                    psnr >= 30.0,
+                    "{kind:?} entering={entering} at {progress} basis points: the layouts \
+                     disagreed, PSNR {psnr:.2} dB"
+                );
+                // At 0 basis points a transition is doing its job by showing
+                // nothing, so there is no ink to locate; geometry is compared
+                // where the transition is actually revealing the picture.
+                if progress > 0 {
+                    let (rgba_x, rgba_y) = ink_centroid(&rgba);
+                    let (decoded_x, decoded_y) = ink_centroid(&decoded);
+                    assert!(
+                        (rgba_x - decoded_x).abs() <= 0.5 && (rgba_y - decoded_y).abs() <= 0.5,
+                        "{kind:?} entering={entering} at {progress}: ink moved between \
+                         layouts, rgba ({rgba_x:.2}, {rgba_y:.2}) vs nv12 ({decoded_x:.2}, \
+                         {decoded_y:.2})"
+                    );
+                }
+                measured.push((kind, entering, progress, mean_luma(&rgba)));
+            }
+        }
+    }
+
+    // A wipe must reveal more of the picture as it enters: the layer's ink covers
+    // a growing share of the frame, so the mean rises. A cross dissolve over black
+    // must get brighter for the same reason. Checking one of each keeps the
+    // assertion about what a transition DOES, not just that two layouts agree on
+    // doing nothing.
+    let wipe: Vec<(u16, f64)> = measured
+        .iter()
+        .filter(|(kind, entering, _, _)| *kind == TransitionKind::Wipe && *entering)
+        .map(|(_, _, progress, luma)| (*progress, *luma))
+        .collect();
+    assert!(
+        wipe[0].1 < wipe[1].1 && wipe[1].1 < wipe[2].1,
+        "an entering wipe did not reveal more of the frame: {wipe:?}"
+    );
+    let dissolve: Vec<(u16, f64)> = measured
+        .iter()
+        .filter(|(kind, entering, _, _)| *kind == TransitionKind::CrossDissolve && *entering)
+        .map(|(_, _, progress, luma)| (*progress, *luma))
+        .collect();
+    assert!(
+        dissolve[0].1 < dissolve[1].1 && dissolve[1].1 < dissolve[2].1,
+        "an entering cross dissolve did not get brighter: {dissolve:?}"
+    );
+}
+
+/// The untransitioned pixels of [`text_layer`], so a transition can rewrite them.
+fn text_layer_pixels() -> Vec<u8> {
+    let mut rasterizer = TextRasterizer::new();
+    rasterizer
+        .rasterize_spans_scaled(
+            "Preview\n= export",
+            &[],
+            text_formatting(),
+            WIDTH,
+            HEIGHT,
+            RenderScale::UNITY,
+        )
+        .expect("rasterize the parity frame")
 }
 
 /// Mean luma over a frame, the simplest honest measure of "how bright is this".
