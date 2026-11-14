@@ -177,3 +177,27 @@ The GUI journey reads the timeline through the accessibility tree and the
 screenshots. It does not click into 542 individual clips; the per-clip behaviour
 (select, move, trim, undo) is what the CLI section above drives, and both observe
 the same project.
+
+## The three hosts at this revision
+
+`cargo test --workspace` and `flutter test --no-pub` on each host, at `2a1eddfa`
+plus this pass's docs:
+
+| Lane | macOS M5 | Debian i5-13500T | Windows Core 5 120U |
+|---|---|---|---|
+| Rust discovered | 1 045 | 1 044 | 1 024 |
+| Rust passed | 1 012 | 1 011 | 991 |
+| Rust ignored | 33 | 33 | 33 |
+| Rust failed | 0 | 0 | 0 |
+| Flutter passed | 649 | 644 (+5 skipped) | 640 (+9 skipped) |
+
+The differences are `#[cfg]` and privilege, not lost coverage: Debian lacks the two
+macOS socket-path tests, Windows lacks 23 Unix-only tests and adds two
+Windows-only ones, and the Flutter skips are the macOS file picker, `say`, and
+four that need a privilege Windows withheld. The four new Rust tests on this page are
+discovered and passing on all three hosts.
+
+The full 317 s export was measured on macOS only. The mixer defect this page
+follows was in arithmetic shared by every platform, and the two-mixer parity test
+runs on all three, but the 9510-frame export itself was not re-run on Debian or
+Windows for this page.

@@ -1,6 +1,6 @@
 # Test Inventory and Strategy
 
-Last reviewed: 2026-11-14
+Last reviewed: 2026-11-15
 
 Scope: which layer proves which contract, and where the existing suites live.
 Phase-by-phase historical coverage records are in `docs/archive/legacy/TESTING.md`.
@@ -28,15 +28,15 @@ Phase-by-phase historical coverage records are in `docs/archive/legacy/TESTING.m
 
 ## Why the Flutter count differs per host
 
-All three hosts discover the same 647 tests. What differs is how many of them
+All three hosts discover the same 649 tests. What differs is how many of them
 skip, and the reason is host privilege, not lost assertions. Measured
-2026-11-14 by running the lane on each host and reading its own skip lines:
+2026-11-15 by running the lane on each host and reading its own skip lines:
 
 | Host | Discovered | Passed | Skipped | Why |
 |---|---|---|---|---|
-| macOS | 647 | 647 | 0 | — |
-| Debian | 647 | 642 | 5 | the macOS-only file picker and `say` tests |
-| Windows | 647 | 639 | 8 | those five, plus three that need a symlink |
+| macOS | 649 | 649 | 0 | — |
+| Debian | 649 | 644 | 5 | the macOS-only file picker and `say` tests |
+| Windows | 649 | 640 | 9 | those five, plus four that need a privilege Windows withheld |
 
 The five platform skips:
 
@@ -74,9 +74,9 @@ each host and diffing the sets, not by comparing totals:
 
 | Host | Tests discovered | Passed | Ignored | Source files absent |
 |---|---|---|---|---|
-| macOS | 1 034 | 1 001 | 33 | — |
-| Debian | 1 033 | 1 000 | 33 | 2 macOS socket-path tests |
-| Windows | 1 012 | 980 | 33 | 23 Unix-only tests, 2 Windows-only tests |
+| macOS | 1 045 | 1 012 | 33 | — |
+| Debian | 1 044 | 1 011 | 33 | 2 macOS socket-path tests |
+| Windows | 1 024 | 991 | 33 | 23 Unix-only tests, 2 Windows-only tests |
 
 Every host discovers 33 ignored tests, so the ignored set is identical and the
 whole difference is in what is compiled at all. (This table is re-taken at each
