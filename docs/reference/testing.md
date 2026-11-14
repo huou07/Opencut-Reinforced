@@ -74,14 +74,14 @@ each host and diffing the sets, not by comparing totals:
 
 | Host | Tests discovered | Passed | Ignored | Source files absent |
 |---|---|---|---|---|
-| macOS | 1 045 | 1 012 | 33 | — |
-| Debian | 1 044 | 1 011 | 33 | 2 macOS socket-path tests |
-| Windows | 1 024 | 991 | 33 | 23 Unix-only tests, 2 Windows-only tests |
+| macOS | 1 048 | 1 015 | 33 | — |
+| Debian | 1 047 | 1 014 | 33 | 2 macOS socket-path tests |
+| Windows | 1 027 | 994 | 33 | 23 Unix-only tests, 2 Windows-only tests |
 
 Every host discovers 33 ignored tests, so the ignored set is identical and the
 whole difference is in what is compiled at all. (This table is re-taken at each
-revision; the counts above are the tree as of 2026-11-14, after this pass added 35
-tests.) The diff is exact and short:
+revision; the counts above are the tree as of 2026-11-15, after the audio-decode
+and production-export work added 38 tests.) The diff is exact and short:
 
 - **macOS only, 2 tests** — `server::tests::macos_runtime_directory_*`, which
   require `TMPDIR` and a bindable Unix socket path.

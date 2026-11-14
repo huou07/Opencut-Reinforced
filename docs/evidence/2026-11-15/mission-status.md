@@ -1,7 +1,7 @@
 # 2026-11-15 — the AI production workflow pass: what changed and what is still open
 
 Date: 2026-11-15
-Revision: `fa7af8d3`, all three hosts synced, working trees clean
+Revision: `a01970ca`, all three hosts synced, working trees clean
 Mission: make OR able to produce a long AI-narrated video **inside OR**, with no
 external baking and no scripts patching basic gaps.
 
@@ -58,8 +58,8 @@ gitignored `.cargo/`):
 
 | Lane | macOS M5 | Debian i5-13500T | Windows Core 5 120U |
 |---|---|---|---|
-| Rust discovered | 1 045 | 1 044 | 1 024 |
-| Rust passed / failed / ignored | 1 012 / 0 / 33 | 1 011 / 0 / 33 | 991 / 0 / 33 |
+| Rust discovered | 1 048 | 1 047 | 1 027 |
+| Rust passed / failed / ignored | 1 015 / 0 / 33 | 1 014 / 0 / 33 | 994 / 0 / 33 |
 | Flutter passed (+skipped) | 649 | 644 (+5) | 640 (+9) |
 | `check-repo.sh` | PASS | PASS | PASS |
 | `cargo fmt --check` | clean | — | — |
