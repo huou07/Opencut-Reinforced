@@ -5,16 +5,19 @@ use or_media::{DecodeError, SnapshotQueue, SoftwareMediaDecoder};
 use or_runtime::{
     BudgetLimits, CancellationToken, RenderSnapshot, ResourceBudgetMetrics, RuntimeBudgets,
 };
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use std::{
     io::Cursor,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 const FIXTURE: &str = "tests/fixtures/tiny.mkv";
 const AUDIO_FIXTURE: &str = "tests/fixtures/tiny.wav";
 const MP3_FIXTURE: &str = "tests/fixtures/cc0_music_excerpt.mp3";
 const PHONE_FIXTURE: &str = "tests/fixtures/tiny_h264_aac.mp4";
+const LONG_FIXTURE: &str = "tests/fixtures/long720_h264_aac.mp4";
 const EMPTY_AUDIO_FIXTURE: &str = "tests/fixtures/or-ffv1-empty-audio.mkv";
 const BIG_BUCK_BUNNY_FIXTURE: &str = "tests/fixtures/big_buck_bunny_1080p_h264_aac.mp4";
 const PHONE_PORTRAIT_FIXTURE: &str = "tests/fixtures/phone_portrait_90_h264_aac.mp4";
@@ -631,9 +634,14 @@ fn software_decoder_reads_audio_only_mp3() {
             timestamp > RationalTime::ZERO && timestamp < time(1, 100)
         })
     );
-    let end_gap = time(1, 8).checked_sub(final_end.unwrap()).unwrap();
-    assert!(end_gap.is_positive());
-    assert!(i128::from(end_gap.numerator()) * 48_000 <= i128::from(end_gap.denominator()));
+    // The last chunk ends at the range end or one sample past it: the sample
+    // that straddles the end belongs to the range, because it is the sample
+    // covering the range's last frame (see the audio mixer's R3c). More than
+    // one sample of overshoot would be audio the caller did not ask for.
+    let end = time(1, 8);
+    let final_end = final_end.unwrap();
+    assert!(final_end >= end.checked_sub(time(1, 48_000)).unwrap());
+    assert!(final_end <= end.checked_add(time(1, 48_000)).unwrap());
 }
 
 #[test]
@@ -825,4 +833,91 @@ fn software_decoder_treats_a_track_with_no_audio_packets_as_silence() {
         .expect("an audio track with no packets decodes as silence, not an error");
     assert_eq!(decoded, 0);
     assert!(queue.try_pop_current().unwrap().is_none());
+}
+
+/// Decodes one snapshot into a flat stereo buffer.
+fn collect_audio(decoder: &SoftwareMediaDecoder, snap: RenderSnapshot) -> Vec<f32> {
+    let queue: SnapshotQueue<or_media::AudioChunk> =
+        SnapshotQueue::new(snap, 64).expect("the test queue capacity is valid");
+    let decoder_queue = queue.clone();
+    let cancellation = CancellationToken::new();
+    let decoded = Arc::new(Mutex::new(Vec::<f32>::new()));
+    let sink = Arc::clone(&decoded);
+    std::thread::scope(|scope| {
+        let handle = scope.spawn(move || decoder.decode_audio(snap, &decoder_queue, &cancellation));
+        loop {
+            match queue.try_pop_current() {
+                Ok(Some(item)) => sink
+                    .lock()
+                    .expect("the sample sink is not poisoned")
+                    .extend_from_slice(item.into_value().samples()),
+                Ok(None) if handle.is_finished() => break,
+                Ok(None) => std::thread::sleep(Duration::from_millis(1)),
+                Err(_) => break,
+            }
+        }
+        handle
+            .join()
+            .expect("the decode worker does not panic")
+            .expect("the window decodes");
+    });
+    let sink = decoded.lock().expect("the sample sink is not poisoned");
+    sink.clone()
+}
+
+/// The decoder's audio budget has to hold one window of the fixture.
+fn roomy_budgets() -> RuntimeBudgets {
+    RuntimeBudgets::new(
+        BudgetLimits::new(8, 32 * 1024 * 1024).expect("nonzero render budget"),
+        BudgetLimits::new(512, 512 * 1024 * 1024).expect("nonzero audio budget"),
+        BudgetLimits::new(8, 32 * 1024 * 1024).expect("nonzero decode budget"),
+    )
+}
+
+/// A window decoded on its own must carry the same waveform a continuous
+/// decode of the same span produces.
+///
+/// A codec frame depends on the frame before it: AAC overlaps and adds
+/// adjacent MDCT windows, an MP3 frame borrows bits from the one before, and
+/// the resampler keeps filter history. A seek to the window's start throws all
+/// of that away unless the decode is primed with lead-in, and the container's
+/// own declared priming is not enough — an AAC track in MP4 declares
+/// `initial_padding` 0. The decoder therefore primes with two codec frames of
+/// history. Before that lead-in every window started on the wrong waveform:
+/// the assistant's exported narration clicked at each 250 ms block boundary and
+/// the cached and streaming mixers disagreed by up to a tenth of full scale on
+/// exactly the frame boundaries a window begins on.
+#[test]
+fn an_audio_window_decoded_alone_matches_a_continuous_decode() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(LONG_FIXTURE);
+    let source = MediaSourceRef::local_file(file_uri(&path)).expect("the fixture path is a URI");
+    let open = || SoftwareMediaDecoder::new(&source, roomy_budgets()).expect("the fixture opens");
+    // 1600 frames is one 30 fps frame: the block size an export mixes with.
+    const WINDOW: i64 = 1600;
+    let whole = collect_audio(&open(), snapshot(time(0, 1), time(4, 1)));
+    let mut worst = 0.0_f32;
+    for block in 1..16_i64 {
+        let target = block * WINDOW;
+        let window = collect_audio(
+            &open(),
+            snapshot(time(target, 48_000), time(WINDOW, 48_000)),
+        );
+        assert_eq!(
+            window.len(),
+            (WINDOW as usize) * 2,
+            "window {block} decoded a different number of samples"
+        );
+        for (index, sample) in window.iter().enumerate() {
+            let reference = whole[(target as usize) * 2 + index];
+            worst = worst.max((sample - reference).abs());
+        }
+    }
+    // One 16-bit LSB, which is the quantum the export writes anyway. The
+    // resampler's own float rounding leaves a few hundredths of an LSB even
+    // with the lead-in, so anything below one is exact as far as the product is
+    // concerned; the defect this guards sat at 1e-1, over three thousand LSBs.
+    assert!(
+        worst < 1.0 / 32768.0,
+        "a windowed decode drifted from the continuous decode by {worst:e}, more than one 16-bit LSB"
+    );
 }

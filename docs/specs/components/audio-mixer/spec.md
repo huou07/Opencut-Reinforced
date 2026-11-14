@@ -44,6 +44,27 @@ the block deadline, the lookup complexity and the evidence required to claim it.
   every single-clip-at-zero test and silences every clip placed later — the
   defect a 317 s narration exposed, where a preview played 124 cues and the
   export played one.
+- **R3b** A decode that starts mid-stream MUST be primed with codec history
+  before its first sample is emitted. A codec frame's output depends on the
+  frame before it — AAC overlap-adds adjacent MDCT windows, an MP3 frame borrows
+  the previous frame's bit reservoir, and the resampler keeps filter history —
+  and a track commonly declares no priming at all: the AAC track of an MP4
+  reports `initial_padding` 0. A decode window that trusts the container's
+  declared priming therefore begins on the wrong waveform, which is audible as a
+  click wherever a window starts and makes a windowed decode disagree with a
+  continuous one by up to a tenth of full scale. The decoder MUST prime with at
+  least one codec frame of lead-in (two, as the shipped choice) and MUST discard
+  the lead-in before emitting. This is the defect that made an export click every
+  250 ms and made the cached and streaming mixers disagree on exactly the frame
+  boundaries a window begins on.
+- **R3c** A decode window MUST keep the samples that straddle the range it was
+  asked for: the trim floors into the range at the start and ceils out of it at
+  the end. Those samples are partly inside the range, they are what covers the
+  range's first and last output frame, and the mixer cannot fill a frame it was
+  never handed a sample for. Trimming them away (rounding the start up, the end
+  down) left a silent frame at every boundary the range did not land on exactly
+  — a one-frame hole at each block boundary on the streaming path, and a click
+  at each clip start on the cached path.
 - **R4** A clip's playback rate MUST be applied with a resampler, and a
   non-1× playback speed that the engine cannot resample MUST be silent rather than
   pitched or desynchronised (see
@@ -170,6 +191,8 @@ the block deadline, the lookup complexity and the evidence required to claim it.
 | AC3 | `crates/or_app_bridge/src/preview.rs::audio_mixer_resamples_at_the_clip_playback_rate` | unit |
 | AC4 | `crates/or_app_bridge/src/preview.rs::audio_chunk_bounds_use_sample_clock_when_exact_rational_difference_overflows` | unit |
 | R3a | `crates/or_app_bridge/src/preview.rs::a_clip_placed_later_on_the_timeline_is_audible_in_the_cached_mixer` (a clip at 60 s must fill the block covering it and stay silent before it), `::the_cached_and_streaming_mixers_agree_on_a_multi_clip_timeline` (six clips walked through both mixers for a minute) | unit |
+| R3b | `crates/or_media/tests/software_decode.rs::an_audio_window_decoded_alone_matches_a_continuous_decode` (a 1600-frame window decoded alone, from a fresh decoder at each of 15 block boundaries, must match one continuous 4 s decode to within one 16-bit LSB; it drifted 1.16e-1 before the lead-in) | integration |
+| R3c | `crates/or_media/src/decoder.rs::audio_clipping_keeps_the_sample_that_straddles_the_range_start` (a range starting a third of a sample in keeps that sample), `crates/or_app_bridge/src/preview.rs::a_streamed_block_fills_its_first_frame_from_a_real_clip` (five block boundaries of a real AAC clip each mix a non-silent first frame) | unit, integration |
 | R8a | `crates/or_cli/tests/semantic_cli.rs::headless_set_text_reaches_a_caption_past_the_first_page` (cue 120 of a 130-cue track is restyled) | integration |
 | AC5, AC7 | `crates/or_audio/tests/realtime.rs::device_callback_does_not_allocate` | integration |
 | AC6, AC8 | audio block rows recorded in [2026-11-10-preview-and-audio.md](../../../reference/performance/2026-11-10-preview-and-audio.md) (three hosts, load run) | measurement |

@@ -170,3 +170,125 @@ page zero of a paged query and reporting the rest missing — described in
   whose decoded audio exceeds the 1 GiB cache budget takes the streaming path
   automatically, which is why the streaming path was always correct and the
   caching path was not: the bug lived only in the path that most projects take.
+
+## Second defect in the same pipeline: a windowed decode started without codec history
+
+Chasing the cached/streaming mixer parity claim on the real 542-clip production
+found the two paths disagreeing on **4 935 373 of 30 432 000 samples** (16.2 %).
+The differences were dither-sized almost everywhere (−73 dB relative in the
+worst 40 s window) but spiked to **290 of 32 767** at exactly the video frame
+boundaries a mix block begins on — 126 samples over 100, the first at
+t = 1.5999 s.
+
+The arithmetic was not at fault. `mix_audio_samples` is shared by both paths, and
+the chunk placement is exact. The samples handed to it were different, because
+each path decodes its own windows: the cached path decodes a clip once
+end-to-end, the streaming path opens a decoder per clip per block and seeks.
+
+A focused probe (a 1600-frame window decoded on its own vs the same span of a
+continuous decode) measured the drift directly:
+
+| lead-in before the window | worst difference |
+|---|---|
+| 0 frames (the shipped behaviour) | 1.164e-1 |
+| 512 frames | 7.777e-2 |
+| 1024 frames (one AAC frame) | 2.64e-5 |
+| 2048 frames | 2.22e-5 |
+| 4096 frames | 1.87e-5 |
+
+**Root cause:** `SoftwareMediaDecoder::decode_audio`
+(`crates/or_media/src/decoder.rs`) primed a seek with
+`parameters.initial_padding().max(parameters.seek_preroll())`. The AAC track of
+an MP4 declares `initial_padding` **0**, so the seek landed exactly on the
+window's first frame and the decoder emitted that frame with no overlap from the
+frame before it. The waveform at every window start was therefore wrong, and a
+windowed decode could never agree with a continuous one.
+
+**Fix:** prime with two codec frames derived from the decoder itself
+(`decoder.frame_size().max(1) * 2`), taking the larger of that and the
+container's declared priming, and discard the lead-in as before. Buffer
+arithmetic, timestamps and the `clip_audio` trimming are untouched: the extra
+lead-in is consumed by the existing `timestamp < range.start()` skip.
+
+**Measured on a real export** (one AAC clip, `mkv`/FFV1 + PCM, compared against
+`ffmpeg`'s own decode of the source):
+
+| path | exact samples of 82 286 | worst error | mean error |
+|---|---|---|---|
+| streaming, before | 28 995 | 3 873 | 232.7 |
+| cached, before | 43 285 | 3 143 | 3.9 |
+| streaming, after | 43 414 | **4** | 0.5 |
+| cached, after | 43 444 | **1** | 0.5 |
+
+The streaming path — the one a preview and an `OR_EXPORT_AUDIO=streaming` export
+use — was the badly wrong one, which is why the assistant's real export (cached)
+was close but its preview clicked. **Regression test:**
+`crates/or_media/tests/software_decode.rs::an_audio_window_decoded_alone_matches_a_continuous_decode`
+(15 block boundaries, each from a fresh decoder, must match one continuous 4 s
+decode to within one 16-bit LSB). Proven red against the pre-fix decoder
+(`drifted … by 1.1644004e-1`) and green after. Spec: audio-mixer **R3b**.
+
+## Third defect in the same pipeline: the decode trim dropped the samples that straddle a range
+
+With the lead-in in place the streamed export lost its 250 ms buzz, but a
+focused export still showed 13 silent frames and 485 before. The remaining
+frames were all at clip starts and block boundaries, and the cached and
+streaming exports of the 542-clip production still disagreed at 99 samples
+above 100 LSB.
+
+**Root cause:** `clip_audio` (`crates/or_media/src/decoder.rs`) trimmed a decode
+window to the requested range with `audio_sample_offset(..., true)` at the start
+(rounding UP to the next sample) and `audio_sample_offset(..., false)` at the
+end (rounding DOWN). Both roundings discard the sample that straddles the range
+boundary, and that sample is exactly the one that covers the range's first and
+last output frame. The mixer places samples by timestamp, so a frame whose only
+sample was trimmed away stayed silent: one hole at each block boundary on the
+streaming path (whose ranges end on block boundaries) and one at each clip start
+on the cached path (whose range starts are clip starts).
+
+**Fix:** floor at the start, ceil at the end. An internal chunk boundary lands
+on the sample grid where the two roundings agree, so this only ever adds the
+straddling sample at each end of a range. The mixer's own frame rounding stays a
+ceiling, which is correct once every covering sample is present.
+
+**Measured on the 542-clip production, both paths rebuilt from the same tree:**
+
+| pair | differing samples | worst delta | deltas > 100 |
+|---|---|---|---|
+| before (both defects) | 4 935 373 / 30 432 000 (16.2 %) | 290 | 126 |
+| lead-in only | 2 455 stream-only silent frames | 8 738 | 17 397 |
+| lead-in + trim | 2 368 938 (7.78 %) | 397 | **99** |
+| of those 99, at a clip start | 9 | | |
+
+**Tests:** `audio_clipping_keeps_the_sample_that_straddles_the_range_start`
+(`crates/or_media/src/decoder.rs`, red: `left: 1/48000, right: 0/1`) and
+`a_streamed_block_fills_its_first_frame_from_a_real_clip`
+(`crates/or_app_bridge/src/preview.rs`, five real block boundaries).
+`audio_clipping_handles_mp3_preroll_against_a_fine_grained_range` was updated to
+state the new rule instead of the old one it had pinned.
+
+## What is left, and why it is a different mechanism
+
+After both decoder fixes the two mixers agree on the production to 7.7 % of
+samples at the 1-LSB level, with **69 samples above 100 LSB** out of 30 432 000,
+worst 397. Every one of those 69 sits under a clip whose source is **44.1 kHz**
+(`bed.wav`) and is resampled to 48 kHz; none sits at a clip start, a clip end or
+a block boundary any more.
+
+A focused probe on that file measured the same thing directly: a 1600-frame
+window decoded on its own against one continuous decode differs by up to
+2.5e-3 (block 45) and 9.8e-4 (block 90), and the difference is **not** a time
+shift — scanning ±3 samples makes it worse, not better. Extending the lead-in
+does not help (8 frames, 200 ms of history: still 2.5e-3 and 9.8e-4), because
+the residual is the resampler's own phase: the continuous decode's filter has
+settled over the whole file, while a windowed decode's has settled over the
+lead-in only, and the two settle to slightly different sub-sample phase.
+
+**Classified, not fixed:** a −52 dBFS residual on a music bed, one to two
+samples wide at 43 places in 317 s, below the programme's noise floor and far
+below the audible click the two fixed defects produced. Closing it would mean
+making the resampler's phase deterministic across independent windows (for
+example by priming with the resampler's own latency rather than a sample count,
+or by decoding 44.1 kHz sources at their own rate and letting the mixer resample
+once). It is recorded here as a known, bounded limit rather than silently
+tolerated.

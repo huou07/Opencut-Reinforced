@@ -634,6 +634,18 @@ impl SoftwareMediaDecoder {
         if decoder.rate() == 0 {
             return Err(DecodeError::InvalidAudioRate);
         }
+        // A decoder that starts mid-stream cannot produce a correct first frame
+        // from the container's declared priming alone: a codec frame's output
+        // depends on the frame before it (AAC's windowed overlap-add, an MP3 bit
+        // reservoir, the resampler's own filter history), and a track often
+        // declares no priming at all — the AAC track of an MP4 reports
+        // `initial_padding` 0. Without that history every decoded window starts
+        // with the wrong waveform: a click at each block boundary, and a seeked
+        // decode that disagrees with a continuous one by up to a tenth of full
+        // scale. One codec frame of lead-in is enough for the codec, and two a
+        // safety margin for a filter that needs the frame before that.
+        let history_samples = decoder.frame_size().max(1).saturating_mul(2);
+        let preroll_samples = preroll_samples.max(history_samples);
         let mut source_layout = decoder.ch_layout().clone();
         if source_layout.mask().is_none() {
             source_layout = ChannelLayout::default_for_channels(source_layout.channels().max(1));
@@ -2018,16 +2030,30 @@ fn clip_audio(
         return Ok(None);
     }
 
+    // A window that begins before the requested range is trimmed to the first
+    // sample the range covers, FLOORED: the sample that straddles the range
+    // start belongs to whoever asked for the range, and the mixer needs it to
+    // fill that frame. Rounding the trim up instead handed the mixer a chunk
+    // whose first sample was a fraction of a sample late, and the mixer's own
+    // rounding then dropped the block's first frame — a silent frame at every
+    // block boundary a clip's start did not land on.
     let start_frame = if timestamp < start {
-        audio_sample_offset(start, timestamp, true)?
+        audio_sample_offset(start, timestamp, false)?
     } else {
         0
     }
     .min(source_frames);
+    // The end CEILINGS out for the same reason in the other direction: the
+    // sample that straddles the range end is partly inside the range, and the
+    // mixer places it by timestamp, so a floor here dropped the frame that
+    // covers the end. On the streaming path that end is a block boundary, so
+    // the dropped frame belonged to neither block. An internal chunk boundary
+    // lands exactly on the sample grid, where the two roundings agree, so this
+    // only ever adds the one straddling sample.
     let end_frame = if range.duration().is_zero() {
         start_frame.saturating_add(1).min(source_frames)
     } else if timestamp < end {
-        audio_sample_offset(end, timestamp, false)?.min(source_frames)
+        audio_sample_offset(end, timestamp, true)?.min(source_frames)
     } else {
         0
     };
@@ -2466,6 +2492,29 @@ mod tests {
         );
     }
 
+    /// A window trimmed to a range must keep the sample that straddles the
+    /// range's start.
+    ///
+    /// The mixer fills a block from whatever the decoder hands it, and it can
+    /// only fill a frame the chunk actually covers. Trimming the leading
+    /// partial sample away with a ceiling left the mixer a chunk that began a
+    /// fraction of a sample late, and the mixer's own frame rounding then
+    /// dropped the block's first frame — one silent frame per block boundary.
+    #[test]
+    fn audio_clipping_keeps_the_sample_that_straddles_the_range_start() {
+        // A range start a third of a sample into the decoded window.
+        let decoded = time(0, 1);
+        let start = time(1, OUTPUT_AUDIO_RATE * 3);
+        let range = TimeRange::new(start, time(1, 8)).unwrap();
+        let samples = vec![0.0; 480 * OUTPUT_AUDIO_CHANNELS];
+        let (timestamp, _) = clip_audio(decoded, range, samples).unwrap().unwrap();
+
+        assert_eq!(
+            timestamp, decoded,
+            "the trim dropped the sample that covers the range start"
+        );
+    }
+
     #[test]
     fn audio_clipping_handles_mp3_preroll_against_a_fine_grained_range() {
         let clip_start = time(741, 500_000_000);
@@ -2476,9 +2525,15 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        assert!(timestamp >= clip_start);
+        // The first emitted sample is the one that straddles the range start,
+        // so it may begin up to one sample BEFORE the range: that sample is the
+        // one covering the range's first frame, and the mixer needs it.
+        assert!(timestamp <= clip_start);
+        assert!(timestamp >= clip_start.checked_sub(time(1, OUTPUT_AUDIO_RATE)).unwrap());
         assert!(timestamp < clip_start.checked_add(time(1, 48_000)).unwrap());
-        assert!(samples.len() / OUTPUT_AUDIO_CHANNELS <= 6_000);
+        // An eighth of a second is 6 000 samples; including the straddling
+        // sample at each end adds at most two.
+        assert!(samples.len() / OUTPUT_AUDIO_CHANNELS <= 6_002);
     }
 
     #[test]

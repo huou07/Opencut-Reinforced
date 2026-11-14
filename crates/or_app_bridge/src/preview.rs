@@ -5422,6 +5422,76 @@ mod desktop {
             assert_eq!(before, vec![0.0; 4], "a block before the clip is silent");
         }
 
+        /// Streaming a clip through the block mixer must fill every frame of a
+        /// block that the clip covers, including the first one.
+        ///
+        /// This is the end-to-end shape of the mixer: a real decoder window,
+        /// trimmed to the requested range, mixed into a fresh block. It guards
+        /// the decoder's trim against the mixer's frame rounding — the two
+        /// together decide whether a block's first frame is heard at all.
+        #[test]
+        fn a_streamed_block_fills_its_first_frame_from_a_real_clip() {
+            let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../or_media/tests/fixtures/long720_h264_aac.mp4")
+                .canonicalize()
+                .expect("the audio fixture exists");
+            let uri = format!(
+                "file://{}",
+                path.to_str()
+                    .expect("the fixture path is UTF-8")
+                    .replace(' ', "%20")
+            );
+            let source = MediaSourceRef::local_file(uri).unwrap();
+            let clip = AudioClip {
+                id: "streamed".to_owned(),
+                source,
+                timeline_start: RationalTime::ZERO,
+                source_start: RationalTime::ZERO,
+                duration: RationalTime::new(6, 1).unwrap(),
+                playback_rate: RationalRate::new(1, 1).unwrap(),
+                settings: AudioSettings::DEFAULT,
+            };
+            let key = ProgramKey {
+                project_id: ProjectId::generate(),
+                project_instance_id: ProjectInstanceId::generate(),
+                revision: ProjectRevision::new(1),
+            };
+            let mut failures = Vec::new();
+            // 1.5 s and 3.0 s are video frame boundaries an export cuts a block
+            // on; 1.4333 s is one no chunk grid lines up with.
+            for block in [45_u64, 68, 90, 120, 150] {
+                let block_start = audio_time_for_frames(block * 1600).unwrap();
+                let mut mixed = vec![0.0_f32; 1600 * 2];
+                let error = Mutex::new(None);
+                mix_audio_window(
+                    &mut mixed,
+                    std::slice::from_ref(&clip),
+                    &mut HashMap::new(),
+                    key,
+                    block_start,
+                    RuntimeBudgets::new(
+                        or_runtime::BudgetLimits::new(8, 64 * 1024 * 1024)
+                            .expect("nonzero render budget"),
+                        or_runtime::BudgetLimits::new(512, 512 * 1024 * 1024)
+                            .expect("nonzero audio budget"),
+                        or_runtime::BudgetLimits::new(8, 64 * 1024 * 1024)
+                            .expect("nonzero decode budget"),
+                    ),
+                    &CancellationToken::new(),
+                    &error,
+                    true,
+                )
+                .unwrap();
+                if mixed[0] == 0.0 && mixed[1] == 0.0 {
+                    failures.push(block);
+                }
+            }
+            assert!(
+                failures.is_empty(),
+                "the streaming mixer left the first frame of blocks {failures:?} silent"
+            );
+        }
+
         #[test]
         fn cached_mixer_matches_a_full_chunk_scan_from_the_middle_of_a_clip() {
             let source =
