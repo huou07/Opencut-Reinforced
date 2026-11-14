@@ -3939,17 +3939,52 @@ mod desktop {
                 .timeline_start
                 .checked_add(clip.duration)
                 .map_err(|_| "audio clip end overflowed".to_owned())?;
-            if block_end <= clip.timeline_start || block_start >= clip_end {
+            let overlap_start = block_start.max(clip.timeline_start);
+            let overlap_end = block_end.min(clip_end);
+            if overlap_start >= overlap_end {
                 continue;
             }
-            // Chunks are decoded in source order and never overlap. Seeking to
-            // the first chunk that can reach this block keeps a 10 ms mix from
-            // scanning the whole timeline once per clip.
+            // Chunk timestamps are SOURCE time; the block window is TIMELINE
+            // time. Comparing them directly only works for a clip that starts at
+            // zero, where the two clocks coincide. On any other clip the
+            // partition point skipped every chunk (a chunk at source 0.0 s was
+            // "already past" a timeline block at 60 s) and the clip mixed
+            // silence — the defect the assistant hit on a 317 s narration, where
+            // only the clip at 0 s was audible. Map the block window into the
+            // clip's own source clock first, which is the exact inverse of the
+            // mapping `mix_audio_samples` applies per chunk.
+            let source_from = clip
+                .source_start
+                .checked_add(
+                    clip.playback_rate
+                        .apply(
+                            overlap_start
+                                .checked_sub(clip.timeline_start)
+                                .map_err(|_| "audio source offset overflowed".to_owned())?,
+                        )
+                        .map_err(|_| "audio source offset overflowed".to_owned())?,
+                )
+                .map_err(|error| error.to_string())?;
+            let source_to = clip
+                .source_start
+                .checked_add(
+                    clip.playback_rate
+                        .apply(
+                            overlap_end
+                                .checked_sub(clip.timeline_start)
+                                .map_err(|_| "audio source offset overflowed".to_owned())?,
+                        )
+                        .map_err(|_| "audio source offset overflowed".to_owned())?,
+                )
+                .map_err(|error| error.to_string())?;
+            // Chunks are decoded in source order and never overlap, so the first
+            // chunk that can reach this window is found by bisection on the same
+            // clock the chunks are stored in.
             let first = cached
                 .chunks
-                .partition_point(|chunk| chunk.end <= block_start);
+                .partition_point(|chunk| chunk.end <= source_from);
             for chunk in &cached.chunks[first..] {
-                if chunk.timestamp >= block_end {
+                if chunk.timestamp >= source_to {
                     break;
                 }
                 mix_audio_samples(output, clip, block_start, chunk.timestamp, &chunk.samples)?;
@@ -5251,6 +5286,62 @@ mod desktop {
             let mut cached = vec![0.0; 8];
             mix_audio_window_cached(&mut cached, &[clip], &cache, RationalTime::ZERO).unwrap();
             assert_eq!(cached, direct);
+        }
+
+        /// A clip that starts later on the timeline must still be heard.
+        ///
+        /// The cached mixer indexes decoded chunks by SOURCE time while blocks
+        /// arrive in TIMELINE time. Comparing the two directly is correct only
+        /// for a clip at 0 s, where both clocks read the same numbers; on any
+        /// other clip every chunk looked "already past" and the clip mixed
+        /// silence. The streaming mixer never had the bug, so the two paths
+        /// disagreed — an export of a 317 s narration played only the cue at
+        /// 0 s while the preview played all of them.
+        #[test]
+        fn a_clip_placed_later_on_the_timeline_is_audible_in_the_cached_mixer() {
+            let source =
+                MediaSourceRef::local_file("file:///tmp/or-preview-audio-offset.wav").unwrap();
+            let at_60 = RationalTime::new(60, 1).unwrap();
+            let clip = AudioClip {
+                id: "late".to_owned(),
+                source,
+                timeline_start: at_60,
+                source_start: RationalTime::ZERO,
+                duration: RationalTime::new(4, AUDIO_SAMPLE_RATE).unwrap(),
+                playback_rate: RationalRate::new(1, 1).unwrap(),
+                settings: AudioSettings::DEFAULT,
+            };
+            let samples = (0..4)
+                .flat_map(|sample| [0.25 + sample as f32, 0.25 + sample as f32])
+                .collect::<Vec<_>>();
+            let cache = vec![CachedAudioClip {
+                chunks: vec![CachedAudioChunk {
+                    timestamp: RationalTime::ZERO,
+                    end: audio_time_for_frames(4).unwrap(),
+                    samples,
+                }],
+            }];
+
+            // A block well inside the clip, one minute into the timeline.
+            let mut mixed = vec![0.0; 4];
+            mix_audio_window_cached(&mut mixed, std::slice::from_ref(&clip), &cache, at_60)
+                .unwrap();
+            assert_eq!(
+                mixed,
+                vec![0.25, 0.25, 1.25, 1.25],
+                "a clip at 60 s mixed silence into the block that covers it"
+            );
+
+            // And a block before it must stay silent.
+            let mut before = vec![0.0; 4];
+            mix_audio_window_cached(
+                &mut before,
+                std::slice::from_ref(&clip),
+                &cache,
+                RationalTime::ZERO,
+            )
+            .unwrap();
+            assert_eq!(before, vec![0.0; 4], "a block before the clip is silent");
         }
 
         #[test]

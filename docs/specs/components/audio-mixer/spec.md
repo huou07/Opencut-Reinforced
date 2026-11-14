@@ -35,6 +35,15 @@ the block deadline, the lookup complexity and the evidence required to claim it.
 - **R3** Mixing MUST be sample-exact and independent of block boundaries: the
   cached path and a full chunk scan MUST produce the same output for the same
   window, including a window starting in the middle of a clip.
+- **R3a** Two clocks MUST never be compared directly. Decoded chunks are indexed
+  by SOURCE time inside the media file; a mix block arrives in TIMELINE time. A
+  chunk lookup MUST first map the block window into the clip's own source clock
+  (`source_start + playback_rate × (timeline − clip.timeline_start)`), which is
+  the inverse of the mapping the sample loop applies. The two clocks coincide
+  only for a clip at position zero, so a lookup that skips this mapping passes
+  every single-clip-at-zero test and silences every clip placed later — the
+  defect a 317 s narration exposed, where a preview played 124 cues and the
+  export played one.
 - **R4** A clip's playback rate MUST be applied with a resampler, and a
   non-1× playback speed that the engine cannot resample MUST be silent rather than
   pitched or desynchronised (see
@@ -156,6 +165,7 @@ the block deadline, the lookup complexity and the evidence required to claim it.
 | AC2 | `crates/or_app_bridge/src/preview.rs::cached_mixer_matches_a_full_chunk_scan_from_the_middle_of_a_clip` | unit |
 | AC3 | `crates/or_app_bridge/src/preview.rs::audio_mixer_resamples_at_the_clip_playback_rate` | unit |
 | AC4 | `crates/or_app_bridge/src/preview.rs::audio_chunk_bounds_use_sample_clock_when_exact_rational_difference_overflows` | unit |
+| R3a | `crates/or_app_bridge/src/preview.rs::a_clip_placed_later_on_the_timeline_is_audible_in_the_cached_mixer` (a clip at 60 s must fill the block covering it and stay silent before it) | unit |
 | AC5, AC7 | `crates/or_audio/tests/realtime.rs::device_callback_does_not_allocate` | integration |
 | AC6, AC8 | audio block rows recorded in [2026-11-10-preview-and-audio.md](../../../reference/performance/2026-11-10-preview-and-audio.md) (three hosts, load run) | measurement |
 | AC9 | `crates/or_app_bridge/src/preview.rs::the_streaming_export_keeps_one_noise_gate_across_audio_blocks` | unit |
