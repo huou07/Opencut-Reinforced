@@ -377,6 +377,37 @@ draws exactly once. Test:
 `crates/or_render/src/text.rs` →
 `a_cached_title_is_never_drawn_twice_and_a_miss_still_draws`.
 
+## The device callback stopped allocating (2026-11-14)
+
+- **Question.** A read-only review of the audio path found the realtime callback
+  still reaching the allocator on every block: `LinearResampler::push` called
+  `extend_from_slice`, and `render_block` resized the stereo scratch buffer before
+  pulling. The existing allocation test
+  (`crates/or_audio/tests/realtime.rs::device_callback_does_not_allocate`) only
+  covered `AudioConsumer::render_into`, which is the mixer's own entry point, not
+  the device callback that walks the resampler.
+- **Why it matters.** The deadline on the Debian host is 21.33 ms against a ~30 µs
+  callback, so the margin is enormous and this was never going to drop a buffer by
+  itself. The mechanism is what justifies the change: an allocation can take a lock
+  the mixer's owner holds, and a lock wait on the audio thread is a missed deadline
+  by construction, not by probability.
+- **Change.** `CallbackState::new` reserves the resampler queue for
+  `MAX_CALLBACK_FRAMES + MAX_CALLBACK_FRAMES/2 + 2` and allocates the stereo scratch
+  at full size once; `render_block` clears and slices into what is already there,
+  and only resizes if a driver asks for more than the reserved block (it cannot:
+  the reservation is the largest block the code accepts).
+- **Verification.** `crates/or_audio/src/device.rs::a_full_size_callback_block_allocates_nothing`
+  counts allocations through a thread-local counting allocator at 48 kHz and
+  44.1 kHz for blocks of 256, 1 024, 4 096 and `MAX_CALLBACK_FRAMES`, with the
+  test's own buffers allocated *before* the counter is read. **Proven red** by
+  disabling the reservation: `"push of 256 frames at 48000 Hz allocated"`. A second
+  test, `the_resampler_queue_is_reserved_for_a_full_block`, pins the capacity so a
+  future shrink of the reservation is caught rather than silently re-allocating.
+- **Caveat.** This proves the *path* allocates nothing for a block it plans for; it
+  does not prove a pathological driver configuration cannot ask for more. That case
+  resizes once and then stops allocating, which is the correct failure shape for a
+  realtime thread.
+
 ## Per-layer compositor cost, measured before changing it (2026-11-14)
 
 - **Question.** A read-only review called the compositor's per-layer 64-byte
