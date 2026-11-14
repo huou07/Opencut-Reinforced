@@ -258,7 +258,8 @@ ceiling, which is correct once every covering sample is present.
 | before (both defects) | 4 935 373 / 30 432 000 (16.2 %) | 290 | 126 |
 | lead-in only | 2 455 stream-only silent frames | 8 738 | 17 397 |
 | lead-in + trim | 2 368 938 (7.78 %) | 397 | **99** |
-| of those 99, at a clip start | 9 | | |
+| lead-in + trim + end ceil | 2 353 149 (7.73 %) | 397 | **69** |
+| of those, at a clip start, end or block boundary | 0 | | |
 
 **Tests:** `audio_clipping_keeps_the_sample_that_straddles_the_range_start`
 (`crates/or_media/src/decoder.rs`, red: `left: 1/48000, right: 0/1`) and
@@ -292,3 +293,29 @@ example by priming with the resampler's own latency rather than a sample count,
 or by decoding 44.1 kHz sources at their own rate and letting the mixer resample
 once). It is recorded here as a known, bounded limit rather than silently
 tolerated.
+
+## End-to-end result through the product's own UI
+
+`scripts/ui_scenarios/production-export.json` (macOS debug app, 1440x900)
+drives the whole claim with no CLI help: open the 317 s per-clip production,
+assert `542 clips`, assert the viewer holds a live texture and does not read
+`Viewer texture unavailable`, press Export, pick "Keep every pixel", Continue,
+and wait for `Export complete`. **PASS**, 14/14 steps, export finished in
+80.8 s of wall clock inside the app. The screenshot after the export reads
+`• Export complete`, `Duration 317.00 s`, `Timeline 4 tracks • 542 clips`,
+`Save state: Saved to disk` and `1920 x 1080`.
+
+Measured on the exported 317 s MP4 (`/tmp/or-real-prod/real317.mp4`,
+106 461 683 B, 317.013 s of PCM decoded back out):
+
+| check | result |
+|---|---|
+| narration clips on the voice track | 248 of 248 audible (none below RMS 200 of 32 767) |
+| caption cues with a silent interval | 0 of 124 |
+| music bed level every 25 s, 0 … 300 s | 3932 / 3621 / 3788 / 3574 / 4329 / 4018 / 3756 / 3230 / 4088 / 4109 / 3007 / 3206 / 3054 — continuous, no dropouts |
+| project still per-clip after the export | 4 tracks / 542 clips, every cue separately selectable |
+
+The same project through the CLI-free path (export benchmark, streaming mixer)
+takes 146.2 s for 9 510 frames at 65.1 fps producing 901 MB of FFV1+PCM; the
+cached path takes 59 s. Both produce byte-different-but-audibly-identical audio
+(the residual 44.1 kHz phase described above).

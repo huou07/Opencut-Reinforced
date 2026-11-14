@@ -845,3 +845,35 @@ Still open, stated as limits rather than as work in progress:
 
 - [testing.md](testing.md)
 - [operations/verification.md](../operations/verification.md)
+
+## A windowed decode is now a faithful decode (2026-11-15)
+
+Two defects in the audio decode path, both found by comparing the cached and
+streaming mixers on the 542-clip production rather than by a unit test:
+
+- `SoftwareMediaDecoder::decode_audio` primed a seek with the container's
+  declared priming alone. The AAC track of an MP4 declares `initial_padding` 0,
+  so a window decoded on its own began on the wrong waveform. Priming with two
+  codec frames fixed it: a 1600-frame window decoded alone drifted from a
+  continuous decode by **1.16e-1** before and **1.97e-5** after (one 16-bit LSB
+  is 3.05e-5).
+- `clip_audio` trimmed a window to its range by rounding the start up and the
+  end down, discarding the sample that straddles each boundary — the very
+  sample covering the range's first and last output frame. Floor at the start
+  and ceil at the end.
+
+Measured on one AAC clip exported as FFV1+PCM and compared against ffmpeg's own
+decode of the source (82 286 samples):
+
+| path | exact | worst error | mean error |
+|---|---|---|---|
+| streaming, before | 28 995 | 3 873 | 232.7 |
+| streaming, after | 43 414 | 4 | 0.47 |
+| cached, before | 43 285 | 3 143 | 3.9 |
+| cached, after | 43 444 | 1 | 0.47 |
+
+On the full 317 s production, samples differing by more than 100 LSB between
+the two paths fell from **17 397 to 69**, and stream-only silent frames from
+**2 455 to 0**. The 69 that remain are all under a 44.1 kHz music bed and are
+the resampler's sub-sample phase, measured at −52 dBFS — recorded as a
+classified limit, not tolerated silently.
