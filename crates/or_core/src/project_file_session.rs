@@ -158,8 +158,16 @@ impl ProjectFileSession {
         &self.session
     }
 
+    /// Whether the live document holds anything the saved file does not.
+    ///
+    /// The revision is bookkeeping and deliberately not part of this question:
+    /// every command and every undo bumps it, so comparing whole documents would
+    /// report a project whose content is exactly the file's as unsaved forever
+    /// after the first edit. Undoing back to the saved picture is the common
+    /// case, and it leaves the person with a probe they must discard and a close
+    /// prompt about changes that do not exist.
     pub fn is_dirty(&self) -> bool {
-        self.session.project() != &self.last_saved_project
+        !holds_same_content(self.session.project(), &self.last_saved_project)
     }
 
     /// Writes a recovery sidecar for dirty in-memory state without touching the canonical file.
@@ -169,7 +177,7 @@ impl ProjectFileSession {
         let inspection = inspect_project_recovery(&self.project_path)
             .map_err(|error| recovery_error(&error.to_string()))?;
 
-        if current_project == self.last_saved_project {
+        if holds_same_content(&current_project, &self.last_saved_project) {
             if let (Some(autosaved), RecoveryInspection::Candidate(candidate)) =
                 (&self.last_autosaved_project, &inspection)
                 && candidate.recovery_project() == autosaved
@@ -364,6 +372,19 @@ impl ProjectFileSession {
         }
         let _ = discard_project_recovery(&self.project_path);
     }
+}
+
+/// Whether two documents describe the same project, ignoring the revision.
+///
+/// Revision is a counter, not content: it records how many commands a document
+/// has seen, and two documents at different revisions can be byte-identical on
+/// disk apart from that counter. Every question about the person's work — is this
+/// saved, may this close, is there anything to autosave — is about the content.
+fn holds_same_content(left: &ProjectDocument, right: &ProjectDocument) -> bool {
+    left.id() == right.id()
+        && left.name() == right.name()
+        && left.media_items() == right.media_items()
+        && left.timeline() == right.timeline()
 }
 
 fn check_recovery(path: &Path) -> Result<(), ProjectFileSessionError> {
@@ -1001,6 +1022,40 @@ mod tests {
             inspect_project_recovery(&path).unwrap(),
             RecoveryInspection::Candidate(_)
         ));
+    }
+
+    /// Reversing the only edit leaves the document holding what the file holds.
+    ///
+    /// The revision still moved, because undo is a command like any other. That
+    /// counter must not be what the person is asked about: after one edit and one
+    /// undo there is nothing unsaved, nothing to discard and nothing to warn
+    /// about on close.
+    #[test]
+    fn undoing_back_to_the_saved_content_is_not_unsaved_work() {
+        let directory = TestDirectory::new();
+        let path = directory.project_path();
+        let original = document("A", 8);
+        save_project_file_atomic(&path, &original).unwrap();
+        let mut session = ProjectFileSession::open(&path).unwrap();
+
+        session.handle_application_request(rename(session.session(), "B"));
+        assert!(session.is_dirty(), "the rename is unsaved work");
+
+        let undone = ApplicationRequest::Command(CommandEnvelope::undo(
+            session.session().project_id(),
+            session.session().project_instance_id(),
+            session.session().project_revision(),
+        ));
+        assert!(matches!(
+            session.handle_application_request(undone),
+            ApplicationResponse::Command(_)
+        ));
+        assert_eq!(load_project_file(&path).unwrap(), original);
+        assert!(!session.is_dirty(), "the file already holds this state");
+        assert!(
+            !session.autosave_checkpoint().unwrap(),
+            "there is nothing to snapshot"
+        );
     }
 
     #[test]

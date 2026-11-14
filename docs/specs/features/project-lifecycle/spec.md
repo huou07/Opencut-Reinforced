@@ -43,6 +43,11 @@ silently destroy it.
 - **R2** Save MUST be explicit, MUST write atomically through a temporary sibling,
   and MUST be guarded by an exact-base check so a concurrent writer cannot be
   clobbered. A failed save MUST preserve the existing destination byte-for-byte.
+- **R2a** "Unsaved" MUST mean the live document differs in content from the
+  saved file: comparing it ignores the revision counter, so undoing back to the
+  saved picture is saved again. The same rule decides the close guard and
+  whether an autosave has anything to write — a revision that moved is
+  bookkeeping, and bookkeeping MUST NOT be reported to the person as work.
 - **R3** Autosave MUST write only the recovery sidecar — every 30 s while dirty —
   and MUST NOT overwrite the canonical project file. A successful save MUST remove
   the checkpoint it supersedes, so the app never reports its own saved litter as a
@@ -176,6 +181,7 @@ silently destroy it.
 | AC1 | `crates/or_core/tests/project_storage.rs::saves_and_loads_canonical_state_without_runtime_session_history`, `::application_timeline_commands_save_reopen_exactly_and_do_not_persist_history`; `scripts/ui_scenarios/save-reopen.json`, `reopen-twice.json` | integration + journey |
 | R2 | `crates/or_core/src/project_storage.rs::a_busy_destination_is_retried_but_a_permanent_failure_is_not`, `::the_replace_retry_window_stays_inside_one_frame` (asserts the measured 30 ms of backoff), `::an_exhausted_sharing_violation_names_the_real_cause` (the busy variant's message names the cause and does not say "denied"; the permanent variant keeps the OS detail) | unit |
 | AC2, AC9 | `crates/or_core/tests/project_storage.rs::failed_replacement_preserves_destination_and_removes_the_temporary_sibling`, `::rejects_oversized_encoded_state_before_creating_a_temporary_file`, `::rejects_files_over_the_limit_before_decoding_them`, `::rejects_missing_files_and_does_not_create_missing_parent_directories` | integration |
+| R2a | `crates/or_core/src/project_file_session.rs::undoing_back_to_the_saved_content_is_not_unsaved_work`; `crates/or_cli/tests/semantic_cli.rs::attached_media_commands_share_history_and_wait_for_explicit_save`; `scripts/ui_scenarios/undo-to-saved.json` | unit + integration + UI |
 | AC3 | `crates/or_core/src/project_file_session.rs::a_save_removes_the_snapshot_it_supersedes`, `::explicit_save_promotes_its_autosaved_snapshot_to_the_canonical_project`, `::explicit_save_promotes_newer_live_state_over_its_own_autosave_checkpoint`, `::a_save_leaves_a_checkpoint_it_never_wrote_alone`, `::stale_recovery_allows_open_and_save_without_sidecar_cleanup`; `scripts/ui_scenarios/autosave-checkpoint.json`, `recovery-apply.json`, `recovery-discard.json`; `crates/or_core/tests/project_recovery.rs::no_sidecar_inspects_none_and_apply_is_controlled`, `::valid_checkpoint_inspects_candidate_with_metadata_and_recovered_document`, `::dirty_timeline_commands_round_trip_through_recovery_snapshot_and_apply`; `apps/or_app/test/project_recovery_test.dart`, `apps/or_app/test/autosave_controller_test.dart` | integration + widget |
 | AC4, AC10 | `crates/or_ipc/tests/live_host.rs::dirty_host_refuses_implicit_shutdown_and_teardown_preserves_recovery_checkpoint`, `::explicit_session_discard_removes_its_checkpoint_before_shutdown`; `apps/or_app/test/widget_test.dart` | integration + widget |
 | AC5 | `crates/or_ipc/tests/live_host.rs::revision_conflicts_reach_the_direct_host_without_automatic_retry` | integration |

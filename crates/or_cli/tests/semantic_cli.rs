@@ -784,22 +784,28 @@ fn attached_media_commands_share_history_and_wait_for_explicit_save() {
     ))
     .0;
     assert_eq!(removed["command"]["after_revision"], 2);
-    assert!(host.is_dirty().unwrap());
+    // Removing the only item leaves the library exactly as the file holds it, so
+    // there is nothing unsaved even though the revision moved twice. Dirty means
+    // the content differs, not that a counter moved.
+    assert!(!host.is_dirty().unwrap());
 
     let undone = json_success(attach_args(&["history", "undo"], &descriptor, &["--json"])).0;
     assert_eq!(undone["after_revision"], 3);
     let (restored, _) = json_success(attach_args(&["media", "list"], &descriptor, &["--json"]));
     assert_eq!(restored["media_page"]["items"][0], added["media"]);
+    assert!(host.is_dirty().unwrap());
 
     let redone = json_success(attach_args(&["history", "redo"], &descriptor, &["--json"])).0;
     assert_eq!(redone["after_revision"], 4);
     let (removed_again, _) =
         json_success(attach_args(&["media", "list"], &descriptor, &["--json"]));
     assert_eq!(removed_again["media_page"]["items"], serde_json::json!([]));
+    assert!(!host.is_dirty().unwrap());
 
     let restored_again =
         json_success(attach_args(&["history", "undo"], &descriptor, &["--json"])).0;
     assert_eq!(restored_again["after_revision"], 5);
+    assert!(host.is_dirty().unwrap());
     assert_eq!(host.save().unwrap(), ProjectRevision::new(5));
     assert!(!host.is_dirty().unwrap());
     let saved = load_project_file(&project_path).unwrap();

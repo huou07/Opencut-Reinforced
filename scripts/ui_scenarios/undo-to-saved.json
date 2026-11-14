@@ -1,0 +1,182 @@
+{
+  "description": "Reversing the only edit puts the document back on the file it was saved to, and the workspace must say so: a person who undoes an accidental change should not be asked to save or discard anything.",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/tiny_h264_aac.mp4"
+  ],
+  "budget_ms": 600000,
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Undo to saved"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "tiny_h264_aac\\.mp4",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label": "Insert Clip",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait",
+      "text": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_absent",
+      "text": "Unsaved"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "key",
+      "chord": "cmd+d"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "2 clips",
+      "budget_ms": 20000
+    },
+    {
+      "op": "wait",
+      "text": "Unsaved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "after-duplicate"
+    },
+    {
+      "op": "key",
+      "chord": "cmd+z"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 20000
+    },
+    {
+      "op": "wait",
+      "text": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_absent",
+      "text": "Unsaved"
+    },
+    {
+      "op": "shot",
+      "name": "after-undo"
+    },
+    {
+      "op": "tree",
+      "name": "after-undo"
+    },
+    {
+      "op": "expect_no_file",
+      "name_regex": "\\.or-recovery$"
+    },
+    {
+      "op": "pump",
+      "ms": 500
+    },
+    {
+      "op": "expect_absent",
+      "text": "unsaved changes"
+    },
+    {
+      "op": "expect_absent",
+      "text": "Save changes?"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "workspace-close"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 600
+    },
+    {
+      "op": "expect_absent",
+      "text": "Save changes?"
+    },
+    {
+      "op": "expect_absent",
+      "text": "unsaved changes"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "No timeline tracks|Recent",
+      "budget_ms": 20000
+    }
+  ]
+}
