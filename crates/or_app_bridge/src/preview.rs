@@ -5435,12 +5435,13 @@ mod desktop {
                 .join("../or_media/tests/fixtures/long720_h264_aac.mp4")
                 .canonicalize()
                 .expect("the audio fixture exists");
-            let uri = format!(
-                "file://{}",
-                path.to_str()
-                    .expect("the fixture path is UTF-8")
-                    .replace(' ', "%20")
-            );
+            // A Windows path is `C:\…`, so the URI needs the third slash that
+            // a POSIX path already carries: `file:///C:/…` against `file:///…`.
+            #[cfg(windows)]
+            let path_text = format!("/{}", path.display()).replace('\\', "/");
+            #[cfg(not(windows))]
+            let path_text = path.display().to_string();
+            let uri = format!("file://{}", path_text.replace(' ', "%20"));
             let source = MediaSourceRef::local_file(uri).unwrap();
             let clip = AudioClip {
                 id: "streamed".to_owned(),

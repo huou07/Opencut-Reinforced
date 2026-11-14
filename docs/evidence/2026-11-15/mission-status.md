@@ -1,7 +1,7 @@
 # 2026-11-15 — the AI production workflow pass: what changed and what is still open
 
 Date: 2026-11-15
-Revision: `afdae2aa`, all three hosts synced, working trees clean
+Revision: `fa7af8d3`, all three hosts synced, working trees clean
 Mission: make OR able to produce a long AI-narrated video **inside OR**, with no
 external baking and no scripts patching basic gaps.
 
@@ -67,6 +67,34 @@ gitignored `.cargo/`):
 
 Differences are `#[cfg]` and host privilege, not lost coverage; the reasons are in
 [testing.md](../../reference/testing.md).
+
+## Round 2 — what the parity check found that the first pass missed
+
+Comparing the cached and streaming mixers on the real 542-clip production, rather
+than on the six-clip fixture, exposed two more defects in the same path. Both are
+closed and both have red-then-green tests:
+
+| # | Defect | Root cause | Fixed in | Regression test |
+|---|---|---|---|---|
+| 7 | Every block boundary a clip did not start on clicked; a seeked decode disagreed with a continuous one by up to a tenth of full scale. | `decode_audio` primed a seek with the container's declared priming, and the AAC track of an MP4 declares `initial_padding` 0. | `f0a400fc` | `an_audio_window_decoded_alone_matches_a_continuous_decode` (red: `drifted … by 1.1644004e-1`) |
+| 8 | A streamed export left the block's first frame silent at boundaries the chunk grid missed; a cached export clicked at clip starts. | `clip_audio` rounded the range start up and the range end down, discarding the samples that straddle each boundary — the ones covering the range's first and last frame. | `f0a400fc` | `audio_clipping_keeps_the_sample_that_straddles_the_range_start` (red: `left: 1/48000, right: 0/1`), `a_streamed_block_fills_its_first_frame_from_a_real_clip` |
+
+Measured on the same production, both paths rebuilt from one tree:
+
+| Pair | differing samples | worst delta | deltas > 100 |
+|---|---|---|---|
+| before round 2 | 4 935 373 (16.2 %) | 290 | 126 |
+| after both fixes | 2 353 149 (7.7 %) | 397 | **69**, none at a clip start, end or block boundary |
+
+The 69 remaining are all under the 44.1 kHz music bed and are the resampler's
+sub-sample phase at −52 dBFS, recorded as a classified limit in
+[audio-timeline-export-defect.md](audio-timeline-export-defect.md).
+
+The product now also proves the whole claim through its own UI:
+`scripts/ui_scenarios/production-export.json` opens the 317 s production, asserts
+`542 clips`, presses Export, picks the lossless intent and waits for
+`Export complete` — **PASS on macOS in 80.8 s**, with 248 of 248 narration clips
+audible and 0 of 124 caption cues silent in the output.
 
 ## Still open, with the reason
 
