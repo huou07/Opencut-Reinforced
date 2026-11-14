@@ -122,3 +122,24 @@ audible and 0 of 124 caption cues silent in the output.
    existing per-sentence WAVs and rendered MKVs. Narration generation, scene
    rendering and caption transcription are separate surfaces that this pass did
    not exercise end to end.
+
+## The local build handed over
+
+`scripts/build_macos_dmg.sh` built with `OR_WHISPER_CLI_PATH=$PWD/dist/whisper-cli-macos13`:
+
+| | |
+|---|---|
+| file | `dist/Opencut-Reinforced-0.1.30-arm64.dmg` |
+| size | 38 953 768 B |
+| sha256 | `a5a4f8d8aa389f258df642259887e446b200ae13cf57c283eb3f725d4ce18bfa` |
+| `CFBundleShortVersionString` | `0.1.30` |
+| bundled `or version` | `Opencut Reinforced 0.1.30` |
+| gate | `hdiutil verify` reports the checksum VALID |
+
+The version was bumped because **0.1.29 is already published and it carries the
+defect this pass fixed**; a build from this tree must not claim that number.
+Nothing was pushed, tagged or released: the tag `v0.1.29` still points at
+`bd6f6f11` and `main` is 232 commits ahead of `origin/main` locally.
+
+The app is ad-hoc signed, so the first launch needs right-click → Open, or
+`xattr -d com.apple.quarantine` on the copy in `/Applications`.
