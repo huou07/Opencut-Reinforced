@@ -206,7 +206,7 @@ void main() {
     await workspace.writeOrCli('', platform: _posixHost);
     final wrapper = File('${root.path}/tools/or');
     expect(wrapper.readAsStringSync(), isNotEmpty);
-    final run = await Process.run('sh', ['${wrapper.path}', 'version']);
+    final run = await Process.run('sh', [wrapper.path, 'version']);
     expect(run.exitCode, 127);
     expect(run.stderr, contains('the or CLI is missing at'));
 
