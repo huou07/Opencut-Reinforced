@@ -1,7 +1,7 @@
 # 2026-11-15 — the AI production workflow pass: what changed and what is still open
 
 Date: 2026-11-15
-Revision: `ef1258f7`, all three hosts synced, working trees clean
+Revision: `add6d373`, all three hosts synced, working trees clean
 Mission: make OR able to produce a long AI-narrated video **inside OR**, with no
 external baking and no scripts patching basic gaps.
 
@@ -105,8 +105,10 @@ audible and 0 of 124 caption cues silent in the output.
    it recommends reversing the picture and silencing the clip.
 2. **The 9510-frame export was measured on macOS only.** The mixer defect was
    shared arithmetic and its parity test runs on all three hosts, but the full
-   export was not re-run on Debian or Windows for this pass. What must be re-run is
-   stated here rather than implied.
+   317 s export was not re-run on Debian or Windows for this pass — neither host
+   has the media tree the production references. What must be re-run is a full
+   export of a large per-clip project on each host; the decode tests that decide
+   the arithmetic (`software_decode` 26, `or_app_bridge --lib` 80) do run there.
 3. **`motion layout` ink is measured at the sampled time only.** It answers where
    the ink lands at `--at T`; it does not sweep a scene. A collision that exists
    only mid-animation still needs several samples, and the assistant's
