@@ -1,6 +1,6 @@
 # 2026-11-13 — export throughput on all three hosts
 
-Last reviewed: 2026-11-13
+Last reviewed: 2026-11-14
 
 Scope: the ignored `export_media_benchmark` test driven through
 `scripts/bench_export.py`, run on all three mission hosts after the tooling fix
@@ -28,15 +28,21 @@ Fixture: 4 s 1920x1080 H.264+AAC clip, 90 frames per row. Every row is
 
 | Host | Profile | decode | render | full |
 |---|---|---:|---:|---:|
-| macOS M5 | mp4 | 338.0–466.2 fps | 91.2–128.9 fps | 87.2–146.5 fps |
-| macOS M5 | webm | 209.0–516.2 fps | 74.4–110.3 fps | 9.0–13.8 fps |
-| macOS M5 | mkv | 213.5–254.0 fps | 78.5–88.1 fps | 32.9–40.7 fps |
-| Debian i5-13500T | mp4 | 231.8 fps | 57.9 fps | 73.1 fps |
-| Debian i5-13500T | webm | 230.1 fps | 45.4 fps | 14.1 fps |
-| Debian i5-13500T | mkv | 227.7 fps | 44.7 fps | 31.5 fps |
-| Windows Core 5 120U | mp4 | 112.9 fps | 38.5 fps | 35.8 fps |
-| Windows Core 5 120U | webm | 113.1 fps | 39.1 fps | 9.3 fps |
-| Windows Core 5 120U | mkv | 113.2 fps | 39.0 fps | 27.9 fps |
+| macOS M5 | mp4 | 441.3–538.2 fps | 120.2–133.4 fps | 148.7–154.6 fps |
+| macOS M5 | webm | 533.7–548.4 fps | 129.0–132.9 fps | 23.5–24.0 fps |
+| macOS M5 | mkv | 518.8–528.9 fps | 122.0–130.1 fps | 67.6–71.3 fps |
+| Debian i5-13500T | mp4 | 225.8 fps | 59.2 fps | 75.8 fps |
+| Debian i5-13500T | webm | 229.7 fps | 44.9 fps | 13.9 fps |
+| Debian i5-13500T | mkv | 237.1 fps | 45.0 fps | 30.2 fps |
+| Windows Core 5 120U | mp4 | 103.4 fps | 39.2 fps | 35.8 fps |
+| Windows Core 5 120U | webm | 113.7 fps | 39.3 fps | 9.3 fps |
+| Windows Core 5 120U | mkv | 112.9 fps | 39.3 fps | 28.1 fps |
+
+macOS and Debian were re-measured on 2026-11-14 (three consecutive runs on macOS,
+one on Debian); Windows was re-measured once on 2026-11-14. The Debian and Windows
+rows reproduced their earlier figures within noise — Debian mp4 full 73.1 → 75.8,
+Windows mp4 full 35.8 → 35.8, Windows webm full 9.3 → 9.3 — so those two hosts'
+rows stand as taken. The macOS rows did not: see the correction below.
 
 `not_measured` is empty on all three hosts.
 
@@ -46,28 +52,67 @@ Fixture: 4 s 1920x1080 H.264+AAC clip, 90 frames per row. Every row is
 pipeline, and the whole-project rows in the reference are the ones a performance
 claim should rest on. Two specific hazards, both observed while taking these:
 
-- The macOS MP4 row moved between 87.2 and 146.5 fps across three runs taken on
-  an otherwise idle machine, because 90 frames is short enough for one decode
-  stall to dominate the total. The reference's MP4 ceiling (266–268 fps) came from
-  a 9 142-frame project and is stable to 0.3 %; this row is not comparable to it
-  and does not contradict it.
 - A macOS run taken **during** the UI sweep is invalid: it reported mp4 full
   50.7 fps and webm 8.3 fps because the app was rebuilding and running journeys
-  at the same time. Those figures were discarded rather than recorded here. The
-  numbers above were taken with nothing else running.
+  at the same time. Those figures were discarded rather than recorded here.
+- A 90-frame probe of a *loaded* host is invalid in a subtler way, and that is
+  the correction below: the numbers look plausible, they are internally
+  consistent, and they are half the truth.
 
-What the rows do support: the profile ordering is the same on all three hosts
-(MP4 fastest, then MKV, then WebM, because VP9 software encoding dominates), the
-Windows host is roughly a third of Debian's full-export rate on every profile, and
-every host measures every row, which is what the tooling fix was for.
+## Correction (2026-11-14): the macOS rows were taken on a loaded host
+
+The macOS rows above were first committed as mp4 full **87.2–146.5**, webm
+**9.0–13.8** and mkv **32.9–40.7**, with a note that the spread was "one decode
+stall dominating" a 90-frame probe. Re-measuring the same binary on the same host
+three times on 2026-11-14 gave:
+
+| Row | First record (3 runs) | Re-measured (3 runs) | Ratio |
+|---|---|---|---|
+| mp4 full | 87.2 / 146.5 / 100.4 | 148.7 / 153.5 / 154.6 | ~1.5x |
+| webm full | 11.5 / 9.0 / 13.8 | 24.0 / 23.9 / 23.5 | **~2.1x** |
+| mkv full | 35.9 / 32.9 / 40.7 | 69.5 / 71.3 / 67.6 | **~1.9x** |
+| mp4 decode | 466.2 / 432.8 / 338.0 | 477.8 / 538.2 / 441.3 | ~1.2x |
+
+The re-measured runs are tight to about ±2 % per row, which is what a stable
+measurement looks like; the first set is not. The cause is host load, not a code
+change: the output byte counts are identical (`3 705 513` B for mp4, `6 957 539` B
+for webm, `149 679 623` B for mkv on both sets), the FFmpeg prefix and its dylib
+dates are unchanged, and no commit between the two sets touches the encoder, the
+renderer's frame path or `preview.rs`'s export loop. The earlier set was taken in
+the same window as a UI sweep and two benchmarks — the exact mistake this page's
+own "how to read" section warns about, made one level up: the run *was* separate
+from the sweep, but the host was still settling from it.
+
+So the honest reading is: **the first macOS record is unusable as a comparison
+figure and is replaced**, and the difference between the two is evidence about
+measurement discipline rather than about the product. Debian and Windows
+reproduced their own rows, which is what makes the macOS shift attributable to
+that one host's state rather than to the build.
+
+What the rows do support, with the corrected macOS set:
+
+- **The profile ordering is the same on all three hosts** for the MP4 and MKV
+  rows: MP4 ahead of MKV. WebM is last on macOS (24.0) and Debian (13.9) but the
+  Windows row (9.3 against MKV 28.1) is last by a wider margin — VP9 software
+  encoding dominates the full path everywhere, and the gap widens on the thinnest
+  part.
+- **The hosts are ordered macOS > Debian > Windows on every profile**, by roughly
+  2x per step on MP4 full (154.6 / 75.8 / 35.8) and further apart on WebM full
+  (24.0 / 13.9 / 9.3). The Windows-to-Debian ratio is *not* uniform: 0.47 on MP4
+  full, 0.67 on WebM full, 0.93 on MKV full. The earlier version of this page said
+  "roughly a third on every profile", which the re-measured rows do not support;
+  FFV1 on Windows is within 7 % of Debian, so the gap that is real is confined to
+  the encoder-bound profiles.
+- **Every host measures every row**, `not_measured: []` on all three, which is what
+  the tooling fix was for.
 
 ## Gates at this revision
 
 | Host | `cargo test --workspace` | `flutter analyze` | `flutter test` |
 |---|---|---|---|
-| macOS (M5) | 994 passed, 0 failed, 33 ignored | clean | 644 passed |
-| Debian (i5-13500T) | 993 passed, 0 failed, 33 ignored | clean | 639 passed, 5 skipped |
-| Windows (Core 5 120U) | 972 passed, 0 failed, 33 ignored | clean | 639 passed, 5 skipped |
+| macOS (M5) | 1 001 passed, 0 failed, 33 ignored | clean | 647 passed |
+| Debian (i5-13500T) | 1 000 passed, 0 failed, 33 ignored | clean | 642 passed, 5 skipped |
+| Windows (Core 5 120U) | 980 passed, 0 failed, 33 ignored | clean | 639 passed, 8 skipped |
 
 Counts differ by host because tests are platform-scoped, not because a host ran
 fewer: the reconciliation table is in
