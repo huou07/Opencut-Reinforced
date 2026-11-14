@@ -3241,6 +3241,114 @@ fn attached_captions_cli_transcribes_reviews_and_imports_a_subtitle_file() {
     host.shutdown(true).unwrap();
 }
 
+/// A caption track in a long film holds one clip per subtitle sentence, and a
+/// page is 100 clips. `set-text` used to read only the first page and answer "the
+/// clip is not on that track" for cue 101 onwards, so a caller restyling a
+/// narration had to split it into tracks of 100 — which is what the production
+/// script did. The command must page the track.
+#[test]
+fn headless_set_text_reaches_a_caption_past_the_first_page() {
+    let directory = TestDirectory::new();
+    let project_path = directory.project_path();
+    create_project(&project_path, "Caption paging");
+
+    // 130 cues, one clip each: two pages plus a partial one.
+    let mut srt = String::new();
+    for index in 0..130_u32 {
+        let start = index * 2;
+        srt.push_str(&format!(
+            "{}\n00:{:02}:{:02},000 --> 00:{:02}:{:02},500\nCue number {}.\n\n",
+            index + 1,
+            start / 60,
+            start % 60,
+            start / 60,
+            start % 60,
+            index + 1
+        ));
+    }
+    let srt_path = directory.0.join("long.srt");
+    fs::write(&srt_path, srt).unwrap();
+    let (imported, _) = json_success(path_args(
+        &["timeline", "import-captions"],
+        "--project",
+        &project_path,
+        &["--file", srt_path.to_str().unwrap(), "--json"],
+    ));
+    assert_eq!(imported["imported"], 130);
+
+    let (tracks, _) = json_success(path_args(
+        &["timeline", "tracks"],
+        "--project",
+        &project_path,
+        &["--json"],
+    ));
+    let track = tracks["timeline_tracks_v2"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|track| track["kind"] == "caption" && track["clip_count"] == 130)
+        .expect("the caption track holds every imported cue")
+        .clone();
+    let track_id = track["track_id"].as_str().unwrap().to_owned();
+
+    let (second_page, _) = json_success(path_args(
+        &["timeline", "clips"],
+        "--project",
+        &project_path,
+        &[
+            "--track", &track_id, "--offset", "100", "--limit", "100", "--json",
+        ],
+    ));
+    let clip = second_page["timeline_clip_page_v2"]["items"][19].clone();
+    let clip_id = clip["clip_id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        clip["content"]["text"], "Cue number 120.",
+        "the twentieth clip of page two is cue 120"
+    );
+
+    let (updated, _) = json_success(path_args(
+        &["timeline", "set-text"],
+        "--project",
+        &project_path,
+        &[
+            "--track",
+            &track_id,
+            "--clip",
+            &clip_id,
+            "--size-pt",
+            "17",
+            "--offset-y",
+            "-333",
+            "--json",
+        ],
+    ));
+    assert_eq!(updated["command"]["after_revision"], 2);
+
+    // The cue on page two changed, and a cue on page one did not.
+    let (all, _) = json_success(path_args(
+        &["timeline", "clips"],
+        "--project",
+        &project_path,
+        &[
+            "--track", &track_id, "--offset", "100", "--limit", "100", "--json",
+        ],
+    ));
+    let restyled = all["timeline_clip_page_v2"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|clip| clip["clip_id"] == clip_id.as_str())
+        .expect("the restyled clip is still on page two");
+    assert_eq!(
+        restyled["content"]["formatting"]["size_milli_points"], 17_000,
+        "set-text reached the clip on the second page"
+    );
+    assert_eq!(
+        restyled["content"]["formatting"]["offset_y_basis_points"],
+        -333
+    );
+}
+
 #[test]
 fn headless_timeline_duck_cli_lowers_music_in_one_command() {
     let directory = TestDirectory::new();

@@ -3434,27 +3434,14 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             let (path, attached) = media_project_path(&options, json)?;
             let track_id = parse_track_id(&required_name(&options, "--track", json)?, json)?;
             let clip_id = parse_clip_id(&required_name(&options, "--clip", json)?, json)?;
-            let page = timeline_query(
-                &path,
-                attached,
-                "timeline.clips",
-                json!({
-                    "track_id": track_id,
-                    "offset": 0,
-                    "limit": MAX_TIMELINE_CLIP_PAGE_SIZE,
-                }),
-                json,
-            )?;
-            let page = page.timeline_clip_page_v2.ok_or_else(|| {
-                CliError::operation_message(json, "timeline.clips returned no page")
-            })?;
-            let clip = page
-                .items
-                .iter()
-                .find(|clip| clip.clip_id == clip_id)
-                .ok_or_else(|| {
-                    CliError::operation_message(json, "the clip is not on that track")
-                })?;
+            // The clip is found by paging the whole track, not by reading the
+            // first page. A caption track in a long film holds one clip per
+            // subtitle sentence, and `MAX_TIMELINE_CLIP_PAGE_SIZE` is 100: a
+            // caller that styled only page 0 silently restyled the first 100
+            // cues and reported nothing about the rest, which is why the
+            // production script had to split a 124-cue narration into tracks of
+            // 100.
+            let clip = find_clip_on_track(&path, attached, track_id, clip_id, json)?;
             let (mut text, mut formatting, is_caption) = match &clip.content {
                 ClipContent::Text { text, formatting } => (text.clone(), *formatting, false),
                 ClipContent::Caption { text, formatting } => (text.clone(), *formatting, true),
@@ -4279,6 +4266,46 @@ fn parse_transition_reference(
 ///
 /// `timeline.clip.update` needs the clip's full current state, so every
 /// settings verb reads the track list and walks bounded clip pages first.
+/// The clip with `clip_id` on `track_id`, reading every page of the track.
+fn find_clip_on_track(
+    path: &Path,
+    attached: bool,
+    track_id: TrackId,
+    clip_id: ClipId,
+    json: bool,
+) -> Result<TimelineClipState, CliError> {
+    let mut offset = 0usize;
+    loop {
+        let result = timeline_query(
+            path,
+            attached,
+            "timeline.clips",
+            json!({
+                "track_id": track_id,
+                "offset": offset,
+                "limit": MAX_TIMELINE_CLIP_PAGE_SIZE,
+            }),
+            json,
+        )?;
+        let page = result
+            .timeline_clip_page_v2
+            .ok_or_else(|| CliError::operation_message(json, "timeline.clips returned no page"))?;
+        let next = page.next_offset;
+        if let Some(clip) = page.items.into_iter().find(|clip| clip.clip_id == clip_id) {
+            return Ok(clip);
+        }
+        match next {
+            Some(next) => offset = next,
+            None => {
+                return Err(CliError::operation_message(
+                    json,
+                    "the clip is not on that track",
+                ));
+            }
+        }
+    }
+}
+
 fn find_clip_state(
     path: &Path,
     attached: bool,

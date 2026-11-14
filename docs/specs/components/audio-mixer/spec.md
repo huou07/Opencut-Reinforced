@@ -56,6 +56,10 @@ the block deadline, the lookup complexity and the evidence required to claim it.
   NOT stall playback or throw the clock off.
 - **R8** Cached PCM MUST be bounded; the cache MUST account for its bytes and MUST
   evict or stream rather than grow without limit.
+- **R8a** A track with more clips than one page MUST be addressed in full. A
+  command that names a clip by id MUST page the track until it finds that clip
+  rather than reading the first page and reporting the clip missing; `100` clips
+  per page is a transport limit, never a ceiling on what a caller may edit.
 - **R9** The mixer MUST NOT mutate project state.
 - **R10** Gain, pan, mute and ducking MUST be applied in the audio engine, not in
   the UI layer.
@@ -165,7 +169,8 @@ the block deadline, the lookup complexity and the evidence required to claim it.
 | AC2 | `crates/or_app_bridge/src/preview.rs::cached_mixer_matches_a_full_chunk_scan_from_the_middle_of_a_clip` | unit |
 | AC3 | `crates/or_app_bridge/src/preview.rs::audio_mixer_resamples_at_the_clip_playback_rate` | unit |
 | AC4 | `crates/or_app_bridge/src/preview.rs::audio_chunk_bounds_use_sample_clock_when_exact_rational_difference_overflows` | unit |
-| R3a | `crates/or_app_bridge/src/preview.rs::a_clip_placed_later_on_the_timeline_is_audible_in_the_cached_mixer` (a clip at 60 s must fill the block covering it and stay silent before it) | unit |
+| R3a | `crates/or_app_bridge/src/preview.rs::a_clip_placed_later_on_the_timeline_is_audible_in_the_cached_mixer` (a clip at 60 s must fill the block covering it and stay silent before it), `::the_cached_and_streaming_mixers_agree_on_a_multi_clip_timeline` (six clips walked through both mixers for a minute) | unit |
+| R8a | `crates/or_cli/tests/semantic_cli.rs::headless_set_text_reaches_a_caption_past_the_first_page` (cue 120 of a 130-cue track is restyled) | integration |
 | AC5, AC7 | `crates/or_audio/tests/realtime.rs::device_callback_does_not_allocate` | integration |
 | AC6, AC8 | audio block rows recorded in [2026-11-10-preview-and-audio.md](../../../reference/performance/2026-11-10-preview-and-audio.md) (three hosts, load run) | measurement |
 | AC9 | `crates/or_app_bridge/src/preview.rs::the_streaming_export_keeps_one_noise_gate_across_audio_blocks` | unit |
