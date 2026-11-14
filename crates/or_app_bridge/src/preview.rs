@@ -5435,13 +5435,23 @@ mod desktop {
                 .join("../or_media/tests/fixtures/long720_h264_aac.mp4")
                 .canonicalize()
                 .expect("the audio fixture exists");
-            // A Windows path is `C:\…`, so the URI needs the third slash that
-            // a POSIX path already carries: `file:///C:/…` against `file:///…`.
+            // A file URI is `file:///` plus a rooted path. A POSIX path already
+            // begins with its root slash; a Windows path is `C:\…` and needs the
+            // third slash added. `canonicalize` also hands back the verbatim form
+            // `\\?\C:\…`, which is a Windows namespace prefix, not part of a
+            // URI's path, so it is dropped before the separators are normalised.
             #[cfg(windows)]
-            let path_text = format!("/{}", path.display()).replace('\\', "/");
+            let path_text = path
+                .display()
+                .to_string()
+                .trim_start_matches(r"\\?\")
+                .replace('\\', "/");
             #[cfg(not(windows))]
             let path_text = path.display().to_string();
-            let uri = format!("file://{}", path_text.replace(' ', "%20"));
+            let uri = format!(
+                "file:///{}",
+                path_text.trim_start_matches('/').replace(' ', "%20")
+            );
             let source = MediaSourceRef::local_file(uri).unwrap();
             let clip = AudioClip {
                 id: "streamed".to_owned(),
