@@ -5288,6 +5288,84 @@ mod desktop {
             assert_eq!(cached, direct);
         }
 
+        /// The two mixers must agree on a whole multi-clip timeline, not just
+        /// one clip. This is the shape the assistant's 317 s project has: many
+        /// short cues on one track, a music bed on a second, and clusters that
+        /// overlap. A defect in the cached path's window arithmetic — its clock,
+        /// its bisection, its overlap test — shows up here as a difference from
+        /// the streaming path, which is the one that has always been correct.
+        #[test]
+        fn the_cached_and_streaming_mixers_agree_on_a_multi_clip_timeline() {
+            // One chunk per clip covering the clip's whole source range, so both
+            // mixers receive byte-identical input and only the window
+            // arithmetic can differ.
+            let build = |id: &str, at: RationalTime, duration: RationalTime, level: f32| {
+                let clip = AudioClip {
+                    id: id.to_owned(),
+                    source: MediaSourceRef::local_file(format!("file:///tmp/{id}.wav")).unwrap(),
+                    timeline_start: at,
+                    source_start: RationalTime::ZERO,
+                    duration,
+                    playback_rate: RationalRate::new(1, 1).unwrap(),
+                    settings: AudioSettings::DEFAULT,
+                };
+                let frames = audio_frames_ceil(duration).unwrap() as usize;
+                let cached = CachedAudioClip {
+                    chunks: vec![CachedAudioChunk {
+                        timestamp: RationalTime::ZERO,
+                        end: duration,
+                        samples: vec![level; frames * 2],
+                    }],
+                };
+                (clip, cached)
+            };
+            let half = RationalTime::new(1, 2).unwrap();
+            let (c1, k1) = build("a", RationalTime::ZERO, half, 0.10);
+            let (c2, k2) = build("b", RationalTime::new(1, 2).unwrap(), half, 0.15);
+            let (c3, k3) = build("c", RationalTime::new(2, 1).unwrap(), half, 0.20);
+            let (c4, k4) = build("d", RationalTime::new(319, 10).unwrap(), half, 0.25);
+            let (c5, k5) = build("e", RationalTime::new(32, 1).unwrap(), half, 0.30);
+            let (c6, k6) = build("f", RationalTime::new(60, 1).unwrap(), half, 0.35);
+            let clips = vec![c1, c2, c3, c4, c5, c6];
+            let cache = vec![k1, k2, k3, k4, k5, k6];
+
+            let frames = 960usize;
+            let mut compared = 0_usize;
+            for block in 0..(61 * 100) {
+                let block_start = audio_time_for_frames((block * frames) as u64).unwrap();
+                let mut cached = vec![0.0_f32; frames];
+                mix_audio_window_cached(&mut cached, &clips, &cache, block_start).unwrap();
+                let mut streamed = vec![0.0_f32; frames];
+                for (clip, entry) in clips.iter().zip(cache.iter()) {
+                    let chunk = &entry.chunks[0];
+                    mix_audio_samples(
+                        &mut streamed,
+                        clip,
+                        block_start,
+                        chunk.timestamp,
+                        &chunk.samples,
+                    )
+                    .unwrap();
+                }
+                if cached.iter().any(|sample| *sample != 0.0) {
+                    compared += 1;
+                }
+                assert_eq!(
+                    cached, streamed,
+                    "the two mixers disagreed at {block_start:?} (block {block})"
+                );
+            }
+            // A timeline whose blocks are all silent would pass while proving
+            // nothing, so the count of audible blocks is part of the claim.
+            // Six half-second clips at 960 frames (20 ms) each fill 25 blocks,
+            // less the partial edge of each clip, so the floor is well under 150
+            // while still failing if the fixture mixed nothing.
+            assert!(
+                compared >= 120,
+                "only {compared} blocks carried audio; the fixture is not exercising the mixers"
+            );
+        }
+
         /// A clip that starts later on the timeline must still be heard.
         ///
         /// The cached mixer indexes decoded chunks by SOURCE time while blocks
