@@ -1,7 +1,7 @@
 # 2026-11-15 — the AI production workflow pass: what changed and what is still open
 
 Date: 2026-11-15
-Revision: `714bc04f`, all three hosts synced, working trees clean
+Revision: `ef1258f7`, all three hosts synced, working trees clean
 Mission: make OR able to produce a long AI-narrated video **inside OR**, with no
 external baking and no scripts patching basic gaps.
 
