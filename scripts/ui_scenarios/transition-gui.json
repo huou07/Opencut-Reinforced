@@ -147,5 +147,10 @@
       "op": "tree",
       "name": "after"
     }
+  ],
+  "hosts": [
+    "macos",
+    "linux",
+    "windows"
   ]
 }
