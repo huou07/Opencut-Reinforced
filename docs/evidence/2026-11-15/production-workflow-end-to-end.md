@@ -107,6 +107,35 @@ voice clips still 124
 One cue moved and trimmed without disturbing its neighbours, and the other 123
 clips untouched — which a single flat file cannot do at all.
 
+## A gap the rewrite found: a fresh project has no frame rate
+
+The first run of the rewritten `assemble.mjs` against a project created by
+`project create` produced a correct 542-clip timeline that **could not be
+exported at all**. `timeline settings` reported `sequence_frame_rate: null` and
+`sequence_canvas: null`: creating a project sets neither, the app asks for a rate
+when a person makes a project in the GUI, and an assembled project has no such
+prompt. Export refuses with `SEQUENCE_FRAME_RATE_REQUIRED` — correctly, since the
+frame count is a property of the sequence — and the assistant's script never said
+what the rate should be.
+
+The script now states both from `video.config.json` (`30/1`, 1920×1080) before it
+places anything, and reports when it had to. Re-run against a brand-new project:
+
+```
+sequence: frame rate 30/1
+sequence: canvas 1920x1080
+audio: 124 narration clips
+music: 248 bed segments, 124 ducked -12 dB under the voice
+video: 46 clips
+captions: 124 cues on one track
+```
+
+Export of that fresh project: `rate=30/1 frames=9510 audio=418 seconds=35.230
+fps=269.9`, and **124/124 cues audible**. The requirement is now stated in
+[export spec](../../specs/features/export/spec.md) R5a and in the workspace's
+`docs/export-and-delivery.md`, because the assistant is not the only caller that
+can assemble a project and then find export impossible.
+
 ## The GUI journey
 
 `scripts/ui_scenarios/production-per-clip.json` (15 steps) opens the assembled
