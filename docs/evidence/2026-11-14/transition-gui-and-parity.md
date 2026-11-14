@@ -1,7 +1,7 @@
 # A transition from the inspector, and the parity lane that was missing
 
 Date: 2026-11-14
-Host: macOS M5, Debian (headless Weston, real GPU), Windows not needed for this row
+Hosts: macOS M5, Debian (headless Weston, real GPU), Windows (interactive desktop session)
 
 ## What was driven
 
@@ -16,8 +16,10 @@ a transition on a clip through the product's own controls rather than the CLI:
 5. Read the field back: `Transition in` shows `Cross dissolve`, `Duration in (s)`
    shows `0.5`, and `Transition out` still shows `None`.
 
-PASS on macOS (from `/tmp/or-trans2`) and on Debian (`/tmp/ui-ev-trans`). The
-inspector before and after is in `shot-before-15.png` / `shot-after-22.png`.
+PASS on **all three hosts** — macOS (`/tmp/or-trans2`), Debian
+(`/tmp/ui-ev-trans`), and Windows in the interactive desktop session
+(`C:\Users\hp\ui-ev-trans`, task `OrTrans`). The inspector before and after is in
+`shot-before-15.png` / `shot-after-22.png`.
 
 Two harness facts this journey had to learn, both now obvious:
 
