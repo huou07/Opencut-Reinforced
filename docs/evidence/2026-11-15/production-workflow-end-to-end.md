@@ -161,6 +161,21 @@ The screenshots read (Apple Vision OCR, 1280x800):
   can be read or edited.
 - A2 lane: `100 / 248` with repeated `bed.wav` segments — the duck split, visible.
 
+## Re-running the script is idempotent
+
+The script clears what it owns before it writes, so a second run on the same
+project leaves one of each rather than two:
+
+```
+run 1: audio 124, music 248 (124 ducked), video 46, captions 124 on 5da4c76c
+run 2: audio 124, music 248 (124 ducked), video 46, captions 124 on 2e026216
+tracks after both: [('video', 46), ('audio', 124), ('audio', 248), ('caption', 124)] = 542
+```
+
+The caption track id changes because the run removes the old track and imports a
+new one; the clip counts do not, which is the property that matters. A retry after
+a failed run therefore cannot double the timeline.
+
 ## What this proves and what it does not
 
 Proven: the full production shape — 46 scenes, 124 voice clips, a ducked bed, 124
