@@ -319,3 +319,17 @@ The same project through the CLI-free path (export benchmark, streaming mixer)
 takes 146.2 s for 9 510 frames at 65.1 fps producing 901 MB of FFV1+PCM; the
 cached path takes 59 s. Both produce byte-different-but-audibly-identical audio
 (the residual 44.1 kHz phase described above).
+
+## Why the same defect cannot recur on the video path
+
+The audio path had to be told about codec history because it decoded a range on
+its own. Video does not have that choice: `VideoDecoder::frame_at`
+(`crates/or_media/src/decoder.rs`) seeks with `AVSEEK_FLAG_BACKWARD` to the
+keyframe at or before the target and then decodes forward, discarding every
+frame whose timestamp is still below the target before it hands one back. A
+video frame therefore always arrives with the history it was coded against, and
+`frame_at` refuses to reuse its buffered frames across a backwards jump
+(`let discontinuity = self.last_request.is_some_and(|previous| target < previous);`).
+That is why the two defects above were audio-only, and why a search for the same
+shape in the video path finds the correct behaviour already in place rather than
+a second bug.
