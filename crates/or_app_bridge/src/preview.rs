@@ -5022,13 +5022,118 @@ mod desktop {
     #[cfg(test)]
     mod android_preparation_tests {
         use super::*;
-        use or_core::{ProjectFileSession, decode_project, save_project_file_atomic};
+        use or_core::{
+            Keyframe, KeyframeEasing, KeyframeTrack, ProjectFileSession, decode_project,
+            save_project_file_atomic,
+        };
         use std::{
             fs,
             path::PathBuf,
             time::{SystemTime, UNIX_EPOCH},
         };
         static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+        /// A keyframed clip sampled at two times differs, and both samples are
+        /// the picture the keyframes describe.
+        ///
+        /// This is the gap the renderer's parity lanes left: they compared two
+        /// layouts of one still composition, and the animation lane compared a
+        /// single intermediate opacity. A sampler that read only the clip's
+        /// static values, or read the keyframes in source time instead of clip
+        /// time, passes every one of those lanes.
+        #[test]
+        fn a_keyframed_clip_draws_a_different_transform_at_each_keyframe() {
+            let mut animation = ClipAnimation::default();
+            animation.x_milli_canvas = KeyframeTrack {
+                keyframes: vec![
+                    Keyframe {
+                        at: RationalTime::ZERO,
+                        value: 0,
+                        easing: KeyframeEasing::Linear,
+                    },
+                    Keyframe {
+                        at: RationalTime::new(2, 1).unwrap(),
+                        value: 500,
+                        easing: KeyframeEasing::Linear,
+                    },
+                ],
+            };
+            let transform = Transform::IDENTITY;
+            let opacity = Opacity::OPAQUE;
+            let start = RationalTime::new(10, 1).unwrap();
+
+            let (at_clip_start, _) =
+                animated_settings(&animation, transform, opacity, start, start);
+            let middle = start.checked_add(RationalTime::new(1, 1).unwrap()).unwrap();
+            let (at_middle, _) = animated_settings(&animation, transform, opacity, start, middle);
+            let end = start.checked_add(RationalTime::new(2, 1).unwrap()).unwrap();
+            let (at_end, _) = animated_settings(&animation, transform, opacity, start, end);
+
+            assert_eq!(
+                at_clip_start.x_milli_canvas, 0,
+                "the first keyframe must hold the clip's opening position"
+            );
+            assert_eq!(
+                at_middle.x_milli_canvas, 250,
+                "halfway between 0 and 500 must be 250, not the static value"
+            );
+            assert_eq!(at_end.x_milli_canvas, 500, "the last keyframe must be reachable");
+            assert_ne!(
+                at_clip_start.x_milli_canvas, at_middle.x_milli_canvas,
+                "a keyframed clip must not draw the same transform at two times"
+            );
+        }
+
+        /// The clip's keyframes are offsets from its own start, so moving the clip
+        /// on the timeline moves the animation with it instead of restarting it.
+        ///
+        /// A sampler that compared timeline time against keyframe offsets would
+        /// pass the test above (where the clip starts at 10 s and would then read
+        /// nothing at all) only by accident, and would fail here.
+        #[test]
+        fn a_keyframe_is_an_offset_from_the_clip_start_not_a_timeline_time() {
+            let mut animation = ClipAnimation::default();
+            animation.opacity_basis_points = KeyframeTrack {
+                keyframes: vec![
+                    Keyframe {
+                        at: RationalTime::ZERO,
+                        value: 0,
+                        easing: KeyframeEasing::Linear,
+                    },
+                    Keyframe {
+                        at: RationalTime::new(2, 1).unwrap(),
+                        value: 10_000,
+                        easing: KeyframeEasing::Linear,
+                    },
+                ],
+            };
+            let transform = Transform::IDENTITY;
+            let start = RationalTime::new(120, 1).unwrap();
+
+            let (_, at_start) = animated_settings(
+                &animation,
+                transform,
+                Opacity::OPAQUE,
+                start,
+                start,
+            );
+            let (_, at_one_second) = animated_settings(
+                &animation,
+                transform,
+                Opacity::OPAQUE,
+                start,
+                start.checked_add(RationalTime::new(1, 1).unwrap()).unwrap(),
+            );
+
+            assert_eq!(
+                at_start.basis_points, 0,
+                "the clip's own start is the first keyframe whatever time the clip sits at"
+            );
+            assert_eq!(
+                at_one_second.basis_points, 5_000,
+                "one second into a two-second fade must be half opaque"
+            );
+        }
 
         #[test]
         fn audio_chunk_bounds_use_sample_clock_when_exact_rational_difference_overflows() {

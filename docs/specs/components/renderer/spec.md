@@ -162,6 +162,11 @@ tolerance rather than assumed equal.
   and leaves alpha; an entering wipe keeps the left, an exiting wipe the right.
   Those frames are bit-exact, so no tolerance applies to them, and rendering one
   twice gives the same bytes.
+- **AC12a** Keyframed animation MUST be sampled in **clip time**: the sample the
+  renderer draws at a given timeline time is the value at that time minus the
+  clip's own start, so moving a clip moves its animation instead of restarting
+  it, and two clips carrying the same keyframes animate identically wherever they
+  sit. Two samples taken inside one clip's span MUST NOT be the same transform.
 - **AC12** The one tolerance that does apply is stated once and measured: an
   effected frame composited to RGBA and to NV12 agrees at PSNR ≥30 dB. That floor
   belongs to 4:2:0 chroma subsampling, not to the effect — an effect may not
@@ -201,6 +206,7 @@ reach 30 dB fails and loses its parity claim rather than getting a lower number.
 | AC11 | `crates/or_render/tests/effect_golden_frames.rs::a_brightness_offset_moves_every_channel_by_its_stated_share_of_255`, `::contrast_pivots_around_mid_grey_and_saturation_leaves_grey_alone`, `::a_cross_dissolve_scales_alpha_and_a_fade_through_black_scales_colour`, `::a_wipe_reveals_from_the_left_when_entering_and_conceals_from_the_left_when_leaving`, `::the_effect_and_transition_frames_are_the_same_bytes_every_time` | integration (no GPU needed) |
 | R10a | `crates/or_render/src/motion.rs::ink_reports_where_the_pixels_are_not_where_the_box_is`, `::ink_outside_the_frame_is_reported_instead_of_clamped`, `::a_node_that_draws_nothing_has_no_bounds`; `crates/or_cli/tests/semantic_cli.rs::motion_layout_measures_ink_beside_the_declared_box` | unit + integration |
 | R10b | `crates/or_render/src/text.rs::a_character_the_bundled_faces_lack_is_reported`, `::covered_text_and_repeats_report_nothing_and_once`; `crates/or_cli/tests/semantic_cli.rs::motion_validate_names_text_the_bundled_faces_cannot_draw` | unit + integration |
+| AC12a | `crates/or_app_bridge/src/preview.rs::a_keyframed_clip_draws_a_different_transform_at_each_keyframe` (0 / 250 / 500 milli-canvas across a 2 s ramp, on a clip starting at 10 s) and `::a_keyframe_is_an_offset_from_the_clip_start_not_a_timeline_time` (a 2 s opacity ramp on a clip starting at 120 s reads 0 at its start and 5 000 one second in); both proven red by sampling timeline time against the offsets | unit |
 | AC12 | `crates/or_render/tests/effect_golden_frames.rs::an_effected_frame_survives_both_output_layouts_within_the_layout_floor` (55.40 dB measured on Metal); `crates/or_render/tests/preview_export_parity.rs::a_transitioned_layer_is_the_same_picture_in_both_output_layouts` (all three kinds, both directions, at 0/50/100 % progress) | integration (needs a real GPU) |
 
 ## Non-goals and rejected alternatives
