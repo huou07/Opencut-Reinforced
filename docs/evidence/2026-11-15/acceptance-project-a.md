@@ -117,6 +117,17 @@ RESULT: 1 composite claim(s) failed
    MP4 — which the second export had already deleted. The script now moves each
    output beside the project before exporting the next layout.
 
+## Where it runs
+
+| Host | Composite claims | Animation claim | Round trip |
+|---|---|---|---|
+| macOS M5 | PASS | 125.6 / 180.6 / 242.6 / 350.9 / 538.5 | PASS |
+| Debian i5-13500T | PASS | identical five numbers | PASS |
+| Windows Core 5 120U | **not run** — host unreachable | | |
+
+The Debian numbers matching macOS to the tenth of a pixel is the useful part: the
+composite and the sampler agree across two GPUs and two FFmpeg builds.
+
 ## Limits
 
 - `--scale`/`--x`/`--y` take milli-units while the inspector's fields take
