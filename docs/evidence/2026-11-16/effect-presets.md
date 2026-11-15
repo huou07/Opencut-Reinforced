@@ -80,7 +80,7 @@ x = 12 → Apply → `Save this look` → name it `Warm Film` → the chip appea
 chip → Apply runs → save → read the project: `effects.0.kind == "vignette"`,
 `amount_milli == 400`, `transform.x_milli_canvas == -200`.
 
-PASS on macOS, 50/50.
+PASS on **macOS and Debian**, 50/50 on both.
 
 **Two harness facts found the hard way:** the inspector's list is lazy, so a field
 that scrolled out of view is *not built* and `enter_text` fails with `Bad state: No
@@ -98,5 +98,10 @@ directory, so a journey that saves a look can never write into the real store.
   sorts by name. That is enough for a person's own looks and not enough for a
   shipped collection.
 - The Windows GUI journey has not run (Task Scheduler on that host still will not
-  start a task, and SSH would be session 0). The store, the CLI verb and the
-  bridge are Rust-verified on Windows.
+  start a task, and SSH would be session 0). What *is* verified there:
+  `cargo test --workspace` **1 087 passed / 0 failed / 33 ignored** at
+  `362334dc`, which includes the 13 store tests, the preset round-trip CLI test
+  and the bridge test.
+- Gate counts after this round: Rust **macOS 1 141 discovered / 1 108 passed**,
+  **Debian 1 140 / 1 107**, **Windows 1 120 / 1 087**, all 33 ignored; Flutter
+  **653 passed** on macOS and 648 + 5 skipped on Debian.
