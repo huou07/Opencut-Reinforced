@@ -34,9 +34,9 @@ skip, and the reason is host privilege, not lost assertions. Measured
 
 | Host | Discovered | Passed | Skipped | Why |
 |---|---|---|---|---|
-| macOS | 649 | 649 | 0 | — |
-| Debian | 649 | 644 | 5 | the macOS-only file picker and `say` tests |
-| Windows | 649 | 640 | 9 | those five, plus four that need a privilege Windows withheld |
+| macOS | 652 | 652 | 0 | — |
+| Debian | 652 | 647 | 5 | the macOS-only file picker and `say` tests |
+| Windows | 652 | 646 | 6 | those five, plus one that needs a privilege Windows withheld — Developer Mode is now present, so the symlink trio runs |
 
 The five platform skips:
 
@@ -74,9 +74,9 @@ each host and diffing the sets, not by comparing totals:
 
 | Host | Tests discovered | Passed | Ignored | Source files absent |
 |---|---|---|---|---|
-| macOS | 1 051 | 1 018 | 33 | — |
-| Debian | 1 050 | 1 017 | 33 | 2 macOS socket-path tests |
-| Windows | 1 030 | 997 | 33 | 23 Unix-only tests, 2 Windows-only tests |
+| macOS | 1 111 | 1 078 | 33 | — |
+| Debian | 1 110 | 1 077 | 33 | 1 Debian-only descriptor test; 2 macOS-only socket-path tests |
+| Windows | 1 090 | 1 057 | 33 | 23 Unix-only tests, 2 Windows-only tests |
 
 Every host discovers 33 ignored tests, so the ignored set is identical and the
 whole difference is in what is compiled at all. (This table is re-taken at each
