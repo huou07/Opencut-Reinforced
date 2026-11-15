@@ -205,6 +205,29 @@ fn paths_args(before: &[&str], paths: &[(&str, &Path)], after: &[&str]) -> Vec<O
     args
 }
 
+/// Runs the CLI with one environment variable set, for the tests that need a
+/// store they own rather than the person's real one.
+fn json_success_with_env(
+    args: impl IntoIterator<Item = OsString>,
+    name: &str,
+    value: &Path,
+) -> (Value, Output) {
+    let args: Vec<OsString> = args.into_iter().collect();
+    let output = Command::new(env!("CARGO_BIN_EXE_or"))
+        .env(name, value)
+        .args(args.clone())
+        .output()
+        .expect("run or executable");
+    assert!(
+        output.status.success(),
+        "expected success for {args:?}, stdout: {}, stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value = serde_json::from_slice(&output.stdout).expect("valid JSON output");
+    (value, output)
+}
+
 fn json_success(args: impl IntoIterator<Item = OsString>) -> (Value, Output) {
     let args: Vec<OsString> = args.into_iter().collect();
     let output = cli(args.clone());
@@ -4631,4 +4654,193 @@ fn removing_a_live_effect_does_not_switch_off_a_different_one() {
     assert_eq!(kinds, vec!["contrast", "saturation"]);
     // Contrast moved from index 1 to index 0, so it is index 0 that is bypassed.
     assert_eq!(visual.bypassed, 0b01);
+}
+
+/// A saved look must travel between clips without carrying one clip's framing.
+///
+/// The point of a preset is the fifth time someone wants the same grade. If it
+/// also wrote the position and rotation it was captured from, applying it would
+/// reframe every clip it touched — so this asserts the grade arrives, the
+/// compositing mode arrives, and the placement does not move.
+///
+/// A caption clip is used rather than a media clip so the test never needs a
+/// probe: the claim is about which fields a preset carries, and a caption clip
+/// is a visual clip with the same settings shape.
+#[test]
+fn a_saved_preset_carries_the_grade_and_never_the_framing() {
+    let directory = TestDirectory::new();
+    let project_path = directory.project_path();
+    create_project(&project_path, "Preset round trip");
+    let presets = directory.0.join("presets");
+
+    let srt_path = directory.0.join("one.srt");
+    fs::write(
+        &srt_path,
+        "1\n00:00:00,000 --> 00:00:06,000\nA caption to grade.\n\n",
+    )
+    .unwrap();
+    let (imported, _) = json_success(path_args(
+        &["timeline", "import-captions"],
+        "--project",
+        &project_path,
+        &["--file", srt_path.to_str().unwrap(), "--json"],
+    ));
+    assert_eq!(imported["imported"], 1);
+
+    let (tracks, _) = json_success(path_args(
+        &["timeline", "tracks"],
+        "--project",
+        &project_path,
+        &["--json"],
+    ));
+    let track = tracks["timeline_tracks_v2"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|track| track["kind"] == "caption")
+        .expect("the caption track")["track_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (clips, _) = json_success(path_args(
+        &["timeline", "clips"],
+        "--project",
+        &project_path,
+        &["--track", &track, "--json"],
+    ));
+    let clip_id = clips["timeline_clip_page_v2"]["items"][0]["clip_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Grade the clip and place it somewhere a look must not inherit.
+    let (_, _) = json_success(path_args(
+        &["timeline", "set-clip-visual"],
+        "--project",
+        &project_path,
+        &[
+            "--clip",
+            &clip_id,
+            "--exposure",
+            "1000",
+            "--vignette",
+            "800",
+            "--blend",
+            "multiply",
+            "--x",
+            "1200",
+            "--rotation",
+            "30",
+            "--json",
+        ],
+    ));
+
+    let mut save_args = path_args(
+        &["effects", "presets", "save"],
+        "--project",
+        &project_path,
+        &[
+            "--track",
+            &track,
+            "--from-clip",
+            &clip_id,
+            "--name",
+            "Warm Film",
+            "--json",
+        ],
+    );
+    let (saved, _) = json_success_with_env(save_args.clone(), "OR_PRESET_ROOT", &presets);
+    assert_eq!(saved["blend"], "multiply");
+    assert_eq!(saved["effects"].as_array().unwrap().len(), 2);
+    let written = PathBuf::from(saved["file"].as_str().unwrap());
+    assert!(
+        written.exists(),
+        "the preset file must exist at {}",
+        written.display()
+    );
+    assert!(
+        written.starts_with(&presets),
+        "the env override decides where it goes"
+    );
+
+    // Wipe the grade, move the clip, then apply the look.
+    let (_, _) = json_success(path_args(
+        &["timeline", "set-clip-visual"],
+        "--project",
+        &project_path,
+        &[
+            "--clip",
+            &clip_id,
+            "--clear-effects",
+            "--blend",
+            "none",
+            "--json",
+        ],
+    ));
+    let (_, _) = json_success(path_args(
+        &["timeline", "set-clip-visual"],
+        "--project",
+        &project_path,
+        &[
+            "--clip",
+            &clip_id,
+            "--x",
+            "-900",
+            "--rotation",
+            "-45",
+            "--json",
+        ],
+    ));
+    save_args.clear();
+    let mut apply_args = path_args(
+        &["timeline", "set-clip-visual"],
+        "--project",
+        &project_path,
+        &["--clip", &clip_id, "--preset", "Warm Film", "--json"],
+    );
+    let (applied, _) = json_success_with_env(
+        std::mem::take(&mut apply_args),
+        "OR_PRESET_ROOT",
+        &presets,
+    );
+    assert_eq!(applied["command"]["command_id"], "timeline.clip.update");
+
+    let (after, _) = json_success(path_args(
+        &["timeline", "clips"],
+        "--project",
+        &project_path,
+        &["--track", &track, "--json"],
+    ));
+    let visual = &after["timeline_clip_page_v2"]["items"][0]["settings"]["value"];
+    let kinds: Vec<&str> = visual["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|effect| effect["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["exposure", "vignette"], "the grade arrives");
+    assert_eq!(visual["blend"], "multiply", "so does the compositing mode");
+    assert_eq!(
+        visual["transform"]["x_milli_canvas"], -900,
+        "applying a look must not move the clip"
+    );
+    assert_eq!(
+        visual["transform"]["rotation_milli_degrees"], -45,
+        "applying a look must not rotate the clip"
+    );
+
+    // And an unknown name says where to look rather than failing obscurely.
+    let error = cli(path_args(
+        &["timeline", "set-clip-visual"],
+        "--project",
+        &project_path,
+        &["--clip", &clip_id, "--preset", "No Such Look", "--json"],
+    ));
+    assert!(!error.status.success());
+    let message = String::from_utf8_lossy(&error.stdout).into_owned()
+        + &String::from_utf8_lossy(&error.stderr);
+    assert!(
+        message.contains("presets list"),
+        "the refusal must say how to see what exists: {message}"
+    );
 }

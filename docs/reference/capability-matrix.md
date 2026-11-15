@@ -62,7 +62,8 @@ Classification:
 | Vignette, sharpen, posterize | EXISTING_GOOD | `EffectReference`, inspector COLOUR AND LOOKS | posterize lands on 0/85/170/255 |
 | Per-effect enable/bypass | EXISTING_GOOD | `VisualSettings::bypassed`, inspector switch, `--bypass` | a bypassed entry keeps its place and its values |
 | Effect and transition catalogue: search, categories, swatches | EXISTING_GOOD | `or_core::effect_catalog`, `or effects list/preview`, inspector EFFECT LIBRARY | search matches tags and summaries, not only labels; every swatch is drawn by the render pass an export uses; a pick writes the catalogue's own default through the same apply path as a typed value. Evidence: `docs/evidence/2026-11-16/effect-library.md` |
-| Saved effect presets, favourites, recents | **MISSING** | — | the browser can find and apply; it cannot remember |
+| Saved effect presets | EXISTING_GOOD | `or_core::EffectPreset`, `or effects presets`, `--preset`, inspector SAVED LOOKS | a look carries the grade, the bypasses and the blend mode and never the framing; one store at `~/.or/presets`, atomic writes, refused rather than repaired. Evidence: `docs/evidence/2026-11-16/effect-presets.md` |
+| Favourites and recents | **MISSING** | — | a look can be saved, applied and deleted; nothing ranks what someone reaches for most |
 | Color grading workspace (wheels, curves, scopes) | **MISSING** | — | fields, not wheels/curves/scopes |
 | LUT 1D/3D, `.cube` | **MISSING** | — | |
 | Glow/bloom, film grain | **MISSING** | — | |
@@ -149,7 +150,7 @@ Classification:
 | 3 | Colour grading: curves, wheels, scopes, LUT | PARTIAL | exposure/temperature/tint/vibrance/hue/vignette/sharpen/posterize are done and in the panel; what is missing is the grading workspace and `.cube` |
 | 4 | Audio graph: buses, routing, metering, reverb/delay, automation | PARTIAL | clip DSP (gate → EQ → compressor), track gain/pan and ducking are done and in the panel; buses, metering and time-based effects are not |
 | 5 | Transition library: movement, light and creative families | PARTIAL | ten kinds ship; push and glitch exist, but whip pan, light leak, film burn, morph and image-mask wipes do not |
-| 6 | Effect library UX (browser, search, categories, presets) | PARTIAL | the browser, search, categories and swatches are done and journey-tested (`scripts/ui_scenarios/effect-library.json`, PASS macOS); saved presets, favourites and recents are not |
+| 6 | Effect library UX (browser, search, categories, presets) | PARTIAL | the browser, search, categories and swatches are done and journey-tested (`scripts/ui_scenarios/effect-library.json`), and saved presets are done (`docs/evidence/2026-11-16/effect-presets.md`, `scripts/ui_scenarios/effect-preset.json`). Favourites and recents are not |
 | 7 | Code-to-video adapters + linked composition | PARTIAL | the mission's first pillar |
 | 8 | Asset library with licences | MISSING | needed before shipping content |
 

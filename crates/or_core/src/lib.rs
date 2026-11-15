@@ -4,6 +4,7 @@ mod application;
 mod audio_cleanup;
 mod cache;
 mod effect_catalog;
+mod effect_preset;
 mod external_tools;
 mod hardware;
 mod jobs;
@@ -49,6 +50,10 @@ pub use cache::{
 pub use effect_catalog::{
     EffectCatalogEntry, EffectCategory, EffectTarget, catalog, catalog_in, entry as catalog_entry,
     search as search_effects,
+};
+pub use effect_preset::{
+    EffectPreset, MAX_PRESET_NAME_CHARS, MAX_PRESETS, PRESET_ROOT_ENV, PRESET_SCHEMA,
+    PRESET_VERSION, PresetError, PresetStore, preset_root, slugify,
 };
 pub use external_tools::{
     CommandOutput, CommandRunner, CommandSpec, GLTF_RENDER_SCRIPT, InstallCommand, JobInput,

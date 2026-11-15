@@ -7,8 +7,10 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `entry_view`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
+import 'project.dart';
+
+// These functions are ignored because they are not marked as `pub`: `entry_view`, `failed`, `preset_values`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// The catalogue, filtered by a query, a category and a target.
 ///
@@ -42,6 +44,35 @@ Future<EffectPreviewView> previewEffect({
   width: width,
   height: height,
 );
+
+/// Every saved look, sorted by name.
+Future<List<EffectPresetView>> listEffectPresets() =>
+    RustLib.instance.api.crateApiEffectLibraryListEffectPresets();
+
+/// Where the presets live, so the panel can say it rather than looking empty.
+Future<String> effectPresetRoot() =>
+    RustLib.instance.api.crateApiEffectLibraryEffectPresetRoot();
+
+/// Saves the selected clip's current look under a name.
+///
+/// The clip is read rather than the panel's unsaved fields, because a preset that
+/// captured what was typed but never applied would store a look the project does
+/// not have.
+Future<EffectPresetSaveView> saveEffectPreset({
+  required ProjectHostHandle handle,
+  required String trackId,
+  required String clipId,
+  required String name,
+}) => RustLib.instance.api.crateApiEffectLibrarySaveEffectPreset(
+  handle: handle,
+  trackId: trackId,
+  clipId: clipId,
+  name: name,
+);
+
+/// Removes a saved look.
+Future<bool> deleteEffectPreset({required String name}) =>
+    RustLib.instance.api.crateApiEffectLibraryDeleteEffectPreset(name: name);
 
 /// One catalogue entry as the browser needs it.
 class EffectCatalogEntryView {
@@ -104,6 +135,123 @@ class EffectCatalogEntryView {
           amountMilli == other.amountMilli &&
           radiusMilli == other.radiusMilli &&
           levels == other.levels;
+}
+
+/// One effect inside a saved look, with the value it carries.
+class EffectPresetEntryView {
+  final String id;
+  final int? amountMilli;
+  final int? radiusMilli;
+  final int? levels;
+  final bool bypassed;
+
+  const EffectPresetEntryView({
+    required this.id,
+    this.amountMilli,
+    this.radiusMilli,
+    this.levels,
+    required this.bypassed,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      amountMilli.hashCode ^
+      radiusMilli.hashCode ^
+      levels.hashCode ^
+      bypassed.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EffectPresetEntryView &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          amountMilli == other.amountMilli &&
+          radiusMilli == other.radiusMilli &&
+          levels == other.levels &&
+          bypassed == other.bypassed;
+}
+
+/// The result of saving a preset.
+class EffectPresetSaveView {
+  final bool ok;
+  final String code;
+  final String message;
+  final String file;
+
+  const EffectPresetSaveView({
+    required this.ok,
+    required this.code,
+    required this.message,
+    required this.file,
+  });
+
+  @override
+  int get hashCode =>
+      ok.hashCode ^ code.hashCode ^ message.hashCode ^ file.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EffectPresetSaveView &&
+          runtimeType == other.runtimeType &&
+          ok == other.ok &&
+          code == other.code &&
+          message == other.message &&
+          file == other.file;
+}
+
+/// One saved look, as the browser needs it.
+class EffectPresetView {
+  final String name;
+  final String slug;
+  final int effectCount;
+  final int bypassedCount;
+
+  /// The compositing mode's wire name, or empty when the look does not set one.
+  final String blend;
+
+  /// One short line naming what the look does, so a menu entry is readable
+  /// without opening it.
+  final String summary;
+
+  /// The effects and the values they carry, so applying a look can fill the
+  /// same fields a catalogue pick fills.
+  final List<EffectPresetEntryView> effects;
+
+  const EffectPresetView({
+    required this.name,
+    required this.slug,
+    required this.effectCount,
+    required this.bypassedCount,
+    required this.blend,
+    required this.summary,
+    required this.effects,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      slug.hashCode ^
+      effectCount.hashCode ^
+      bypassedCount.hashCode ^
+      blend.hashCode ^
+      summary.hashCode ^
+      effects.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EffectPresetView &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          slug == other.slug &&
+          effectCount == other.effectCount &&
+          bypassedCount == other.bypassedCount &&
+          blend == other.blend &&
+          summary == other.summary &&
+          effects == other.effects;
 }
 
 /// A rendered swatch: the entry, the picture, and its size.

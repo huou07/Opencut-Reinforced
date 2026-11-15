@@ -159,6 +159,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EffectCatalogEntryView dco_decode_effect_catalog_entry_view(dynamic raw);
 
   @protected
+  EffectPresetEntryView dco_decode_effect_preset_entry_view(dynamic raw);
+
+  @protected
+  EffectPresetSaveView dco_decode_effect_preset_save_view(dynamic raw);
+
+  @protected
+  EffectPresetView dco_decode_effect_preset_view(dynamic raw);
+
+  @protected
   EffectPreviewView dco_decode_effect_preview_view(dynamic raw);
 
   @protected
@@ -213,6 +222,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<EffectCatalogEntryView> dco_decode_list_effect_catalog_entry_view(
     dynamic raw,
   );
+
+  @protected
+  List<EffectPresetEntryView> dco_decode_list_effect_preset_entry_view(
+    dynamic raw,
+  );
+
+  @protected
+  List<EffectPresetView> dco_decode_list_effect_preset_view(dynamic raw);
 
   @protected
   List<EncoderProbeView> dco_decode_list_encoder_probe_view(dynamic raw);
@@ -750,6 +767,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  EffectPresetEntryView sse_decode_effect_preset_entry_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  EffectPresetSaveView sse_decode_effect_preset_save_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  EffectPresetView sse_decode_effect_preset_view(SseDeserializer deserializer);
+
+  @protected
   EffectPreviewView sse_decode_effect_preview_view(
     SseDeserializer deserializer,
   );
@@ -812,6 +842,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<EffectCatalogEntryView> sse_decode_list_effect_catalog_entry_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<EffectPresetEntryView> sse_decode_list_effect_preset_entry_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<EffectPresetView> sse_decode_list_effect_preset_view(
     SseDeserializer deserializer,
   );
 
@@ -1484,6 +1524,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_effect_preset_entry_view(
+    EffectPresetEntryView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_effect_preset_save_view(
+    EffectPresetSaveView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_effect_preset_view(
+    EffectPresetView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_effect_preview_view(
     EffectPreviewView self,
     SseSerializer serializer,
@@ -1567,6 +1625,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_effect_catalog_entry_view(
     List<EffectCatalogEntryView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_effect_preset_entry_view(
+    List<EffectPresetEntryView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_effect_preset_view(
+    List<EffectPresetView> self,
     SseSerializer serializer,
   );
 

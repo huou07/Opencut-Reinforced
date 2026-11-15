@@ -743,6 +743,43 @@ impl ProjectHostHandle {
         ))
     }
 
+    /// One clip's state, read through the same query the panel uses.
+    ///
+    /// A preset is captured from what the project holds, not from what a screen
+    /// was showing, so this pages the track rather than trusting a view model.
+    pub(crate) fn clip_in_track(
+        &self,
+        track_id: TrackId,
+        clip_id: ClipId,
+    ) -> Option<TimelineClipState> {
+        let described = self.host.describe().ok()?;
+        let mut offset = 0usize;
+        loop {
+            let result = self
+                .query(QueryEnvelope::timeline_clips_v2(
+                    described.summary.project_id,
+                    described.summary.project_instance_id,
+                    track_id,
+                    offset,
+                    or_core::MAX_TIMELINE_CLIP_PAGE_SIZE,
+                ))
+                .ok()?;
+            let page = result.timeline_clip_page_v2.as_ref()?;
+            if let Some(state) = page
+                .items
+                .iter()
+                .find(|state| state.clip_id == clip_id)
+                .cloned()
+            {
+                return Some(state);
+            }
+            match page.next_offset {
+                Some(next) if next > offset => offset = next,
+                _ => return None,
+            }
+        }
+    }
+
     /// Every library item's file name, keyed by media id.
     ///
     /// One paged read over the library is cheaper than resolving each clip's

@@ -2199,8 +2199,27 @@ class RustProjectGateway implements ProjectGateway {
   };
 }
 
-class _RustProjectSession implements ProjectSessionHandle {
+class _RustProjectSession implements ProjectSessionHandle, ProjectPresetHandle {
   const _RustProjectSession(this.host);
 
   final rust.ProjectHostHandle host;
+
+  @override
+  Future<ProjectPresetSave> savePreset({
+    required String trackId,
+    required String clipId,
+    required String name,
+  }) async {
+    final result = await rust.saveEffectPreset(
+      handle: host,
+      trackId: trackId,
+      clipId: clipId,
+      name: name,
+    );
+    return ProjectPresetSave(
+      ok: result.ok,
+      code: result.code,
+      message: result.message,
+    );
+  }
 }

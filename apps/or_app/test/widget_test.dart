@@ -3380,14 +3380,30 @@ void main() {
         height: height,
       );
 
+      // A saved look the panel can offer and apply.
+      final presets = <rust.EffectPresetView>[
+        const rust.EffectPresetView(
+          name: 'Warm Film',
+          slug: 'warm-film',
+          effectCount: 2,
+          bypassedCount: 0,
+          blend: 'multiply',
+          summary: 'Warm Film — exposure, vignette',
+          effects: [],
+        ),
+      ];
+      final appliedPresets = <String>[];
+
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
             body: EffectBrowserPanel(
               loadEntries: load,
               loadSwatch: noSwatch,
+              loadPresets: () async => presets,
               onApply: (id) async => applied.add(id),
               onApplyTransition: (id) async => applied.add(id),
+              onApplyPreset: (name) async => appliedPresets.add(name),
             ),
           ),
         ),
@@ -3445,6 +3461,16 @@ void main() {
         find.byKey(const ValueKey('effect-browser-entry-contrast')),
         findsOneWidget,
       );
+
+      // A saved look is offered beside the catalogue and applies by name, so a
+      // person reaches for the fifth time they wanted this grade in one tap.
+      expect(
+        find.byKey(const ValueKey('effect-preset-warm-film')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('effect-preset-warm-film')));
+      await tester.pumpAndSettle();
+      expect(appliedPresets, ['Warm Film']);
       expect(tester.takeException(), isNull);
     },
   );

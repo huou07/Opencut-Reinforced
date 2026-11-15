@@ -1811,9 +1811,122 @@ fn run_effects(args: &[OsString], json: bool) -> Result<String, CliError> {
     match action {
         "list" => run_effects_list(&args[1..], json),
         "preview" => run_effects_preview(&args[1..], json),
+        "presets" => run_effects_presets(&args[1..], json),
         _ => Err(CliError::usage(
             json,
-            "unknown effects action; expected list or preview",
+            "unknown effects action; expected list, preview or presets",
+        )),
+    }
+}
+
+/// Saved looks: one named grade, portable between projects and hosts.
+fn run_effects_presets(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let Some(action) = args.first().and_then(|value| value.to_str()) else {
+        return Err(CliError::usage(
+            json,
+            "expected effects presets list, save or delete",
+        ));
+    };
+    match action {
+        "list" => {
+            let store = or_core::PresetStore::default();
+            let presets = store.list();
+            if json {
+                let items: Vec<serde_json::Value> = presets
+                    .iter()
+                    .map(|preset| {
+                        json!({
+                            "name": preset.name,
+                            "slug": preset.slug(),
+                            "version": preset.version,
+                            "effects": preset.effects,
+                            "bypassed": preset.bypassed,
+                            "blend": preset.blend,
+                        })
+                    })
+                    .collect();
+                return Ok(json_string(json!({
+                    "root": store.root().display().to_string(),
+                    "count": items.len(),
+                    "presets": items,
+                })));
+            }
+            if presets.is_empty() {
+                return Ok(format!("No presets in {}.", store.root().display()));
+            }
+            let mut text = String::new();
+            for preset in presets {
+                text.push_str(&format!(
+                    "{} — {} effect(s){}\n",
+                    preset.name,
+                    preset.effects.len(),
+                    if preset.bypassed == 0 {
+                        ""
+                    } else {
+                        ", some bypassed"
+                    }
+                ));
+            }
+            Ok(text)
+        }
+        "save" => {
+            // A preset is captured from a clip, because a look that was never
+            // seen on a picture is a guess. The clip is read, its visual settings
+            // are reduced to the look, and the name is the only new thing.
+            let options = Options::parse(
+                args[1..].to_vec().as_slice(),
+                &["--from-clip", "--name", "--track", "--project", "--attach"],
+                &[],
+                json,
+            )?;
+            let name = required_name(&options, "--name", json)?;
+            let clip_id = parse_clip_id(&required_name(&options, "--from-clip", json)?, json)?;
+            let track_id = parse_track_id(&required_name(&options, "--track", json)?, json)?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let clip = find_clip_on_track(&path, attached, track_id, clip_id, json)?;
+            let or_core::ClipSettings::Visual(visual) = clip.settings else {
+                return Err(CliError::usage(
+                    json,
+                    "--from-clip must name a visual clip; an audio clip's look is its mix",
+                ));
+            };
+            let mut preset = or_core::EffectPreset::from_visual(&visual);
+            preset.name = name;
+            let store = or_core::PresetStore::default();
+            let written = store
+                .save(&preset)
+                .map_err(|error| CliError::usage(json, error.message().to_owned()))?;
+            if json {
+                return Ok(json_string(json!({
+                    "name": preset.name,
+                    "slug": preset.slug(),
+                    "file": written.display().to_string(),
+                    "effects": preset.effects,
+                    "bypassed": preset.bypassed,
+                    "blend": preset.blend,
+                })));
+            }
+            Ok(format!("Saved {} to {}", preset.name, written.display()))
+        }
+        "delete" => {
+            let options = Options::parse(args[1..].to_vec().as_slice(), &["--name"], &[], json)?;
+            let name = required_name(&options, "--name", json)?;
+            let store = or_core::PresetStore::default();
+            let removed = store
+                .delete(&name)
+                .map_err(|error| CliError::usage(json, error.message().to_owned()))?;
+            if json {
+                return Ok(json_string(json!({ "name": name, "removed": removed })));
+            }
+            Ok(if removed {
+                format!("Deleted {name}")
+            } else {
+                format!("No preset named {name}")
+            })
+        }
+        _ => Err(CliError::usage(
+            json,
+            "unknown effects presets action; expected list, save or delete",
         )),
     }
 }
@@ -2856,6 +2969,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--key-similarity",
                     "--key-smoothness",
                     "--key-spill",
+                    "--preset",
                 ],
                 // A flag with no value: `--clear-effects` alone means yes.
                 &["--clear-effects"],
@@ -3058,6 +3172,24 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             if options.flag("--clear-effects") {
                 visual.effects.clear();
                 visual.bypassed = 0;
+            }
+            // A saved look is a grade, so applying one replaces the grade and
+            // nothing else: the clip keeps its place, its framing, its mask, its
+            // keys and its transitions. It is applied after the individual flags
+            // so a caller who passes both gets the preset, not a merge of two
+            // opinions about the same stack.
+            if let Some(value) = optional_name(&options, "--preset", json)? {
+                let store = or_core::PresetStore::default();
+                let preset = store.find(&value).ok_or_else(|| {
+                    CliError::usage(
+                        json,
+                        format!(
+                            "--preset must name a saved look; `or effects presets list` shows what {} holds",
+                            store.root().display()
+                        ),
+                    )
+                })?;
+                preset.apply_to(&mut visual);
             }
             if let Some(value) = options.value("--blend") {
                 // `normal` is the identity, so it is spelled like the other

@@ -33,6 +33,11 @@ class EffectBrowserPanel extends StatefulWidget {
     this.scrollable = false,
     this.loadEntries,
     this.loadSwatch,
+    this.loadPresets,
+    this.savePreset,
+    this.deletePreset,
+    this.canSavePreset = false,
+    this.onApplyPreset,
   });
 
   /// Applies one catalogue id to the selected clip.
@@ -74,6 +79,22 @@ class EffectBrowserPanel extends StatefulWidget {
   })?
   loadSwatch;
 
+  /// Where the saved looks come from. Defaults to the bridge.
+  final Future<List<rust.EffectPresetView>> Function()? loadPresets;
+
+  /// Saves the selected clip's current look under a name.
+  final Future<rust.EffectPresetSaveView> Function(String name)? savePreset;
+
+  /// Removes a saved look by name.
+  final Future<bool> Function(String name)? deletePreset;
+
+  /// Whether there is a clip to capture from. Saving without one would store a
+  /// look nobody chose.
+  final bool canSavePreset;
+
+  /// Applies a saved look by name.
+  final Future<void> Function(String name)? onApplyPreset;
+
   @override
   State<EffectBrowserPanel> createState() => EffectBrowserPanelState();
 }
@@ -86,12 +107,73 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
   String? _error;
   String? _applying;
   final Map<String, Uint8List> _swatches = {};
+  List<rust.EffectPresetView> _presets = const [];
+  String? _presetError;
+  bool _savingPreset = false;
   Timer? _debounce;
 
   @override
   void initState() {
     super.initState();
     unawaited(_load());
+    unawaited(_loadPresets());
+  }
+
+  Future<void> _loadPresets() async {
+    final load = widget.loadPresets;
+    try {
+      final presets = load == null ? await rust.listEffectPresets() : await load();
+      if (!mounted) return;
+      setState(() {
+        _presets = presets;
+        _presetError = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _presetError = 'Saved looks could not be read: $error');
+    }
+  }
+
+  /// Saves the selected clip's look.
+  ///
+  /// The name is asked for with a dialog rather than defaulted, because a store
+  /// full of "Preset 1" is a store nobody can choose from.
+  Future<void> _saveCurrentLook() async {
+    final save = widget.savePreset;
+    if (save == null || !widget.canSavePreset || _savingPreset) return;
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => _PresetNameDialog(),
+    );
+    if (name == null || !mounted) return;
+    setState(() => _savingPreset = true);
+    try {
+      final result = await save(name);
+      if (!mounted) return;
+      if (!result.ok) {
+        setState(() => _presetError = result.message);
+        return;
+      }
+      await _loadPresets();
+      if (mounted) {
+        setState(() => _presetError = null);
+      }
+    } finally {
+      if (mounted) setState(() => _savingPreset = false);
+    }
+  }
+
+  Future<void> _deletePreset(String name) async {
+    final remove = widget.deletePreset;
+    if (remove == null) return;
+    try {
+      await remove(name);
+      await _loadPresets();
+    } catch (error) {
+      if (mounted) {
+        setState(() => _presetError = 'That look could not be removed: $error');
+      }
+    }
   }
 
   @override
@@ -147,6 +229,23 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
   void _onQueryChanged(String _) {
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 180), () => unawaited(_load()));
+  }
+
+  /// Applies a saved look.
+  ///
+  /// The panel does not know how to write a clip, so it reports the preset's
+  /// name through the same channel as a catalogue pick and the inspector resolves
+  /// it. One apply path, again.
+  Future<void> _applyPreset(rust.EffectPresetView preset) async {
+    if (!widget.enabled) return;
+    setState(() => _presetError = null);
+    try {
+      await widget.onApplyPreset?.call(preset.name);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _presetError = 'Applying ${preset.name} failed: $error');
+      }
+    }
   }
 
   Future<void> _apply(rust.EffectCatalogEntryView entry) async {
@@ -218,6 +317,73 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
             key: const ValueKey('effect-browser-error'),
             style: TextStyle(color: OrColors.warning, fontSize: OrType.tinySize),
           ),
+        ],
+        if (_presets.isNotEmpty || widget.canSavePreset) ...[
+          const SizedBox(height: OrSpacing.x2),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'SAVED LOOKS',
+                  style: TextStyle(
+                    color: OrColors.textMuted,
+                    fontSize: OrType.tinySize,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              TextButton.icon(
+                key: const ValueKey('effect-preset-save'),
+                onPressed: widget.canSavePreset && !_savingPreset
+                    ? () => unawaited(_saveCurrentLook())
+                    : null,
+                icon: const Icon(Icons.bookmark_add_outlined, size: 14),
+                label: Text(
+                  _savingPreset ? 'Saving…' : 'Save this look',
+                  style: TextStyle(fontSize: OrType.tinySize),
+                ),
+              ),
+            ],
+          ),
+          if (_presets.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: OrSpacing.x1),
+              child: Text(
+                'No saved looks yet. A saved look carries the grade and the mode, never the clip\'s place on the timeline.',
+                key: const ValueKey('effect-preset-empty'),
+                style: TextStyle(color: OrColors.textMuted, fontSize: OrType.tinySize),
+              ),
+            )
+          else
+            Wrap(
+              spacing: OrSpacing.x1,
+              runSpacing: OrSpacing.x1,
+              children: [
+                for (final preset in _presets)
+                  InputChip(
+                    key: ValueKey('effect-preset-${preset.slug}'),
+                    label: Text(
+                      preset.name,
+                      style: TextStyle(fontSize: OrType.tinySize),
+                    ),
+                    tooltip: preset.summary,
+                    onPressed: widget.enabled
+                        ? () => unawaited(_applyPreset(preset))
+                        : null,
+                    onDeleted: () => unawaited(_deletePreset(preset.name)),
+                    deleteButtonTooltipMessage: 'Forget this look',
+                  ),
+              ],
+            ),
+          if (_presetError != null)
+            Padding(
+              padding: const EdgeInsets.only(top: OrSpacing.x1),
+              child: Text(
+                _presetError!,
+                key: const ValueKey('effect-preset-error'),
+                style: TextStyle(color: OrColors.warning, fontSize: OrType.tinySize),
+              ),
+            ),
         ],
         const SizedBox(height: OrSpacing.x2),
         if (_loading)
@@ -361,6 +527,66 @@ class _EntryTile extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Asks for a name for a new saved look.
+class _PresetNameDialog extends StatefulWidget {
+  @override
+  State<_PresetNameDialog> createState() => _PresetNameDialogState();
+}
+
+class _PresetNameDialogState extends State<_PresetNameDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final value = _controller.text.trim();
+    return AlertDialog(
+      key: const ValueKey('effect-preset-name'),
+      title: const Text('Save this look'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'A saved look keeps the effects, their bypasses and the compositing mode. It does not keep the clip\'s position, scale, mask or keys, so applying it elsewhere leaves that clip where it is.',
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const ValueKey('effect-preset-name-field'),
+            controller: _controller,
+            autofocus: true,
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (text) {
+              if (text.trim().isNotEmpty) Navigator.of(context).pop(text.trim());
+            },
+            decoration: const InputDecoration(
+              labelText: 'Name',
+              hintText: 'Warm film',
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('effect-preset-name-cancel'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('effect-preset-name-save'),
+          onPressed: value.isEmpty ? null : () => Navigator.of(context).pop(value),
+          child: const Text('Save'),
+        ),
+      ],
     );
   }
 }

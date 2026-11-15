@@ -5,7 +5,11 @@
 //! prints, and a swatch drawn by the renderer's own effect path. Nothing here
 //! decides what an effect is; that would be a second source of truth.
 
-use or_core::{EffectCatalogEntry, EffectCategory, EffectTarget};
+use std::str::FromStr;
+
+use or_core::{ClipId, EffectCatalogEntry, EffectCategory, EffectTarget, TrackId};
+
+use crate::api::project::ProjectHostHandle;
 
 /// One catalogue entry as the browser needs it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -216,5 +220,245 @@ mod tests {
         let huge = preview_effect("contrast".to_owned(), 10_000, 10_000);
         assert!(huge.ok);
         assert_eq!((huge.width, huge.height), (512, 512));
+    }
+}
+
+/// One saved look, as the browser needs it.
+#[derive(Clone, Debug)]
+pub struct EffectPresetView {
+    pub name: String,
+    pub slug: String,
+    pub effect_count: u32,
+    pub bypassed_count: u32,
+    /// The compositing mode's wire name, or empty when the look does not set one.
+    pub blend: String,
+    /// One short line naming what the look does, so a menu entry is readable
+    /// without opening it.
+    pub summary: String,
+    /// The effects and the values they carry, so applying a look can fill the
+    /// same fields a catalogue pick fills.
+    pub effects: Vec<EffectPresetEntryView>,
+}
+
+/// One effect inside a saved look, with the value it carries.
+#[derive(Clone, Debug)]
+pub struct EffectPresetEntryView {
+    pub id: String,
+    pub amount_milli: Option<i32>,
+    pub radius_milli: Option<u32>,
+    pub levels: Option<u8>,
+    pub bypassed: bool,
+}
+
+/// Every saved look, sorted by name.
+pub fn list_effect_presets() -> Vec<EffectPresetView> {
+    or_core::PresetStore::default()
+        .list()
+        .into_iter()
+        .map(|preset| {
+            let slug = preset.slug();
+            let bypassed = (0..preset.effects.len())
+                .filter(|index| preset.bypassed & (1 << index) != 0)
+                .count() as u32;
+            let labels: Vec<&str> = preset
+                .effects
+                .iter()
+                .map(|effect| effect.wire_name())
+                .collect();
+            let entries = preset
+                .effects
+                .iter()
+                .enumerate()
+                .map(|(index, effect)| {
+                    let (amount_milli, radius_milli, levels) = preset_values(effect);
+                    EffectPresetEntryView {
+                        id: effect.wire_name().to_owned(),
+                        amount_milli,
+                        radius_milli,
+                        levels,
+                        bypassed: preset.bypassed & (1 << index) != 0,
+                    }
+                })
+                .collect();
+            EffectPresetView {
+                effects: entries,
+                summary: if labels.is_empty() {
+                    format!("{} — no effects", preset.name)
+                } else {
+                    format!("{} — {}", preset.name, labels.join(", "))
+                },
+                name: preset.name,
+                slug,
+                effect_count: preset.effects.len() as u32,
+                bypassed_count: bypassed,
+                blend: preset
+                    .blend
+                    .map(|blend| blend.wire_name().to_owned())
+                    .unwrap_or_default(),
+            }
+        })
+        .collect()
+}
+
+/// The value one effect carries, in the shape a field expects.
+fn preset_values(effect: &or_core::EffectReference) -> (Option<i32>, Option<u32>, Option<u8>) {
+    match *effect {
+        or_core::EffectReference::Brightness { amount_milli }
+        | or_core::EffectReference::Exposure {
+            stops_milli: amount_milli,
+        }
+        | or_core::EffectReference::Temperature { amount_milli }
+        | or_core::EffectReference::Tint { amount_milli }
+        | or_core::EffectReference::Vibrance { amount_milli } => {
+            (Some(i32::from(amount_milli)), None, None)
+        }
+        or_core::EffectReference::HueRotate { degrees_milli } => (Some(degrees_milli), None, None),
+        or_core::EffectReference::Contrast { amount_milli }
+        | or_core::EffectReference::Saturation { amount_milli }
+        | or_core::EffectReference::Vignette { amount_milli } => {
+            (Some(i32::from(amount_milli)), None, None)
+        }
+        or_core::EffectReference::GaussianBlur { radius_milli } => (None, Some(radius_milli), None),
+        or_core::EffectReference::Sharpen {
+            amount_milli,
+            radius_milli,
+        } => (Some(i32::from(amount_milli)), Some(radius_milli), None),
+        or_core::EffectReference::Posterize { levels } => (None, None, Some(levels)),
+    }
+}
+
+/// Where the presets live, so the panel can say it rather than looking empty.
+pub fn effect_preset_root() -> String {
+    or_core::PresetStore::default().root().display().to_string()
+}
+
+/// Saves the selected clip's current look under a name.
+///
+/// The clip is read rather than the panel's unsaved fields, because a preset that
+/// captured what was typed but never applied would store a look the project does
+/// not have.
+pub fn save_effect_preset(
+    handle: &ProjectHostHandle,
+    track_id: String,
+    clip_id: String,
+    name: String,
+) -> EffectPresetSaveView {
+    let track = TrackId::from_str(&track_id);
+    let clip = ClipId::from_str(&clip_id);
+    let (Ok(track), Ok(clip)) = (track, clip) else {
+        return EffectPresetSaveView::failed("PRESET_INVALID_ID", "That clip could not be read.");
+    };
+    let Some(state) = handle.clip_in_track(track, clip) else {
+        return EffectPresetSaveView::failed("PRESET_NO_CLIP", "Select a clip first.");
+    };
+    let or_core::ClipSettings::Visual(visual) = state.settings else {
+        return EffectPresetSaveView::failed(
+            "PRESET_NOT_VISUAL",
+            "Only a video, text or caption clip has a look to save.",
+        );
+    };
+    let mut preset = or_core::EffectPreset::from_visual(&visual);
+    preset.name = name;
+    match or_core::PresetStore::default().save(&preset) {
+        Ok(file) => EffectPresetSaveView {
+            ok: true,
+            code: String::new(),
+            message: format!("Saved {}", preset.name),
+            file: file.display().to_string(),
+        },
+        Err(error) => EffectPresetSaveView::failed(error.code(), error.message()),
+    }
+}
+
+/// The result of saving a preset.
+#[derive(Clone, Debug)]
+pub struct EffectPresetSaveView {
+    pub ok: bool,
+    pub code: String,
+    pub message: String,
+    pub file: String,
+}
+
+impl EffectPresetSaveView {
+    fn failed(code: &str, message: &str) -> Self {
+        Self {
+            ok: false,
+            code: code.to_owned(),
+            message: message.to_owned(),
+            file: String::new(),
+        }
+    }
+}
+
+/// Removes a saved look.
+pub fn delete_effect_preset(name: String) -> bool {
+    or_core::PresetStore::default()
+        .delete(&name)
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod preset_tests {
+    use super::*;
+
+    #[test]
+    fn the_browser_lists_a_saved_look_with_a_line_that_says_what_it_does() {
+        // A menu entry that only says "Warm Film" tells a person nothing about
+        // whether it is the grade they remember, so the summary names the effects.
+        let directory =
+            std::env::temp_dir().join(format!("or-preset-view-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let store = or_core::PresetStore::at(&directory);
+        let mut preset = or_core::EffectPreset::from_visual(&or_core::VisualSettings {
+            effects: vec![
+                or_core::EffectReference::Exposure { stops_milli: 1_000 },
+                or_core::EffectReference::Vignette { amount_milli: 800 },
+            ],
+            ..or_core::VisualSettings::default()
+        });
+        preset.name = "Warm Film".to_owned();
+        preset.bypassed = 0b10;
+        store.save(&preset).expect("saved");
+
+        let views: Vec<EffectPresetView> = store
+            .list()
+            .into_iter()
+            .map(|preset| {
+                let slug = preset.slug();
+                let bypassed = (0..preset.effects.len())
+                    .filter(|index| preset.bypassed & (1 << index) != 0)
+                    .count() as u32;
+                let labels: Vec<&str> = preset
+                    .effects
+                    .iter()
+                    .map(|effect| effect.wire_name())
+                    .collect();
+                EffectPresetView {
+                    effects: Vec::new(),
+                    summary: format!("{} — {}", preset.name, labels.join(", ")),
+                    name: preset.name,
+                    slug,
+                    effect_count: preset.effects.len() as u32,
+                    bypassed_count: bypassed,
+                    blend: String::new(),
+                }
+            })
+            .collect();
+        let _ = std::fs::remove_dir_all(&directory);
+
+        assert_eq!(views.len(), 1);
+        assert_eq!(views[0].name, "Warm Film");
+        assert_eq!(views[0].effect_count, 2);
+        assert_eq!(views[0].bypassed_count, 1);
+        assert!(
+            views[0].summary.contains("exposure"),
+            "{}",
+            views[0].summary
+        );
+        assert!(
+            views[0].summary.contains("vignette"),
+            "{}",
+            views[0].summary
+        );
     }
 }

@@ -970,7 +970,7 @@ pub enum EffectReference {
 }
 
 impl EffectReference {
-    fn is_valid(self) -> bool {
+    pub(crate) fn is_valid(self) -> bool {
         match self {
             Self::Brightness { amount_milli } => (-1_000..=1_000).contains(&amount_milli),
             Self::Contrast { amount_milli }

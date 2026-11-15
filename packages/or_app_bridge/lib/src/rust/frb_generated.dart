@@ -75,7 +75,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1869319675;
+  int get rustContentHash => 1500581332;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -781,11 +781,15 @@ abstract class RustLibApi extends BaseApi {
     required String name,
   });
 
+  Future<bool> crateApiEffectLibraryDeleteEffectPreset({required String name});
+
   Future<RecoveryActionResult> crateApiProjectDiscardRecovery({
     required String path,
   });
 
   Future<List<(String, String)>> crateApiEffectLibraryEffectCategories();
+
+  Future<String> crateApiEffectLibraryEffectPresetRoot();
 
   Future<EncodingPlanView> crateApiPerformanceEncodingPlan({
     required String profile,
@@ -803,6 +807,8 @@ abstract class RustLibApi extends BaseApi {
   Future<ExternalToolLaunch> crateApiExternalToolsLaunchExternalTool({
     required String id,
   });
+
+  Future<List<EffectPresetView>> crateApiEffectLibraryListEffectPresets();
 
   Future<List<EffectCatalogEntryView>> crateApiEffectLibraryListEffects({
     required String query,
@@ -967,6 +973,13 @@ abstract class RustLibApi extends BaseApi {
   crateApiProjectAnimationProjectClipAnimationViewDefault();
 
   Future<List<String>> crateApiExternalToolsReadyExternalTools();
+
+  Future<EffectPresetSaveView> crateApiEffectLibrarySaveEffectPreset({
+    required ProjectHostHandle handle,
+    required String trackId,
+    required String clipId,
+    required String name,
+  });
 
   Future<void> crateApiPerformanceSetGraphicsPreference({
     required String backend,
@@ -5580,6 +5593,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<bool> crateApiEffectLibraryDeleteEffectPreset({required String name}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(name, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 90,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEffectLibraryDeleteEffectPresetConstMeta,
+        argValues: [name],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEffectLibraryDeleteEffectPresetConstMeta =>
+      const TaskConstMeta(
+        debugName: "delete_effect_preset",
+        argNames: ["name"],
+      );
+
+  @override
   Future<RecoveryActionResult> crateApiProjectDiscardRecovery({
     required String path,
   }) {
@@ -5591,7 +5635,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 90,
+            funcId: 91,
             port: port_,
           );
         },
@@ -5618,7 +5662,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 91,
+            funcId: 92,
             port: port_,
           );
         },
@@ -5637,6 +5681,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "effect_categories", argNames: []);
 
   @override
+  Future<String> crateApiEffectLibraryEffectPresetRoot() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 93,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEffectLibraryEffectPresetRootConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEffectLibraryEffectPresetRootConstMeta =>
+      const TaskConstMeta(debugName: "effect_preset_root", argNames: []);
+
+  @override
   Future<EncodingPlanView> crateApiPerformanceEncodingPlan({
     required String profile,
     String? preferredH264Encoder,
@@ -5650,7 +5721,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 92,
+            funcId: 94,
             port: port_,
           );
         },
@@ -5680,7 +5751,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 93,
+            funcId: 95,
             port: port_,
           );
         },
@@ -5707,7 +5778,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 94,
+            funcId: 96,
             port: port_,
           );
         },
@@ -5737,7 +5808,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 95,
+            funcId: 97,
             port: port_,
           );
         },
@@ -5767,7 +5838,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 96,
+            funcId: 98,
             port: port_,
           );
         },
@@ -5786,6 +5857,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "launch_external_tool", argNames: ["id"]);
 
   @override
+  Future<List<EffectPresetView>> crateApiEffectLibraryListEffectPresets() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 99,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_effect_preset_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEffectLibraryListEffectPresetsConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEffectLibraryListEffectPresetsConstMeta =>
+      const TaskConstMeta(debugName: "list_effect_presets", argNames: []);
+
+  @override
   Future<List<EffectCatalogEntryView>> crateApiEffectLibraryListEffects({
     required String query,
     String? category,
@@ -5801,7 +5899,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 97,
+            funcId: 100,
             port: port_,
           );
         },
@@ -5831,7 +5929,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 98,
+            funcId: 101,
             port: port_,
           );
         },
@@ -5871,7 +5969,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 99,
+            funcId: 102,
             port: port_,
           );
         },
@@ -5931,7 +6029,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 100,
+            funcId: 103,
             port: port_,
           );
         },
@@ -5994,7 +6092,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 101,
+            funcId: 104,
             port: port_,
           );
         },
@@ -6047,7 +6145,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 102,
+            funcId: 105,
             port: port_,
           );
         },
@@ -6095,7 +6193,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 103,
+            funcId: 106,
             port: port_,
           );
         },
@@ -6148,7 +6246,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 104,
+            funcId: 107,
             port: port_,
           );
         },
@@ -6185,7 +6283,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 105,
+            funcId: 108,
             port: port_,
           );
         },
@@ -6226,7 +6324,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 106,
+            funcId: 109,
             port: port_,
           );
         },
@@ -6259,7 +6357,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 107,
+            funcId: 110,
             port: port_,
           );
         },
@@ -6301,7 +6399,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 108,
+            funcId: 111,
             port: port_,
           );
         },
@@ -6368,7 +6466,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 109,
+            funcId: 112,
             port: port_,
           );
         },
@@ -6427,7 +6525,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 110,
+            funcId: 113,
             port: port_,
           );
         },
@@ -6462,7 +6560,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 111,
+            funcId: 114,
             port: port_,
           );
         },
@@ -6508,7 +6606,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 112,
+            funcId: 115,
             port: port_,
           );
         },
@@ -6563,7 +6661,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 113,
+            funcId: 116,
             port: port_,
           );
         },
@@ -6600,7 +6698,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 114,
+            funcId: 117,
             port: port_,
           );
         },
@@ -6635,7 +6733,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 115,
+            funcId: 118,
             port: port_,
           );
         },
@@ -6674,7 +6772,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 116,
+            funcId: 119,
             port: port_,
           );
         },
@@ -6705,7 +6803,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 117,
+            funcId: 120,
             port: port_,
           );
         },
@@ -6733,7 +6831,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 118,
+            funcId: 121,
             port: port_,
           );
         },
@@ -6767,7 +6865,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 119,
+            funcId: 122,
             port: port_,
           );
         },
@@ -6798,7 +6896,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 120,
+            funcId: 123,
             port: port_,
           );
         },
@@ -6830,7 +6928,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 121,
+            funcId: 124,
             port: port_,
           );
         },
@@ -6849,6 +6947,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "ready_external_tools", argNames: []);
 
   @override
+  Future<EffectPresetSaveView> crateApiEffectLibrarySaveEffectPreset({
+    required ProjectHostHandle handle,
+    required String trackId,
+    required String clipId,
+    required String name,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            handle,
+            serializer,
+          );
+          sse_encode_String(trackId, serializer);
+          sse_encode_String(clipId, serializer);
+          sse_encode_String(name, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 125,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_effect_preset_save_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEffectLibrarySaveEffectPresetConstMeta,
+        argValues: [handle, trackId, clipId, name],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEffectLibrarySaveEffectPresetConstMeta =>
+      const TaskConstMeta(
+        debugName: "save_effect_preset",
+        argNames: ["handle", "trackId", "clipId", "name"],
+      );
+
+  @override
   Future<void> crateApiPerformanceSetGraphicsPreference({
     required String backend,
   }) {
@@ -6860,7 +7000,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 122,
+            funcId: 126,
             port: port_,
           );
         },
@@ -6893,7 +7033,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 123,
+            funcId: 127,
             port: port_,
           );
         },
@@ -6925,7 +7065,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 124,
+            funcId: 128,
             port: port_,
           );
         },
@@ -6958,7 +7098,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 125,
+            funcId: 129,
             port: port_,
           );
         },
@@ -7256,6 +7396,52 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  EffectPresetEntryView dco_decode_effect_preset_entry_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return EffectPresetEntryView(
+      id: dco_decode_String(arr[0]),
+      amountMilli: dco_decode_opt_box_autoadd_i_32(arr[1]),
+      radiusMilli: dco_decode_opt_box_autoadd_u_32(arr[2]),
+      levels: dco_decode_opt_box_autoadd_u_8(arr[3]),
+      bypassed: dco_decode_bool(arr[4]),
+    );
+  }
+
+  @protected
+  EffectPresetSaveView dco_decode_effect_preset_save_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return EffectPresetSaveView(
+      ok: dco_decode_bool(arr[0]),
+      code: dco_decode_String(arr[1]),
+      message: dco_decode_String(arr[2]),
+      file: dco_decode_String(arr[3]),
+    );
+  }
+
+  @protected
+  EffectPresetView dco_decode_effect_preset_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return EffectPresetView(
+      name: dco_decode_String(arr[0]),
+      slug: dco_decode_String(arr[1]),
+      effectCount: dco_decode_u_32(arr[2]),
+      bypassedCount: dco_decode_u_32(arr[3]),
+      blend: dco_decode_String(arr[4]),
+      summary: dco_decode_String(arr[5]),
+      effects: dco_decode_list_effect_preset_entry_view(arr[6]),
+    );
+  }
+
+  @protected
   EffectPreviewView dco_decode_effect_preview_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -7446,6 +7632,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return (raw as List<dynamic>)
         .map(dco_decode_effect_catalog_entry_view)
         .toList();
+  }
+
+  @protected
+  List<EffectPresetEntryView> dco_decode_list_effect_preset_entry_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_effect_preset_entry_view)
+        .toList();
+  }
+
+  @protected
+  List<EffectPresetView> dco_decode_list_effect_preset_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_effect_preset_view).toList();
   }
 
   @protected
@@ -9186,6 +9388,63 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  EffectPresetEntryView sse_decode_effect_preset_entry_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_amountMilli = sse_decode_opt_box_autoadd_i_32(deserializer);
+    var var_radiusMilli = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_levels = sse_decode_opt_box_autoadd_u_8(deserializer);
+    var var_bypassed = sse_decode_bool(deserializer);
+    return EffectPresetEntryView(
+      id: var_id,
+      amountMilli: var_amountMilli,
+      radiusMilli: var_radiusMilli,
+      levels: var_levels,
+      bypassed: var_bypassed,
+    );
+  }
+
+  @protected
+  EffectPresetSaveView sse_decode_effect_preset_save_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_ok = sse_decode_bool(deserializer);
+    var var_code = sse_decode_String(deserializer);
+    var var_message = sse_decode_String(deserializer);
+    var var_file = sse_decode_String(deserializer);
+    return EffectPresetSaveView(
+      ok: var_ok,
+      code: var_code,
+      message: var_message,
+      file: var_file,
+    );
+  }
+
+  @protected
+  EffectPresetView sse_decode_effect_preset_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_slug = sse_decode_String(deserializer);
+    var var_effectCount = sse_decode_u_32(deserializer);
+    var var_bypassedCount = sse_decode_u_32(deserializer);
+    var var_blend = sse_decode_String(deserializer);
+    var var_summary = sse_decode_String(deserializer);
+    var var_effects = sse_decode_list_effect_preset_entry_view(deserializer);
+    return EffectPresetView(
+      name: var_name,
+      slug: var_slug,
+      effectCount: var_effectCount,
+      bypassedCount: var_bypassedCount,
+      blend: var_blend,
+      summary: var_summary,
+      effects: var_effects,
+    );
+  }
+
+  @protected
   EffectPreviewView sse_decode_effect_preview_view(
     SseDeserializer deserializer,
   ) {
@@ -9444,6 +9703,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <EffectCatalogEntryView>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_effect_catalog_entry_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<EffectPresetEntryView> sse_decode_list_effect_preset_entry_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <EffectPresetEntryView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_effect_preset_entry_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<EffectPresetView> sse_decode_list_effect_preset_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <EffectPresetView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_effect_preset_view(deserializer));
     }
     return ans_;
   }
@@ -11773,6 +12060,46 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_effect_preset_entry_view(
+    EffectPresetEntryView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_opt_box_autoadd_i_32(self.amountMilli, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.radiusMilli, serializer);
+    sse_encode_opt_box_autoadd_u_8(self.levels, serializer);
+    sse_encode_bool(self.bypassed, serializer);
+  }
+
+  @protected
+  void sse_encode_effect_preset_save_view(
+    EffectPresetSaveView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.ok, serializer);
+    sse_encode_String(self.code, serializer);
+    sse_encode_String(self.message, serializer);
+    sse_encode_String(self.file, serializer);
+  }
+
+  @protected
+  void sse_encode_effect_preset_view(
+    EffectPresetView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.slug, serializer);
+    sse_encode_u_32(self.effectCount, serializer);
+    sse_encode_u_32(self.bypassedCount, serializer);
+    sse_encode_String(self.blend, serializer);
+    sse_encode_String(self.summary, serializer);
+    sse_encode_list_effect_preset_entry_view(self.effects, serializer);
+  }
+
+  @protected
   void sse_encode_effect_preview_view(
     EffectPreviewView self,
     SseSerializer serializer,
@@ -11973,6 +12300,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_effect_catalog_entry_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_effect_preset_entry_view(
+    List<EffectPresetEntryView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_effect_preset_entry_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_effect_preset_view(
+    List<EffectPresetView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_effect_preset_view(item, serializer);
     }
   }
 

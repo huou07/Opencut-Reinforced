@@ -3,10 +3,16 @@ export 'src/rust/api.dart'
 export 'src/rust/api/effect_library.dart'
     show
         EffectCatalogEntryView,
+        EffectPresetSaveView,
+        EffectPresetView,
         EffectPreviewView,
+        deleteEffectPreset,
         effectCategories,
+        effectPresetRoot,
+        listEffectPresets,
         listEffects,
-        previewEffect;
+        previewEffect,
+        saveEffectPreset;
 export 'src/rust/api/external_tools.dart'
     show
         CompanionRunView,

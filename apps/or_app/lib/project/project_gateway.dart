@@ -2,6 +2,33 @@ import 'dart:typed_data';
 
 abstract interface class ProjectSessionHandle {}
 
+/// What a session can do about saved looks, when it can do anything.
+///
+/// A separate interface rather than a method on [ProjectSessionHandle] because
+/// the test doubles only need to be a session, not a store: a fake that had to
+/// implement preset storage would be answering a question no test asked.
+abstract interface class ProjectPresetHandle {
+  /// Saves the clip's current look under a name.
+  Future<ProjectPresetSave> savePreset({
+    required String trackId,
+    required String clipId,
+    required String name,
+  });
+}
+
+/// The outcome of saving a look.
+class ProjectPresetSave {
+  const ProjectPresetSave({
+    required this.ok,
+    required this.code,
+    required this.message,
+  });
+
+  final bool ok;
+  final String code;
+  final String message;
+}
+
 /// Exact project time. `secondsForDisplay` is for layout and ruler labels only.
 class ProjectRationalTime {
   const ProjectRationalTime(this.numerator, this.denominator);

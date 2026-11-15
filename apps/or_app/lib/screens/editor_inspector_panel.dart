@@ -377,6 +377,58 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     field.text = value;
   }
 
+  /// Applies a saved look by name.
+  ///
+  /// A preset is resolved by the bridge's store, so the app cannot invent a look
+  /// that is not on disk; then it goes through the same apply path as a typed
+  /// value, so what it writes is what the panel would have written.
+  Future<void> _applyPreset(String name) async {
+    final preset = await rust
+        .listEffectPresets()
+        .then((presets) => presets.where((preset) => preset.name == name).firstOrNull);
+    if (preset == null) {
+      setState(() => _error = 'That saved look is no longer there.');
+      return;
+    }
+    // The same field mapping a catalogue pick uses, so a look and a pick cannot
+    // disagree about which field an effect owns.
+    for (final entry in preset.effects) {
+      _fillFieldFromValue(
+        entry.id,
+        amountMilli: entry.amountMilli,
+        radiusMilli: entry.radiusMilli,
+        levels: entry.levels,
+      );
+      final effect = _effectForCatalogId(entry.id);
+      if (effect != null) _modifiedEffects.add(effect);
+    }
+    if (preset.blend.isNotEmpty) {
+      _blend = ProjectTimelineBlend.values.firstWhere(
+        (mode) => mode.wireName == preset.blend,
+        orElse: () => ProjectTimelineBlend.normal,
+      );
+    }
+    // The stack must be stated, not only flagged: `updateEffectStack` says the
+    // caller is giving the arrangement, and the bridge rebuilds from the list it
+    // carries. Flagging without filling it empties the stack.
+    _effectStack = [
+      for (final entry in preset.effects)
+        if (_effectForCatalogId(entry.id) case final effect?)
+          effect.index + 1,
+    ];
+    var bypassed = 0;
+    for (var index = 0; index < preset.effects.length; index += 1) {
+      if (preset.effects[index].bypassed && index < 32) {
+        bypassed |= 1 << index;
+      }
+    }
+    _bypassedEffects = bypassed;
+    _updateEffectStack = true;
+    _updateEffectBypass = true;
+    setState(() {});
+    await _applyVisual();
+  }
+
   /// Applies one catalogue entry to the clip with the value the catalogue
   /// carries.
   ///
@@ -400,39 +452,61 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       await _applyVisual();
       return;
     }
-    switch (id) {
-      case 'brightness':
-        _setFieldText('brightness', _percentText(entry.amountMilli));
-      case 'contrast':
-        _setFieldText('contrast', _percentText(entry.amountMilli));
-      case 'saturation':
-        _setFieldText('saturation', _percentText(entry.amountMilli));
-      case 'gaussian_blur':
-        _setFieldText('blur', _plainNumber((entry.radiusMilli ?? 0) / 100));
-      case 'exposure':
-        _setFieldText('exposure', _plainNumber((entry.amountMilli ?? 0) / 1000));
-      case 'temperature':
-        _setFieldText('temperature', _percentText(entry.amountMilli));
-      case 'tint':
-        _setFieldText('tint', _percentText(entry.amountMilli));
-      case 'vibrance':
-        _setFieldText('vibrance', _percentText(entry.amountMilli));
-      case 'vignette':
-        _setFieldText('vignette', _percentText(entry.amountMilli));
-      case 'sharpen':
-        _setFieldText('sharpen_amount', _percentText(entry.amountMilli));
-        _setFieldText('sharpen_radius', _plainNumber((entry.radiusMilli ?? 0) / 100));
-      case 'posterize':
-        _setFieldText('posterize_levels', '${entry.levels ?? 8}');
-      case 'hue_rotate':
-        _setFieldText('hue_rotate', _plainNumber((entry.amountMilli ?? 0) / 1000));
-      default:
-        return;
+    if (!_fillFieldFromValue(
+      id,
+      amountMilli: entry.amountMilli,
+      radiusMilli: entry.radiusMilli,
+      levels: entry.levels,
+    )) {
+      return;
     }
     final effect = _effectForCatalogId(id);
     if (effect != null) _modifiedEffects.add(effect);
     setState(() {});
     await _applyVisual();
+  }
+
+  /// Writes one effect's value into the field that owns it.
+  ///
+  /// One mapper, called by a catalogue pick and by a saved look, because the two
+  /// apply paths differing by one field is exactly the defect that would make a
+  /// preset write something a person did not save.
+  bool _fillFieldFromValue(
+    String id, {
+    required int? amountMilli,
+    required int? radiusMilli,
+    required int? levels,
+  }) {
+    switch (id) {
+      case 'brightness':
+        _setFieldText('brightness', _percentText(amountMilli));
+      case 'contrast':
+        _setFieldText('contrast', _percentText(amountMilli));
+      case 'saturation':
+        _setFieldText('saturation', _percentText(amountMilli));
+      case 'gaussian_blur':
+        _setFieldText('blur', _plainNumber((radiusMilli ?? 0) / 100));
+      case 'exposure':
+        _setFieldText('exposure', _plainNumber((amountMilli ?? 0) / 1000));
+      case 'temperature':
+        _setFieldText('temperature', _percentText(amountMilli));
+      case 'tint':
+        _setFieldText('tint', _percentText(amountMilli));
+      case 'vibrance':
+        _setFieldText('vibrance', _percentText(amountMilli));
+      case 'vignette':
+        _setFieldText('vignette', _percentText(amountMilli));
+      case 'sharpen':
+        _setFieldText('sharpen_amount', _percentText(amountMilli));
+        _setFieldText('sharpen_radius', _plainNumber((radiusMilli ?? 0) / 100));
+      case 'posterize':
+        _setFieldText('posterize_levels', '${levels ?? 8}');
+      case 'hue_rotate':
+        _setFieldText('hue_rotate', _plainNumber((amountMilli ?? 0) / 1000));
+      default:
+        return false;
+    }
+    return true;
   }
 
   rust.EffectCatalogEntryView? _catalogEntry(String id) {
@@ -2525,6 +2599,37 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                     scrollable: false,
                     onApply: _applyCatalogEntry,
                     onApplyTransition: _applyCatalogEntry,
+                    canSavePreset:
+                        widget.trackId != null && widget.clipId != null,
+                    // Saving goes through the session, which owns the host
+                    // handle; the panel does not reach for a global.
+                    savePreset: (name) async {
+                      final ProjectPresetHandle? session =
+                          widget.session is ProjectPresetHandle
+                              ? widget.session! as ProjectPresetHandle
+                              : null;
+                      if (session is! ProjectPresetHandle) {
+                        return const rust.EffectPresetSaveView(
+                          ok: false,
+                          code: 'PRESET_UNAVAILABLE',
+                          message: 'This project cannot save a look yet.',
+                          file: '',
+                        );
+                      }
+                      final saved = await session.savePreset(
+                        trackId: widget.trackId!,
+                        clipId: widget.clipId!,
+                        name: name,
+                      );
+                      return rust.EffectPresetSaveView(
+                        ok: saved.ok,
+                        code: saved.code,
+                        message: saved.message,
+                        file: '',
+                      );
+                    },
+                    deletePreset: (name) => rust.deleteEffectPreset(name: name),
+                    onApplyPreset: _applyPreset,
                   ),
                   const SizedBox(height: OrSpacing.x3),
                   Text(
