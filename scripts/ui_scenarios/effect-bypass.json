@@ -1,0 +1,53 @@
+{
+  "name": "effect-bypass",
+  "harness": "or_ui",
+  "description": "Grades a clip, switches one effect off from the inspector's stack, saves, and proves the saved project keeps both effects while only the mask changed. A passing run means a bypass is a reversible comparison and not a deletion, which is the difference between an editor's A/B and losing a grade.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "budget_ms": 600000,
+  "steps": [
+    { "op": "tap", "selector": { "key": "nav-projects" } },
+    { "op": "tap", "selector": { "key": "projects-new-project" } },
+    { "op": "enter_text", "selector": { "key": "new-project-name" }, "value": "Bypass" },
+    { "op": "tap", "selector": { "key": "confirm-new-project" } },
+    { "op": "wait_label", "label_regex": "Import a video", "budget_ms": 20000 },
+    { "op": "picker", "next": "media" },
+    { "op": "tap", "selector": { "key": "timeline-empty-import-media" } },
+    { "op": "wait_label", "label_regex": "long720", "budget_ms": 30000 },
+    { "op": "tap", "selector": { "key_regex": "^media-add-timeline-.*$" } },
+    { "op": "wait_label", "label_regex": "Insert", "budget_ms": 15000 },
+    { "op": "tap", "selector": { "key": "timeline-confirm-insert" } },
+    { "op": "wait_label", "label_regex": "1 clip", "budget_ms": 30000 },
+    { "op": "tap", "selector": { "key_regex": "^timeline-clip-[0-9a-f-]+$" } },
+    { "op": "pump", "ms": 800 },
+    { "op": "scroll_until", "selector": { "key": "inspector-visual-brightness" }, "scroll": "inspector-scroll", "dy": -300, "steps": 14 },
+    { "op": "enter_text", "selector": { "key": "inspector-visual-brightness" }, "value": "20" },
+    { "op": "scroll_until", "selector": { "key": "inspector-visual-contrast" }, "scroll": "inspector-scroll", "dy": -200, "steps": 10 },
+    { "op": "enter_text", "selector": { "key": "inspector-visual-contrast" }, "value": "30" },
+    { "op": "scroll_until", "selector": { "key": "inspector-visual-apply" }, "scroll": "inspector-scroll", "dy": 300, "steps": 16 },
+    { "op": "tap", "selector": { "key": "inspector-visual-apply" } },
+    { "op": "pump", "ms": 1500 },
+    { "op": "expect_absent", "key": "inspector-error" },
+    { "op": "key", "chord": "cmd+s" },
+    { "op": "wait_label", "label_regex": "Saved", "budget_ms": 20000 },
+    { "op": "pump", "ms": 1200 },
+    { "op": "scroll_until", "selector": { "key": "inspector-effect-bypass-2" }, "scroll": "inspector-scroll", "dy": -300, "steps": 14 },
+    { "op": "shot", "name": "stack" },
+    { "op": "tap", "selector": { "key": "inspector-effect-bypass-2" } },
+    { "op": "pump", "ms": 400 },
+    { "op": "wait_label", "label_regex": "Bypassed", "budget_ms": 5000 },
+    { "op": "scroll_until", "selector": { "key": "inspector-visual-apply" }, "scroll": "inspector-scroll", "dy": 300, "steps": 16 },
+    { "op": "tap", "selector": { "key": "inspector-visual-apply" } },
+    { "op": "pump", "ms": 1500 },
+    { "op": "expect_absent", "key": "inspector-error" },
+    { "op": "key", "chord": "cmd+s" },
+    { "op": "wait_label", "label_regex": "Saved", "budget_ms": 20000 },
+    { "op": "tree", "name": "bypassed" }
+  ],
+  "hosts": ["macos", "linux", "windows"]
+}

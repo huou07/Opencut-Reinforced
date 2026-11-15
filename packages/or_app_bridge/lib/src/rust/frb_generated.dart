@@ -8308,8 +8308,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_project_timeline_visual_settings_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 63)
-      throw Exception('unexpected arr length: expect 63 but see ${arr.length}');
+    if (arr.length != 66)
+      throw Exception('unexpected arr length: expect 66 but see ${arr.length}');
     return ProjectTimelineVisualSettingsView(
       xMilliCanvas: dco_decode_i_32(arr[0]),
       yMilliCanvas: dco_decode_i_32(arr[1]),
@@ -8355,26 +8355,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       sharpenRadiusMilli: dco_decode_u_32(arr[41]),
       posterizeLevels: dco_decode_u_8(arr[42]),
       hueRotateDegreesMilli: dco_decode_i_32(arr[43]),
-      updateBrightness: dco_decode_bool(arr[44]),
-      updateContrast: dco_decode_bool(arr[45]),
-      updateSaturation: dco_decode_bool(arr[46]),
-      updateGaussianBlur: dco_decode_bool(arr[47]),
-      updateExposure: dco_decode_bool(arr[48]),
-      updateTemperature: dco_decode_bool(arr[49]),
-      updateTint: dco_decode_bool(arr[50]),
-      updateVibrance: dco_decode_bool(arr[51]),
-      updateVignette: dco_decode_bool(arr[52]),
-      updateSharpen: dco_decode_bool(arr[53]),
-      updatePosterize: dco_decode_bool(arr[54]),
-      updateHueRotate: dco_decode_bool(arr[55]),
-      transitionInKind: dco_decode_u_8(arr[56]),
-      transitionInDuration: dco_decode_rational_time_view(arr[57]),
-      transitionOutKind: dco_decode_u_8(arr[58]),
-      transitionOutDuration: dco_decode_rational_time_view(arr[59]),
-      updateTransitionIn: dco_decode_bool(arr[60]),
-      updateTransitionOut: dco_decode_bool(arr[61]),
+      effectStack: dco_decode_list_prim_u_8_strict(arr[44]),
+      effectBypassedMask: dco_decode_u_32(arr[45]),
+      updateEffectBypass: dco_decode_bool(arr[46]),
+      updateBrightness: dco_decode_bool(arr[47]),
+      updateContrast: dco_decode_bool(arr[48]),
+      updateSaturation: dco_decode_bool(arr[49]),
+      updateGaussianBlur: dco_decode_bool(arr[50]),
+      updateExposure: dco_decode_bool(arr[51]),
+      updateTemperature: dco_decode_bool(arr[52]),
+      updateTint: dco_decode_bool(arr[53]),
+      updateVibrance: dco_decode_bool(arr[54]),
+      updateVignette: dco_decode_bool(arr[55]),
+      updateSharpen: dco_decode_bool(arr[56]),
+      updatePosterize: dco_decode_bool(arr[57]),
+      updateHueRotate: dco_decode_bool(arr[58]),
+      transitionInKind: dco_decode_u_8(arr[59]),
+      transitionInDuration: dco_decode_rational_time_view(arr[60]),
+      transitionOutKind: dco_decode_u_8(arr[61]),
+      transitionOutDuration: dco_decode_rational_time_view(arr[62]),
+      updateTransitionIn: dco_decode_bool(arr[63]),
+      updateTransitionOut: dco_decode_bool(arr[64]),
       audio: dco_decode_opt_box_autoadd_project_timeline_audio_settings_view(
-        arr[62],
+        arr[65],
       ),
     );
   }
@@ -10673,6 +10676,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_sharpenRadiusMilli = sse_decode_u_32(deserializer);
     var var_posterizeLevels = sse_decode_u_8(deserializer);
     var var_hueRotateDegreesMilli = sse_decode_i_32(deserializer);
+    var var_effectStack = sse_decode_list_prim_u_8_strict(deserializer);
+    var var_effectBypassedMask = sse_decode_u_32(deserializer);
+    var var_updateEffectBypass = sse_decode_bool(deserializer);
     var var_updateBrightness = sse_decode_bool(deserializer);
     var var_updateContrast = sse_decode_bool(deserializer);
     var var_updateSaturation = sse_decode_bool(deserializer);
@@ -10740,6 +10746,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       sharpenRadiusMilli: var_sharpenRadiusMilli,
       posterizeLevels: var_posterizeLevels,
       hueRotateDegreesMilli: var_hueRotateDegreesMilli,
+      effectStack: var_effectStack,
+      effectBypassedMask: var_effectBypassedMask,
+      updateEffectBypass: var_updateEffectBypass,
       updateBrightness: var_updateBrightness,
       updateContrast: var_updateContrast,
       updateSaturation: var_updateSaturation,
@@ -12699,6 +12708,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.sharpenRadiusMilli, serializer);
     sse_encode_u_8(self.posterizeLevels, serializer);
     sse_encode_i_32(self.hueRotateDegreesMilli, serializer);
+    sse_encode_list_prim_u_8_strict(self.effectStack, serializer);
+    sse_encode_u_32(self.effectBypassedMask, serializer);
+    sse_encode_bool(self.updateEffectBypass, serializer);
     sse_encode_bool(self.updateBrightness, serializer);
     sse_encode_bool(self.updateContrast, serializer);
     sse_encode_bool(self.updateSaturation, serializer);

@@ -3624,6 +3624,25 @@ pub fn process_visual_rgba_scaled(
     transitions: &[VisualTransition],
     scale: RenderScale,
 ) -> Result<Vec<u8>, RenderError> {
+    process_visual_rgba_bypassed(width, height, pixels, effects, 0, transitions, scale)
+}
+
+/// The same processing with a bypass mask: bit `n` set means `effects[n]` is
+/// switched off.
+///
+/// A bypassed effect is skipped rather than removed, so the stack keeps its
+/// order and every parameter. The mask is applied here, at the one place that
+/// runs the stack, so preview and export cannot disagree about what "off"
+/// means.
+pub fn process_visual_rgba_bypassed(
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    effects: &[EffectReference],
+    bypassed: u32,
+    transitions: &[VisualTransition],
+    scale: RenderScale,
+) -> Result<Vec<u8>, RenderError> {
     let length = rgba_length(width, height)?;
     if pixels.len() != length {
         return Err(RenderError::InvalidSourceFrame);
@@ -3631,7 +3650,12 @@ pub fn process_visual_rgba_scaled(
     let mut output = allocate_rgba(length)?;
     output.copy_from_slice(pixels);
     let mut scratch = None;
-    for effect in effects {
+    for (index, effect) in effects.iter().enumerate() {
+        // A bypassed entry keeps its slot and its parameters and is simply not
+        // drawn, which is what makes a before/after comparison reversible.
+        if index < u32::BITS as usize && bypassed & (1 << index) != 0 {
+            continue;
+        }
         // One place decides whether an effect can be drawn. `is_valid` is the
         // same rule the project enforces, so a value that reached here passed it
         // already; this stays as the renderer's own guard because the frame is

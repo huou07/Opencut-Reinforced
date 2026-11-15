@@ -418,6 +418,10 @@ const fn default_text_opacity() -> u16 {
     10_000
 }
 
+const fn is_empty_effect_bypass(mask: &u32) -> bool {
+    *mask == 0
+}
+
 const fn is_full_text_opacity(value: &u16) -> bool {
     *value == 10_000
 }
@@ -1126,6 +1130,17 @@ pub struct VisualSettings {
     pub animation: ClipAnimation,
     #[serde(deserialize_with = "crate::project_document::deserialize_effect_references")]
     pub effects: Vec<EffectReference>,
+    /// One bit per entry of `effects`, set when that entry is switched off.
+    ///
+    /// A bypass has to keep the effect's parameters — comparing a grade against
+    /// the picture without it is the whole point — so the stack is never
+    /// rewritten to switch one off. A bitmask rather than a field inside each
+    /// effect keeps `EffectReference` `Copy`, which the renderer and the bridge
+    /// both rely on, and keeps the wire format of an unbounded stack unchanged:
+    /// an all-off mask is omitted, so a project written before bypass existed
+    /// reads exactly as it did.
+    #[serde(default, skip_serializing_if = "is_empty_effect_bypass")]
+    pub bypassed: u32,
     pub transition_in: Option<TransitionReference>,
     pub transition_out: Option<TransitionReference>,
     /// Settings for the audio a visual clip carries in its own media. Text and
@@ -1195,6 +1210,9 @@ impl VisualSettings {
             && self.animation.is_valid_for_duration(duration)
             && self.effects.len() <= MAX_CLIP_EFFECTS
             && self.effects.iter().all(|effect| effect.is_valid())
+            // A bit that names no effect is a stale bypass from an earlier
+            // stack; it would silently apply to whatever lands in that slot.
+            && self.bypassed >> self.effects.len() == 0
             && [self.transition_in, self.transition_out]
                 .into_iter()
                 .flatten()
@@ -1218,6 +1236,7 @@ impl Default for VisualSettings {
             chroma_key: None,
             animation: ClipAnimation::default(),
             effects: Vec::new(),
+            bypassed: 0,
             transition_in: None,
             transition_out: None,
             audio: AudioSettings::DEFAULT,

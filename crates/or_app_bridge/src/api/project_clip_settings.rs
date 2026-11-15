@@ -129,6 +129,20 @@ impl ProjectHostHandle {
                 (settings.chroma_key_present && !key.removes_nothing()).then_some(key);
         }
         visual.effects = effects_from_view(&visual.effects, &settings);
+        if settings.update_effect_bypass {
+            // The mask is written whole and then trimmed to the stack that
+            // actually survived this update: a bypass bit past the end would
+            // apply to whatever effect lands in that slot next.
+            let mask = settings.effect_bypassed_mask >> visual.effects.len();
+            if mask != 0 {
+                return action_error(ProjectBridgeError {
+                    code: "INVALID_EFFECT_BYPASS".to_owned(),
+                    message: "The effect bypass names an effect this clip does not carry."
+                        .to_owned(),
+                });
+            }
+            visual.bypassed = settings.effect_bypassed_mask;
+        }
         if settings.update_transition_in {
             visual.transition_in = match transition_from_view(
                 settings.transition_in_kind,

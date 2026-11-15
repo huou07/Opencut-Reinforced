@@ -118,6 +118,15 @@ CLI without a second code path.
   with no similarity and no smoothness removes nothing and is stored as absent.
   A keyed layer composites through the compositor; the shortcuts that return a
   source frame untouched refuse it, and preview and export read the same shader.
+- **R3e** An effect stack MUST support switching one entry off without removing
+  it. A bypass keeps the effect, its parameters and its position, because the
+  point of a bypass is comparing the picture with and without it and then
+  switching it back: deleting the entry would lose the values the comparison
+  needs. The bypass is a mask over the stack, written whole, and a bit that names
+  no entry MUST be refused — a stale bit would silently apply to whatever lands
+  in that slot next. A stack whose every entry is bypassed draws exactly what no
+  stack draws, so it may take any shortcut a clip with no effects takes; one live
+  entry means the frame is processed.
 - **R4** A transition duration is positive and no longer than the clip; a
   transition that cannot fit is rejected by validation.
 - **R4a** The transition set is closed, typed and reachable: `CrossDissolve`,
@@ -431,6 +440,7 @@ CLI without a second code path.
 | AC16 | `crates/or_app_bridge/src/preview.rs::a_blended_layer_never_takes_the_direct_path`, `::a_normal_layer_still_takes_the_direct_path` | unit |
 | AC19 | `crates/or_render/tests/chroma_key.rs` (six lanes: `::the_key_colour_goes_transparent`, `::a_distant_colour_survives`, `::brightness_does_not_protect_the_key_colour`, `::similarity_decides_how_much_keys_out`, `::an_inert_key_changes_nothing`, `::spill_suppression_desaturates_towards_the_key`) | integration |
 | AC20 | `crates/or_app_bridge/src/preview.rs::a_keyed_layer_never_takes_the_direct_path` | unit |
+| R3e | `crates/or_render/tests/effect_golden_frames.rs::a_bypassed_effect_keeps_its_place_and_its_parameters` (a fully bypassed stack equals no stack, bypassing the middle entry differs from bypassing the last, clearing the mask restores the graded frame exactly); `crates/or_app_bridge/src/preview.rs::a_fully_bypassed_stack_draws_the_source_and_clearing_it_restores_the_grade`, `::a_bypassed_entry_is_not_a_live_effect`; `scripts/ui_scenarios/effect-bypass.json` (the saved project keeps both effects and only the mask changed) | unit, journey |
 | R4a | `crates/or_render/tests/effect_golden_frames.rs::every_transition_is_whole_at_both_ends_of_its_progress` (all ten kinds), `::a_wipe_reveals_by_distance_and_a_diagonal_reaches_a_corner_first` (linear, diagonal, iris and barn door measure different things), `::a_glitch_off_frame_is_the_same_frame_every_time`; `scripts/ui_scenarios/transition-picker.json` (a pick reaches the saved project) | unit, journey |
 | AC21 | `crates/or_render/tests/effect_golden_frames.rs` (seven lanes, one per claim: `::exposure_is_a_multiplier_and_saturates_instead_of_wrapping`, `::temperature_warms_toward_amber_and_tint_toward_magenta`, `::vibrance_moves_a_muted_colour_more_than_an_already_vivid_one`, `::a_vignette_leaves_the_centre_alone_and_darkens_every_corner`, `::posterize_keeps_both_ends_of_the_scale`, `::a_hue_rotation_leaves_grey_grey_and_returns_red_after_a_full_turn`, `::sharpen_keeps_a_flat_area_flat_and_lifts_an_edge`); `scripts/ui_scenarios/colour-grading.json` (five effects reach the saved project through the inspector); an export measured with `--exposure 1000` (40 → 80) and `--vignette 4000` (centre 80, corner 0) | unit, integration, journey |
 | AC17 | `crates/or_render/tests/masks.rs` (six lanes on real pixels: `::a_default_mask_hides_nothing`, `::a_rectangle_half_hides_the_other_half`, `::an_ellipse_is_round`, `::an_inverted_mask_cuts_a_hole`, `::a_feather_makes_the_edge_a_gradient`, `::a_rotated_rectangle_turns_its_edges`); `scripts/ui_scenarios/mask-shape.json` | integration + journey |

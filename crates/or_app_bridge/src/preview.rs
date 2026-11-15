@@ -92,7 +92,7 @@ mod desktop {
     use or_media::{DecodeOutput, SnapshotQueue, SoftwareMediaDecoder, VideoDecodeSession};
     use or_render::{
         CompositorLayer, Nv12VideoLayer, RenderDevice, RenderSize, RgbaVideoLayer, TextRasterizer,
-        VisualTransition, process_visual_rgba_scaled,
+        VisualTransition,
     };
     use or_runtime::{
         BudgetLimits, CancellationToken, FramePixelFormat, PreviewFrameRequest, PreviewFrameStep,
@@ -1670,11 +1670,12 @@ mod desktop {
                                             canvas.width(),
                                         )
                                     });
-                            let pixels = process_visual_rgba_scaled(
+                            let pixels = or_render::process_visual_rgba_bypassed(
                                 rgba.descriptor().width(),
                                 rgba.descriptor().height(),
                                 rgba.pixels(),
                                 &clip.effects,
+                                clip.bypassed,
                                 &transitions,
                                 frame_scale,
                             )
@@ -1796,11 +1797,12 @@ mod desktop {
                 let processed = if clip.effects.is_empty() && transitions.is_empty() {
                     (pixels, Some(rasterized.id), ink)
                 } else {
-                    let processed = process_visual_rgba_scaled(
+                    let processed = or_render::process_visual_rgba_bypassed(
                         width,
                         height,
                         &pixels,
                         &clip.effects,
+                        clip.bypassed,
                         &transitions,
                         text_scale,
                     )
@@ -2221,11 +2223,27 @@ mod desktop {
     /// Such a clip loses nothing by being decoded straight to NV12 at the output
     /// size: the planes are what the shader wants and what the encoder ends with,
     /// so the software RGBA conversion and the 8 MB upload disappear.
+    impl VideoClip {
+        /// How many entries of the stack are actually drawn.
+        fn live_effect_count(&self) -> usize {
+            self.effects
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| {
+                    *index >= u32::BITS as usize || self.bypassed & (1 << index) == 0
+                })
+                .count()
+        }
+    }
+
     fn clip_covers_output(clip: &VideoClip) -> bool {
         clip.transform == Transform::IDENTITY
             && clip.crop == Crop::NONE
             && clip.opacity == Opacity::OPAQUE
-            && clip.effects.is_empty()
+            // A stack whose every entry is bypassed draws exactly what no stack
+            // draws, so it may take the shortcut; one live effect anywhere means
+            // the frame has to be processed.
+            && clip.live_effect_count() == 0
             && clip.transition_in.is_none()
             && clip.transition_out.is_none()
             // A blend mode composites the layer over whatever is already in the
@@ -2405,6 +2423,7 @@ mod desktop {
                 chroma_key: None,
                 animation: ClipAnimation::default(),
                 effects: Vec::new(),
+                bypassed: 0,
                 transition_in: None,
                 transition_out: None,
             }
@@ -2514,6 +2533,7 @@ mod desktop {
                     chroma_key: None,
                     animation: ClipAnimation::default(),
                     effects: Vec::new(),
+                    bypassed: 0,
                     transition_in: None,
                     transition_out: None,
                 }],
@@ -2578,6 +2598,7 @@ mod desktop {
                 chroma_key: None,
                 animation: ClipAnimation::default(),
                 effects: Vec::new(),
+                bypassed: 0,
                 transition_in: None,
                 transition_out: None,
             });
@@ -2596,6 +2617,7 @@ mod desktop {
                 chroma_key: None,
                 animation: ClipAnimation::default(),
                 effects: Vec::new(),
+                bypassed: 0,
                 transition_in: None,
                 transition_out: None,
             });
@@ -2693,6 +2715,9 @@ mod desktop {
         chroma_key: Option<ChromaKey>,
         animation: ClipAnimation,
         effects: Vec<EffectReference>,
+        /// Bit `n` set means `effects[n]` is switched off. Kept beside the stack
+        /// so a bypassed effect keeps its parameters and its place.
+        bypassed: u32,
         transition_in: Option<TransitionReference>,
         transition_out: Option<TransitionReference>,
     }
@@ -2772,6 +2797,7 @@ mod desktop {
         pub(super) chroma_key: Option<ChromaKey>,
         pub(super) animation: ClipAnimation,
         pub(super) effects: Vec<EffectReference>,
+        pub(super) bypassed: u32,
         pub(super) transition_in: Option<TransitionReference>,
         pub(super) transition_out: Option<TransitionReference>,
     }
@@ -3110,6 +3136,7 @@ mod desktop {
                     chroma_key: settings.chroma_key,
                     animation: settings.animation,
                     effects: settings.effects,
+                    bypassed: settings.bypassed,
                     transition_in: settings.transition_in,
                     transition_out: settings.transition_out,
                 });
@@ -3160,6 +3187,7 @@ mod desktop {
                     chroma_key: settings.chroma_key,
                     animation: settings.animation,
                     effects: settings.effects,
+                    bypassed: settings.bypassed,
                     transition_in: settings.transition_in,
                     transition_out: settings.transition_out,
                 });
@@ -5610,6 +5638,83 @@ mod desktop {
         /// across the stereo field. Both are applied after the clip's own gain
         /// and fades, so moving a clip within a track cannot change how loud it
         /// is.
+        /// A bypass decides how many entries the frame actually needs, and the
+        /// count is what lets an untouched clip keep the direct path. Off by
+        /// one here would mean either a bypass silently ignored or every clip
+        /// paying for a compositor pass it does not need.
+        #[test]
+        fn a_bypassed_entry_is_not_a_live_effect() {
+            let clip = |effects: Vec<EffectReference>, bypassed: u32| VideoClip {
+                source: MediaSourceRef::local_file("file:///tmp/or-bypass.wav").unwrap(),
+                source_dimensions: None,
+                packed_rgb: false,
+                timeline_start: RationalTime::ZERO,
+                source_start: RationalTime::ZERO,
+                duration: RationalTime::new(1, 1).unwrap(),
+                playback_rate: RationalRate::new(1, 1).unwrap(),
+                reversed: false,
+                frozen: false,
+                transform: Transform::IDENTITY,
+                crop: Crop::NONE,
+                opacity: Opacity::OPAQUE,
+                blend: BlendMode::Normal,
+                mask: None,
+                chroma_key: None,
+                animation: ClipAnimation::default(),
+                effects,
+                bypassed,
+                transition_in: None,
+                transition_out: None,
+            };
+            let stack = vec![
+                EffectReference::Brightness { amount_milli: 200 },
+                EffectReference::Contrast {
+                    amount_milli: 1_500,
+                },
+            ];
+            assert_eq!(clip(stack.clone(), 0).live_effect_count(), 2);
+            assert_eq!(clip(stack.clone(), 0b01).live_effect_count(), 1);
+            assert_eq!(clip(stack, 0b11).live_effect_count(), 0);
+        }
+
+        /// A bypass is a comparison, so both halves are the promise: with every
+        /// entry switched off the frame is the one no stack draws, and clearing
+        /// the mask restores the graded frame byte for byte.
+        #[test]
+        fn a_fully_bypassed_stack_draws_the_source_and_clearing_it_restores_the_grade() {
+            let frame: Vec<u8> = (0..64).flat_map(|_| [128_u8, 128, 128, 255]).collect();
+            let stack = [EffectReference::Brightness { amount_milli: 400 }];
+            let graded = or_render::process_visual_rgba(8, 8, &frame, &stack, &[]).expect("graded");
+            let bypassed = or_render::process_visual_rgba_bypassed(
+                8,
+                8,
+                &frame,
+                &stack,
+                0b1,
+                &[],
+                or_render::RenderScale::UNITY,
+            )
+            .expect("bypassed");
+            assert_eq!(
+                bypassed, frame,
+                "a fully bypassed stack must draw the source frame"
+            );
+            let restored = or_render::process_visual_rgba_bypassed(
+                8,
+                8,
+                &frame,
+                &stack,
+                0,
+                &[],
+                or_render::RenderScale::UNITY,
+            )
+            .expect("restored");
+            assert_eq!(
+                restored, graded,
+                "clearing the bypass must restore the grade"
+            );
+        }
+
         #[test]
         fn a_track_fader_and_pan_change_the_mix() {
             let build = |gain_millidecibels: i32, pan_basis_points: i16| {
@@ -6502,6 +6607,7 @@ mod desktop {
                     chroma_key: None,
                     animation: ClipAnimation::default(),
                     effects: Vec::new(),
+                    bypassed: 0,
                     transition_in: None,
                     transition_out: None,
                 }],
@@ -7057,6 +7163,7 @@ mod desktop {
                         ..ClipAnimation::default()
                     },
                     effects: Vec::new(),
+                    bypassed: 0,
                     transition_in: None,
                     transition_out: None,
                 }],
@@ -7426,6 +7533,7 @@ mod desktop {
                     chroma_key: None,
                     animation: animation.clone(),
                     effects: Vec::new(),
+                    bypassed: 0,
                     transition_in: None,
                     transition_out: None,
                 }],
@@ -7443,6 +7551,7 @@ mod desktop {
                         chroma_key: None,
                         animation: ClipAnimation::default(),
                         effects: Vec::new(),
+                        bypassed: 0,
                         transition_in: None,
                         transition_out: None,
                     }]
@@ -8202,6 +8311,7 @@ mod text_scissor_tests {
             chroma_key: None,
             animation: ClipAnimation::default(),
             effects: Vec::<EffectReference>::new(),
+            bypassed: 0,
             transition_in: None::<TransitionReference>,
             transition_out: None::<TransitionReference>,
         }

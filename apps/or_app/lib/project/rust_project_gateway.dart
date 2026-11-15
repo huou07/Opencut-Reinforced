@@ -499,6 +499,8 @@ class RustProjectGateway implements ProjectGateway {
         sharpenRadiusMilli: settings.sharpenRadiusMilli,
         posterizeLevels: settings.posterizeLevels,
         hueRotateDegreesMilli: settings.hueRotateDegreesMilli,
+        bypassedEffects: settings.effectBypassedMask,
+        effectStack: Uint8List.fromList(settings.effectStack),
         transitionIn: _projectTransition(settings.transitionInKind),
         transitionInDuration: _projectRationalTime(
           settings.transitionInDuration,
@@ -537,6 +539,9 @@ class RustProjectGateway implements ProjectGateway {
       trackId: trackId,
       clipId: clipId,
       settings: rust.ProjectTimelineVisualSettingsView(
+        effectStack: Uint8List.fromList(settings.effectStack),
+        effectBypassedMask: settings.bypassedEffects,
+        updateEffectBypass: settings.updateEffectBypass,
         xMilliCanvas: settings.xMilliCanvas,
         yMilliCanvas: settings.yMilliCanvas,
         scaleXMilli: settings.scaleXMilli,

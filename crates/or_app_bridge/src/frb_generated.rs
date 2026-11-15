@@ -8249,6 +8249,9 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
         let mut var_sharpenRadiusMilli = <u32>::sse_decode(deserializer);
         let mut var_posterizeLevels = <u8>::sse_decode(deserializer);
         let mut var_hueRotateDegreesMilli = <i32>::sse_decode(deserializer);
+        let mut var_effectStack = <Vec<u8>>::sse_decode(deserializer);
+        let mut var_effectBypassedMask = <u32>::sse_decode(deserializer);
+        let mut var_updateEffectBypass = <bool>::sse_decode(deserializer);
         let mut var_updateBrightness = <bool>::sse_decode(deserializer);
         let mut var_updateContrast = <bool>::sse_decode(deserializer);
         let mut var_updateSaturation = <bool>::sse_decode(deserializer);
@@ -8316,6 +8319,9 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
             sharpen_radius_milli: var_sharpenRadiusMilli,
             posterize_levels: var_posterizeLevels,
             hue_rotate_degrees_milli: var_hueRotateDegreesMilli,
+            effect_stack: var_effectStack,
+            effect_bypassed_mask: var_effectBypassedMask,
+            update_effect_bypass: var_updateEffectBypass,
             update_brightness: var_updateBrightness,
             update_contrast: var_updateContrast,
             update_saturation: var_updateSaturation,
@@ -10955,6 +10961,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineVisualS
             self.sharpen_radius_milli.into_into_dart().into_dart(),
             self.posterize_levels.into_into_dart().into_dart(),
             self.hue_rotate_degrees_milli.into_into_dart().into_dart(),
+            self.effect_stack.into_into_dart().into_dart(),
+            self.effect_bypassed_mask.into_into_dart().into_dart(),
+            self.update_effect_bypass.into_into_dart().into_dart(),
             self.update_brightness.into_into_dart().into_dart(),
             self.update_contrast.into_into_dart().into_dart(),
             self.update_saturation.into_into_dart().into_dart(),
@@ -12802,6 +12811,9 @@ impl SseEncode for crate::api::views::ProjectTimelineVisualSettingsView {
         <u32>::sse_encode(self.sharpen_radius_milli, serializer);
         <u8>::sse_encode(self.posterize_levels, serializer);
         <i32>::sse_encode(self.hue_rotate_degrees_milli, serializer);
+        <Vec<u8>>::sse_encode(self.effect_stack, serializer);
+        <u32>::sse_encode(self.effect_bypassed_mask, serializer);
+        <bool>::sse_encode(self.update_effect_bypass, serializer);
         <bool>::sse_encode(self.update_brightness, serializer);
         <bool>::sse_encode(self.update_contrast, serializer);
         <bool>::sse_encode(self.update_saturation, serializer);

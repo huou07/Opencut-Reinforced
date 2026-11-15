@@ -529,7 +529,7 @@ pub struct ProjectTimelineClipPageView {
     pub next_offset: Option<u64>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectTimelineVisualSettingsView {
     pub x_milli_canvas: i32,
     pub y_milli_canvas: i32,
@@ -592,6 +592,15 @@ pub struct ProjectTimelineVisualSettingsView {
     pub sharpen_radius_milli: u32,
     pub posterize_levels: u8,
     pub hue_rotate_degrees_milli: i32,
+    /// The clip's effect stack in evaluation order, as `effect_kind_code` values.
+    ///
+    /// A bypass mask is meaningless without the order it indexes, so the stack
+    /// travels with the mask. Without this the UI could only guess which bit is
+    /// which effect, and a wrong guess switches off a grade nobody asked about.
+    pub effect_stack: Vec<u8>,
+    /// One bit per entry of `effect_stack`, set when that entry is switched off.
+    pub effect_bypassed_mask: u32,
+    pub update_effect_bypass: bool,
     pub update_brightness: bool,
     pub update_contrast: bool,
     pub update_saturation: bool,

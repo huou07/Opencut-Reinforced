@@ -2416,6 +2416,13 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
         sharpen_radius_milli,
         posterize_levels,
         hue_rotate_degrees_milli,
+        effect_stack: settings
+            .effects
+            .iter()
+            .map(|effect| effect_kind_code(*effect))
+            .collect(),
+        effect_bypassed_mask: settings.bypassed,
+        update_effect_bypass: false,
         update_brightness: false,
         update_contrast: false,
         update_saturation: false,

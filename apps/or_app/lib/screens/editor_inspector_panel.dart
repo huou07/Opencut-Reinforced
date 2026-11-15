@@ -219,6 +219,14 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   String? _error;
   int _loadGeneration = 0;
   final Set<ProjectTimelineEffectKind> _modifiedEffects = {};
+  /// The bypass mask the inspector will write, and whether it changed. The
+  /// mask mirrors the clip's own so a toggle keeps every other entry's state.
+  int _bypassedEffects = 0;
+  bool _updateEffectBypass = false;
+  /// The clip's effect stack in evaluation order, as the bridge reports it. A
+  /// bypass mask is an index into this, so the inspector cannot offer a toggle
+  /// without it.
+  List<int> _effectStack = const [];
   bool _updateTransitionIn = false;
   bool _updateTransitionOut = false;
   /// The mode the inspector will write. It starts as whatever the clip holds,
@@ -513,6 +521,9 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         ? '0'
         : _secondsLabel(settings.transitionOutDuration!);
     _modifiedEffects.clear();
+    _bypassedEffects = settings.bypassedEffects;
+    _effectStack = settings.effectStack;
+    _updateEffectBypass = false;
     _updateTransitionIn = false;
     _updateTransitionOut = false;
     _blend = settings.blend;
@@ -698,6 +709,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       transitionOut: ProjectTimelineTransition.values[transitionOutKind],
       transitionOutDuration: transitionOutDuration,
       modifiedEffects: Set.unmodifiable(_modifiedEffects),
+      bypassedEffects: _bypassedEffects,
+      updateEffectBypass: _updateEffectBypass,
       updateTransitionIn: _updateTransitionIn,
       updateTransitionOut: _updateTransitionOut,
       audio: audio,
@@ -1254,6 +1267,85 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     ),
     style: const TextStyle(fontSize: OrType.tinySize),
   );
+
+  /// One switch per entry of the clip's real stack, keyed by the effect's kind.
+  ///
+  /// The switch flips one bit of the mask and marks the mask modified, so a
+  /// bypass never rewrites the stack: every parameter and every position stays
+  /// where the person put it, which is what makes an A/B comparison reversible.
+  Widget _bypassRow() {
+    final labels = {
+      1: 'Brightness',
+      2: 'Contrast',
+      3: 'Saturation',
+      4: 'Blur',
+      5: 'Exposure',
+      6: 'Temperature',
+      7: 'Tint',
+      8: 'Vibrance',
+      9: 'Vignette',
+      10: 'Sharpen',
+      11: 'Posterize',
+      12: 'Hue rotate',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'EFFECT STACK',
+          style: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.tinySize,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: OrSpacing.x1),
+        for (final (index, kind) in _effectStack.indexed)
+          Row(
+            key: ValueKey('inspector-effect-row-$kind'),
+            children: [
+              Expanded(
+                child: Text(
+                  labels[kind] ?? 'Effect $kind',
+                  style: TextStyle(
+                    color: _bypassBitSet(index)
+                        ? OrColors.textMuted
+                        : OrColors.text,
+                    fontSize: OrType.tinySize,
+                    decoration: _bypassBitSet(index)
+                        ? TextDecoration.lineThrough
+                        : null,
+                  ),
+                ),
+              ),
+              Text(
+                _bypassBitSet(index) ? 'Bypassed' : 'Live',
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                ),
+              ),
+              Switch(
+                key: ValueKey('inspector-effect-bypass-$kind'),
+                value: _bypassBitSet(index),
+                onChanged:
+                    widget.busy || _saving || _loading || widget.trackLocked
+                    ? null
+                    : (bypassed) => setState(() {
+                        _bypassedEffects = bypassed
+                            ? _bypassedEffects | (1 << index)
+                            : _bypassedEffects & ~(1 << index);
+                        _updateEffectBypass = true;
+                      }),
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  bool _bypassBitSet(int index) =>
+      index < 32 && (_bypassedEffects & (1 << index)) != 0;
 
   Widget _transitionField(String key, String label) =>
       DropdownButtonFormField<int>(
@@ -2005,6 +2097,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                     ],
                     onPick: _applyEffectPreset,
                   ),
+                  if (_effectStack.isNotEmpty) _bypassRow(),
                   const SizedBox(height: OrSpacing.x1),
                   _numberField('brightness', 'Brightness (%)', signed: true),
                   const SizedBox(height: OrSpacing.x1),

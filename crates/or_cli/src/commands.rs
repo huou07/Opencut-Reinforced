@@ -2692,6 +2692,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--sharpen-radius",
                     "--posterize-levels",
                     "--hue-rotate",
+                    "--bypass",
                     "--transition-in",
                     "--transition-out",
                     "--blend",
@@ -2708,7 +2709,8 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--key-smoothness",
                     "--key-spill",
                 ],
-                &[],
+                // A flag with no value: `--clear-effects` alone means yes.
+                &["--clear-effects"],
                 json,
             )?;
             let (path, attached) = media_project_path(&options, json)?;
@@ -2880,6 +2882,22 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                         radius_milli: sharpen_radius.unwrap_or(radius_milli),
                     },
                 );
+            }
+            // Bypassing names the effect by the same word a caller used to set
+            // it, so "-1" and "bypass-1" address the same entry without the
+            // caller having to learn an index.
+            if let Some(value) = optional_name(&options, "--bypass", json)? {
+                let index = effect_index(&visual.effects, &value).ok_or_else(|| {
+                    CliError::usage(
+                        json,
+                        format!("--bypass kind must name an effect this clip carries: {value}"),
+                    )
+                })?;
+                visual.bypassed ^= 1 << index;
+            }
+            if options.flag("--clear-effects") {
+                visual.effects.clear();
+                visual.bypassed = 0;
             }
             if let Some(value) = options.value("--blend") {
                 // `normal` is the identity, so it is spelled like the other
@@ -4607,6 +4625,25 @@ fn optional_u16(options: &Options, flag: &str, json: bool) -> Result<Option<u16>
         return Ok(None);
     };
     parse_u16(value, flag, json).map(Some)
+}
+
+/// The position of an effect of `kind` in a stack, by its wire name.
+///
+/// A caller names the effect it set, not a slot: the slot moves when an earlier
+/// effect is cleared, and a bypass addressed to the wrong slot would switch off
+/// a grade nobody asked about.
+fn effect_index(effects: &[EffectReference], kind: &str) -> Option<usize> {
+    effects.iter().position(|effect| effect.wire_name() == kind)
+}
+
+fn optional_name(options: &Options, flag: &str, json: bool) -> Result<Option<String>, CliError> {
+    let Some(value) = options.value(flag) else {
+        return Ok(None);
+    };
+    value
+        .to_str()
+        .map(|text| Some(text.to_owned()))
+        .ok_or_else(|| CliError::usage(json, format!("{flag} must be valid UTF-8")))
 }
 
 fn optional_u8(options: &Options, flag: &str, json: bool) -> Result<Option<u8>, CliError> {
@@ -6659,6 +6696,11 @@ impl Options {
 
     fn value(&self, flag: &str) -> Option<&OsStr> {
         self.values.get(flag).map(OsString::as_os_str)
+    }
+
+    /// Whether a flag declared with no value was given.
+    fn flag(&self, name: &str) -> bool {
+        self.flags.contains(name)
     }
 
     fn optional_path(&self, flag: &str) -> Option<PathBuf> {

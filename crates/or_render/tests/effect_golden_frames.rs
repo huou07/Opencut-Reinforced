@@ -30,7 +30,7 @@
 use or_core::{EffectReference, TransitionKind};
 use or_render::{
     Nv12Planes, RenderDevice, RenderScale, RenderSize, RgbaVideoLayer, VisualTransition,
-    process_visual_rgba, process_visual_rgba_scaled,
+    process_visual_rgba, process_visual_rgba_bypassed, process_visual_rgba_scaled,
 };
 use or_runtime::RenderSnapshot;
 use std::{
@@ -931,4 +931,85 @@ fn a_glitch_off_frame_is_the_same_frame_every_time() {
         .expect("a glitch")
     };
     assert_eq!(draw(), draw(), "a deterministic glitch must repeat exactly");
+}
+
+#[test]
+fn a_bypassed_effect_keeps_its_place_and_its_parameters() {
+    // A bypass exists so a grade can be compared against the picture without it
+    // and switched back. Both halves matter: the bypassed stack must draw
+    // exactly what no stack draws, and switching it back must restore the exact
+    // picture the live stack drew — which is only true if the parameters and the
+    // position in the order survived.
+    let width = 4;
+    let height = 4;
+    let frame: Vec<u8> = (0..(width * height))
+        .flat_map(|_| [128, 128, 128, 255])
+        .collect();
+    let stack = [
+        EffectReference::Brightness { amount_milli: 500 },
+        EffectReference::Contrast {
+            amount_milli: 2_000,
+        },
+        EffectReference::Vignette {
+            amount_milli: 4_000,
+        },
+    ];
+
+    let none = process_visual_rgba(width, height, &frame, &[], &[]).expect("no effects");
+    let all_on = process_visual_rgba(width, height, &frame, &stack, &[]).expect("the full stack");
+    let all_off = process_visual_rgba_bypassed(
+        width,
+        height,
+        &frame,
+        &stack,
+        0b111,
+        &[],
+        RenderScale::UNITY,
+    )
+    .expect("the bypassed stack");
+    assert_eq!(all_off, none, "a fully bypassed stack must equal no stack");
+    assert_ne!(all_on, none, "the stack must actually change the picture");
+
+    // Bypassing the middle entry is not the same as bypassing the last one: the
+    // order is what makes a stack a stack.
+    let middle_off = process_visual_rgba_bypassed(
+        width,
+        height,
+        &frame,
+        &stack,
+        0b010,
+        &[],
+        RenderScale::UNITY,
+    )
+    .expect("the middle bypassed");
+    let last_off = process_visual_rgba_bypassed(
+        width,
+        height,
+        &frame,
+        &stack,
+        0b100,
+        &[],
+        RenderScale::UNITY,
+    )
+    .expect("the last bypassed");
+    let without_contrast = process_visual_rgba(width, height, &frame, &[stack[0], stack[2]], &[])
+        .expect("the stack without contrast");
+    let without_vignette = process_visual_rgba(width, height, &frame, &[stack[0], stack[1]], &[])
+        .expect("no vignette");
+    assert_eq!(middle_off, without_contrast);
+    assert_eq!(last_off, without_vignette);
+    assert_ne!(
+        middle_off, last_off,
+        "bypassing a different effect must draw a different picture"
+    );
+
+    // Switching everything back restores the exact picture, and the mask that
+    // does it is the empty one.
+    let restored =
+        process_visual_rgba_bypassed(width, height, &frame, &stack, 0, &[], RenderScale::UNITY)
+            .expect("restored");
+    assert_eq!(
+        restored, all_on,
+        "clearing the bypass must restore the grade"
+    );
 }

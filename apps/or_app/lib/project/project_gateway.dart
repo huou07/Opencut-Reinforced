@@ -741,6 +741,9 @@ class ProjectTimelineVisualSettings {
     this.transitionOut = ProjectTimelineTransition.none,
     this.transitionOutDuration,
     this.modifiedEffects = const {},
+    this.bypassedEffects = 0,
+    this.updateEffectBypass = false,
+    this.effectStack = const [],
     this.updateTransitionIn = false,
     this.updateTransitionOut = false,
     this.audio,
@@ -831,6 +834,20 @@ class ProjectTimelineVisualSettings {
   final ProjectTimelineTransition transitionOut;
   final ProjectRationalTime? transitionOutDuration;
   final Set<ProjectTimelineEffectKind> modifiedEffects;
+
+  /// One bit per entry of the clip's effect stack, set when that entry is
+  /// switched off. A bypass keeps the effect and its parameters; the mask only
+  /// says which entries are not drawn.
+  final int bypassedEffects;
+
+  /// The clip's effect stack in evaluation order, as the bridge's kind codes.
+  /// The bypass mask is an index into this, so a control that offers a toggle
+  /// needs it; a mask without the order cannot say which bit is which effect.
+  final List<int> effectStack;
+
+  /// Whether an update writes the bypass mask. A caller that changes a
+  /// parameter must not reset a bypass it was not asked about.
+  final bool updateEffectBypass;
   final bool updateTransitionIn;
   final bool updateTransitionOut;
 }

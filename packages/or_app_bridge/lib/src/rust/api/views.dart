@@ -1331,6 +1331,17 @@ class ProjectTimelineVisualSettingsView {
   final int sharpenRadiusMilli;
   final int posterizeLevels;
   final int hueRotateDegreesMilli;
+
+  /// The clip's effect stack in evaluation order, as `effect_kind_code` values.
+  ///
+  /// A bypass mask is meaningless without the order it indexes, so the stack
+  /// travels with the mask. Without this the UI could only guess which bit is
+  /// which effect, and a wrong guess switches off a grade nobody asked about.
+  final Uint8List effectStack;
+
+  /// One bit per entry of `effect_stack`, set when that entry is switched off.
+  final int effectBypassedMask;
+  final bool updateEffectBypass;
   final bool updateBrightness;
   final bool updateContrast;
   final bool updateSaturation;
@@ -1400,6 +1411,9 @@ class ProjectTimelineVisualSettingsView {
     required this.sharpenRadiusMilli,
     required this.posterizeLevels,
     required this.hueRotateDegreesMilli,
+    required this.effectStack,
+    required this.effectBypassedMask,
+    required this.updateEffectBypass,
     required this.updateBrightness,
     required this.updateContrast,
     required this.updateSaturation,
@@ -1467,6 +1481,9 @@ class ProjectTimelineVisualSettingsView {
       sharpenRadiusMilli.hashCode ^
       posterizeLevels.hashCode ^
       hueRotateDegreesMilli.hashCode ^
+      effectStack.hashCode ^
+      effectBypassedMask.hashCode ^
+      updateEffectBypass.hashCode ^
       updateBrightness.hashCode ^
       updateContrast.hashCode ^
       updateSaturation.hashCode ^
@@ -1536,6 +1553,9 @@ class ProjectTimelineVisualSettingsView {
           sharpenRadiusMilli == other.sharpenRadiusMilli &&
           posterizeLevels == other.posterizeLevels &&
           hueRotateDegreesMilli == other.hueRotateDegreesMilli &&
+          effectStack == other.effectStack &&
+          effectBypassedMask == other.effectBypassedMask &&
+          updateEffectBypass == other.updateEffectBypass &&
           updateBrightness == other.updateBrightness &&
           updateContrast == other.updateContrast &&
           updateSaturation == other.updateSaturation &&
