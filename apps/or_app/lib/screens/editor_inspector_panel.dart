@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:or_app_bridge/or_app_bridge.dart' as rust;
+
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
@@ -12,6 +14,7 @@ import 'clip_animation_panel.dart';
 import 'editor_frame_rate.dart';
 import 'editor_panel_header.dart';
 import 'editor_timeline_dialogs.dart';
+import 'effect_browser_panel.dart';
 import 'inspector_audio_validation.dart';
 
 /// Human-facing unit conversion for the inspector. Canonical state stays in the
@@ -219,6 +222,21 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   String? _error;
   int _loadGeneration = 0;
   final Set<ProjectTimelineEffectKind> _modifiedEffects = {};
+  /// The catalogue, so a browser pick can read the value it applies at instead
+  /// of the panel inventing one.
+  List<rust.EffectCatalogEntryView> _catalog = const [];
+
+  Future<void> _loadCatalog() async {
+    if (_catalog.isNotEmpty) return;
+    try {
+      final entries = await rust.listEffects(query: '');
+      if (!mounted) return;
+      setState(() => _catalog = entries);
+    } catch (_) {
+      // A catalogue that cannot be read leaves the fields usable; it does not
+      // take the inspector down with it.
+    }
+  }
   /// The bypass mask the inspector will write, and whether it changed. The
   /// mask mirrors the clip's own so a toggle keeps every other entry's state.
   int _bypassedEffects = 0;
@@ -357,6 +375,107 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     final field = _fields[name];
     if (field == null) return;
     field.text = value;
+  }
+
+  /// Applies one catalogue entry to the clip with the value the catalogue
+  /// carries.
+  ///
+  /// This is the whole point of the browser: a person picks what a thing does,
+  /// and the amount it applies is the catalogue's own default rather than a
+  /// number the UI invented. A transition entry writes the entering transition
+  /// and a duration with it, because a kind without a duration is refused.
+  Future<void> _applyCatalogEntry(String id) async {
+    final entry = _catalogEntry(id);
+    if (entry == null) return;
+    if (entry.target == 'transition') {
+      // The catalogue id is the engine's wire name plus `_transition`; the
+      // enum's own `name` is its Dart spelling, which differs for two of the ten.
+      final kind = ProjectTimelineTransition.values.firstWhere(
+        (transition) => _transitionCatalogId(transition) == id,
+        orElse: () => ProjectTimelineTransition.none,
+      );
+      _setFieldText('transition_in_kind', '${kind.code}');
+      _setFieldText('transition_in_duration', '0.5');
+      setState(() => _updateTransitionIn = true);
+      await _applyVisual();
+      return;
+    }
+    switch (id) {
+      case 'brightness':
+        _setFieldText('brightness', _percentText(entry.amountMilli));
+      case 'contrast':
+        _setFieldText('contrast', _percentText(entry.amountMilli));
+      case 'saturation':
+        _setFieldText('saturation', _percentText(entry.amountMilli));
+      case 'gaussian_blur':
+        _setFieldText('blur', _plainNumber((entry.radiusMilli ?? 0) / 100));
+      case 'exposure':
+        _setFieldText('exposure', _plainNumber((entry.amountMilli ?? 0) / 1000));
+      case 'temperature':
+        _setFieldText('temperature', _percentText(entry.amountMilli));
+      case 'tint':
+        _setFieldText('tint', _percentText(entry.amountMilli));
+      case 'vibrance':
+        _setFieldText('vibrance', _percentText(entry.amountMilli));
+      case 'vignette':
+        _setFieldText('vignette', _percentText(entry.amountMilli));
+      case 'sharpen':
+        _setFieldText('sharpen_amount', _percentText(entry.amountMilli));
+        _setFieldText('sharpen_radius', _plainNumber((entry.radiusMilli ?? 0) / 100));
+      case 'posterize':
+        _setFieldText('posterize_levels', '${entry.levels ?? 8}');
+      case 'hue_rotate':
+        _setFieldText('hue_rotate', _plainNumber((entry.amountMilli ?? 0) / 1000));
+      default:
+        return;
+    }
+    final effect = _effectForCatalogId(id);
+    if (effect != null) _modifiedEffects.add(effect);
+    setState(() {});
+    await _applyVisual();
+  }
+
+  rust.EffectCatalogEntryView? _catalogEntry(String id) {
+    for (final entry in _catalog) {
+      if (entry.id == id) return entry;
+    }
+    return null;
+  }
+
+  ProjectTimelineEffectKind? _effectForCatalogId(String id) => switch (id) {
+    'brightness' => ProjectTimelineEffectKind.brightness,
+    'contrast' => ProjectTimelineEffectKind.contrast,
+    'saturation' => ProjectTimelineEffectKind.saturation,
+    'gaussian_blur' => ProjectTimelineEffectKind.gaussianBlur,
+    'exposure' => ProjectTimelineEffectKind.exposure,
+    'temperature' => ProjectTimelineEffectKind.temperature,
+    'tint' => ProjectTimelineEffectKind.tint,
+    'vibrance' => ProjectTimelineEffectKind.vibrance,
+    'vignette' => ProjectTimelineEffectKind.vignette,
+    'sharpen' => ProjectTimelineEffectKind.sharpen,
+    'posterize' => ProjectTimelineEffectKind.posterize,
+    'hue_rotate' => ProjectTimelineEffectKind.hueRotate,
+    _ => null,
+  };
+
+  /// The numeric field labels are percentages, so a milli value becomes text.
+  String _percentText(int? milli) => milli == null ? '0' : _plainNumber(milli / 10);
+
+  /// Applies whatever the fields currently say, through the same validation and
+  /// the same command the Apply button takes.
+  ///
+  /// A browser pick therefore writes what a typed value writes: the catalogue
+  /// only fills the fields, and one path submits them.
+  Future<void> _applyVisual() async {
+    final settings = _readSettings();
+    if (settings == null) {
+      setState(
+        () => _error =
+            'Enter values within the supported ranges. Percentages may use decimals.',
+      );
+      return;
+    }
+    await _apply(settings);
   }
 
   void _applyEffectPreset(String preset) {
@@ -536,6 +655,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         ? '0'
         : _secondsLabel(settings.transitionOutDuration!);
     _modifiedEffects.clear();
+    unawaited(_loadCatalog());
     _bypassedEffects = settings.bypassedEffects;
     _effectStack = settings.effectStack;
     _updateEffectBypass = false;
@@ -2383,6 +2503,31 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   ],
                   const SizedBox(height: OrSpacing.x3),
                   Text(
+                    'EFFECT LIBRARY',
+                    style: TextStyle(
+                      color: OrColors.textMuted,
+                      fontSize: OrType.tinySize,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  // The library, not only a list of fields: a person picks what a
+                  // thing does and the catalogue supplies the amount. The fields
+                  // below stay for tuning what a pick wrote.
+                  // No fixed height: the panel sits inside the inspector's own
+                  // scroll view and grows to its content. A bounded box would
+                  // clip the last row and give the panel a scrollbar of its own,
+                  // which is two scrollbars for one list.
+                  EffectBrowserPanel(
+                    enabled:
+                        !widget.busy && !_saving && !_loading && !widget.trackLocked,
+                    compact: true,
+                    scrollable: false,
+                    onApply: _applyCatalogEntry,
+                    onApplyTransition: _applyCatalogEntry,
+                  ),
+                  const SizedBox(height: OrSpacing.x3),
+                  Text(
                     'EFFECTS',
                     style: TextStyle(
                       color: OrColors.textMuted,
@@ -2577,6 +2722,28 @@ class _KeySwatches extends StatelessWidget {
 
 /// The key one transition chip carries: `none`, `cross`, then the wire name
 /// with its underscores removed so a scenario can address it.
+/// The catalogue id of a transition: its engine wire name plus `_transition`.
+///
+/// Duplicating the mapping here would be a second source of truth, so it is
+/// derived from the one place that already knows the engine's spelling.
+String _transitionCatalogId(ProjectTimelineTransition transition) =>
+    '${_transitionWireName(transition)}_transition';
+
+String _transitionWireName(ProjectTimelineTransition transition) =>
+    switch (transition) {
+      ProjectTimelineTransition.none => 'none',
+      ProjectTimelineTransition.crossDissolve => 'cross_dissolve',
+      ProjectTimelineTransition.fadeThroughBlack => 'fade_through_black',
+      ProjectTimelineTransition.fadeThroughWhite => 'fade_through_white',
+      ProjectTimelineTransition.wipe => 'wipe',
+      ProjectTimelineTransition.wipeDiagonal => 'wipe_diagonal',
+      ProjectTimelineTransition.irisCircle => 'iris_circle',
+      ProjectTimelineTransition.barnDoor => 'barn_door',
+      ProjectTimelineTransition.wipeRadial => 'wipe_radial',
+      ProjectTimelineTransition.pushLeft => 'push_left',
+      ProjectTimelineTransition.glitch => 'glitch',
+    };
+
 String _transitionPresetKey(ProjectTimelineTransition transition) =>
     switch (transition) {
       ProjectTimelineTransition.none => 'none',

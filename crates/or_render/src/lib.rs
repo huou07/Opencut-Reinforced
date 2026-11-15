@@ -5829,3 +5829,199 @@ mod readback_probe {
         }
     }
 }
+
+/// A preview swatch for one catalogue entry: the reference picture with that one
+/// effect (or transition) applied.
+///
+/// The preview is drawn by the *same* function the renderer uses for a real
+/// frame, which is the only way a swatch cannot promise something the export will
+/// not do. The reference picture is generated here rather than shipped as an
+/// asset: a small picture with a vertical luma ramp, a horizontal colour ramp and
+/// a grid is enough to show a colour change, a blur, a poster step and a hue
+/// rotation, and it costs no bytes in the bundle.
+pub fn effect_preview(
+    entry: &or_core::EffectCatalogEntry,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, RenderError> {
+    let reference = reference_picture(width, height)?;
+    match (entry.effect, entry.transition) {
+        (Some(effect), _) => process_visual_rgba_bypassed(
+            width,
+            height,
+            &reference,
+            &[effect],
+            0,
+            &[],
+            RenderScale::UNITY,
+        ),
+        // A transition is drawn at its midpoint, entering, because a swatch at 0 %
+        // or 100 % is the picture itself and shows nothing about the join.
+        (None, Some(kind)) => process_visual_rgba(
+            width,
+            height,
+            &reference,
+            &[],
+            &[VisualTransition {
+                kind,
+                visibility_basis_points: 5_000,
+                entering: true,
+            }],
+        ),
+        (None, None) => Ok(reference),
+    }
+}
+
+/// The picture every preview starts from.
+///
+/// Deliberately not flat: a flat colour hides a blur, a poster step and a hue
+/// rotation equally well, so a person would judge the swatch on nothing. The top
+/// half carries a luma ramp with a saturated colour ramp beside it; the bottom
+/// half carries a grid, which is what makes a sharpen or a blur visible.
+pub fn reference_picture(width: u32, height: u32) -> Result<Vec<u8>, RenderError> {
+    let length = rgba_length(width, height)?;
+    let mut pixels = allocate_rgba(length)?;
+    let half = height.max(1) / 2;
+    for y in 0..height {
+        for x in 0..width {
+            let index = ((y * width + x) * 4) as usize;
+            if y < half {
+                // A six-stop hue sweep across, and a luma ramp down.
+                let hue = (x as f32 / width.max(1) as f32) * 6.0;
+                let luma = 0.25 + 0.7 * (y as f32 / half.max(1) as f32);
+                let (red, green, blue) = hue_to_rgb(hue, luma);
+                // Halfway to luma rather than fully saturated: vibrance only acts
+                // on colours that are not already at full chroma, so a fully
+                // saturated ramp would make its swatch identical to the reference
+                // and look like a broken button.
+                let grey =
+                    0.2126 * f32::from(red) + 0.7152 * f32::from(green) + 0.0722 * f32::from(blue);
+                let mix = |channel: u8| {
+                    (grey + (f32::from(channel) - grey) * 0.45)
+                        .round()
+                        .clamp(0.0, 255.0) as u8
+                };
+                pixels[index] = mix(red);
+                pixels[index + 1] = mix(green);
+                pixels[index + 2] = mix(blue);
+            } else {
+                // A grid on mid grey: 8 px lines on a 24 px pitch, scaled to the
+                // requested size so a small swatch still shows an edge.
+                let pitch = (width / 8).max(4);
+                let line =
+                    (x % pitch) < (pitch / 8).max(1) || ((y - half) % pitch) < (pitch / 8).max(1);
+                let value = if line { 235 } else { 118 };
+                pixels[index] = value;
+                pixels[index + 1] = value;
+                pixels[index + 2] = value;
+            }
+            pixels[index + 3] = 255;
+        }
+    }
+    Ok(pixels)
+}
+
+/// Fully saturated HSV at the given hue (0..6) and value, converted to 8-bit RGB.
+fn hue_to_rgb(hue: f32, value: f32) -> (u8, u8, u8) {
+    let sector = hue.rem_euclid(6.0);
+    let offset = sector.fract();
+    let (rising, falling) = (offset, 1.0 - offset);
+    let (red, green, blue) = match sector.floor() as u32 {
+        0 => (1.0, rising, 0.0),
+        1 => (falling, 1.0, 0.0),
+        2 => (0.0, 1.0, rising),
+        3 => (0.0, falling, 1.0),
+        4 => (rising, 0.0, 1.0),
+        _ => (1.0, 0.0, falling),
+    };
+    let scale = |channel: f32| (channel * value * 255.0).round().clamp(0.0, 255.0) as u8;
+    (scale(red), scale(green), scale(blue))
+}
+
+#[cfg(test)]
+mod effect_preview_tests {
+    use super::*;
+    use or_core::EffectTarget;
+
+    fn mean(pixels: &[u8]) -> f32 {
+        let sum: u64 = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|px| u64::from(px[0]) + u64::from(px[1]) + u64::from(px[2]))
+            .sum();
+        sum as f32 / (pixels.len() as f32 * 0.75)
+    }
+
+    /// The reference picture has to be varied enough that an effect has something
+    /// to change: a flat fill would make every swatch look identical and a person
+    /// would judge the catalogue on nothing.
+    #[test]
+    fn the_reference_picture_is_not_flat() {
+        let pixels = reference_picture(96, 64).expect("reference");
+        let unique: std::collections::HashSet<(u8, u8, u8)> = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|px| (px[0], px[1], px[2]))
+            .collect();
+        assert!(unique.len() > 100, "only {} distinct colours", unique.len());
+        let left = {
+            let px = &pixels[4 * 4..4 * 4 + 3];
+            (px[0], px[1], px[2])
+        };
+        let right = {
+            let px = &pixels[90 * 4..90 * 4 + 3];
+            (px[0], px[1], px[2])
+        };
+        assert_ne!(left, right, "the colour ramp must actually ramp");
+    }
+
+    /// A swatch is drawn by the renderer's own effect path, so what it shows is
+    /// what an exported frame would do. An entry that changed nothing would be a
+    /// button that applies and looks broken.
+    #[test]
+    fn every_catalog_entry_changes_its_own_preview() {
+        let reference = reference_picture(96, 64).expect("reference");
+        for entry in or_core::catalog() {
+            if entry.target != EffectTarget::Clip {
+                continue;
+            }
+            let preview = effect_preview(&entry, 96, 64).expect("preview");
+            assert_eq!(preview.len(), reference.len());
+            assert!(
+                preview != reference,
+                "catalogue entry `{}` produced a preview identical to the reference picture, so applying it would look like a broken button",
+                entry.id
+            );
+        }
+    }
+
+    /// A brightness of +10 % has to be visibly brighter, not merely different:
+    /// a swatch that changes by one code value is a swatch that lies.
+    #[test]
+    fn a_brightness_swatch_is_measurably_brighter() {
+        let reference = reference_picture(96, 64).expect("reference");
+        let entry = or_core::catalog_entry("brightness").expect("brightness is catalogued");
+        let preview = effect_preview(&entry, 96, 64).expect("preview");
+        assert!(
+            mean(&preview) > mean(&reference) + 8.0,
+            "brightness moved the mean by only {:.2}",
+            mean(&preview) - mean(&reference)
+        );
+    }
+
+    /// A transition swatch is drawn mid-way through the join. At 0 % or 100 % it
+    /// would be the picture itself, which teaches a person nothing about it.
+    #[test]
+    fn a_transition_swatch_is_the_picture_partway_through_the_join() {
+        let reference = reference_picture(96, 64).expect("reference");
+        let entry = or_core::catalog_entry("iris_circle_transition").expect("iris is catalogued");
+        let preview = effect_preview(&entry, 96, 64).expect("preview");
+        assert_ne!(preview, reference, "an iris preview must show the reveal");
+        // The centre is inside the circle and the corner is not.
+        let centre = &preview[(32 * 96 + 48) * 4..(32 * 96 + 48) * 4 + 3];
+        let corner = &preview[(2 * 96 + 2) * 4..(2 * 96 + 2) * 4 + 3];
+        assert_ne!(centre, corner, "the reveal must not be uniform");
+    }
+}

@@ -1,0 +1,168 @@
+{
+  "name": "effect-library",
+  "harness": "or_ui",
+  "description": "Finds an effect in the library by what it does rather than by its name, applies it, and proves the amount it wrote is the catalogue's own default by reading the saved project file. A passing run means a person can discover an effect without knowing its label, and that picking one writes exactly what a typed value writes.",
+  "hosts": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "budget_ms": 600000,
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Effect library"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Import a video",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "effect-browser-search"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -320,
+      "steps": 24
+    },
+    {
+      "op": "shot",
+      "name": "library"
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "effect-browser-search"
+      },
+      "value": "warm"
+    },
+    {
+      "op": "pump",
+      "ms": 600
+    },
+    {
+      "op": "wait_key",
+      "key": "effect-browser-entry-temperature",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "key": "effect-browser-entry-contrast"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "effect-browser-entry-temperature"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "key": "inspector-error"
+      },
+      "budget_ms": 20000
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_file_json",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.effects.0.kind",
+      "value": "temperature"
+    },
+    {
+      "op": "expect_file_json",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.effects.0.value.amount_milli",
+      "value": 300
+    },
+    {
+      "op": "shot",
+      "name": "applied"
+    }
+  ]
+}

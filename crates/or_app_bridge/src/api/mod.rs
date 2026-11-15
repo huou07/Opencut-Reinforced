@@ -64,6 +64,8 @@ mod tests {
         }
     }
 }
+
+pub mod effect_library;
 pub mod external_tools;
 mod media_artifact_config;
 pub mod motion;
@@ -78,6 +80,7 @@ pub mod project_preview;
 mod project_transcription;
 pub mod timeline;
 pub mod views;
+pub use effect_library::*;
 pub use motion::*;
 pub use motion_library::*;
 pub use project::*;

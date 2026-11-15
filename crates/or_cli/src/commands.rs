@@ -352,6 +352,7 @@ pub(super) fn run(args: Vec<OsString>) -> Result<CommandOutput, CliError> {
         "history" => run_history(&args[1..], json)?,
         "recovery" => run_recovery(&args[1..], json)?,
         "media" => run_media(&args[1..], json)?,
+        "effects" => run_effects(&args[1..], json)?,
         "motion" => run_motion(&args[1..], json)?,
         "timeline" => run_timeline(&args[1..], json)?,
         "captions" => run_captions(&args[1..], json)?,
@@ -1790,6 +1791,153 @@ fn run_motion_render(args: &[OsString], json: bool) -> Result<String, CliError> 
         scene.name,
         time.numerator(),
         time.denominator()
+    ))
+}
+
+/// `or effects` — the effect and transition catalogue, and a preview picture for
+/// any entry.
+///
+/// The catalogue is data, so the CLI, the app and an agent answer "what can I
+/// apply, and what does it look like" from one place. A swatch is drawn by the
+/// renderer's own effect path, which is the only way a preview cannot promise
+/// something the export will not do.
+fn run_effects(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let Some(action) = args.first().and_then(|value| value.to_str()) else {
+        return Err(CliError::usage(
+            json,
+            "expected effects list or effects preview",
+        ));
+    };
+    match action {
+        "list" => run_effects_list(&args[1..], json),
+        "preview" => run_effects_preview(&args[1..], json),
+        _ => Err(CliError::usage(
+            json,
+            "unknown effects action; expected list or preview",
+        )),
+    }
+}
+
+fn run_effects_list(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(args, &["--query", "--category", "--target"], &[], json)?;
+    let query = options
+        .value("--query")
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let category = match options.value("--category") {
+        None => None,
+        Some(value) => {
+            let name = value.to_string_lossy().into_owned();
+            Some(or_core::EffectCategory::parse(&name).ok_or_else(|| {
+                CliError::usage(
+                    json,
+                    format!(
+                        "--category must be one of {}",
+                        or_core::EffectCategory::ALL
+                            .iter()
+                            .map(|category| category.wire_name())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                )
+            })?)
+        }
+    };
+    let target = match options.value("--target") {
+        None => None,
+        Some(value) => {
+            let name = value.to_string_lossy().into_owned();
+            Some(match name.as_str() {
+                "clip" => or_core::EffectTarget::Clip,
+                "transition" => or_core::EffectTarget::Transition,
+                _ => {
+                    return Err(CliError::usage(json, "--target must be clip or transition"));
+                }
+            })
+        }
+    };
+    let entries = or_core::search_effects(&query, category, target);
+    if json {
+        return Ok(json_string(json!({
+            "query": query,
+            "count": entries.len(),
+            "entries": entries
+                .iter()
+                .map(|entry| json!({
+                    "id": entry.id,
+                    "label": entry.label,
+                    "category": entry.category.wire_name(),
+                    "target": entry.target.wire_name(),
+                    "summary": entry.summary,
+                    "tags": entry.tags,
+                }))
+                .collect::<Vec<_>>(),
+        })));
+    }
+    let mut output = String::new();
+    for entry in &entries {
+        output.push_str(&format!(
+            "{:22} {:10} {:10} {}\n",
+            entry.id,
+            entry.category.wire_name(),
+            entry.target.wire_name(),
+            entry.summary
+        ));
+    }
+    output.push_str(&format!("{} entries\n", entries.len()));
+    Ok(output)
+}
+
+fn run_effects_preview(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(
+        args,
+        &["--id", "--output", "--width", "--height"],
+        &[],
+        json,
+    )?;
+    let id = required_name(&options, "--id", json)?;
+    let output = required_path(&options, "--output", json)?;
+    let width = parse_positive_u32(&options, "--width", json)?.unwrap_or(192);
+    let height = parse_positive_u32(&options, "--height", json)?.unwrap_or(108);
+    let entry = or_core::catalog_entry(&id).ok_or_else(|| {
+        CliError::usage(
+            json,
+            "--id must name a catalogue entry; try `or effects list`".to_owned(),
+        )
+    })?;
+    let pixels = or_render::effect_preview(&entry, width, height).map_err(|error| {
+        CliError::new(
+            4,
+            json,
+            "effects_preview",
+            "EFFECTS_PREVIEW_FAILED",
+            error.to_string(),
+        )
+    })?;
+    let png = or_render::encode_png(width, height, &pixels)
+        .map_err(|error| CliError::motion_raster(error, json))?;
+    std::fs::write(&output, &png).map_err(|error| {
+        CliError::usage(json, format!("the swatch could not be written: {error}"))
+    })?;
+    if json {
+        return Ok(json_string(json!({
+            "id": entry.id,
+            "label": entry.label,
+            "category": entry.category.wire_name(),
+            "target": entry.target.wire_name(),
+            "output": output.display().to_string(),
+            "width": width,
+            "height": height,
+            "bytes_written": png.len(),
+        })));
+    }
+    Ok(format!(
+        "Wrote {} ({}x{}, {} bytes) for {}",
+        output.display(),
+        width,
+        height,
+        png.len(),
+        entry.label
     ))
 }
 

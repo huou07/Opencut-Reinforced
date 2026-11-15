@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
@@ -22,6 +23,8 @@ import 'package:or_app/project/export_profile.dart';
 import 'package:or_app/project/project_file_picker.dart';
 import 'package:or_app/project/project_gateway.dart';
 import 'package:or_app/screens/clip_animation_panel.dart';
+import 'package:or_app/screens/effect_browser_panel.dart';
+import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 import 'package:or_app/screens/editor_media_library.dart';
 import 'package:or_app/screens/editor_timeline_panel.dart';
 import 'package:or_app/shell/app_shell.dart';
@@ -3307,6 +3310,142 @@ void main() {
       expect(gateway.updateVisualSettingsCalls, 1);
       expect(gateway.lastVisualSettings?.xMilliCanvas, 250);
       expect(find.byKey(const ValueKey('inspector-error')), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'the effect library finds an effect by what it does, not only by its label',
+    (tester) async {
+      _setViewport(tester, const Size(900, 700));
+      final applied = <String>[];
+      final catalogue = <rust.EffectCatalogEntryView>[
+        const rust.EffectCatalogEntryView(
+          id: 'temperature',
+          label: 'Temperature',
+          category: 'colour',
+          categoryLabel: 'Colour',
+          target: 'clip',
+          summary: 'White balance along blue-to-amber.',
+          tags: ['warm', 'cool', 'kelvin'],
+          amountMilli: 300,
+        ),
+        const rust.EffectCatalogEntryView(
+          id: 'contrast',
+          label: 'Contrast',
+          category: 'colour',
+          categoryLabel: 'Colour',
+          target: 'clip',
+          summary: 'Pushes values away from mid grey.',
+          tags: ['punch'],
+          amountMilli: 200,
+        ),
+        const rust.EffectCatalogEntryView(
+          id: 'glitch_transition',
+          label: 'Glitch',
+          category: 'transform',
+          categoryLabel: 'Transform',
+          target: 'transition',
+          summary: 'Row displacement.',
+          tags: ['digital'],
+        ),
+      ];
+      Future<List<rust.EffectCatalogEntryView>> load({
+        required String query,
+        String? category,
+      }) async {
+        // The same matching rule the catalogue uses: label, summary or a tag.
+        final needle = query.trim().toLowerCase();
+        return catalogue
+            .where(
+              (entry) =>
+                  needle.isEmpty ||
+                  entry.label.toLowerCase().contains(needle) ||
+                  entry.summary.toLowerCase().contains(needle) ||
+                  entry.tags.any((tag) => tag.contains(needle)),
+            )
+            .where((entry) => category == null || entry.category == category)
+            .toList();
+      }
+
+      Future<rust.EffectPreviewView> noSwatch({
+        required String id,
+        required int width,
+        required int height,
+      }) async => rust.EffectPreviewView(
+        ok: false,
+        code: 'EFFECT_PREVIEW_FAILED',
+        message: 'the test draws no pictures',
+        png: Uint8List(0),
+        width: width,
+        height: height,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: EffectBrowserPanel(
+              loadEntries: load,
+              loadSwatch: noSwatch,
+              onApply: (id) async => applied.add(id),
+              onApplyTransition: (id) async => applied.add(id),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('effect-browser-entry-temperature')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('effect-browser-entry-glitch_transition')),
+        findsOneWidget,
+      );
+
+      // "warm" is not in any label: it has to find temperature through the words
+      // a person actually uses, or the search is a filter.
+      await tester.enterText(
+        find.byKey(const ValueKey('effect-browser-search')),
+        'warm',
+      );
+      await tester.pumpAndSettle(const Duration(milliseconds: 400));
+      expect(
+        find.byKey(const ValueKey('effect-browser-entry-temperature')),
+        findsOneWidget,
+        reason: 'a search for "warm" must find the temperature entry',
+      );
+      expect(
+        find.byKey(const ValueKey('effect-browser-entry-contrast')),
+        findsNothing,
+        reason: 'a filtered library must hide what does not match',
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('effect-browser-entry-temperature')),
+      );
+      await tester.pumpAndSettle();
+      expect(applied, ['temperature']);
+
+      // A query with no match says so instead of showing an empty panel with no
+      // explanation.
+      await tester.enterText(
+        find.byKey(const ValueKey('effect-browser-search')),
+        'zzzz',
+      );
+      await tester.pumpAndSettle(const Duration(milliseconds: 400));
+      expect(
+        find.byKey(const ValueKey('effect-browser-empty')),
+        findsOneWidget,
+      );
+
+      // Clearing the query brings the whole library back.
+      await tester.tap(find.byKey(const ValueKey('effect-browser-clear')));
+      await tester.pumpAndSettle(const Duration(milliseconds: 400));
+      expect(
+        find.byKey(const ValueKey('effect-browser-entry-contrast')),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     },
   );

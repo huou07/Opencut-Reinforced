@@ -990,6 +990,30 @@ impl EffectReference {
         }
     }
 
+    /// Whether drawing this effect with the value it carries changes anything.
+    ///
+    /// The catalogue needs this: an entry that exists to be applied must not have
+    /// an identity default, because applying it would read as a broken button.
+    pub fn changes_the_picture(self) -> bool {
+        match self {
+            Self::Brightness { amount_milli } => amount_milli != 0,
+            Self::Contrast { amount_milli }
+            | Self::Saturation { amount_milli }
+            | Self::Vignette { amount_milli } => amount_milli != 0,
+            Self::GaussianBlur { radius_milli } => radius_milli != 0,
+            Self::Exposure { stops_milli } => stops_milli != 0,
+            Self::Temperature { amount_milli }
+            | Self::Tint { amount_milli }
+            | Self::Vibrance { amount_milli } => amount_milli != 0,
+            Self::HueRotate { degrees_milli } => degrees_milli % 360_000 != 0,
+            Self::Sharpen {
+                amount_milli,
+                radius_milli,
+            } => amount_milli != 0 && radius_milli != 0,
+            Self::Posterize { levels } => levels < 64,
+        }
+    }
+
     /// The effect's stable wire name, which is also what the CLI accepts.
     pub const fn wire_name(self) -> &'static str {
         match self {

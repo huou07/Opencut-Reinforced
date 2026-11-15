@@ -1,5 +1,12 @@
 export 'src/rust/api.dart'
     show AppInfo, Capability, HealthStatus, appInfo, capabilities, health;
+export 'src/rust/api/effect_library.dart'
+    show
+        EffectCatalogEntryView,
+        EffectPreviewView,
+        effectCategories,
+        listEffects,
+        previewEffect;
 export 'src/rust/api/external_tools.dart'
     show
         CompanionRunView,

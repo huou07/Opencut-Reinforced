@@ -142,6 +142,22 @@ CLI without a second code path.
   in that slot next. A stack whose every entry is bypassed draws exactly what no
   stack draws, so it may take any shortcut a clip with no effects takes; one live
   entry means the frame is processed.
+- **R3h** Every effect and transition the renderer draws MUST be discoverable in
+  one catalogue, and the catalogue MUST describe what a thing does rather than
+  only what it is called. An entry carries an id, a label, a category, a target
+  (`clip` or `transition`), a summary, the words a person would search for and the
+  value it applies at; searching matches the label, the summary, the category and
+  every tag, because a search that only matches labels is a filter. Two further
+  rules make the catalogue honest. First, every entry MUST change the picture at
+  its own default, so an entry cannot be a button that applies an identity — the
+  lane that asserts this is what caught a reference picture on which `vibrance`
+  had no effect. Second, an entry's preview MUST be drawn by the same effect path
+  an exported frame takes, so a preview cannot promise something the export will
+  not do. Applying an entry writes the catalogue's own default and MUST go through
+  the same validation and the same command a typed value goes through: a browser
+  pick and a hand-typed value may not diverge. The catalogue is data and matching
+  policy in `or_core`, so the CLI, the app and a test ask the same question and get
+  the same answer.
 - **R4** A transition duration is positive and no longer than the clip; a
   transition that cannot fit is rejected by validation.
 - **R4a** The transition set is closed, typed and reachable: `CrossDissolve`,
@@ -457,6 +473,7 @@ CLI without a second code path.
 | AC20 | `crates/or_app_bridge/src/preview.rs::a_keyed_layer_never_takes_the_direct_path` | unit |
 | R3g | `scripts/ui_scenarios/effect-reset.json` — brightness and exposure applied, saved, read back (both present), Reset, saved, read back (`effects.0` absent, no brightness amount); proven red by restoring the four-kind identity, which leaves `{kind: exposure, value: {stops_milli: 1000}}` behind |
 | R3f | `crates/or_cli/tests/semantic_cli.rs::zeroing_an_effect_below_a_bypassed_one_keeps_the_bypass_on_its_effect` (zeroing the live entry below a bypassed one is a legal edit and leaves bit 0 set) and `::removing_a_live_effect_does_not_switch_off_a_different_one` (three entries: the bypassed one keeps its bit after the entry below it is removed); both proven red against a mask-blind removal |
+| R3h | `crates/or_core/src/effect_catalog.rs::every_effect_the_renderer_draws_is_in_the_catalog`, `::every_transition_the_renderer_draws_is_in_the_catalog`, `::every_entry_changes_the_picture_at_its_own_default`, `::a_search_matches_tags_and_summaries_not_only_labels`; `crates/or_render/src/lib.rs::effect_preview_tests::every_catalog_entry_changes_its_own_preview`; `apps/or_app/test/widget_test.dart` "the effect library finds an effect by what it does, not only by its label"; `scripts/ui_scenarios/effect-library.json` (the saved project holds `effects.0.kind = temperature`, `amount_milli = 300`) | unit, widget, journey |
 | R3e | `crates/or_render/tests/effect_golden_frames.rs::a_bypassed_effect_keeps_its_place_and_its_parameters` (a fully bypassed stack equals no stack, bypassing the middle entry differs from bypassing the last, clearing the mask restores the graded frame exactly); `crates/or_app_bridge/src/preview.rs::a_fully_bypassed_stack_draws_the_source_and_clearing_it_restores_the_grade`, `::a_bypassed_entry_is_not_a_live_effect`; `scripts/ui_scenarios/effect-bypass.json` (the saved project keeps both effects and only the mask changed) | unit, journey |
 | R4a | `crates/or_render/tests/effect_golden_frames.rs::every_transition_is_whole_at_both_ends_of_its_progress` (all ten kinds), `::a_wipe_reveals_by_distance_and_a_diagonal_reaches_a_corner_first` (linear, diagonal, iris and barn door measure different things), `::a_glitch_off_frame_is_the_same_frame_every_time`; `scripts/ui_scenarios/transition-picker.json` (a pick reaches the saved project) | unit, journey |
 | AC21 | `crates/or_render/tests/effect_golden_frames.rs` (seven lanes, one per claim: `::exposure_is_a_multiplier_and_saturates_instead_of_wrapping`, `::temperature_warms_toward_amber_and_tint_toward_magenta`, `::vibrance_moves_a_muted_colour_more_than_an_already_vivid_one`, `::a_vignette_leaves_the_centre_alone_and_darkens_every_corner`, `::posterize_keeps_both_ends_of_the_scale`, `::a_hue_rotation_leaves_grey_grey_and_returns_red_after_a_full_turn`, `::sharpen_keeps_a_flat_area_flat_and_lifts_an_edge`); `scripts/ui_scenarios/colour-grading.json` (five effects reach the saved project through the inspector); an export measured with `--exposure 1000` (40 → 80) and `--vignette 4000` (centre 80, corner 0) | unit, integration, journey |
