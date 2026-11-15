@@ -43,6 +43,13 @@ one caption and one clip, the export differs **exactly** where those two edits a
 and is **byte-identical** everywhere else. That is what "change one scene and
 re-render only the affected dependency" looks like when it is true.
 
+The caption figure is identical on both hosts (**49 898** bytes) because a retitled
+caption is a glyph substitution in a fixed box, while the clip figure differs by
+about 4 000 bytes between hosts (6 160 650 on macOS, 6 156 524 on Debian) because
+the two hardware encoders round the grade differently in the lossless container's
+pre-encode conversion. Neither figure is asserted: the claims are "not zero" and
+"exactly zero", and both hold on both hosts.
+
 ## Proven able to fail
 
 Comparing the before-edit export against itself:
@@ -55,7 +62,7 @@ FAIL: the caption edit did not reach the export
 RESULT: 2 full-production claim(s) failed
 ```
 
-## Three mistakes this page made
+## Four mistakes this page made
 
 1. **The caption import makes its own track.** `import-captions` has no `--track`;
    a cue list *is* a track. The first version created a caption track and passed
@@ -67,6 +74,12 @@ RESULT: 2 full-production claim(s) failed
    frame at 1.0 s and reported that it had changed — correctly, because the retitled
    caption spans 1.0–3.5 s. The sample moved to 3.8 s. Again: a claim has to sample
    somewhere the claim is about, and that is never fixed by loosening a tolerance.
+4. **The byte-identity claim was made on a lossy export.** On Debian it reported
+   40 450 changed bytes at the untouched moment, while two identical exports of the
+   same project on that host are byte-identical — so the variance came from
+   re-encoding, not from the edit. Debian's MP4 path picks a hardware encoder where
+   macOS picks the software one, and a lossy codec is allowed to differ by a code or
+   two at an edge. The claim now runs on FFV1, where every pixel is stored.
 
 ## Limits
 
