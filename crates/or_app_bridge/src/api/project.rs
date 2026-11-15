@@ -2555,12 +2555,21 @@ fn effect_from_view(
     }
 }
 
+/// The stable code for a transition kind. Codes 1-3 are the original three and
+/// MUST keep their numbers: a saved view carries them.
 fn transition_kind_code(transition: Option<TransitionReference>) -> u8 {
     match transition.map(|transition| transition.kind) {
         None => 0,
         Some(TransitionKind::CrossDissolve) => 1,
         Some(TransitionKind::FadeThroughBlack) => 2,
         Some(TransitionKind::Wipe) => 3,
+        Some(TransitionKind::FadeThroughWhite) => 4,
+        Some(TransitionKind::WipeDiagonal) => 5,
+        Some(TransitionKind::IrisCircle) => 6,
+        Some(TransitionKind::BarnDoor) => 7,
+        Some(TransitionKind::WipeRadial) => 8,
+        Some(TransitionKind::PushLeft) => 9,
+        Some(TransitionKind::Glitch) => 10,
     }
 }
 
@@ -2575,6 +2584,13 @@ pub(crate) fn transition_from_view(
         1 => TransitionKind::CrossDissolve,
         2 => TransitionKind::FadeThroughBlack,
         3 => TransitionKind::Wipe,
+        4 => TransitionKind::FadeThroughWhite,
+        5 => TransitionKind::WipeDiagonal,
+        6 => TransitionKind::IrisCircle,
+        7 => TransitionKind::BarnDoor,
+        8 => TransitionKind::WipeRadial,
+        9 => TransitionKind::PushLeft,
+        10 => TransitionKind::Glitch,
         _ => {
             return Err(ProjectBridgeError {
                 code: "INVALID_TRANSITION_KIND".to_owned(),

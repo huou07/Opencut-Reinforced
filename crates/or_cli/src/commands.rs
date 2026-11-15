@@ -4683,17 +4683,18 @@ fn parse_transition_reference(
             format!("{flag} must be KIND:NUM/DEN or none"),
         ));
     };
-    let kind = match kind.replace('-', "_").as_str() {
-        "cross_dissolve" => TransitionKind::CrossDissolve,
-        "fade_through_black" => TransitionKind::FadeThroughBlack,
-        "wipe" => TransitionKind::Wipe,
-        _ => {
-            return Err(CliError::usage(
-                json,
-                format!("{flag} kind must be cross_dissolve, fade_through_black, or wipe"),
-            ));
-        }
-    };
+    // The wire names live on the kind itself so the CLI, the MCP tool and the
+    // picker cannot drift: a name the renderer draws is a name every caller
+    // accepts, and a name it does not is refused with the full list.
+    let normalized = kind.replace('-', "_");
+    let kind = TransitionKind::parse(&normalized).ok_or_else(|| {
+        let names = TransitionKind::ALL
+            .iter()
+            .map(|kind| kind.wire_name())
+            .collect::<Vec<_>>()
+            .join(", ");
+        CliError::usage(json, format!("{flag} kind must be one of {names}, or none"))
+    })?;
     let duration = parse_cli_rational(duration, flag, json)?;
     Ok(Some(TransitionReference { kind, duration }))
 }

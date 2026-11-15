@@ -1031,7 +1031,39 @@ class ProjectTimelineChromaKey {
   );
 }
 
-enum ProjectTimelineTransition { none, crossDissolve, fadeThroughBlack, wipe }
+enum ProjectTimelineTransition {
+  none,
+  crossDissolve,
+  fadeThroughBlack,
+  wipe,
+  fadeThroughWhite,
+  wipeDiagonal,
+  irisCircle,
+  barnDoor,
+  wipeRadial,
+  pushLeft,
+  glitch,
+}
+
+extension ProjectTimelineTransitionPresentation on ProjectTimelineTransition {
+  /// The compositor's own code, which is also what the bridge carries. The three
+  /// original kinds keep 1-3: a saved project stores these.
+  int get code => index;
+
+  String get label => switch (this) {
+    ProjectTimelineTransition.none => 'None',
+    ProjectTimelineTransition.crossDissolve => 'Cross dissolve',
+    ProjectTimelineTransition.fadeThroughBlack => 'Fade to black',
+    ProjectTimelineTransition.wipe => 'Wipe',
+    ProjectTimelineTransition.fadeThroughWhite => 'Fade to white',
+    ProjectTimelineTransition.wipeDiagonal => 'Diagonal wipe',
+    ProjectTimelineTransition.irisCircle => 'Iris',
+    ProjectTimelineTransition.barnDoor => 'Barn door',
+    ProjectTimelineTransition.wipeRadial => 'Radial wipe',
+    ProjectTimelineTransition.pushLeft => 'Push left',
+    ProjectTimelineTransition.glitch => 'Glitch',
+  };
+}
 
 enum ProjectTimelineEffectKind {
   brightness,

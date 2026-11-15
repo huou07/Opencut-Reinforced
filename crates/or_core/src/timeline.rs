@@ -1007,6 +1007,89 @@ pub enum TransitionKind {
     CrossDissolve,
     FadeThroughBlack,
     Wipe,
+    /// Fades through white rather than black: a flash, and the honest way to
+    /// open on a bright scene.
+    FadeThroughWhite,
+    /// A wipe along the frame's diagonal. A horizontal wipe cannot reveal a
+    /// corner without a horizontal band of the picture arriving first.
+    WipeDiagonal,
+    /// A circular reveal growing from the centre — the iris.
+    IrisCircle,
+    /// Two doors opening from the centre outward.
+    BarnDoor,
+    /// A sweep around the frame's centre, like a clock hand.
+    WipeRadial,
+    /// The picture pushes in from the right, carrying the frame with it. A
+    /// movement transition moves the picture; it does not merely reveal it.
+    PushLeft,
+    /// A horizontal row-displacement glitch, deterministic in the progress so
+    /// preview and export draw the same frame.
+    Glitch,
+}
+
+impl TransitionKind {
+    /// The kind's stable wire name, which is also what the CLI and MCP accept.
+    pub const fn wire_name(self) -> &'static str {
+        match self {
+            Self::CrossDissolve => "cross_dissolve",
+            Self::FadeThroughBlack => "fade_through_black",
+            Self::Wipe => "wipe",
+            Self::FadeThroughWhite => "fade_through_white",
+            Self::WipeDiagonal => "wipe_diagonal",
+            Self::IrisCircle => "iris_circle",
+            Self::BarnDoor => "barn_door",
+            Self::WipeRadial => "wipe_radial",
+            Self::PushLeft => "push_left",
+            Self::Glitch => "glitch",
+        }
+    }
+
+    /// Parses a wire name. `wipe-linear` and `wipe` mean the same thing, because
+    /// the original kind was simply called `wipe` before there were others.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "cross_dissolve" | "cross-dissolve" | "cross" => Some(Self::CrossDissolve),
+            "fade_through_black" | "fade-through-black" | "black" => Some(Self::FadeThroughBlack),
+            "fade_through_white" | "fade-through-white" | "white" => Some(Self::FadeThroughWhite),
+            "wipe" | "wipe_linear" | "wipe-linear" => Some(Self::Wipe),
+            "wipe_diagonal" | "wipe-diagonal" | "diagonal" => Some(Self::WipeDiagonal),
+            "iris_circle" | "iris-circle" | "iris" => Some(Self::IrisCircle),
+            "barn_door" | "barn-door" | "barn" => Some(Self::BarnDoor),
+            "wipe_radial" | "wipe-radial" | "radial" | "clock" => Some(Self::WipeRadial),
+            "push_left" | "push-left" | "push" => Some(Self::PushLeft),
+            "glitch" => Some(Self::Glitch),
+            _ => None,
+        }
+    }
+
+    /// The transition's human name, for a picker and an error message.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::CrossDissolve => "Cross dissolve",
+            Self::FadeThroughBlack => "Fade through black",
+            Self::FadeThroughWhite => "Fade through white",
+            Self::Wipe => "Wipe",
+            Self::WipeDiagonal => "Diagonal wipe",
+            Self::IrisCircle => "Iris",
+            Self::BarnDoor => "Barn door",
+            Self::WipeRadial => "Radial wipe",
+            Self::PushLeft => "Push left",
+            Self::Glitch => "Glitch",
+        }
+    }
+
+    pub const ALL: [Self; 10] = [
+        Self::CrossDissolve,
+        Self::FadeThroughBlack,
+        Self::FadeThroughWhite,
+        Self::Wipe,
+        Self::WipeDiagonal,
+        Self::IrisCircle,
+        Self::BarnDoor,
+        Self::WipeRadial,
+        Self::PushLeft,
+        Self::Glitch,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

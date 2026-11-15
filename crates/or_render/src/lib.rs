@@ -3929,42 +3929,194 @@ pub fn process_visual_rgba_scaled(
         if transition.visibility_basis_points > 10_000 {
             return Err(RenderError::InvalidVideoSettings);
         }
+        let progress = f32::from(transition.visibility_basis_points) / 10_000.0;
         match transition.kind {
             TransitionKind::CrossDissolve => {
-                let alpha_scale = f32::from(transition.visibility_basis_points) / 10_000.0;
+                let alpha_scale = progress;
                 for pixel in output.as_chunks_mut::<4>().0.iter_mut() {
                     pixel[3] = (f32::from(pixel[3]) * alpha_scale).round() as u8;
                 }
             }
-            TransitionKind::FadeThroughBlack => {
-                let color_scale = f32::from(transition.visibility_basis_points) / 10_000.0;
+            // Both fade kinds scale colour and leave alpha alone; the only
+            // difference is which colour the picture is dragged toward, so the
+            // two share their arithmetic and differ in one channel value.
+            TransitionKind::FadeThroughBlack | TransitionKind::FadeThroughWhite => {
+                let target = if matches!(transition.kind, TransitionKind::FadeThroughWhite) {
+                    255.0
+                } else {
+                    0.0
+                };
+                // `visibility` is how much of the picture remains, so the target
+                // colour is what the frame reads when visibility is zero. Mixing
+                // the other way round would make a fade-to-black clip start black
+                // and end normal, which is a fade in.
                 for pixel in output.as_chunks_mut::<4>().0.iter_mut() {
                     for channel in &mut pixel[..3] {
-                        *channel = (f32::from(*channel) * color_scale).round() as u8;
+                        *channel = (f32::from(*channel) * progress + target * (1.0 - progress))
+                            .round()
+                            .clamp(0.0, 255.0) as u8;
                     }
                 }
             }
+            // A linear wipe reveals columns in order, entering from the left and
+            // leaving from the left. `visible` is a count of columns, and the
+            // whole frame must be visible at progress 1 rather than one column
+            // short of it.
             TransitionKind::Wipe => {
-                let visible =
-                    (transition.visibility_basis_points as u128 * width as u128 / 10_000) as usize;
-                let wipe_start = if transition.entering {
-                    0
+                let visible = (progress * width as f32).round() as usize;
+                let (start, end) = if transition.entering {
+                    (0, visible)
                 } else {
-                    width.saturating_sub(visible)
+                    (width.saturating_sub(visible), width)
                 };
-                let wipe_end = if transition.entering { visible } else { width };
+                clear_outside_columns(&mut output, width, height, start, end);
+            }
+            // A diagonal wipe orders the frame by `column + row`, which is the
+            // distance along a single diagonal axis: the top-left corner arrives
+            // first on an entering wipe and the bottom-right last, so no corner
+            // can be revealed by a band of the picture that is not adjacent to it.
+            TransitionKind::WipeDiagonal => {
+                let span = (width as f32) + (height as f32);
+                let cut = progress * span;
                 for row in 0..height {
                     for column in 0..width {
-                        if column < wipe_start || column >= wipe_end {
-                            let offset = (row * width + column) * 4;
-                            output[offset + 3] = 0;
+                        let along = (column as f32) + (row as f32);
+                        // Strict at both ends: at progress 0 nothing is
+                        // revealed, and at progress 1 every pixel is, because
+                        // `span` covers the furthest corner exactly.
+                        let keep = if transition.entering {
+                            along < cut
+                        } else {
+                            along > span - cut
+                        };
+                        if !keep {
+                            output[(row * width + column) * 4 + 3] = 0;
                         }
                     }
                 }
             }
+            // The iris grows a circle whose radius reaches the corner exactly at
+            // progress 1: at that point the whole frame is visible, not a disc
+            // inside it. Normalising by the corner distance is what makes the
+            // last frame of the transition a complete picture.
+            TransitionKind::IrisCircle => {
+                let centre_x = (width as f32 - 1.0) / 2.0;
+                let centre_y = (height as f32 - 1.0) / 2.0;
+                let radius = progress * (centre_x * centre_x + centre_y * centre_y).sqrt();
+                let entering = transition.entering;
+                for row in 0..height {
+                    for column in 0..width {
+                        let dx = column as f32 - centre_x;
+                        let dy = row as f32 - centre_y;
+                        let distance = (dx * dx + dy * dy).sqrt();
+                        let inside = distance <= radius;
+                        if inside != entering {
+                            output[(row * width + column) * 4 + 3] = 0;
+                        }
+                    }
+                }
+            }
+            // Two doors opening from the centre outward, so `progress` is the
+            // half-width of the gap that has opened and the frame is whole at 1.
+            TransitionKind::BarnDoor => {
+                let half = (progress * width as f32 / 2.0).round() as usize;
+                let centre = width / 2;
+                let start = centre.saturating_sub(half);
+                let end = (centre + half).min(width);
+                clear_outside_columns(&mut output, width, height, start, end);
+            }
+            // A sweep around the centre, measured as an angle. `atan2` is
+            // undefined at the exact centre pixel, so it is counted as inside the
+            // sweep: one pixel of the frame must never vanish because of where the
+            // coordinate origin happens to fall.
+            TransitionKind::WipeRadial => {
+                let centre_x = (width as f32 - 1.0) / 2.0;
+                let centre_y = (height as f32 - 1.0) / 2.0;
+                let swept = progress * std::f32::consts::TAU;
+                for row in 0..height {
+                    for column in 0..width {
+                        let dx = column as f32 - centre_x;
+                        let dy = row as f32 - centre_y;
+                        let mut angle = dy.atan2(dx);
+                        if angle < 0.0 {
+                            angle += std::f32::consts::TAU;
+                        }
+                        let keep = if transition.entering {
+                            angle < swept
+                        } else {
+                            angle > std::f32::consts::TAU - swept
+                        };
+                        if !keep {
+                            output[(row * width + column) * 4 + 3] = 0;
+                        }
+                    }
+                }
+            }
+            // A push carries the picture in from the right instead of revealing
+            // it, so the columns beyond the travelling edge are transparent and
+            // the picture itself is offset rather than clipped.
+            TransitionKind::PushLeft => {
+                let shift = ((1.0 - progress) * width as f32).round() as usize;
+                let mut moved = vec![0_u8; output.len()];
+                for row in 0..height {
+                    for column in 0..width {
+                        let source = row * width + column;
+                        let target = row * width + column + shift;
+                        if target < (row + 1) * width {
+                            let from = source * 4;
+                            let to = target * 4;
+                            moved[to..to + 4].copy_from_slice(&output[from..from + 4]);
+                        }
+                    }
+                }
+                output = moved;
+            }
+            // A deterministic glitch: whole rows slide by an amount derived from
+            // the row index and the progress, so the same progress always draws
+            // the same frame. A random offset would make preview and export
+            // disagree on every render.
+            TransitionKind::Glitch => {
+                let mut moved = vec![0_u8; output.len()];
+                for row in 0..height {
+                    let wobble =
+                        ((row as f32 * 12.9898 + progress * 78.233).sin() * 4_371.0).fract();
+                    let shift = (wobble * 6.0 * (1.0 - progress) * width as f32) as isize;
+                    for column in 0..width {
+                        let source = row * width + column;
+                        let target = column as isize + shift;
+                        if target >= 0 && (target as usize) < width {
+                            let from = source * 4;
+                            let to = (row * width + target as usize) * 4;
+                            moved[to..to + 4].copy_from_slice(&output[from..from + 4]);
+                        }
+                    }
+                }
+                // A glitch displaces rows, which alone would show a full
+                // picture at progress 0. It arrives by fading in over the
+                // displacement, so the transition still starts from nothing.
+                for pixel in moved.as_chunks_mut::<4>().0.iter_mut() {
+                    pixel[3] = (f32::from(pixel[3]) * progress).round() as u8;
+                }
+                output = moved;
+            }
         }
     }
     Ok(output)
+}
+
+/// Makes every column outside `[start, end)` transparent, leaving the rest.
+///
+/// The four reveal transitions differ only in what they measure to decide which
+/// columns survive, so they share one clearing pass rather than four loops that
+/// could drift apart on an off-by-one at the frame edge.
+fn clear_outside_columns(output: &mut [u8], width: usize, height: usize, start: usize, end: usize) {
+    for row in 0..height {
+        for column in 0..width {
+            if column < start || column >= end {
+                output[(row * width + column) * 4 + 3] = 0;
+            }
+        }
+    }
 }
 
 fn rgba_length(width: u32, height: u32) -> Result<usize, RenderError> {

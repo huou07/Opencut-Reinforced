@@ -357,14 +357,24 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   }
 
   void _applyTransitionPreset(String preset) {
-    final kind = switch (preset) {
-      'black' => ProjectTimelineTransition.fadeThroughBlack,
-      'wipe' => ProjectTimelineTransition.wipe,
-      _ => ProjectTimelineTransition.crossDissolve,
-    };
-    _setFieldText('transition_in_kind', '${kind.index}');
-    _setFieldText('transition_in_duration', preset == 'none' ? '0' : '0.5');
-    setState(() {});
+    final kind = ProjectTimelineTransition.values.firstWhere(
+      (transition) => _transitionPresetKey(transition) == preset,
+      orElse: () => ProjectTimelineTransition.none,
+    );
+    // Setting a transition means setting a duration with it: a kind with no
+    // duration is refused by validation, so a preset that wrote only the kind
+    // would look chosen and change nothing. Both fields must also be marked
+    // modified, because the update writes only what the caller asked for and a
+    // field that changed without its flag is a value that never leaves the
+    // screen.
+    _setFieldText('transition_in_kind', '${kind.code}');
+    _setFieldText(
+      'transition_in_duration',
+      kind == ProjectTimelineTransition.none ? '0' : '0.5',
+    );
+    setState(() {
+      _updateTransitionIn = true;
+    });
   }
 
   /// Whether this clip's own media can carry audio worth editing: only a media
@@ -636,10 +646,10 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         posterizeLevels > 64 ||
         transitionInKind == null ||
         transitionInKind < 0 ||
-        transitionInKind > 3 ||
+        transitionInKind >= ProjectTimelineTransition.values.length ||
         transitionOutKind == null ||
         transitionOutKind < 0 ||
-        transitionOutKind > 3 ||
+        transitionOutKind >= ProjectTimelineTransition.values.length ||
         transitionInDuration == null ||
         transitionOutDuration == null ||
         cropLeft + cropRight >= 10000 ||
@@ -1249,12 +1259,16 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       DropdownButtonFormField<int>(
         isExpanded: true,
         key: ValueKey('inspector-visual-$key'),
+        // The same list the picker above uses, built from the model: a
+        // dropdown that enumerates its own copy of the set drifts, and a value
+        // it does not know is a runtime assertion rather than a rendering bug.
         initialValue: int.tryParse(_fields[key]!.text) ?? 0,
-        items: const [
-          DropdownMenuItem(value: 0, child: Text('None')),
-          DropdownMenuItem(value: 1, child: Text('Cross dissolve')),
-          DropdownMenuItem(value: 2, child: Text('Fade through black')),
-          DropdownMenuItem(value: 3, child: Text('Wipe')),
+        items: [
+          for (final transition in ProjectTimelineTransition.values)
+            DropdownMenuItem(
+              value: transition.code,
+              child: Text(transition.label),
+            ),
         ],
         onChanged: widget.busy || _saving || _loading || widget.trackLocked
             ? null
@@ -2064,11 +2078,14 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   const SizedBox(height: OrSpacing.x1),
                   _presetRow(
                     keyPrefix: 'transition-preset',
-                    presets: const [
-                      ('none', 'None'),
-                      ('cross', 'Cross dissolve'),
-                      ('black', 'Fade to black'),
-                      ('wipe', 'Wipe'),
+                    // The whole set the renderer draws, so a name in the picker
+                    // is always a name that composites.
+                    presets: [
+                      for (final transition in ProjectTimelineTransition.values)
+                        (
+                          _transitionPresetKey(transition),
+                          transition.label,
+                        ),
                     ],
                     onPick: _applyTransitionPreset,
                   ),
@@ -2159,6 +2176,16 @@ class _KeySwatches extends StatelessWidget {
     );
   }
 }
+
+/// The key one transition chip carries: `none`, `cross`, then the wire name
+/// with its underscores removed so a scenario can address it.
+String _transitionPresetKey(ProjectTimelineTransition transition) =>
+    switch (transition) {
+      ProjectTimelineTransition.none => 'none',
+      ProjectTimelineTransition.crossDissolve => 'cross',
+      ProjectTimelineTransition.fadeThroughBlack => 'black',
+      _ => transition.name.toLowerCase(),
+    };
 
 const _visualFieldKeys = [
   'x',

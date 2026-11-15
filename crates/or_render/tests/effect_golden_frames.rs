@@ -751,3 +751,184 @@ fn sharpen_keeps_a_flat_area_flat_and_lifts_an_edge() {
         at(4, 2)
     );
 }
+
+#[test]
+fn every_transition_is_whole_at_both_ends_of_its_progress() {
+    // A transition has one absolute duty whatever its kind: at progress 1 the
+    // picture is complete, and at progress 0 it is either absent (the reveals
+    // cut alpha) or entirely its target colour (the fades scale colour and keep
+    // alpha opaque). Both halves are asserted because the two families reach
+    // "not there yet" by different means, and a reveal that stops one step short
+    // leaves a permanent stripe at the frame edge.
+    let width = 32;
+    let height = 32;
+    let frame: Vec<u8> = (0..(width * height))
+        .flat_map(|_| [200, 200, 200, 255])
+        .collect();
+    // A cross dissolve removes the layer by alpha; a fade through a colour
+    // removes it by driving the colour to that value with alpha intact. They are
+    // both "fades" to a person and two different mechanisms to a compositor, so
+    // the test states which mechanism each kind promises.
+    let through_colour = [
+        TransitionKind::FadeThroughBlack,
+        TransitionKind::FadeThroughWhite,
+    ];
+    for kind in TransitionKind::ALL {
+        let hidden = process_visual_rgba(
+            width,
+            height,
+            &frame,
+            &[],
+            &[VisualTransition {
+                kind,
+                visibility_basis_points: 0,
+                entering: true,
+            }],
+        )
+        .expect("a transition at zero");
+        let whole = process_visual_rgba(
+            width,
+            height,
+            &frame,
+            &[],
+            &[VisualTransition {
+                kind,
+                visibility_basis_points: 10_000,
+                entering: true,
+            }],
+        )
+        .expect("a transition at one");
+
+        // At the end of the transition the source frame must come through
+        // untouched, whatever the kind.
+        let changed = whole
+            .iter()
+            .zip(&frame)
+            .filter(|(left, right)| left != right)
+            .count();
+        assert_eq!(
+            changed, 0,
+            "{kind:?} must pass the picture through unchanged at progress 1, but {changed} bytes moved"
+        );
+
+        let blank = hidden
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|pixel| pixel[3] == 0)
+            .count();
+        if kind == TransitionKind::CrossDissolve {
+            assert_eq!(
+                blank,
+                (width * height) as usize,
+                "a cross dissolve removes the layer by alpha at progress 0"
+            );
+        } else if through_colour.contains(&kind) {
+            assert_eq!(
+                blank, 0,
+                "{kind:?} is a colour fade and must keep alpha opaque"
+            );
+            let target = if matches!(kind, TransitionKind::FadeThroughWhite) {
+                255
+            } else {
+                0
+            };
+            let wrong = hidden
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|pixel| pixel[..3] != [target, target, target])
+                .count();
+            assert_eq!(
+                wrong, 0,
+                "{kind:?} must reach its target colour at progress 0"
+            );
+        } else {
+            assert_eq!(
+                blank,
+                (width * height) as usize,
+                "{kind:?} must cut the whole frame at progress 0, not {blank} pixels"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_wipe_reveals_by_distance_and_a_diagonal_reaches_a_corner_first() {
+    // The four spatial reveals have to differ in WHAT they measure, otherwise
+    // they are one transition under four names. A horizontal wipe at half
+    // progress covers the left half exactly; a diagonal one covers the
+    // top-left corner and not the bottom-right.
+    let width = 32;
+    let height = 32;
+    let frame: Vec<u8> = (0..(width * height))
+        .flat_map(|_| [200, 200, 200, 255])
+        .collect();
+    let half = |kind: TransitionKind| {
+        process_visual_rgba(
+            width,
+            height,
+            &frame,
+            &[],
+            &[VisualTransition {
+                kind,
+                visibility_basis_points: 5_000,
+                entering: true,
+            }],
+        )
+        .expect("a transition at half")
+    };
+    let at = |pixels: &[u8], x: u32, y: u32| pixels[((y * width + x) * 4 + 3) as usize];
+
+    let linear = half(TransitionKind::Wipe);
+    assert_eq!(at(&linear, 2, 16), 255, "the left side must be revealed");
+    assert_eq!(at(&linear, 30, 16), 0, "the right side must be hidden");
+    assert_eq!(
+        at(&linear, 2, 2),
+        at(&linear, 2, 30),
+        "a linear wipe must not care about the row"
+    );
+
+    let diagonal = half(TransitionKind::WipeDiagonal);
+    assert_eq!(at(&diagonal, 1, 1), 255, "the near corner arrives first");
+    assert_eq!(at(&diagonal, 30, 30), 0, "the far corner arrives last");
+
+    let iris = half(TransitionKind::IrisCircle);
+    assert_eq!(at(&iris, 16, 16), 255, "an iris opens from the centre");
+    assert_eq!(at(&iris, 0, 0), 0, "the corner is outside a half iris");
+
+    let barn = half(TransitionKind::BarnDoor);
+    assert_eq!(at(&barn, 16, 16), 255, "a barn door opens in the middle");
+    assert_eq!(at(&barn, 0, 16), 0, "the left door has not opened yet");
+    assert_eq!(at(&barn, 31, 16), 0, "the right door has not opened yet");
+}
+
+#[test]
+fn a_glitch_off_frame_is_the_same_frame_every_time() {
+    // A random offset would make preview and export disagree on every render,
+    // which is the one thing a transition may not do. The same progress must
+    // draw the same bytes.
+    let width = 16;
+    let height = 8;
+    let frame: Vec<u8> = (0..(width * height))
+        .flat_map(|index| {
+            let value = (index % 251) as u8;
+            [value, value, value, 255]
+        })
+        .collect();
+    let draw = || {
+        process_visual_rgba(
+            width,
+            height,
+            &frame,
+            &[],
+            &[VisualTransition {
+                kind: TransitionKind::Glitch,
+                visibility_basis_points: 4_000,
+                entering: true,
+            }],
+        )
+        .expect("a glitch")
+    };
+    assert_eq!(draw(), draw(), "a deterministic glitch must repeat exactly");
+}
