@@ -15,6 +15,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 or="$root/target/debug/or"
 work="${OR_ACCEPTANCE_DIR:-$(mktemp -d)}"
+mkdir -p "$work"
 ffmpeg="${FFMPEG:-$(command -v ffmpeg)}"
 keep=0
 [ "${1:-}" = "--keep" ] && keep=1
