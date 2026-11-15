@@ -85,9 +85,11 @@ Classification:
 | Clip gain, pan, fade in/out | EXISTING_GOOD | `AudioSettings` | |
 | Noise gate / noise reduction | EXISTING_GOOD | `or_audio::NoiseGate` | state carries across blocks |
 | Ducking (sidechain by voice track) | EXISTING_GOOD | `apply_timeline_clip_duck` | splits the ducked clip |
-| Track mixer (gain/pan per track) | **MISSING** | — | track has only mute/solo |
+| Track mixer (gain/pan per track) | EXISTING_GOOD | `TrackState::with_mix`, `apply_track_mix`, the track-mix dialog | pan is a balance, not a rotation |
 | Buses, routing, master bus | **MISSING** | — | |
-| EQ, compressor, limiter, reverb, delay | **MISSING** | — | |
+| Three-band EQ | EXISTING_GOOD | `or_audio::Equalizer`, `inspector-eq-toggle` | gains in the panel, frequencies and Q on the CLI |
+| Compressor | EXISTING_GOOD | `or_audio::Compressor`, `inspector-compressor-toggle` | soft knee, no sidechain |
+| Limiter, reverb, delay, chorus, pitch shift | **MISSING** | — | next audio slice |
 | Volume/pan automation curves | **MISSING** | — | fades only |
 | Loudness metering, spectrum | **MISSING** | — | |
 | Waveform display | EXISTING_GOOD | timeline clip body | |

@@ -1,7 +1,7 @@
 //! Timeline clip settings: visual, audio, playback speed, reverse and freeze.
 
 use super::project::*;
-use or_core::{
+use or_core::{CompressorSettings, EqSettings,
     AudioSettings, BlendMode, ChromaKey, ClipContent, ClipSettings, CommandEnvelope, Crop, Mask,
     MaskShape, Opacity, ProjectId, ProjectInstanceId, ProjectRevision, RationalRate,
     TimelineClipState, TrackKind, Transform, VisualSettings,
@@ -179,7 +179,7 @@ impl ProjectHostHandle {
                 fade_in,
                 fade_out,
                 noise_reduction_decibels: audio.noise_reduction_decibels,
-                ..visual.audio
+                ..audio_stages(&audio, visual.audio)
             };
         }
         self.dispatch_command(CommandEnvelope::update_timeline_clip(
@@ -252,7 +252,7 @@ impl ProjectHostHandle {
             fade_in,
             fade_out,
             noise_reduction_decibels: settings.noise_reduction_decibels,
-            ..existing_audio
+            ..audio_stages(&settings, existing_audio)
         };
         // A video clip keeps its audio settings beside its visual ones, so the
         // clip stays a single settings value and one command still means one
@@ -510,5 +510,50 @@ impl ProjectHostHandle {
             return Err(unsupported_audio_settings());
         }
         Ok((project_id, project_instance_id, revision, clip))
+    }
+}
+
+/// The clip's DSP stages, kept when the caller did not ask to change them.
+///
+/// A command that moves a fader must not reset a band or a ratio, and a command
+/// that clears a stage must be able to say so: `update_eq` with `eq_present`
+/// false means "remove the EQ", while `update_eq` false means "leave whatever is
+/// there". The distinction is the difference between a mixing console and a
+/// settings dialog that overwrites.
+fn audio_stages(
+    view: &crate::api::views::ProjectTimelineAudioSettingsView,
+    existing: AudioSettings,
+) -> AudioSettings {
+    let eq = if view.update_eq {
+        let candidate = EqSettings {
+            low_frequency_hz: view.eq_low_frequency_hz,
+            low_gain_millidecibels: view.eq_low_gain_millidecibels,
+            mid_frequency_hz: view.eq_mid_frequency_hz,
+            mid_gain_millidecibels: view.eq_mid_gain_millidecibels,
+            mid_q_hundredths: view.eq_mid_q_hundredths,
+            high_frequency_hz: view.eq_high_frequency_hz,
+            high_gain_millidecibels: view.eq_high_gain_millidecibels,
+        };
+        // A flat EQ is no EQ: storing one would make the project carry a stage
+        // that costs samples and changes nothing.
+        (view.eq_present && !candidate.is_flat()).then_some(candidate)
+    } else {
+        existing.eq
+    };
+    let compressor = if view.update_compressor {
+        view.compressor_present.then_some(CompressorSettings {
+            threshold_millidecibels: view.compressor_threshold_millidecibels,
+            ratio_hundredths: view.compressor_ratio_hundredths,
+            attack_milliseconds: view.compressor_attack_milliseconds,
+            release_milliseconds: view.compressor_release_milliseconds,
+            makeup_gain_millidecibels: view.compressor_makeup_millidecibels,
+        })
+    } else {
+        existing.compressor
+    };
+    AudioSettings {
+        eq,
+        compressor,
+        ..existing
     }
 }

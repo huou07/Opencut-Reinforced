@@ -29,7 +29,7 @@
 
 use crate::api::project::*;
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, ReadBytesExt, WriteBytesExt};
-use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
+use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
 use flutter_rust_bridge::{Handler, IntoIntoDart};
 
 // Section: boilerplate
@@ -7977,12 +7977,44 @@ impl SseDecode for crate::api::views::ProjectTimelineAudioSettingsView {
         let mut var_fadeIn = <crate::api::views::RationalTimeView>::sse_decode(deserializer);
         let mut var_fadeOut = <crate::api::views::RationalTimeView>::sse_decode(deserializer);
         let mut var_noiseReductionDecibels = <u32>::sse_decode(deserializer);
+        let mut var_eqPresent = <bool>::sse_decode(deserializer);
+        let mut var_eqLowFrequencyHz = <u16>::sse_decode(deserializer);
+        let mut var_eqLowGainMillidecibels = <i16>::sse_decode(deserializer);
+        let mut var_eqMidFrequencyHz = <u16>::sse_decode(deserializer);
+        let mut var_eqMidGainMillidecibels = <i16>::sse_decode(deserializer);
+        let mut var_eqMidQHundredths = <u16>::sse_decode(deserializer);
+        let mut var_eqHighFrequencyHz = <u16>::sse_decode(deserializer);
+        let mut var_eqHighGainMillidecibels = <i16>::sse_decode(deserializer);
+        let mut var_updateEq = <bool>::sse_decode(deserializer);
+        let mut var_compressorPresent = <bool>::sse_decode(deserializer);
+        let mut var_compressorThresholdMillidecibels = <i32>::sse_decode(deserializer);
+        let mut var_compressorRatioHundredths = <u16>::sse_decode(deserializer);
+        let mut var_compressorAttackMilliseconds = <u16>::sse_decode(deserializer);
+        let mut var_compressorReleaseMilliseconds = <u16>::sse_decode(deserializer);
+        let mut var_compressorMakeupMillidecibels = <i16>::sse_decode(deserializer);
+        let mut var_updateCompressor = <bool>::sse_decode(deserializer);
         return crate::api::views::ProjectTimelineAudioSettingsView {
             gain_millidecibels: var_gainMillidecibels,
             pan_basis_points: var_panBasisPoints,
             fade_in: var_fadeIn,
             fade_out: var_fadeOut,
             noise_reduction_decibels: var_noiseReductionDecibels,
+            eq_present: var_eqPresent,
+            eq_low_frequency_hz: var_eqLowFrequencyHz,
+            eq_low_gain_millidecibels: var_eqLowGainMillidecibels,
+            eq_mid_frequency_hz: var_eqMidFrequencyHz,
+            eq_mid_gain_millidecibels: var_eqMidGainMillidecibels,
+            eq_mid_q_hundredths: var_eqMidQHundredths,
+            eq_high_frequency_hz: var_eqHighFrequencyHz,
+            eq_high_gain_millidecibels: var_eqHighGainMillidecibels,
+            update_eq: var_updateEq,
+            compressor_present: var_compressorPresent,
+            compressor_threshold_millidecibels: var_compressorThresholdMillidecibels,
+            compressor_ratio_hundredths: var_compressorRatioHundredths,
+            compressor_attack_milliseconds: var_compressorAttackMilliseconds,
+            compressor_release_milliseconds: var_compressorReleaseMilliseconds,
+            compressor_makeup_millidecibels: var_compressorMakeupMillidecibels,
+            update_compressor: var_updateCompressor,
         };
     }
 }
@@ -10656,6 +10688,32 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineAudioSe
             self.fade_in.into_into_dart().into_dart(),
             self.fade_out.into_into_dart().into_dart(),
             self.noise_reduction_decibels.into_into_dart().into_dart(),
+            self.eq_present.into_into_dart().into_dart(),
+            self.eq_low_frequency_hz.into_into_dart().into_dart(),
+            self.eq_low_gain_millidecibels.into_into_dart().into_dart(),
+            self.eq_mid_frequency_hz.into_into_dart().into_dart(),
+            self.eq_mid_gain_millidecibels.into_into_dart().into_dart(),
+            self.eq_mid_q_hundredths.into_into_dart().into_dart(),
+            self.eq_high_frequency_hz.into_into_dart().into_dart(),
+            self.eq_high_gain_millidecibels.into_into_dart().into_dart(),
+            self.update_eq.into_into_dart().into_dart(),
+            self.compressor_present.into_into_dart().into_dart(),
+            self.compressor_threshold_millidecibels
+                .into_into_dart()
+                .into_dart(),
+            self.compressor_ratio_hundredths
+                .into_into_dart()
+                .into_dart(),
+            self.compressor_attack_milliseconds
+                .into_into_dart()
+                .into_dart(),
+            self.compressor_release_milliseconds
+                .into_into_dart()
+                .into_dart(),
+            self.compressor_makeup_millidecibels
+                .into_into_dart()
+                .into_dart(),
+            self.update_compressor.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -12630,6 +12688,22 @@ impl SseEncode for crate::api::views::ProjectTimelineAudioSettingsView {
         <crate::api::views::RationalTimeView>::sse_encode(self.fade_in, serializer);
         <crate::api::views::RationalTimeView>::sse_encode(self.fade_out, serializer);
         <u32>::sse_encode(self.noise_reduction_decibels, serializer);
+        <bool>::sse_encode(self.eq_present, serializer);
+        <u16>::sse_encode(self.eq_low_frequency_hz, serializer);
+        <i16>::sse_encode(self.eq_low_gain_millidecibels, serializer);
+        <u16>::sse_encode(self.eq_mid_frequency_hz, serializer);
+        <i16>::sse_encode(self.eq_mid_gain_millidecibels, serializer);
+        <u16>::sse_encode(self.eq_mid_q_hundredths, serializer);
+        <u16>::sse_encode(self.eq_high_frequency_hz, serializer);
+        <i16>::sse_encode(self.eq_high_gain_millidecibels, serializer);
+        <bool>::sse_encode(self.update_eq, serializer);
+        <bool>::sse_encode(self.compressor_present, serializer);
+        <i32>::sse_encode(self.compressor_threshold_millidecibels, serializer);
+        <u16>::sse_encode(self.compressor_ratio_hundredths, serializer);
+        <u16>::sse_encode(self.compressor_attack_milliseconds, serializer);
+        <u16>::sse_encode(self.compressor_release_milliseconds, serializer);
+        <i16>::sse_encode(self.compressor_makeup_millidecibels, serializer);
+        <bool>::sse_encode(self.update_compressor, serializer);
     }
 }
 
@@ -13180,7 +13254,7 @@ mod io {
     use flutter_rust_bridge::for_generated::byteorder::{
         NativeEndian, ReadBytesExt, WriteBytesExt,
     };
-    use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
+    use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
     use flutter_rust_bridge::{Handler, IntoIntoDart};
 
     // Section: boilerplate

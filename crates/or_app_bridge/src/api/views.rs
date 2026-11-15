@@ -632,6 +632,25 @@ pub struct ProjectTimelineAudioSettingsView {
     pub fade_in: RationalTimeView,
     pub fade_out: RationalTimeView,
     pub noise_reduction_decibels: u32,
+    /// Whether the clip carries an EQ. The seven band fields carry defaults, so
+    /// reading them without this flag cannot tell "no EQ" from "a flat one".
+    pub eq_present: bool,
+    pub eq_low_frequency_hz: u16,
+    pub eq_low_gain_millidecibels: i16,
+    pub eq_mid_frequency_hz: u16,
+    pub eq_mid_gain_millidecibels: i16,
+    pub eq_mid_q_hundredths: u16,
+    pub eq_high_frequency_hz: u16,
+    pub eq_high_gain_millidecibels: i16,
+    pub update_eq: bool,
+    /// Whether the clip carries a compressor.
+    pub compressor_present: bool,
+    pub compressor_threshold_millidecibels: i32,
+    pub compressor_ratio_hundredths: u16,
+    pub compressor_attack_milliseconds: u16,
+    pub compressor_release_milliseconds: u16,
+    pub compressor_makeup_millidecibels: i16,
+    pub update_compressor: bool,
 }
 
 #[derive(Clone, Debug)]

@@ -1225,6 +1225,10 @@ class ProjectTimelineAudioSettings {
     required this.fadeIn,
     required this.fadeOut,
     required this.noiseReductionDecibels,
+    this.eq,
+    this.compressor,
+    this.updateEq = false,
+    this.updateCompressor = false,
   });
 
   static final identity = ProjectTimelineAudioSettings(
@@ -1243,6 +1247,119 @@ class ProjectTimelineAudioSettings {
   /// How hard the mixer gates steady background noise, in decibels. Zero is
   /// off; the timeline menu offers 12 dB as the everyday choice.
   final int noiseReductionDecibels;
+
+  /// The clip's three-band EQ, or null for a flat signal.
+  final ProjectTimelineEq? eq;
+
+  /// The clip's compressor, or null for an uncompressed signal.
+  final ProjectTimelineCompressor? compressor;
+
+  /// Whether an update writes the EQ. A command that moves a fader leaves it.
+  final bool updateEq;
+  final bool updateCompressor;
+
+  ProjectTimelineAudioSettings copyWith({
+    int? gainMilliDecibels,
+    int? panBasisPoints,
+    ProjectRationalTime? fadeIn,
+    ProjectRationalTime? fadeOut,
+    int? noiseReductionDecibels,
+    ProjectTimelineEq? eq,
+    bool clearEq = false,
+    ProjectTimelineCompressor? compressor,
+    bool clearCompressor = false,
+  }) => ProjectTimelineAudioSettings(
+    gainMilliDecibels: gainMilliDecibels ?? this.gainMilliDecibels,
+    panBasisPoints: panBasisPoints ?? this.panBasisPoints,
+    fadeIn: fadeIn ?? this.fadeIn,
+    fadeOut: fadeOut ?? this.fadeOut,
+    noiseReductionDecibels:
+        noiseReductionDecibels ?? this.noiseReductionDecibels,
+    eq: clearEq ? null : (eq ?? this.eq),
+    updateEq: updateEq || eq != null || clearEq,
+    compressor: clearCompressor ? null : (compressor ?? this.compressor),
+    updateCompressor: updateCompressor || compressor != null || clearCompressor,
+  );
+}
+
+/// A three-band EQ: low shelf, peaking mid, high shelf.
+///
+/// Frequencies are hertz and gains decibels, the units a person reads on an EQ
+/// rather than the engine's internal word.
+class ProjectTimelineEq {
+  const ProjectTimelineEq({
+    this.lowFrequencyHz = 120,
+    this.lowGainMillidecibels = 0,
+    this.midFrequencyHz = 1000,
+    this.midGainMillidecibels = 0,
+    this.midQHundredths = 100,
+    this.highFrequencyHz = 8000,
+    this.highGainMillidecibels = 0,
+  });
+
+  final int lowFrequencyHz;
+  final int lowGainMillidecibels;
+  final int midFrequencyHz;
+  final int midGainMillidecibels;
+  final int midQHundredths;
+  final int highFrequencyHz;
+  final int highGainMillidecibels;
+
+  /// Whether every band is at zero, in which case the project stores no EQ.
+  bool get isFlat =>
+      lowGainMillidecibels == 0 &&
+      midGainMillidecibels == 0 &&
+      highGainMillidecibels == 0;
+
+  ProjectTimelineEq copyWith({
+    int? lowFrequencyHz,
+    int? lowGainMillidecibels,
+    int? midFrequencyHz,
+    int? midGainMillidecibels,
+    int? midQHundredths,
+    int? highFrequencyHz,
+    int? highGainMillidecibels,
+  }) => ProjectTimelineEq(
+    lowFrequencyHz: lowFrequencyHz ?? this.lowFrequencyHz,
+    lowGainMillidecibels: lowGainMillidecibels ?? this.lowGainMillidecibels,
+    midFrequencyHz: midFrequencyHz ?? this.midFrequencyHz,
+    midGainMillidecibels: midGainMillidecibels ?? this.midGainMillidecibels,
+    midQHundredths: midQHundredths ?? this.midQHundredths,
+    highFrequencyHz: highFrequencyHz ?? this.highFrequencyHz,
+    highGainMillidecibels: highGainMillidecibels ?? this.highGainMillidecibels,
+  );
+}
+
+/// A peak compressor with a soft knee.
+class ProjectTimelineCompressor {
+  const ProjectTimelineCompressor({
+    this.thresholdMillidecibels = -18000,
+    this.ratioHundredths = 400,
+    this.attackMilliseconds = 10,
+    this.releaseMilliseconds = 200,
+    this.makeupMillidecibels = 0,
+  });
+
+  final int thresholdMillidecibels;
+  final int ratioHundredths;
+  final int attackMilliseconds;
+  final int releaseMilliseconds;
+  final int makeupMillidecibels;
+
+  ProjectTimelineCompressor copyWith({
+    int? thresholdMillidecibels,
+    int? ratioHundredths,
+    int? attackMilliseconds,
+    int? releaseMilliseconds,
+    int? makeupMillidecibels,
+  }) => ProjectTimelineCompressor(
+    thresholdMillidecibels:
+        thresholdMillidecibels ?? this.thresholdMillidecibels,
+    ratioHundredths: ratioHundredths ?? this.ratioHundredths,
+    attackMilliseconds: attackMilliseconds ?? this.attackMilliseconds,
+    releaseMilliseconds: releaseMilliseconds ?? this.releaseMilliseconds,
+    makeupMillidecibels: makeupMillidecibels ?? this.makeupMillidecibels,
+  );
 }
 
 class ProjectTimelineClipPage {

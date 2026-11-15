@@ -511,13 +511,7 @@ class RustProjectGateway implements ProjectGateway {
         ),
         audio: settings.audio == null
             ? null
-            : ProjectTimelineAudioSettings(
-                gainMilliDecibels: settings.audio!.gainMillidecibels,
-                panBasisPoints: settings.audio!.panBasisPoints,
-                fadeIn: _projectRationalTime(settings.audio!.fadeIn),
-                fadeOut: _projectRationalTime(settings.audio!.fadeOut),
-                noiseReductionDecibels: settings.audio!.noiseReductionDecibels,
-              ),
+            : _projectAudioSettings(settings.audio!),
       );
     } on rust.ProjectBridgeError catch (error) {
       throw ProjectGatewayException(error.code, error.message);
@@ -636,13 +630,7 @@ class RustProjectGateway implements ProjectGateway {
         updateTransitionOut: settings.updateTransitionOut,
         audio: settings.audio == null
             ? null
-            : rust.ProjectTimelineAudioSettingsView(
-                gainMillidecibels: settings.audio!.gainMilliDecibels,
-                panBasisPoints: settings.audio!.panBasisPoints,
-                fadeIn: _rustTime(settings.audio!.fadeIn),
-                fadeOut: _rustTime(settings.audio!.fadeOut),
-                noiseReductionDecibels: settings.audio!.noiseReductionDecibels,
-              ),
+            : _rustAudioSettings(settings.audio!),
       ),
     ),
   );
@@ -708,13 +696,7 @@ class RustProjectGateway implements ProjectGateway {
         trackId: trackId,
         clipId: clipId,
       );
-      return ProjectTimelineAudioSettings(
-        gainMilliDecibels: settings.gainMillidecibels,
-        panBasisPoints: settings.panBasisPoints,
-        fadeIn: _projectRationalTime(settings.fadeIn),
-        fadeOut: _projectRationalTime(settings.fadeOut),
-        noiseReductionDecibels: settings.noiseReductionDecibels,
-      );
+      return _projectAudioSettings(settings);
     } on rust.ProjectBridgeError catch (error) {
       throw ProjectGatewayException(error.code, error.message);
     }
@@ -734,13 +716,7 @@ class RustProjectGateway implements ProjectGateway {
       expectedRevision: current.revision,
       trackId: trackId,
       clipId: clipId,
-      settings: rust.ProjectTimelineAudioSettingsView(
-        gainMillidecibels: settings.gainMilliDecibels,
-        panBasisPoints: settings.panBasisPoints,
-        fadeIn: _rustTime(settings.fadeIn),
-        fadeOut: _rustTime(settings.fadeOut),
-        noiseReductionDecibels: settings.noiseReductionDecibels,
-      ),
+      settings: _rustAudioSettings(settings),
     ),
   );
 
@@ -2103,6 +2079,73 @@ class RustProjectGateway implements ProjectGateway {
         numerator: value.numerator.toInt(),
         denominator: value.denominator,
       );
+
+  /// Maps the app's audio model back to the bridge's view, stages included.
+  static rust.ProjectTimelineAudioSettingsView _rustAudioSettings(
+    ProjectTimelineAudioSettings settings,
+  ) {
+    final eq = settings.eq;
+    final compressor = settings.compressor;
+    return rust.ProjectTimelineAudioSettingsView(
+      gainMillidecibels: settings.gainMilliDecibels,
+      panBasisPoints: settings.panBasisPoints,
+      fadeIn: _rustTime(settings.fadeIn),
+      fadeOut: _rustTime(settings.fadeOut),
+      noiseReductionDecibels: settings.noiseReductionDecibels,
+      eqPresent: eq != null && !eq.isFlat,
+      eqLowFrequencyHz: eq?.lowFrequencyHz ?? 120,
+      eqLowGainMillidecibels: eq?.lowGainMillidecibels ?? 0,
+      eqMidFrequencyHz: eq?.midFrequencyHz ?? 1000,
+      eqMidGainMillidecibels: eq?.midGainMillidecibels ?? 0,
+      eqMidQHundredths: eq?.midQHundredths ?? 100,
+      eqHighFrequencyHz: eq?.highFrequencyHz ?? 8000,
+      eqHighGainMillidecibels: eq?.highGainMillidecibels ?? 0,
+      updateEq: settings.updateEq,
+      compressorPresent: compressor != null,
+      compressorThresholdMillidecibels:
+          compressor?.thresholdMillidecibels ?? -18000,
+      compressorRatioHundredths: compressor?.ratioHundredths ?? 400,
+      compressorAttackMilliseconds: compressor?.attackMilliseconds ?? 10,
+      compressorReleaseMilliseconds: compressor?.releaseMilliseconds ?? 200,
+      compressorMakeupMillidecibels: compressor?.makeupMillidecibels ?? 0,
+      updateCompressor: settings.updateCompressor,
+    );
+  }
+
+  /// Maps the bridge's audio view to the app's model, stages included.
+  ///
+  /// The presence flags matter: `eq_present` false means the clip has no EQ, not
+  /// a flat one, and the difference is whether a stage exists in the project at
+  /// all.
+  static ProjectTimelineAudioSettings _projectAudioSettings(
+    rust.ProjectTimelineAudioSettingsView settings,
+  ) => ProjectTimelineAudioSettings(
+    gainMilliDecibels: settings.gainMillidecibels,
+    panBasisPoints: settings.panBasisPoints,
+    fadeIn: _projectRationalTime(settings.fadeIn),
+    fadeOut: _projectRationalTime(settings.fadeOut),
+    noiseReductionDecibels: settings.noiseReductionDecibels,
+    eq: settings.eqPresent
+        ? ProjectTimelineEq(
+            lowFrequencyHz: settings.eqLowFrequencyHz,
+            lowGainMillidecibels: settings.eqLowGainMillidecibels,
+            midFrequencyHz: settings.eqMidFrequencyHz,
+            midGainMillidecibels: settings.eqMidGainMillidecibels,
+            midQHundredths: settings.eqMidQHundredths,
+            highFrequencyHz: settings.eqHighFrequencyHz,
+            highGainMillidecibels: settings.eqHighGainMillidecibels,
+          )
+        : null,
+    compressor: settings.compressorPresent
+        ? ProjectTimelineCompressor(
+            thresholdMillidecibels: settings.compressorThresholdMillidecibels,
+            ratioHundredths: settings.compressorRatioHundredths,
+            attackMilliseconds: settings.compressorAttackMilliseconds,
+            releaseMilliseconds: settings.compressorReleaseMilliseconds,
+            makeupMillidecibels: settings.compressorMakeupMillidecibels,
+          )
+        : null,
+  );
 
   static ProjectTimelineTransition _projectTransition(int value) =>
       switch (value) {

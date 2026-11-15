@@ -713,6 +713,32 @@ class _Runner {
           );
         }
         return;
+      case 'expect_file_json':
+        // A UI assertion is not a persistence assertion. This reads the file the
+        // app actually wrote and compares one value inside it, so a journey can
+        // state "the project keeps this" rather than "the panel showed it".
+        final file = _scenarioFile(step);
+        if (file == null) {
+          throw _StepFailure(
+            'file_missing',
+            'no file matching ${step['name_regex']} is in the project directory',
+          );
+        }
+        final Object? actual;
+        try {
+          actual = _jsonPointer(jsonDecode(file.readAsStringSync()), '${step['path']}');
+        } on FormatException catch (error) {
+          throw _StepFailure('bad_project', '${file.path} is not JSON: $error');
+        }
+        final expected = step['value'];
+        if (actual == null || '$actual' != '$expected') {
+          throw _StepFailure(
+            'wrong_value',
+            'expected ${step['path']} to be $expected but it is $actual',
+          );
+        }
+        result.detail = '${step['path']}=$actual';
+        return;
       case 'scroll':
         final finder = _requireFinder(step);
         await tester.drag(
@@ -1019,6 +1045,40 @@ class _Runner {
       return {...inline};
     }
     return inline.isEmpty ? null : inline;
+  }
+
+  /// The one file in the staged directory the step's regex names, or null.
+  File? _scenarioFile(Map<String, Object?> step) {
+    final directory = Directory(artifacts.replacements.path);
+    if (!directory.existsSync()) return null;
+    final pattern = step['name_regex'];
+    final regex = pattern == null ? null : RegExp('$pattern');
+    for (final entry in directory.listSync()) {
+      final name = entry.path.split(Platform.pathSeparator).last;
+      if (entry is File && (regex == null || regex.hasMatch(name))) return entry;
+    }
+    return null;
+  }
+
+  /// Walks a dot-separated path into a decoded project document. Numeric
+  /// segments index lists, so a value inside the first clip is addressable
+  /// without a query language.
+  Object? _jsonPointer(Object? document, String path) {
+    var current = document;
+    for (final segment in path.split('.')) {
+      if (segment.isEmpty) continue;
+      if (current is Map) {
+        current = current[segment];
+      } else if (current is List) {
+        final index = int.tryParse(segment);
+        if (index == null || index < 0 || index >= current.length) return null;
+        current = current[index];
+      } else {
+        return null;
+      }
+      if (current == null) return null;
+    }
+    return current;
   }
 
   /// The names beside the staged project, filtered to the step's regex when

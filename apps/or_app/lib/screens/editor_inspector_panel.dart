@@ -227,6 +227,18 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// bypass mask is an index into this, so the inspector cannot offer a toggle
   /// without it.
   List<int> _effectStack = const [];
+  /// The EQ and compressor the panel will write, or null for none. Kept as
+  /// whole values so a field the panel does not show cannot be reset by a
+  /// field it does.
+  ProjectTimelineEq? _eq;
+  ProjectTimelineCompressor? _compressor;
+  final Map<String, TextEditingController> _eqFields = {};
+  final Map<String, TextEditingController> _compressorFields = {};
+  /// The fields the person typed into. A field that was not touched follows the
+  /// model, so toggling a stage off and on shows its values again instead of
+  /// whatever was last typed.
+  final Set<String> _eqEditing = {};
+  final Set<String> _compressorEditing = {};
   bool _updateTransitionIn = false;
   bool _updateTransitionOut = false;
   /// The mode the inspector will write. It starts as whatever the clip holds,
@@ -542,6 +554,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   }
 
   void _writeAudioSettings(ProjectTimelineAudioSettings settings) {
+    _eq = settings.eq;
+    _compressor = settings.compressor;
     _audioFields['gain_db']!.text = (settings.gainMilliDecibels / 1000)
         .toStringAsFixed(3);
     _audioFields['pan_percent']!.text = (settings.panBasisPoints / 100)
@@ -884,6 +898,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     fadeIn: _audioFields['fade_in']!.text,
     fadeOut: _audioFields['fade_out']!.text,
     reduction: _audioFields['noise_reduction_db']!.text,
+    eq: _eq,
+    compressor: _compressor,
   );
 
   Future<void> _apply(ProjectTimelineVisualSettings settings) async {
@@ -1695,7 +1711,209 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     ),
     const SizedBox(height: OrSpacing.x2),
     _noiseReductionPresets(),
+    const SizedBox(height: OrSpacing.x3),
+    _eqSection(),
+    const SizedBox(height: OrSpacing.x3),
+    _compressorSection(),
   ];
+
+  /// The three-band EQ. Off by default, and one tap turns it on with sensible
+  /// bands rather than an empty filter the person has to fill in.
+  Widget _eqSection() {
+    final eq = _eq;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'EQUALISER',
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            ActionChip(
+              key: const ValueKey('inspector-eq-toggle'),
+              label: Text(
+                eq == null ? 'Off' : 'On',
+                style: TextStyle(
+                  color: OrColors.textSecondary,
+                  fontSize: OrType.tinySize,
+                ),
+              ),
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              backgroundColor: OrColors.backgroundRaised,
+              side: const BorderSide(color: OrColors.border),
+              onPressed: () => setState(
+                () => _eq = eq == null ? const ProjectTimelineEq() : null,
+              ),
+            ),
+          ],
+        ),
+        if (eq != null) ...[
+          const SizedBox(height: OrSpacing.x1),
+          _eqField('eq_low_db', 'Low (dB)', eq.lowGainMillidecibels, 24000),
+          const SizedBox(height: OrSpacing.x1),
+          _eqField('eq_mid_db', 'Mid (dB)', eq.midGainMillidecibels, 24000),
+          const SizedBox(height: OrSpacing.x1),
+          _eqField('eq_high_db', 'High (dB)', eq.highGainMillidecibels, 24000),
+        ],
+      ],
+    );
+  }
+
+  Widget _eqField(String key, String label, int millidecibels, int limit) {
+    final controller = _eqFields.putIfAbsent(
+      key,
+      () => TextEditingController(),
+    );
+    if (!_eqEditing.contains(key)) {
+      controller.text = (millidecibels / 1000).toStringAsFixed(1);
+    }
+    return TextField(
+      key: ValueKey('inspector-$key'),
+      controller: controller,
+      decoration: InputDecoration(labelText: label, isDense: true),
+      keyboardType: const TextInputType.numberWithOptions(
+        signed: true,
+        decimal: true,
+      ),
+      onChanged: (text) {
+        _eqEditing.add(key);
+        final value = double.tryParse(text);
+        if (value == null || value.abs() > limit / 1000) return;
+        setState(() {
+          final current = _eq ?? const ProjectTimelineEq();
+          _eq = switch (key) {
+            'eq_low_db' => current.copyWith(
+              lowGainMillidecibels: (value * 1000).round(),
+            ),
+            'eq_mid_db' => current.copyWith(
+              midGainMillidecibels: (value * 1000).round(),
+            ),
+            _ => current.copyWith(
+              highGainMillidecibels: (value * 1000).round(),
+            ),
+          };
+        });
+      },
+    );
+  }
+
+  /// The compressor: off by default, and one tap turns it on at a setting that
+  /// is safe on a voice rather than at unity.
+  Widget _compressorSection() {
+    final compressor = _compressor;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'COMPRESSOR',
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            ActionChip(
+              key: const ValueKey('inspector-compressor-toggle'),
+              label: Text(
+                compressor == null ? 'Off' : 'On',
+                style: TextStyle(
+                  color: OrColors.textSecondary,
+                  fontSize: OrType.tinySize,
+                ),
+              ),
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              backgroundColor: OrColors.backgroundRaised,
+              side: const BorderSide(color: OrColors.border),
+              onPressed: () => setState(
+                () => _compressor = compressor == null
+                    ? const ProjectTimelineCompressor()
+                    : null,
+              ),
+            ),
+          ],
+        ),
+        if (compressor != null) ...[
+          const SizedBox(height: OrSpacing.x1),
+          Text(
+            'Threshold: ${(compressor.thresholdMillidecibels / 1000).toStringAsFixed(0)} dB, '
+            '${(compressor.ratioHundredths / 100).toStringAsFixed(1)}:1',
+            key: const ValueKey('inspector-compressor-summary'),
+            style: TextStyle(
+              color: OrColors.textSecondary,
+              fontSize: OrType.tinySize,
+            ),
+          ),
+          const SizedBox(height: OrSpacing.x1),
+          _compressorField(
+            'compressor_threshold_db',
+            'Threshold (dB)',
+            compressor.thresholdMillidecibels / 1000,
+            -60,
+            0,
+            (value) => compressor.copyWith(
+              thresholdMillidecibels: (value * 1000).round(),
+            ),
+          ),
+          const SizedBox(height: OrSpacing.x1),
+          _compressorField(
+            'compressor_ratio',
+            'Ratio (x)',
+            compressor.ratioHundredths / 100,
+            1,
+            20,
+            (value) => compressor.copyWith(
+              ratioHundredths: (value * 100).round(),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _compressorField(
+    String key,
+    String label,
+    double value,
+    double minimum,
+    double maximum,
+    ProjectTimelineCompressor Function(double) update,
+  ) {
+    final controller = _compressorFields.putIfAbsent(
+      key,
+      () => TextEditingController(),
+    );
+    if (!_compressorEditing.contains(key)) {
+      controller.text = value.toStringAsFixed(value >= 10 ? 0 : 1);
+    }
+    return TextField(
+      key: ValueKey('inspector-$key'),
+      controller: controller,
+      decoration: InputDecoration(labelText: label, isDense: true),
+      keyboardType: const TextInputType.numberWithOptions(
+        signed: true,
+        decimal: true,
+      ),
+      onChanged: (text) {
+        _compressorEditing.add(key);
+        final parsed = double.tryParse(text);
+        if (parsed == null || parsed < minimum || parsed > maximum) return;
+        setState(() => _compressor = update(parsed));
+      },
+    );
+  }
 
   Widget _pair(
     String leftKey,

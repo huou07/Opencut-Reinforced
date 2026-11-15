@@ -9,6 +9,7 @@ use crate::transcription::TranscriptionService;
 use flutter_rust_bridge::frb;
 use or_core::{
     ApplicationRequest, ApplicationResponse, AudioSettings, CacheArtifactKind, CaptionFileFormat,
+    CompressorSettings, EqSettings,
     ClipContent, ClipId, ClipSettings, CommandEnvelope, EffectReference, ExportRequest,
     ExportResponse, FontIdentity, ImportedCaption, JobId, JobSnapshot, JobState,
     MediaArtifactEvent, MediaArtifactEventState, MediaArtifactRequest, MediaArtifactRequestState,
@@ -2610,12 +2611,30 @@ pub(crate) fn transition_from_view(
 }
 
 pub(crate) fn audio_settings_view(settings: AudioSettings) -> ProjectTimelineAudioSettingsView {
+    let eq = settings.eq.unwrap_or(EqSettings::DEFAULT);
+    let compressor = settings.compressor.unwrap_or(CompressorSettings::DEFAULT);
     ProjectTimelineAudioSettingsView {
         gain_millidecibels: settings.gain_millidecibels,
         pan_basis_points: settings.pan_basis_points,
         fade_in: rational_time_view(settings.fade_in),
         fade_out: rational_time_view(settings.fade_out),
         noise_reduction_decibels: settings.noise_reduction_decibels,
+        eq_present: settings.eq.is_some(),
+        eq_low_frequency_hz: eq.low_frequency_hz,
+        eq_low_gain_millidecibels: eq.low_gain_millidecibels,
+        eq_mid_frequency_hz: eq.mid_frequency_hz,
+        eq_mid_gain_millidecibels: eq.mid_gain_millidecibels,
+        eq_mid_q_hundredths: eq.mid_q_hundredths,
+        eq_high_frequency_hz: eq.high_frequency_hz,
+        eq_high_gain_millidecibels: eq.high_gain_millidecibels,
+        update_eq: false,
+        compressor_present: settings.compressor.is_some(),
+        compressor_threshold_millidecibels: compressor.threshold_millidecibels,
+        compressor_ratio_hundredths: compressor.ratio_hundredths,
+        compressor_attack_milliseconds: compressor.attack_milliseconds,
+        compressor_release_milliseconds: compressor.release_milliseconds,
+        compressor_makeup_millidecibels: compressor.makeup_gain_millidecibels,
+        update_compressor: false,
     }
 }
 

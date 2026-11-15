@@ -97,11 +97,39 @@ nothing.
 | `cargo clippy … -D warnings` | clean on `or_core`, `or_audio`, `or_render`, `or_cli`, `or_app_bridge` |
 | Export measurement | EQ +12 dB lands at +12.0 dB; makeup restores the reduction |
 
+## The inspector, and a journey that reads the file
+
+The EQ and the compressor are now in the inspector's audio section: an
+`EQUALISER` row with an `Off`/`On` chip (`inspector-eq-toggle`) and one field per
+gain (`inspector-eq_low_db`, `eq_mid_db`, `eq_high_db`), and a `COMPRESSOR` row
+with its own toggle (`inspector-compressor-toggle`), a summary line
+(`inspector-compressor-summary`) and a threshold and ratio field. Turning a stage
+on gives it sensible defaults rather than an empty filter, and turning it off
+removes it — a flat EQ is stored as **no EQ**.
+
+`scripts/ui_scenarios/audio-eq.json` (34 steps) drives it end to end: a new
+project, a clip, the EQ on, low `+6 dB`, mid `-4 dB`, the compressor on, Apply,
+save. It then **reads the saved project** and asserts
+`…audio.eq.low_gain_millidecibels == 6000`,
+`…audio.eq.mid_gain_millidecibels == -4000` and
+`…audio.compressor.ratio_hundredths == 400`.
+
+That last part exists because of this round: the harness could only see files
+exist, not what is in them, and **a UI assertion is not a persistence assertion**
+— the track-mixer defect of 2026-11-15 passed a UI journey while the file stayed
+at unity. The harness gained an `expect_file_json` op (a dot path into the staged
+project file, numeric segments indexing lists) and it was **proven able to fail**:
+pointing it at `-4001` while the app wrote `-4000` produced
+`wrong_value: … expected … mid_gain_millidecibels to be -4001 but it is -4000`.
+
 ## Limits
 
-- **No inspector UI for the EQ or the compressor yet.** They are reachable from
-  the CLI and the MCP surface, not from a mixer strip; that is the next slice, and
-  until it lands the matrix row stays `PARTIAL` rather than `EXISTING_GOOD`.
+- The EQ has three bands and the compressor has no sidechain input, so "duck the
+  music under the voice" is still the timeline's `duck-clip` command rather than a
+  bus compressor.
+- The UI exposes band **gains** but not band frequencies or the mid Q. The engine
+  supports them and the CLI sets them; the panel does not, so a mix whose bands
+  need moving is a CLI job today.
 - The compressor has no sidechain input, so "duck the music under the voice" is
   still the timeline's `duck-clip` command rather than a bus compressor.
 - **A real defect this measurement found:** `target/release/deps/or_app_bridge-*`

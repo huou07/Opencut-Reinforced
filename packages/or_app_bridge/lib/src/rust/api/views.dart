@@ -817,12 +817,49 @@ class ProjectTimelineAudioSettingsView {
   final RationalTimeView fadeOut;
   final int noiseReductionDecibels;
 
+  /// Whether the clip carries an EQ. The seven band fields carry defaults, so
+  /// reading them without this flag cannot tell "no EQ" from "a flat one".
+  final bool eqPresent;
+  final int eqLowFrequencyHz;
+  final int eqLowGainMillidecibels;
+  final int eqMidFrequencyHz;
+  final int eqMidGainMillidecibels;
+  final int eqMidQHundredths;
+  final int eqHighFrequencyHz;
+  final int eqHighGainMillidecibels;
+  final bool updateEq;
+
+  /// Whether the clip carries a compressor.
+  final bool compressorPresent;
+  final int compressorThresholdMillidecibels;
+  final int compressorRatioHundredths;
+  final int compressorAttackMilliseconds;
+  final int compressorReleaseMilliseconds;
+  final int compressorMakeupMillidecibels;
+  final bool updateCompressor;
+
   const ProjectTimelineAudioSettingsView({
     required this.gainMillidecibels,
     required this.panBasisPoints,
     required this.fadeIn,
     required this.fadeOut,
     required this.noiseReductionDecibels,
+    required this.eqPresent,
+    required this.eqLowFrequencyHz,
+    required this.eqLowGainMillidecibels,
+    required this.eqMidFrequencyHz,
+    required this.eqMidGainMillidecibels,
+    required this.eqMidQHundredths,
+    required this.eqHighFrequencyHz,
+    required this.eqHighGainMillidecibels,
+    required this.updateEq,
+    required this.compressorPresent,
+    required this.compressorThresholdMillidecibels,
+    required this.compressorRatioHundredths,
+    required this.compressorAttackMilliseconds,
+    required this.compressorReleaseMilliseconds,
+    required this.compressorMakeupMillidecibels,
+    required this.updateCompressor,
   });
 
   @override
@@ -831,7 +868,23 @@ class ProjectTimelineAudioSettingsView {
       panBasisPoints.hashCode ^
       fadeIn.hashCode ^
       fadeOut.hashCode ^
-      noiseReductionDecibels.hashCode;
+      noiseReductionDecibels.hashCode ^
+      eqPresent.hashCode ^
+      eqLowFrequencyHz.hashCode ^
+      eqLowGainMillidecibels.hashCode ^
+      eqMidFrequencyHz.hashCode ^
+      eqMidGainMillidecibels.hashCode ^
+      eqMidQHundredths.hashCode ^
+      eqHighFrequencyHz.hashCode ^
+      eqHighGainMillidecibels.hashCode ^
+      updateEq.hashCode ^
+      compressorPresent.hashCode ^
+      compressorThresholdMillidecibels.hashCode ^
+      compressorRatioHundredths.hashCode ^
+      compressorAttackMilliseconds.hashCode ^
+      compressorReleaseMilliseconds.hashCode ^
+      compressorMakeupMillidecibels.hashCode ^
+      updateCompressor.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -842,7 +895,26 @@ class ProjectTimelineAudioSettingsView {
           panBasisPoints == other.panBasisPoints &&
           fadeIn == other.fadeIn &&
           fadeOut == other.fadeOut &&
-          noiseReductionDecibels == other.noiseReductionDecibels;
+          noiseReductionDecibels == other.noiseReductionDecibels &&
+          eqPresent == other.eqPresent &&
+          eqLowFrequencyHz == other.eqLowFrequencyHz &&
+          eqLowGainMillidecibels == other.eqLowGainMillidecibels &&
+          eqMidFrequencyHz == other.eqMidFrequencyHz &&
+          eqMidGainMillidecibels == other.eqMidGainMillidecibels &&
+          eqMidQHundredths == other.eqMidQHundredths &&
+          eqHighFrequencyHz == other.eqHighFrequencyHz &&
+          eqHighGainMillidecibels == other.eqHighGainMillidecibels &&
+          updateEq == other.updateEq &&
+          compressorPresent == other.compressorPresent &&
+          compressorThresholdMillidecibels ==
+              other.compressorThresholdMillidecibels &&
+          compressorRatioHundredths == other.compressorRatioHundredths &&
+          compressorAttackMilliseconds == other.compressorAttackMilliseconds &&
+          compressorReleaseMilliseconds ==
+              other.compressorReleaseMilliseconds &&
+          compressorMakeupMillidecibels ==
+              other.compressorMakeupMillidecibels &&
+          updateCompressor == other.updateCompressor;
 }
 
 class ProjectTimelineClipPageView {

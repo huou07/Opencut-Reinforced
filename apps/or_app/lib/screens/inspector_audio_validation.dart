@@ -30,6 +30,8 @@ ProjectTimelineAudioSettings? audioSettingsFromTexts({
   required String fadeIn,
   required String fadeOut,
   required String reduction,
+  ProjectTimelineEq? eq,
+  ProjectTimelineCompressor? compressor,
 }) {
   final gainValue = double.tryParse(gain.trim());
   final panValue = double.tryParse(pan.trim());
@@ -59,5 +61,11 @@ ProjectTimelineAudioSettings? audioSettingsFromTexts({
     fadeIn: fadeInValue,
     fadeOut: fadeOutValue,
     noiseReductionDecibels: reductionValue,
+    eq: eq,
+    compressor: compressor,
+    // The panel is the caller that owns these stages, so it says so: a stage it
+    // no longer shows must be removed rather than left behind invisible.
+    updateEq: true,
+    updateCompressor: true,
   );
 }

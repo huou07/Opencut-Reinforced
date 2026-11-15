@@ -8124,14 +8124,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_project_timeline_audio_settings_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 21)
+      throw Exception('unexpected arr length: expect 21 but see ${arr.length}');
     return ProjectTimelineAudioSettingsView(
       gainMillidecibels: dco_decode_i_32(arr[0]),
       panBasisPoints: dco_decode_i_16(arr[1]),
       fadeIn: dco_decode_rational_time_view(arr[2]),
       fadeOut: dco_decode_rational_time_view(arr[3]),
       noiseReductionDecibels: dco_decode_u_32(arr[4]),
+      eqPresent: dco_decode_bool(arr[5]),
+      eqLowFrequencyHz: dco_decode_u_16(arr[6]),
+      eqLowGainMillidecibels: dco_decode_i_16(arr[7]),
+      eqMidFrequencyHz: dco_decode_u_16(arr[8]),
+      eqMidGainMillidecibels: dco_decode_i_16(arr[9]),
+      eqMidQHundredths: dco_decode_u_16(arr[10]),
+      eqHighFrequencyHz: dco_decode_u_16(arr[11]),
+      eqHighGainMillidecibels: dco_decode_i_16(arr[12]),
+      updateEq: dco_decode_bool(arr[13]),
+      compressorPresent: dco_decode_bool(arr[14]),
+      compressorThresholdMillidecibels: dco_decode_i_32(arr[15]),
+      compressorRatioHundredths: dco_decode_u_16(arr[16]),
+      compressorAttackMilliseconds: dco_decode_u_16(arr[17]),
+      compressorReleaseMilliseconds: dco_decode_u_16(arr[18]),
+      compressorMakeupMillidecibels: dco_decode_i_16(arr[19]),
+      updateCompressor: dco_decode_bool(arr[20]),
     );
   }
 
@@ -10392,12 +10408,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_fadeIn = sse_decode_rational_time_view(deserializer);
     var var_fadeOut = sse_decode_rational_time_view(deserializer);
     var var_noiseReductionDecibels = sse_decode_u_32(deserializer);
+    var var_eqPresent = sse_decode_bool(deserializer);
+    var var_eqLowFrequencyHz = sse_decode_u_16(deserializer);
+    var var_eqLowGainMillidecibels = sse_decode_i_16(deserializer);
+    var var_eqMidFrequencyHz = sse_decode_u_16(deserializer);
+    var var_eqMidGainMillidecibels = sse_decode_i_16(deserializer);
+    var var_eqMidQHundredths = sse_decode_u_16(deserializer);
+    var var_eqHighFrequencyHz = sse_decode_u_16(deserializer);
+    var var_eqHighGainMillidecibels = sse_decode_i_16(deserializer);
+    var var_updateEq = sse_decode_bool(deserializer);
+    var var_compressorPresent = sse_decode_bool(deserializer);
+    var var_compressorThresholdMillidecibels = sse_decode_i_32(deserializer);
+    var var_compressorRatioHundredths = sse_decode_u_16(deserializer);
+    var var_compressorAttackMilliseconds = sse_decode_u_16(deserializer);
+    var var_compressorReleaseMilliseconds = sse_decode_u_16(deserializer);
+    var var_compressorMakeupMillidecibels = sse_decode_i_16(deserializer);
+    var var_updateCompressor = sse_decode_bool(deserializer);
     return ProjectTimelineAudioSettingsView(
       gainMillidecibels: var_gainMillidecibels,
       panBasisPoints: var_panBasisPoints,
       fadeIn: var_fadeIn,
       fadeOut: var_fadeOut,
       noiseReductionDecibels: var_noiseReductionDecibels,
+      eqPresent: var_eqPresent,
+      eqLowFrequencyHz: var_eqLowFrequencyHz,
+      eqLowGainMillidecibels: var_eqLowGainMillidecibels,
+      eqMidFrequencyHz: var_eqMidFrequencyHz,
+      eqMidGainMillidecibels: var_eqMidGainMillidecibels,
+      eqMidQHundredths: var_eqMidQHundredths,
+      eqHighFrequencyHz: var_eqHighFrequencyHz,
+      eqHighGainMillidecibels: var_eqHighGainMillidecibels,
+      updateEq: var_updateEq,
+      compressorPresent: var_compressorPresent,
+      compressorThresholdMillidecibels: var_compressorThresholdMillidecibels,
+      compressorRatioHundredths: var_compressorRatioHundredths,
+      compressorAttackMilliseconds: var_compressorAttackMilliseconds,
+      compressorReleaseMilliseconds: var_compressorReleaseMilliseconds,
+      compressorMakeupMillidecibels: var_compressorMakeupMillidecibels,
+      updateCompressor: var_updateCompressor,
     );
   }
 
@@ -12510,6 +12558,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_rational_time_view(self.fadeIn, serializer);
     sse_encode_rational_time_view(self.fadeOut, serializer);
     sse_encode_u_32(self.noiseReductionDecibels, serializer);
+    sse_encode_bool(self.eqPresent, serializer);
+    sse_encode_u_16(self.eqLowFrequencyHz, serializer);
+    sse_encode_i_16(self.eqLowGainMillidecibels, serializer);
+    sse_encode_u_16(self.eqMidFrequencyHz, serializer);
+    sse_encode_i_16(self.eqMidGainMillidecibels, serializer);
+    sse_encode_u_16(self.eqMidQHundredths, serializer);
+    sse_encode_u_16(self.eqHighFrequencyHz, serializer);
+    sse_encode_i_16(self.eqHighGainMillidecibels, serializer);
+    sse_encode_bool(self.updateEq, serializer);
+    sse_encode_bool(self.compressorPresent, serializer);
+    sse_encode_i_32(self.compressorThresholdMillidecibels, serializer);
+    sse_encode_u_16(self.compressorRatioHundredths, serializer);
+    sse_encode_u_16(self.compressorAttackMilliseconds, serializer);
+    sse_encode_u_16(self.compressorReleaseMilliseconds, serializer);
+    sse_encode_i_16(self.compressorMakeupMillidecibels, serializer);
+    sse_encode_bool(self.updateCompressor, serializer);
   }
 
   @protected
