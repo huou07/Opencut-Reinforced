@@ -593,6 +593,13 @@ pub struct ProjectTimelineVisualSettingsView {
     /// Whether an update writes the curve set at all, so a caller that only
     /// moves a crop does not blank a grade it never meant to touch.
     pub update_curves: bool,
+    /// The lookup table this clip names, empty for none, and how much of it.
+    pub lut_name: String,
+    pub lut_amount_basis_points: u16,
+    /// Whether an update writes the table reference at all. A name the project's
+    /// folder does not hold is refused rather than stored, so a reference is
+    /// never a grade that silently renders ungraded.
+    pub update_lut: bool,
     pub brightness_amount_milli: i16,
     pub contrast_amount_milli: u16,
     pub saturation_amount_milli: u16,

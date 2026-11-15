@@ -4,6 +4,7 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'effect_library.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
@@ -209,6 +210,12 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String text,
     required ProjectTextFormattingView formatting,
   });
+
+  /// Every lookup table stored beside this project.
+  ///
+  /// The folder is part of the project, so the list travels from the host that
+  /// knows the path rather than from a UI guess at the file location.
+  Future<List<ProjectLutView>> listLuts();
 
   Future<ProjectMediaPageView> listMediaPage({
     required BigInt offset,

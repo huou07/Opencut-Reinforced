@@ -187,6 +187,23 @@ CLI without a second code path.
   recognised by sampling rather than by point count, so a three-point diagonal
   costs nothing. Every shortcut that skips the visual processor MUST be asked
   about the curves: a graded clip that takes a shortcut exports ungraded.
+- **R3k** A lookup table MUST be a `.cube` the project owns and a clip MUST
+  reference by name. The tables live in a folder beside the project file
+  (`<project>.or-luts/`) rather than inside it, because a 65-point cube is
+  megabytes of text and a project with forty graded clips holds one table, not
+  forty copies; a name the folder does not hold MUST be refused where it is
+  written, so a reference is never a grade that silently renders ungraded. Both
+  1D ramps and 3D cubes are read, a 3D cube is sampled with trilinear
+  interpolation, and a domain other than 0..1 is refused rather than
+  reinterpreted — an HDR domain is a different operation, not a table this build
+  can honour. **The table runs after the curves** (a curve shapes the picture,
+  the table is the look applied to the shaped picture) and **before** any
+  transition blends, and its strength mixes toward the table rather than toward a
+  second table, so 50% is the same look applied less. **Every shortcut that skips
+  the visual processor MUST be asked about the table the same way it is asked
+  about curves**: the fourth time a per-layer decision was invisible to a
+  shortcut, so a graded clip taking one exports ungraded while the panel names
+  the table. A table at 0% is the identity and MUST keep the fast path.
 - **R4** A transition duration is positive and no longer than the clip; a
   transition that cannot fit is rejected by validation.
 - **R4a** The transition set is closed, typed and reachable: `CrossDissolve`,
@@ -502,6 +519,7 @@ CLI without a second code path.
 | AC20 | `crates/or_app_bridge/src/preview.rs::a_keyed_layer_never_takes_the_direct_path` | unit |
 | R3g | `scripts/ui_scenarios/effect-reset.json` — brightness and exposure applied, saved, read back (both present), Reset, saved, read back (`effects.0` absent, no brightness amount); proven red by restoring the four-kind identity, which leaves `{kind: exposure, value: {stops_milli: 1000}}` behind |
 | R3f | `crates/or_cli/tests/semantic_cli.rs::zeroing_an_effect_below_a_bypassed_one_keeps_the_bypass_on_its_effect` (zeroing the live entry below a bypassed one is a legal edit and leaves bit 0 set) and `::removing_a_live_effect_does_not_switch_off_a_different_one` (three entries: the bypassed one keeps its bit after the entry below it is removed); both proven red against a mask-blind removal |
+| R3k | `crates/or_core/src/lut.rs::a_three_dimensional_cube_is_interpolated_between_its_corners`, `::a_domain_other_than_zero_to_one_is_refused_rather_than_reinterpreted`, `::a_file_that_declares_both_sizes_is_ambiguous_and_refused`; `crates/or_core/src/lut_library.rs::a_missing_table_says_so_rather_than_rendering_ungraded`, `::a_broken_file_is_never_imported_so_it_can_never_be_loaded`, `::the_folder_sits_beside_the_project_and_is_named_after_it`; `crates/or_render/tests/lut.rs::a_lut_runs_after_the_effects_so_the_grade_is_the_last_word` (inversion does not commute with exposure: exposure-then-invert reads 55, invert-then-exposure reads 255 — proven red by moving the call before the effect loop), `::the_identity_table_is_the_same_frame_byte_for_byte`, `::a_cube_pushes_one_hue_without_touching_another`; `crates/or_app_bridge/src/preview.rs::a_looked_up_layer_never_takes_the_direct_path` (proven red by deleting both shortcut clauses: `a looked-up clip would skip the processor and draw the source`); `scripts/ui_scenarios/lut-look.json` (the saved project holds `lut.name = warm-film` and `lut.amount_basis_points = 10000`) | unit, golden, journey |
 | R3j | `crates/or_core/src/tone_curve.rs::a_curve_never_overshoots_between_two_rising_points` (proven red by raising the tangent cap 3× → 30×: `level 95 dropped from 217 to 216`), `::an_identity_spelled_with_a_middle_point_is_still_identity`, `::a_curve_refuses_what_is_not_a_function`; `crates/or_render/tests/tone_curves.rs::the_master_curve_runs_before_the_per_channel_ones` (200 → 100 → 25 asserted exactly), `::curves_run_before_a_transition_blends_not_after` (proven red by moving the call after the loop), `::an_identity_curve_set_is_the_same_frame_byte_for_byte`, `::a_per_channel_curve_moves_only_its_own_channel`; `crates/or_app_bridge/src/preview.rs::a_graded_clip_is_processed_even_with_no_effects` (proven red against the old two-clause shortcut); `::a_graded_layer_never_takes_the_direct_path`; `crates/or_cli/tests/semantic_cli.rs::a_tone_curve_is_stored_as_the_shape_that_was_drawn`; `scripts/ui_scenarios/tone-curve.json` | unit, golden, CLI, journey |
 | R3i | `crates/or_core/src/effect_preset.rs::a_preset_carries_the_look_and_not_the_layer` (the target carries its own placement before the apply, so the claim is not vacuous), `::a_bypass_bit_that_names_no_entry_is_refused_rather_than_trimmed`, `::a_preset_from_a_newer_build_is_unreadable_rather_than_misread`, `::a_file_that_is_not_a_preset_is_skipped_and_the_others_still_list`; `crates/or_cli/tests/semantic_cli.rs::a_saved_preset_carries_the_grade_and_never_the_framing` (proven red by making `apply_to` write the saved transform); `scripts/ui_scenarios/effect-preset.json` (saved from a graded clip, the grade wiped and the clip moved, then applied: the file holds `effects.0.kind = vignette` and `transform.x_milli_canvas = -200`) | unit, CLI, journey |
 | R3h | `crates/or_core/src/effect_catalog.rs::every_effect_the_renderer_draws_is_in_the_catalog`, `::every_transition_the_renderer_draws_is_in_the_catalog`, `::every_entry_changes_the_picture_at_its_own_default`, `::a_search_matches_tags_and_summaries_not_only_labels`; `crates/or_render/src/lib.rs::effect_preview_tests::every_catalog_entry_changes_its_own_preview`; `apps/or_app/test/widget_test.dart` "the effect library finds an effect by what it does, not only by its label"; `scripts/ui_scenarios/effect-library.json` (the saved project holds `effects.0.kind = temperature`, `amount_milli = 300`) | unit, widget, journey |

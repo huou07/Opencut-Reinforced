@@ -11,6 +11,14 @@ use or_core::{ClipId, EffectCatalogEntry, EffectCategory, EffectTarget, TrackId}
 
 use crate::api::project::ProjectHostHandle;
 
+/// One table as the inspector names it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectLutView {
+    pub name: String,
+    pub size: u32,
+    pub is_3d: bool,
+}
+
 /// One catalogue entry as the browser needs it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EffectCatalogEntryView {
@@ -460,5 +468,26 @@ mod preset_tests {
             "{}",
             views[0].summary
         );
+    }
+}
+
+impl ProjectHostHandle {
+    /// Every lookup table stored beside this project.
+    ///
+    /// The folder is part of the project, so the list travels from the host that
+    /// knows the path rather than from a UI guess at the file location.
+    pub fn list_luts(&self) -> Vec<ProjectLutView> {
+        let Some(path) = self.host.project_path() else {
+            return Vec::new();
+        };
+        or_core::LutLibrary::beside_project(&path)
+            .list()
+            .into_iter()
+            .map(|stored| ProjectLutView {
+                name: stored.name,
+                size: stored.size as u32,
+                is_3d: stored.is_3d,
+            })
+            .collect()
     }
 }

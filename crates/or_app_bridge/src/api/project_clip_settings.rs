@@ -155,6 +155,44 @@ impl ProjectHostHandle {
             }
             visual.curves = (!curves.is_identity()).then_some(curves);
         }
+        if settings.update_lut {
+            // A table is stored beside the project and referenced by name, so a
+            // reference to a name the folder does not hold would render ungraded
+            // while the panel showed a name — refused here, where the message can
+            // say where to put the file.
+            let name = settings.lut_name.trim();
+            if name.is_empty() || name == "none" {
+                visual.lut = None;
+            } else {
+                let library =
+                    match self.host.project_path() {
+                        Some(path) => or_core::LutLibrary::beside_project(&path),
+                        None => return action_error(ProjectBridgeError {
+                            code: "LUT_STORAGE".to_owned(),
+                            message:
+                                "this project has no file on disk, so it has no lut folder to read"
+                                    .to_owned(),
+                        }),
+                    };
+                if let Err(error) = library.load(name) {
+                    return action_error(ProjectBridgeError {
+                        code: error.code().to_owned(),
+                        message: error.message(),
+                    });
+                }
+                let reference = or_core::LutReference {
+                    name: name.to_owned(),
+                    amount_basis_points: settings.lut_amount_basis_points,
+                };
+                if !reference.is_valid() {
+                    return action_error(ProjectBridgeError {
+                        code: "INVALID_LUT".to_owned(),
+                        message: "the table intensity must be between 0 and 100%".to_owned(),
+                    });
+                }
+                visual.lut = Some(reference);
+            }
+        }
         if settings.update_chroma_key {
             // An inert key (no similarity, no smoothness) is the user asking for
             // none, which is what clearing it means.

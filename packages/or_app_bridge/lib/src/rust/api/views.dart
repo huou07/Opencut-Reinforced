@@ -1406,6 +1406,15 @@ class ProjectTimelineVisualSettingsView {
   /// Whether an update writes the curve set at all, so a caller that only
   /// moves a crop does not blank a grade it never meant to touch.
   final bool updateCurves;
+
+  /// The lookup table this clip names, empty for none, and how much of it.
+  final String lutName;
+  final int lutAmountBasisPoints;
+
+  /// Whether an update writes the table reference at all. A name the project's
+  /// folder does not hold is refused rather than stored, so a reference is
+  /// never a grade that silently renders ungraded.
+  final bool updateLut;
   final int brightnessAmountMilli;
   final int contrastAmountMilli;
   final int saturationAmountMilli;
@@ -1506,6 +1515,9 @@ class ProjectTimelineVisualSettingsView {
     required this.curveGreen,
     required this.curveBlue,
     required this.updateCurves,
+    required this.lutName,
+    required this.lutAmountBasisPoints,
+    required this.updateLut,
     required this.brightnessAmountMilli,
     required this.contrastAmountMilli,
     required this.saturationAmountMilli,
@@ -1582,6 +1594,9 @@ class ProjectTimelineVisualSettingsView {
       curveGreen.hashCode ^
       curveBlue.hashCode ^
       updateCurves.hashCode ^
+      lutName.hashCode ^
+      lutAmountBasisPoints.hashCode ^
+      updateLut.hashCode ^
       brightnessAmountMilli.hashCode ^
       contrastAmountMilli.hashCode ^
       saturationAmountMilli.hashCode ^
@@ -1660,6 +1675,9 @@ class ProjectTimelineVisualSettingsView {
           curveGreen == other.curveGreen &&
           curveBlue == other.curveBlue &&
           updateCurves == other.updateCurves &&
+          lutName == other.lutName &&
+          lutAmountBasisPoints == other.lutAmountBasisPoints &&
+          updateLut == other.updateLut &&
           brightnessAmountMilli == other.brightnessAmountMilli &&
           contrastAmountMilli == other.contrastAmountMilli &&
           saturationAmountMilli == other.saturationAmountMilli &&

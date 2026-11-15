@@ -285,6 +285,7 @@ mod desktop {
         fn handle_export_request(
             &self,
             session: &ProjectSession,
+            project_path: Option<&std::path::Path>,
             request: ExportRequest,
         ) -> ExportResponse {
             match request {
@@ -346,7 +347,7 @@ mod desktop {
                             ),
                         );
                     }
-                    let program = match load_program_from_session(session) {
+                    let program = match load_program_from_session(session, project_path) {
                         Ok(program) => Arc::new(program),
                         Err(error) => {
                             return ExportResponse::failure(error.code, error.message);
@@ -1671,7 +1672,7 @@ mod desktop {
                                             canvas.width(),
                                         )
                                     });
-                            let pixels = or_render::process_visual_rgba_graded(
+                            let pixels = or_render::process_visual_rgba_fully_graded(
                                 rgba.descriptor().width(),
                                 rgba.descriptor().height(),
                                 rgba.pixels(),
@@ -1680,6 +1681,9 @@ mod desktop {
                                 &transitions,
                                 frame_scale,
                                 live_curves,
+                                clip.lut
+                                    .as_ref()
+                                    .map(|(lut, amount)| (lut.as_ref(), *amount)),
                             )
                             .map_err(|error| {
                                 PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
@@ -1797,34 +1801,45 @@ mod desktop {
                 )?;
                 let ink = rasterized.bounds;
                 let curves = clip.curves.as_ref().filter(|curves| !curves.is_identity());
-                let processed =
-                    if clip.effects.is_empty() && transitions.is_empty() && curves.is_none() {
-                        (pixels, Some(rasterized.id), ink)
-                    } else {
-                        let processed = or_render::process_visual_rgba_graded(
-                            width,
-                            height,
-                            &pixels,
-                            &clip.effects,
-                            clip.bypassed,
-                            &transitions,
-                            text_scale,
-                            curves,
-                        )
-                        .map_err(|error| {
-                            PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
+                // A text clip carries the same grade a video clip does, so the
+                // table has to run here too: the compiler caught this one by
+                // finding a field nothing read.
+                let lut = clip
+                    .lut
+                    .as_ref()
+                    .map(|(lut, amount)| (lut.as_ref(), *amount));
+                let processed = if clip.effects.is_empty()
+                    && transitions.is_empty()
+                    && curves.is_none()
+                    && lut.is_none()
+                {
+                    (pixels, Some(rasterized.id), ink)
+                } else {
+                    let processed = or_render::process_visual_rgba_fully_graded(
+                        width,
+                        height,
+                        &pixels,
+                        &clip.effects,
+                        clip.bypassed,
+                        &transitions,
+                        text_scale,
+                        curves,
+                        lut,
+                    )
+                    .map_err(|error| {
+                        PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
+                    })?;
+                    processed_bytes = processed_bytes
+                        .checked_add(processed.len())
+                        .filter(|bytes| *bytes <= MAX_VISUAL_PROCESS_BYTES)
+                        .ok_or_else(|| {
+                            PreviewError::new(
+                                "VISUAL_PROCESS_LIMIT",
+                                "active video and text effects exceed the preview memory limit",
+                            )
                         })?;
-                        processed_bytes = processed_bytes
-                            .checked_add(processed.len())
-                            .filter(|bytes| *bytes <= MAX_VISUAL_PROCESS_BYTES)
-                            .ok_or_else(|| {
-                                PreviewError::new(
-                                    "VISUAL_PROCESS_LIMIT",
-                                    "active video and text effects exceed the preview memory limit",
-                                )
-                            })?;
-                        (Arc::from(processed), None, ink)
-                    };
+                    (Arc::from(processed), None, ink)
+                };
                 text_pixels.push(processed);
             }
             or_render::trace::record_at("text_raster", trace_text_raster);
@@ -1957,9 +1972,10 @@ mod desktop {
         fn handle_export_request(
             &self,
             session: &ProjectSession,
+            project_path: Option<&std::path::Path>,
             request: ExportRequest,
         ) -> ExportResponse {
-            PreviewRuntime::handle_export_request(self, session, request)
+            PreviewRuntime::handle_export_request(self, session, project_path, request)
         }
     }
 
@@ -2255,6 +2271,7 @@ mod desktop {
                 .curves
                 .as_ref()
                 .is_some_and(|curves| !curves.is_identity())
+            || clip.lut.as_ref().is_some_and(|(_, amount)| *amount > 0)
     }
 
     fn clip_covers_output(clip: &VideoClip) -> bool {
@@ -2278,6 +2295,7 @@ mod desktop {
             && clip.mask.is_none_or(|mask| mask.is_identity())
             // A chroma key removes pixels by colour, which a copy cannot do.
             && clip.chroma_key.is_none_or(|key| key.removes_nothing())
+            && clip.lut.as_ref().is_none_or(|(_, amount)| *amount == 0)
             // Tone curves reshape every level, which a copy cannot do. This is
             // the same class as the mask and the key: a new per-layer decision is
             // not implemented until every shortcut that skips the processor has
@@ -2455,6 +2473,7 @@ mod desktop {
                 mask: None,
                 chroma_key: None,
                 curves: None,
+                lut: None,
                 animation: ClipAnimation::default(),
                 effects: Vec::new(),
                 bypassed: 0,
@@ -2541,6 +2560,32 @@ mod desktop {
         }
 
         #[test]
+        fn a_looked_up_layer_never_takes_the_direct_path() {
+            // Both shortcuts return the source frame untouched, so a clip carrying
+            // a table would export ungraded while the inspector named the table —
+            // the fourth time this defect shape has appeared.
+            let mut clip = video_clip(BlendMode::Normal);
+            let table = std::sync::Arc::new(
+                or_core::Lut::parse_cube("LUT_1D_SIZE 2\n1 1 1\n0 0 0\n").expect("valid"),
+            );
+            clip.lut = Some((std::sync::Arc::clone(&table), or_core::LutReference::FULL));
+            assert!(
+                !clip_covers_output(&clip),
+                "a looked-up clip would skip the processor and draw the source"
+            );
+            assert!(
+                rgba_frame_needs_processing(&clip, &[]),
+                "a looked-up clip with no effects still has work to do"
+            );
+            // Full transparency is the identity, and must keep the fast path.
+            clip.lut = Some((table, 0));
+            assert!(clip_covers_output(&clip));
+            assert!(!rgba_frame_needs_processing(&clip, &[]));
+            clip.lut = None;
+            assert!(clip_covers_output(&clip));
+        }
+
+        #[test]
         fn a_blended_layer_never_takes_the_direct_path() {
             for mode in BlendMode::ALL {
                 if mode == BlendMode::Normal {
@@ -2594,6 +2639,7 @@ mod desktop {
                     mask: None,
                     chroma_key: None,
                     curves: None,
+                    lut: None,
                     animation: ClipAnimation::default(),
                     effects: Vec::new(),
                     bypassed: 0,
@@ -2660,6 +2706,7 @@ mod desktop {
                 mask: None,
                 chroma_key: None,
                 curves: None,
+                lut: None,
                 animation: ClipAnimation::default(),
                 effects: Vec::new(),
                 bypassed: 0,
@@ -2680,6 +2727,7 @@ mod desktop {
                 mask: None,
                 chroma_key: None,
                 curves: None,
+                lut: None,
                 animation: ClipAnimation::default(),
                 effects: Vec::new(),
                 bypassed: 0,
@@ -2781,6 +2829,8 @@ mod desktop {
         /// Tone curves shaped for this layer, applied after the effect stack and
         /// before any transition blends.
         curves: Option<or_core::ToneCurves>,
+        /// A lookup table applied to this layer, and how much of it.
+        lut: Option<(std::sync::Arc<or_core::Lut>, u16)>,
         animation: ClipAnimation,
         effects: Vec<EffectReference>,
         /// Bit `n` set means `effects[n]` is switched off. Kept beside the stack
@@ -2864,6 +2914,7 @@ mod desktop {
         pub(super) mask: Option<Mask>,
         pub(super) chroma_key: Option<ChromaKey>,
         pub(super) curves: Option<or_core::ToneCurves>,
+        pub(super) lut: Option<(std::sync::Arc<or_core::Lut>, u16)>,
         pub(super) animation: ClipAnimation,
         pub(super) effects: Vec<EffectReference>,
         pub(super) bypassed: u32,
@@ -2972,24 +3023,51 @@ mod desktop {
         host: &LiveProjectHost,
         key: ProgramKey,
     ) -> Result<PreviewProgram, PreviewError> {
-        load_program_with_query(key, |request| query(host, request))
+        let tables = load_lut_tables(host.project_path().as_deref());
+        load_program_with_query(key, tables, |request| query(host, request))
     }
 
-    fn load_program_from_session(session: &ProjectSession) -> Result<PreviewProgram, PreviewError> {
+    fn load_program_from_session(
+        session: &ProjectSession,
+        project_path: Option<&std::path::Path>,
+    ) -> Result<PreviewProgram, PreviewError> {
         let key = ProgramKey {
             project_id: session.project_id(),
             project_instance_id: session.project_instance_id(),
             revision: session.project_revision(),
         };
-        load_program_with_query(key, |request| {
+        let tables = load_lut_tables(project_path);
+        load_program_with_query(key, tables, |request| {
             session
                 .execute_query(request)
                 .map_err(|error| PreviewError::new("PREVIEW_QUERY_FAILED", error.to_string()))
         })
     }
 
+    /// Reads every table the project's folder holds, once per program.
+    ///
+    /// A table that no longer parses is skipped: the clip that names it renders
+    /// ungraded rather than the whole program failing to load, which is the
+    /// difference between one missing grade and a project that will not open.
+    fn load_lut_tables(
+        project_path: Option<&std::path::Path>,
+    ) -> HashMap<String, std::sync::Arc<or_core::Lut>> {
+        let Some(project_path) = project_path else {
+            return HashMap::new();
+        };
+        let library = or_core::LutLibrary::beside_project(project_path);
+        let mut tables = HashMap::new();
+        for stored in library.list() {
+            if let Ok(lut) = library.load(&stored.name) {
+                tables.insert(stored.name, std::sync::Arc::new(lut));
+            }
+        }
+        tables
+    }
+
     fn load_program_with_query(
         key: ProgramKey,
+        lut_tables: HashMap<String, std::sync::Arc<or_core::Lut>>,
         mut query_request: impl FnMut(QueryEnvelope) -> Result<QueryResult, PreviewError>,
     ) -> Result<PreviewProgram, PreviewError> {
         let mut media_sources = HashMap::new();
@@ -3094,6 +3172,7 @@ mod desktop {
                     &media_dimensions,
                     &media_with_audio,
                     &media_packed_rgb,
+                    &lut_tables,
                 )?;
             }
         }
@@ -3115,6 +3194,23 @@ mod desktop {
             text_clips,
             audio_clips,
         })
+    }
+
+    /// Resolves a clip's LUT reference against the project's own tables.
+    ///
+    /// The table is shared through an `Arc` because a project with forty graded
+    /// clips holds one table, not forty copies of a 3 MB cube.
+    fn resolve_lut(
+        tables: &HashMap<String, std::sync::Arc<or_core::Lut>>,
+        reference: Option<&or_core::LutReference>,
+    ) -> Option<(std::sync::Arc<or_core::Lut>, u16)> {
+        let reference = reference?;
+        if reference.is_inert() {
+            return None;
+        }
+        tables
+            .get(&reference.name)
+            .map(|lut| (std::sync::Arc::clone(lut), reference.amount_basis_points))
     }
 
     fn list_clips(
@@ -3163,6 +3259,7 @@ mod desktop {
         media_dimensions: &HashMap<MediaId, (u32, u32)>,
         media_with_audio: &HashSet<MediaId>,
         media_packed_rgb: &HashSet<MediaId>,
+        lut_tables: &HashMap<String, std::sync::Arc<or_core::Lut>>,
     ) -> Result<(), PreviewError> {
         let end = clip
             .timeline_start
@@ -3204,6 +3301,7 @@ mod desktop {
                     mask: settings.mask,
                     chroma_key: settings.chroma_key,
                     curves: settings.curves,
+                    lut: resolve_lut(lut_tables, settings.lut.as_ref()),
                     animation: settings.animation,
                     effects: settings.effects,
                     bypassed: settings.bypassed,
@@ -3256,6 +3354,7 @@ mod desktop {
                     mask: settings.mask,
                     chroma_key: settings.chroma_key,
                     curves: settings.curves,
+                    lut: resolve_lut(lut_tables, settings.lut.as_ref()),
                     animation: settings.animation,
                     effects: settings.effects,
                     bypassed: settings.bypassed,
@@ -5846,6 +5945,7 @@ mod desktop {
                 mask: None,
                 chroma_key: None,
                 curves: None,
+                lut: None,
                 animation: ClipAnimation::default(),
                 effects,
                 bypassed,
@@ -6268,7 +6368,7 @@ mod desktop {
             let (project, clip_id) = video_with_sound_project();
             let mut session = ProjectSession::open(project);
             assert_eq!(
-                load_program_from_session(&session)
+                load_program_from_session(&session, None)
                     .unwrap()
                     .audio_clips
                     .len(),
@@ -6277,7 +6377,7 @@ mod desktop {
             );
 
             set_reversed(&mut session, clip_id, true);
-            let program = load_program_from_session(&session).unwrap();
+            let program = load_program_from_session(&session, None).unwrap();
             assert!(
                 program.audio_clips.is_empty(),
                 "a reversed clip played its soundtrack forwards; the program still holds {} audio clip(s)",
@@ -6291,7 +6391,7 @@ mod desktop {
             assert!(program.video_clips[0].reversed, "the picture must reverse");
 
             set_reversed(&mut session, clip_id, false);
-            let restored = load_program_from_session(&session).unwrap();
+            let restored = load_program_from_session(&session, None).unwrap();
             assert_eq!(
                 restored.audio_clips.len(),
                 1,
@@ -6330,7 +6430,7 @@ mod desktop {
                 ))
                 .unwrap();
             assert_eq!(
-                load_program_from_session(&session)
+                load_program_from_session(&session, None)
                     .unwrap()
                     .audio_clips
                     .len(),
@@ -6338,7 +6438,7 @@ mod desktop {
             );
             set_reversed(&mut session, clip_id, true);
             assert!(
-                load_program_from_session(&session)
+                load_program_from_session(&session, None)
                     .unwrap()
                     .audio_clips
                     .is_empty(),
@@ -6354,7 +6454,7 @@ mod desktop {
             let mut session = ProjectSession::open(project);
             set_reversed(&mut session, clip_id, true);
             assert!(
-                load_program_from_session(&session)
+                load_program_from_session(&session, None)
                     .unwrap()
                     .audio_clips
                     .is_empty()
@@ -6367,7 +6467,7 @@ mod desktop {
                 ))
                 .unwrap();
             assert_eq!(
-                load_program_from_session(&session)
+                load_program_from_session(&session, None)
                     .unwrap()
                     .audio_clips
                     .len(),
@@ -6382,7 +6482,7 @@ mod desktop {
                 ))
                 .unwrap();
             assert!(
-                load_program_from_session(&session)
+                load_program_from_session(&session, None)
                     .unwrap()
                     .audio_clips
                     .is_empty(),
@@ -6452,7 +6552,7 @@ mod desktop {
             let project = late_source_project();
             assert_eq!(project.media_items().len(), 66);
             let session = ProjectSession::open(project);
-            let mut program = load_program_from_session(&session).unwrap();
+            let mut program = load_program_from_session(&session, None).unwrap();
             assert_eq!(
                 program.active_saf_sources(RationalTime::ZERO).unwrap(),
                 ["content://dev.opencut.fixture/document/clip-65"]
@@ -6476,7 +6576,7 @@ mod desktop {
                     .unwrap()
                     .is_empty()
             );
-            let mut second = load_program_from_session(&session)
+            let mut second = load_program_from_session(&session, None)
                 .unwrap()
                 .video_clips
                 .remove(0);
@@ -6485,9 +6585,11 @@ mod desktop {
             )
             .unwrap();
             program.video_clips.push(second);
-            program
-                .video_clips
-                .extend(load_program_from_session(&session).unwrap().video_clips);
+            program.video_clips.extend(
+                load_program_from_session(&session, None)
+                    .unwrap()
+                    .video_clips,
+            );
             assert_eq!(
                 program.active_saf_sources(RationalTime::ZERO).unwrap(),
                 [
@@ -6501,9 +6603,9 @@ mod desktop {
         #[test]
         fn source_budget_counts_simultaneously_active_sources() {
             let session = ProjectSession::open(late_source_project());
-            let mut program = load_program_from_session(&session).unwrap();
+            let mut program = load_program_from_session(&session, None).unwrap();
             for index in 0..64 {
-                let mut clip = load_program_from_session(&session)
+                let mut clip = load_program_from_session(&session, None)
                     .unwrap()
                     .video_clips
                     .remove(0);
@@ -6833,6 +6935,7 @@ mod desktop {
                     mask: None,
                     chroma_key: None,
                     curves: None,
+                    lut: None,
                     animation: ClipAnimation::default(),
                     effects: Vec::new(),
                     bypassed: 0,
@@ -7374,6 +7477,7 @@ mod desktop {
                     mask: None,
                     chroma_key: None,
                     curves: None,
+                    lut: None,
                     animation: ClipAnimation {
                         opacity_basis_points: or_core::KeyframeTrack {
                             keyframes: vec![
@@ -7761,6 +7865,7 @@ mod desktop {
                     mask: None,
                     chroma_key: None,
                     curves: None,
+                    lut: None,
                     animation: animation.clone(),
                     effects: Vec::new(),
                     bypassed: 0,
@@ -7780,6 +7885,7 @@ mod desktop {
                         mask: None,
                         chroma_key: None,
                         curves: None,
+                        lut: None,
                         animation: ClipAnimation::default(),
                         effects: Vec::new(),
                         bypassed: 0,
@@ -7958,8 +8064,13 @@ mod desktop {
             // saved, so a benchmark cannot touch the project it measures.
             let file_session =
                 or_core::ProjectFileSession::open(&project_path).expect("project opens");
-            let program =
-                Arc::new(load_program_from_session(file_session.session()).expect("program loads"));
+            let program = Arc::new(
+                load_program_from_session(
+                    file_session.session(),
+                    Some(file_session.project_path()),
+                )
+                .expect("program loads"),
+            );
             let rate = program.frame_rate.expect("sequence frame rate");
             let content_end = program.content_end.expect("content end");
             let mut frames = rate.frame_index_ceil(content_end).expect("frame count");
@@ -8348,8 +8459,13 @@ mod desktop {
             }
             let file_session =
                 or_core::ProjectFileSession::open(&project_path).expect("project opens");
-            let program =
-                Arc::new(load_program_from_session(file_session.session()).expect("program loads"));
+            let program = Arc::new(
+                load_program_from_session(
+                    file_session.session(),
+                    Some(file_session.project_path()),
+                )
+                .expect("program loads"),
+            );
             let content_end = program.content_end.expect("content end");
             let budgets = RuntimeBudgets::new(
                 BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
@@ -8494,6 +8610,7 @@ mod desktop {
         fn handle_export_request(
             &self,
             _session: &ProjectSession,
+            _project_path: Option<&std::path::Path>,
             _request: ExportRequest,
         ) -> ExportResponse {
             ExportResponse::failure(
@@ -8541,6 +8658,7 @@ mod text_scissor_tests {
             mask: None,
             chroma_key: None,
             curves: None,
+            lut: None,
             animation: ClipAnimation::default(),
             effects: Vec::<EffectReference>::new(),
             bypassed: 0,

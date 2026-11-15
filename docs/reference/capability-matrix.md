@@ -65,8 +65,8 @@ Classification:
 | Saved effect presets | EXISTING_GOOD | `or_core::EffectPreset`, `or effects presets`, `--preset`, inspector SAVED LOOKS | a look carries the grade, the bypasses and the blend mode and never the framing; one store at `~/.or/presets`, atomic writes, refused rather than repaired. Evidence: `docs/evidence/2026-11-16/effect-presets.md` |
 | Favourites and recents | **MISSING** | — | a look can be saved, applied and deleted; nothing ranks what someone reaches for most |
 | Tone curves (master + RGB, monotone, ordered) | EXISTING_GOOD | `or_core::ToneCurve`, `--curve-*`, inspector TONE CURVES | points not a table; no overshoot; master before channel; after the stack, before transitions; identity stored as absent. Evidence: `docs/evidence/2026-11-16/tone-curves.md` |
-| Color grading workspace (wheels, scopes, LUT) | **MISSING** | — | curves are a text field, not a graph; no wheels, no scopes, no `.cube` |
-| LUT 1D/3D, `.cube` | **MISSING** | — | |
+| Color grading workspace (wheels, scopes) | **MISSING** | — | curves and `.cube` tables exist but read as text fields and a dropdown: no graph editor, no colour wheels, no histogram/waveform/vectorscope |
+| LUT 1D/3D, `.cube` | **EXISTING_GOOD** | or_core `Lut`/`LutLibrary`, renderer `apply_lut`, CLI `or lut`, inspector LOOKUP TABLE | 1D ramps and trilinear 3D cubes, stored in `<project>.or-luts/` and referenced by name; domain 0..1 only; order effects → curves → table → transitions; journey `lut-look.json` |
 | Glow/bloom, film grain | **MISSING** | — | |
 | Stylize (glitch, pixelate, edge, sketch, VHS) | **MISSING** | — | posterize only |
 | Blur variants (directional, radial, zoom) | **MISSING** | — | only isotropic gaussian |
@@ -148,7 +148,7 @@ Classification:
 |---|---|---|---|
 | 1 | Typed effect graph with scope and versioning | MISSING | every later feature writes into it; bypass already works as a per-entry bit |
 | 2 | Adjustment layers and per-pixel matte export | PARTIAL | the three compositing primitives are done: blend modes (ten, with a compositor pass and a parity lane), masks (rectangle/ellipse, feather, rotation, inversion) and a chroma key with spill. What remains is the scope that makes an adjustment layer affect the layers under it rather than being one more clip, and an alpha channel in the delivered file. Evidence: `docs/evidence/2026-11-15/blend-modes.md`, `masks.md`, `chroma-key.md` |
-| 3 | Colour grading: curves, wheels, scopes, LUT | PARTIAL | exposure/temperature/tint/vibrance/hue/vignette/sharpen/posterize are done and in the panel; what is missing is the grading workspace and `.cube` |
+| 3 | Colour grading: curves, wheels, scopes, LUT | PARTIAL | exposure/temperature/tint/vibrance/hue/vignette/sharpen/posterize, tone curves and `.cube` tables are done and in the panel; what is missing is the grading workspace itself — graph editor, wheels, scopes |
 | 4 | Audio graph: buses, routing, metering, reverb/delay, automation | PARTIAL | clip DSP (gate → EQ → compressor), track gain/pan and ducking are done and in the panel; buses, metering and time-based effects are not |
 | 5 | Transition library: movement, light and creative families | PARTIAL | ten kinds ship; push and glitch exist, but whip pan, light leak, film burn, morph and image-mask wipes do not |
 | 6 | Effect library UX (browser, search, categories, presets) | PARTIAL | the browser, search, categories and swatches are done and journey-tested (`scripts/ui_scenarios/effect-library.json`), and saved presets are done (`docs/evidence/2026-11-16/effect-presets.md`, `scripts/ui_scenarios/effect-preset.json`). Favourites and recents are not |

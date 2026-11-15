@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'project.dart';
 
 // These functions are ignored because they are not marked as `pub`: `entry_view`, `failed`, `preset_values`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// The catalogue, filtered by a query, a category and a target.
 ///
@@ -292,4 +292,29 @@ class EffectPreviewView {
           png == other.png &&
           width == other.width &&
           height == other.height;
+}
+
+/// One table as the inspector names it.
+class ProjectLutView {
+  final String name;
+  final int size;
+  final bool is3D;
+
+  const ProjectLutView({
+    required this.name,
+    required this.size,
+    required this.is3D,
+  });
+
+  @override
+  int get hashCode => name.hashCode ^ size.hashCode ^ is3D.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectLutView &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          size == other.size &&
+          is3D == other.is3D;
 }

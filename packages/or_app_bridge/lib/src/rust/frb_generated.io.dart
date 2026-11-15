@@ -271,6 +271,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ProjectKeyframeView> dco_decode_list_project_keyframe_view(dynamic raw);
 
   @protected
+  List<ProjectLutView> dco_decode_list_project_lut_view(dynamic raw);
+
+  @protected
   List<ProjectMediaItemView> dco_decode_list_project_media_item_view(
     dynamic raw,
   );
@@ -444,6 +447,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectKeyframeView dco_decode_project_keyframe_view(dynamic raw);
+
+  @protected
+  ProjectLutView dco_decode_project_lut_view(dynamic raw);
 
   @protected
   ProjectMediaItemView dco_decode_project_media_item_view(dynamic raw);
@@ -905,6 +911,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ProjectLutView> sse_decode_list_project_lut_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ProjectMediaItemView> sse_decode_list_project_media_item_view(
     SseDeserializer deserializer,
   );
@@ -1138,6 +1149,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectKeyframeView sse_decode_project_keyframe_view(
     SseDeserializer deserializer,
   );
+
+  @protected
+  ProjectLutView sse_decode_project_lut_view(SseDeserializer deserializer);
 
   @protected
   ProjectMediaItemView sse_decode_project_media_item_view(
@@ -1707,6 +1721,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_project_lut_view(
+    List<ProjectLutView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_project_media_item_view(
     List<ProjectMediaItemView> self,
     SseSerializer serializer,
@@ -1982,6 +2002,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_keyframe_view(
     ProjectKeyframeView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_lut_view(
+    ProjectLutView self,
     SseSerializer serializer,
   );
 

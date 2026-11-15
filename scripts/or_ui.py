@@ -249,7 +249,7 @@ def stage_fixtures(payload: dict, report_dir: Path) -> None:
         # `recovery:` stages the sidecar a crashed session leaves beside its
         # project; both need staging because the app still reads them from disk.
         prefix = next(
-            (name for name in ("input:", "recovery:", "copy:") if text.startswith(name)),
+            (name for name in ("input:", "recovery:", "lut:", "copy:") if text.startswith(name)),
             "copy:",
         )
         if text.startswith(prefix):

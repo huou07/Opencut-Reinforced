@@ -492,6 +492,9 @@ class RustProjectGateway implements ProjectGateway {
         curveGreen: settings.curveGreen,
         curveBlue: settings.curveBlue,
         updateCurves: settings.updateCurves,
+        lutName: settings.lutName,
+        lutAmountBasisPoints: settings.lutAmountBasisPoints,
+        updateLut: settings.updateLut,
         brightnessAmountMilli: settings.brightnessAmountMilli,
         contrastAmountMilli: settings.contrastAmountMilli,
         saturationAmountMilli: settings.saturationAmountMilli,
@@ -582,6 +585,9 @@ class RustProjectGateway implements ProjectGateway {
         curveGreen: settings.curveGreen,
         curveBlue: settings.curveBlue,
         updateCurves: settings.updateCurves,
+        lutName: settings.lutName,
+        lutAmountBasisPoints: settings.lutAmountBasisPoints,
+        updateLut: settings.updateLut,
         brightnessAmountMilli: settings.brightnessAmountMilli,
         contrastAmountMilli: settings.contrastAmountMilli,
         saturationAmountMilli: settings.saturationAmountMilli,
@@ -2209,10 +2215,17 @@ class RustProjectGateway implements ProjectGateway {
   };
 }
 
-class _RustProjectSession implements ProjectSessionHandle, ProjectPresetHandle {
+class _RustProjectSession
+    implements ProjectSessionHandle, ProjectPresetHandle, ProjectLutHandle {
   const _RustProjectSession(this.host);
 
   final rust.ProjectHostHandle host;
+
+  @override
+  Future<List<String>> listLuts() async {
+    final listing = await host.listLuts();
+    return listing.map((lut) => lut.name).toList(growable: false);
+  }
 
   @override
   Future<ProjectPresetSave> savePreset({

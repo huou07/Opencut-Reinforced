@@ -1,0 +1,155 @@
+{
+  "name": "lut-look",
+  "harness": "or_ui",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "budget_ms": 600000,
+  "fixtures": [
+    "lut:crates/or_core/tests/fixtures/warm-film.cube",
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Saved looks"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Import a video",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-visual-lut"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -320,
+      "steps": 30
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-visual-lut"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "warm-film"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "inspector-visual-lut-strength"
+      }
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-visual-apply"
+      },
+      "scroll": "inspector-scroll",
+      "dy": 300,
+      "steps": 30
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-visual-apply"
+      }
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 60000
+    },
+    {
+      "op": "expect_file_json",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.lut.name",
+      "value": "warm-film"
+    },
+    {
+      "op": "expect_file_json",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.lut.amount_basis_points",
+      "value": "10000"
+    }
+  ],
+  "description": "Applies a .cube lookup table stored beside the project through the inspector's LOOKUP TABLE section, saves, and reads the table's name and strength back out of the project file. A passing run means a person can grade a clip with a table they dropped next to the project without a CLI, that the table survives the app reading it back from disk, and that the picker lists the folder the engine reads rather than a path the UI guessed.",
+  "hosts": [
+    "macos",
+    "linux",
+    "windows"
+  ]
+}

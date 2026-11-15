@@ -2448,6 +2448,16 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
             .chroma_key
             .map_or(5_000, |key| key.spill_basis_points),
         update_chroma_key: false,
+        lut_name: settings
+            .lut
+            .as_ref()
+            .map(|lut| lut.name.clone())
+            .unwrap_or_default(),
+        lut_amount_basis_points: settings
+            .lut
+            .as_ref()
+            .map_or(or_core::LutReference::FULL, |lut| lut.amount_basis_points),
+        update_lut: false,
         curve_master: format_curve(settings.curves.as_ref().map(|curves| &curves.master)),
         curve_red: format_curve(settings.curves.as_ref().map(|curves| &curves.red)),
         curve_green: format_curve(settings.curves.as_ref().map(|curves| &curves.green)),
@@ -3164,6 +3174,7 @@ mod tests {
         fn handle_export_request(
             &self,
             _session: &or_core::ProjectSession,
+            _project_path: Option<&std::path::Path>,
             _request: ExportRequest,
         ) -> ExportResponse {
             ExportResponse::failure("UNUSED_TEST_HANDLER", "export is unused in this test")

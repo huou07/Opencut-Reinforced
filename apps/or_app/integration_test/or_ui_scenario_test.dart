@@ -1613,19 +1613,31 @@ class _FixturePicker extends FileSelectorProjectPicker {
     String? copied;
     String? projectFixture;
     String? recoveryFixture;
+    // A `.cube` is not media and not a project: it belongs in the project's own
+    // lut folder, which is where the engine looks for the table a clip names.
+    final lutFixtures = <String>[];
     for (final fixture in fixtures) {
       // `copy:` is the media an import picks; `input:` is the file a companion
       // job's dialog answers, which may be a video rather than a scene;
       // `recovery:` is the sidecar a crashed session leaves beside its project.
       final isInput = fixture.startsWith('input:');
       final isRecovery = fixture.startsWith('recovery:');
-      if (!fixture.startsWith('copy:') && !isInput && !isRecovery) continue;
-      final prefix = isRecovery ? 'recovery:' : (isInput ? 'input:' : 'copy:');
+      final isLut = fixture.startsWith('lut:');
+      if (!fixture.startsWith('copy:') && !isInput && !isRecovery && !isLut) {
+        continue;
+      }
+      final prefix = isLut
+          ? 'lut:'
+          : (isRecovery ? 'recovery:' : (isInput ? 'input:' : 'copy:'));
       final source = _fixtureSource(fixture.substring(prefix.length));
       if (!source.existsSync()) continue;
       // A copied `.orproj` fixture is the project the scenario opens; it lives
       // in the scenario directory so a save writes there, not into the
       // repository fixture.
+      if (isLut) {
+        lutFixtures.add(source.path);
+        continue;
+      }
       if (isRecovery) {
         recoveryFixture ??= source.path;
         continue;
@@ -1674,6 +1686,14 @@ class _FixturePicker extends FileSelectorProjectPicker {
     // under the project's own name is what a real crash leaves on disk.
     if (recoveryFixture != null) {
       File(recoveryFixture).copySync('${directory.path}/.scenario.orproj.or-recovery');
+    }
+    if (lutFixtures.isNotEmpty) {
+      final folder = Directory('${directory.path}/.scenario.or-luts')
+        ..createSync(recursive: true);
+      for (final lut in lutFixtures) {
+        final name = lut.split(Platform.pathSeparator).last;
+        File(lut).copySync('${folder.path}/$name');
+      }
     }
   }
 

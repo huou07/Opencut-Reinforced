@@ -234,6 +234,20 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     if (_catalog.isNotEmpty) return;
     try {
       final entries = await rust.listEffects(query: '');
+      final ProjectLutHandle? luts =
+          widget.session is ProjectLutHandle
+              ? widget.session! as ProjectLutHandle
+              : null;
+      if (luts != null) {
+        final names = await luts.listLuts();
+        if (mounted) {
+          setState(() {
+            _lutNames
+              ..clear()
+              ..addAll(names);
+          });
+        }
+      }
       if (!mounted) return;
       setState(() => _catalog = entries);
     } catch (_) {
@@ -283,6 +297,15 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// Whether the next apply writes the curve set. A panel that only moved a crop
   /// must not blank a grade it never mentioned.
   bool _updateCurves = false;
+
+  /// The lookup table the inspector will write, empty for none. A name the
+  /// project's folder does not hold is refused by the engine, so this field is
+  /// never a grade that silently renders ungraded.
+  String _lutName = '';
+  double _lutPercent = 100;
+  bool _updateLut = false;
+  /// The tables this project's folder holds, for the chooser.
+  final List<String> _lutNames = [];
 
   @override
   void initState() {
@@ -752,6 +775,9 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _blend = settings.blend;
     _mask = settings.mask;
     _chromaKey = settings.chromaKey;
+    _lutName = settings.lutName;
+    _lutPercent = settings.lutAmountBasisPoints / 100;
+    _updateLut = false;
     _curveMaster = settings.curveMaster;
     _curveRed = settings.curveRed;
     _curveGreen = settings.curveGreen;
@@ -926,6 +952,9 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       curveGreen: _curveGreen,
       curveBlue: _curveBlue,
       updateCurves: _updateCurves,
+      lutName: _lutName,
+      lutAmountBasisPoints: (_lutPercent * 100).round(),
+      updateLut: _updateLut,
       brightnessAmountMilli: brightness,
       contrastAmountMilli: contrast,
       saturationAmountMilli: saturation,
@@ -1453,6 +1482,67 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
           _updateCurves = true;
         });
       },
+    );
+  }
+
+  Widget _lutRow() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        DropdownButton<String>(
+          key: const ValueKey('inspector-visual-lut'),
+          value: _lutName.isEmpty ? null : _lutName,
+          hint: const Text('No table'),
+          isExpanded: true,
+          items: [
+            const DropdownMenuItem<String>(value: '', child: Text('No table')),
+            for (final name in _lutNames)
+              DropdownMenuItem<String>(value: name, child: Text(name)),
+          ],
+          onChanged: widget.busy || _saving || _loading || widget.trackLocked
+              ? null
+              : (value) {
+                  setState(() {
+                    _lutName = value ?? '';
+                    _updateLut = true;
+                  });
+                },
+        ),
+        if (_lutName.isNotEmpty) ...[
+          const SizedBox(height: OrSpacing.x1),
+          Row(
+            children: [
+              Expanded(
+                child: Slider(
+                  key: const ValueKey('inspector-visual-lut-strength'),
+                  value: _lutPercent,
+                  max: 100,
+                  divisions: 20,
+                  label: '${_lutPercent.round()}%',
+                  onChanged: widget.busy || _saving || _loading || widget.trackLocked
+                      ? null
+                      : (value) {
+                          setState(() {
+                            _lutPercent = value;
+                            _updateLut = true;
+                          });
+                        },
+                ),
+              ),
+              SizedBox(
+                width: 48,
+                child: Text(
+                  '${_lutPercent.round()}%',
+                  style: TextStyle(
+                    color: OrColors.textMuted,
+                    fontSize: OrType.tinySize,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
     );
   }
 
@@ -2595,6 +2685,26 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   _curveField('curve_green', 'Green'),
                   const SizedBox(height: OrSpacing.x1),
                   _curveField('curve_blue', 'Blue'),
+                  const SizedBox(height: OrSpacing.x3),
+                  Text(
+                    'LOOKUP TABLE',
+                    style: TextStyle(
+                      color: OrColors.textMuted,
+                      fontSize: OrType.tinySize,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  Text(
+                    'A .cube table stored beside this project. Strength 100% is the '
+                    'table itself; the table runs after the curves.',
+                    style: TextStyle(
+                      color: OrColors.textMuted,
+                      fontSize: OrType.tinySize,
+                    ),
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  _lutRow(),
                   const SizedBox(height: OrSpacing.x1),
                   Row(
                     children: [

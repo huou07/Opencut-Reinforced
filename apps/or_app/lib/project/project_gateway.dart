@@ -7,6 +7,12 @@ abstract interface class ProjectSessionHandle {}
 /// A separate interface rather than a method on [ProjectSessionHandle] because
 /// the test doubles only need to be a session, not a store: a fake that had to
 /// implement preset storage would be answering a question no test asked.
+/// The lookup tables stored beside a project.
+abstract interface class ProjectLutHandle {
+  /// Every `.cube` the project's folder holds, sorted by name.
+  Future<List<String>> listLuts();
+}
+
 abstract interface class ProjectPresetHandle {
   /// Saves the clip's current look under a name.
   Future<ProjectPresetSave> savePreset({
@@ -787,6 +793,9 @@ class ProjectTimelineVisualSettings {
     this.curveGreen = '',
     this.curveBlue = '',
     this.updateCurves = false,
+    this.lutName = '',
+    this.lutAmountBasisPoints = 10000,
+    this.updateLut = false,
     this.audio,
   });
 
@@ -796,6 +805,9 @@ class ProjectTimelineVisualSettings {
     curveGreen: '',
     curveBlue: '',
     updateCurves: true,
+    // Reset also drops a lookup table: it is the clip's grade, and a Reset that
+    // leaves a table applied is the same defect as a Reset that leaves a curve.
+    updateLut: true,
     xMilliCanvas: 0,
     yMilliCanvas: 0,
     scaleXMilli: 1000,
@@ -875,6 +887,14 @@ class ProjectTimelineVisualSettings {
   /// Whether this update writes the curve set, so a caller that only moves a
   /// clip does not blank a grade it never mentioned.
   final bool updateCurves;
+
+  /// The lookup table this clip names, empty for none, and how much of it.
+  final String lutName;
+  final int lutAmountBasisPoints;
+
+  /// Whether this update writes the table reference, so a caller editing a crop
+  /// does not clear a grade it never mentioned.
+  final bool updateLut;
   final int brightnessAmountMilli;
   final int contrastAmountMilli;
   final int saturationAmountMilli;
