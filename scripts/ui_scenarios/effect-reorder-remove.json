@@ -1,7 +1,7 @@
 {
-  "name": "effect-stack-order",
+  "name": "effect-reorder-remove",
   "harness": "or_ui",
-  "description": "Adds brightness and contrast, moves contrast in front of brightness, applies and saves, then removes brightness and saves again. Each stage reads the saved project, because removal and reorder are the two arrangements the per-kind value fields cannot express: a journey that only read labels would pass while the file kept the old stack.",
+  "description": "Adds brightness and contrast, moves contrast in front of brightness, applies and saves, removes brightness and saves again. Each stage reads the saved project, because removal and reorder are the two arrangements the per-kind value fields cannot express: a journey that only read labels would pass while the file kept the old stack.",
   "viewport": {
     "width": 1440,
     "height": 900
@@ -142,6 +142,10 @@
       "scroll": "inspector-scroll",
       "dy": -240,
       "steps": 16
+    },
+    {
+      "op": "shot",
+      "name": "stack-before"
     },
     {
       "op": "tap",

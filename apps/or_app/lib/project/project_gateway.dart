@@ -775,9 +775,26 @@ class ProjectTimelineVisualSettings {
       ProjectTimelineEffectKind.contrast,
       ProjectTimelineEffectKind.saturation,
       ProjectTimelineEffectKind.gaussianBlur,
+      // Every effect the panel can write has to be reset, not only the four the
+      // stack started with. A reset that leaves exposure, vibrance or a vignette
+      // in place is a button that says "Reset" and resets most of the clip — the
+      // colour a person just applied survives the thing whose only job is to
+      // remove it.
+      ProjectTimelineEffectKind.exposure,
+      ProjectTimelineEffectKind.temperature,
+      ProjectTimelineEffectKind.tint,
+      ProjectTimelineEffectKind.vibrance,
+      ProjectTimelineEffectKind.vignette,
+      ProjectTimelineEffectKind.sharpen,
+      ProjectTimelineEffectKind.posterize,
+      ProjectTimelineEffectKind.hueRotate,
     },
     updateTransitionIn: true,
     updateTransitionOut: true,
+    // The stack is written whole, so a reset empties it rather than relying on
+    // every value happening to be neutral.
+    updateEffectStack: true,
+    updateEffectBypass: true,
   );
 
   final int xMilliCanvas;
