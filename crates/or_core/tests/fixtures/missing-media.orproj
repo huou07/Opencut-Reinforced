@@ -1,0 +1,142 @@
+{
+  "format": "opencut-reinforced-project",
+  "schema_version": 11,
+  "project": {
+    "id": "566eb239-c8c7-45ff-8bd5-e85ebc8858c8",
+    "revision": 5,
+    "name": "Missing media",
+    "media": [
+      {
+        "id": "36bba3ee-c281-4ff5-9921-4ae2108922cc",
+        "source": {
+          "kind": "local_file",
+          "uri": "file:///private/tmp/missui-media/clip.mp4"
+        },
+        "metadata": {
+          "format_names": [
+            "mov",
+            "mp4",
+            "m4a",
+            "3gp",
+            "3g2",
+            "mj2"
+          ],
+          "duration": {
+            "numerator": 4,
+            "denominator": 1
+          },
+          "file_size_bytes": 8776,
+          "streams": [
+            {
+              "kind": "video",
+              "metadata": {
+                "index": 0,
+                "codec_name": "h264",
+                "width": 640,
+                "height": 360,
+                "pixel_format": "yuv420p",
+                "average_frame_rate": {
+                  "numerator": 30,
+                  "denominator": 1
+                },
+                "duration": {
+                  "numerator": 4,
+                  "denominator": 1
+                }
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "timeline": {
+      "tracks": [
+        {
+          "id": "3c05cb7b-1dc6-4ad7-89c6-62d7f33f7fb3",
+          "kind": "video",
+          "state": {
+            "locked": false,
+            "visible": true,
+            "muted": false,
+            "solo": false
+          },
+          "clips": [
+            {
+              "id": "5355f65a-d635-4039-878a-d2d5d3506234",
+              "timeline_start": {
+                "numerator": 0,
+                "denominator": 1
+              },
+              "timeline_duration": {
+                "numerator": 3,
+                "denominator": 1
+              },
+              "content": {
+                "type": "media",
+                "media_id": "36bba3ee-c281-4ff5-9921-4ae2108922cc",
+                "source_range": {
+                  "start": {
+                    "numerator": 0,
+                    "denominator": 1
+                  },
+                  "duration": {
+                    "numerator": 3,
+                    "denominator": 1
+                  }
+                }
+              },
+              "settings": {
+                "kind": "visual",
+                "value": {
+                  "transform": {
+                    "x_milli_canvas": 0,
+                    "y_milli_canvas": 0,
+                    "scale_x_milli": 1000,
+                    "scale_y_milli": 1000,
+                    "rotation_milli_degrees": 0,
+                    "anchor_x_basis_points": 5000,
+                    "anchor_y_basis_points": 5000
+                  },
+                  "crop": {
+                    "left_basis_points": 0,
+                    "top_basis_points": 0,
+                    "right_basis_points": 0,
+                    "bottom_basis_points": 0
+                  },
+                  "opacity": {
+                    "basis_points": 10000
+                  },
+                  "effects": [],
+                  "transition_in": null,
+                  "transition_out": null,
+                  "audio": {
+                    "gain_millidecibels": 0,
+                    "pan_basis_points": 0,
+                    "fade_in": {
+                      "numerator": 0,
+                      "denominator": 1
+                    },
+                    "fade_out": {
+                      "numerator": 0,
+                      "denominator": 1
+                    },
+                    "noise_reduction_decibels": 0
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "markers": [],
+      "sequence_frame_rate": {
+        "numerator": 30,
+        "denominator": 1
+      },
+      "sequence_canvas": {
+        "width": 1280,
+        "height": 720
+      }
+    }
+  }
+}

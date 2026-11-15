@@ -7789,6 +7789,7 @@ impl SseDecode for crate::api::views::ProjectMediaItemView {
         let mut var_provenanceManifest = <Option<String>>::sse_decode(deserializer);
         let mut var_provenanceOutput = <Option<String>>::sse_decode(deserializer);
         let mut var_provenanceRecord = <Option<String>>::sse_decode(deserializer);
+        let mut var_sourceAvailable = <bool>::sse_decode(deserializer);
         let mut var_containerDuration =
             <Option<crate::api::views::RationalTimeView>>::sse_decode(deserializer);
         let mut var_firstVideoDuration =
@@ -7809,6 +7810,7 @@ impl SseDecode for crate::api::views::ProjectMediaItemView {
             provenance_manifest: var_provenanceManifest,
             provenance_output: var_provenanceOutput,
             provenance_record: var_provenanceRecord,
+            source_available: var_sourceAvailable,
             container_duration: var_containerDuration,
             first_video_duration: var_firstVideoDuration,
             first_audio_duration: var_firstAudioDuration,
@@ -10482,6 +10484,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectMediaItemView {
             self.provenance_manifest.into_into_dart().into_dart(),
             self.provenance_output.into_into_dart().into_dart(),
             self.provenance_record.into_into_dart().into_dart(),
+            self.source_available.into_into_dart().into_dart(),
             self.container_duration.into_into_dart().into_dart(),
             self.first_video_duration.into_into_dart().into_dart(),
             self.first_audio_duration.into_into_dart().into_dart(),
@@ -12574,6 +12577,7 @@ impl SseEncode for crate::api::views::ProjectMediaItemView {
         <Option<String>>::sse_encode(self.provenance_manifest, serializer);
         <Option<String>>::sse_encode(self.provenance_output, serializer);
         <Option<String>>::sse_encode(self.provenance_record, serializer);
+        <bool>::sse_encode(self.source_available, serializer);
         <Option<crate::api::views::RationalTimeView>>::sse_encode(
             self.container_duration,
             serializer,

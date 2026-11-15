@@ -607,6 +607,24 @@ class EditorMediaLibraryItem extends StatelessWidget {
                   height: 1.35,
                 ),
               ),
+            // A missing source is the one media state that needs a sentence of
+            // its own: the row still lists the file's format and duration, and
+            // without this line nothing says the clip will play nothing.
+            if (!item.sourceAvailable)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  'Source file is missing — Relink Source to point at it again',
+                  key: ValueKey('media-missing-${item.mediaId}'),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: OrColors.warning,
+                    fontSize: OrType.tinySize,
+                    height: 1.3,
+                  ),
+                ),
+              ),
           ],
         ),
       ),

@@ -83,6 +83,13 @@ transcode, install a build, or file a bug.
 - **R17** Generated previews (thumbnails, waveforms) are bounded background jobs in
   disposable cache storage with a persistent LRU index; they MUST be regenerable
   and MUST NOT be part of the project. A failed preview keeps a retry control.
+- **R19** A media item whose **source file is no longer where the project says it
+  is** MUST be reported as missing in the library, with the action that resolves it
+  named on the row. A project records a URI, not a copy: a moved, renamed or
+  deleted file leaves a clip that plays nothing, and the only other place that
+  fact would surface is a decoder error in the viewer — which names neither the
+  cause nor the action. A source this host cannot inspect (a content URI, a
+  stream) MUST report available rather than falsely missing.
 - **R18** A library page that fails MUST say so in a footer with its own retry that
   reloads project state rather than appending a duplicate page; that retry MUST be
   unavailable while a request is in flight.
@@ -162,6 +169,7 @@ transcode, install a build, or file a bug.
 ## Test mapping
 
 | Criterion | Check | Kind |
+| R19 | `scripts/ui_scenarios/missing-media.json` — opens `crates/or_core/tests/fixtures/missing-media.orproj` (a real project whose media was deleted after the clip was placed) and asserts `media-missing-<id>` exists; proven red by reporting every source available | journey |
 |---|---|---|
 | AC1 | `crates/or_core/tests/media_probe_integration.rs`, `media_artifacts_integration.rs`; `scripts/ui_scenarios/existing-project-import.json` | integration + journey |
 | AC2, AC3, AC10 | `crates/or_core/src/media_import.rs` unit tests (`an_in_process_probe_is_held_to_the_same_import_matrix`, `a_decoder_that_cannot_run_on_this_machine_is_refused_with_the_reason`, `non_regular_path_is_rejected_before_spawning_ffprobe`) | unit |

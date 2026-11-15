@@ -7969,8 +7969,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectMediaItemView dco_decode_project_media_item_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 16)
-      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
+    if (arr.length != 17)
+      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
     return ProjectMediaItemView(
       mediaId: dco_decode_String(arr[0]),
       sourceUri: dco_decode_String(arr[1]),
@@ -7985,12 +7985,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       provenanceManifest: dco_decode_opt_String(arr[10]),
       provenanceOutput: dco_decode_opt_String(arr[11]),
       provenanceRecord: dco_decode_opt_String(arr[12]),
-      containerDuration: dco_decode_opt_box_autoadd_rational_time_view(arr[13]),
+      sourceAvailable: dco_decode_bool(arr[13]),
+      containerDuration: dco_decode_opt_box_autoadd_rational_time_view(arr[14]),
       firstVideoDuration: dco_decode_opt_box_autoadd_rational_time_view(
-        arr[14],
+        arr[15],
       ),
       firstAudioDuration: dco_decode_opt_box_autoadd_rational_time_view(
-        arr[15],
+        arr[16],
       ),
     );
   }
@@ -10207,6 +10208,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_provenanceManifest = sse_decode_opt_String(deserializer);
     var var_provenanceOutput = sse_decode_opt_String(deserializer);
     var var_provenanceRecord = sse_decode_opt_String(deserializer);
+    var var_sourceAvailable = sse_decode_bool(deserializer);
     var var_containerDuration = sse_decode_opt_box_autoadd_rational_time_view(
       deserializer,
     );
@@ -10230,6 +10232,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       provenanceManifest: var_provenanceManifest,
       provenanceOutput: var_provenanceOutput,
       provenanceRecord: var_provenanceRecord,
+      sourceAvailable: var_sourceAvailable,
       containerDuration: var_containerDuration,
       firstVideoDuration: var_firstVideoDuration,
       firstAudioDuration: var_firstAudioDuration,
@@ -12425,6 +12428,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.provenanceManifest, serializer);
     sse_encode_opt_String(self.provenanceOutput, serializer);
     sse_encode_opt_String(self.provenanceRecord, serializer);
+    sse_encode_bool(self.sourceAvailable, serializer);
     sse_encode_opt_box_autoadd_rational_time_view(
       self.containerDuration,
       serializer,

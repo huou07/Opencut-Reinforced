@@ -460,6 +460,15 @@ class ProjectMediaItemView {
 
   /// The sidecar that carries the record, so a person can find it again.
   final String? provenanceRecord;
+
+  /// Whether the source file is still where the project says it is.
+  ///
+  /// A project records a URI, not a copy: a file that was moved, renamed or
+  /// deleted leaves a clip that plays nothing. The editor has to say so, because
+  /// the alternative is a decoder error in the viewer — "FFmpeg operation
+  /// failed: No such file or directory" — which names neither the cause nor the
+  /// one action that fixes it.
+  final bool sourceAvailable;
   final RationalTimeView? containerDuration;
   final RationalTimeView? firstVideoDuration;
   final RationalTimeView? firstAudioDuration;
@@ -478,6 +487,7 @@ class ProjectMediaItemView {
     this.provenanceManifest,
     this.provenanceOutput,
     this.provenanceRecord,
+    required this.sourceAvailable,
     this.containerDuration,
     this.firstVideoDuration,
     this.firstAudioDuration,
@@ -498,6 +508,7 @@ class ProjectMediaItemView {
       provenanceManifest.hashCode ^
       provenanceOutput.hashCode ^
       provenanceRecord.hashCode ^
+      sourceAvailable.hashCode ^
       containerDuration.hashCode ^
       firstVideoDuration.hashCode ^
       firstAudioDuration.hashCode;
@@ -520,6 +531,7 @@ class ProjectMediaItemView {
           provenanceManifest == other.provenanceManifest &&
           provenanceOutput == other.provenanceOutput &&
           provenanceRecord == other.provenanceRecord &&
+          sourceAvailable == other.sourceAvailable &&
           containerDuration == other.containerDuration &&
           firstVideoDuration == other.firstVideoDuration &&
           firstAudioDuration == other.firstAudioDuration;

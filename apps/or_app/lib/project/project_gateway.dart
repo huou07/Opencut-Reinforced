@@ -351,6 +351,7 @@ class ProjectMediaItem {
     this.provenanceCommand,
     this.provenanceOutput,
     this.provenanceRecord,
+    this.sourceAvailable = true,
     this.containerDuration,
     this.firstVideoDuration,
     this.firstAudioDuration,
@@ -364,6 +365,13 @@ class ProjectMediaItem {
   final String? audioDetails;
 
   /// The companion tool that produced this file, when a sidecar records it.
+  /// Whether the source file is still where the project says it is.
+  ///
+  /// A project records a URI, not a copy. A moved or deleted source leaves a clip
+  /// that plays nothing, and the editor has to say that rather than showing a
+  /// decoder error.
+  final bool sourceAvailable;
+
   final String? provenanceTool;
   final String? provenanceVersion;
 

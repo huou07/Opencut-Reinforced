@@ -260,6 +260,14 @@ pub struct ProjectMediaItemView {
     pub provenance_output: Option<String>,
     /// The sidecar that carries the record, so a person can find it again.
     pub provenance_record: Option<String>,
+    /// Whether the source file is still where the project says it is.
+    ///
+    /// A project records a URI, not a copy: a file that was moved, renamed or
+    /// deleted leaves a clip that plays nothing. The editor has to say so, because
+    /// the alternative is a decoder error in the viewer — "FFmpeg operation
+    /// failed: No such file or directory" — which names neither the cause nor the
+    /// one action that fixes it.
+    pub source_available: bool,
     pub container_duration: Option<RationalTimeView>,
     pub first_video_duration: Option<RationalTimeView>,
     pub first_audio_duration: Option<RationalTimeView>,

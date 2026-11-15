@@ -310,6 +310,7 @@ class RustProjectGateway implements ProjectGateway {
               (item) => ProjectMediaItem(
                 mediaId: item.mediaId,
                 sourceUri: item.sourceUri,
+                sourceAvailable: item.sourceAvailable,
                 formatNames: List.unmodifiable(item.formatNames),
                 duration: item.duration,
                 videoDetails: item.videoDetails,

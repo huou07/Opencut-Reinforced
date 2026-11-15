@@ -1989,6 +1989,14 @@ fn media_item_view(item: &MediaItem) -> ProjectMediaItemView {
                     .to_string()
             })
         }),
+        // A file URI resolves to a path; anything else (a stream, an Android
+        // content URI) is not something this host can check, so it is reported
+        // available rather than falsely missing.
+        source_available: item
+            .source()
+            .to_file_path()
+            .map(|path| path.exists())
+            .unwrap_or(true),
         container_duration: metadata.duration().map(rational_time_view),
         first_video_duration: metadata
             .streams()
