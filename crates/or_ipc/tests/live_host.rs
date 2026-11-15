@@ -85,6 +85,7 @@ fn export_job_requests_share_the_live_application_and_ipc_route_without_mutation
         fn handle_export_request(
             &self,
             _session: &or_core::ProjectSession,
+            _project_path: Option<&std::path::Path>,
             request: ExportRequest,
         ) -> ExportResponse {
             self.0.lock().unwrap().push(request);
@@ -475,6 +476,7 @@ fn in_process_host_keeps_the_shared_command_path_without_an_ipc_descriptor() {
         fn handle_export_request(
             &self,
             _session: &or_core::ProjectSession,
+            _project_path: Option<&std::path::Path>,
             _request: ExportRequest,
         ) -> ExportResponse {
             ExportResponse::failure("UNUSED_TEST_HANDLER", "export is unused in this test")

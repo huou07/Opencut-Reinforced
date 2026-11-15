@@ -353,6 +353,7 @@ pub(super) fn run(args: Vec<OsString>) -> Result<CommandOutput, CliError> {
         "recovery" => run_recovery(&args[1..], json)?,
         "media" => run_media(&args[1..], json)?,
         "effects" => run_effects(&args[1..], json)?,
+        "lut" => run_lut(&args[1..], json)?,
         "motion" => run_motion(&args[1..], json)?,
         "timeline" => run_timeline(&args[1..], json)?,
         "captions" => run_captions(&args[1..], json)?,
@@ -1801,6 +1802,128 @@ fn run_motion_render(args: &[OsString], json: bool) -> Result<String, CliError> 
 /// apply, and what does it look like" from one place. A swatch is drawn by the
 /// renderer's own effect path, which is the only way a preview cannot promise
 /// something the export will not do.
+/// The lookup tables a project can apply.
+fn run_lut(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let Some(action) = args.first().and_then(|value| value.to_str()) else {
+        return Err(CliError::usage(json, "expected lut list, import or remove"));
+    };
+    match action {
+        "list" => {
+            let options = Options::parse(&args[1..], &["--project", "--attach"], &[], json)?;
+            let (path, _attached) = media_project_path(&options, json)?;
+            let library = or_core::LutLibrary::beside_project(&path);
+            let tables = library.list();
+            if json {
+                let items: Vec<serde_json::Value> = tables
+                    .iter()
+                    .map(|table| {
+                        json!({
+                            "name": table.name,
+                            "size": table.size,
+                            "is_3d": table.is_3d,
+                        })
+                    })
+                    .collect();
+                return Ok(json_string(json!({
+                    "folder": library.root().display().to_string(),
+                    "count": items.len(),
+                    "luts": items,
+                })));
+            }
+            if tables.is_empty() {
+                return Ok(format!("No lookup tables in {}.", library.root().display()));
+            }
+            let mut text = String::new();
+            for table in tables {
+                text.push_str(&format!(
+                    "{} — {}D, {} points\n",
+                    table.name,
+                    if table.is_3d { 3 } else { 1 },
+                    table.size
+                ));
+            }
+            Ok(text)
+        }
+        "import" => {
+            let options = Options::parse(
+                &args[1..],
+                &["--project", "--attach", "--file", "--name"],
+                &[],
+                json,
+            )?;
+            let (path, _attached) = media_project_path(&options, json)?;
+            let file = required_path(&options, "--file", json)?;
+            let metadata = std::fs::metadata(&file).map_err(|error| {
+                CliError::usage(json, format!("the .cube could not be read: {error}"))
+            })?;
+            if metadata.len() > or_core::MAX_LUT_FILE_BYTES {
+                return Err(CliError::usage(
+                    json,
+                    "a .cube larger than 8 MB is not a table this build reads",
+                ));
+            }
+            let text = std::fs::read_to_string(&file).map_err(|error| {
+                CliError::usage(
+                    json,
+                    format!("the .cube could not be read as text: {error}"),
+                )
+            })?;
+            // An unnamed import takes the file's own stem, which is the name the
+            // table already has everywhere else.
+            let name = match optional_name(&options, "--name", json)? {
+                Some(name) => name,
+                None => file
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .ok_or_else(|| CliError::usage(json, "--file must name a .cube file"))?,
+            };
+            let library = or_core::LutLibrary::beside_project(&path);
+            let stored = library
+                .import(&name, &text)
+                .map_err(|error| CliError::usage(json, error.message()))?;
+            let lut = library
+                .load(&name)
+                .map_err(|error| CliError::usage(json, error.message()))?;
+            if json {
+                return Ok(json_string(json!({
+                    "name": name,
+                    "file": stored.display().to_string(),
+                    "size": lut.size(),
+                    "is_3d": lut.is_3d(),
+                })));
+            }
+            Ok(format!(
+                "Imported {name} ({}D, {} points) into {}",
+                if lut.is_3d() { 3 } else { 1 },
+                lut.size(),
+                library.root().display()
+            ))
+        }
+        "remove" => {
+            let options =
+                Options::parse(&args[1..], &["--project", "--attach", "--name"], &[], json)?;
+            let (path, _attached) = media_project_path(&options, json)?;
+            let name = required_name(&options, "--name", json)?;
+            let library = or_core::LutLibrary::beside_project(&path);
+            let removed = library
+                .remove(&name)
+                .map_err(|error| CliError::usage(json, error.message()))?;
+            if json {
+                return Ok(json_string(json!({ "name": name, "removed": removed })));
+            }
+            Ok(if removed {
+                format!("Removed {name}")
+            } else {
+                format!("No lookup table named {name}")
+            })
+        }
+        _ => Err(CliError::usage(
+            json,
+            "unknown lut action; expected list, import or remove",
+        )),
+    }
+}
+
 fn run_effects(args: &[OsString], json: bool) -> Result<String, CliError> {
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
         return Err(CliError::usage(
@@ -2974,6 +3097,8 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--curve-red",
                     "--curve-green",
                     "--curve-blue",
+                    "--lut",
+                    "--lut-amount",
                 ],
                 // A flag with no value: `--clear-effects` alone means yes.
                 &["--clear-effects"],
@@ -3217,6 +3342,49 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                         .validate()
                         .map_err(|error| CliError::usage(json, error.message().to_owned()))?;
                     visual.curves = Some(curves);
+                }
+            }
+            // A table is named by its identity in the project's own folder, and
+            // reaching for one this project does not hold is refused rather than
+            // stored as a reference that renders ungraded.
+            let lut_flag = optional_name(&options, "--lut", json)?;
+            let lut_amount = optional_u16(&options, "--lut-amount", json)?;
+            if lut_flag.is_some() || lut_amount.is_some() {
+                let existing = visual.lut.clone();
+                let name = match lut_flag {
+                    Some(name) if name == "none" => None,
+                    Some(name) => Some(name),
+                    None => existing.as_ref().map(|reference| reference.name.clone()),
+                };
+                match name {
+                    None => visual.lut = None,
+                    Some(name) => {
+                        let (path, _attached) = media_project_path(&options, json)?;
+                        let library = or_core::LutLibrary::beside_project(&path);
+                        // A table that is not in the folder is refused here, where
+                        // the message can name the folder, rather than at render
+                        // time where it would look like a missing frame.
+                        library
+                            .load(&name)
+                            .map_err(|error| CliError::usage(json, error.message()))?;
+                        // The flag is a percentage because that is what a person
+                        // says; the project stores basis points, so 100% is 10 000.
+                        let amount = match lut_amount {
+                            Some(percent) => percent.saturating_mul(100),
+                            None => or_core::LutReference::FULL,
+                        };
+                        let reference = or_core::LutReference {
+                            name,
+                            amount_basis_points: amount,
+                        };
+                        if !reference.is_valid() {
+                            return Err(CliError::usage(
+                                json,
+                                "--lut-amount must be between 0 and 100%",
+                            ));
+                        }
+                        visual.lut = Some(reference);
+                    }
                 }
             }
             if let Some(value) = optional_name(&options, "--preset", json)? {

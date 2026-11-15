@@ -1132,6 +1132,34 @@ pub struct TransitionReference {
     pub duration: RationalTime,
 }
 
+/// A lookup table applied to a layer.
+///
+/// The `name` is the table's identity in the project's own library, so a project
+/// travels with its grade instead of pointing at a path on one machine.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LutReference {
+    /// The table's name in the project library.
+    pub name: String,
+    /// How much of the table to apply, in basis points: 0 is none, 10 000 is all.
+    /// Half intensity is how a heavy look is made usable on one shot without
+    /// editing the table.
+    pub amount_basis_points: u16,
+}
+
+impl LutReference {
+    pub const FULL: u16 = 10_000;
+
+    pub fn is_valid(&self) -> bool {
+        !self.name.trim().is_empty() && self.amount_basis_points <= Self::FULL
+    }
+
+    /// Whether the reference asks for no change at all.
+    pub fn is_inert(&self) -> bool {
+        self.amount_basis_points == 0
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VisualSettings {
@@ -1157,6 +1185,12 @@ pub struct VisualSettings {
     /// never opened the curve editor carries nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub curves: Option<ToneCurves>,
+    /// A colour lookup table applied to this layer. The table itself belongs to
+    /// the project, because a 65-point cube is 3.3 MB of text and copying it into
+    /// every clip's settings would bloat a hundred-clip project by hundreds of
+    /// megabytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lut: Option<LutReference>,
     /// Keyframes that override the transform and opacity above for the frames
     /// they cover. Omitted from the file when unused, so a project written
     /// before animation existed opens unchanged.
@@ -1269,6 +1303,7 @@ impl Default for VisualSettings {
             mask: None,
             chroma_key: None,
             curves: None,
+            lut: None,
             animation: ClipAnimation::default(),
             effects: Vec::new(),
             bypassed: 0,

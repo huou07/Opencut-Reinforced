@@ -7,7 +7,7 @@
 //! frame bytes remain outside the Flutter boundary.
 
 use or_core::{
-    BlendMode, ChromaKey, Crop, EffectReference, Mask, Opacity, ToneCurves, Transform,
+    BlendMode, ChromaKey, Crop, EffectReference, Lut, Mask, Opacity, ToneCurves, Transform,
     TransitionKind,
 };
 use or_runtime::{
@@ -3635,6 +3635,36 @@ fn apply_tone_curves(pixels: &mut [u8], curves: &ToneCurves) {
     }
 }
 
+/// Applies a lookup table to every pixel, mixing by intensity.
+///
+/// The table is sampled in the frame's own 8-bit values scaled to 0..1, which is
+/// what a `.cube` describes: its domain is the normalised input. The result mixes
+/// back toward the input by `10 000 - amount` basis points, so full intensity is
+/// the table exactly and half is halfway — a table's look at half strength, not a
+/// different table.
+fn apply_lut(pixels: &mut [u8], lut: &Lut, amount_basis_points: u16) {
+    let amount = f32::from(amount_basis_points) / 10_000.0;
+    let keep = 1.0 - amount;
+    for pixel in pixels.as_chunks_mut::<4>().0.iter_mut() {
+        let input = [
+            f32::from(pixel[0]) / 255.0,
+            f32::from(pixel[1]) / 255.0,
+            f32::from(pixel[2]) / 255.0,
+        ];
+        let mapped = lut.sample(input[0], input[1], input[2]);
+        for channel in 0..3 {
+            let value = input[channel] * keep + mapped[channel] * amount;
+            pixel[channel] = (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
+        // A LUT can lift colour above alpha, which premultiplied colour cannot
+        // represent; the same clamp the effects and curves apply keeps it legal.
+        let alpha = pixel[3];
+        for channel in &mut pixel[..3] {
+            *channel = (*channel).min(alpha);
+        }
+    }
+}
+
 pub fn process_visual_rgba(
     width: u32,
     height: u32,
@@ -3719,6 +3749,37 @@ pub fn process_visual_rgba_graded(
     transitions: &[VisualTransition],
     scale: RenderScale,
     curves: Option<&ToneCurves>,
+) -> Result<Vec<u8>, RenderError> {
+    process_visual_rgba_fully_graded(
+        width,
+        height,
+        pixels,
+        effects,
+        bypassed,
+        transitions,
+        scale,
+        curves,
+        None,
+    )
+}
+
+/// The same processing with tone curves **and** a lookup table.
+///
+/// The LUT runs after the curves and before the transitions, for the same reasons
+/// the curves sit there: a LUT is a grade, so it is the last thing done to the
+/// picture rather than to the join. Its intensity mixes the table's output with
+/// the picture it received, which is how a heavy look is made usable on one shot.
+#[allow(clippy::too_many_arguments)]
+pub fn process_visual_rgba_fully_graded(
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    effects: &[EffectReference],
+    bypassed: u32,
+    transitions: &[VisualTransition],
+    scale: RenderScale,
+    curves: Option<&ToneCurves>,
+    lut: Option<(&Lut, u16)>,
 ) -> Result<Vec<u8>, RenderError> {
     let length = rgba_length(width, height)?;
     if pixels.len() != length {
@@ -4032,6 +4093,11 @@ pub fn process_visual_rgba_graded(
         && !curves.is_identity()
     {
         apply_tone_curves(&mut output, curves);
+    }
+    if let Some((lut, amount)) = lut
+        && amount > 0
+    {
+        apply_lut(&mut output, lut, amount);
     }
     let width = width as usize;
     let height = height as usize;

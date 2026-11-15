@@ -4851,6 +4851,137 @@ fn a_saved_preset_carries_the_grade_and_never_the_framing() {
 /// must be stored as absent, because a project that never graded should carry
 /// nothing and pay nothing.
 #[test]
+fn a_lookup_table_is_imported_and_a_name_the_folder_lacks_is_refused() {
+    // A table is a file beside the project, so the round trip that matters is:
+    // import writes it into that folder, the clip stores its name, and a name
+    // the folder does not hold is refused where it is written rather than
+    // stored as a grade that renders nothing.
+    let directory = TestDirectory::new();
+    let project_path = directory.project_path();
+    create_project(&project_path, "LUT round trip");
+    let srt_path = directory.0.join("one.srt");
+    fs::write(
+        &srt_path,
+        "1\n00:00:00,000 --> 00:00:06,000\nA caption to grade.\n\n",
+    )
+    .unwrap();
+    let (imported_captions, _) = json_success(path_args(
+        &["timeline", "import-captions"],
+        "--project",
+        &project_path,
+        &["--file", srt_path.to_str().unwrap(), "--json"],
+    ));
+    assert_eq!(imported_captions["imported"], 1);
+    let (tracks, _) = json_success(path_args(
+        &["timeline", "tracks"],
+        "--project",
+        &project_path,
+        &["--json"],
+    ));
+    let track = tracks["timeline_tracks_v2"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|track| track["kind"] == "caption")
+        .expect("caption track")["track_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (clips, _) = json_success(path_args(
+        &["timeline", "clips"],
+        "--project",
+        &project_path,
+        &["--track", &track, "--json"],
+    ));
+    let clip_id = clips["timeline_clip_page_v2"]["items"][0]["clip_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let cube_path = directory.0.join("warm-film.cube");
+    fs::write(
+        &cube_path,
+        "TITLE \"warm-film\"\nLUT_1D_SIZE 3\n0 0 0.05\n0.55 0.5 0.5\n1 0.95 0.95\n",
+    )
+    .unwrap();
+    let (imported, _) = json_success(path_args(
+        &["lut", "import"],
+        "--project",
+        &project_path,
+        &["--file", cube_path.to_str().unwrap(), "--json"],
+    ));
+    assert_eq!(imported["name"], "warm-film");
+    assert_eq!(imported["size"], 3);
+    assert_eq!(imported["is_3d"], false);
+
+    let (listed, _) = json_success(path_args(
+        &["lut", "list"],
+        "--project",
+        &project_path,
+        &["--json"],
+    ));
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["luts"][0]["name"], "warm-film");
+
+    let (_, _) = json_success(path_args(
+        &["timeline", "set-clip-visual"],
+        "--project",
+        &project_path,
+        &[
+            "--clip",
+            &clip_id,
+            "--lut",
+            "warm-film",
+            "--lut-amount",
+            "60",
+            "--json",
+        ],
+    ));
+    let (after, _) = json_success(path_args(
+        &["timeline", "clips"],
+        "--project",
+        &project_path,
+        &["--track", &track, "--json"],
+    ));
+    let lut = &after["timeline_clip_page_v2"]["items"][0]["settings"]["value"]["lut"];
+    assert_eq!(lut["name"], "warm-film");
+    assert_eq!(
+        lut["amount_basis_points"], 6000,
+        "the flag is a percentage and the project stores basis points"
+    );
+
+    // A name the folder does not hold is refused, with a message that says where
+    // the file has to go, and the table that was already there survives.
+    let missing = cli(path_args(
+        &["timeline", "set-clip-visual"],
+        "--project",
+        &project_path,
+        &["--clip", &clip_id, "--lut", "not-here", "--json"],
+    ));
+    assert!(!missing.status.success(), "a missing table must be refused");
+    let message = format!(
+        "{}{}",
+        String::from_utf8_lossy(&missing.stdout),
+        String::from_utf8_lossy(&missing.stderr)
+    );
+    assert!(
+        message.contains("lut folder"),
+        "the refusal must say where the file belongs: {message}"
+    );
+    let (unchanged, _) = json_success(path_args(
+        &["timeline", "clips"],
+        "--project",
+        &project_path,
+        &["--track", &track, "--json"],
+    ));
+    assert_eq!(
+        unchanged["timeline_clip_page_v2"]["items"][0]["settings"]["value"]["lut"]["name"],
+        "warm-film",
+        "a refused write must not clear the table that was already there"
+    );
+}
+
+#[test]
 fn a_tone_curve_is_stored_as_the_shape_that_was_drawn() {
     let directory = TestDirectory::new();
     let project_path = directory.project_path();

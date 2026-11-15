@@ -1,0 +1,6 @@
+# A warm look, small enough to read: shadow red lifted, highlights leaning amber.
+TITLE "warm-film"
+LUT_1D_SIZE 3
+0.000000 0.000000 0.050000
+0.550000 0.500000 0.500000
+1.000000 0.950000 0.950000

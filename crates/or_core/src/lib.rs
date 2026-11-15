@@ -8,6 +8,8 @@ mod effect_preset;
 mod external_tools;
 mod hardware;
 mod jobs;
+mod lut;
+mod lut_library;
 mod media;
 mod media_artifacts;
 mod media_helpers;
@@ -71,6 +73,11 @@ pub use jobs::{
     JobManagerConfig, JobManagerConfigError, JobProgress, JobSnapshot, JobState, JobSubmitError,
     artifact_worker_count, artifact_worker_count_for,
 };
+pub use lut::{Lut, LutError, MAX_LUT_RAMP, MAX_LUT_SIZE, MIN_LUT_SIZE};
+pub use lut_library::{
+    LUT_LIBRARY_SUFFIX, LutLibrary, LutLibraryError, MAX_LUT_FILE_BYTES, StoredLut,
+    library_root as lut_library_root,
+};
 pub use media::{
     AndroidSafDocumentUri, AudioStreamMetadata, MAX_MEDIA_CHANNEL_LAYOUT_BYTES,
     MAX_MEDIA_CODEC_NAME_BYTES, MAX_MEDIA_CODEC_TYPE_BYTES, MAX_MEDIA_FORMAT_NAME_BYTES,
@@ -128,18 +135,19 @@ pub use time::{RationalRate, RationalTime, TimeError, TimeRange};
 pub use timeline::{
     AudioSettings, BlendMode, ChromaKey, ClipAnimation, ClipContent, ClipId, ClipSettings,
     CompressorSettings, Crop, DEFAULT_TEXT_LINE_HEIGHT_PERMILLE, EffectReference, EqSettings,
-    FontIdentity, Keyframe, KeyframeEasing, KeyframeTrack, MAX_AUDIO_GAIN_MILLIDECIBELS,
-    MAX_CLIP_EFFECTS, MAX_KEYFRAMES_PER_CHANNEL, MAX_NOISE_REDUCTION_DECIBELS,
-    MAX_TEXT_LETTER_SPACING_MILLI_POINTS, MAX_TEXT_LINE_HEIGHT_PERMILLE,
-    MAX_TEXT_SIZE_MILLI_POINTS, MAX_TIMELINE_CAPTION_BYTES, MAX_TIMELINE_CLIPS,
-    MAX_TIMELINE_CLIPS_PER_TRACK, MAX_TIMELINE_MARKER_LABEL_BYTES, MAX_TIMELINE_MARKERS,
-    MAX_TIMELINE_TEXT_BYTES, MAX_TIMELINE_TRACKS, MAX_TRANSFORM_POSITION_MILLI_CANVAS,
-    MAX_TRANSFORM_SCALE_MILLI, MIN_AUDIO_GAIN_MILLIDECIBELS, MIN_TEXT_LETTER_SPACING_MILLI_POINTS,
-    MIN_TEXT_LINE_HEIGHT_PERMILLE, MIN_TEXT_SIZE_MILLI_POINTS, MarkerId, Mask, MaskShape, Opacity,
-    ProjectTimeline, SequenceCanvas, SequenceTimingError, TextAlignment, TextBackground, TextColor,
-    TextFormatting, TextVerticalAnchor, TextWeight, TimelineClip, TimelineIdParseError,
-    TimelineMarker, TimelineTrack, TrackId, TrackKind, TrackState, Transform, TransitionKind,
-    TransitionReference, VisualSettings,
+    FontIdentity, Keyframe, KeyframeEasing, KeyframeTrack, LutReference,
+    MAX_AUDIO_GAIN_MILLIDECIBELS, MAX_CLIP_EFFECTS, MAX_KEYFRAMES_PER_CHANNEL,
+    MAX_NOISE_REDUCTION_DECIBELS, MAX_TEXT_LETTER_SPACING_MILLI_POINTS,
+    MAX_TEXT_LINE_HEIGHT_PERMILLE, MAX_TEXT_SIZE_MILLI_POINTS, MAX_TIMELINE_CAPTION_BYTES,
+    MAX_TIMELINE_CLIPS, MAX_TIMELINE_CLIPS_PER_TRACK, MAX_TIMELINE_MARKER_LABEL_BYTES,
+    MAX_TIMELINE_MARKERS, MAX_TIMELINE_TEXT_BYTES, MAX_TIMELINE_TRACKS,
+    MAX_TRANSFORM_POSITION_MILLI_CANVAS, MAX_TRANSFORM_SCALE_MILLI, MIN_AUDIO_GAIN_MILLIDECIBELS,
+    MIN_TEXT_LETTER_SPACING_MILLI_POINTS, MIN_TEXT_LINE_HEIGHT_PERMILLE,
+    MIN_TEXT_SIZE_MILLI_POINTS, MarkerId, Mask, MaskShape, Opacity, ProjectTimeline,
+    SequenceCanvas, SequenceTimingError, TextAlignment, TextBackground, TextColor, TextFormatting,
+    TextVerticalAnchor, TextWeight, TimelineClip, TimelineIdParseError, TimelineMarker,
+    TimelineTrack, TrackId, TrackKind, TrackState, Transform, TransitionKind, TransitionReference,
+    VisualSettings,
 };
 pub use tone_curve::{
     CurvePoint, MAX_CURVE_POINTS, MIN_CURVE_POINTS, ToneCurve, ToneCurveError, ToneCurves,

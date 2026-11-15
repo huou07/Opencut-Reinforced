@@ -468,7 +468,7 @@ fn usage() -> &'static str {
 fn is_semantic_command(value: &OsStr) -> bool {
     [
         "commands", "queries", "project", "history", "recovery", "media", "timeline", "captions",
-        "export", "motion", "effects", "session",
+        "export", "motion", "effects", "lut", "session",
     ]
     .iter()
     .any(|command| is(value, command))
