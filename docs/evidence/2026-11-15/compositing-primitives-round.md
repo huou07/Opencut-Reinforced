@@ -75,10 +75,29 @@ green-screen area  (20, 20, 120)  the base shows through
 subject area       (240, 140, 40) untouched
 ```
 
-**What a blended layer costs.** The blend pass copies the accumulated frame per
-blended layer. That is one full-frame copy at the frame size — 8 MB at 1080p —
-and an all-`Normal` stack never routes through the accumulation target at all, so
-the cost is paid only by frames that actually use a mode.
+**What each decision costs**, measured on the same 1920×1080 NV12 composite in
+`crates/or_render/tests/compose_stage_cost.rs` (median of 20 runs after 3 warmups,
+M5/Metal, one video layer plus one RGBA text layer):
+
+| Row | median ms | Δ vs the uncached baseline |
+|---|---|---|
+| `video_plus_cached_text` | 1.987 | −0.69 (the cache saving) |
+| `video_plus_uncached_text` | 2.679 | — |
+| `video_plus_keyed_text` | 2.775 | **+0.10** |
+| `video_plus_masked_text` | 3.069 | **+0.39** |
+| `video_plus_blended_text` | 4.339 | **+1.66** |
+
+The key is nearly free because it is a per-pixel arithmetic branch inside the
+pass that already runs. The mask costs a little more because the shape geometry
+is evaluated per fragment. **The blend mode is the expensive one**: it ends the
+current pass, copies the accumulated frame to a scratch target, and starts a
+second pass with blending off, which is a full-frame copy plus a full-frame blend
+at the frame size. An all-`Normal` stack never takes that route, so an ordinary
+timeline pays nothing.
+
+That is the honest price of correctness here, not a number to optimise away yet:
+a cheaper blend would have to read the backdrop without a copy (a framebuffer
+fetch or a texture barrier), and neither is available in a portable wgpu pass.
 
 ## Gates at `af66d904`
 

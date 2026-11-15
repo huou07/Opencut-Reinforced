@@ -118,6 +118,58 @@ fn composited_nv12_stage_cost() {
         planes.luma().len() + planes.chroma().len()
     });
 
+    // What a compositing decision costs on the same frame. A blend or a key that
+    // a layer names stops the covering shortcut and adds a pass, so the price has
+    // to be visible beside the rows it competes with rather than assumed.
+    let key = or_core::ChromaKey::default();
+    let mask = or_core::Mask {
+        shape: or_core::MaskShape::Ellipse,
+        width_basis_points: 5_000,
+        feather_basis_points: 1_000,
+        ..or_core::Mask::default()
+    };
+    measure("video_plus_blended_text", || {
+        let nv12 = Nv12VideoLayer::new(WIDTH, HEIGHT, &luma, &chroma).expect("a video layer");
+        let text = RgbaVideoLayer::new(WIDTH, HEIGHT, &rgba)
+            .expect("a text layer")
+            .with_blend(or_core::BlendMode::Multiply);
+        let planes = renderer
+            .composite_layers_nv12(
+                size,
+                &[CompositorLayer::Nv12(nv12), CompositorLayer::Rgba(text)],
+            )
+            .expect("a blended composite");
+        planes.luma().len() + planes.chroma().len()
+    });
+
+    measure("video_plus_masked_text", || {
+        let nv12 = Nv12VideoLayer::new(WIDTH, HEIGHT, &luma, &chroma).expect("a video layer");
+        let text = RgbaVideoLayer::new(WIDTH, HEIGHT, &rgba)
+            .expect("a text layer")
+            .with_mask(Some(mask));
+        let planes = renderer
+            .composite_layers_nv12(
+                size,
+                &[CompositorLayer::Nv12(nv12), CompositorLayer::Rgba(text)],
+            )
+            .expect("a masked composite");
+        planes.luma().len() + planes.chroma().len()
+    });
+
+    measure("video_plus_keyed_text", || {
+        let nv12 = Nv12VideoLayer::new(WIDTH, HEIGHT, &luma, &chroma).expect("a video layer");
+        let text = RgbaVideoLayer::new(WIDTH, HEIGHT, &rgba)
+            .expect("a text layer")
+            .with_chroma_key(Some(key));
+        let planes = renderer
+            .composite_layers_nv12(
+                size,
+                &[CompositorLayer::Nv12(nv12), CompositorLayer::Rgba(text)],
+            )
+            .expect("a keyed composite");
+        planes.luma().len() + planes.chroma().len()
+    });
+
     // The review called the per-layer 64-byte uniform buffer and its bind group
     // a per-frame waste. A frame can answer whether it matters: one layer and
     // four layers differ by three of those pairs, so the slope of these two rows

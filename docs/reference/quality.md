@@ -846,6 +846,27 @@ Still open, stated as limits rather than as work in progress:
 - [testing.md](testing.md)
 - [operations/verification.md](../operations/verification.md)
 
+## A compositing decision has a measured price (2026-11-15)
+
+`crates/or_render/tests/compose_stage_cost.rs` gained three rows beside the
+existing ones, so a blend mode, a mask and a chroma key are compared on the frame
+they actually cost rather than described. 1920×1080 NV12 composite, one video
+layer plus one RGBA text layer, median of 20 runs after 3 warmups, M5/Metal:
+
+| Row | median ms | Δ vs uncached |
+|---|---|---|
+| `video_plus_cached_text` | 1.987 | −0.69 |
+| `video_plus_uncached_text` | 2.679 | — |
+| `video_plus_keyed_text` | 2.775 | +0.10 |
+| `video_plus_masked_text` | 3.069 | +0.39 |
+| `video_plus_blended_text` | 4.339 | +1.66 |
+
+The key is a branch inside a pass that already runs. The mask evaluates shape
+geometry per fragment. The blend ends the pass, copies the accumulated frame and
+starts a second pass with hardware blending off, which is why it is the only row
+that pays a full-frame copy. An all-`Normal` stack never enters that path, so
+existing projects are unaffected.
+
 ## A windowed decode is now a faithful decode (2026-11-15)
 
 Two defects in the audio decode path, both found by comparing the cached and
