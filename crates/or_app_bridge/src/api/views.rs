@@ -544,6 +544,18 @@ pub struct ProjectTimelineVisualSettingsView {
     /// never resets a mode the user picked.
     pub blend_kind: u8,
     pub update_blend: bool,
+    /// `0` no mask, `1` rectangle, `2` ellipse. `update_mask_shape` decides
+    /// whether an update writes the whole mask, so a caller that only moves the
+    /// picture never resets it.
+    pub mask_shape_kind: u8,
+    pub mask_centre_x_basis_points: u16,
+    pub mask_centre_y_basis_points: u16,
+    pub mask_width_basis_points: u16,
+    pub mask_height_basis_points: u16,
+    pub mask_rotation_milli_degrees: i32,
+    pub mask_feather_basis_points: u16,
+    pub mask_inverted: bool,
+    pub update_mask: bool,
     pub brightness_amount_milli: i16,
     pub contrast_amount_milli: u16,
     pub saturation_amount_milli: u16,

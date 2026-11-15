@@ -3,8 +3,8 @@ use or_core::{
     ClipContent, ClipId, ClipSettings, CommandEnvelope, CommandResult, EffectReference,
     ExportProfile, ExportQuality, ExportRequest, ExportResponse, FontIdentity, ImportedCaption,
     JobId, JobSnapshot, JobState, Keyframe, KeyframeEasing, KeyframeTrack,
-    MAX_TIMELINE_CLIP_PAGE_SIZE, MAX_TIMELINE_MARKER_PAGE_SIZE, MarkerId, MediaId, MediaItem,
-    MotionMaterializeRequest, Opacity, OperationError, ProjectFileMediaImportError,
+    MAX_TIMELINE_CLIP_PAGE_SIZE, MAX_TIMELINE_MARKER_PAGE_SIZE, MarkerId, Mask, MaskShape, MediaId,
+    MediaItem, MotionMaterializeRequest, Opacity, OperationError, ProjectFileMediaImportError,
     ProjectFileMediaRelinkError, ProjectFileSession, ProjectFileSessionError, QueryEnvelope,
     QueryResult, RationalRate, RationalTime, RecoveryApplyOutcome, RecoveryConflictReason,
     RecoveryInspection, SequenceCanvas, TextAlignment, TextBackground, TextColor, TextFormatting,
@@ -2686,6 +2686,14 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--transition-in",
                     "--transition-out",
                     "--blend",
+                    "--mask",
+                    "--mask-centre-x",
+                    "--mask-centre-y",
+                    "--mask-width",
+                    "--mask-height",
+                    "--mask-rotation",
+                    "--mask-feather",
+                    "--mask-inverted",
                 ],
                 &[],
                 json,
@@ -2806,6 +2814,78 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                         )
                     })?,
                 };
+            }
+            if let Some(value) = options.value("--mask") {
+                let name = value.to_str().unwrap_or_default();
+                visual.mask = match name {
+                    "none" => None,
+                    "rectangle" | "rect" | "ellipse" => {
+                        let shape = MaskShape::parse(name).ok_or_else(|| {
+                            CliError::usage(json, "--mask must be rectangle, ellipse or none")
+                        })?;
+                        Some(Mask {
+                            shape,
+                            ..visual.mask.unwrap_or_default()
+                        })
+                    }
+                    _ => {
+                        return Err(CliError::usage(
+                            json,
+                            "--mask must be rectangle, ellipse or none",
+                        ));
+                    }
+                };
+            }
+            // The geometry flags imply a mask, so a person can set a feather
+            // without first remembering to create the shape.
+            let mut mask = visual.mask.unwrap_or_default();
+            let mut touches_mask = false;
+            if let Some(value) = optional_u16(&options, "--mask-centre-x", json)? {
+                mask.centre_x_basis_points = value;
+                touches_mask = true;
+            }
+            if let Some(value) = optional_u16(&options, "--mask-centre-y", json)? {
+                mask.centre_y_basis_points = value;
+                touches_mask = true;
+            }
+            if let Some(value) = optional_u16(&options, "--mask-width", json)? {
+                mask.width_basis_points = value;
+                touches_mask = true;
+            }
+            if let Some(value) = optional_u16(&options, "--mask-height", json)? {
+                mask.height_basis_points = value;
+                touches_mask = true;
+            }
+            if let Some(value) = optional_i32(&options, "--mask-rotation", json)? {
+                mask.rotation_milli_degrees = value;
+                touches_mask = true;
+            }
+            if let Some(value) = optional_u16(&options, "--mask-feather", json)? {
+                mask.feather_basis_points = value;
+                touches_mask = true;
+            }
+            if let Some(value) = options.value("--mask-inverted") {
+                // A bare flag is a boolean; the parser hands the literal.
+                let literal = value.to_str().unwrap_or("true");
+                match literal {
+                    "true" | "1" | "" => {
+                        mask.inverted = true;
+                        touches_mask = true;
+                    }
+                    "false" | "0" => {
+                        mask.inverted = false;
+                        touches_mask = true;
+                    }
+                    other => {
+                        return Err(CliError::usage(
+                            json,
+                            format!("--mask-inverted takes true or false, not {other}"),
+                        ));
+                    }
+                }
+            }
+            if touches_mask {
+                visual.mask = Some(mask);
             }
             if let Some(value) = options.value("--transition-in") {
                 visual.transition_in = parse_transition_reference(value, "--transition-in", json)?;

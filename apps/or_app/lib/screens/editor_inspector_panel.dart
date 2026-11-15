@@ -208,6 +208,9 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// The mode the inspector will write. It starts as whatever the clip holds,
   /// so a cosmetic edit elsewhere never silently resets it.
   ProjectTimelineBlend _blend = ProjectTimelineBlend.normal;
+  /// The mask the inspector will write, or null for none. Kept as a whole value
+  /// so every field of it is written in the one command.
+  ProjectTimelineMask? _mask;
 
   @override
   void initState() {
@@ -444,6 +447,21 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _fields['contrast']!.text = _percentLabel(settings.contrastAmountMilli);
     _fields['saturation']!.text = _percentLabel(settings.saturationAmountMilli);
     _fields['blur']!.text = _pixelsLabel(settings.gaussianBlurRadiusMilli);
+    final mask = settings.mask;
+    if (mask != null) {
+      _fields['mask_centre_x']!.text = _basisPercentLabel(
+        mask.centreXBasisPoints,
+      );
+      _fields['mask_centre_y']!.text = _basisPercentLabel(
+        mask.centreYBasisPoints,
+      );
+      _fields['mask_width']!.text = _basisPercentLabel(mask.widthBasisPoints);
+      _fields['mask_height']!.text = _basisPercentLabel(mask.heightBasisPoints);
+      _fields['mask_rotation']!.text = _degreesLabel(mask.rotationMilliDegrees);
+      _fields['mask_feather']!.text = _basisPercentLabel(
+        mask.featherBasisPoints,
+      );
+    }
     _fields['transition_in_kind']!.text = '${settings.transitionIn.index}';
     _fields['transition_in_duration']!.text =
         settings.transitionInDuration == null
@@ -458,6 +476,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _updateTransitionIn = false;
     _updateTransitionOut = false;
     _blend = settings.blend;
+    _mask = settings.mask;
   }
 
   void _writeAudioSettings(ProjectTimelineAudioSettings settings) {
@@ -548,6 +567,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         (transitionOutKind != 0 && !transitionOutDuration.isPositive)) {
       return null;
     }
+    final mask = _readMask();
+    if (_mask != null && mask == null) return null;
     final audio = _showsClipAudio ? _readAudioSettings() : null;
     if (_showsClipAudio && audio == null) return null;
     return ProjectTimelineVisualSettings(
@@ -564,6 +585,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       cropBottomBasisPoints: cropBottom,
       opacityBasisPoints: opacity,
       blend: _blend,
+      mask: mask,
       brightnessAmountMilli: brightness,
       contrastAmountMilli: contrast,
       saturationAmountMilli: saturation,
@@ -578,6 +600,110 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       audio: audio,
     );
   }
+
+  /// The mask the fields describe, or null when none is set.
+  ///
+  /// Every field is required once a mask exists: a half-parsed mask would write
+  /// a shape the person did not ask for, so an unreadable number refuses the
+  /// whole apply rather than silently defaulting.
+  ProjectTimelineMask? _readMask() {
+    final current = _mask;
+    if (current == null) return null;
+    final centreX = _basisPercentToBasisPoints(_fields['mask_centre_x']!.text);
+    final centreY = _basisPercentToBasisPoints(_fields['mask_centre_y']!.text);
+    final width = _basisPercentToBasisPoints(_fields['mask_width']!.text);
+    final height = _basisPercentToBasisPoints(_fields['mask_height']!.text);
+    final rotation = _degreesToMilliDegrees(_fields['mask_rotation']!.text);
+    final feather = _basisPercentToBasisPoints(_fields['mask_feather']!.text);
+    if (centreX == null ||
+        centreY == null ||
+        width == null ||
+        height == null ||
+        rotation == null ||
+        feather == null ||
+        width < 1 ||
+        height < 1) {
+      return null;
+    }
+    return current.copyWith(
+      centreXBasisPoints: centreX,
+      centreYBasisPoints: centreY,
+      widthBasisPoints: width,
+      heightBasisPoints: height,
+      rotationMilliDegrees: rotation,
+      featherBasisPoints: feather,
+    );
+  }
+
+  /// One chip of the mask row. `null` means "no mask".
+  Widget _maskChip(ProjectMaskShape? shape, String label) {
+    final selected = _mask?.shape == shape;
+    return ChoiceChip(
+      key: ValueKey('inspector-mask-${shape?.wireName ?? 'none'}'),
+      label: Text(
+        label,
+        style: TextStyle(
+          color: selected ? OrColors.text : OrColors.textSecondary,
+          fontSize: OrType.tinySize,
+        ),
+      ),
+      selected: selected,
+      showCheckmark: false,
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      backgroundColor: OrColors.backgroundRaised,
+      selectedColor: OrColors.surfaceSelected,
+      side: BorderSide(
+        color: selected ? OrColors.selection : OrColors.border,
+      ),
+      onSelected: (_) => setState(() {
+        if (shape == null) {
+          _mask = null;
+          return;
+        }
+        final next = (_mask ?? const ProjectTimelineMask()).copyWith(
+          shape: shape,
+        );
+        _mask = next;
+        _writeMaskFields(next);
+      }),
+    );
+  }
+
+  /// Fills the mask fields from `mask`, so picking a shape shows its geometry
+  /// instead of leaving the boxes as they were.
+  void _writeMaskFields(ProjectTimelineMask mask) {
+    _fields['mask_centre_x']!.text = _basisPercentLabel(
+      mask.centreXBasisPoints,
+    );
+    _fields['mask_centre_y']!.text = _basisPercentLabel(
+      mask.centreYBasisPoints,
+    );
+    _fields['mask_width']!.text = _basisPercentLabel(mask.widthBasisPoints);
+    _fields['mask_height']!.text = _basisPercentLabel(mask.heightBasisPoints);
+    _fields['mask_rotation']!.text = _degreesLabel(mask.rotationMilliDegrees);
+    _fields['mask_feather']!.text = _basisPercentLabel(mask.featherBasisPoints);
+  }
+
+  Widget _maskInvertRow() => Row(
+    children: [
+      const Text(
+        'Invert',
+        style: TextStyle(color: OrColors.textSecondary, fontSize: OrType.tinySize),
+      ),
+      const SizedBox(width: OrSpacing.x1),
+      Switch(
+        key: const ValueKey('inspector-mask-inverted'),
+        value: _mask?.inverted ?? false,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        onChanged: (value) => setState(() {
+          _mask = (_mask ?? const ProjectTimelineMask()).copyWith(
+            inverted: value,
+          );
+        }),
+      ),
+    ],
+  );
 
   ProjectTimelineAudioSettings? _readAudioSettings() => audioSettingsFromTexts(
     gain: _audioFields['gain_db']!.text,
@@ -1548,6 +1674,81 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   const SizedBox(height: OrSpacing.x1),
                   _blendPicker(),
                   const SizedBox(height: OrSpacing.x3),
+                  Row(
+                    children: [
+                      Text(
+                        'MASK',
+                        style: TextStyle(
+                          color: OrColors.textMuted,
+                          fontSize: OrType.tinySize,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const Spacer(),
+                      if (_mask != null)
+                        TextButton(
+                          key: const ValueKey('inspector-mask-none'),
+                          onPressed: () => setState(() => _mask = null),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: OrSpacing.x1,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text(
+                            'Remove',
+                            style: TextStyle(
+                              color: OrColors.textSecondary,
+                              fontSize: OrType.tinySize,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  Wrap(
+                    spacing: OrSpacing.x1,
+                    runSpacing: OrSpacing.x1,
+                    children: [
+                      _maskChip(null, 'None'),
+                      for (final shape in ProjectMaskShape.values)
+                        _maskChip(shape, shape.label),
+                    ],
+                  ),
+                  if (_mask != null) ...[
+                    const SizedBox(height: OrSpacing.x1),
+                    _pair(
+                      'mask_centre_x',
+                      'Mask X (%)',
+                      false,
+                      'mask_centre_y',
+                      'Mask Y (%)',
+                      false,
+                    ),
+                    const SizedBox(height: OrSpacing.x1),
+                    _pair(
+                      'mask_width',
+                      'Mask W (%)',
+                      false,
+                      'mask_height',
+                      'Mask H (%)',
+                      false,
+                    ),
+                    const SizedBox(height: OrSpacing.x1),
+                    _pair(
+                      'mask_rotation',
+                      'Mask rotation (°)',
+                      true,
+                      'mask_feather',
+                      'Feather (%)',
+                      false,
+                    ),
+                    const SizedBox(height: OrSpacing.x1),
+                    _maskInvertRow(),
+                  ],
+                  const SizedBox(height: OrSpacing.x3),
                   Text(
                     'EFFECTS',
                     style: TextStyle(
@@ -1664,6 +1865,12 @@ const _visualFieldKeys = [
   'blur',
   'transition_in_kind',
   'transition_out_kind',
+  'mask_centre_x',
+  'mask_centre_y',
+  'mask_width',
+  'mask_height',
+  'mask_rotation',
+  'mask_feather',
 ];
 
 const _visualTimeFieldKeys = [

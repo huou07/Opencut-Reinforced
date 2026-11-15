@@ -707,6 +707,7 @@ class ProjectTimelineVisualSettings {
     required this.cropBottomBasisPoints,
     required this.opacityBasisPoints,
     this.blend = ProjectTimelineBlend.normal,
+    this.mask,
     this.brightnessAmountMilli = 0,
     this.contrastAmountMilli = 1000,
     this.saturationAmountMilli = 1000,
@@ -766,6 +767,9 @@ class ProjectTimelineVisualSettings {
 
   /// How this layer composites over whatever is already in the frame.
   final ProjectTimelineBlend blend;
+
+  /// What part of this layer stays visible, or null for all of it.
+  final ProjectTimelineMask? mask;
   final int brightnessAmountMilli;
   final int contrastAmountMilli;
   final int saturationAmountMilli;
@@ -821,6 +825,94 @@ enum ProjectTimelineBlend {
     ProjectTimelineBlend.hardLight => 'Hard light',
     ProjectTimelineBlend.softLight => 'Soft light',
   };
+}
+
+/// The shape a mask cuts out of its layer.
+enum ProjectMaskShape {
+  rectangle(1, 'rectangle', 'Rectangle'),
+  ellipse(2, 'ellipse', 'Ellipse');
+
+  const ProjectMaskShape(this.code, this.wireName, this.label);
+
+  final int code;
+  final String wireName;
+  final String label;
+
+  static ProjectMaskShape fromCode(int code) => values.firstWhere(
+    (shape) => shape.code == code,
+    orElse: () => ProjectMaskShape.rectangle,
+  );
+}
+
+/// What part of a layer stays visible.
+///
+/// Geometry is in basis points of the layer's own size — 10 000 is its whole
+/// width or height — so the mask follows the picture through every transform
+/// instead of being pinned to the canvas.
+class ProjectTimelineMask {
+  const ProjectTimelineMask({
+    this.shape = ProjectMaskShape.rectangle,
+    this.centreXBasisPoints = 5000,
+    this.centreYBasisPoints = 5000,
+    this.widthBasisPoints = 10000,
+    this.heightBasisPoints = 10000,
+    this.rotationMilliDegrees = 0,
+    this.featherBasisPoints = 0,
+    this.inverted = false,
+  });
+
+  final ProjectMaskShape shape;
+  final int centreXBasisPoints;
+  final int centreYBasisPoints;
+  final int widthBasisPoints;
+  final int heightBasisPoints;
+  final int rotationMilliDegrees;
+  final int featherBasisPoints;
+  final bool inverted;
+
+  ProjectTimelineMask copyWith({
+    ProjectMaskShape? shape,
+    int? centreXBasisPoints,
+    int? centreYBasisPoints,
+    int? widthBasisPoints,
+    int? heightBasisPoints,
+    int? rotationMilliDegrees,
+    int? featherBasisPoints,
+    bool? inverted,
+  }) => ProjectTimelineMask(
+    shape: shape ?? this.shape,
+    centreXBasisPoints: centreXBasisPoints ?? this.centreXBasisPoints,
+    centreYBasisPoints: centreYBasisPoints ?? this.centreYBasisPoints,
+    widthBasisPoints: widthBasisPoints ?? this.widthBasisPoints,
+    heightBasisPoints: heightBasisPoints ?? this.heightBasisPoints,
+    rotationMilliDegrees: rotationMilliDegrees ?? this.rotationMilliDegrees,
+    featherBasisPoints: featherBasisPoints ?? this.featherBasisPoints,
+    inverted: inverted ?? this.inverted,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is ProjectTimelineMask &&
+      other.shape == shape &&
+      other.centreXBasisPoints == centreXBasisPoints &&
+      other.centreYBasisPoints == centreYBasisPoints &&
+      other.widthBasisPoints == widthBasisPoints &&
+      other.heightBasisPoints == heightBasisPoints &&
+      other.rotationMilliDegrees == rotationMilliDegrees &&
+      other.featherBasisPoints == featherBasisPoints &&
+      other.inverted == inverted;
+
+  @override
+  int get hashCode => Object.hash(
+    shape,
+    centreXBasisPoints,
+    centreYBasisPoints,
+    widthBasisPoints,
+    heightBasisPoints,
+    rotationMilliDegrees,
+    featherBasisPoints,
+    inverted,
+  );
 }
 
 enum ProjectTimelineTransition { none, crossDissolve, fadeThroughBlack, wipe }

@@ -647,6 +647,110 @@ impl BlendMode {
     ];
 }
 
+/// The shape a mask cuts out of its layer.
+///
+/// A closed set, like the effects and the transitions: a mask is a value the
+/// project stores and the compositor evaluates, never an arbitrary path or
+/// script. The shapes here are the ones whose coverage is exact in one pass;
+/// a bezier path needs a tessellated outline and is a separate step.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+pub enum MaskShape {
+    #[default]
+    Rectangle,
+    Ellipse,
+}
+
+impl MaskShape {
+    /// The compositor's code for this shape. `0` draws nothing, so a mask that
+    /// is absent and a shape code of zero cannot be confused.
+    pub const fn shader_code(self) -> u32 {
+        match self {
+            Self::Rectangle => 1,
+            Self::Ellipse => 2,
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "rectangle" | "rect" => Self::Rectangle,
+            "ellipse" => Self::Ellipse,
+            _ => return None,
+        })
+    }
+}
+
+/// What part of a layer stays visible.
+///
+/// Geometry is in the layer's own untransformed space, as fractions of its
+/// width and height in basis points, so the mask follows the picture when the
+/// clip is moved, scaled or rotated: it is a property of the layer, not of the
+/// canvas. Times are not involved — a keyframed mask would be a second animation
+/// domain, and this one is deliberately static for now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mask {
+    pub shape: MaskShape,
+    /// Centre of the shape across the layer, 0–10 000 basis points.
+    pub centre_x_basis_points: u16,
+    /// Centre of the shape down the layer, 0–10 000 basis points.
+    pub centre_y_basis_points: u16,
+    /// Width of the shape, 1–20 000 basis points; a shape wider than the layer
+    /// is allowed so a mask can cover the whole picture with room to slide.
+    pub width_basis_points: u16,
+    pub height_basis_points: u16,
+    /// Rotation of the shape in its own plane, −360 000–360 000 milli-degrees.
+    pub rotation_milli_degrees: i32,
+    /// How far the edge fades out, 0–5 000 basis points of the layer's shorter
+    /// side. A feather of zero is a hard cut.
+    pub feather_basis_points: u16,
+    /// Set to keep what the shape covers out and hide the rest.
+    pub inverted: bool,
+}
+
+impl Default for Mask {
+    fn default() -> Self {
+        Self {
+            shape: MaskShape::Rectangle,
+            centre_x_basis_points: 5_000,
+            centre_y_basis_points: 5_000,
+            width_basis_points: 10_000,
+            height_basis_points: 10_000,
+            rotation_milli_degrees: 0,
+            feather_basis_points: 0,
+            inverted: false,
+        }
+    }
+}
+
+impl Mask {
+    pub const MAX_SIZE_BASIS_POINTS: u16 = 20_000;
+    pub const MAX_FEATHER_BASIS_POINTS: u16 = 5_000;
+    pub const MAX_ROTATION_MILLI_DEGREES: i32 = 360_000;
+
+    /// Whether the mask covers the whole layer with no feather, in which case it
+    /// changes nothing and the compositor can skip it.
+    pub fn is_identity(&self) -> bool {
+        self.shape == MaskShape::Rectangle
+            && !self.inverted
+            && self.feather_basis_points == 0
+            && self.rotation_milli_degrees == 0
+            && self.centre_x_basis_points == 5_000
+            && self.centre_y_basis_points == 5_000
+            && self.width_basis_points >= 10_000
+            && self.height_basis_points >= 10_000
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.width_basis_points >= 1
+            && self.height_basis_points >= 1
+            && self.width_basis_points <= Self::MAX_SIZE_BASIS_POINTS
+            && self.height_basis_points <= Self::MAX_SIZE_BASIS_POINTS
+            && self.feather_basis_points <= Self::MAX_FEATHER_BASIS_POINTS
+            && self.rotation_milli_degrees.abs() <= Self::MAX_ROTATION_MILLI_DEGREES
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Crop {
@@ -748,6 +852,11 @@ pub struct VisualSettings {
     /// and composites exactly as it did.
     #[serde(default, skip_serializing_if = "blend_mode_is_default")]
     pub blend: BlendMode,
+    /// What part of this layer stays visible. Omitted from the file when unused,
+    /// so a project written before masks existed opens and composites exactly as
+    /// it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<Mask>,
     /// Keyframes that override the transform and opacity above for the frames
     /// they cover. Omitted from the file when unused, so a project written
     /// before animation existed opens unchanged.
@@ -831,6 +940,7 @@ impl VisualSettings {
                     transition.duration.is_positive() && transition.duration <= duration
                 })
             && self.audio.is_valid_for_duration(duration)
+            && self.mask.is_none_or(|mask| mask.is_valid())
     }
 }
 
@@ -841,6 +951,7 @@ impl Default for VisualSettings {
             crop: Crop::NONE,
             opacity: Opacity::OPAQUE,
             blend: BlendMode::Normal,
+            mask: None,
             animation: ClipAnimation::default(),
             effects: Vec::new(),
             transition_in: None,

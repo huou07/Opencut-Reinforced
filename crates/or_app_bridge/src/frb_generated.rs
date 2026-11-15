@@ -8215,6 +8215,15 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
         let mut var_opacityBasisPoints = <u16>::sse_decode(deserializer);
         let mut var_blendKind = <u8>::sse_decode(deserializer);
         let mut var_updateBlend = <bool>::sse_decode(deserializer);
+        let mut var_maskShapeKind = <u8>::sse_decode(deserializer);
+        let mut var_maskCentreXBasisPoints = <u16>::sse_decode(deserializer);
+        let mut var_maskCentreYBasisPoints = <u16>::sse_decode(deserializer);
+        let mut var_maskWidthBasisPoints = <u16>::sse_decode(deserializer);
+        let mut var_maskHeightBasisPoints = <u16>::sse_decode(deserializer);
+        let mut var_maskRotationMilliDegrees = <i32>::sse_decode(deserializer);
+        let mut var_maskFeatherBasisPoints = <u16>::sse_decode(deserializer);
+        let mut var_maskInverted = <bool>::sse_decode(deserializer);
+        let mut var_updateMask = <bool>::sse_decode(deserializer);
         let mut var_brightnessAmountMilli = <i16>::sse_decode(deserializer);
         let mut var_contrastAmountMilli = <u16>::sse_decode(deserializer);
         let mut var_saturationAmountMilli = <u16>::sse_decode(deserializer);
@@ -8248,6 +8257,15 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
             opacity_basis_points: var_opacityBasisPoints,
             blend_kind: var_blendKind,
             update_blend: var_updateBlend,
+            mask_shape_kind: var_maskShapeKind,
+            mask_centre_x_basis_points: var_maskCentreXBasisPoints,
+            mask_centre_y_basis_points: var_maskCentreYBasisPoints,
+            mask_width_basis_points: var_maskWidthBasisPoints,
+            mask_height_basis_points: var_maskHeightBasisPoints,
+            mask_rotation_milli_degrees: var_maskRotationMilliDegrees,
+            mask_feather_basis_points: var_maskFeatherBasisPoints,
+            mask_inverted: var_maskInverted,
+            update_mask: var_updateMask,
             brightness_amount_milli: var_brightnessAmountMilli,
             contrast_amount_milli: var_contrastAmountMilli,
             saturation_amount_milli: var_saturationAmountMilli,
@@ -10845,6 +10863,17 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineVisualS
             self.opacity_basis_points.into_into_dart().into_dart(),
             self.blend_kind.into_into_dart().into_dart(),
             self.update_blend.into_into_dart().into_dart(),
+            self.mask_shape_kind.into_into_dart().into_dart(),
+            self.mask_centre_x_basis_points.into_into_dart().into_dart(),
+            self.mask_centre_y_basis_points.into_into_dart().into_dart(),
+            self.mask_width_basis_points.into_into_dart().into_dart(),
+            self.mask_height_basis_points.into_into_dart().into_dart(),
+            self.mask_rotation_milli_degrees
+                .into_into_dart()
+                .into_dart(),
+            self.mask_feather_basis_points.into_into_dart().into_dart(),
+            self.mask_inverted.into_into_dart().into_dart(),
+            self.update_mask.into_into_dart().into_dart(),
             self.brightness_amount_milli.into_into_dart().into_dart(),
             self.contrast_amount_milli.into_into_dart().into_dart(),
             self.saturation_amount_milli.into_into_dart().into_dart(),
@@ -12656,6 +12685,15 @@ impl SseEncode for crate::api::views::ProjectTimelineVisualSettingsView {
         <u16>::sse_encode(self.opacity_basis_points, serializer);
         <u8>::sse_encode(self.blend_kind, serializer);
         <bool>::sse_encode(self.update_blend, serializer);
+        <u8>::sse_encode(self.mask_shape_kind, serializer);
+        <u16>::sse_encode(self.mask_centre_x_basis_points, serializer);
+        <u16>::sse_encode(self.mask_centre_y_basis_points, serializer);
+        <u16>::sse_encode(self.mask_width_basis_points, serializer);
+        <u16>::sse_encode(self.mask_height_basis_points, serializer);
+        <i32>::sse_encode(self.mask_rotation_milli_degrees, serializer);
+        <u16>::sse_encode(self.mask_feather_basis_points, serializer);
+        <bool>::sse_encode(self.mask_inverted, serializer);
+        <bool>::sse_encode(self.update_mask, serializer);
         <i16>::sse_encode(self.brightness_amount_milli, serializer);
         <u16>::sse_encode(self.contrast_amount_milli, serializer);
         <u16>::sse_encode(self.saturation_amount_milli, serializer);

@@ -79,7 +79,7 @@ mod desktop {
         ApplicationRequest, ApplicationResponse, AudioSettings, BlendMode, ClipAnimation,
         ClipContent, ClipSettings, Crop, EffectReference, ExportProfile, ExportQuality,
         ExportRequest, ExportResponse, JobCancelOutcome, JobContext, JobFailure, JobKind,
-        JobManager, JobManagerConfig, JobState, MAX_TIMELINE_CLIP_PAGE_SIZE, MediaId,
+        JobManager, JobManagerConfig, JobState, MAX_TIMELINE_CLIP_PAGE_SIZE, Mask, MediaId,
         MediaSourceRef, MediaStreamMetadata, MotionMaterializeRequest, MotionMaterializeResponse,
         Opacity, ProjectId, ProjectInstanceId, ProjectRevision, ProjectSession, QueryEnvelope,
         QueryResult, RationalRate, RationalTime, SequenceCanvas, TextFormatting, TimeRange,
@@ -1718,7 +1718,8 @@ mod desktop {
                                 pixels,
                             )?
                             .with_visual_settings(transform, clip.crop, opacity)?
-                            .with_blend(clip.blend),
+                            .with_blend(clip.blend)
+                            .with_mask(clip.mask),
                         ))
                     }
                     DecodedVideoFrame::Nv12(nv12) => {
@@ -1847,7 +1848,7 @@ mod desktop {
                     .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?
                     .with_visual_settings(transform, clip.crop, opacity)
                     .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?;
-                layer = layer.with_blend(clip.blend);
+                layer = layer.with_blend(clip.blend).with_mask(clip.mask);
                 if let Some(key) = cache_key {
                     layer = layer.with_cache_key(*key);
                 }
@@ -2227,6 +2228,10 @@ mod desktop {
             // source frame as the output. Multiply over black would have to be
             // black, so the shortcut must refuse the clip.
             && clip.blend == BlendMode::Normal
+            // A mask cuts the layer, and the direct path hands back the source
+            // frame whole. Both halves of compositing — how the layer combines
+            // and where it exists — must refuse the shortcut.
+            && clip.mask.is_none_or(|mask| mask.is_identity())
             // Keyframes move the transform and opacity away from the static
             // values this test just checked, so an animated clip is not the
             // untransformed full-canvas picture the direct path returns. Without
@@ -2389,6 +2394,7 @@ mod desktop {
                 crop: Crop::NONE,
                 opacity: Opacity::OPAQUE,
                 blend,
+                mask: None,
                 animation: ClipAnimation::default(),
                 effects: Vec::new(),
                 transition_in: None,
@@ -2401,6 +2407,26 @@ mod desktop {
             assert!(
                 clip_covers_output(&video_clip(BlendMode::Normal)),
                 "a plain covering clip must keep the fast path"
+            );
+        }
+
+        #[test]
+        fn a_masked_layer_never_takes_the_direct_path() {
+            let mut clip = video_clip(BlendMode::Normal);
+            clip.mask = Some(or_core::Mask {
+                shape: or_core::MaskShape::Ellipse,
+                width_basis_points: 5_000,
+                ..or_core::Mask::default()
+            });
+            assert!(
+                !clip_covers_output(&clip),
+                "a masked clip would skip the compositor and draw the whole source"
+            );
+            // The identity mask changes nothing, so it must not cost the fast path.
+            clip.mask = Some(or_core::Mask::default());
+            assert!(
+                clip_covers_output(&clip),
+                "a full-layer mask must keep the fast path"
             );
         }
 
@@ -2455,6 +2481,7 @@ mod desktop {
                     crop: Crop::NONE,
                     opacity: Opacity::OPAQUE,
                     blend: BlendMode::Normal,
+                    mask: None,
                     animation: ClipAnimation::default(),
                     effects: Vec::new(),
                     transition_in: None,
@@ -2517,6 +2544,7 @@ mod desktop {
                 crop: Crop::NONE,
                 opacity: Opacity::OPAQUE,
                 blend: BlendMode::Normal,
+                mask: None,
                 animation: ClipAnimation::default(),
                 effects: Vec::new(),
                 transition_in: None,
@@ -2533,6 +2561,7 @@ mod desktop {
                 crop: Crop::NONE,
                 opacity: Opacity::OPAQUE,
                 blend: BlendMode::Normal,
+                mask: None,
                 animation: ClipAnimation::default(),
                 effects: Vec::new(),
                 transition_in: None,
@@ -2626,6 +2655,8 @@ mod desktop {
         opacity: Opacity,
         /// How this layer composites over the picture already in the frame.
         blend: BlendMode,
+        /// What part of this layer stays visible.
+        mask: Option<Mask>,
         animation: ClipAnimation,
         effects: Vec<EffectReference>,
         transition_in: Option<TransitionReference>,
@@ -2703,6 +2734,7 @@ mod desktop {
         pub(super) crop: Crop,
         pub(super) opacity: Opacity,
         pub(super) blend: BlendMode,
+        pub(super) mask: Option<Mask>,
         pub(super) animation: ClipAnimation,
         pub(super) effects: Vec<EffectReference>,
         pub(super) transition_in: Option<TransitionReference>,
@@ -3026,6 +3058,7 @@ mod desktop {
                     crop: settings.crop,
                     opacity: settings.opacity,
                     blend: settings.blend,
+                    mask: settings.mask,
                     animation: settings.animation,
                     effects: settings.effects,
                     transition_in: settings.transition_in,
@@ -3072,6 +3105,7 @@ mod desktop {
                     crop: settings.crop,
                     opacity: settings.opacity,
                     blend: settings.blend,
+                    mask: settings.mask,
                     animation: settings.animation,
                     effects: settings.effects,
                     transition_in: settings.transition_in,
@@ -6310,6 +6344,7 @@ mod desktop {
                     crop: Crop::NONE,
                     opacity: Opacity::OPAQUE,
                     blend: BlendMode::Normal,
+                    mask: None,
                     animation: ClipAnimation::default(),
                     effects: Vec::new(),
                     transition_in: None,
@@ -6847,6 +6882,7 @@ mod desktop {
                     crop: Crop::NONE,
                     opacity: Opacity::OPAQUE,
                     blend: BlendMode::Normal,
+                    mask: None,
                     animation: ClipAnimation {
                         opacity_basis_points: or_core::KeyframeTrack {
                             keyframes: vec![
@@ -7230,6 +7266,7 @@ mod desktop {
                     crop: Crop::NONE,
                     opacity: Opacity::OPAQUE,
                     blend: BlendMode::Normal,
+                    mask: None,
                     animation: animation.clone(),
                     effects: Vec::new(),
                     transition_in: None,
@@ -7245,6 +7282,7 @@ mod desktop {
                         crop: Crop::NONE,
                         opacity: Opacity::OPAQUE,
                         blend: BlendMode::Normal,
+                        mask: None,
                         animation: ClipAnimation::default(),
                         effects: Vec::new(),
                         transition_in: None,
@@ -8002,6 +8040,7 @@ mod text_scissor_tests {
             crop: Crop::NONE,
             opacity: Opacity::OPAQUE,
             blend: BlendMode::Normal,
+            mask: None,
             animation: ClipAnimation::default(),
             effects: Vec::<EffectReference>::new(),
             transition_in: None::<TransitionReference>,

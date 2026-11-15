@@ -2343,6 +2343,23 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
         opacity_basis_points: settings.opacity.basis_points,
         blend_kind: settings.blend.shader_code() as u8,
         update_blend: false,
+        mask_shape_kind: settings
+            .mask
+            .map_or(0, |mask| mask.shape.shader_code() as u8),
+        mask_centre_x_basis_points: settings
+            .mask
+            .map_or(5_000, |mask| mask.centre_x_basis_points),
+        mask_centre_y_basis_points: settings
+            .mask
+            .map_or(5_000, |mask| mask.centre_y_basis_points),
+        mask_width_basis_points: settings.mask.map_or(10_000, |mask| mask.width_basis_points),
+        mask_height_basis_points: settings
+            .mask
+            .map_or(10_000, |mask| mask.height_basis_points),
+        mask_rotation_milli_degrees: settings.mask.map_or(0, |mask| mask.rotation_milli_degrees),
+        mask_feather_basis_points: settings.mask.map_or(0, |mask| mask.feather_basis_points),
+        mask_inverted: settings.mask.is_some_and(|mask| mask.inverted),
+        update_mask: false,
         brightness_amount_milli,
         contrast_amount_milli,
         saturation_amount_milli,

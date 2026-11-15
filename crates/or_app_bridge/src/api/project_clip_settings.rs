@@ -2,9 +2,9 @@
 
 use super::project::*;
 use or_core::{
-    AudioSettings, BlendMode, ClipContent, ClipSettings, CommandEnvelope, Crop, Opacity, ProjectId,
-    ProjectInstanceId, ProjectRevision, RationalRate, TimelineClipState, TrackKind, Transform,
-    VisualSettings,
+    AudioSettings, BlendMode, ClipContent, ClipSettings, CommandEnvelope, Crop, Mask, MaskShape,
+    Opacity, ProjectId, ProjectInstanceId, ProjectRevision, RationalRate, TimelineClipState,
+    TrackKind, Transform, VisualSettings,
 };
 
 impl ProjectHostHandle {
@@ -79,6 +79,36 @@ impl ProjectHostHandle {
                             "unknown blend mode code {}: expected 0..={}",
                             settings.blend_kind,
                             BlendMode::ALL.len() - 1
+                        ),
+                    });
+                }
+            };
+        }
+        if settings.update_mask {
+            visual.mask = match settings.mask_shape_kind {
+                0 => None,
+                1 | 2 => {
+                    let shape = if settings.mask_shape_kind == 2 {
+                        MaskShape::Ellipse
+                    } else {
+                        MaskShape::Rectangle
+                    };
+                    Some(Mask {
+                        shape,
+                        centre_x_basis_points: settings.mask_centre_x_basis_points,
+                        centre_y_basis_points: settings.mask_centre_y_basis_points,
+                        width_basis_points: settings.mask_width_basis_points,
+                        height_basis_points: settings.mask_height_basis_points,
+                        rotation_milli_degrees: settings.mask_rotation_milli_degrees,
+                        feather_basis_points: settings.mask_feather_basis_points,
+                        inverted: settings.mask_inverted,
+                    })
+                }
+                other => {
+                    return action_error(ProjectBridgeError {
+                        code: "INVALID_MASK_SHAPE".to_owned(),
+                        message: format!(
+                            "unknown mask shape code {other}: expected 0 (none), 1 or 2"
                         ),
                     });
                 }

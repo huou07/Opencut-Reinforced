@@ -6,7 +6,7 @@
 //! software video layers. Native adapters own viewer presentation; full-rate
 //! frame bytes remain outside the Flutter boundary.
 
-use or_core::{BlendMode, Crop, EffectReference, Opacity, Transform, TransitionKind};
+use or_core::{BlendMode, Crop, EffectReference, Mask, Opacity, Transform, TransitionKind};
 use or_runtime::{
     FrameAccess, FrameColorInfo, FrameDescriptor, FrameMemoryDomain, FramePixelFormat, FrameTiming,
     RenderSnapshot,
@@ -504,8 +504,50 @@ struct LayerSettings {
     translation_scale: vec4<f32>,
     rotation_anchor_aspect: vec4<f32>,
     crop: vec4<f32>,
+    /// `x` is opacity; `y` is the blend mode code.
     opacity: vec4<f32>,
+    /// Mask centre and size in basis points over 10 000.
+    mask_rect: vec4<f32>,
+    /// Mask shape code, rotation in radians, feather, inverted flag.
+    mask_params: vec4<f32>,
 }
+
+/// Mask coverage for a fragment, in the layer's own untransformed space.
+///
+/// The mask is a property of the layer, not of the canvas: `uv` runs 0..1 across
+/// the source picture, so moving, scaling or rotating the clip carries the mask
+/// with it. `inside` is the normalised distance from the shape's centre along
+/// its own axes — 1.0 exactly at the edge for both shapes — which is what lets
+/// one feather ramp serve a rectangle and an ellipse alike.
+fn mask_coverage(uv: vec2<f32>, rect: vec4<f32>, params: vec4<f32>) -> f32 {
+    let shape = u32(params.x + 0.5);
+    if (shape == 0u) {
+        return 1.0;
+    }
+    var delta = uv - rect.xy;
+    let angle = params.y;
+    let cosine = cos(angle);
+    let sine = sin(angle);
+    delta = vec2<f32>(
+        cosine * delta.x + sine * delta.y,
+        -sine * delta.x + cosine * delta.y,
+    );
+    let half_size = max(rect.zw * 0.5, vec2<f32>(0.000001));
+    var inside = 0.0;
+    if (shape == 2u) {
+        inside = length(delta / half_size);
+    } else {
+        let normalised = abs(delta) / half_size;
+        inside = max(normalised.x, normalised.y);
+    }
+    let feather = clamp(params.z, 0.0, 0.999);
+    var coverage = 1.0 - smoothstep(1.0 - feather, 1.0, inside);
+    if (params.w > 0.5) {
+        coverage = 1.0 - coverage;
+    }
+    return coverage;
+}
+
 
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var source_sampler: sampler;
@@ -606,6 +648,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let source_uv = settings.crop.xy + input.uv * crop_size;
     var layer = textureSample(source, source_sampler, source_uv);
     layer.a *= settings.opacity.x;
+    layer.a *= mask_coverage(input.uv, settings.mask_rect, settings.mask_params);
     // `textureLoad` on the pixel the fragment covers, not a filtered sample at
     // the pixel corner: a linear tap there averages the 2x2 neighbourhood, so a
     // Multiply read a blurred backdrop (a self-multiply measured 121 where the
@@ -636,8 +679,50 @@ struct LayerSettings {
     translation_scale: vec4<f32>,
     rotation_anchor_aspect: vec4<f32>,
     crop: vec4<f32>,
+    /// `x` is opacity; `y` is the blend mode code.
     opacity: vec4<f32>,
+    /// Mask centre and size in basis points over 10 000.
+    mask_rect: vec4<f32>,
+    /// Mask shape code, rotation in radians, feather, inverted flag.
+    mask_params: vec4<f32>,
 }
+
+/// Mask coverage for a fragment, in the layer's own untransformed space.
+///
+/// The mask is a property of the layer, not of the canvas: `uv` runs 0..1 across
+/// the source picture, so moving, scaling or rotating the clip carries the mask
+/// with it. `inside` is the normalised distance from the shape's centre along
+/// its own axes — 1.0 exactly at the edge for both shapes — which is what lets
+/// one feather ramp serve a rectangle and an ellipse alike.
+fn mask_coverage(uv: vec2<f32>, rect: vec4<f32>, params: vec4<f32>) -> f32 {
+    let shape = u32(params.x + 0.5);
+    if (shape == 0u) {
+        return 1.0;
+    }
+    var delta = uv - rect.xy;
+    let angle = params.y;
+    let cosine = cos(angle);
+    let sine = sin(angle);
+    delta = vec2<f32>(
+        cosine * delta.x + sine * delta.y,
+        -sine * delta.x + cosine * delta.y,
+    );
+    let half_size = max(rect.zw * 0.5, vec2<f32>(0.000001));
+    var inside = 0.0;
+    if (shape == 2u) {
+        inside = length(delta / half_size);
+    } else {
+        let normalised = abs(delta) / half_size;
+        inside = max(normalised.x, normalised.y);
+    }
+    let feather = clamp(params.z, 0.0, 0.999);
+    var coverage = 1.0 - smoothstep(1.0 - feather, 1.0, inside);
+    if (params.w > 0.5) {
+        coverage = 1.0 - coverage;
+    }
+    return coverage;
+}
+
 
 @group(0) @binding(0) var luma: texture_2d<f32>;
 @group(0) @binding(1) var chroma: texture_2d<f32>;
@@ -691,7 +776,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         y - 0.3441 * u - 0.7141 * v,
         y + 1.7720 * u,
     );
-    return vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), settings.opacity.x);
+    let coverage = mask_coverage(input.uv, settings.mask_rect, settings.mask_params);
+    return vec4<f32>(
+        clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)),
+        settings.opacity.x * coverage,
+    );
 }
 "#;
 
@@ -826,8 +915,50 @@ struct LayerSettings {
     translation_scale: vec4<f32>,
     rotation_anchor_aspect: vec4<f32>,
     crop: vec4<f32>,
+    /// `x` is opacity; `y` is the blend mode code.
     opacity: vec4<f32>,
+    /// Mask centre and size in basis points over 10 000.
+    mask_rect: vec4<f32>,
+    /// Mask shape code, rotation in radians, feather, inverted flag.
+    mask_params: vec4<f32>,
 }
+
+/// Mask coverage for a fragment, in the layer's own untransformed space.
+///
+/// The mask is a property of the layer, not of the canvas: `uv` runs 0..1 across
+/// the source picture, so moving, scaling or rotating the clip carries the mask
+/// with it. `inside` is the normalised distance from the shape's centre along
+/// its own axes — 1.0 exactly at the edge for both shapes — which is what lets
+/// one feather ramp serve a rectangle and an ellipse alike.
+fn mask_coverage(uv: vec2<f32>, rect: vec4<f32>, params: vec4<f32>) -> f32 {
+    let shape = u32(params.x + 0.5);
+    if (shape == 0u) {
+        return 1.0;
+    }
+    var delta = uv - rect.xy;
+    let angle = params.y;
+    let cosine = cos(angle);
+    let sine = sin(angle);
+    delta = vec2<f32>(
+        cosine * delta.x + sine * delta.y,
+        -sine * delta.x + cosine * delta.y,
+    );
+    let half_size = max(rect.zw * 0.5, vec2<f32>(0.000001));
+    var inside = 0.0;
+    if (shape == 2u) {
+        inside = length(delta / half_size);
+    } else {
+        let normalised = abs(delta) / half_size;
+        inside = max(normalised.x, normalised.y);
+    }
+    let feather = clamp(params.z, 0.0, 0.999);
+    var coverage = 1.0 - smoothstep(1.0 - feather, 1.0, inside);
+    if (params.w > 0.5) {
+        coverage = 1.0 - coverage;
+    }
+    return coverage;
+}
+
 
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var source_sampler: sampler;
@@ -872,6 +1003,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let source_uv = settings.crop.xy + input.uv * crop_size;
     var color = textureSample(source, source_sampler, source_uv);
     color.a *= settings.opacity.x;
+    color.a *= mask_coverage(input.uv, settings.mask_rect, settings.mask_params);
     return color;
 }
 "#
@@ -2207,6 +2339,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             Crop::NONE,
             Opacity::OPAQUE,
             BlendMode::Normal,
+            None,
             size,
         );
         let buffer = self
@@ -3015,6 +3148,7 @@ pub struct Nv12VideoLayer<'a> {
     transform: Transform,
     crop: Crop,
     opacity: Opacity,
+    mask: Option<Mask>,
 }
 
 impl<'a> Nv12VideoLayer<'a> {
@@ -3032,9 +3166,17 @@ impl<'a> Nv12VideoLayer<'a> {
             transform: Transform::IDENTITY,
             crop: Crop::NONE,
             opacity: Opacity::OPAQUE,
+            mask: None,
         };
         layer.validate()?;
         Ok(layer)
+    }
+
+    /// Hides everything outside `mask`, in the layer's own space.
+    #[must_use]
+    pub const fn with_mask(mut self, mask: Option<Mask>) -> Self {
+        self.mask = mask;
+        self
     }
 
     /// Splits one contiguous NV12 buffer: luma first, then interleaved chroma.
@@ -3105,22 +3247,25 @@ impl CompositorLayer<'_> {
         }
     }
 
-    fn settings_uniform(self, size: RenderSize) -> [u8; 64] {
+    fn settings_uniform(self, size: RenderSize) -> [u8; 96] {
         match self {
             Self::Rgba(layer) => layer_settings_uniform(
                 layer.transform,
                 layer.crop,
                 layer.opacity,
                 layer.blend,
+                layer.mask,
                 size,
             ),
             // NV12 layers never blend: they are video sources composited with
-            // source-over, and the plane path has no backdrop to read.
+            // source-over, and the plane path has no backdrop to read. A mask is
+            // still a mask, though, so the plane shader applies it too.
             Self::Nv12(layer) => layer_settings_uniform(
                 layer.transform,
                 layer.crop,
                 layer.opacity,
                 BlendMode::Normal,
+                layer.mask,
                 size,
             ),
         }
@@ -3249,6 +3394,10 @@ pub struct RgbaVideoLayer<'a> {
     /// hardware alpha-blend fast path; every other mode needs the backdrop, so
     /// the compositor takes the two-pass route for that layer.
     blend: BlendMode,
+    /// What part of this layer stays visible, or `None` for all of it. The
+    /// geometry is in the layer's own space, so it follows the picture through
+    /// every transform.
+    mask: Option<Mask>,
     /// Identifies pixels the caller already knows are unchanged since the last
     /// frame, so the compositor can skip re-uploading them (a static title, for
     /// example, is 8 MB of RGBA at 1080p that would otherwise cross the bus
@@ -3510,6 +3659,7 @@ impl<'a> RgbaVideoLayer<'a> {
             crop: Crop::NONE,
             opacity: Opacity::OPAQUE,
             blend: BlendMode::Normal,
+            mask: None,
             cache_key: None,
             scissor: None,
         };
@@ -3524,6 +3674,13 @@ impl<'a> RgbaVideoLayer<'a> {
     #[must_use]
     pub const fn with_scissor(mut self, x: u32, y: u32, width: u32, height: u32) -> Self {
         self.scissor = Some((x, y, width, height));
+        self
+    }
+
+    /// Hides everything outside `mask`, in the layer's own space.
+    #[must_use]
+    pub const fn with_mask(mut self, mask: Option<Mask>) -> Self {
+        self.mask = mask;
         self
     }
 
@@ -3718,14 +3875,37 @@ fn write_average(destination: &mut [u8], offset: usize, sum: [u32; 4], count: u3
     }
 }
 
+/// The per-layer uniform: six `vec4`s, 96 bytes.
+///
+/// `mask` is `None` for a layer with no mask, which is stored as shape code 0 so
+/// the shader returns full coverage instead of branching around a bind group it
+/// does not have.
 fn layer_settings_uniform(
     transform: Transform,
     crop: Crop,
     opacity: Opacity,
     blend: BlendMode,
+    mask: Option<Mask>,
     size: RenderSize,
-) -> [u8; 64] {
+) -> [u8; 96] {
     let angle = (transform.rotation_milli_degrees as f32 / 1_000.0).to_radians();
+    let mask = mask.filter(|mask| !mask.is_identity());
+    let mask_rect = mask.map_or([0.0, 0.0, 1.0, 1.0], |mask| {
+        [
+            mask.centre_x_basis_points as f32 / 10_000.0,
+            mask.centre_y_basis_points as f32 / 10_000.0,
+            mask.width_basis_points as f32 / 10_000.0,
+            mask.height_basis_points as f32 / 10_000.0,
+        ]
+    });
+    let mask_params = mask.map_or([0.0, 0.0, 0.0, 0.0], |mask| {
+        [
+            mask.shape.shader_code() as f32,
+            (mask.rotation_milli_degrees as f32 / 1_000.0).to_radians(),
+            mask.feather_basis_points as f32 / 10_000.0,
+            if mask.inverted { 1.0 } else { 0.0 },
+        ]
+    });
     let values = [
         transform.x_milli_canvas as f32 / 500.0,
         -(transform.y_milli_canvas as f32) / 500.0,
@@ -3743,8 +3923,16 @@ fn layer_settings_uniform(
         blend.shader_code() as f32,
         0.0,
         0.0,
+        mask_rect[0],
+        mask_rect[1],
+        mask_rect[2],
+        mask_rect[3],
+        mask_params[0],
+        mask_params[1],
+        mask_params[2],
+        mask_params[3],
     ];
-    let mut bytes = [0; 64];
+    let mut bytes = [0; 96];
     for (index, value) in values.into_iter().enumerate() {
         let offset = index * 4;
         bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());

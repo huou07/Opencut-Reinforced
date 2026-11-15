@@ -67,6 +67,17 @@ CLI without a second code path.
   RGBA with the backdrop bound, and the shortcuts that hand back a source frame
   untouched must refuse a layer that names a mode. A mode that falls back to
   `Normal` in preview or in export is a wrong result, not a degraded one.
+- **R3b** A clip's mask is a closed typed shape — `Rectangle` or `Ellipse`,
+  carried as `VisualSettings::mask: Option<Mask>` — with a centre and size in
+  basis points **of the layer's own size**, a rotation, a feather and an
+  inversion flag. Because the geometry is in the layer's space, a mask follows
+  the picture through move, scale and rotation instead of staying pinned to the
+  canvas. A mask that covers the whole layer with no feather, rotation or
+  inversion is the identity and is stored as absent. A masked layer composites
+  through the compositor: the shortcuts that hand back a source frame untouched
+  must refuse it, exactly as they must refuse a blended layer. Bezier paths,
+  matte tracking and keyframed masks are separate work items, not variants of
+  this one.
 - **R4** A transition duration is positive and no longer than the clip; a
   transition that cannot fit is rejected by validation.
 - **R5** Animation is per channel: opacity, x, y, scale x, scale y, rotation.
@@ -167,6 +178,12 @@ CLI without a second code path.
   compositor's own code (`Normal` 0 … `SoftLight` 9). The bridge carries that
   code plus an `update_blend` flag, so a caller that only moves the picture never
   rewrites the mode.
+- `mask` is `Option<Mask>`; `Mask` holds `shape: MaskShape`, centre and size in
+  basis points (width and height 1–20 000, so a mask may be larger than the layer
+  to slide across it), rotation within ±360 000 milli-degrees, feather 0–5 000
+  and `inverted`. Absent means no mask and is omitted from the file. The
+  compositor's uniform carries the shape code, so `0` (no mask) makes the shader
+  return full coverage rather than branching around a missing bind group.
 - A visual clip carries the audio of its own media; text and caption clips never
   contribute audio and keep the default settings.
 - Fade times are non-negative and fit inside the clip.
@@ -265,6 +282,15 @@ CLI without a second code path.
   whose decoded audio exceeds the cache budget, which is why the gate defect above
   survived a release. Measured at `101d1f15` on a gated three-second project, the
   decoded audio hashes are identical.
+- **AC17** A clip's mask hides exactly the part of the layer it names: a
+  rectangle keeps its own side and reveals what is under the other; an ellipse
+  narrows away from its centre row; an inversion cuts a hole with the same
+  geometry; a feather turns the boundary into a gradient instead of a cut; a
+  rotation turns the shape's edges; and the default mask changes no pixel. The
+  exported file carries the same picture as the viewer, because both read the
+  one compositor.
+- **AC18** A masked layer never takes a path that returns the source frame
+  untouched, and the identity mask does not cost the fast path.
 - **AC15** A clip's blend mode is what the compositor draws: at full opacity the
   composed pixel is the mode's formula on the backdrop and the layer, within one
   8-bit step; a mode above a half-transparent layer mixes by that alpha; a mode
@@ -313,6 +339,8 @@ CLI without a second code path.
 | AC12 | `crates/or_app_bridge/src/preview.rs::the_export_pre_decodes_its_audio_unless_asked_otherwise`; `OR_EXPORT_AUDIO=streaming` with `export_project_benchmark` on a gated project, decoded audio hashes compared | unit + measurement |
 | AC15 | `crates/or_render/tests/blend_modes.rs` (ten modes on real pixels: `::normal_replaces_the_picture_under_it`, `::multiply_darkens_by_the_layer_above`, `::screen_brightens_with_the_layer_above`, `::overlay_switches_on_the_backdrop`, `::add_clamps_at_white`, `::darken_and_lighten_pick_per_channel`, `::difference_is_the_absolute_gap`, `::a_half_opacity_layer_only_half_applies_its_mode`, `::a_blended_layer_reads_the_layers_under_it_in_order`, `::an_all_normal_stack_is_unchanged`); `crates/or_render/tests/preview_export_parity.rs::a_blended_layer_is_the_same_picture_in_both_output_layouts` | integration |
 | AC16 | `crates/or_app_bridge/src/preview.rs::a_blended_layer_never_takes_the_direct_path`, `::a_normal_layer_still_takes_the_direct_path` | unit |
+| AC17 | `crates/or_render/tests/masks.rs` (six lanes on real pixels: `::a_default_mask_hides_nothing`, `::a_rectangle_half_hides_the_other_half`, `::an_ellipse_is_round`, `::an_inverted_mask_cuts_a_hole`, `::a_feather_makes_the_edge_a_gradient`, `::a_rotated_rectangle_turns_its_edges`); `scripts/ui_scenarios/mask-shape.json` | integration + journey |
+| AC18 | `crates/or_app_bridge/src/preview.rs::a_masked_layer_never_takes_the_direct_path` | unit |
 | AC13 | `crates/or_app_bridge/src/preview.rs::a_reversed_video_clip_drops_its_own_soundtrack_from_the_program` (a clip with sound loses it when reversed and gets it back when played forwards), `::a_reversed_audio_clip_is_silent`, `::undoing_a_reverse_restores_the_soundtrack`; `apps/or_app/test/widget_test.dart::reversing a clip with sound asks before it silences it` (dialog present, `reversedCalls` still 0 before it, cancel leaves the switch off), `::a clip with no sound reverses without asking`; `scripts/ui_scenarios/reverse-audio.json` | unit + widget + journey |
 
 Recorded test gaps: no CPU-cost measurement of keyframe sampling under load; no

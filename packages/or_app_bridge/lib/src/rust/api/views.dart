@@ -1266,6 +1266,19 @@ class ProjectTimelineVisualSettingsView {
   /// never resets a mode the user picked.
   final int blendKind;
   final bool updateBlend;
+
+  /// `0` no mask, `1` rectangle, `2` ellipse. `update_mask_shape` decides
+  /// whether an update writes the whole mask, so a caller that only moves the
+  /// picture never resets it.
+  final int maskShapeKind;
+  final int maskCentreXBasisPoints;
+  final int maskCentreYBasisPoints;
+  final int maskWidthBasisPoints;
+  final int maskHeightBasisPoints;
+  final int maskRotationMilliDegrees;
+  final int maskFeatherBasisPoints;
+  final bool maskInverted;
+  final bool updateMask;
   final int brightnessAmountMilli;
   final int contrastAmountMilli;
   final int saturationAmountMilli;
@@ -1301,6 +1314,15 @@ class ProjectTimelineVisualSettingsView {
     required this.opacityBasisPoints,
     required this.blendKind,
     required this.updateBlend,
+    required this.maskShapeKind,
+    required this.maskCentreXBasisPoints,
+    required this.maskCentreYBasisPoints,
+    required this.maskWidthBasisPoints,
+    required this.maskHeightBasisPoints,
+    required this.maskRotationMilliDegrees,
+    required this.maskFeatherBasisPoints,
+    required this.maskInverted,
+    required this.updateMask,
     required this.brightnessAmountMilli,
     required this.contrastAmountMilli,
     required this.saturationAmountMilli,
@@ -1334,6 +1356,15 @@ class ProjectTimelineVisualSettingsView {
       opacityBasisPoints.hashCode ^
       blendKind.hashCode ^
       updateBlend.hashCode ^
+      maskShapeKind.hashCode ^
+      maskCentreXBasisPoints.hashCode ^
+      maskCentreYBasisPoints.hashCode ^
+      maskWidthBasisPoints.hashCode ^
+      maskHeightBasisPoints.hashCode ^
+      maskRotationMilliDegrees.hashCode ^
+      maskFeatherBasisPoints.hashCode ^
+      maskInverted.hashCode ^
+      updateMask.hashCode ^
       brightnessAmountMilli.hashCode ^
       contrastAmountMilli.hashCode ^
       saturationAmountMilli.hashCode ^
@@ -1369,6 +1400,15 @@ class ProjectTimelineVisualSettingsView {
           opacityBasisPoints == other.opacityBasisPoints &&
           blendKind == other.blendKind &&
           updateBlend == other.updateBlend &&
+          maskShapeKind == other.maskShapeKind &&
+          maskCentreXBasisPoints == other.maskCentreXBasisPoints &&
+          maskCentreYBasisPoints == other.maskCentreYBasisPoints &&
+          maskWidthBasisPoints == other.maskWidthBasisPoints &&
+          maskHeightBasisPoints == other.maskHeightBasisPoints &&
+          maskRotationMilliDegrees == other.maskRotationMilliDegrees &&
+          maskFeatherBasisPoints == other.maskFeatherBasisPoints &&
+          maskInverted == other.maskInverted &&
+          updateMask == other.updateMask &&
           brightnessAmountMilli == other.brightnessAmountMilli &&
           contrastAmountMilli == other.contrastAmountMilli &&
           saturationAmountMilli == other.saturationAmountMilli &&

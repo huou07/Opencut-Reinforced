@@ -8306,8 +8306,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_project_timeline_visual_settings_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 29)
-      throw Exception('unexpected arr length: expect 29 but see ${arr.length}');
+    if (arr.length != 38)
+      throw Exception('unexpected arr length: expect 38 but see ${arr.length}');
     return ProjectTimelineVisualSettingsView(
       xMilliCanvas: dco_decode_i_32(arr[0]),
       yMilliCanvas: dco_decode_i_32(arr[1]),
@@ -8323,22 +8323,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       opacityBasisPoints: dco_decode_u_16(arr[11]),
       blendKind: dco_decode_u_8(arr[12]),
       updateBlend: dco_decode_bool(arr[13]),
-      brightnessAmountMilli: dco_decode_i_16(arr[14]),
-      contrastAmountMilli: dco_decode_u_16(arr[15]),
-      saturationAmountMilli: dco_decode_u_16(arr[16]),
-      gaussianBlurRadiusMilli: dco_decode_u_32(arr[17]),
-      updateBrightness: dco_decode_bool(arr[18]),
-      updateContrast: dco_decode_bool(arr[19]),
-      updateSaturation: dco_decode_bool(arr[20]),
-      updateGaussianBlur: dco_decode_bool(arr[21]),
-      transitionInKind: dco_decode_u_8(arr[22]),
-      transitionInDuration: dco_decode_rational_time_view(arr[23]),
-      transitionOutKind: dco_decode_u_8(arr[24]),
-      transitionOutDuration: dco_decode_rational_time_view(arr[25]),
-      updateTransitionIn: dco_decode_bool(arr[26]),
-      updateTransitionOut: dco_decode_bool(arr[27]),
+      maskShapeKind: dco_decode_u_8(arr[14]),
+      maskCentreXBasisPoints: dco_decode_u_16(arr[15]),
+      maskCentreYBasisPoints: dco_decode_u_16(arr[16]),
+      maskWidthBasisPoints: dco_decode_u_16(arr[17]),
+      maskHeightBasisPoints: dco_decode_u_16(arr[18]),
+      maskRotationMilliDegrees: dco_decode_i_32(arr[19]),
+      maskFeatherBasisPoints: dco_decode_u_16(arr[20]),
+      maskInverted: dco_decode_bool(arr[21]),
+      updateMask: dco_decode_bool(arr[22]),
+      brightnessAmountMilli: dco_decode_i_16(arr[23]),
+      contrastAmountMilli: dco_decode_u_16(arr[24]),
+      saturationAmountMilli: dco_decode_u_16(arr[25]),
+      gaussianBlurRadiusMilli: dco_decode_u_32(arr[26]),
+      updateBrightness: dco_decode_bool(arr[27]),
+      updateContrast: dco_decode_bool(arr[28]),
+      updateSaturation: dco_decode_bool(arr[29]),
+      updateGaussianBlur: dco_decode_bool(arr[30]),
+      transitionInKind: dco_decode_u_8(arr[31]),
+      transitionInDuration: dco_decode_rational_time_view(arr[32]),
+      transitionOutKind: dco_decode_u_8(arr[33]),
+      transitionOutDuration: dco_decode_rational_time_view(arr[34]),
+      updateTransitionIn: dco_decode_bool(arr[35]),
+      updateTransitionOut: dco_decode_bool(arr[36]),
       audio: dco_decode_opt_box_autoadd_project_timeline_audio_settings_view(
-        arr[28],
+        arr[37],
       ),
     );
   }
@@ -10603,6 +10612,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_opacityBasisPoints = sse_decode_u_16(deserializer);
     var var_blendKind = sse_decode_u_8(deserializer);
     var var_updateBlend = sse_decode_bool(deserializer);
+    var var_maskShapeKind = sse_decode_u_8(deserializer);
+    var var_maskCentreXBasisPoints = sse_decode_u_16(deserializer);
+    var var_maskCentreYBasisPoints = sse_decode_u_16(deserializer);
+    var var_maskWidthBasisPoints = sse_decode_u_16(deserializer);
+    var var_maskHeightBasisPoints = sse_decode_u_16(deserializer);
+    var var_maskRotationMilliDegrees = sse_decode_i_32(deserializer);
+    var var_maskFeatherBasisPoints = sse_decode_u_16(deserializer);
+    var var_maskInverted = sse_decode_bool(deserializer);
+    var var_updateMask = sse_decode_bool(deserializer);
     var var_brightnessAmountMilli = sse_decode_i_16(deserializer);
     var var_contrastAmountMilli = sse_decode_u_16(deserializer);
     var var_saturationAmountMilli = sse_decode_u_16(deserializer);
@@ -10636,6 +10654,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       opacityBasisPoints: var_opacityBasisPoints,
       blendKind: var_blendKind,
       updateBlend: var_updateBlend,
+      maskShapeKind: var_maskShapeKind,
+      maskCentreXBasisPoints: var_maskCentreXBasisPoints,
+      maskCentreYBasisPoints: var_maskCentreYBasisPoints,
+      maskWidthBasisPoints: var_maskWidthBasisPoints,
+      maskHeightBasisPoints: var_maskHeightBasisPoints,
+      maskRotationMilliDegrees: var_maskRotationMilliDegrees,
+      maskFeatherBasisPoints: var_maskFeatherBasisPoints,
+      maskInverted: var_maskInverted,
+      updateMask: var_updateMask,
       brightnessAmountMilli: var_brightnessAmountMilli,
       contrastAmountMilli: var_contrastAmountMilli,
       saturationAmountMilli: var_saturationAmountMilli,
@@ -12559,6 +12586,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_16(self.opacityBasisPoints, serializer);
     sse_encode_u_8(self.blendKind, serializer);
     sse_encode_bool(self.updateBlend, serializer);
+    sse_encode_u_8(self.maskShapeKind, serializer);
+    sse_encode_u_16(self.maskCentreXBasisPoints, serializer);
+    sse_encode_u_16(self.maskCentreYBasisPoints, serializer);
+    sse_encode_u_16(self.maskWidthBasisPoints, serializer);
+    sse_encode_u_16(self.maskHeightBasisPoints, serializer);
+    sse_encode_i_32(self.maskRotationMilliDegrees, serializer);
+    sse_encode_u_16(self.maskFeatherBasisPoints, serializer);
+    sse_encode_bool(self.maskInverted, serializer);
+    sse_encode_bool(self.updateMask, serializer);
     sse_encode_i_16(self.brightnessAmountMilli, serializer);
     sse_encode_u_16(self.contrastAmountMilli, serializer);
     sse_encode_u_16(self.saturationAmountMilli, serializer);
