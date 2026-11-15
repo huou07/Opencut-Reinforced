@@ -4798,11 +4798,8 @@ fn a_saved_preset_carries_the_grade_and_never_the_framing() {
         &project_path,
         &["--clip", &clip_id, "--preset", "Warm Film", "--json"],
     );
-    let (applied, _) = json_success_with_env(
-        std::mem::take(&mut apply_args),
-        "OR_PRESET_ROOT",
-        &presets,
-    );
+    let (applied, _) =
+        json_success_with_env(std::mem::take(&mut apply_args), "OR_PRESET_ROOT", &presets);
     assert_eq!(applied["command"]["command_id"], "timeline.clip.update");
 
     let (after, _) = json_success(path_args(
