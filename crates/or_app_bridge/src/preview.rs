@@ -5043,20 +5043,22 @@ mod desktop {
         /// time, passes every one of those lanes.
         #[test]
         fn a_keyframed_clip_draws_a_different_transform_at_each_keyframe() {
-            let mut animation = ClipAnimation::default();
-            animation.x_milli_canvas = KeyframeTrack {
-                keyframes: vec![
-                    Keyframe {
-                        at: RationalTime::ZERO,
-                        value: 0,
-                        easing: KeyframeEasing::Linear,
-                    },
-                    Keyframe {
-                        at: RationalTime::new(2, 1).unwrap(),
-                        value: 500,
-                        easing: KeyframeEasing::Linear,
-                    },
-                ],
+            let animation = ClipAnimation {
+                x_milli_canvas: KeyframeTrack {
+                    keyframes: vec![
+                        Keyframe {
+                            at: RationalTime::ZERO,
+                            value: 0,
+                            easing: KeyframeEasing::Linear,
+                        },
+                        Keyframe {
+                            at: RationalTime::new(2, 1).unwrap(),
+                            value: 500,
+                            easing: KeyframeEasing::Linear,
+                        },
+                    ],
+                },
+                ..ClipAnimation::default()
             };
             let transform = Transform::IDENTITY;
             let opacity = Opacity::OPAQUE;
@@ -5077,7 +5079,10 @@ mod desktop {
                 at_middle.x_milli_canvas, 250,
                 "halfway between 0 and 500 must be 250, not the static value"
             );
-            assert_eq!(at_end.x_milli_canvas, 500, "the last keyframe must be reachable");
+            assert_eq!(
+                at_end.x_milli_canvas, 500,
+                "the last keyframe must be reachable"
+            );
             assert_ne!(
                 at_clip_start.x_milli_canvas, at_middle.x_milli_canvas,
                 "a keyframed clip must not draw the same transform at two times"
@@ -5092,31 +5097,28 @@ mod desktop {
         /// nothing at all) only by accident, and would fail here.
         #[test]
         fn a_keyframe_is_an_offset_from_the_clip_start_not_a_timeline_time() {
-            let mut animation = ClipAnimation::default();
-            animation.opacity_basis_points = KeyframeTrack {
-                keyframes: vec![
-                    Keyframe {
-                        at: RationalTime::ZERO,
-                        value: 0,
-                        easing: KeyframeEasing::Linear,
-                    },
-                    Keyframe {
-                        at: RationalTime::new(2, 1).unwrap(),
-                        value: 10_000,
-                        easing: KeyframeEasing::Linear,
-                    },
-                ],
+            let animation = ClipAnimation {
+                opacity_basis_points: KeyframeTrack {
+                    keyframes: vec![
+                        Keyframe {
+                            at: RationalTime::ZERO,
+                            value: 0,
+                            easing: KeyframeEasing::Linear,
+                        },
+                        Keyframe {
+                            at: RationalTime::new(2, 1).unwrap(),
+                            value: 10_000,
+                            easing: KeyframeEasing::Linear,
+                        },
+                    ],
+                },
+                ..ClipAnimation::default()
             };
             let transform = Transform::IDENTITY;
             let start = RationalTime::new(120, 1).unwrap();
 
-            let (_, at_start) = animated_settings(
-                &animation,
-                transform,
-                Opacity::OPAQUE,
-                start,
-                start,
-            );
+            let (_, at_start) =
+                animated_settings(&animation, transform, Opacity::OPAQUE, start, start);
             let (_, at_one_second) = animated_settings(
                 &animation,
                 transform,
