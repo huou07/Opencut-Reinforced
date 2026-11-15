@@ -1,7 +1,7 @@
 use or_core::{
     ApplicationRequest, ApplicationResponse, BlendMode, CaptionFileFormat, ClipAnimation,
     ClipContent, ClipId, ClipSettings, CommandEnvelope, CommandResult, EffectReference,
-    ExportProfile, ExportQuality, ExportRequest, ExportResponse, FontIdentity, ImportedCaption,
+    CompressorSettings, EqSettings, ExportProfile, ExportQuality, ExportRequest, ExportResponse, FontIdentity, ImportedCaption,
     JobId, JobSnapshot, JobState, Keyframe, KeyframeEasing, KeyframeTrack,
     MAX_TIMELINE_CLIP_PAGE_SIZE, MAX_TIMELINE_MARKER_PAGE_SIZE, MarkerId, Mask, MaskShape, MediaId,
     MediaItem, MotionMaterializeRequest, Opacity, OperationError, ProjectFileMediaImportError,
@@ -3162,8 +3162,21 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--fade-in",
                     "--fade-out",
                     "--noise-reduction-db",
+                    "--eq-low-hz",
+                    "--eq-low-db",
+                    "--eq-mid-hz",
+                    "--eq-mid-db",
+                    "--eq-mid-q",
+                    "--eq-high-hz",
+                    "--eq-high-db",
+                    "--compressor-threshold-db",
+                    "--compressor-ratio",
+                    "--compressor-attack-ms",
+                    "--compressor-release-ms",
+                    "--compressor-makeup-db",
                 ],
-                &[],
+                // `--clear-*` take no value: they name a stage to remove.
+                &["--clear-eq", "--clear-compressor"],
                 json,
             )?;
             let (path, attached) = media_project_path(&options, json)?;
@@ -3213,6 +3226,60 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                         "--noise-reduction-db must be a whole number of decibels",
                     )
                 })?;
+            }
+            // The EQ and the compressor are each one command surface with the
+            // clip's existing values as its defaults, so setting one band never
+            // silently resets another: a partial write would make a graded clip
+            // jump every time a different control was touched.
+            if options.flag("--clear-eq") {
+                audio.eq = None;
+            } else if eq_flag_given(&options) {
+                let mut eq = audio.eq.unwrap_or(EqSettings::DEFAULT);
+                if let Some(value) = optional_u16(&options, "--eq-low-hz", json)? {
+                    eq.low_frequency_hz = value;
+                }
+                if let Some(value) = optional_i16(&options, "--eq-low-db", json)? {
+                    eq.low_gain_millidecibels = value;
+                }
+                if let Some(value) = optional_u16(&options, "--eq-mid-hz", json)? {
+                    eq.mid_frequency_hz = value;
+                }
+                if let Some(value) = optional_i16(&options, "--eq-mid-db", json)? {
+                    eq.mid_gain_millidecibels = value;
+                }
+                if let Some(value) = optional_u16(&options, "--eq-mid-q", json)? {
+                    eq.mid_q_hundredths = value;
+                }
+                if let Some(value) = optional_u16(&options, "--eq-high-hz", json)? {
+                    eq.high_frequency_hz = value;
+                }
+                if let Some(value) = optional_i16(&options, "--eq-high-db", json)? {
+                    eq.high_gain_millidecibels = value;
+                }
+                // A flat EQ is no EQ: storing one would make a project carry a
+                // stage that costs samples and changes nothing.
+                audio.eq = if eq.is_flat() { None } else { Some(eq) };
+            }
+            if options.flag("--clear-compressor") {
+                audio.compressor = None;
+            } else if compressor_flag_given(&options) {
+                let mut compressor = audio.compressor.unwrap_or(CompressorSettings::DEFAULT);
+                if let Some(value) = optional_i32(&options, "--compressor-threshold-db", json)? {
+                    compressor.threshold_millidecibels = value;
+                }
+                if let Some(value) = optional_u16(&options, "--compressor-ratio", json)? {
+                    compressor.ratio_hundredths = value;
+                }
+                if let Some(value) = optional_u16(&options, "--compressor-attack-ms", json)? {
+                    compressor.attack_milliseconds = value;
+                }
+                if let Some(value) = optional_u16(&options, "--compressor-release-ms", json)? {
+                    compressor.release_milliseconds = value;
+                }
+                if let Some(value) = optional_i16(&options, "--compressor-makeup-db", json)? {
+                    compressor.makeup_gain_millidecibels = value;
+                }
+                audio.compressor = Some(compressor);
             }
             let settings = match clip.settings.clone() {
                 ClipSettings::Audio(_) => ClipSettings::Audio(audio),
@@ -4644,6 +4711,35 @@ fn optional_name(options: &Options, flag: &str, json: bool) -> Result<Option<Str
         .to_str()
         .map(|text| Some(text.to_owned()))
         .ok_or_else(|| CliError::usage(json, format!("{flag} must be valid UTF-8")))
+}
+
+/// Whether any flag of the EQ surface was given, so a caller that changed one
+/// band keeps the others.
+fn eq_flag_given(options: &Options) -> bool {
+    [
+        "--eq-low-hz",
+        "--eq-low-db",
+        "--eq-mid-hz",
+        "--eq-mid-db",
+        "--eq-mid-q",
+        "--eq-high-hz",
+        "--eq-high-db",
+    ]
+    .iter()
+    .any(|flag| options.value(flag).is_some())
+}
+
+/// Whether any flag of the compressor surface was given.
+fn compressor_flag_given(options: &Options) -> bool {
+    [
+        "--compressor-threshold-db",
+        "--compressor-ratio",
+        "--compressor-attack-ms",
+        "--compressor-release-ms",
+        "--compressor-makeup-db",
+    ]
+    .iter()
+    .any(|flag| options.value(flag).is_some())
 }
 
 fn optional_u8(options: &Options, flag: &str, json: bool) -> Result<Option<u8>, CliError> {

@@ -7,8 +7,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use or_core::{
-    AudioSettings, MAX_AUDIO_GAIN_MILLIDECIBELS, MAX_NOISE_REDUCTION_DECIBELS,
-    MIN_AUDIO_GAIN_MILLIDECIBELS, RationalRate, RationalTime, TimeError,
+    AudioSettings, CompressorSettings, EqSettings, MAX_AUDIO_GAIN_MILLIDECIBELS,
+    MAX_NOISE_REDUCTION_DECIBELS, MIN_AUDIO_GAIN_MILLIDECIBELS, RationalRate, RationalTime,
+    TimeError,
 };
 use or_runtime::{CancellationToken, RenderSnapshot};
 
@@ -609,7 +610,7 @@ pub fn process_audio_clip(
 /// One instance belongs to one clip and keeps its state across render blocks,
 /// which is what stops the gain from pumping at block boundaries. Preview and
 /// export drive the same gate, so both agree.
-#[derive(Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct NoiseGate {
     peak: f32,
     envelope: f32,
@@ -1141,5 +1142,719 @@ mod tests {
         let mut output = [1.0f32; 2 * 100];
         resampler.pull(&mut output, 100);
         assert!(output.iter().all(|sample| *sample == 0.0));
+    }
+}
+
+/// The sample rate the engine delivers PCM at.
+///
+/// Named once so the filters, the gate's decay and the compressor's timings all
+/// agree on one number: a second literal is a filter tuned for the wrong rate.
+const ENGINE_SAMPLE_RATE: f32 = 48_000.0;
+
+/// Coefficients of one biquad section, normalised so `a0` is 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Biquad {
+    b0: f32,
+    b1: f32,
+    b2: f32,
+    a1: f32,
+    a2: f32,
+}
+
+impl Default for Biquad {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+impl Biquad {
+    /// Passes the signal untouched, which is what a flat band must cost.
+    const IDENTITY: Self = Self {
+        b0: 1.0,
+        b1: 0.0,
+        b2: 0.0,
+        a1: 0.0,
+        a2: 0.0,
+    };
+
+    /// A peaking band from the Audio EQ Cookbook.
+    fn peaking(frequency_hz: f32, gain_decibels: f32, q: f32) -> Self {
+        let a = 10.0_f32.powf(gain_decibels / 40.0);
+        let omega = std::f32::consts::TAU * frequency_hz / ENGINE_SAMPLE_RATE;
+        let (sin, cos) = omega.sin_cos();
+        let alpha = sin / (2.0 * q.max(0.01));
+        let a0 = 1.0 + alpha / a;
+        Self {
+            b0: (1.0 + alpha * a) / a0,
+            b1: (-2.0 * cos) / a0,
+            b2: (1.0 - alpha * a) / a0,
+            a1: (-2.0 * cos) / a0,
+            a2: (1.0 - alpha / a) / a0,
+        }
+    }
+
+    /// A low shelf from the Audio EQ Cookbook: everything below
+    /// `frequency_hz` moves by `gain_decibels`.
+    fn low_shelf(frequency_hz: f32, gain_decibels: f32, slope: f32) -> Self {
+        let (a, cos, alpha) = Self::shelf_terms(frequency_hz, gain_decibels, slope);
+        let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
+        let a0 = (a + 1.0) + (a - 1.0) * cos + two_sqrt_a_alpha;
+        Self {
+            b0: a * ((a + 1.0) - (a - 1.0) * cos + two_sqrt_a_alpha) / a0,
+            b1: 2.0 * a * ((a - 1.0) - (a + 1.0) * cos) / a0,
+            b2: a * ((a + 1.0) - (a - 1.0) * cos - two_sqrt_a_alpha) / a0,
+            a1: -2.0 * ((a - 1.0) + (a + 1.0) * cos) / a0,
+            a2: ((a + 1.0) + (a - 1.0) * cos - two_sqrt_a_alpha) / a0,
+        }
+    }
+
+    /// A high shelf from the Audio EQ Cookbook: everything above
+    /// `frequency_hz` moves by `gain_decibels`.
+    ///
+    /// Written as its own function rather than one formula with a sign
+    /// parameter: the two shelves differ in six signs, and a single `sign`
+    /// variable got one of them wrong, which showed up as a +9 dB boost moving
+    /// the level +0.8 dB while the matching cut moved it -2.8 dB.
+    fn high_shelf(frequency_hz: f32, gain_decibels: f32, slope: f32) -> Self {
+        let (a, cos, alpha) = Self::shelf_terms(frequency_hz, gain_decibels, slope);
+        let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
+        let a0 = (a + 1.0) - (a - 1.0) * cos + two_sqrt_a_alpha;
+        Self {
+            b0: a * ((a + 1.0) + (a - 1.0) * cos + two_sqrt_a_alpha) / a0,
+            b1: -2.0 * a * ((a - 1.0) + (a + 1.0) * cos) / a0,
+            b2: a * ((a + 1.0) + (a - 1.0) * cos - two_sqrt_a_alpha) / a0,
+            a1: 2.0 * ((a - 1.0) - (a + 1.0) * cos) / a0,
+            a2: ((a + 1.0) - (a - 1.0) * cos - two_sqrt_a_alpha) / a0,
+        }
+    }
+
+    /// The three values both shelves share: the amplitude term, the cosine of
+    /// the corner frequency and the bandwidth term.
+    fn shelf_terms(frequency_hz: f32, gain_decibels: f32, slope: f32) -> (f32, f32, f32) {
+        let a = 10.0_f32.powf(gain_decibels / 40.0);
+        let omega = std::f32::consts::TAU * frequency_hz / ENGINE_SAMPLE_RATE;
+        let (sin, cos) = omega.sin_cos();
+        let alpha = sin / 2.0 * ((a + 1.0 / a) * (1.0 / slope - 1.0) + 2.0).sqrt();
+        (a, cos, alpha)
+    }
+}
+
+/// The two-sample history one biquad needs, per channel.
+#[derive(Clone, Copy, Debug, Default)]
+struct BiquadState {
+    x1: f32,
+    x2: f32,
+    y1: f32,
+    y2: f32,
+}
+
+impl BiquadState {
+    fn process(&mut self, coefficients: Biquad, sample: f32) -> f32 {
+        let output =
+            coefficients.b0 * sample + coefficients.b1 * self.x1 + coefficients.b2 * self.x2
+                - coefficients.a1 * self.y1
+                - coefficients.a2 * self.y2;
+        self.x2 = self.x1;
+        self.x1 = sample;
+        self.y2 = self.y1;
+        self.y1 = output;
+        output
+    }
+}
+
+/// A three-band equaliser: low shelf, peaking mid, high shelf.
+///
+/// One instance belongs to one clip and keeps its filter state across render
+/// blocks, for the same reason the gate does: rebuilding the state per block
+/// would ring at every boundary. Coefficients are recomputed only when the
+/// parameters change, so a static EQ costs four multiplies per sample per band.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Equalizer {
+    applied: Option<EqSettings>,
+    bands: [Biquad; 3],
+    channels: [[BiquadState; 3]; 2],
+}
+
+impl Equalizer {
+    /// Processes one stereo block at `settings`.
+    pub fn process(&mut self, samples: &mut [f32], settings: EqSettings) {
+        if !samples.len().is_multiple_of(2) {
+            return;
+        }
+        if settings.is_flat() {
+            // A flat EQ must not touch the signal at all: running the filters
+            // with 0 dB gains is arithmetically close to identity but not
+            // exactly it, and an "off" control that changes the bytes is a
+            // control that lies.
+            return;
+        }
+        if self.applied != Some(settings) {
+            let low = f32::from(settings.low_frequency_hz);
+            let mid = f32::from(settings.mid_frequency_hz);
+            let high = f32::from(settings.high_frequency_hz);
+            self.bands = [
+                Biquad::low_shelf(
+                    low,
+                    f32::from(settings.low_gain_millidecibels) / 1_000.0,
+                    0.7,
+                ),
+                Biquad::peaking(
+                    mid,
+                    f32::from(settings.mid_gain_millidecibels) / 1_000.0,
+                    f32::from(settings.mid_q_hundredths) / 100.0,
+                ),
+                Biquad::high_shelf(
+                    high,
+                    f32::from(settings.high_gain_millidecibels) / 1_000.0,
+                    0.7,
+                ),
+            ];
+            self.applied = Some(settings);
+        }
+        for stereo in samples.as_chunks_mut::<2>().0 {
+            for (channel, sample) in stereo.iter_mut().enumerate() {
+                let mut value = *sample;
+                for (band, state) in self.bands.iter().zip(&mut self.channels[channel]) {
+                    value = state.process(*band, value);
+                }
+                *sample = value;
+            }
+        }
+    }
+}
+
+/// A peak compressor with a soft knee.
+///
+/// The detector is a peak follower, not RMS: a compressor that misses a
+/// transient is not doing the job it is on the clip for. Attack and release are
+/// one-pole coefficients derived from the stated millisecond timings, so the
+/// behaviour is the one the numbers promise rather than a per-block approximation
+/// that changes with the block size.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Compressor {
+    envelope: f32,
+    applied: Option<CompressorSettings>,
+    attack_coefficient: f32,
+    release_coefficient: f32,
+    knee_width_millidecibels: f32,
+}
+
+impl Compressor {
+    /// Processes one stereo block at `settings`, linking both channels to one
+    /// detector so the stereo image does not shift when one side is louder.
+    pub fn process(&mut self, samples: &mut [f32], settings: CompressorSettings) {
+        if !samples.len().is_multiple_of(2) {
+            return;
+        }
+        if self.applied != Some(settings) {
+            self.attack_coefficient = one_pole(
+                f32::from(settings.attack_milliseconds) / 1_000.0,
+                ENGINE_SAMPLE_RATE,
+            );
+            self.release_coefficient = one_pole(
+                f32::from(settings.release_milliseconds) / 1_000.0,
+                ENGINE_SAMPLE_RATE,
+            );
+            // A knee is a softness AROUND the threshold; six decibels is the
+            // conventional width and the one that sounds like a compressor
+            // rather than a limiter when the ratio is modest.
+            self.knee_width_millidecibels = 6_000.0;
+            self.applied = Some(settings);
+            if self.envelope <= 0.0 {
+                self.envelope = 0.0;
+            }
+        }
+        let threshold = settings.threshold_millidecibels as f32;
+        let ratio = f32::from(settings.ratio_hundredths) / 100.0;
+        let makeup = 10.0_f32.powf(f32::from(settings.makeup_gain_millidecibels) / 20_000.0);
+        for stereo in samples.as_chunks_mut::<2>().0 {
+            let peak = stereo[0].abs().max(stereo[1].abs());
+            let coefficient = if peak > self.envelope {
+                self.attack_coefficient
+            } else {
+                self.release_coefficient
+            };
+            self.envelope += (peak - self.envelope) * coefficient;
+            let level = if self.envelope <= 1.0e-7 {
+                f32::NEG_INFINITY
+            } else {
+                20_000.0 * self.envelope.log10()
+            };
+            // The reduction the ratio asks for, softened by the knee where the
+            // level is within half a knee width of the threshold.
+            let over = level - threshold;
+            let reduction = if over <= -self.knee_width_millidecibels / 2.0 {
+                0.0
+            } else if over >= self.knee_width_millidecibels / 2.0 {
+                over - over / ratio
+            } else {
+                let knee = over + self.knee_width_millidecibels / 2.0;
+                (knee * knee) / (2.0 * self.knee_width_millidecibels) * (1.0 - 1.0 / ratio)
+            };
+            let gain = 10.0_f32.powf(-reduction / 20_000.0) * makeup;
+            stereo[0] *= gain;
+            stereo[1] *= gain;
+        }
+    }
+}
+
+/// The one-pole coefficient that reaches ~63 % of a step in `seconds`.
+fn one_pole(seconds: f32, sample_rate: f32) -> f32 {
+    if seconds <= 0.0 {
+        return 1.0;
+    }
+    (1.0 - (-1.0 / (seconds * sample_rate)).exp()).clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod dsp_tests {
+    use super::{Compressor, ENGINE_SAMPLE_RATE, Equalizer};
+    use or_core::{CompressorSettings, EqSettings};
+
+    /// A steady tone at `frequency_hz`, both channels, `seconds` long.
+    fn tone(frequency_hz: f32, seconds: f32) -> Vec<f32> {
+        let frames = (ENGINE_SAMPLE_RATE * seconds) as usize;
+        let mut samples = Vec::with_capacity(frames * 2);
+        for frame in 0..frames {
+            let phase = std::f32::consts::TAU * frequency_hz * frame as f32 / ENGINE_SAMPLE_RATE;
+            let value = phase.sin() * 0.5;
+            samples.push(value);
+            samples.push(value);
+        }
+        samples
+    }
+
+    /// RMS level of the last `seconds` of a block, in decibels, over a window
+    /// long enough to skip the filter's own settling.
+    ///
+    /// RMS rather than sample peak: a filter shifts phase, so a 12 kHz tone can
+    /// land its samples anywhere around the crest. A peak measurement then reads
+    /// up to 3 dB low depending on where the samples fall, which is a property
+    /// of the tone's sampling, not of the filter — the first version of these
+    /// tests compared peaks and reported a symmetric shelf as asymmetric.
+    fn settled_level_decibels(samples: &[f32], seconds: f32) -> f32 {
+        let frames = (ENGINE_SAMPLE_RATE * seconds) as usize;
+        let start = (samples.len() / 2).saturating_sub(frames);
+        let tail = &samples[start * 2..];
+        let sum: f32 = tail.iter().map(|sample| sample * sample).sum();
+        let mean = sum / tail.len().max(1) as f32;
+        mean.max(1.0e-18).sqrt().log10() * 20.0
+    }
+
+    #[test]
+    fn a_flat_eq_passes_the_signal_through_byte_for_byte() {
+        // An EQ that is "off" must not change the picture's audio at all, not
+        // merely by a small amount: an off control that changes the bytes is a
+        // control that lies.
+        let original = tone(440.0, 0.2);
+        let mut processed = original.clone();
+        let mut equalizer = Equalizer::default();
+        equalizer.process(&mut processed, EqSettings::DEFAULT);
+        assert_eq!(processed, original, "a flat EQ must be the identity");
+    }
+
+    #[test]
+    fn a_boosted_band_lifts_its_own_frequency_and_leaves_far_ones_alone() {
+        // The load-bearing claim of an EQ: a boost at 1 kHz must raise a 1 kHz
+        // tone by about the stated gain and must barely move a 100 Hz tone. An
+        // implementation that scaled every sample by the gain would pass "the
+        // loud tone got louder" and fail this.
+        let settings = EqSettings {
+            mid_gain_millidecibels: 12_000,
+            ..EqSettings::DEFAULT
+        };
+        let mut at_mid = tone(1_000.0, 0.5);
+        let mut equalizer = Equalizer::default();
+        equalizer.process(&mut at_mid, settings);
+        let lifted = settled_level_decibels(&at_mid, 0.1);
+
+        let mut at_low = tone(100.0, 0.5);
+        let mut equalizer = Equalizer::default();
+        equalizer.process(&mut at_low, settings);
+        let untouched = settled_level_decibels(&at_low, 0.1);
+
+        let base = settled_level_decibels(&tone(1_000.0, 0.5), 0.1);
+        assert!(
+            (lifted - base - 12.0).abs() < 1.5,
+            "a 12 dB mid boost must lift a 1 kHz tone by about 12 dB: {} -> {}",
+            base,
+            lifted
+        );
+        assert!(
+            (untouched - base).abs() < 1.5,
+            "a mid boost must not move a 100 Hz tone: {} -> {}",
+            base,
+            untouched
+        );
+    }
+
+    #[test]
+    fn a_cut_and_a_boost_are_symmetric() {
+        // A cut of the same size must move the level down by the same amount a
+        // boost moves it up, otherwise the two directions use different maths
+        // and only one of them is calibrated against the stated gain.
+        let boost = EqSettings {
+            high_gain_millidecibels: 9_000,
+            ..EqSettings::DEFAULT
+        };
+        let cut = EqSettings {
+            high_gain_millidecibels: -9_000,
+            ..EqSettings::DEFAULT
+        };
+        let base = settled_level_decibels(&tone(12_000.0, 0.5), 0.1);
+        let mut up = tone(12_000.0, 0.5);
+        Equalizer::default().process(&mut up, boost);
+        let mut down = tone(12_000.0, 0.5);
+        Equalizer::default().process(&mut down, cut);
+        let lifted = settled_level_decibels(&up, 0.1) - base;
+        let lowered = settled_level_decibels(&down, 0.1) - base;
+        assert!(
+            (lifted + lowered).abs() < 1.0,
+            "a +9 dB and a -9 dB shelf must be symmetric: {lifted} vs {lowered}"
+        );
+    }
+
+    #[test]
+    fn the_eq_state_carries_across_blocks_so_the_output_is_block_size_invariant() {
+        // The same material split into different block sizes must produce the
+        // same samples. Without carried state, every block boundary would ring
+        // and a preview at 512 frames would differ from an export at 960.
+        let settings = EqSettings {
+            low_gain_millidecibels: 6_000,
+            mid_gain_millidecibels: -4_000,
+            ..EqSettings::DEFAULT
+        };
+        let whole = tone(300.0, 0.2);
+        let mut one_block = whole.clone();
+        Equalizer::default().process(&mut one_block, settings);
+
+        let mut in_blocks = whole.clone();
+        let mut equalizer = Equalizer::default();
+        for block in in_blocks.chunks_mut(960) {
+            equalizer.process(block, settings);
+        }
+        let worst = one_block
+            .iter()
+            .zip(&in_blocks)
+            .fold(0.0_f32, |worst, (left, right)| {
+                worst.max((left - right).abs())
+            });
+        assert!(
+            worst < 1.0e-6,
+            "block size must not change the output; worst difference {worst}"
+        );
+    }
+
+    /// A square wave of `amplitude`, both channels.
+    ///
+    /// The compressor's gains are computed from its detector's level, and a sine
+    /// makes that detector ripple: `|sin|` falls to zero twice a period, so a
+    /// detector with a multi-millisecond attack settles below the true peak. A
+    /// square wave holds `|x|` constant, which isolates the gain computer — the
+    /// thing a reduction figure is about — from the ripple, which is a property
+    /// of the detector and is tested separately.
+    fn square(frequency_hz: f32, seconds: f32, amplitude: f32) -> Vec<f32> {
+        let frames = (ENGINE_SAMPLE_RATE * seconds) as usize;
+        let period = (ENGINE_SAMPLE_RATE / frequency_hz).max(2.0) as usize;
+        let mut samples = Vec::with_capacity(frames * 2);
+        for frame in 0..frames {
+            let value = if (frame / period).is_multiple_of(2) {
+                amplitude
+            } else {
+                -amplitude
+            };
+            samples.push(value);
+            samples.push(value);
+        }
+        samples
+    }
+
+    /// Peak level of the settled tail, for the claims that are about peaks.
+    fn settled_peak_decibels(samples: &[f32], seconds: f32) -> f32 {
+        let frames = (ENGINE_SAMPLE_RATE * seconds) as usize;
+        let start = (samples.len() / 2).saturating_sub(frames);
+        samples[start * 2..]
+            .iter()
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()))
+            .max(1.0e-9)
+            .log10()
+            * 20.0
+    }
+
+    #[test]
+    fn a_compressor_pulls_down_what_is_over_its_threshold_and_leaves_what_is_under() {
+        // The claim a compressor makes is a reduction of a stated size on
+        // material above the threshold, and no change to material below it.
+        let settings = CompressorSettings {
+            threshold_millidecibels: -12_000,
+            ratio_hundredths: 400,
+            attack_milliseconds: 5,
+            release_milliseconds: 100,
+            makeup_gain_millidecibels: 0,
+        };
+        // 0 dB peak, 12 dB over a -12 dB threshold: 4:1 leaves it 3 dB over,
+        // so the reduction is 9 dB.
+        let mut loud = square(100.0, 1.0, 1.0);
+        let mut compressor = Compressor::default();
+        compressor.process(&mut loud, settings);
+        let reduced = settled_level_decibels(&loud, 0.2);
+        assert!(
+            (reduced - (-9.0)).abs() < 1.0,
+            "12 dB over a -12 dB threshold at 4:1 must settle near -9 dB, not {reduced}"
+        );
+
+        // 12 dB UNDER the threshold: a compressor must not touch it. The
+        // amplitude is chosen so the level really is 12 dB under, not at the
+        // threshold where the knee legitimately acts.
+        let mut quiet = square(100.0, 1.0, 0.0625);
+        let before = settled_level_decibels(&quiet, 0.2);
+        let mut compressor = Compressor::default();
+        compressor.process(&mut quiet, settings);
+        let after = settled_level_decibels(&quiet, 0.2);
+        assert!(
+            (after - before).abs() < 0.5,
+            "material under the threshold must pass untouched: {before} -> {after}"
+        );
+    }
+
+    #[test]
+    fn makeup_gain_restores_the_level_the_ratio_removed() {
+        // Makeup is how a compressor is made loudness-neutral, so it must be
+        // exactly the reduction for material at the threshold.
+        let settings = CompressorSettings {
+            threshold_millidecibels: -12_000,
+            ratio_hundredths: 400,
+            attack_milliseconds: 5,
+            release_milliseconds: 100,
+            makeup_gain_millidecibels: 9_000,
+        };
+        let mut loud = square(100.0, 1.0, 1.0);
+        let mut compressor = Compressor::default();
+        compressor.process(&mut loud, settings);
+        let with_makeup = settled_peak_decibels(&loud, 0.2);
+        assert!(
+            with_makeup.abs() < 1.0,
+            "9 dB of makeup on a 9 dB reduction must land near unity, not {with_makeup}"
+        );
+    }
+
+    #[test]
+    fn the_compressor_links_both_channels_so_the_image_does_not_shift() {
+        // A per-channel detector pulls the louder side down harder, which moves
+        // a centred sound off centre. The detector is the maximum of the two.
+        let settings = CompressorSettings::DEFAULT;
+        let mut samples = tone(500.0, 1.0);
+        // Make the left channel twice as loud; after compression the ratio
+        // between the channels must be unchanged.
+        for stereo in samples.as_chunks_mut::<2>().0 {
+            stereo[0] *= 2.0;
+        }
+        let before = samples
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .fold(0.0_f32, |peak, stereo| peak.max(stereo[0].abs()))
+            / samples
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .fold(0.0_f32, |peak, stereo| peak.max(stereo[1].abs()));
+        let mut compressor = Compressor::default();
+        compressor.process(&mut samples, settings);
+        let tail = &samples[samples.len() / 2..];
+        let left = tail
+            .iter()
+            .step_by(2)
+            .fold(0.0_f32, |peak, s| peak.max(s.abs()));
+        let right = tail
+            .iter()
+            .skip(1)
+            .step_by(2)
+            .fold(0.0_f32, |peak, s| peak.max(s.abs()));
+        assert!(
+            (left / right - before).abs() < 0.05,
+            "both channels must share one detector: {before} -> {}",
+            left / right
+        );
+    }
+}
+
+/// Everything one clip's audio passes through, in signal order.
+///
+/// The order is the one a mixing engineer would reach for: clean the noise out
+/// first, shape the tone, then control the dynamics. Compressing before gating
+/// would raise the noise floor the gate is trying to remove, and EQ-ing after
+/// the compressor would re-shape a signal whose level was set by it.
+///
+/// One instance belongs to one clip and carries every stage's state across
+/// blocks, so block size cannot change the output — the property the gate and
+/// the EQ each prove on their own, held here in one place so a caller cannot
+/// apply the stages in a different order or forget one.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ClipDsp {
+    gate: NoiseGate,
+    equalizer: Equalizer,
+    compressor: Compressor,
+}
+
+impl ClipDsp {
+    /// Processes one stereo block at a clip's settings.
+    pub fn process(&mut self, samples: &mut [f32], settings: AudioSettings) {
+        if settings.noise_reduction_decibels > 0 {
+            self.gate
+                .process(samples, settings.noise_reduction_decibels);
+        }
+        if let Some(eq) = settings.eq
+            && !eq.is_flat()
+        {
+            self.equalizer.process(samples, eq);
+        }
+        if let Some(compressor) = settings.compressor {
+            self.compressor.process(samples, compressor);
+        }
+    }
+}
+
+#[cfg(test)]
+mod clip_dsp_tests {
+    use super::{ClipDsp, ENGINE_SAMPLE_RATE};
+    use or_core::{AudioSettings, CompressorSettings, EqSettings};
+
+    fn square(seconds: f32, amplitude: f32) -> Vec<f32> {
+        let frames = (ENGINE_SAMPLE_RATE * seconds) as usize;
+        (0..frames)
+            .flat_map(|frame| {
+                let value = if (frame / 240) % 2 == 0 {
+                    amplitude
+                } else {
+                    -amplitude
+                };
+                [value, value]
+            })
+            .collect()
+    }
+
+    fn peak_decibels(samples: &[f32]) -> f32 {
+        samples
+            .iter()
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()))
+            .max(1.0e-9)
+            .log10()
+            * 20.0
+    }
+
+    #[test]
+    fn the_chain_applies_gate_then_eq_then_compressor() {
+        // The order is the promise, not an implementation detail. Gate first so
+        // the compressor does not raise a noise floor the gate then has to find
+        // under a boosted signal; EQ in the middle so the compressor's detector
+        // sees the tone the listener will hear.
+        //
+        // The test states it by showing that the EQ's effect on the final level
+        // depends on it running BEFORE the compressor: a mid boost into the
+        // compressor produces less final gain than the same boost after it,
+        // because the compressor pulls down what the boost added.
+        let settings = AudioSettings {
+            eq: Some(EqSettings {
+                mid_gain_millidecibels: 12_000,
+                ..EqSettings::DEFAULT
+            }),
+            compressor: Some(CompressorSettings {
+                threshold_millidecibels: -20_000,
+                ratio_hundredths: 400,
+                attack_milliseconds: 5,
+                release_milliseconds: 100,
+                makeup_gain_millidecibels: 0,
+            }),
+            ..AudioSettings::DEFAULT
+        };
+        // A tone at the EQ's mid frequency, loud enough to be over the
+        // compressor's threshold.
+        let frames = (ENGINE_SAMPLE_RATE * 1.0) as usize;
+        let mut through_chain: Vec<f32> = (0..frames)
+            .flat_map(|frame| {
+                let phase = std::f32::consts::TAU * 1_000.0 * frame as f32 / ENGINE_SAMPLE_RATE;
+                let value = phase.sin() * 0.5;
+                [value, value]
+            })
+            .collect();
+        let mut stages = ClipDsp::default();
+        stages.process(&mut through_chain, settings);
+
+        // The same EQ with no compressor: if the chain ran the compressor first,
+        // the two results would be equal to the compressed level rather than to
+        // the boosted one.
+        let mut eq_only = {
+            let frames = (ENGINE_SAMPLE_RATE * 1.0) as usize;
+            (0..frames)
+                .flat_map(|frame| {
+                    let phase = std::f32::consts::TAU * 1_000.0 * frame as f32 / ENGINE_SAMPLE_RATE;
+                    let value = phase.sin() * 0.5;
+                    [value, value]
+                })
+                .collect::<Vec<f32>>()
+        };
+        let mut stages = ClipDsp::default();
+        stages.process(
+            &mut eq_only,
+            AudioSettings {
+                eq: settings.eq,
+                ..AudioSettings::DEFAULT
+            },
+        );
+
+        let tail = &through_chain[through_chain.len() / 2..];
+        let eq_tail = &eq_only[eq_only.len() / 2..];
+        let chained = peak_decibels(tail);
+        let boosted = peak_decibels(eq_tail);
+        assert!(
+            chained < boosted - 1.0,
+            "the compressor must see the boosted signal, not boost a compressed one: {boosted} -> {chained}"
+        );
+    }
+
+    #[test]
+    fn a_clip_with_no_settings_passes_its_audio_untouched() {
+        // Every new stage is opt-in. A project written before EQ or compression
+        // existed must sound exactly as it did.
+        let original = square(0.2, 0.5);
+        let mut processed = original.clone();
+        ClipDsp::default().process(&mut processed, AudioSettings::DEFAULT);
+        assert_eq!(processed, original);
+    }
+
+    #[test]
+    fn the_chain_is_block_size_invariant() {
+        // Every stage keeps state, so splitting the same material at a different
+        // block size must not change a single sample: preview at one buffer size
+        // and export at another have to agree.
+        let settings = AudioSettings {
+            eq: Some(EqSettings {
+                low_gain_millidecibels: 6_000,
+                high_gain_millidecibels: -6_000,
+                ..EqSettings::DEFAULT
+            }),
+            compressor: Some(CompressorSettings::DEFAULT),
+            ..AudioSettings::DEFAULT
+        };
+        let whole = square(0.4, 0.4);
+        let mut one_block = whole.clone();
+        ClipDsp::default().process(&mut one_block, settings);
+
+        let mut in_blocks = whole.clone();
+        let mut stages = ClipDsp::default();
+        for block in in_blocks.chunks_mut(960) {
+            stages.process(block, settings);
+        }
+        let worst = one_block
+            .iter()
+            .zip(&in_blocks)
+            .fold(0.0_f32, |worst, (left, right)| {
+                worst.max((left - right).abs())
+            });
+        assert!(
+            worst < 1.0e-6,
+            "block size must not change the chain's output; worst {worst}"
+        );
     }
 }

@@ -179,6 +179,7 @@ impl ProjectHostHandle {
                 fade_in,
                 fade_out,
                 noise_reduction_decibels: audio.noise_reduction_decibels,
+                ..visual.audio
             };
         }
         self.dispatch_command(CommandEnvelope::update_timeline_clip(
@@ -241,12 +242,17 @@ impl ProjectHostHandle {
             Ok(time) => time,
             Err(error) => return action_error(error),
         };
+        let existing_audio = match &clip.settings {
+            ClipSettings::Audio(existing) => *existing,
+            ClipSettings::Visual(existing) => existing.audio,
+        };
         let audio = AudioSettings {
             gain_millidecibels: settings.gain_millidecibels,
             pan_basis_points: settings.pan_basis_points,
             fade_in,
             fade_out,
             noise_reduction_decibels: settings.noise_reduction_decibels,
+            ..existing_audio
         };
         // A video clip keeps its audio settings beside its visual ones, so the
         // clip stays a single settings value and one command still means one

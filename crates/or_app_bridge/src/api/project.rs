@@ -3105,6 +3105,7 @@ mod tests {
             fade_in: RationalTime::new(1, 2).unwrap(),
             fade_out: RationalTime::new(3, 4).unwrap(),
             noise_reduction_decibels: 12,
+            ..AudioSettings::DEFAULT
         };
         assert_eq!(
             view.audio,

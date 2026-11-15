@@ -71,7 +71,7 @@ mod desktop {
     use super::{PreviewError, PreviewPreparation, PreviewPreparationAction, PreviewSnapshot};
     use crate::viewer_texture;
     use or_audio::{
-        AudioClockMessage, AudioProducer, AvSynchronizer, NoiseGate, VideoSyncAction,
+        AudioClockMessage, AudioProducer, AvSynchronizer, ClipDsp, VideoSyncAction,
         process_audio_clip,
     };
     use or_audio::{AudioDeviceOutput, AudioDeviceOutputError};
@@ -3635,7 +3635,7 @@ mod desktop {
         // One gate per clip for the whole export. The streaming mixer decodes
         // block by block, so a gate map rebuilt per call would re-open a hiss
         // tail every time the block boundary moved.
-        let mut noise_gates: HashMap<String, NoiseGate> = HashMap::new();
+        let mut noise_gates: HashMap<String, ClipDsp> = HashMap::new();
         job.report_progress(0, frame_count);
 
         // Rendering a frame and writing one share no state, so the renderer runs
@@ -4118,13 +4118,14 @@ mod desktop {
                 Err(_) => Err("audio decoder worker panicked".to_owned()),
             }
         })?;
-        // The cached path holds the whole clip, so its gate runs once, start to
-        // end, and reaches the same steady state the streaming path would.
-        if clip.settings.noise_reduction_decibels > 0 {
-            let mut gate = NoiseGate::default();
-            for chunk in &mut cached.chunks {
-                gate.process(&mut chunk.samples, clip.settings.noise_reduction_decibels);
-            }
+        // The cached path holds the whole clip, so its DSP chain runs once, start
+        // to end, and reaches the same steady state the streaming path would.
+        // The whole chain, not just the gate: an EQ or a compressor applied per
+        // chunk by one path and once by the other would make preview and export
+        // disagree about the same clip.
+        let mut stages = ClipDsp::default();
+        for chunk in &mut cached.chunks {
+            stages.process(&mut chunk.samples, clip.settings);
         }
         Ok(cached)
     }
@@ -4218,7 +4219,7 @@ mod desktop {
         program: &PreviewProgram,
         cache: Option<&[CachedAudioClip]>,
         budgets: &RuntimeBudgets,
-        noise_gates: &mut HashMap<String, NoiseGate>,
+        noise_gates: &mut HashMap<String, ClipDsp>,
         audio_cursor: &mut u64,
         audio_until: u64,
         job: &JobContext,
@@ -4428,20 +4429,26 @@ mod desktop {
     /// covering at most [`GATE_PRIME_SECONDS`] of its source, and only for a
     /// clip that asks for noise reduction. The samples are discarded: only the
     /// gate's memory of them is wanted.
-    fn prime_noise_gates(
+    fn prime_clip_dsp(
         clips: &[AudioClip],
         key: ProgramKey,
         origin: RationalTime,
         budgets: RuntimeBudgets,
         cancellation: &CancellationToken,
-        gates: &mut HashMap<String, NoiseGate>,
+        gates: &mut HashMap<String, ClipDsp>,
         error: &Mutex<Option<String>>,
     ) {
         for clip in clips {
             if cancellation.is_cancelled() {
                 return;
             }
-            if clip.settings.noise_reduction_decibels == 0 {
+            // Any stage with state has to be primed from the clip's own earlier
+            // audio, not just the gate: a seek into an EQ'd or compressed clip
+            // would otherwise start with cold filters and click.
+            let has_state = clip.settings.noise_reduction_decibels > 0
+                || clip.settings.eq.is_some_and(|eq| !eq.is_flat())
+                || clip.settings.compressor.is_some();
+            if !has_state {
                 continue;
             }
             let Ok(offset) = origin.checked_sub(clip.timeline_start) else {
@@ -4472,7 +4479,7 @@ mod desktop {
             let Ok(range) = TimeRange::new(source_start, span) else {
                 continue;
             };
-            let primed_into_gate = |gates: &mut HashMap<String, NoiseGate>| -> Result<(), String> {
+            let primed_into_gate = |gates: &mut HashMap<String, ClipDsp>| -> Result<(), String> {
                 let snapshot = RenderSnapshot::new(key.project_id, key.revision, range);
                 let queue = SnapshotQueue::new(snapshot, AUDIO_DECODE_QUEUE_CAPACITY.min(8))
                     .map_err(|problem| problem.to_string())?;
@@ -4493,7 +4500,7 @@ mod desktop {
                             .map_err(|problem| problem.to_string())?
                         {
                             let mut chunk = item.into_value();
-                            gate_clip_audio(clip, gates, chunk.samples_mut());
+                            process_clip_audio(clip, gates, chunk.samples_mut());
                         } else if decode.is_finished() {
                             break;
                         } else {
@@ -4557,8 +4564,8 @@ mod desktop {
         }
 
         let mut cursor = 0_u64;
-        let mut noise_gates: HashMap<String, NoiseGate> = HashMap::new();
-        prime_noise_gates(
+        let mut noise_gates: HashMap<String, ClipDsp> = HashMap::new();
+        prime_clip_dsp(
             clips,
             key,
             origin,
@@ -4639,7 +4646,7 @@ mod desktop {
     fn mix_audio_window(
         output: &mut [f32],
         clips: &[AudioClip],
-        gates: &mut HashMap<String, NoiseGate>,
+        gates: &mut HashMap<String, ClipDsp>,
         key: ProgramKey,
         block_start: RationalTime,
         budgets: RuntimeBudgets,
@@ -4743,35 +4750,35 @@ mod desktop {
         Ok(())
     }
 
-    /// Applies one clip's noise gate to a decoded block, keeping gate state per
-    /// clip so a hiss tail is not re-opened at every block boundary.
-    fn gate_clip_audio(
+    /// Applies one clip's whole DSP chain to a decoded block, keeping the state
+    /// per clip so no stage is rebuilt at a block boundary.
+    fn process_clip_audio(
         clip: &AudioClip,
-        gates: &mut HashMap<String, NoiseGate>,
+        gates: &mut HashMap<String, ClipDsp>,
         samples: &mut [f32],
     ) {
         // A gated clip keeps its state across blocks, so the common case is a
         // hit: looking the clip up by reference avoids cloning its id on every
         // 250 ms chunk of a long track. The clone is paid once, on the first
         // chunk that clip contributes.
-        if let Some(gate) = gates.get_mut(&clip.id) {
-            gate.process(samples, clip.settings.noise_reduction_decibels);
+        if let Some(stages) = gates.get_mut(&clip.id) {
+            stages.process(samples, clip.settings);
             return;
         }
         gates
             .entry(clip.id.clone())
             .or_default()
-            .process(samples, clip.settings.noise_reduction_decibels);
+            .process(samples, clip.settings);
     }
 
     fn mix_audio_chunk(
         output: &mut [f32],
         clip: &AudioClip,
-        gates: &mut HashMap<String, NoiseGate>,
+        gates: &mut HashMap<String, ClipDsp>,
         block_start: RationalTime,
         mut chunk: or_media::AudioChunk,
     ) -> Result<(), String> {
-        gate_clip_audio(clip, gates, chunk.samples_mut());
+        process_clip_audio(clip, gates, chunk.samples_mut());
         mix_audio_samples(
             output,
             clip,
@@ -5124,12 +5131,12 @@ mod desktop {
             }
             let mut block = burst.clone();
             let mut gates = HashMap::new();
-            gate_clip_audio(&clip, &mut gates, &mut block);
+            process_clip_audio(&clip, &mut gates, &mut block);
             let mut hiss = vec![0.0_f32; frames * 2];
             for (index, sample) in hiss.iter_mut().enumerate() {
                 *sample = if index % 7 == 0 { 0.004 } else { -0.004 };
             }
-            gate_clip_audio(&clip, &mut gates, &mut hiss);
+            process_clip_audio(&clip, &mut gates, &mut hiss);
             let quiet = hiss.iter().fold(0.0_f32, |sum, value| sum + value * value);
             assert!(
                 quiet < burst.len() as f32 * 0.000_01,
@@ -5143,7 +5150,7 @@ mod desktop {
                 tone[frame * 2 + 1] = value;
             }
             let before = tone.iter().fold(0.0_f32, |sum, value| sum + value * value);
-            gate_clip_audio(&clip, &mut gates, &mut tone);
+            process_clip_audio(&clip, &mut gates, &mut tone);
             let after = tone.iter().fold(0.0_f32, |sum, value| sum + value * value);
             assert!(
                 after > before * 0.25,
@@ -5301,7 +5308,7 @@ mod desktop {
 
             // What playback hears now: the same gate the export reaches.
             let mut primed_gates = HashMap::new();
-            prime_noise_gates(
+            prime_clip_dsp(
                 std::slice::from_ref(&clip),
                 key,
                 RationalTime::new(SEEK_TO as i64, AUDIO_SAMPLE_RATE).unwrap(),
@@ -5435,14 +5442,14 @@ mod desktop {
             let slot = Arc::clone(&outcome);
             jobs.submit(JobKind::Export, move |job| {
                 let run = |shared: bool| -> Result<f64, String> {
-                    let mut kept: HashMap<String, NoiseGate> = HashMap::new();
+                    let mut kept: HashMap<String, ClipDsp> = HashMap::new();
                     let mut written: Vec<i16> = Vec::new();
                     let mut cursor = 0_u64;
                     for frame in 1..=30_u64 {
                         let mut gates = if shared {
                             None
                         } else {
-                            Some(HashMap::<String, NoiseGate>::new())
+                            Some(HashMap::<String, ClipDsp>::new())
                         };
                         let map = gates.as_mut().unwrap_or(&mut kept);
                         write_export_audio_until(

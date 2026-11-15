@@ -93,6 +93,27 @@ the block deadline, the lookup complexity and the evidence required to claim it.
   playing something other than what was asked is how a mix stops matching what
   the screen says. Both fields are optional on the wire, so a project written
   before a track had a fader opens at unity and reserialises unchanged.
+- **R8c** A clip's audio MUST pass through its processing chain in one order:
+  noise reduction, then EQ, then compression. The order is the contract, not an
+  implementation detail — compressing before gating raises the noise floor the
+  gate exists to remove, and EQ-ing after the compressor re-shapes a signal whose
+  level the compressor set. Each stage is opt-in and absent by default, so a
+  project written before a stage existed sounds exactly as it did.
+- **R8d** Each processing stage MUST do what its name and its units promise:
+  - a **flat EQ is the identity**, byte for byte, not merely close: an "off"
+    control that changes the samples is a control that lies;
+  - an EQ band gain is the change at its own frequency, measured in the units the
+    parameter states, and a boost and a cut of the same size are symmetric;
+  - a **compressor** reduces material above its threshold by the amount the ratio
+    states and leaves material below it untouched; makeup gain is exactly the
+    reduction it compensates; and both channels share one detector, so a stereo
+    image cannot shift when one side is louder;
+  - every stage keeps its state across render blocks, so the output is invariant
+    to block size: a preview at one buffer size and an export at another MUST
+    produce the same samples.
+- **R8e** A seek into a clip MUST prime every stage that carries state, not only
+  the gate. An EQ or a compressor starting cold mid-clip clicks exactly where the
+  gate would have.
 - **R9** The mixer MUST NOT mutate project state.
 - **R10** Gain, pan, mute and ducking MUST be applied in the audio engine, not in
   the UI layer.
@@ -206,6 +227,7 @@ the block deadline, the lookup complexity and the evidence required to claim it.
 | R3b | `crates/or_media/tests/software_decode.rs::an_audio_window_decoded_alone_matches_a_continuous_decode` (a 1600-frame window decoded alone, from a fresh decoder at each of 15 block boundaries, must match one continuous 4 s decode to within one 16-bit LSB; it drifted 1.16e-1 before the lead-in) | integration |
 | R3c | `crates/or_media/src/decoder.rs::audio_clipping_keeps_the_sample_that_straddles_the_range_start` (a range starting a third of a sample in keeps that sample), `crates/or_app_bridge/src/preview.rs::a_streamed_block_fills_its_first_frame_from_a_real_clip` (five block boundaries of a real AAC clip each mix a non-silent first frame) | unit, integration |
 | R8a | `crates/or_cli/tests/semantic_cli.rs::headless_set_text_reaches_a_caption_past_the_first_page` (cue 120 of a 130-cue track is restyled) | integration |
+| R8c–R8e | `crates/or_audio/src/lib.rs::dsp_tests` (flat EQ is the identity, a 12 dB mid boost lifts 1 kHz by 12 dB and leaves 100 Hz alone, a cut mirrors a boost, block size invariance for the EQ; a compressor reaching the level its ratio states, leaving sub-threshold material alone, makeup restoring the reduction, one detector across both channels) and `::clip_dsp_tests` (the chain order, no settings means no change, block size invariance for the whole chain); an export measured with `--eq-mid-db 12000` (-21.1 dB → -9.1 dB) and with a compressor plus makeup (-13.1 dB) | unit, export measurement |
 | R8b | `crates/or_core/src/timeline.rs::tests::track_mix_is_optional_and_round_trips` (an old state reads unity, unity omits both fields), `crates/or_core/src/application/tests/queries.rs::a_track_fader_and_pan_travel_with_the_track_state` (the values reach the track; 999 000 mdB is refused), `crates/or_app_bridge/src/preview.rs::a_track_fader_and_pan_change_the_mix` (a right pan silences only the left; −6 020 mdB halves), `scripts/ui_scenarios/track-mixer.json` (the fader and pan reach the saved file) | unit, integration, ui journey |
 | AC5, AC7 | `crates/or_audio/tests/realtime.rs::device_callback_does_not_allocate` | integration |
 | AC6, AC8 | audio block rows recorded in [2026-11-10-preview-and-audio.md](../../../reference/performance/2026-11-10-preview-and-audio.md) (three hosts, load run) | measurement |

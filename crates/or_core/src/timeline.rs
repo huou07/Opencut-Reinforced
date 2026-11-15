@@ -31,6 +31,10 @@ pub const MIN_AUDIO_GAIN_MILLIDECIBELS: i32 = -96_000;
 /// The loudest noise reduction a clip can ask the mixer for. Beyond about
 /// 24 dB a gate starts cutting breath and room tone between words, so the
 /// ceiling is a product decision, not a DSP limit.
+/// The furthest any EQ band may move the signal: a boost beyond this clips, and
+/// a cut beyond it is silence.
+pub const MAX_EQ_GAIN_MILLIDECIBELS: i16 = 24_000;
+
 pub const MAX_NOISE_REDUCTION_DECIBELS: u32 = 24;
 
 macro_rules! timeline_id {
@@ -1926,6 +1930,103 @@ pub struct AudioSettings {
     /// field existed means.
     #[serde(default)]
     pub noise_reduction_decibels: u32,
+    /// A three-band EQ, or `None` for a flat signal.
+    ///
+    /// Omitted when absent, so a project written before EQ existed opens with no
+    /// bands and reserialises identically.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eq: Option<EqSettings>,
+    /// A compressor, or `None` for an uncompressed signal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compressor: Option<CompressorSettings>,
+}
+
+/// A three-band EQ: low shelf, peaking mid, high shelf.
+///
+/// Three bands rather than a full parametric interface because three is what
+/// fixes the common problems — rumble under a voice, a boxy mid, a dull top —
+/// and every extra band is two more biquads per sample in the real-time
+/// callback. Frequencies are in hertz and gains in decibels, the units a person
+/// reads on an EQ, not the engine's internal word.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EqSettings {
+    pub low_frequency_hz: u16,
+    pub low_gain_millidecibels: i16,
+    pub mid_frequency_hz: u16,
+    pub mid_gain_millidecibels: i16,
+    /// The mid band's Q, in hundredths: `100` is a Q of 1.
+    pub mid_q_hundredths: u16,
+    pub high_frequency_hz: u16,
+    pub high_gain_millidecibels: i16,
+}
+
+impl EqSettings {
+    pub const DEFAULT: Self = Self {
+        low_frequency_hz: 120,
+        low_gain_millidecibels: 0,
+        mid_frequency_hz: 1_000,
+        mid_gain_millidecibels: 0,
+        mid_q_hundredths: 100,
+        high_frequency_hz: 8_000,
+        high_gain_millidecibels: 0,
+    };
+
+    /// Whether this EQ changes nothing, so the engine can skip it entirely.
+    pub const fn is_flat(&self) -> bool {
+        self.low_gain_millidecibels == 0
+            && self.mid_gain_millidecibels == 0
+            && self.high_gain_millidecibels == 0
+    }
+
+    fn is_valid(&self) -> bool {
+        (20..=20_000).contains(&self.low_frequency_hz)
+            && (20..=20_000).contains(&self.mid_frequency_hz)
+            && (20..=20_000).contains(&self.high_frequency_hz)
+            && self.low_frequency_hz < self.mid_frequency_hz
+            && self.mid_frequency_hz < self.high_frequency_hz
+            && (10..=1_000).contains(&self.mid_q_hundredths)
+            && self
+                .low_gain_millidecibels
+                .abs()
+                .max(self.mid_gain_millidecibels.abs())
+                .max(self.high_gain_millidecibels.abs())
+                <= MAX_EQ_GAIN_MILLIDECIBELS
+    }
+}
+
+/// A peak compressor.
+///
+/// Thresholds and makeup are in decibels, the ratio in hundredths (`400` is
+/// 4:1), and the timings in milliseconds, which is how every compressor is
+/// labelled. The detector is a peak follower rather than an RMS one because a
+/// peak compressor that misses a transient is not doing its job.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompressorSettings {
+    pub threshold_millidecibels: i32,
+    pub ratio_hundredths: u16,
+    pub attack_milliseconds: u16,
+    pub release_milliseconds: u16,
+    pub makeup_gain_millidecibels: i16,
+}
+
+impl CompressorSettings {
+    pub const DEFAULT: Self = Self {
+        threshold_millidecibels: -18_000,
+        ratio_hundredths: 400,
+        attack_milliseconds: 10,
+        release_milliseconds: 200,
+        makeup_gain_millidecibels: 0,
+    };
+
+    fn is_valid(&self) -> bool {
+        (-60_000..=0).contains(&self.threshold_millidecibels)
+            && (100..=2_000).contains(&self.ratio_hundredths)
+            && (0..=1_000).contains(&self.attack_milliseconds)
+            && (10..=5_000).contains(&self.release_milliseconds)
+            && (0..=24_000).contains(&self.makeup_gain_millidecibels)
+    }
 }
 
 impl AudioSettings {
@@ -1935,6 +2036,8 @@ impl AudioSettings {
         fade_in: RationalTime::ZERO,
         fade_out: RationalTime::ZERO,
         noise_reduction_decibels: 0,
+        eq: None,
+        compressor: None,
     };
 
     fn is_valid_for_duration(self, duration: RationalTime) -> bool {
@@ -1946,6 +2049,10 @@ impl AudioSettings {
             && self.fade_in <= duration
             && self.fade_out <= duration
             && self.noise_reduction_decibels <= MAX_NOISE_REDUCTION_DECIBELS
+            && self.eq.is_none_or(|eq| eq.is_valid())
+            && self
+                .compressor
+                .is_none_or(|compressor| compressor.is_valid())
     }
 
     /// These audio settings as a piece `duration` long keeps them.
