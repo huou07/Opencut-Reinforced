@@ -1,7 +1,7 @@
 # Mission status — OR Unified Production Ecosystem
 
 Last reviewed: 2026-11-15
-Revision: `50dfb6ea`
+Revision: `0e20b66f`
 Goal: `goal-24f2ec33-1075-44fa-98ac-e76bf7906705`
 
 ## What this mission set out to do
@@ -32,10 +32,10 @@ and the UI/UX that makes them usable. Local only: no push, no PR, no tag, no rel
 | 15 | Three-host performance | **PARTIAL** | measured on macOS and Debian in the acceptance scripts; **no release-build benchmark table this round, and Windows is unreachable** |
 | 16 | Acceptance projects A–E | **DONE** | A, B, C, E on macOS + Debian; D on macOS and Debian's scene path |
 | 17 | Docs/specs/ADRs updated in the same round | **DONE** | R3a–R3g, R8b–R8e, R10b–R10c, R19, AC12a–AC21, ADR 0016, 23 evidence pages |
-| 18 | Three hosts at one revision, clean trees | **BLOCKED on Windows** | macOS and Debian at `50dfb6ea`, trees clean; Windows last reachable at `426eb2ed`, unreachable since 21:50 |
+| 18 | Three hosts at one revision, clean trees | **DONE** | macOS, Debian and Windows all at `0e20b66f`, trees clean (Windows carries only the pre-existing untracked `.cargo/`) |
 | 19 | Final report in Vietnamese | **DONE** | delivered with the round |
 
-## The twelve defects fixed in this mission, each with a test that fails without the fix
+## The sixteen defects fixed in this mission, each with a test that fails without the fix
 
 1. **Only the clip at 0 s was audible** — the cached mixer compared source-time chunk timestamps against timeline-time block bounds.
 2. **`set-text` could not reach a caption past the first 100** — it read page zero only.
@@ -51,12 +51,21 @@ and the UI/UX that makes them usable. Local only: no push, no PR, no tag, no rel
 12. **The bypass bit named a position** while the CLI removed entries under it: one edit refused with no explanation, another silently switched off the wrong effect.
 13. **A deleted source said only "FFmpeg operation failed"** — nothing named the cause or the action.
 14. **The effect stack could not be reordered or emptied.**
+15. **The compact track header gained a fifth control it had no room for** — 25 px of overflow, caught by the compact guards.
+16. **A geometry regression in this round's own row layout**: the mixer button's tap target, fixed by dropping the redundant kind icon at compact width and reserving less space.
 
 ## Honest gaps that must not be glossed
 
-- **Windows is unreachable.** Every GUI journey added this round is macOS + Debian
-  verified and **UNVERIFIED on Windows**. The Rust and Flutter rules behind them are
-  covered by Windows gates up to `426eb2ed`.
+- **Windows GUI journeys for this round were never run.** Its Rust and Flutter lanes
+  are green at `0e20b66f`, but Task Scheduler will not start a task in the
+  interactive session and the harness over SSH is session 0, which the mission
+  forbids substituting. So `audio-eq`, `effect-stack-order`, `blend-mode`,
+  `mask-shape`, `chroma-key`, `colour-grading`, `transition-picker`,
+  `effect-bypass` and `track-mixer` are **macOS and Debian only**.
+- **One Windows save flake is classified, not fixed**: a `DestinationBusy` save in a
+  full parallel suite (one in two runs, passing alone), with the retry window and the
+  caller-retry decision recorded in
+  `docs/evidence/2026-11-15/windows-save-sharing-flake.md`.
 - **The effect graph is not a graph.** The mission's §2 asks for typed nodes with
   scope, versioning and migration; what exists is a flat `Vec<EffectReference>` plus
   three layer properties. ADR 0016 explains the layer properties; it does not claim
