@@ -727,6 +727,15 @@ class ProjectTimelineVisualSettings {
     this.contrastAmountMilli = 1000,
     this.saturationAmountMilli = 1000,
     this.gaussianBlurRadiusMilli = 0,
+    this.exposureStopsMilli = 0,
+    this.temperatureAmountMilli = 0,
+    this.tintAmountMilli = 0,
+    this.vibranceAmountMilli = 0,
+    this.vignetteAmountMilli = 0,
+    this.sharpenAmountMilli = 0,
+    this.sharpenRadiusMilli = 0,
+    this.posterizeLevels = 64,
+    this.hueRotateDegreesMilli = 0,
     this.transitionIn = ProjectTimelineTransition.none,
     this.transitionInDuration,
     this.transitionOut = ProjectTimelineTransition.none,
@@ -792,6 +801,27 @@ class ProjectTimelineVisualSettings {
   final int contrastAmountMilli;
   final int saturationAmountMilli;
   final int gaussianBlurRadiusMilli;
+
+  /// Photographic exposure in milli-stops, a multiplier of 2^stops. Distinct
+  /// from brightness, which adds a constant instead of scaling.
+  final int exposureStopsMilli;
+
+  /// White balance: temperature trades blue for amber, tint trades green for
+  /// magenta.
+  final int temperatureAmountMilli;
+  final int tintAmountMilli;
+
+  /// Saturation weighted by how saturated a pixel already is.
+  final int vibranceAmountMilli;
+  final int vignetteAmountMilli;
+
+  /// Unsharp mask strength and the radius of the blur it subtracts.
+  final int sharpenAmountMilli;
+  final int sharpenRadiusMilli;
+
+  /// Colour levels per channel; 64 is the identity (everything is a level).
+  final int posterizeLevels;
+  final int hueRotateDegreesMilli;
 
   /// The clip's own sound, present on a video clip that carries audio. A
   /// visual update that leaves this null does not rewrite the clip's sound.
@@ -1008,6 +1038,14 @@ enum ProjectTimelineEffectKind {
   contrast,
   saturation,
   gaussianBlur,
+  exposure,
+  temperature,
+  tint,
+  vibrance,
+  vignette,
+  sharpen,
+  posterize,
+  hueRotate,
 }
 
 /// How a keyframe hands its value to the next one.

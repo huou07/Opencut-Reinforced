@@ -2314,6 +2314,15 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
     let mut contrast_amount_milli = 1_000;
     let mut saturation_amount_milli = 1_000;
     let mut gaussian_blur_radius_milli = 0;
+    let mut exposure_stops_milli = 0;
+    let mut temperature_amount_milli = 0;
+    let mut tint_amount_milli = 0;
+    let mut vibrance_amount_milli = 0;
+    let mut vignette_amount_milli = 0;
+    let mut sharpen_amount_milli = 0;
+    let mut sharpen_radius_milli = 0;
+    let mut posterize_levels = 64;
+    let mut hue_rotate_degrees_milli = 0;
     for effect in &settings.effects {
         match *effect {
             EffectReference::Brightness { amount_milli } => {
@@ -2327,6 +2336,24 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
             }
             EffectReference::GaussianBlur { radius_milli } => {
                 gaussian_blur_radius_milli = radius_milli;
+            }
+            EffectReference::Exposure { stops_milli } => exposure_stops_milli = stops_milli,
+            EffectReference::Temperature { amount_milli } => {
+                temperature_amount_milli = amount_milli;
+            }
+            EffectReference::Tint { amount_milli } => tint_amount_milli = amount_milli,
+            EffectReference::Vibrance { amount_milli } => vibrance_amount_milli = amount_milli,
+            EffectReference::Vignette { amount_milli } => vignette_amount_milli = amount_milli,
+            EffectReference::Sharpen {
+                amount_milli,
+                radius_milli,
+            } => {
+                sharpen_amount_milli = amount_milli;
+                sharpen_radius_milli = radius_milli;
+            }
+            EffectReference::Posterize { levels } => posterize_levels = levels,
+            EffectReference::HueRotate { degrees_milli } => {
+                hue_rotate_degrees_milli = degrees_milli;
             }
         }
     }
@@ -2380,10 +2407,27 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
         contrast_amount_milli,
         saturation_amount_milli,
         gaussian_blur_radius_milli,
+        exposure_stops_milli,
+        temperature_amount_milli,
+        tint_amount_milli,
+        vibrance_amount_milli,
+        vignette_amount_milli,
+        sharpen_amount_milli,
+        sharpen_radius_milli,
+        posterize_levels,
+        hue_rotate_degrees_milli,
         update_brightness: false,
         update_contrast: false,
         update_saturation: false,
         update_gaussian_blur: false,
+        update_exposure: false,
+        update_temperature: false,
+        update_tint: false,
+        update_vibrance: false,
+        update_vignette: false,
+        update_sharpen: false,
+        update_posterize: false,
+        update_hue_rotate: false,
         transition_in_kind: transition_kind_code(settings.transition_in),
         transition_in_duration: settings
             .transition_in
@@ -2413,7 +2457,7 @@ pub(crate) fn effects_from_view(
             effects.push(updated);
         }
     }
-    for kind in 1..=4 {
+    for kind in 1..=12 {
         if effect_kind_modified(settings, kind)
             && !existing
                 .iter()
@@ -2426,12 +2470,22 @@ pub(crate) fn effects_from_view(
     effects
 }
 
+/// The stable code for an effect kind, used by the bridge to decide which one a
+/// caller is updating. Never renumber: a saved view carries these.
 fn effect_kind_code(effect: EffectReference) -> u8 {
     match effect {
         EffectReference::Brightness { .. } => 1,
         EffectReference::Contrast { .. } => 2,
         EffectReference::Saturation { .. } => 3,
         EffectReference::GaussianBlur { .. } => 4,
+        EffectReference::Exposure { .. } => 5,
+        EffectReference::Temperature { .. } => 6,
+        EffectReference::Tint { .. } => 7,
+        EffectReference::Vibrance { .. } => 8,
+        EffectReference::Vignette { .. } => 9,
+        EffectReference::Sharpen { .. } => 10,
+        EffectReference::Posterize { .. } => 11,
+        EffectReference::HueRotate { .. } => 12,
     }
 }
 
@@ -2441,6 +2495,14 @@ fn effect_kind_modified(settings: &ProjectTimelineVisualSettingsView, kind: u8) 
         2 => settings.update_contrast,
         3 => settings.update_saturation,
         4 => settings.update_gaussian_blur,
+        5 => settings.update_exposure,
+        6 => settings.update_temperature,
+        7 => settings.update_tint,
+        8 => settings.update_vibrance,
+        9 => settings.update_vignette,
+        10 => settings.update_sharpen,
+        11 => settings.update_posterize,
+        12 => settings.update_hue_rotate,
         _ => false,
     }
 }
@@ -2461,6 +2523,33 @@ fn effect_from_view(
         }),
         4 if settings.gaussian_blur_radius_milli != 0 => Some(EffectReference::GaussianBlur {
             radius_milli: settings.gaussian_blur_radius_milli,
+        }),
+        5 if settings.exposure_stops_milli != 0 => Some(EffectReference::Exposure {
+            stops_milli: settings.exposure_stops_milli,
+        }),
+        6 if settings.temperature_amount_milli != 0 => Some(EffectReference::Temperature {
+            amount_milli: settings.temperature_amount_milli,
+        }),
+        7 if settings.tint_amount_milli != 0 => Some(EffectReference::Tint {
+            amount_milli: settings.tint_amount_milli,
+        }),
+        8 if settings.vibrance_amount_milli != 0 => Some(EffectReference::Vibrance {
+            amount_milli: settings.vibrance_amount_milli,
+        }),
+        9 if settings.vignette_amount_milli != 0 => Some(EffectReference::Vignette {
+            amount_milli: settings.vignette_amount_milli,
+        }),
+        10 if settings.sharpen_amount_milli != 0 && settings.sharpen_radius_milli != 0 => {
+            Some(EffectReference::Sharpen {
+                amount_milli: settings.sharpen_amount_milli,
+                radius_milli: settings.sharpen_radius_milli,
+            })
+        }
+        11 if settings.posterize_levels < 64 => Some(EffectReference::Posterize {
+            levels: settings.posterize_levels,
+        }),
+        12 if settings.hue_rotate_degrees_milli != 0 => Some(EffectReference::HueRotate {
+            degrees_milli: settings.hue_rotate_degrees_milli,
         }),
         _ => None,
     }

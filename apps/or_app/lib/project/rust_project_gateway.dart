@@ -490,6 +490,15 @@ class RustProjectGateway implements ProjectGateway {
         contrastAmountMilli: settings.contrastAmountMilli,
         saturationAmountMilli: settings.saturationAmountMilli,
         gaussianBlurRadiusMilli: settings.gaussianBlurRadiusMilli,
+        exposureStopsMilli: settings.exposureStopsMilli,
+        temperatureAmountMilli: settings.temperatureAmountMilli,
+        tintAmountMilli: settings.tintAmountMilli,
+        vibranceAmountMilli: settings.vibranceAmountMilli,
+        vignetteAmountMilli: settings.vignetteAmountMilli,
+        sharpenAmountMilli: settings.sharpenAmountMilli,
+        sharpenRadiusMilli: settings.sharpenRadiusMilli,
+        posterizeLevels: settings.posterizeLevels,
+        hueRotateDegreesMilli: settings.hueRotateDegreesMilli,
         transitionIn: _projectTransition(settings.transitionInKind),
         transitionInDuration: _projectRationalTime(
           settings.transitionInDuration,
@@ -565,6 +574,39 @@ class RustProjectGateway implements ProjectGateway {
         contrastAmountMilli: settings.contrastAmountMilli,
         saturationAmountMilli: settings.saturationAmountMilli,
         gaussianBlurRadiusMilli: settings.gaussianBlurRadiusMilli,
+        exposureStopsMilli: settings.exposureStopsMilli,
+        temperatureAmountMilli: settings.temperatureAmountMilli,
+        tintAmountMilli: settings.tintAmountMilli,
+        vibranceAmountMilli: settings.vibranceAmountMilli,
+        vignetteAmountMilli: settings.vignetteAmountMilli,
+        sharpenAmountMilli: settings.sharpenAmountMilli,
+        sharpenRadiusMilli: settings.sharpenRadiusMilli,
+        posterizeLevels: settings.posterizeLevels,
+        hueRotateDegreesMilli: settings.hueRotateDegreesMilli,
+        updateExposure: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.exposure,
+        ),
+        updateTemperature: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.temperature,
+        ),
+        updateTint: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.tint,
+        ),
+        updateVibrance: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.vibrance,
+        ),
+        updateVignette: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.vignette,
+        ),
+        updateSharpen: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.sharpen,
+        ),
+        updatePosterize: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.posterize,
+        ),
+        updateHueRotate: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.hueRotate,
+        ),
         updateBrightness: settings.modifiedEffects.contains(
           ProjectTimelineEffectKind.brightness,
         ),

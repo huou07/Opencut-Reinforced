@@ -906,20 +906,97 @@ impl Default for Opacity {
     deny_unknown_fields
 )]
 pub enum EffectReference {
-    Brightness { amount_milli: i16 },
-    Contrast { amount_milli: u16 },
-    Saturation { amount_milli: u16 },
-    GaussianBlur { radius_milli: u32 },
+    Brightness {
+        amount_milli: i16,
+    },
+    Contrast {
+        amount_milli: u16,
+    },
+    Saturation {
+        amount_milli: u16,
+    },
+    GaussianBlur {
+        radius_milli: u32,
+    },
+    /// A photographic exposure change: a multiplier of 2^stops, so
+    /// `+1 000` doubles the light and `-1 000` halves it.
+    ///
+    /// This is deliberately not the same control as brightness. Brightness adds
+    /// a constant, which lifts shadows and crushes highlights; exposure scales,
+    /// which is what a camera or a graded layer does to the whole picture.
+    Exposure {
+        stops_milli: i16,
+    },
+    /// White balance along the blue-to-amber axis.
+    Temperature {
+        amount_milli: i16,
+    },
+    /// White balance along the green-to-magenta axis.
+    Tint {
+        amount_milli: i16,
+    },
+    /// Saturates the colours that are already colourful, leaving muted ones
+    /// nearly alone, so skin does not go orange while a shirt saturates.
+    Vibrance {
+        amount_milli: i16,
+    },
+    /// Darkens toward the frame corners by distance from centre.
+    Vignette {
+        amount_milli: u16,
+    },
+    /// Unsharp mask: the picture plus `amount` times its own high-pass.
+    Sharpen {
+        amount_milli: u16,
+        radius_milli: u32,
+    },
+    /// Quantises each channel to `levels` steps, the poster look.
+    Posterize {
+        levels: u8,
+    },
+    /// Rotates hue around the colour wheel, in milli-degrees. Full turns are
+    /// allowed by both signs so a caller can sweep past 360° rather than
+    /// wrapping at zero.
+    HueRotate {
+        degrees_milli: i32,
+    },
 }
 
 impl EffectReference {
     fn is_valid(self) -> bool {
         match self {
             Self::Brightness { amount_milli } => (-1_000..=1_000).contains(&amount_milli),
-            Self::Contrast { amount_milli } | Self::Saturation { amount_milli } => {
-                amount_milli <= 4_000
-            }
+            Self::Contrast { amount_milli }
+            | Self::Saturation { amount_milli }
+            | Self::Vignette { amount_milli } => amount_milli <= 4_000,
             Self::GaussianBlur { radius_milli } => radius_milli <= 128_000,
+            Self::Exposure { stops_milli } => (-4_000..=4_000).contains(&stops_milli),
+            Self::Temperature { amount_milli }
+            | Self::Tint { amount_milli }
+            | Self::Vibrance { amount_milli } => (-1_000..=1_000).contains(&amount_milli),
+            Self::HueRotate { degrees_milli } => (-360_000..=360_000).contains(&degrees_milli),
+            Self::Sharpen {
+                amount_milli,
+                radius_milli,
+            } => amount_milli <= 4_000 && radius_milli <= 32_000,
+            Self::Posterize { levels } => (2..=64).contains(&levels),
+        }
+    }
+
+    /// The effect's stable wire name, which is also what the CLI accepts.
+    pub const fn wire_name(self) -> &'static str {
+        match self {
+            Self::Brightness { .. } => "brightness",
+            Self::Contrast { .. } => "contrast",
+            Self::Saturation { .. } => "saturation",
+            Self::GaussianBlur { .. } => "gaussian_blur",
+            Self::Exposure { .. } => "exposure",
+            Self::Temperature { .. } => "temperature",
+            Self::Tint { .. } => "tint",
+            Self::Vibrance { .. } => "vibrance",
+            Self::Vignette { .. } => "vignette",
+            Self::Sharpen { .. } => "sharpen",
+            Self::Posterize { .. } => "posterize",
+            Self::HueRotate { .. } => "hue_rotate",
         }
     }
 }

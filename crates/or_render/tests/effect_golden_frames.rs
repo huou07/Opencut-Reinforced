@@ -465,3 +465,289 @@ fn block_on<F: Future>(future: F) -> F::Output {
         }
     }
 }
+
+#[test]
+fn exposure_is_a_multiplier_and_saturates_instead_of_wrapping() {
+    // A stop is a multiplier: +1 000 must double. Mid grey 128 doubles past full
+    // scale and must clamp at 255 rather than wrap, and a dark pixel must stay
+    // proportional — which is exactly what separates exposure from brightness,
+    // whose fixed offset would move 32 and 128 by the same number of levels.
+    let doubled = process_visual_rgba(
+        WIDTH,
+        HEIGHT,
+        &[
+            32, 32, 32, 255, //
+            128, 128, 128, 255, //
+            0, 0, 0, 255, //
+            200, 100, 50, 255,
+        ],
+        &[EffectReference::Exposure { stops_milli: 1_000 }],
+        &[],
+    )
+    .expect("exposure");
+    assert_eq!(
+        doubled,
+        vec![
+            64, 64, 64, 255, // 32 * 2
+            255, 255, 255, 255, // 256 clamps
+            0, 0, 0, 255, // black stays black
+            255, 200, 100, 255, // each channel doubles independently
+        ]
+    );
+
+    let halved = process_visual_rgba(
+        WIDTH,
+        HEIGHT,
+        &[
+            200, 100, 50, 255, 0, 0, 0, 255, 1, 1, 1, 255, 255, 255, 255, 255,
+        ],
+        &[EffectReference::Exposure {
+            stops_milli: -1_000,
+        }],
+        &[],
+    )
+    .expect("exposure");
+    assert_eq!(
+        halved,
+        vec![
+            100, 50, 25, 255, // each channel halves on its own
+            0, 0, 0, 255, 1, 1, 1,
+            255, // 0.5 rounds away from zero, so a non-zero channel stays lit
+            128, 128, 128, 255,
+        ]
+    );
+}
+
+#[test]
+fn temperature_warms_toward_amber_and_tint_toward_magenta() {
+    // White balance has to move two channels in opposite directions, otherwise it
+    // is just another brightness. A positive temperature lifts red and drops blue
+    // on the same grey; a positive tint drops green and lifts red and blue.
+    let warm = process_visual_rgba(
+        WIDTH,
+        HEIGHT,
+        &[
+            128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255,
+        ],
+        &[EffectReference::Temperature {
+            amount_milli: 1_000,
+        }],
+        &[],
+    )
+    .expect("temperature");
+    assert_eq!(warm[0], 160, "red must rise by a quarter");
+    assert_eq!(warm[1], 128, "green must not move");
+    assert_eq!(warm[2], 96, "blue must fall by a quarter");
+
+    let magenta = process_visual_rgba(
+        WIDTH,
+        HEIGHT,
+        &[
+            128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255,
+        ],
+        &[EffectReference::Tint {
+            amount_milli: 1_000,
+        }],
+        &[],
+    )
+    .expect("tint");
+    assert_eq!(magenta[0], 144, "red must rise");
+    assert_eq!(magenta[1], 96, "green must fall");
+    assert_eq!(magenta[2], 144, "blue must rise");
+}
+
+#[test]
+fn vibrance_moves_a_muted_colour_more_than_an_already_vivid_one() {
+    // The whole point of vibrance over saturation: a nearly-grey pixel gains a
+    // lot of colour and an already-saturated one gains little, so a shirt can
+    // saturate without skin going orange.
+    let frame = [
+        130, 120, 110, 255, // nearly grey, muted
+        250, 10, 10, 255, // already vivid red
+        0, 0, 0, 255, // no colour to gain
+        128, 128, 128, 255, // pure grey
+    ];
+    let boosted = process_visual_rgba(
+        WIDTH,
+        HEIGHT,
+        &frame,
+        &[EffectReference::Vibrance {
+            amount_milli: 1_000,
+        }],
+        &[],
+    )
+    .expect("vibrance");
+
+    fn spread(pixel: &[u8]) -> i32 {
+        i32::from(pixel[0].max(pixel[1]).max(pixel[2]))
+            - i32::from(pixel[0].min(pixel[1]).min(pixel[2]))
+    }
+    let muted_before = spread(&frame[0..4]);
+    let muted_after = spread(&boosted[0..4]);
+    let vivid_before = spread(&frame[4..8]);
+    let vivid_after = spread(&boosted[4..8]);
+    assert!(
+        muted_after - muted_before > vivid_after - vivid_before,
+        "a muted colour must gain more than a vivid one: {muted_before}->{muted_after} vs {vivid_before}->{vivid_after}"
+    );
+    // Grey has no chroma to scale, so it must stay grey.
+    assert_eq!(&boosted[12..15], &[128, 128, 128]);
+}
+
+#[test]
+fn a_vignette_leaves_the_centre_alone_and_darkens_every_corner() {
+    // The vignette is a distance falloff, so the middle of the frame is the one
+    // place it must not touch. A formula that darkens by row or by column alone
+    // would fail one of the four corners.
+    let width = 64;
+    let height = 64;
+    let frame = vec![200_u8; (width * height * 4) as usize];
+    let darkened = process_visual_rgba(
+        width,
+        height,
+        &frame,
+        &[EffectReference::Vignette {
+            amount_milli: 2_000,
+        }],
+        &[],
+    )
+    .expect("vignette");
+
+    let at = |x: u32, y: u32| darkened[((y * width + x) * 4) as usize];
+    assert_eq!(at(32, 32), 200, "the centre must be untouched");
+    assert!(at(0, 0) < at(32, 32), "the corner must darken");
+    assert!(at(63, 63) < at(32, 32), "the opposite corner must darken");
+    assert_eq!(at(0, 0), at(63, 0), "left and right corners must match");
+    assert_eq!(at(0, 0), at(0, 63), "top and bottom corners must match");
+    assert!(at(32, 0) < at(32, 32), "an edge midpoint must darken");
+    assert!(
+        at(32, 0) > at(0, 0),
+        "an edge midpoint must be less dark than a corner"
+    );
+}
+
+#[test]
+fn posterize_keeps_both_ends_of_the_scale() {
+    // A naive `value / step * step` never produces 255, which crushes the top
+    // level of every posterised frame. The step must be chosen so the levels land
+    // on 0 and 255: with four levels those are 0, 85, 170 and 255.
+    let frame = [
+        0, 0, 0, 255, //
+        40, 40, 40, 255, //
+        128, 128, 128, 255, //
+        255, 255, 255, 255,
+    ];
+    let posterised = process_visual_rgba(
+        WIDTH,
+        HEIGHT,
+        &frame,
+        &[EffectReference::Posterize { levels: 4 }],
+        &[],
+    )
+    .expect("posterize");
+    let allowed: std::collections::BTreeSet<u8> = [0, 85, 170, 255].into_iter().collect();
+    let levels: std::collections::BTreeSet<u8> = posterised
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pixel| pixel[0])
+        .collect();
+    assert!(
+        levels.is_subset(&allowed),
+        "every level must be one of {allowed:?}: {levels:?}"
+    );
+    assert!(levels.contains(&0), "black must stay black: {levels:?}");
+    assert!(levels.contains(&255), "white must stay white: {levels:?}");
+    assert_eq!(posterised[0], 0, "a black pixel must quantise to 0");
+    assert_eq!(
+        posterised[12], 255,
+        "a white pixel must quantise to 255, not crush to 170"
+    );
+}
+
+#[test]
+fn a_hue_rotation_leaves_grey_grey_and_returns_red_after_a_full_turn() {
+    // Hue rotation happens around the luma axis, so a grey frame cannot change.
+    // A colour wheel is periodic, so a full turn must come back to the colour it
+    // started from; that is what proves the matrix is a rotation and not a tint.
+    let grey = [
+        128, 128, 128, 255, 60, 60, 60, 255, 200, 200, 200, 255, 0, 0, 0, 255,
+    ];
+    let rotated = process_visual_rgba(
+        WIDTH,
+        HEIGHT,
+        &grey,
+        &[EffectReference::HueRotate {
+            degrees_milli: 120_000,
+        }],
+        &[],
+    )
+    .expect("hue rotate");
+    assert_eq!(
+        &rotated[0..3],
+        &[128, 128, 128],
+        "grey has no hue to rotate"
+    );
+    assert_eq!(&rotated[4..7], &[60, 60, 60]);
+
+    let red = [
+        255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
+    ];
+    let full_turn = process_visual_rgba(
+        WIDTH,
+        HEIGHT,
+        &red,
+        &[EffectReference::HueRotate {
+            degrees_milli: 360_000,
+        }],
+        &[],
+    )
+    .expect("hue rotate");
+    assert_eq!(
+        &full_turn[0..3],
+        &[255, 0, 0],
+        "a full turn must return the original hue"
+    );
+}
+
+#[test]
+fn sharpen_keeps_a_flat_area_flat_and_lifts_an_edge() {
+    // An unsharp mask is the picture plus its own high-pass, so a flat field has
+    // no high-pass to add and must be unchanged; an edge must get a lighter light
+    // side and a darker dark side. A sign error would do the opposite.
+    let width = 8;
+    let height = 4;
+    let mut frame = Vec::with_capacity((width * height * 4) as usize);
+    for _ in 0..height {
+        for column in 0..width {
+            let value = if column < 4 { 60_u8 } else { 200_u8 };
+            frame.extend_from_slice(&[value, value, value, 255]);
+        }
+    }
+    let sharpened = process_visual_rgba(
+        width,
+        height,
+        &frame,
+        &[EffectReference::Sharpen {
+            amount_milli: 2_000,
+            radius_milli: 1_000,
+        }],
+        &[],
+    )
+    .expect("sharpen");
+    let at = |x: u32, y: u32| sharpened[((y * width + x) * 4) as usize];
+    // Flat interiors are untouched: there is no high-pass inside a plateau.
+    assert_eq!(at(0, 2), 60, "a flat dark interior must not move");
+    assert_eq!(at(7, 2), 200, "a flat light interior must not move");
+    // The dark side of the edge darkens and the light side lightens.
+    assert!(
+        at(3, 2) < 60,
+        "the dark side of the edge must darken: {}",
+        at(3, 2)
+    );
+    assert!(
+        at(4, 2) > 200,
+        "the light side of the edge must lighten: {}",
+        at(4, 2)
+    );
+}

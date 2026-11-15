@@ -54,10 +54,39 @@ CLI without a second code path.
   (`MAX_NOISE_REDUCTION_DECIBELS`). An out-of-bound value is rejected, not
   clamped by a widget.
 - **R3** The effect and transition set is closed and typed: `Brightness`
-  (−1000–1000 milli), `Contrast` and `Saturation` (≤4000 milli), `GaussianBlur`
-  (≤128 000 milli radius), `CrossDissolve`, `FadeThroughBlack` and `Wipe`. At most
-  16 effects per clip (`MAX_CLIP_EFFECTS`). An effect reference is never an
-  arbitrary shader or script.
+  (−1000–1000 milli), `Contrast`, `Saturation` and `Vignette` (≤4000 milli),
+  `GaussianBlur` (≤128 000 milli radius), `Exposure` (±4000 milli-stops),
+  `Temperature`, `Tint` and `Vibrance` (±1000 milli), `Sharpen` (≤4000 milli
+  amount, ≤32 000 milli radius), `Posterize` (2–64 levels) and `HueRotate`
+  (±360 000 milli-degrees), plus `CrossDissolve`, `FadeThroughBlack` and `Wipe`.
+  At most 16 effects per clip (`MAX_CLIP_EFFECTS`). An effect reference is never
+  an arbitrary shader or script.
+- **R3d** Each effect MUST do what its name says, and the arithmetic must be the
+  arithmetic that name implies:
+  - `Exposure` is a MULTIPLIER of 2^stops, never an offset. An offset would move
+    a shadow and a highlight by the same number of levels, which is brightness,
+    and the two controls would be indistinguishable. It saturates rather than
+    wrapping.
+  - `Temperature` moves red and blue in opposite directions on the same pixel
+    and `Tint` moves green against red-and-blue; a white-balance control that
+    moves one channel is a brightness control with a different label.
+  - `Vibrance` weights its change by how saturated a pixel already is, so a
+    muted colour gains more than an already-vivid one and a pure grey cannot
+    change at all. An implementation that scales every colour equally is
+    `Saturation` under a second name.
+  - `Vignette` is a distance falloff computed from BOTH axes: the centre is
+    untouched, all four corners darken equally, and an edge midpoint darkens less
+    than a corner. A formula that darkens by row or column alone fails one of the
+    four corners.
+  - `Posterize` chooses its step so the levels land on 0 and 255. A naive
+    `value / step * step` never reaches 255 and crushes the top level of every
+    posterised frame.
+  - `HueRotate` is a rotation around the luma axis: a grey pixel cannot change,
+    and a full turn returns the colour it started from.
+  - `Sharpen` is an unsharp mask — the picture plus `amount` times its own
+    high-pass — so a flat field is unchanged, the dark side of an edge darkens,
+    the light side lightens, and it runs on premultiplied colour for the same
+    reason the blur does.
 - **R3a** A clip's compositing mode is a closed, typed set — `Normal`,
   `Multiply`, `Screen`, `Overlay`, `Add`, `Darken`, `Lighten`, `Difference`,
   `HardLight`, `SoftLight` — carried as `VisualSettings::blend`, defaulting to
@@ -329,6 +358,21 @@ CLI without a second code path.
   radius on a 320-wide canvas and on a 160-wide canvas leaves ramps of the same
   length *relative to the frame*, and the half-size render uses the smaller
   kernel. At unity scale the radius is unchanged.
+- **AC21** Every effect in the closed set draws what its name says, and the
+  arithmetic is pinned by a golden frame rather than by inspection: exposure is a
+  multiplier that saturates (a `+1 000` milli-stop doubles 32 to 64 and clamps
+  128 at 255, and the same stop leaves 0 at 0); temperature lifts red and drops
+  blue on the same grey by a quarter of the value and tint drops green while
+  lifting red and blue; vibrance gains a nearly-grey pixel more chroma than an
+  already-vivid one and cannot change a pure grey; a vignette at 2 000 milli
+  leaves the centre pixel untouched, darkens all four corners equally and less at
+  an edge midpoint than at a corner; four posterize levels land on 0, 85, 170 and
+  255 with white staying white; a hue rotation of a full turn returns red to red
+  and cannot change a grey; a sharpen leaves a flat interior alone and darkens the
+  dark side of an edge while lightening the light side. An exported file confirms
+  the two that are easy to get wrong end to end: `+1` stop on a flat 40 leaves 80
+  in the decoded frame, and a full vignette leaves the centre pixel at its
+  ungraded value while the corner reads 0.
 - **AC13** A reversed clip plays its picture backwards and **silent**. The flag
   is picture-only: the mixer walks a decoded window forwards at 1×, so a
   soundtrack under a backwards picture would contradict the timeline. The clip
@@ -364,6 +408,7 @@ CLI without a second code path.
 | AC16 | `crates/or_app_bridge/src/preview.rs::a_blended_layer_never_takes_the_direct_path`, `::a_normal_layer_still_takes_the_direct_path` | unit |
 | AC19 | `crates/or_render/tests/chroma_key.rs` (six lanes: `::the_key_colour_goes_transparent`, `::a_distant_colour_survives`, `::brightness_does_not_protect_the_key_colour`, `::similarity_decides_how_much_keys_out`, `::an_inert_key_changes_nothing`, `::spill_suppression_desaturates_towards_the_key`) | integration |
 | AC20 | `crates/or_app_bridge/src/preview.rs::a_keyed_layer_never_takes_the_direct_path` | unit |
+| AC21 | `crates/or_render/tests/effect_golden_frames.rs` (seven lanes, one per claim: `::exposure_is_a_multiplier_and_saturates_instead_of_wrapping`, `::temperature_warms_toward_amber_and_tint_toward_magenta`, `::vibrance_moves_a_muted_colour_more_than_an_already_vivid_one`, `::a_vignette_leaves_the_centre_alone_and_darkens_every_corner`, `::posterize_keeps_both_ends_of_the_scale`, `::a_hue_rotation_leaves_grey_grey_and_returns_red_after_a_full_turn`, `::sharpen_keeps_a_flat_area_flat_and_lifts_an_edge`); `scripts/ui_scenarios/colour-grading.json` (five effects reach the saved project through the inspector); an export measured with `--exposure 1000` (40 → 80) and `--vignette 4000` (centre 80, corner 0) | unit, integration, journey |
 | AC17 | `crates/or_render/tests/masks.rs` (six lanes on real pixels: `::a_default_mask_hides_nothing`, `::a_rectangle_half_hides_the_other_half`, `::an_ellipse_is_round`, `::an_inverted_mask_cuts_a_hole`, `::a_feather_makes_the_edge_a_gradient`, `::a_rotated_rectangle_turns_its_edges`); `scripts/ui_scenarios/mask-shape.json` | integration + journey |
 | AC18 | `crates/or_app_bridge/src/preview.rs::a_masked_layer_never_takes_the_direct_path` | unit |
 | AC13 | `crates/or_app_bridge/src/preview.rs::a_reversed_video_clip_drops_its_own_soundtrack_from_the_program` (a clip with sound loses it when reversed and gets it back when played forwards), `::a_reversed_audio_clip_is_silent`, `::undoing_a_reverse_restores_the_soundtrack`; `apps/or_app/test/widget_test.dart::reversing a clip with sound asks before it silences it` (dialog present, `reversedCalls` still 0 before it, cancel leaves the switch off), `::a clip with no sound reverses without asking`; `scripts/ui_scenarios/reverse-audio.json` | unit + widget + journey |

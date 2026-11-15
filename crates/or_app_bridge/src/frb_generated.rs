@@ -29,7 +29,7 @@
 
 use crate::api::project::*;
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, ReadBytesExt, WriteBytesExt};
-use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
+use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
 use flutter_rust_bridge::{Handler, IntoIntoDart};
 
 // Section: boilerplate
@@ -8240,10 +8240,27 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
         let mut var_contrastAmountMilli = <u16>::sse_decode(deserializer);
         let mut var_saturationAmountMilli = <u16>::sse_decode(deserializer);
         let mut var_gaussianBlurRadiusMilli = <u32>::sse_decode(deserializer);
+        let mut var_exposureStopsMilli = <i16>::sse_decode(deserializer);
+        let mut var_temperatureAmountMilli = <i16>::sse_decode(deserializer);
+        let mut var_tintAmountMilli = <i16>::sse_decode(deserializer);
+        let mut var_vibranceAmountMilli = <i16>::sse_decode(deserializer);
+        let mut var_vignetteAmountMilli = <u16>::sse_decode(deserializer);
+        let mut var_sharpenAmountMilli = <u16>::sse_decode(deserializer);
+        let mut var_sharpenRadiusMilli = <u32>::sse_decode(deserializer);
+        let mut var_posterizeLevels = <u8>::sse_decode(deserializer);
+        let mut var_hueRotateDegreesMilli = <i32>::sse_decode(deserializer);
         let mut var_updateBrightness = <bool>::sse_decode(deserializer);
         let mut var_updateContrast = <bool>::sse_decode(deserializer);
         let mut var_updateSaturation = <bool>::sse_decode(deserializer);
         let mut var_updateGaussianBlur = <bool>::sse_decode(deserializer);
+        let mut var_updateExposure = <bool>::sse_decode(deserializer);
+        let mut var_updateTemperature = <bool>::sse_decode(deserializer);
+        let mut var_updateTint = <bool>::sse_decode(deserializer);
+        let mut var_updateVibrance = <bool>::sse_decode(deserializer);
+        let mut var_updateVignette = <bool>::sse_decode(deserializer);
+        let mut var_updateSharpen = <bool>::sse_decode(deserializer);
+        let mut var_updatePosterize = <bool>::sse_decode(deserializer);
+        let mut var_updateHueRotate = <bool>::sse_decode(deserializer);
         let mut var_transitionInKind = <u8>::sse_decode(deserializer);
         let mut var_transitionInDuration =
             <crate::api::views::RationalTimeView>::sse_decode(deserializer);
@@ -8290,10 +8307,27 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
             contrast_amount_milli: var_contrastAmountMilli,
             saturation_amount_milli: var_saturationAmountMilli,
             gaussian_blur_radius_milli: var_gaussianBlurRadiusMilli,
+            exposure_stops_milli: var_exposureStopsMilli,
+            temperature_amount_milli: var_temperatureAmountMilli,
+            tint_amount_milli: var_tintAmountMilli,
+            vibrance_amount_milli: var_vibranceAmountMilli,
+            vignette_amount_milli: var_vignetteAmountMilli,
+            sharpen_amount_milli: var_sharpenAmountMilli,
+            sharpen_radius_milli: var_sharpenRadiusMilli,
+            posterize_levels: var_posterizeLevels,
+            hue_rotate_degrees_milli: var_hueRotateDegreesMilli,
             update_brightness: var_updateBrightness,
             update_contrast: var_updateContrast,
             update_saturation: var_updateSaturation,
             update_gaussian_blur: var_updateGaussianBlur,
+            update_exposure: var_updateExposure,
+            update_temperature: var_updateTemperature,
+            update_tint: var_updateTint,
+            update_vibrance: var_updateVibrance,
+            update_vignette: var_updateVignette,
+            update_sharpen: var_updateSharpen,
+            update_posterize: var_updatePosterize,
+            update_hue_rotate: var_updateHueRotate,
             transition_in_kind: var_transitionInKind,
             transition_in_duration: var_transitionInDuration,
             transition_out_kind: var_transitionOutKind,
@@ -10912,10 +10946,27 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineVisualS
             self.contrast_amount_milli.into_into_dart().into_dart(),
             self.saturation_amount_milli.into_into_dart().into_dart(),
             self.gaussian_blur_radius_milli.into_into_dart().into_dart(),
+            self.exposure_stops_milli.into_into_dart().into_dart(),
+            self.temperature_amount_milli.into_into_dart().into_dart(),
+            self.tint_amount_milli.into_into_dart().into_dart(),
+            self.vibrance_amount_milli.into_into_dart().into_dart(),
+            self.vignette_amount_milli.into_into_dart().into_dart(),
+            self.sharpen_amount_milli.into_into_dart().into_dart(),
+            self.sharpen_radius_milli.into_into_dart().into_dart(),
+            self.posterize_levels.into_into_dart().into_dart(),
+            self.hue_rotate_degrees_milli.into_into_dart().into_dart(),
             self.update_brightness.into_into_dart().into_dart(),
             self.update_contrast.into_into_dart().into_dart(),
             self.update_saturation.into_into_dart().into_dart(),
             self.update_gaussian_blur.into_into_dart().into_dart(),
+            self.update_exposure.into_into_dart().into_dart(),
+            self.update_temperature.into_into_dart().into_dart(),
+            self.update_tint.into_into_dart().into_dart(),
+            self.update_vibrance.into_into_dart().into_dart(),
+            self.update_vignette.into_into_dart().into_dart(),
+            self.update_sharpen.into_into_dart().into_dart(),
+            self.update_posterize.into_into_dart().into_dart(),
+            self.update_hue_rotate.into_into_dart().into_dart(),
             self.transition_in_kind.into_into_dart().into_dart(),
             self.transition_in_duration.into_into_dart().into_dart(),
             self.transition_out_kind.into_into_dart().into_dart(),
@@ -12742,10 +12793,27 @@ impl SseEncode for crate::api::views::ProjectTimelineVisualSettingsView {
         <u16>::sse_encode(self.contrast_amount_milli, serializer);
         <u16>::sse_encode(self.saturation_amount_milli, serializer);
         <u32>::sse_encode(self.gaussian_blur_radius_milli, serializer);
+        <i16>::sse_encode(self.exposure_stops_milli, serializer);
+        <i16>::sse_encode(self.temperature_amount_milli, serializer);
+        <i16>::sse_encode(self.tint_amount_milli, serializer);
+        <i16>::sse_encode(self.vibrance_amount_milli, serializer);
+        <u16>::sse_encode(self.vignette_amount_milli, serializer);
+        <u16>::sse_encode(self.sharpen_amount_milli, serializer);
+        <u32>::sse_encode(self.sharpen_radius_milli, serializer);
+        <u8>::sse_encode(self.posterize_levels, serializer);
+        <i32>::sse_encode(self.hue_rotate_degrees_milli, serializer);
         <bool>::sse_encode(self.update_brightness, serializer);
         <bool>::sse_encode(self.update_contrast, serializer);
         <bool>::sse_encode(self.update_saturation, serializer);
         <bool>::sse_encode(self.update_gaussian_blur, serializer);
+        <bool>::sse_encode(self.update_exposure, serializer);
+        <bool>::sse_encode(self.update_temperature, serializer);
+        <bool>::sse_encode(self.update_tint, serializer);
+        <bool>::sse_encode(self.update_vibrance, serializer);
+        <bool>::sse_encode(self.update_vignette, serializer);
+        <bool>::sse_encode(self.update_sharpen, serializer);
+        <bool>::sse_encode(self.update_posterize, serializer);
+        <bool>::sse_encode(self.update_hue_rotate, serializer);
         <u8>::sse_encode(self.transition_in_kind, serializer);
         <crate::api::views::RationalTimeView>::sse_encode(self.transition_in_duration, serializer);
         <u8>::sse_encode(self.transition_out_kind, serializer);
@@ -13100,7 +13168,7 @@ mod io {
     use flutter_rust_bridge::for_generated::byteorder::{
         NativeEndian, ReadBytesExt, WriteBytesExt,
     };
-    use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
+    use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
     use flutter_rust_bridge::{Handler, IntoIntoDart};
 
     // Section: boilerplate

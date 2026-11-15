@@ -1314,10 +1314,35 @@ class ProjectTimelineVisualSettingsView {
   final int contrastAmountMilli;
   final int saturationAmountMilli;
   final int gaussianBlurRadiusMilli;
+
+  /// Photographic exposure in milli-stops, a multiplier of 2^stops.
+  final int exposureStopsMilli;
+
+  /// White balance along blue-to-amber and green-to-magenta.
+  final int temperatureAmountMilli;
+  final int tintAmountMilli;
+
+  /// Saturation weighted by how saturated a pixel already is.
+  final int vibranceAmountMilli;
+  final int vignetteAmountMilli;
+
+  /// Unsharp mask: the amount and the radius of the blur it subtracts.
+  final int sharpenAmountMilli;
+  final int sharpenRadiusMilli;
+  final int posterizeLevels;
+  final int hueRotateDegreesMilli;
   final bool updateBrightness;
   final bool updateContrast;
   final bool updateSaturation;
   final bool updateGaussianBlur;
+  final bool updateExposure;
+  final bool updateTemperature;
+  final bool updateTint;
+  final bool updateVibrance;
+  final bool updateVignette;
+  final bool updateSharpen;
+  final bool updatePosterize;
+  final bool updateHueRotate;
   final int transitionInKind;
   final RationalTimeView transitionInDuration;
   final int transitionOutKind;
@@ -1366,10 +1391,27 @@ class ProjectTimelineVisualSettingsView {
     required this.contrastAmountMilli,
     required this.saturationAmountMilli,
     required this.gaussianBlurRadiusMilli,
+    required this.exposureStopsMilli,
+    required this.temperatureAmountMilli,
+    required this.tintAmountMilli,
+    required this.vibranceAmountMilli,
+    required this.vignetteAmountMilli,
+    required this.sharpenAmountMilli,
+    required this.sharpenRadiusMilli,
+    required this.posterizeLevels,
+    required this.hueRotateDegreesMilli,
     required this.updateBrightness,
     required this.updateContrast,
     required this.updateSaturation,
     required this.updateGaussianBlur,
+    required this.updateExposure,
+    required this.updateTemperature,
+    required this.updateTint,
+    required this.updateVibrance,
+    required this.updateVignette,
+    required this.updateSharpen,
+    required this.updatePosterize,
+    required this.updateHueRotate,
     required this.transitionInKind,
     required this.transitionInDuration,
     required this.transitionOutKind,
@@ -1416,10 +1458,27 @@ class ProjectTimelineVisualSettingsView {
       contrastAmountMilli.hashCode ^
       saturationAmountMilli.hashCode ^
       gaussianBlurRadiusMilli.hashCode ^
+      exposureStopsMilli.hashCode ^
+      temperatureAmountMilli.hashCode ^
+      tintAmountMilli.hashCode ^
+      vibranceAmountMilli.hashCode ^
+      vignetteAmountMilli.hashCode ^
+      sharpenAmountMilli.hashCode ^
+      sharpenRadiusMilli.hashCode ^
+      posterizeLevels.hashCode ^
+      hueRotateDegreesMilli.hashCode ^
       updateBrightness.hashCode ^
       updateContrast.hashCode ^
       updateSaturation.hashCode ^
       updateGaussianBlur.hashCode ^
+      updateExposure.hashCode ^
+      updateTemperature.hashCode ^
+      updateTint.hashCode ^
+      updateVibrance.hashCode ^
+      updateVignette.hashCode ^
+      updateSharpen.hashCode ^
+      updatePosterize.hashCode ^
+      updateHueRotate.hashCode ^
       transitionInKind.hashCode ^
       transitionInDuration.hashCode ^
       transitionOutKind.hashCode ^
@@ -1468,10 +1527,27 @@ class ProjectTimelineVisualSettingsView {
           contrastAmountMilli == other.contrastAmountMilli &&
           saturationAmountMilli == other.saturationAmountMilli &&
           gaussianBlurRadiusMilli == other.gaussianBlurRadiusMilli &&
+          exposureStopsMilli == other.exposureStopsMilli &&
+          temperatureAmountMilli == other.temperatureAmountMilli &&
+          tintAmountMilli == other.tintAmountMilli &&
+          vibranceAmountMilli == other.vibranceAmountMilli &&
+          vignetteAmountMilli == other.vignetteAmountMilli &&
+          sharpenAmountMilli == other.sharpenAmountMilli &&
+          sharpenRadiusMilli == other.sharpenRadiusMilli &&
+          posterizeLevels == other.posterizeLevels &&
+          hueRotateDegreesMilli == other.hueRotateDegreesMilli &&
           updateBrightness == other.updateBrightness &&
           updateContrast == other.updateContrast &&
           updateSaturation == other.updateSaturation &&
           updateGaussianBlur == other.updateGaussianBlur &&
+          updateExposure == other.updateExposure &&
+          updateTemperature == other.updateTemperature &&
+          updateTint == other.updateTint &&
+          updateVibrance == other.updateVibrance &&
+          updateVignette == other.updateVignette &&
+          updateSharpen == other.updateSharpen &&
+          updatePosterize == other.updatePosterize &&
+          updateHueRotate == other.updateHueRotate &&
           transitionInKind == other.transitionInKind &&
           transitionInDuration == other.transitionInDuration &&
           transitionOutKind == other.transitionOutKind &&

@@ -50,6 +50,16 @@ int? _percentToMilli(
   return milli >= minimum && milli <= maximum ? milli : null;
 }
 
+/// Exposure is authored in stops, so a field reading `1.5` means one and a half
+/// stops and 1 500 milli-stops. It is not a percentage and must not be read as
+/// one.
+int? _decimalToMilli(String text, int limit) {
+  final value = _finiteNumber(text);
+  if (value == null) return null;
+  final milli = (value * 1000).round();
+  return milli >= -limit && milli <= limit ? milli : null;
+}
+
 int? _basisPercentToBasisPoints(String text) {
   final value = _finiteNumber(text);
   if (value == null) return null;
@@ -93,6 +103,12 @@ int? _pixelsToMilliPixels(String text) {
   'brightness' => (-100, 100),
   'contrast' || 'saturation' => (0, 400),
   'blur' => (0, 128),
+  'exposure' => (-4, 4),
+  'temperature' || 'tint' || 'vibrance' => (-100, 100),
+  'vignette' || 'sharpen_amount' => (0, 400),
+  'sharpen_radius' => (0, 32),
+  'posterize_levels' => (2, 64),
+  'hue_rotate' => (-360, 360),
   _ => (-1000, 1000),
 };
 
@@ -449,6 +465,18 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _fields['contrast']!.text = _percentLabel(settings.contrastAmountMilli);
     _fields['saturation']!.text = _percentLabel(settings.saturationAmountMilli);
     _fields['blur']!.text = _pixelsLabel(settings.gaussianBlurRadiusMilli);
+    _fields['exposure']!.text = (settings.exposureStopsMilli / 1000)
+        .toStringAsFixed(2);
+    _fields['temperature']!.text = _percentLabel(settings.temperatureAmountMilli);
+    _fields['tint']!.text = _percentLabel(settings.tintAmountMilli);
+    _fields['vibrance']!.text = _percentLabel(settings.vibranceAmountMilli);
+    _fields['vignette']!.text = _percentLabel(settings.vignetteAmountMilli);
+    _fields['sharpen_amount']!.text = _percentLabel(
+      settings.sharpenAmountMilli,
+    );
+    _fields['sharpen_radius']!.text = _pixelsLabel(settings.sharpenRadiusMilli);
+    _fields['posterize_levels']!.text = '${settings.posterizeLevels}';
+    _fields['hue_rotate']!.text = _degreesLabel(settings.hueRotateDegreesMilli);
     final mask = settings.mask;
     if (mask != null) {
       _fields['mask_centre_x']!.text = _basisPercentLabel(
@@ -540,6 +568,35 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       maximum: 4000,
     );
     final blur = _pixelsToMilliPixels(_fields['blur']!.text);
+    final exposure = _decimalToMilli(_fields['exposure']!.text, 4000);
+    final temperature = _percentToMilli(
+      _fields['temperature']!.text,
+      minimum: -1000,
+      maximum: 1000,
+    );
+    final tint = _percentToMilli(
+      _fields['tint']!.text,
+      minimum: -1000,
+      maximum: 1000,
+    );
+    final vibrance = _percentToMilli(
+      _fields['vibrance']!.text,
+      minimum: -1000,
+      maximum: 1000,
+    );
+    final vignette = _percentToMilli(
+      _fields['vignette']!.text,
+      minimum: 0,
+      maximum: 4000,
+    );
+    final sharpenAmount = _percentToMilli(
+      _fields['sharpen_amount']!.text,
+      minimum: 0,
+      maximum: 4000,
+    );
+    final sharpenRadius = _pixelsToMilliPixels(_fields['sharpen_radius']!.text);
+    final posterizeLevels = int.tryParse(_fields['posterize_levels']!.text);
+    final hueRotate = _degreesToMilliDegrees(_fields['hue_rotate']!.text);
     final transitionInKind = int.tryParse(_fields['transition_in_kind']!.text);
     final transitionOutKind = int.tryParse(
       _fields['transition_out_kind']!.text,
@@ -566,6 +623,17 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         contrast == null ||
         saturation == null ||
         blur == null ||
+        exposure == null ||
+        temperature == null ||
+        tint == null ||
+        vibrance == null ||
+        vignette == null ||
+        sharpenAmount == null ||
+        sharpenRadius == null ||
+        hueRotate == null ||
+        posterizeLevels == null ||
+        posterizeLevels < 2 ||
+        posterizeLevels > 64 ||
         transitionInKind == null ||
         transitionInKind < 0 ||
         transitionInKind > 3 ||
@@ -606,6 +674,15 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       contrastAmountMilli: contrast,
       saturationAmountMilli: saturation,
       gaussianBlurRadiusMilli: blur,
+      exposureStopsMilli: exposure,
+      temperatureAmountMilli: temperature,
+      tintAmountMilli: tint,
+      vibranceAmountMilli: vibrance,
+      vignetteAmountMilli: vignette,
+      sharpenAmountMilli: sharpenAmount,
+      sharpenRadiusMilli: sharpenRadius,
+      posterizeLevels: posterizeLevels,
+      hueRotateDegreesMilli: hueRotate,
       transitionIn: ProjectTimelineTransition.values[transitionInKind],
       transitionInDuration: transitionInDuration,
       transitionOut: ProjectTimelineTransition.values[transitionOutKind],
@@ -1098,6 +1175,15 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
           'contrast' => ProjectTimelineEffectKind.contrast,
           'saturation' => ProjectTimelineEffectKind.saturation,
           'blur' => ProjectTimelineEffectKind.gaussianBlur,
+          'exposure' => ProjectTimelineEffectKind.exposure,
+          'temperature' => ProjectTimelineEffectKind.temperature,
+          'tint' => ProjectTimelineEffectKind.tint,
+          'vibrance' => ProjectTimelineEffectKind.vibrance,
+          'vignette' => ProjectTimelineEffectKind.vignette,
+          'sharpen_amount' || 'sharpen_radius' =>
+            ProjectTimelineEffectKind.sharpen,
+          'posterize_levels' => ProjectTimelineEffectKind.posterize,
+          'hue_rotate' => ProjectTimelineEffectKind.hueRotate,
           _ => null,
         };
         if (effect != null) _modifiedEffects.add(effect);
@@ -1919,6 +2005,54 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   const SizedBox(height: OrSpacing.x1),
                   _numberField('blur', 'Blur (px)', signed: false),
                   const SizedBox(height: OrSpacing.x3),
+                  // Grading and looks, grouped so a person can reach them
+                  // without reading every field of the transform above.
+                  Text(
+                    'COLOUR AND LOOKS',
+                    style: TextStyle(
+                      color: OrColors.textMuted,
+                      fontSize: OrType.tinySize,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  _numberField('exposure', 'Exposure (stops)', signed: true),
+                  const SizedBox(height: OrSpacing.x1),
+                  _pair(
+                    'temperature',
+                    'Temperature (%)',
+                    true,
+                    'tint',
+                    'Tint (%)',
+                    true,
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  _numberField('vibrance', 'Vibrance (%)', signed: true),
+                  const SizedBox(height: OrSpacing.x1),
+                  _pair(
+                    'vignette',
+                    'Vignette (%)',
+                    false,
+                    'hue_rotate',
+                    'Hue rotate (°)',
+                    true,
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  _pair(
+                    'sharpen_amount',
+                    'Sharpen (%)',
+                    false,
+                    'sharpen_radius',
+                    'Radius (px)',
+                    false,
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  _numberField(
+                    'posterize_levels',
+                    'Posterize levels',
+                    signed: false,
+                  ),
+                  const SizedBox(height: OrSpacing.x3),
                   Text(
                     'TRANSITIONS',
                     style: TextStyle(
@@ -2043,6 +2177,15 @@ const _visualFieldKeys = [
   'contrast',
   'saturation',
   'blur',
+  'exposure',
+  'temperature',
+  'tint',
+  'vibrance',
+  'vignette',
+  'sharpen_amount',
+  'sharpen_radius',
+  'posterize_levels',
+  'hue_rotate',
   'transition_in_kind',
   'transition_out_kind',
   'mask_centre_x',

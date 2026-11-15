@@ -2683,6 +2683,15 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--contrast",
                     "--saturation",
                     "--blur-radius",
+                    "--exposure",
+                    "--temperature",
+                    "--tint",
+                    "--vibrance",
+                    "--vignette",
+                    "--sharpen-amount",
+                    "--sharpen-radius",
+                    "--posterize-levels",
+                    "--hue-rotate",
                     "--transition-in",
                     "--transition-out",
                     "--blend",
@@ -2796,6 +2805,79 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     &mut visual.effects,
                     EffectReference::GaussianBlur {
                         radius_milli: value,
+                    },
+                );
+            }
+            if let Some(value) = optional_i16(&options, "--exposure", json)? {
+                upsert_effect(
+                    &mut visual.effects,
+                    EffectReference::Exposure { stops_milli: value },
+                );
+            }
+            if let Some(value) = optional_i16(&options, "--temperature", json)? {
+                upsert_effect(
+                    &mut visual.effects,
+                    EffectReference::Temperature {
+                        amount_milli: value,
+                    },
+                );
+            }
+            if let Some(value) = optional_i16(&options, "--tint", json)? {
+                upsert_effect(
+                    &mut visual.effects,
+                    EffectReference::Tint {
+                        amount_milli: value,
+                    },
+                );
+            }
+            if let Some(value) = optional_i16(&options, "--vibrance", json)? {
+                upsert_effect(
+                    &mut visual.effects,
+                    EffectReference::Vibrance {
+                        amount_milli: value,
+                    },
+                );
+            }
+            if let Some(value) = optional_u16(&options, "--vignette", json)? {
+                upsert_effect(
+                    &mut visual.effects,
+                    EffectReference::Vignette {
+                        amount_milli: value,
+                    },
+                );
+            }
+            if let Some(value) = optional_i32(&options, "--hue-rotate", json)? {
+                upsert_effect(
+                    &mut visual.effects,
+                    EffectReference::HueRotate {
+                        degrees_milli: value,
+                    },
+                );
+            }
+            if let Some(value) = optional_u8(&options, "--posterize-levels", json)? {
+                upsert_effect(
+                    &mut visual.effects,
+                    EffectReference::Posterize { levels: value },
+                );
+            }
+            // Sharpening is one effect with two numbers, so it is written when
+            // either arrives and takes the other from what the clip already has.
+            let sharpen_amount = optional_u16(&options, "--sharpen-amount", json)?;
+            let sharpen_radius = optional_u32(&options, "--sharpen-radius", json)?;
+            if sharpen_amount.is_some() || sharpen_radius.is_some() {
+                let existing = visual.effects.iter().find_map(|effect| match *effect {
+                    EffectReference::Sharpen {
+                        amount_milli,
+                        radius_milli,
+                    } => Some((amount_milli, radius_milli)),
+                    _ => None,
+                });
+                let (amount_milli, radius_milli) = existing.unwrap_or((0, 2_000));
+                upsert_effect(
+                    &mut visual.effects,
+                    EffectReference::Sharpen {
+                        amount_milli: sharpen_amount.unwrap_or(amount_milli),
+                        radius_milli: sharpen_radius.unwrap_or(radius_milli),
                     },
                 );
             }
@@ -4527,6 +4609,13 @@ fn optional_u16(options: &Options, flag: &str, json: bool) -> Result<Option<u16>
     parse_u16(value, flag, json).map(Some)
 }
 
+fn optional_u8(options: &Options, flag: &str, json: bool) -> Result<Option<u8>, CliError> {
+    let Some(value) = options.value(flag) else {
+        return Ok(None);
+    };
+    parse_u8(value, flag, json).map(Some)
+}
+
 fn optional_u32(options: &Options, flag: &str, json: bool) -> Result<Option<u32>, CliError> {
     let Some(value) = options.value(flag) else {
         return Ok(None);
@@ -4554,8 +4643,20 @@ fn upsert_effect(effects: &mut Vec<EffectReference>, effect: EffectReference) {
     let neutral = match effect {
         EffectReference::Brightness { amount_milli } => amount_milli == 0,
         EffectReference::Contrast { amount_milli }
-        | EffectReference::Saturation { amount_milli } => amount_milli == 1_000,
+        | EffectReference::Saturation { amount_milli }
+        | EffectReference::Vignette { amount_milli } => amount_milli == 0,
         EffectReference::GaussianBlur { radius_milli } => radius_milli == 0,
+        EffectReference::Exposure { stops_milli } => stops_milli == 0,
+        EffectReference::Vibrance { amount_milli } => amount_milli == 0,
+        EffectReference::Temperature { amount_milli } | EffectReference::Tint { amount_milli } => {
+            amount_milli == 0
+        }
+        EffectReference::HueRotate { degrees_milli } => degrees_milli == 0,
+        EffectReference::Sharpen {
+            amount_milli,
+            radius_milli,
+        } => amount_milli == 0 || radius_milli == 0,
+        EffectReference::Posterize { levels } => levels >= 64,
     };
     effects
         .retain(|candidate| std::mem::discriminant(candidate) != std::mem::discriminant(&effect));
@@ -6400,6 +6501,14 @@ fn parse_i16(value: &std::ffi::OsStr, flag: &str, json: bool) -> Result<i16, Cli
         .to_str()
         .ok_or_else(|| CliError::usage(json, format!("{flag} must be valid UTF-8")))?
         .parse::<i16>()
+        .map_err(|_| CliError::usage(json, format!("{flag} must be an integer")))
+}
+
+fn parse_u8(value: &std::ffi::OsStr, flag: &str, json: bool) -> Result<u8, CliError> {
+    value
+        .to_str()
+        .ok_or_else(|| CliError::usage(json, format!("{flag} must be valid UTF-8")))?
+        .parse::<u8>()
         .map_err(|_| CliError::usage(json, format!("{flag} must be an integer")))
 }
 

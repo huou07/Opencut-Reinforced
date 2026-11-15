@@ -3632,13 +3632,32 @@ pub fn process_visual_rgba_scaled(
     output.copy_from_slice(pixels);
     let mut scratch = None;
     for effect in effects {
+        // One place decides whether an effect can be drawn. `is_valid` is the
+        // same rule the project enforces, so a value that reached here passed it
+        // already; this stays as the renderer's own guard because the frame is
+        // built from a snapshot a data race could have replaced.
         let valid = match *effect {
             EffectReference::Brightness { amount_milli } => {
                 (-1_000..=1_000).contains(&amount_milli)
             }
             EffectReference::Contrast { amount_milli }
-            | EffectReference::Saturation { amount_milli } => amount_milli <= 4_000,
+            | EffectReference::Saturation { amount_milli }
+            | EffectReference::Vignette { amount_milli } => amount_milli <= 4_000,
             EffectReference::GaussianBlur { radius_milli } => radius_milli <= 128_000,
+            EffectReference::Exposure { stops_milli } => (-4_000..=4_000).contains(&stops_milli),
+            EffectReference::Temperature { amount_milli }
+            | EffectReference::Tint { amount_milli }
+            | EffectReference::Vibrance { amount_milli } => {
+                (-1_000..=1_000).contains(&amount_milli)
+            }
+            EffectReference::HueRotate { degrees_milli } => {
+                (-360_000..=360_000).contains(&degrees_milli)
+            }
+            EffectReference::Sharpen {
+                amount_milli,
+                radius_milli,
+            } => amount_milli <= 4_000 && radius_milli <= 32_000,
+            EffectReference::Posterize { levels } => (2..=64).contains(&levels),
         };
         if !valid {
             return Err(RenderError::InvalidVideoSettings);
@@ -3712,6 +3731,193 @@ pub fn process_visual_rgba_scaled(
                         radius,
                         false,
                     )?;
+                    un_premultiply_in_place(&mut output);
+                }
+            }
+            // A photographic stop is a multiplier, not an offset: doubling the
+            // light and then re-encoding is what +1 EV means, and it treats
+            // shadows and highlights the same way a camera does.
+            EffectReference::Exposure { stops_milli } => {
+                let factor = 2.0_f32.powf(f32::from(stops_milli) / 1_000.0);
+                for pixel in output.as_chunks_mut::<4>().0.iter_mut() {
+                    for channel in &mut pixel[..3] {
+                        *channel = (f32::from(*channel) * factor).round().clamp(0.0, 255.0) as u8;
+                    }
+                }
+            }
+            // White balance in two axes, which is how every camera and grader
+            // presents it: temperature trades blue for amber, tint trades green
+            // for magenta. Positive temperature warms, positive tint goes
+            // magenta — the directions a slider is labelled with.
+            EffectReference::Temperature { amount_milli } => {
+                let amount = f32::from(amount_milli) / 1_000.0;
+                let red = 1.0 + amount * 0.25;
+                let blue = 1.0 - amount * 0.25;
+                for pixel in output.as_chunks_mut::<4>().0.iter_mut() {
+                    pixel[0] = (f32::from(pixel[0]) * red).round().clamp(0.0, 255.0) as u8;
+                    pixel[2] = (f32::from(pixel[2]) * blue).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+            EffectReference::Tint { amount_milli } => {
+                let amount = f32::from(amount_milli) / 1_000.0;
+                let green = 1.0 - amount * 0.25;
+                let magenta = 1.0 + amount * 0.125;
+                for pixel in output.as_chunks_mut::<4>().0.iter_mut() {
+                    pixel[0] = (f32::from(pixel[0]) * magenta).round().clamp(0.0, 255.0) as u8;
+                    pixel[1] = (f32::from(pixel[1]) * green).round().clamp(0.0, 255.0) as u8;
+                    pixel[2] = (f32::from(pixel[2]) * magenta).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+            // Vibrance weights the saturation change by how saturated a pixel
+            // already is, so muted colours move more than an already-vivid one.
+            // Saturation scaled every colour equally, which is why a shirt could
+            // saturate while skin went orange.
+            EffectReference::Vibrance { amount_milli } => {
+                let amount = f32::from(amount_milli) / 1_000.0;
+                for pixel in output.as_chunks_mut::<4>().0.iter_mut() {
+                    let red = f32::from(pixel[0]);
+                    let green = f32::from(pixel[1]);
+                    let blue = f32::from(pixel[2]);
+                    let maximum = red.max(green).max(blue);
+                    let minimum = red.min(green).min(blue);
+                    let current = if maximum <= 0.0 {
+                        0.0
+                    } else {
+                        (maximum - minimum) / maximum
+                    };
+                    let factor = 1.0 + amount * (1.0 - current);
+                    let luma = red * 0.2126 + green * 0.7152 + blue * 0.0722;
+                    for (channel, value) in pixel[..3].iter_mut().zip([red, green, blue]) {
+                        *channel = (luma + (value - luma) * factor).round().clamp(0.0, 255.0) as u8;
+                    }
+                }
+            }
+            // Hue rotation around the luma axis: the same picture rotated in the
+            // colour wheel, so a colour cast can be moved without changing how
+            // bright anything is.
+            EffectReference::HueRotate { degrees_milli } => {
+                let angle = degrees_milli as f32 / 1_000.0 * std::f32::consts::PI / 180.0;
+                let (sin, cos) = angle.sin_cos();
+                let weights = [
+                    0.213 + cos * 0.787 - sin * 0.213,
+                    0.715 - cos * 0.715 - sin * 0.715,
+                    0.072 - cos * 0.072 + sin * 0.928,
+                    0.213 - cos * 0.213 + sin * 0.143,
+                    0.715 + cos * 0.285 + sin * 0.140,
+                    0.072 - cos * 0.072 - sin * 0.283,
+                    0.213 - cos * 0.213 - sin * 0.787,
+                    0.715 - cos * 0.715 + sin * 0.715,
+                    0.072 + cos * 0.928 + sin * 0.072,
+                ];
+                for pixel in output.as_chunks_mut::<4>().0.iter_mut() {
+                    let rgb = [
+                        f32::from(pixel[0]),
+                        f32::from(pixel[1]),
+                        f32::from(pixel[2]),
+                    ];
+                    for (channel, row) in pixel[..3].iter_mut().zip(weights.as_chunks::<3>().0) {
+                        let value = row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2];
+                        *channel = value.round().clamp(0.0, 255.0) as u8;
+                    }
+                }
+            }
+            // Quantisation to a fixed number of levels per channel. The step is
+            // chosen so the lowest and highest levels land on 0 and 255: a naive
+            // `value / step * step` never reaches 255 and crushes the top level.
+            EffectReference::Posterize { levels } => {
+                let levels = u32::from(levels).max(2);
+                let step = 255.0 / f32::from(u8::try_from(levels - 1).unwrap_or(255));
+                for pixel in output.as_chunks_mut::<4>().0.iter_mut() {
+                    for channel in &mut pixel[..3] {
+                        *channel = ((f32::from(*channel) / step).round() * step)
+                            .round()
+                            .clamp(0.0, 255.0) as u8;
+                    }
+                }
+            }
+            // Vignette darkens by normalised distance from the centre, squared so
+            // the middle of the frame stays untouched and only the corners fall
+            // away. Distances are measured against the half-diagonal, so a corner
+            // is exactly 1.0 whatever the aspect ratio is.
+            EffectReference::Vignette { amount_milli } => {
+                if amount_milli > 0 {
+                    let amount = f32::from(amount_milli) / 4_000.0;
+                    let centre_x = (width as f32 - 1.0) / 2.0;
+                    let centre_y = (height as f32 - 1.0) / 2.0;
+                    let half_diagonal = (centre_x * centre_x + centre_y * centre_y).sqrt();
+                    for row in 0..height as usize {
+                        for column in 0..width as usize {
+                            let dx = column as f32 - centre_x;
+                            let dy = row as f32 - centre_y;
+                            let distance = (dx * dx + dy * dy).sqrt() / half_diagonal;
+                            let darkening = 1.0 - amount * distance * distance;
+                            let offset = (row * width as usize + column) * 4;
+                            for channel in &mut output[offset..offset + 3] {
+                                *channel =
+                                    (f32::from(*channel) * darkening).round().clamp(0.0, 255.0)
+                                        as u8;
+                            }
+                        }
+                    }
+                }
+            }
+            // Unsharp mask: the picture plus `amount` times what a blur removed.
+            // It runs on premultiplied pixels for the same reason the blur does —
+            // otherwise transparent pixels drag the high-pass toward black and
+            // every glyph edge gets a dark halo.
+            EffectReference::Sharpen {
+                amount_milli,
+                radius_milli,
+            } => {
+                let radius = usize::try_from(scale.scale_milli(radius_milli).div_ceil(1_000))
+                    .map_err(|_| RenderError::InvalidVideoSettings)?;
+                if radius != 0 && amount_milli > 0 {
+                    let amount = f32::from(amount_milli) / 1_000.0;
+                    // The mask needs the original and the blurred picture at the
+                    // same time, so the original is kept aside and the blur is
+                    // built in the working buffer.
+                    let mut original = allocate_rgba(length)?;
+                    original.copy_from_slice(&output);
+                    premultiply_in_place(&mut original);
+                    if scratch.is_none() {
+                        scratch = Some(allocate_rgba(length)?);
+                    }
+                    let scratch = scratch.as_mut().expect("sharpen scratch was initialized");
+                    output.copy_from_slice(&original);
+                    box_blur_axis(
+                        &output,
+                        scratch,
+                        width as usize,
+                        height as usize,
+                        radius,
+                        true,
+                    )?;
+                    box_blur_axis(
+                        scratch,
+                        &mut output,
+                        width as usize,
+                        height as usize,
+                        radius,
+                        false,
+                    )?;
+                    for (pixel, sharp) in output
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .zip(original.as_chunks::<4>().0)
+                    {
+                        for channel in 0..4 {
+                            let value = f32::from(sharp[channel])
+                                + amount * (f32::from(sharp[channel]) - f32::from(pixel[channel]));
+                            pixel[channel] = value.round().clamp(0.0, 255.0) as u8;
+                        }
+                        // The mask may push a pixel's colour above its alpha,
+                        // which premultiplied colour cannot represent.
+                        let alpha = f32::from(pixel[3]);
+                        for channel in &mut pixel[..3] {
+                            *channel = f32::from(*channel).min(alpha) as u8;
+                        }
+                    }
                     un_premultiply_in_place(&mut output);
                 }
             }
