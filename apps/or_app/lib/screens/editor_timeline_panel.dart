@@ -2900,8 +2900,14 @@ class _TimelineTrackHeader extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Icon(icon, size: 15, color: OrColors.textSecondary),
-            const SizedBox(width: OrSpacing.x1),
+            // The kind icon is the first thing that can go: the label beside it
+            // already says "Audio track A1", and the 272 px compact header has to
+            // hold five controls. Dropping it there is what buys the room, instead
+            // of hiding a control.
+            if (!OrBreakpoints.isCompact(MediaQuery.sizeOf(context).width)) ...[
+              Icon(icon, size: 15, color: OrColors.textSecondary),
+              const SizedBox(width: OrSpacing.x1),
+            ],
             Expanded(
               child: MediaQuery.withClampedTextScaling(
                 maxScaleFactor: _trackHeaderMaxTextScale,
@@ -3032,8 +3038,14 @@ class _TimelineTrackHeader extends StatelessWidget {
                         ),
                       ),
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints.tightFor(width: 40, height: 40),
-                visualDensity: VisualDensity.standard,
+                constraints: const BoxConstraints.tightFor(width: 32, height: 40),
+                // An IconButton reserves a wider tap target than its box unless
+                // the density says otherwise, and five 48 px targets do not fit
+                // the 272 px compact header: the row reported "a RenderFlex
+                // overflowed by 25 pixels on the right", measured 2026-11-15
+                // after the mixer button was added. -4 horizontal on its own took
+                // that to 9 px, so this control also loses its vertical padding.
+                visualDensity: const VisualDensity(horizontal: -4, vertical: -4),
                 icon: Icon(
                   Icons.tune,
                   size: 15,

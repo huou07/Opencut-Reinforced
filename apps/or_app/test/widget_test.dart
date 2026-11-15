@@ -4799,12 +4799,23 @@ void main() {
         '10',
       );
 
+      // Scroll the picker into view by name: the inspector's list grew (colour,
+      // mask, key and audio sections), so a fixed number of 200 px steps no
+      // longer reaches it, and a tap on a row that is built but off-screen lands
+      // on nothing.
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('transition-preset-wipe')),
         200,
         scrollable: inspectorScrollable,
+        maxScrolls: 80,
       );
-      await tester.tap(find.byKey(const ValueKey('transition-preset-wipe')));
+      // The scroll view has to settle before a tap: `scrollUntilVisible` stops as
+      // soon as the widget is built, which on a long inspector can leave it past
+      // the viewport's edge where the tap lands on the list instead of the chip.
+      final chip = find.byKey(const ValueKey('transition-preset-wipe'));
+      await tester.ensureVisible(chip);
+      await tester.pumpAndSettle();
+      await tester.tap(chip);
       await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const ValueKey('inspector-visual-apply')));
@@ -6392,6 +6403,7 @@ void main() {
     );
     final previousOnError = FlutterError.onError;
     FlutterError.onError = (details) {
+      // ignore: avoid_print
       // ignore: avoid_print
       print('OR-OVERFLOW-DETAIL ${details.toString()}');
       previousOnError?.call(details);
