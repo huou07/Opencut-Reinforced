@@ -120,6 +120,29 @@ CLI without a second code path.
   source frame untouched refuse it, and preview and export read the same shader.
 - **R4** A transition duration is positive and no longer than the clip; a
   transition that cannot fit is rejected by validation.
+- **R4a** The transition set is closed, typed and reachable: `CrossDissolve`,
+  `FadeThroughBlack`, `FadeThroughWhite`, `Wipe`, `WipeDiagonal`, `IrisCircle`,
+  `BarnDoor`, `WipeRadial`, `PushLeft` and `Glitch`. Every kind MUST satisfy both
+  ends of its own progress: at 10 000 basis points the picture is byte-identical
+  to the source frame, and at 0 it is either absent (the reveals and the cross
+  dissolve cut alpha) or entirely its target colour with alpha intact (the two
+  colour fades). A reveal that stops one step short leaves a permanent stripe at
+  the frame edge; a fade mixed the other way round is a fade-in.
+  - Each kind MUST measure what its name claims, so ten names are not one
+    transition under ten labels: a linear wipe ignores the row, a diagonal wipe
+    reaches the near corner first, an iris opens from the centre out to the
+    corner, a barn door parts in the middle, a radial wipe sweeps by angle.
+  - `Glitch` MUST be deterministic in the progress: the same progress draws the
+    same bytes, because a random displacement would make preview and export
+    disagree on every frame.
+  - The names a caller may write MUST come from one list. The CLI, the bridge
+    and the inspector's picker all read `TransitionKind::wire_name`/`parse`/
+    `ALL`; a picker that enumerates its own copy drifts, and a value it does not
+    know is a runtime assertion rather than a rendering bug.
+  - Picking a transition MUST write it: the update carries the kind and a
+    duration together, and both fields are marked modified by the pick. A pick
+    that changes the field but not its flag reads as applied on screen and
+    leaves the project untouched.
 - **R5** Animation is per channel: opacity, x, y, scale x, scale y, rotation.
   Each channel holds at most 64 keyframes (`MAX_KEYFRAMES_PER_CHANNEL`), strictly
   increasing in time, inside `0..=clip duration`, with values inside the channel's
@@ -408,6 +431,7 @@ CLI without a second code path.
 | AC16 | `crates/or_app_bridge/src/preview.rs::a_blended_layer_never_takes_the_direct_path`, `::a_normal_layer_still_takes_the_direct_path` | unit |
 | AC19 | `crates/or_render/tests/chroma_key.rs` (six lanes: `::the_key_colour_goes_transparent`, `::a_distant_colour_survives`, `::brightness_does_not_protect_the_key_colour`, `::similarity_decides_how_much_keys_out`, `::an_inert_key_changes_nothing`, `::spill_suppression_desaturates_towards_the_key`) | integration |
 | AC20 | `crates/or_app_bridge/src/preview.rs::a_keyed_layer_never_takes_the_direct_path` | unit |
+| R4a | `crates/or_render/tests/effect_golden_frames.rs::every_transition_is_whole_at_both_ends_of_its_progress` (all ten kinds), `::a_wipe_reveals_by_distance_and_a_diagonal_reaches_a_corner_first` (linear, diagonal, iris and barn door measure different things), `::a_glitch_off_frame_is_the_same_frame_every_time`; `scripts/ui_scenarios/transition-picker.json` (a pick reaches the saved project) | unit, journey |
 | AC21 | `crates/or_render/tests/effect_golden_frames.rs` (seven lanes, one per claim: `::exposure_is_a_multiplier_and_saturates_instead_of_wrapping`, `::temperature_warms_toward_amber_and_tint_toward_magenta`, `::vibrance_moves_a_muted_colour_more_than_an_already_vivid_one`, `::a_vignette_leaves_the_centre_alone_and_darkens_every_corner`, `::posterize_keeps_both_ends_of_the_scale`, `::a_hue_rotation_leaves_grey_grey_and_returns_red_after_a_full_turn`, `::sharpen_keeps_a_flat_area_flat_and_lifts_an_edge`); `scripts/ui_scenarios/colour-grading.json` (five effects reach the saved project through the inspector); an export measured with `--exposure 1000` (40 → 80) and `--vignette 4000` (centre 80, corner 0) | unit, integration, journey |
 | AC17 | `crates/or_render/tests/masks.rs` (six lanes on real pixels: `::a_default_mask_hides_nothing`, `::a_rectangle_half_hides_the_other_half`, `::an_ellipse_is_round`, `::an_inverted_mask_cuts_a_hole`, `::a_feather_makes_the_edge_a_gradient`, `::a_rotated_rectangle_turns_its_edges`); `scripts/ui_scenarios/mask-shape.json` | integration + journey |
 | AC18 | `crates/or_app_bridge/src/preview.rs::a_masked_layer_never_takes_the_direct_path` | unit |
