@@ -76,14 +76,15 @@ mod desktop {
     };
     use or_audio::{AudioDeviceOutput, AudioDeviceOutputError};
     use or_core::{
-        ApplicationRequest, ApplicationResponse, AudioSettings, BlendMode, ClipAnimation,
-        ClipContent, ClipSettings, Crop, EffectReference, ExportProfile, ExportQuality,
-        ExportRequest, ExportResponse, JobCancelOutcome, JobContext, JobFailure, JobKind,
-        JobManager, JobManagerConfig, JobState, MAX_TIMELINE_CLIP_PAGE_SIZE, Mask, MediaId,
-        MediaSourceRef, MediaStreamMetadata, MotionMaterializeRequest, MotionMaterializeResponse,
-        Opacity, ProjectId, ProjectInstanceId, ProjectRevision, ProjectSession, QueryEnvelope,
-        QueryResult, RationalRate, RationalTime, SequenceCanvas, TextFormatting, TimeRange,
-        TimelineClipState, TimelineTrackSummaryV2, TrackKind, Transform, TransitionReference,
+        ApplicationRequest, ApplicationResponse, AudioSettings, BlendMode, ChromaKey,
+        ClipAnimation, ClipContent, ClipSettings, Crop, EffectReference, ExportProfile,
+        ExportQuality, ExportRequest, ExportResponse, JobCancelOutcome, JobContext, JobFailure,
+        JobKind, JobManager, JobManagerConfig, JobState, MAX_TIMELINE_CLIP_PAGE_SIZE, Mask,
+        MediaId, MediaSourceRef, MediaStreamMetadata, MotionMaterializeRequest,
+        MotionMaterializeResponse, Opacity, ProjectId, ProjectInstanceId, ProjectRevision,
+        ProjectSession, QueryEnvelope, QueryResult, RationalRate, RationalTime, SequenceCanvas,
+        TextFormatting, TimeRange, TimelineClipState, TimelineTrackSummaryV2, TrackKind, Transform,
+        TransitionReference,
     };
     use or_ipc::{
         ExportRequestHandler, LiveProjectHost, MotionMaterializeHandler, ProjectSessionIdentity,
@@ -1719,7 +1720,8 @@ mod desktop {
                             )?
                             .with_visual_settings(transform, clip.crop, opacity)?
                             .with_blend(clip.blend)
-                            .with_mask(clip.mask),
+                            .with_mask(clip.mask)
+                            .with_chroma_key(clip.chroma_key),
                         ))
                     }
                     DecodedVideoFrame::Nv12(nv12) => {
@@ -1848,7 +1850,10 @@ mod desktop {
                     .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?
                     .with_visual_settings(transform, clip.crop, opacity)
                     .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?;
-                layer = layer.with_blend(clip.blend).with_mask(clip.mask);
+                layer = layer
+                    .with_blend(clip.blend)
+                    .with_mask(clip.mask)
+                    .with_chroma_key(clip.chroma_key);
                 if let Some(key) = cache_key {
                     layer = layer.with_cache_key(*key);
                 }
@@ -2232,6 +2237,8 @@ mod desktop {
             // frame whole. Both halves of compositing — how the layer combines
             // and where it exists — must refuse the shortcut.
             && clip.mask.is_none_or(|mask| mask.is_identity())
+            // A chroma key removes pixels by colour, which a copy cannot do.
+            && clip.chroma_key.is_none_or(|key| key.removes_nothing())
             // Keyframes move the transform and opacity away from the static
             // values this test just checked, so an animated clip is not the
             // untransformed full-canvas picture the direct path returns. Without
@@ -2395,6 +2402,7 @@ mod desktop {
                 opacity: Opacity::OPAQUE,
                 blend,
                 mask: None,
+                chroma_key: None,
                 animation: ClipAnimation::default(),
                 effects: Vec::new(),
                 transition_in: None,
@@ -2407,6 +2415,27 @@ mod desktop {
             assert!(
                 clip_covers_output(&video_clip(BlendMode::Normal)),
                 "a plain covering clip must keep the fast path"
+            );
+        }
+
+        #[test]
+        fn a_keyed_layer_never_takes_the_direct_path() {
+            let mut clip = video_clip(BlendMode::Normal);
+            clip.chroma_key = Some(or_core::ChromaKey::default());
+            assert!(
+                !clip_covers_output(&clip),
+                "a keyed clip would skip the compositor and keep its screen colour"
+            );
+            // A key that removes nothing is askable-for and must not cost the
+            // fast path, exactly like the identity mask.
+            clip.chroma_key = Some(or_core::ChromaKey {
+                similarity_basis_points: 0,
+                smoothness_basis_points: 0,
+                ..or_core::ChromaKey::default()
+            });
+            assert!(
+                clip_covers_output(&clip),
+                "an inert key must keep the fast path"
             );
         }
 
@@ -2482,6 +2511,7 @@ mod desktop {
                     opacity: Opacity::OPAQUE,
                     blend: BlendMode::Normal,
                     mask: None,
+                    chroma_key: None,
                     animation: ClipAnimation::default(),
                     effects: Vec::new(),
                     transition_in: None,
@@ -2545,6 +2575,7 @@ mod desktop {
                 opacity: Opacity::OPAQUE,
                 blend: BlendMode::Normal,
                 mask: None,
+                chroma_key: None,
                 animation: ClipAnimation::default(),
                 effects: Vec::new(),
                 transition_in: None,
@@ -2562,6 +2593,7 @@ mod desktop {
                 opacity: Opacity::OPAQUE,
                 blend: BlendMode::Normal,
                 mask: None,
+                chroma_key: None,
                 animation: ClipAnimation::default(),
                 effects: Vec::new(),
                 transition_in: None,
@@ -2657,6 +2689,8 @@ mod desktop {
         blend: BlendMode,
         /// What part of this layer stays visible.
         mask: Option<Mask>,
+        /// A colour in this layer that becomes transparent.
+        chroma_key: Option<ChromaKey>,
         animation: ClipAnimation,
         effects: Vec<EffectReference>,
         transition_in: Option<TransitionReference>,
@@ -2735,6 +2769,7 @@ mod desktop {
         pub(super) opacity: Opacity,
         pub(super) blend: BlendMode,
         pub(super) mask: Option<Mask>,
+        pub(super) chroma_key: Option<ChromaKey>,
         pub(super) animation: ClipAnimation,
         pub(super) effects: Vec<EffectReference>,
         pub(super) transition_in: Option<TransitionReference>,
@@ -3059,6 +3094,7 @@ mod desktop {
                     opacity: settings.opacity,
                     blend: settings.blend,
                     mask: settings.mask,
+                    chroma_key: settings.chroma_key,
                     animation: settings.animation,
                     effects: settings.effects,
                     transition_in: settings.transition_in,
@@ -3106,6 +3142,7 @@ mod desktop {
                     opacity: settings.opacity,
                     blend: settings.blend,
                     mask: settings.mask,
+                    chroma_key: settings.chroma_key,
                     animation: settings.animation,
                     effects: settings.effects,
                     transition_in: settings.transition_in,
@@ -6345,6 +6382,7 @@ mod desktop {
                     opacity: Opacity::OPAQUE,
                     blend: BlendMode::Normal,
                     mask: None,
+                    chroma_key: None,
                     animation: ClipAnimation::default(),
                     effects: Vec::new(),
                     transition_in: None,
@@ -6883,6 +6921,7 @@ mod desktop {
                     opacity: Opacity::OPAQUE,
                     blend: BlendMode::Normal,
                     mask: None,
+                    chroma_key: None,
                     animation: ClipAnimation {
                         opacity_basis_points: or_core::KeyframeTrack {
                             keyframes: vec![
@@ -7267,6 +7306,7 @@ mod desktop {
                     opacity: Opacity::OPAQUE,
                     blend: BlendMode::Normal,
                     mask: None,
+                    chroma_key: None,
                     animation: animation.clone(),
                     effects: Vec::new(),
                     transition_in: None,
@@ -7283,6 +7323,7 @@ mod desktop {
                         opacity: Opacity::OPAQUE,
                         blend: BlendMode::Normal,
                         mask: None,
+                        chroma_key: None,
                         animation: ClipAnimation::default(),
                         effects: Vec::new(),
                         transition_in: None,
@@ -8041,6 +8082,7 @@ mod text_scissor_tests {
             opacity: Opacity::OPAQUE,
             blend: BlendMode::Normal,
             mask: None,
+            chroma_key: None,
             animation: ClipAnimation::default(),
             effects: Vec::<EffectReference>::new(),
             transition_in: None::<TransitionReference>,

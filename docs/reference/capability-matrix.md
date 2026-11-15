@@ -44,7 +44,7 @@ Classification:
 | Keyframes on opacity/x/y/scale/rotation, 6 easings | EXISTING_GOOD | `ClipAnimation` | bounded 64/channel |
 | Blend modes (Normal, Multiply, Screen, Overlay, Add, Darken, Lighten, Difference, Hard light, Soft light) | **EXISTING_GOOD** | `crates/or_core/src/timeline.rs::BlendMode`; `crates/or_render/src/lib.rs::BLEND_LAYER_SHADER`; `timeline set-clip-visual --blend`; inspector chip row | Ten typed modes, evaluated by the compositor over the real backdrop; RGBA/NV12 parity lane; a blended layer costs one full-frame copy and refuses the direct paths. Masks, chroma key and adjustment layers remain separate rows |
 | Masks (rectangle, ellipse) with feather, rotation and inversion | **EXISTING_GOOD** | `crates/or_core/src/timeline.rs::Mask`; `crates/or_render/src/lib.rs::mask_coverage`; `timeline set-clip-visual --mask`; inspector MASK row | Geometry in the layer's own space, so the mask follows the picture through every transform. Polygon and bezier paths, matte tracking and keyframed masks remain separate rows |
-| Chroma key / luma key / spill | **MISSING** | — | |
+| Chroma key with spill suppression | **EXISTING_GOOD** | `crates/or_core/src/timeline.rs::ChromaKey`; `crates/or_render/src/lib.rs::chroma_coverage`; `timeline set-clip-visual --key-color`; inspector CHROMA KEY row | Matte computed in chroma so an unevenly lit screen still keys; similarity, smoothness and spill are separate controls. Luma key and alpha key remain separate rows |
 | Picture-in-picture, split screen | PARTIAL | transform only | no preset UI; a user must set x/y/scale by hand |
 | Corner pin / perspective | **MISSING** | — | |
 | Motion tracking / stabilization | **MISSING** | — | |

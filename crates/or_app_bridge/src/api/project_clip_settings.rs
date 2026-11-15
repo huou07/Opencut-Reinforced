@@ -2,9 +2,9 @@
 
 use super::project::*;
 use or_core::{
-    AudioSettings, BlendMode, ClipContent, ClipSettings, CommandEnvelope, Crop, Mask, MaskShape,
-    Opacity, ProjectId, ProjectInstanceId, ProjectRevision, RationalRate, TimelineClipState,
-    TrackKind, Transform, VisualSettings,
+    AudioSettings, BlendMode, ChromaKey, ClipContent, ClipSettings, CommandEnvelope, Crop, Mask,
+    MaskShape, Opacity, ProjectId, ProjectInstanceId, ProjectRevision, RationalRate,
+    TimelineClipState, TrackKind, Transform, VisualSettings,
 };
 
 impl ProjectHostHandle {
@@ -113,6 +113,20 @@ impl ProjectHostHandle {
                     });
                 }
             };
+        }
+        if settings.update_chroma_key {
+            // An inert key (no similarity, no smoothness) is the user asking for
+            // none, which is what clearing it means.
+            let key = ChromaKey {
+                red: settings.key_red,
+                green: settings.key_green,
+                blue: settings.key_blue,
+                similarity_basis_points: settings.key_similarity_basis_points,
+                smoothness_basis_points: settings.key_smoothness_basis_points,
+                spill_basis_points: settings.key_spill_basis_points,
+            };
+            visual.chroma_key =
+                (settings.chroma_key_present && !key.removes_nothing()).then_some(key);
         }
         visual.effects = effects_from_view(&visual.effects, &settings);
         if settings.update_transition_in {

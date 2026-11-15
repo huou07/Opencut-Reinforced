@@ -211,6 +211,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// The mask the inspector will write, or null for none. Kept as a whole value
   /// so every field of it is written in the one command.
   ProjectTimelineMask? _mask;
+  /// The chroma key the inspector will write, or null for none.
+  ProjectTimelineChromaKey? _chromaKey;
 
   @override
   void initState() {
@@ -477,6 +479,17 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _updateTransitionOut = false;
     _blend = settings.blend;
     _mask = settings.mask;
+    _chromaKey = settings.chromaKey;
+    final key = settings.chromaKey;
+    if (key != null) {
+      _fields['key_similarity']!.text = _basisPercentLabel(
+        key.similarityBasisPoints,
+      );
+      _fields['key_smoothness']!.text = _basisPercentLabel(
+        key.smoothnessBasisPoints,
+      );
+      _fields['key_spill']!.text = _basisPercentLabel(key.spillBasisPoints);
+    }
   }
 
   void _writeAudioSettings(ProjectTimelineAudioSettings settings) {
@@ -569,6 +582,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     }
     final mask = _readMask();
     if (_mask != null && mask == null) return null;
+    final chromaKey = _readChromaKey();
+    if (_chromaKey != null && chromaKey == null) return null;
     final audio = _showsClipAudio ? _readAudioSettings() : null;
     if (_showsClipAudio && audio == null) return null;
     return ProjectTimelineVisualSettings(
@@ -586,6 +601,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       opacityBasisPoints: opacity,
       blend: _blend,
       mask: mask,
+      chromaKey: chromaKey,
       brightnessAmountMilli: brightness,
       contrastAmountMilli: contrast,
       saturationAmountMilli: saturation,
@@ -634,6 +650,63 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       featherBasisPoints: feather,
     );
   }
+
+  /// Sets the key colour from a swatch.
+  void setKeyColour(int red, int green, int blue) {
+    setState(() {
+      _chromaKey = (_chromaKey ?? const ProjectTimelineChromaKey()).copyWith(
+        red: red,
+        green: green,
+        blue: blue,
+      );
+    });
+  }
+
+  /// The key's matte numbers, or null when they cannot be read.
+  ProjectTimelineChromaKey? _readChromaKey() {
+    final current = _chromaKey;
+    if (current == null) return null;
+    final similarity = _basisPercentToBasisPoints(_fields['key_similarity']!.text);
+    final smoothness = _basisPercentToBasisPoints(_fields['key_smoothness']!.text);
+    final spill = _basisPercentToBasisPoints(_fields['key_spill']!.text);
+    if (similarity == null || smoothness == null || spill == null) return null;
+    return current.copyWith(
+      similarityBasisPoints: similarity,
+      smoothnessBasisPoints: smoothness,
+      spillBasisPoints: spill,
+    );
+  }
+
+  /// Turns the key on and offers a green screen, or turns it off.
+  Widget _keyChip(ProjectTimelineChromaKey? key, String label) => ActionChip(
+    key: const ValueKey('inspector-key-enable'),
+    label: Text(
+      label,
+      style: const TextStyle(
+        color: OrColors.textSecondary,
+        fontSize: OrType.tinySize,
+      ),
+    ),
+    visualDensity: VisualDensity.compact,
+    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    backgroundColor: OrColors.backgroundRaised,
+    side: const BorderSide(color: OrColors.border),
+    onPressed: () => setState(() {
+      _chromaKey = key ?? const ProjectTimelineChromaKey();
+      if (_chromaKey != null) {
+        final next = _chromaKey!;
+        _fields['key_similarity']!.text = _basisPercentLabel(
+          next.similarityBasisPoints,
+        );
+        _fields['key_smoothness']!.text = _basisPercentLabel(
+          next.smoothnessBasisPoints,
+        );
+        _fields['key_spill']!.text = _basisPercentLabel(
+          next.spillBasisPoints,
+        );
+      }
+    }),
+  );
 
   /// One chip of the mask row. `null` means "no mask".
   Widget _maskChip(ProjectMaskShape? shape, String label) {
@@ -1749,6 +1822,69 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                     _maskInvertRow(),
                   ],
                   const SizedBox(height: OrSpacing.x3),
+                  Row(
+                    children: [
+                      Text(
+                        'CHROMA KEY',
+                        style: TextStyle(
+                          color: OrColors.textMuted,
+                          fontSize: OrType.tinySize,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const Spacer(),
+                      if (_chromaKey != null)
+                        TextButton(
+                          key: const ValueKey('inspector-key-none'),
+                          onPressed: () => setState(() => _chromaKey = null),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: OrSpacing.x1,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text(
+                            'Remove',
+                            style: TextStyle(
+                              color: OrColors.textSecondary,
+                              fontSize: OrType.tinySize,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  if (_chromaKey == null)
+                    _keyChip(null, 'Off')
+                  else ...[
+                    Row(
+                      children: [
+                        const _KeySwatches(),
+                        const SizedBox(width: OrSpacing.x1),
+                        Text(
+                          'Keyed colour',
+                          style: TextStyle(
+                            color: OrColors.textSecondary,
+                            fontSize: OrType.tinySize,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: OrSpacing.x1),
+                    _pair(
+                      'key_similarity',
+                      'Similarity (%)',
+                      false,
+                      'key_smoothness',
+                      'Smoothness (%)',
+                      false,
+                    ),
+                    const SizedBox(height: OrSpacing.x1),
+                    _numberField('key_spill', 'Spill removal (%)', signed: false),
+                  ],
+                  const SizedBox(height: OrSpacing.x3),
                   Text(
                     'EFFECTS',
                     style: TextStyle(
@@ -1846,6 +1982,50 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   }
 }
 
+/// The three screen colours a key is most often set to.
+///
+/// They are swatches rather than a colour picker because a green screen is a
+/// physical decision made once on set: the person knows which colour is behind
+/// them, and three taps beat opening a picker for it.
+class _KeySwatches extends StatelessWidget {
+  const _KeySwatches();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.findAncestorStateOfType<_EditorInspectorPanelState>();
+    if (state == null) return const SizedBox.shrink();
+    return Row(
+      children: [
+        for (final (label, colour) in const [
+          ('green', Color(0xFF20FF20)),
+          ('blue', Color(0xFF2020FF)),
+          ('red', Color(0xFFFF2020)),
+        ])
+          Padding(
+            padding: const EdgeInsets.only(right: OrSpacing.x1),
+            child: GestureDetector(
+              key: ValueKey('inspector-key-swatch-$label'),
+              onTap: () => state.setKeyColour(
+                (colour.r * 255).round(),
+                (colour.g * 255).round(),
+                (colour.b * 255).round(),
+              ),
+              child: Container(
+                width: 18,
+                height: 18,
+                decoration: BoxDecoration(
+                  color: colour,
+                  borderRadius: BorderRadius.circular(3),
+                  border: Border.all(color: OrColors.border),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 const _visualFieldKeys = [
   'x',
   'y',
@@ -1871,6 +2051,9 @@ const _visualFieldKeys = [
   'mask_height',
   'mask_rotation',
   'mask_feather',
+  'key_similarity',
+  'key_smoothness',
+  'key_spill',
 ];
 
 const _visualTimeFieldKeys = [

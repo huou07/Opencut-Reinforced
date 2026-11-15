@@ -647,6 +647,60 @@ impl BlendMode {
     ];
 }
 
+/// A colour that becomes transparent, with a matte soft enough to keep hair.
+///
+/// The key is evaluated in the chroma plane rather than in RGB: two colours that
+/// differ only in brightness should share a matte, because a green screen is not
+/// evenly lit. `similarity` is the matte's inner edge and `smoothness` widens it
+/// into a ramp, so a pixel whose chroma sits inside `similarity` is fully keyed
+/// and one beyond `similarity + smoothness` keeps full opacity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChromaKey {
+    pub red: u8,
+    pub green: u8,
+    pub blue: u8,
+    /// How far a pixel's chroma may sit from the key and still be transparent.
+    pub similarity_basis_points: u16,
+    /// How far past `similarity` the matte ramps back to opaque.
+    pub smoothness_basis_points: u16,
+    /// How hard the keyed colour's spill is pulled out of what remains, 0–10 000.
+    pub spill_basis_points: u16,
+}
+
+impl Default for ChromaKey {
+    fn default() -> Self {
+        Self {
+            // The default a green screen actually is, rather than pure #00FF00:
+            // a saturated digital green sits far from most lit screens.
+            red: 0,
+            green: 255,
+            blue: 0,
+            similarity_basis_points: 4_000,
+            smoothness_basis_points: 1_000,
+            spill_basis_points: 5_000,
+        }
+    }
+}
+
+impl ChromaKey {
+    pub const MAX_SIMILARITY_BASIS_POINTS: u16 = 10_000;
+    pub const MAX_SMOOTHNESS_BASIS_POINTS: u16 = 10_000;
+    pub const MAX_SPILL_BASIS_POINTS: u16 = 10_000;
+
+    pub fn is_valid(&self) -> bool {
+        self.similarity_basis_points <= Self::MAX_SIMILARITY_BASIS_POINTS
+            && self.smoothness_basis_points <= Self::MAX_SMOOTHNESS_BASIS_POINTS
+            && self.spill_basis_points <= Self::MAX_SPILL_BASIS_POINTS
+    }
+
+    /// Whether this key would remove nothing at all, so the compositor can skip
+    /// it.
+    pub fn removes_nothing(&self) -> bool {
+        self.similarity_basis_points == 0 && self.smoothness_basis_points == 0
+    }
+}
+
 /// The shape a mask cuts out of its layer.
 ///
 /// A closed set, like the effects and the transitions: a mask is a value the
@@ -857,6 +911,10 @@ pub struct VisualSettings {
     /// it did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mask: Option<Mask>,
+    /// A colour in this layer that becomes transparent. Omitted from the file
+    /// when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chroma_key: Option<ChromaKey>,
     /// Keyframes that override the transform and opacity above for the frames
     /// they cover. Omitted from the file when unused, so a project written
     /// before animation existed opens unchanged.
@@ -941,6 +999,7 @@ impl VisualSettings {
                 })
             && self.audio.is_valid_for_duration(duration)
             && self.mask.is_none_or(|mask| mask.is_valid())
+            && self.chroma_key.is_none_or(|key| key.is_valid())
     }
 }
 
@@ -952,6 +1011,7 @@ impl Default for VisualSettings {
             opacity: Opacity::OPAQUE,
             blend: BlendMode::Normal,
             mask: None,
+            chroma_key: None,
             animation: ClipAnimation::default(),
             effects: Vec::new(),
             transition_in: None,

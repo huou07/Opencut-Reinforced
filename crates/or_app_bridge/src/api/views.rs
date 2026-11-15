@@ -556,6 +556,20 @@ pub struct ProjectTimelineVisualSettingsView {
     pub mask_feather_basis_points: u16,
     pub mask_inverted: bool,
     pub update_mask: bool,
+    /// A colour that becomes transparent in this layer. `key_red`/`green`/`blue`
+    /// are the key colour; `update_chroma_key` decides whether an update writes
+    /// it, and `key_removed` asks for it to be cleared.
+    /// Whether the clip currently carries a chroma key. The colour fields below
+    /// carry defaults, so reading them without this flag cannot tell "no key"
+    /// from "a green key".
+    pub chroma_key_present: bool,
+    pub key_red: u8,
+    pub key_green: u8,
+    pub key_blue: u8,
+    pub key_similarity_basis_points: u16,
+    pub key_smoothness_basis_points: u16,
+    pub key_spill_basis_points: u16,
+    pub update_chroma_key: bool,
     pub brightness_amount_milli: i16,
     pub contrast_amount_milli: u16,
     pub saturation_amount_milli: u16,

@@ -1,8 +1,8 @@
 use or_core::{
-    ApplicationRequest, ApplicationResponse, BlendMode, CaptionFileFormat, ClipAnimation,
-    ClipContent, ClipId, ClipSettings, CommandEnvelope, CommandResult, EffectReference,
-    ExportProfile, ExportQuality, ExportRequest, ExportResponse, FontIdentity, ImportedCaption,
-    JobId, JobSnapshot, JobState, Keyframe, KeyframeEasing, KeyframeTrack,
+    ApplicationRequest, ApplicationResponse, BlendMode, CaptionFileFormat,
+    ClipAnimation, ClipContent, ClipId, ClipSettings, CommandEnvelope, CommandResult,
+    EffectReference, ExportProfile, ExportQuality, ExportRequest, ExportResponse, FontIdentity,
+    ImportedCaption, JobId, JobSnapshot, JobState, Keyframe, KeyframeEasing, KeyframeTrack,
     MAX_TIMELINE_CLIP_PAGE_SIZE, MAX_TIMELINE_MARKER_PAGE_SIZE, MarkerId, Mask, MaskShape, MediaId,
     MediaItem, MotionMaterializeRequest, Opacity, OperationError, ProjectFileMediaImportError,
     ProjectFileMediaRelinkError, ProjectFileSession, ProjectFileSessionError, QueryEnvelope,
@@ -2694,6 +2694,10 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--mask-rotation",
                     "--mask-feather",
                     "--mask-inverted",
+                    "--key-color",
+                    "--key-similarity",
+                    "--key-smoothness",
+                    "--key-spill",
                 ],
                 &[],
                 json,
@@ -2886,6 +2890,40 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             }
             if touches_mask {
                 visual.mask = Some(mask);
+            }
+            // The key colour is written as #RRGGBB or "none". Any of the three
+            // tuning flags implies a key, so a person can widen a matte without
+            // repeating the colour.
+            let mut key = visual.chroma_key.unwrap_or_default();
+            let mut touches_key = false;
+            if let Some(value) = options.value("--key-color") {
+                let text = value.to_str().unwrap_or_default();
+                if text == "none" {
+                    visual.chroma_key = None;
+                    touches_key = false;
+                } else {
+                    let color = parse_text_color(value, json)
+                        .map_err(|_| CliError::usage(json, "--key-color must be #RRGGBB"))?;
+                    key.red = color.red;
+                    key.green = color.green;
+                    key.blue = color.blue;
+                    touches_key = true;
+                }
+            }
+            if let Some(value) = optional_u16(&options, "--key-similarity", json)? {
+                key.similarity_basis_points = value;
+                touches_key = true;
+            }
+            if let Some(value) = optional_u16(&options, "--key-smoothness", json)? {
+                key.smoothness_basis_points = value;
+                touches_key = true;
+            }
+            if let Some(value) = optional_u16(&options, "--key-spill", json)? {
+                key.spill_basis_points = value;
+                touches_key = true;
+            }
+            if touches_key {
+                visual.chroma_key = Some(key);
             }
             if let Some(value) = options.value("--transition-in") {
                 visual.transition_in = parse_transition_reference(value, "--transition-in", json)?;

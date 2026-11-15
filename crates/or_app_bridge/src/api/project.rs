@@ -2360,6 +2360,20 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
         mask_feather_basis_points: settings.mask.map_or(0, |mask| mask.feather_basis_points),
         mask_inverted: settings.mask.is_some_and(|mask| mask.inverted),
         update_mask: false,
+        chroma_key_present: settings.chroma_key.is_some(),
+        key_red: settings.chroma_key.map_or(0, |key| key.red),
+        key_green: settings.chroma_key.map_or(255, |key| key.green),
+        key_blue: settings.chroma_key.map_or(0, |key| key.blue),
+        key_similarity_basis_points: settings
+            .chroma_key
+            .map_or(4_000, |key| key.similarity_basis_points),
+        key_smoothness_basis_points: settings
+            .chroma_key
+            .map_or(1_000, |key| key.smoothness_basis_points),
+        key_spill_basis_points: settings
+            .chroma_key
+            .map_or(5_000, |key| key.spill_basis_points),
+        update_chroma_key: false,
         brightness_amount_milli,
         contrast_amount_milli,
         saturation_amount_milli,

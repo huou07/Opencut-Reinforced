@@ -1279,6 +1279,21 @@ class ProjectTimelineVisualSettingsView {
   final int maskFeatherBasisPoints;
   final bool maskInverted;
   final bool updateMask;
+
+  /// A colour that becomes transparent in this layer. `key_red`/`green`/`blue`
+  /// are the key colour; `update_chroma_key` decides whether an update writes
+  /// it, and `key_removed` asks for it to be cleared.
+  /// Whether the clip currently carries a chroma key. The colour fields below
+  /// carry defaults, so reading them without this flag cannot tell "no key"
+  /// from "a green key".
+  final bool chromaKeyPresent;
+  final int keyRed;
+  final int keyGreen;
+  final int keyBlue;
+  final int keySimilarityBasisPoints;
+  final int keySmoothnessBasisPoints;
+  final int keySpillBasisPoints;
+  final bool updateChromaKey;
   final int brightnessAmountMilli;
   final int contrastAmountMilli;
   final int saturationAmountMilli;
@@ -1323,6 +1338,14 @@ class ProjectTimelineVisualSettingsView {
     required this.maskFeatherBasisPoints,
     required this.maskInverted,
     required this.updateMask,
+    required this.chromaKeyPresent,
+    required this.keyRed,
+    required this.keyGreen,
+    required this.keyBlue,
+    required this.keySimilarityBasisPoints,
+    required this.keySmoothnessBasisPoints,
+    required this.keySpillBasisPoints,
+    required this.updateChromaKey,
     required this.brightnessAmountMilli,
     required this.contrastAmountMilli,
     required this.saturationAmountMilli,
@@ -1365,6 +1388,14 @@ class ProjectTimelineVisualSettingsView {
       maskFeatherBasisPoints.hashCode ^
       maskInverted.hashCode ^
       updateMask.hashCode ^
+      chromaKeyPresent.hashCode ^
+      keyRed.hashCode ^
+      keyGreen.hashCode ^
+      keyBlue.hashCode ^
+      keySimilarityBasisPoints.hashCode ^
+      keySmoothnessBasisPoints.hashCode ^
+      keySpillBasisPoints.hashCode ^
+      updateChromaKey.hashCode ^
       brightnessAmountMilli.hashCode ^
       contrastAmountMilli.hashCode ^
       saturationAmountMilli.hashCode ^
@@ -1409,6 +1440,14 @@ class ProjectTimelineVisualSettingsView {
           maskFeatherBasisPoints == other.maskFeatherBasisPoints &&
           maskInverted == other.maskInverted &&
           updateMask == other.updateMask &&
+          chromaKeyPresent == other.chromaKeyPresent &&
+          keyRed == other.keyRed &&
+          keyGreen == other.keyGreen &&
+          keyBlue == other.keyBlue &&
+          keySimilarityBasisPoints == other.keySimilarityBasisPoints &&
+          keySmoothnessBasisPoints == other.keySmoothnessBasisPoints &&
+          keySpillBasisPoints == other.keySpillBasisPoints &&
+          updateChromaKey == other.updateChromaKey &&
           brightnessAmountMilli == other.brightnessAmountMilli &&
           contrastAmountMilli == other.contrastAmountMilli &&
           saturationAmountMilli == other.saturationAmountMilli &&

@@ -474,6 +474,16 @@ class RustProjectGateway implements ProjectGateway {
                 featherBasisPoints: settings.maskFeatherBasisPoints,
                 inverted: settings.maskInverted,
               ),
+        chromaKey: settings.chromaKeyPresent
+            ? ProjectTimelineChromaKey(
+                red: settings.keyRed,
+                green: settings.keyGreen,
+                blue: settings.keyBlue,
+                similarityBasisPoints: settings.keySimilarityBasisPoints,
+                smoothnessBasisPoints: settings.keySmoothnessBasisPoints,
+                spillBasisPoints: settings.keySpillBasisPoints,
+              )
+            : null,
         brightnessAmountMilli: settings.brightnessAmountMilli,
         contrastAmountMilli: settings.contrastAmountMilli,
         saturationAmountMilli: settings.saturationAmountMilli,
@@ -539,6 +549,16 @@ class RustProjectGateway implements ProjectGateway {
         maskFeatherBasisPoints: settings.mask?.featherBasisPoints ?? 0,
         maskInverted: settings.mask?.inverted ?? false,
         updateMask: true,
+        chromaKeyPresent: settings.chromaKey != null,
+        keyRed: settings.chromaKey?.red ?? 0,
+        keyGreen: settings.chromaKey?.green ?? 255,
+        keyBlue: settings.chromaKey?.blue ?? 0,
+        keySimilarityBasisPoints:
+            settings.chromaKey?.similarityBasisPoints ?? 4000,
+        keySmoothnessBasisPoints:
+            settings.chromaKey?.smoothnessBasisPoints ?? 1000,
+        keySpillBasisPoints: settings.chromaKey?.spillBasisPoints ?? 5000,
+        updateChromaKey: true,
         brightnessAmountMilli: settings.brightnessAmountMilli,
         contrastAmountMilli: settings.contrastAmountMilli,
         saturationAmountMilli: settings.saturationAmountMilli,

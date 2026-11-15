@@ -6,7 +6,9 @@
 //! software video layers. Native adapters own viewer presentation; full-rate
 //! frame bytes remain outside the Flutter boundary.
 
-use or_core::{BlendMode, Crop, EffectReference, Mask, Opacity, Transform, TransitionKind};
+use or_core::{
+    BlendMode, ChromaKey, Crop, EffectReference, Mask, Opacity, Transform, TransitionKind,
+};
 use or_runtime::{
     FrameAccess, FrameColorInfo, FrameDescriptor, FrameMemoryDomain, FramePixelFormat, FrameTiming,
     RenderSnapshot,
@@ -510,6 +512,52 @@ struct LayerSettings {
     mask_rect: vec4<f32>,
     /// Mask shape code, rotation in radians, feather, inverted flag.
     mask_params: vec4<f32>,
+    /// Key chroma in CbCr, then `.z` similarity, `.w` smoothness.
+    key_chroma: vec4<f32>,
+    /// Spill amount in `.x`; the rest is reserved.
+    key_params: vec4<f32>,
+}
+
+
+/// Chroma-key coverage for a fragment, in 0..1.
+///
+/// Evaluated on the chroma plane rather than in RGB: a green screen is not evenly
+/// lit, and two pixels that differ only in brightness must share a matte. `CbCr`
+/// is the key colour's chroma, `params.x` is the inner edge of the matte,
+/// `params.y` its width, and `params.z` pulls the keyed hue out of what is left
+/// so a green rim does not survive on a person's shoulder.
+fn chroma_coverage(rgb: vec3<f32>, key_chroma: vec2<f32>, params: vec2<f32>) -> f32 {
+    let chroma = vec2<f32>(
+        -0.168736 * rgb.r - 0.331264 * rgb.g + 0.5 * rgb.b,
+        0.5 * rgb.r - 0.418688 * rgb.g - 0.081312 * rgb.b,
+    );
+    let distance = distance(chroma, key_chroma);
+    if (params.y <= 0.0) {
+        return select(1.0, 0.0, distance <= params.x);
+    }
+    return smoothstep(params.x, params.x + params.y, distance);
+}
+
+/// Pulls the keyed hue out of a pixel that kept some of it.
+///
+/// A green screen leaves green on edges and reflections. Desaturating towards the
+/// pixel's own luma by the spill amount removes the cast without changing what
+/// the pixel is a picture of, which is why spill suppression is separate from the
+/// matte: one decides where a pixel exists, the other what colour it is.
+fn suppress_spill(rgb: vec3<f32>, key_chroma: vec2<f32>, amount: f32) -> vec3<f32> {
+    if (amount <= 0.0) {
+        return rgb;
+    }
+    let chroma = vec2<f32>(
+        -0.168736 * rgb.r - 0.331264 * rgb.g + 0.5 * rgb.b,
+        0.5 * rgb.r - 0.418688 * rgb.g - 0.081312 * rgb.b,
+    );
+    let towards_key = dot(chroma, key_chroma) > 0.0;
+    if (!towards_key) {
+        return rgb;
+    }
+    let luma = 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b;
+    return mix(rgb, vec3<f32>(luma), amount);
 }
 
 /// Mask coverage for a fragment, in the layer's own untransformed space.
@@ -649,6 +697,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     var layer = textureSample(source, source_sampler, source_uv);
     layer.a *= settings.opacity.x;
     layer.a *= mask_coverage(input.uv, settings.mask_rect, settings.mask_params);
+    if (settings.key_chroma.z > 0.0 || settings.key_chroma.w > 0.0) {
+        let key_chroma = settings.key_chroma.xy;
+        layer.a *= chroma_coverage(layer.rgb, key_chroma, settings.key_chroma.zw);
+        layer = vec4<f32>(suppress_spill(layer.rgb, key_chroma, settings.key_params.x), layer.a);
+    }
     // `textureLoad` on the pixel the fragment covers, not a filtered sample at
     // the pixel corner: a linear tap there averages the 2x2 neighbourhood, so a
     // Multiply read a blurred backdrop (a self-multiply measured 121 where the
@@ -685,6 +738,52 @@ struct LayerSettings {
     mask_rect: vec4<f32>,
     /// Mask shape code, rotation in radians, feather, inverted flag.
     mask_params: vec4<f32>,
+    /// Key chroma in CbCr, then `.z` similarity, `.w` smoothness.
+    key_chroma: vec4<f32>,
+    /// Spill amount in `.x`; the rest is reserved.
+    key_params: vec4<f32>,
+}
+
+
+/// Chroma-key coverage for a fragment, in 0..1.
+///
+/// Evaluated on the chroma plane rather than in RGB: a green screen is not evenly
+/// lit, and two pixels that differ only in brightness must share a matte. `CbCr`
+/// is the key colour's chroma, `params.x` is the inner edge of the matte,
+/// `params.y` its width, and `params.z` pulls the keyed hue out of what is left
+/// so a green rim does not survive on a person's shoulder.
+fn chroma_coverage(rgb: vec3<f32>, key_chroma: vec2<f32>, params: vec2<f32>) -> f32 {
+    let chroma = vec2<f32>(
+        -0.168736 * rgb.r - 0.331264 * rgb.g + 0.5 * rgb.b,
+        0.5 * rgb.r - 0.418688 * rgb.g - 0.081312 * rgb.b,
+    );
+    let distance = distance(chroma, key_chroma);
+    if (params.y <= 0.0) {
+        return select(1.0, 0.0, distance <= params.x);
+    }
+    return smoothstep(params.x, params.x + params.y, distance);
+}
+
+/// Pulls the keyed hue out of a pixel that kept some of it.
+///
+/// A green screen leaves green on edges and reflections. Desaturating towards the
+/// pixel's own luma by the spill amount removes the cast without changing what
+/// the pixel is a picture of, which is why spill suppression is separate from the
+/// matte: one decides where a pixel exists, the other what colour it is.
+fn suppress_spill(rgb: vec3<f32>, key_chroma: vec2<f32>, amount: f32) -> vec3<f32> {
+    if (amount <= 0.0) {
+        return rgb;
+    }
+    let chroma = vec2<f32>(
+        -0.168736 * rgb.r - 0.331264 * rgb.g + 0.5 * rgb.b,
+        0.5 * rgb.r - 0.418688 * rgb.g - 0.081312 * rgb.b,
+    );
+    let towards_key = dot(chroma, key_chroma) > 0.0;
+    if (!towards_key) {
+        return rgb;
+    }
+    let luma = 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b;
+    return mix(rgb, vec3<f32>(luma), amount);
 }
 
 /// Mask coverage for a fragment, in the layer's own untransformed space.
@@ -777,10 +876,14 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         y + 1.7720 * u,
     );
     let coverage = mask_coverage(input.uv, settings.mask_rect, settings.mask_params);
-    return vec4<f32>(
-        clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)),
-        settings.opacity.x * coverage,
-    );
+    var tinted = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    var alpha = settings.opacity.x * coverage;
+    if (settings.key_chroma.z > 0.0 || settings.key_chroma.w > 0.0) {
+        let key_chroma = settings.key_chroma.xy;
+        alpha *= chroma_coverage(tinted, key_chroma, settings.key_chroma.zw);
+        tinted = suppress_spill(tinted, key_chroma, settings.key_params.x);
+    }
+    return vec4<f32>(tinted, alpha);
 }
 "#;
 
@@ -921,6 +1024,52 @@ struct LayerSettings {
     mask_rect: vec4<f32>,
     /// Mask shape code, rotation in radians, feather, inverted flag.
     mask_params: vec4<f32>,
+    /// Key chroma in CbCr, then `.z` similarity, `.w` smoothness.
+    key_chroma: vec4<f32>,
+    /// Spill amount in `.x`; the rest is reserved.
+    key_params: vec4<f32>,
+}
+
+
+/// Chroma-key coverage for a fragment, in 0..1.
+///
+/// Evaluated on the chroma plane rather than in RGB: a green screen is not evenly
+/// lit, and two pixels that differ only in brightness must share a matte. `CbCr`
+/// is the key colour's chroma, `params.x` is the inner edge of the matte,
+/// `params.y` its width, and `params.z` pulls the keyed hue out of what is left
+/// so a green rim does not survive on a person's shoulder.
+fn chroma_coverage(rgb: vec3<f32>, key_chroma: vec2<f32>, params: vec2<f32>) -> f32 {
+    let chroma = vec2<f32>(
+        -0.168736 * rgb.r - 0.331264 * rgb.g + 0.5 * rgb.b,
+        0.5 * rgb.r - 0.418688 * rgb.g - 0.081312 * rgb.b,
+    );
+    let distance = distance(chroma, key_chroma);
+    if (params.y <= 0.0) {
+        return select(1.0, 0.0, distance <= params.x);
+    }
+    return smoothstep(params.x, params.x + params.y, distance);
+}
+
+/// Pulls the keyed hue out of a pixel that kept some of it.
+///
+/// A green screen leaves green on edges and reflections. Desaturating towards the
+/// pixel's own luma by the spill amount removes the cast without changing what
+/// the pixel is a picture of, which is why spill suppression is separate from the
+/// matte: one decides where a pixel exists, the other what colour it is.
+fn suppress_spill(rgb: vec3<f32>, key_chroma: vec2<f32>, amount: f32) -> vec3<f32> {
+    if (amount <= 0.0) {
+        return rgb;
+    }
+    let chroma = vec2<f32>(
+        -0.168736 * rgb.r - 0.331264 * rgb.g + 0.5 * rgb.b,
+        0.5 * rgb.r - 0.418688 * rgb.g - 0.081312 * rgb.b,
+    );
+    let towards_key = dot(chroma, key_chroma) > 0.0;
+    if (!towards_key) {
+        return rgb;
+    }
+    let luma = 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b;
+    return mix(rgb, vec3<f32>(luma), amount);
 }
 
 /// Mask coverage for a fragment, in the layer's own untransformed space.
@@ -1004,6 +1153,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     var color = textureSample(source, source_sampler, source_uv);
     color.a *= settings.opacity.x;
     color.a *= mask_coverage(input.uv, settings.mask_rect, settings.mask_params);
+    if (settings.key_chroma.z > 0.0 || settings.key_chroma.w > 0.0) {
+        let key_chroma = settings.key_chroma.xy;
+        color.a *= chroma_coverage(color.rgb, key_chroma, settings.key_chroma.zw);
+        color = vec4<f32>(suppress_spill(color.rgb, key_chroma, settings.key_params.x), color.a);
+    }
     return color;
 }
 "#
@@ -2340,6 +2494,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             Opacity::OPAQUE,
             BlendMode::Normal,
             None,
+            None,
             size,
         );
         let buffer = self
@@ -3149,6 +3304,7 @@ pub struct Nv12VideoLayer<'a> {
     crop: Crop,
     opacity: Opacity,
     mask: Option<Mask>,
+    chroma_key: Option<ChromaKey>,
 }
 
 impl<'a> Nv12VideoLayer<'a> {
@@ -3167,6 +3323,7 @@ impl<'a> Nv12VideoLayer<'a> {
             crop: Crop::NONE,
             opacity: Opacity::OPAQUE,
             mask: None,
+            chroma_key: None,
         };
         layer.validate()?;
         Ok(layer)
@@ -3176,6 +3333,13 @@ impl<'a> Nv12VideoLayer<'a> {
     #[must_use]
     pub const fn with_mask(mut self, mask: Option<Mask>) -> Self {
         self.mask = mask;
+        self
+    }
+
+    /// Makes `key`'s colour transparent in this layer.
+    #[must_use]
+    pub const fn with_chroma_key(mut self, key: Option<ChromaKey>) -> Self {
+        self.chroma_key = key;
         self
     }
 
@@ -3247,7 +3411,7 @@ impl CompositorLayer<'_> {
         }
     }
 
-    fn settings_uniform(self, size: RenderSize) -> [u8; 96] {
+    fn settings_uniform(self, size: RenderSize) -> [u8; 128] {
         match self {
             Self::Rgba(layer) => layer_settings_uniform(
                 layer.transform,
@@ -3255,6 +3419,7 @@ impl CompositorLayer<'_> {
                 layer.opacity,
                 layer.blend,
                 layer.mask,
+                layer.chroma_key,
                 size,
             ),
             // NV12 layers never blend: they are video sources composited with
@@ -3266,6 +3431,7 @@ impl CompositorLayer<'_> {
                 layer.opacity,
                 BlendMode::Normal,
                 layer.mask,
+                layer.chroma_key,
                 size,
             ),
         }
@@ -3398,6 +3564,8 @@ pub struct RgbaVideoLayer<'a> {
     /// geometry is in the layer's own space, so it follows the picture through
     /// every transform.
     mask: Option<Mask>,
+    /// A colour in this layer that becomes transparent, or `None`.
+    chroma_key: Option<ChromaKey>,
     /// Identifies pixels the caller already knows are unchanged since the last
     /// frame, so the compositor can skip re-uploading them (a static title, for
     /// example, is 8 MB of RGBA at 1080p that would otherwise cross the bus
@@ -3660,6 +3828,7 @@ impl<'a> RgbaVideoLayer<'a> {
             opacity: Opacity::OPAQUE,
             blend: BlendMode::Normal,
             mask: None,
+            chroma_key: None,
             cache_key: None,
             scissor: None,
         };
@@ -3681,6 +3850,13 @@ impl<'a> RgbaVideoLayer<'a> {
     #[must_use]
     pub const fn with_mask(mut self, mask: Option<Mask>) -> Self {
         self.mask = mask;
+        self
+    }
+
+    /// Makes `key`'s colour transparent in this layer.
+    #[must_use]
+    pub const fn with_chroma_key(mut self, key: Option<ChromaKey>) -> Self {
+        self.chroma_key = key;
         self
     }
 
@@ -3886,8 +4062,9 @@ fn layer_settings_uniform(
     opacity: Opacity,
     blend: BlendMode,
     mask: Option<Mask>,
+    key: Option<ChromaKey>,
     size: RenderSize,
-) -> [u8; 96] {
+) -> [u8; 128] {
     let angle = (transform.rotation_milli_degrees as f32 / 1_000.0).to_radians();
     let mask = mask.filter(|mask| !mask.is_identity());
     let mask_rect = mask.map_or([0.0, 0.0, 1.0, 1.0], |mask| {
@@ -3906,6 +4083,28 @@ fn layer_settings_uniform(
             if mask.inverted { 1.0 } else { 0.0 },
         ]
     });
+    // The key's own chroma, in the same CbCr space the shader computes a
+    // pixel's chroma in, so the two numbers are directly comparable.
+    let key = key.filter(|key| !key.removes_nothing());
+    let key_chroma = key.map_or([0.0, 0.0, 0.0, 0.0], |key| {
+        let (red, green, blue) = (
+            f32::from(key.red) / 255.0,
+            f32::from(key.green) / 255.0,
+            f32::from(key.blue) / 255.0,
+        );
+        [
+            -0.168_736 * red - 0.331_264 * green + 0.5 * blue,
+            0.5 * red - 0.418_688 * green - 0.081_312 * blue,
+            key.similarity_basis_points as f32 / 10_000.0,
+            key.smoothness_basis_points as f32 / 10_000.0,
+        ]
+    });
+    let key_params = [
+        key.map_or(0.0, |key| key.spill_basis_points as f32 / 10_000.0),
+        0.0,
+        0.0,
+        0.0,
+    ];
     let values = [
         transform.x_milli_canvas as f32 / 500.0,
         -(transform.y_milli_canvas as f32) / 500.0,
@@ -3931,8 +4130,16 @@ fn layer_settings_uniform(
         mask_params[1],
         mask_params[2],
         mask_params[3],
+        key_chroma[0],
+        key_chroma[1],
+        key_chroma[2],
+        key_chroma[3],
+        key_params[0],
+        key_params[1],
+        key_params[2],
+        key_params[3],
     ];
-    let mut bytes = [0; 96];
+    let mut bytes = [0; 128];
     for (index, value) in values.into_iter().enumerate() {
         let offset = index * 4;
         bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());

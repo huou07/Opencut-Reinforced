@@ -708,6 +708,7 @@ class ProjectTimelineVisualSettings {
     required this.opacityBasisPoints,
     this.blend = ProjectTimelineBlend.normal,
     this.mask,
+    this.chromaKey,
     this.brightnessAmountMilli = 0,
     this.contrastAmountMilli = 1000,
     this.saturationAmountMilli = 1000,
@@ -770,6 +771,9 @@ class ProjectTimelineVisualSettings {
 
   /// What part of this layer stays visible, or null for all of it.
   final ProjectTimelineMask? mask;
+
+  /// A colour in this layer that becomes transparent, or null.
+  final ProjectTimelineChromaKey? chromaKey;
   final int brightnessAmountMilli;
   final int contrastAmountMilli;
   final int saturationAmountMilli;
@@ -912,6 +916,74 @@ class ProjectTimelineMask {
     rotationMilliDegrees,
     featherBasisPoints,
     inverted,
+  );
+}
+
+/// A colour that becomes transparent, with the matte around it.
+///
+/// The matte is computed in chroma, not in RGB, so a screen does not have to be
+/// evenly lit for the key to work: two pixels that differ only in brightness
+/// share a matte.
+class ProjectTimelineChromaKey {
+  const ProjectTimelineChromaKey({
+    this.red = 0,
+    this.green = 255,
+    this.blue = 0,
+    this.similarityBasisPoints = 4000,
+    this.smoothnessBasisPoints = 1000,
+    this.spillBasisPoints = 5000,
+  });
+
+  final int red;
+  final int green;
+  final int blue;
+  final int similarityBasisPoints;
+  final int smoothnessBasisPoints;
+  final int spillBasisPoints;
+
+  int get argb => 0xFF000000 | (red << 16) | (green << 8) | blue;
+
+  /// A key with no matte removes nothing, which is what the project stores when
+  /// the user asks for none.
+  bool get removesNothing =>
+      similarityBasisPoints == 0 && smoothnessBasisPoints == 0;
+
+  ProjectTimelineChromaKey copyWith({
+    int? red,
+    int? green,
+    int? blue,
+    int? similarityBasisPoints,
+    int? smoothnessBasisPoints,
+    int? spillBasisPoints,
+  }) => ProjectTimelineChromaKey(
+    red: red ?? this.red,
+    green: green ?? this.green,
+    blue: blue ?? this.blue,
+    similarityBasisPoints:
+        similarityBasisPoints ?? this.similarityBasisPoints,
+    smoothnessBasisPoints:
+        smoothnessBasisPoints ?? this.smoothnessBasisPoints,
+    spillBasisPoints: spillBasisPoints ?? this.spillBasisPoints,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is ProjectTimelineChromaKey &&
+      other.red == red &&
+      other.green == green &&
+      other.blue == blue &&
+      other.similarityBasisPoints == similarityBasisPoints &&
+      other.smoothnessBasisPoints == smoothnessBasisPoints &&
+      other.spillBasisPoints == spillBasisPoints;
+
+  @override
+  int get hashCode => Object.hash(
+    red,
+    green,
+    blue,
+    similarityBasisPoints,
+    smoothnessBasisPoints,
+    spillBasisPoints,
   );
 }
 

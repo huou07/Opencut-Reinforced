@@ -78,6 +78,17 @@ CLI without a second code path.
   must refuse it, exactly as they must refuse a blended layer. Bezier paths,
   matte tracking and keyframed masks are separate work items, not variants of
   this one.
+- **R3c** A clip may name a colour that becomes transparent: `ChromaKey { red,
+  green, blue, similarity_basis_points, smoothness_basis_points,
+  spill_basis_points }`, carried as `VisualSettings::chroma_key`. The matte is
+  computed in **chroma, not RGB**, so two pixels that differ only in brightness
+  share a matte and an unevenly lit screen still keys; `similarity` is the
+  matte's inner edge and `smoothness` widens it into a ramp. Spill suppression is
+  a separate control because it answers a different question: the matte decides
+  *where* a pixel exists, spill decides *what colour* a surviving pixel is. A key
+  with no similarity and no smoothness removes nothing and is stored as absent.
+  A keyed layer composites through the compositor; the shortcuts that return a
+  source frame untouched refuse it, and preview and export read the same shader.
 - **R4** A transition duration is positive and no longer than the clip; a
   transition that cannot fit is rejected by validation.
 - **R5** Animation is per channel: opacity, x, y, scale x, scale y, rotation.
@@ -178,6 +189,10 @@ CLI without a second code path.
   compositor's own code (`Normal` 0 … `SoftLight` 9). The bridge carries that
   code plus an `update_blend` flag, so a caller that only moves the picture never
   rewrites the mode.
+- `chroma_key` is `Option<ChromaKey>`; absent means no key and is omitted from
+  the file. The compositor's uniform carries the key colour already converted to
+  the CbCr space the shader computes a pixel's chroma in, so the two numbers are
+  directly comparable and one conversion cannot drift from the other.
 - `mask` is `Option<Mask>`; `Mask` holds `shape: MaskShape`, centre and size in
   basis points (width and height 1–20 000, so a mask may be larger than the layer
   to slide across it), rotation within ±360 000 milli-degrees, feather 0–5 000
@@ -291,6 +306,14 @@ CLI without a second code path.
   one compositor.
 - **AC18** A masked layer never takes a path that returns the source frame
   untouched, and the identity mask does not cost the fast path.
+- **AC19** A chroma key removes its colour and keeps everything else: the keyed
+  colour is transparent so the layer underneath shows; a distant colour survives
+  with full opacity; a dark and a bright version of the key colour both key out
+  (the matte is in chroma, not RGB); a wider similarity removes more; an inert
+  key changes no pixel; and spill suppression reduces the keyed hue in what
+  survives without making it transparent.
+- **AC20** A keyed layer never takes a path that returns the source frame
+  untouched, and a key that removes nothing does not cost the fast path.
 - **AC15** A clip's blend mode is what the compositor draws: at full opacity the
   composed pixel is the mode's formula on the backdrop and the layer, within one
   8-bit step; a mode above a half-transparent layer mixes by that alpha; a mode
@@ -339,6 +362,8 @@ CLI without a second code path.
 | AC12 | `crates/or_app_bridge/src/preview.rs::the_export_pre_decodes_its_audio_unless_asked_otherwise`; `OR_EXPORT_AUDIO=streaming` with `export_project_benchmark` on a gated project, decoded audio hashes compared | unit + measurement |
 | AC15 | `crates/or_render/tests/blend_modes.rs` (ten modes on real pixels: `::normal_replaces_the_picture_under_it`, `::multiply_darkens_by_the_layer_above`, `::screen_brightens_with_the_layer_above`, `::overlay_switches_on_the_backdrop`, `::add_clamps_at_white`, `::darken_and_lighten_pick_per_channel`, `::difference_is_the_absolute_gap`, `::a_half_opacity_layer_only_half_applies_its_mode`, `::a_blended_layer_reads_the_layers_under_it_in_order`, `::an_all_normal_stack_is_unchanged`); `crates/or_render/tests/preview_export_parity.rs::a_blended_layer_is_the_same_picture_in_both_output_layouts` | integration |
 | AC16 | `crates/or_app_bridge/src/preview.rs::a_blended_layer_never_takes_the_direct_path`, `::a_normal_layer_still_takes_the_direct_path` | unit |
+| AC19 | `crates/or_render/tests/chroma_key.rs` (six lanes: `::the_key_colour_goes_transparent`, `::a_distant_colour_survives`, `::brightness_does_not_protect_the_key_colour`, `::similarity_decides_how_much_keys_out`, `::an_inert_key_changes_nothing`, `::spill_suppression_desaturates_towards_the_key`) | integration |
+| AC20 | `crates/or_app_bridge/src/preview.rs::a_keyed_layer_never_takes_the_direct_path` | unit |
 | AC17 | `crates/or_render/tests/masks.rs` (six lanes on real pixels: `::a_default_mask_hides_nothing`, `::a_rectangle_half_hides_the_other_half`, `::an_ellipse_is_round`, `::an_inverted_mask_cuts_a_hole`, `::a_feather_makes_the_edge_a_gradient`, `::a_rotated_rectangle_turns_its_edges`); `scripts/ui_scenarios/mask-shape.json` | integration + journey |
 | AC18 | `crates/or_app_bridge/src/preview.rs::a_masked_layer_never_takes_the_direct_path` | unit |
 | AC13 | `crates/or_app_bridge/src/preview.rs::a_reversed_video_clip_drops_its_own_soundtrack_from_the_program` (a clip with sound loses it when reversed and gets it back when played forwards), `::a_reversed_audio_clip_is_silent`, `::undoing_a_reverse_restores_the_soundtrack`; `apps/or_app/test/widget_test.dart::reversing a clip with sound asks before it silences it` (dialog present, `reversedCalls` still 0 before it, cancel leaves the switch off), `::a clip with no sound reverses without asking`; `scripts/ui_scenarios/reverse-audio.json` | unit + widget + journey |

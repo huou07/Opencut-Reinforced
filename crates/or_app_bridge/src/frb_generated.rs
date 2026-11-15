@@ -8224,6 +8224,14 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
         let mut var_maskFeatherBasisPoints = <u16>::sse_decode(deserializer);
         let mut var_maskInverted = <bool>::sse_decode(deserializer);
         let mut var_updateMask = <bool>::sse_decode(deserializer);
+        let mut var_chromaKeyPresent = <bool>::sse_decode(deserializer);
+        let mut var_keyRed = <u8>::sse_decode(deserializer);
+        let mut var_keyGreen = <u8>::sse_decode(deserializer);
+        let mut var_keyBlue = <u8>::sse_decode(deserializer);
+        let mut var_keySimilarityBasisPoints = <u16>::sse_decode(deserializer);
+        let mut var_keySmoothnessBasisPoints = <u16>::sse_decode(deserializer);
+        let mut var_keySpillBasisPoints = <u16>::sse_decode(deserializer);
+        let mut var_updateChromaKey = <bool>::sse_decode(deserializer);
         let mut var_brightnessAmountMilli = <i16>::sse_decode(deserializer);
         let mut var_contrastAmountMilli = <u16>::sse_decode(deserializer);
         let mut var_saturationAmountMilli = <u16>::sse_decode(deserializer);
@@ -8266,6 +8274,14 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
             mask_feather_basis_points: var_maskFeatherBasisPoints,
             mask_inverted: var_maskInverted,
             update_mask: var_updateMask,
+            chroma_key_present: var_chromaKeyPresent,
+            key_red: var_keyRed,
+            key_green: var_keyGreen,
+            key_blue: var_keyBlue,
+            key_similarity_basis_points: var_keySimilarityBasisPoints,
+            key_smoothness_basis_points: var_keySmoothnessBasisPoints,
+            key_spill_basis_points: var_keySpillBasisPoints,
+            update_chroma_key: var_updateChromaKey,
             brightness_amount_milli: var_brightnessAmountMilli,
             contrast_amount_milli: var_contrastAmountMilli,
             saturation_amount_milli: var_saturationAmountMilli,
@@ -10874,6 +10890,18 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineVisualS
             self.mask_feather_basis_points.into_into_dart().into_dart(),
             self.mask_inverted.into_into_dart().into_dart(),
             self.update_mask.into_into_dart().into_dart(),
+            self.chroma_key_present.into_into_dart().into_dart(),
+            self.key_red.into_into_dart().into_dart(),
+            self.key_green.into_into_dart().into_dart(),
+            self.key_blue.into_into_dart().into_dart(),
+            self.key_similarity_basis_points
+                .into_into_dart()
+                .into_dart(),
+            self.key_smoothness_basis_points
+                .into_into_dart()
+                .into_dart(),
+            self.key_spill_basis_points.into_into_dart().into_dart(),
+            self.update_chroma_key.into_into_dart().into_dart(),
             self.brightness_amount_milli.into_into_dart().into_dart(),
             self.contrast_amount_milli.into_into_dart().into_dart(),
             self.saturation_amount_milli.into_into_dart().into_dart(),
@@ -12694,6 +12722,14 @@ impl SseEncode for crate::api::views::ProjectTimelineVisualSettingsView {
         <u16>::sse_encode(self.mask_feather_basis_points, serializer);
         <bool>::sse_encode(self.mask_inverted, serializer);
         <bool>::sse_encode(self.update_mask, serializer);
+        <bool>::sse_encode(self.chroma_key_present, serializer);
+        <u8>::sse_encode(self.key_red, serializer);
+        <u8>::sse_encode(self.key_green, serializer);
+        <u8>::sse_encode(self.key_blue, serializer);
+        <u16>::sse_encode(self.key_similarity_basis_points, serializer);
+        <u16>::sse_encode(self.key_smoothness_basis_points, serializer);
+        <u16>::sse_encode(self.key_spill_basis_points, serializer);
+        <bool>::sse_encode(self.update_chroma_key, serializer);
         <i16>::sse_encode(self.brightness_amount_milli, serializer);
         <u16>::sse_encode(self.contrast_amount_milli, serializer);
         <u16>::sse_encode(self.saturation_amount_milli, serializer);

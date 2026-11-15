@@ -8306,8 +8306,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_project_timeline_visual_settings_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 38)
-      throw Exception('unexpected arr length: expect 38 but see ${arr.length}');
+    if (arr.length != 46)
+      throw Exception('unexpected arr length: expect 46 but see ${arr.length}');
     return ProjectTimelineVisualSettingsView(
       xMilliCanvas: dco_decode_i_32(arr[0]),
       yMilliCanvas: dco_decode_i_32(arr[1]),
@@ -8332,22 +8332,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       maskFeatherBasisPoints: dco_decode_u_16(arr[20]),
       maskInverted: dco_decode_bool(arr[21]),
       updateMask: dco_decode_bool(arr[22]),
-      brightnessAmountMilli: dco_decode_i_16(arr[23]),
-      contrastAmountMilli: dco_decode_u_16(arr[24]),
-      saturationAmountMilli: dco_decode_u_16(arr[25]),
-      gaussianBlurRadiusMilli: dco_decode_u_32(arr[26]),
-      updateBrightness: dco_decode_bool(arr[27]),
-      updateContrast: dco_decode_bool(arr[28]),
-      updateSaturation: dco_decode_bool(arr[29]),
-      updateGaussianBlur: dco_decode_bool(arr[30]),
-      transitionInKind: dco_decode_u_8(arr[31]),
-      transitionInDuration: dco_decode_rational_time_view(arr[32]),
-      transitionOutKind: dco_decode_u_8(arr[33]),
-      transitionOutDuration: dco_decode_rational_time_view(arr[34]),
-      updateTransitionIn: dco_decode_bool(arr[35]),
-      updateTransitionOut: dco_decode_bool(arr[36]),
+      chromaKeyPresent: dco_decode_bool(arr[23]),
+      keyRed: dco_decode_u_8(arr[24]),
+      keyGreen: dco_decode_u_8(arr[25]),
+      keyBlue: dco_decode_u_8(arr[26]),
+      keySimilarityBasisPoints: dco_decode_u_16(arr[27]),
+      keySmoothnessBasisPoints: dco_decode_u_16(arr[28]),
+      keySpillBasisPoints: dco_decode_u_16(arr[29]),
+      updateChromaKey: dco_decode_bool(arr[30]),
+      brightnessAmountMilli: dco_decode_i_16(arr[31]),
+      contrastAmountMilli: dco_decode_u_16(arr[32]),
+      saturationAmountMilli: dco_decode_u_16(arr[33]),
+      gaussianBlurRadiusMilli: dco_decode_u_32(arr[34]),
+      updateBrightness: dco_decode_bool(arr[35]),
+      updateContrast: dco_decode_bool(arr[36]),
+      updateSaturation: dco_decode_bool(arr[37]),
+      updateGaussianBlur: dco_decode_bool(arr[38]),
+      transitionInKind: dco_decode_u_8(arr[39]),
+      transitionInDuration: dco_decode_rational_time_view(arr[40]),
+      transitionOutKind: dco_decode_u_8(arr[41]),
+      transitionOutDuration: dco_decode_rational_time_view(arr[42]),
+      updateTransitionIn: dco_decode_bool(arr[43]),
+      updateTransitionOut: dco_decode_bool(arr[44]),
       audio: dco_decode_opt_box_autoadd_project_timeline_audio_settings_view(
-        arr[37],
+        arr[45],
       ),
     );
   }
@@ -10621,6 +10629,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_maskFeatherBasisPoints = sse_decode_u_16(deserializer);
     var var_maskInverted = sse_decode_bool(deserializer);
     var var_updateMask = sse_decode_bool(deserializer);
+    var var_chromaKeyPresent = sse_decode_bool(deserializer);
+    var var_keyRed = sse_decode_u_8(deserializer);
+    var var_keyGreen = sse_decode_u_8(deserializer);
+    var var_keyBlue = sse_decode_u_8(deserializer);
+    var var_keySimilarityBasisPoints = sse_decode_u_16(deserializer);
+    var var_keySmoothnessBasisPoints = sse_decode_u_16(deserializer);
+    var var_keySpillBasisPoints = sse_decode_u_16(deserializer);
+    var var_updateChromaKey = sse_decode_bool(deserializer);
     var var_brightnessAmountMilli = sse_decode_i_16(deserializer);
     var var_contrastAmountMilli = sse_decode_u_16(deserializer);
     var var_saturationAmountMilli = sse_decode_u_16(deserializer);
@@ -10663,6 +10679,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       maskFeatherBasisPoints: var_maskFeatherBasisPoints,
       maskInverted: var_maskInverted,
       updateMask: var_updateMask,
+      chromaKeyPresent: var_chromaKeyPresent,
+      keyRed: var_keyRed,
+      keyGreen: var_keyGreen,
+      keyBlue: var_keyBlue,
+      keySimilarityBasisPoints: var_keySimilarityBasisPoints,
+      keySmoothnessBasisPoints: var_keySmoothnessBasisPoints,
+      keySpillBasisPoints: var_keySpillBasisPoints,
+      updateChromaKey: var_updateChromaKey,
       brightnessAmountMilli: var_brightnessAmountMilli,
       contrastAmountMilli: var_contrastAmountMilli,
       saturationAmountMilli: var_saturationAmountMilli,
@@ -12595,6 +12619,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_16(self.maskFeatherBasisPoints, serializer);
     sse_encode_bool(self.maskInverted, serializer);
     sse_encode_bool(self.updateMask, serializer);
+    sse_encode_bool(self.chromaKeyPresent, serializer);
+    sse_encode_u_8(self.keyRed, serializer);
+    sse_encode_u_8(self.keyGreen, serializer);
+    sse_encode_u_8(self.keyBlue, serializer);
+    sse_encode_u_16(self.keySimilarityBasisPoints, serializer);
+    sse_encode_u_16(self.keySmoothnessBasisPoints, serializer);
+    sse_encode_u_16(self.keySpillBasisPoints, serializer);
+    sse_encode_bool(self.updateChromaKey, serializer);
     sse_encode_i_16(self.brightnessAmountMilli, serializer);
     sse_encode_u_16(self.contrastAmountMilli, serializer);
     sse_encode_u_16(self.saturationAmountMilli, serializer);

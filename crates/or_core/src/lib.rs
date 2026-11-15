@@ -115,7 +115,7 @@ pub use subtitle_io::{
 };
 pub use time::{RationalRate, RationalTime, TimeError, TimeRange};
 pub use timeline::{
-    AudioSettings, BlendMode, ClipAnimation, ClipContent, ClipId, ClipSettings, Crop,
+    AudioSettings, BlendMode, ChromaKey, ClipAnimation, ClipContent, ClipId, ClipSettings, Crop,
     DEFAULT_TEXT_LINE_HEIGHT_PERMILLE, EffectReference, FontIdentity, Keyframe, KeyframeEasing,
     KeyframeTrack, MAX_AUDIO_GAIN_MILLIDECIBELS, MAX_CLIP_EFFECTS, MAX_KEYFRAMES_PER_CHANNEL,
     MAX_NOISE_REDUCTION_DECIBELS, MAX_TEXT_LETTER_SPACING_MILLI_POINTS,
