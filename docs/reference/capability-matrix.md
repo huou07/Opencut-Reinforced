@@ -32,7 +32,7 @@ Classification:
 | Markers, snapping | EXISTING_GOOD | `timeline.rs` | |
 | Nested/compound sequences | **MISSING** | — | a sequence inside a sequence |
 | Track-level effect stack | **MISSING** | — | effects live on clips only |
-| Adjustment layers | **MISSING** | — | |
+| Adjustment layers | **PARTIAL** | a clip with effects composites over the layers under it | the primitives exist (blend, mask, key) but an adjustment layer still needs scope: it applies to its own clip, not to everything below it |
 | Group/link audio-video | **MISSING** | — | |
 
 ## 2. Compositing and transform
@@ -137,7 +137,7 @@ Classification:
 | # | Item | Class today | Why first |
 |---|---|---|---|
 | 1 | Typed effect graph with scope, versioning, bypass | MISSING | every later feature writes into it |
-| 2 | Masks + chroma key + adjustment layers | PARTIAL | blend modes are done: `BlendMode` with ten modes, a compositor pass, CLI, bridge and inspector chips, and a parity lane (`docs/evidence/2026-11-15/blend-modes.md`). What remains is the matte that decides the alpha a mode mixes by, and the scope that makes an adjustment layer more than a clip |
+| 2 | Adjustment layers and per-pixel matte export | PARTIAL | the three compositing primitives are done: blend modes (ten, with a compositor pass and a parity lane), masks (rectangle/ellipse, feather, rotation, inversion) and a chroma key with spill. What remains is the scope that makes an adjustment layer affect the layers under it rather than being one more clip, and an alpha channel in the delivered file. Evidence: `docs/evidence/2026-11-15/blend-modes.md`, `masks.md`, `chroma-key.md` |
 | 3 | Colour grading (exposure, temperature, curves, LUT) | MISSING | expected of any editor |
 | 4 | Audio graph: track gain/pan, bus effects, EQ/compressor | MISSING | sound design is half the product |
 | 5 | Transition library expansion | EXISTING_DEFICIENT | three kinds is a demo, not a library |
