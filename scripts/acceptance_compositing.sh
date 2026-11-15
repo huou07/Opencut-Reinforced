@@ -24,7 +24,6 @@ if [ ! -x "$or" ]; then
   exit 1
 fi
 
-fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # Media: four 4 s sources with one moving block each, and six flat stills.
 for i in 0 1 2 3; do
