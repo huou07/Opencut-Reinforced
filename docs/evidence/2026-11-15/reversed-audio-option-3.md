@@ -84,11 +84,17 @@ forwards again restores the sound."*
 | forwards again | 1 | 288 768 samples, peak 3096 (identical to the pre-reverse export) |
 
 **Product (real GUI, `scripts/ui_scenarios/reverse-audio.json`, 45 steps):**
-PASS on macOS. Screenshot OCR of the dialog step reads `Play backwards (silent)`,
-`Play this clip backwards?`, the explanation sentence, `Cancel` and
-`Play backwards`. After confirming, the same screenshot region reads
-`Play forwards`, and the saved project carries `"reversed": true`. `cmd+z`
-undoes it and the switch returns.
+PASS on **macOS and Debian**. Screenshot OCR of the dialog step reads
+`Play backwards (silent)`, `Play this clip backwards?`, the explanation
+sentence, `Cancel` and `Play backwards` on both hosts. After confirming, the
+same screenshot region reads `Play forwards`, and the saved project carries
+`"reversed": true`. `cmd+z` undoes it and the switch returns.
+
+| host | journey | Rust workspace | Flutter |
+|---|---|---|---|
+| macOS M5 | PASS 45/45 | 1 018 passed, 0 failed, 33 ignored | 652 passed; analyze clean |
+| Debian i5-13500T | PASS 45/45 | 1 017 passed, 0 failed, 33 ignored | 647 passed, 5 skipped; analyze clean |
+| Windows Core 5 120U | **not run — host unreachable** | — | — |
 
 ## Files
 
@@ -105,7 +111,15 @@ undoes it and the switch returns.
 
 ## Limits
 
-- The GUI journey ran on macOS only in this pass; the journey declares
-  `hosts: ["macos","linux","windows"]` and is scheduled for the other two.
+- **Windows is unverified for this change.** The host stopped answering SSH
+  during the pass (`ssh: connect to host 192.168.1.240 port 22: Operation
+  timed out`) before it was synced to this revision. When it comes back it needs:
+  sync to this commit, `cargo test --workspace` (expect 997 passed / 0 failed /
+  33 ignored, three more than the previous revision), `flutter analyze`,
+  `flutter test` (expect ~643 with 9 skipped), and
+  `scripts/ui_scenarios/reverse-audio.json` through `win_ui_run.ps1`. The code
+  path itself carries no platform features — it is a boolean check in the
+  program builder and a Flutter dialog — so a Windows-specific failure is not
+  expected, but that is a prediction, not a measurement.
 - The dialog is presentation only and deliberately adds no history entry, so a
   cancelled reverse is not undoable — there is nothing to undo.
