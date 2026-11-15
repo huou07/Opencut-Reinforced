@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import subprocess
 import sys
 import tempfile
@@ -110,6 +111,89 @@ SAMPLES = [
 ]
 
 
+def run(arguments: list[str]) -> subprocess.CompletedProcess[str]:
+    """Runs one CLI verb and fails loudly with its own stderr."""
+    finished = subprocess.run(arguments, capture_output=True, text=True)
+    if finished.returncode != 0:
+        raise SystemExit(
+            "FAIL: " + " ".join(arguments[:3]) + " failed: "
+            + (finished.stderr or finished.stdout)[-800:]
+        )
+    return finished
+
+
+def round_trip(project: Path) -> dict:
+    """Writes the document through the wire format once and returns what it kept.
+
+    Opening a session decodes the file; issuing a command that changes nothing and
+    saving re-encodes it. A field the bridge forgets to carry — a mask, a blend, a
+    key — is present before and absent after, which no amount of pixel sampling of
+    the original file would show.
+    """
+    descriptor = project.parent / "round-trip.descriptor.json"
+    if descriptor.exists():
+        descriptor.unlink()
+    before = json.loads(project.read_text())
+    untouched = project.parent / "before-round-trip.json"
+    untouched.write_text(json.dumps(before, indent=1))
+    server = subprocess.Popen(
+        [str(OR), "session", "serve", "--file", str(project), "--descriptor", str(descriptor), "--json"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        for _ in range(80):
+            if descriptor.exists() and descriptor.stat().st_size > 0:
+                break
+            time.sleep(0.1)
+        else:
+            raise SystemExit("FAIL: the session never published a descriptor")
+        # Every clip's whole visual state is written back as it stands, which is
+        # the path a person takes when they open a project, study it and save.
+        listing = json.loads(run(
+            [str(OR), "timeline", "tracks", "--attach", str(descriptor), "--json"]
+        ).stdout)
+        for track in listing["timeline_tracks_v2"]:
+            clips = json.loads(run(
+                [str(OR), "timeline", "clips", "--attach", str(descriptor),
+                 "--track", track["track_id"], "--json"]
+            ).stdout)["timeline_clip_page_v2"]["items"]
+            for clip in clips:
+                settings = clip["settings"]
+                if settings.get("kind") != "visual":
+                    continue
+                run([str(OR), "timeline", "set-clip-visual", "--attach", str(descriptor),
+                     "--clip", clip["clip_id"],
+                     "--opacity", str(settings["value"]["opacity"]["basis_points"]),
+                     "--json"])
+        run([str(OR), "project", "save", "--attach", str(descriptor), "--json"])
+    finally:
+        server.terminate()
+        server.wait(timeout=20)
+    after = json.loads(project.read_text())
+    return {"before": json.loads(untouched.read_text())["project"], "after": after["project"]}
+
+
+def compare_round_trip(documents: dict) -> int:
+    """Compares every field except the revision the write itself advances."""
+    failures = 0
+    before = dict(documents["before"])
+    after = dict(documents["after"])
+    before.pop("revision", None)
+    after.pop("revision", None)
+    if before != after:
+        # Report the first differing media or track rather than a wall of JSON.
+        for key in sorted(set(before) | set(after)):
+            if before.get(key) != after.get(key):
+                left = json.dumps(before.get(key))[:400]
+                right = json.dumps(after.get(key))[:400]
+                print(f"FAIL: save/reopen changed {key}:")
+                print(f"      before {left}")
+                print(f"      after  {right}")
+                failures += 1
+    return failures
+
+
 def main() -> int:
     if len(sys.argv) != 3:
         raise SystemExit("usage: acceptance_compositing.py PROJECT WORKDIR")
@@ -159,6 +243,11 @@ def main() -> int:
     if close(cut, base, 24):
         print(f"FAIL: the second scene is the first scene's colour ({cut} vs {base})")
         failures += 1
+
+    # Save/reopen must not change the project. Comparing pixels would not see a
+    # dropped field that happens not to matter at these six samples; comparing the
+    # document the wire format kept does.
+    failures += compare_round_trip(round_trip(project))
 
     if failures:
         print(f"RESULT: {failures} composite claim(s) failed")

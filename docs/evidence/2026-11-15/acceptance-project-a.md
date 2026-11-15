@@ -50,6 +50,25 @@ Beyond agreement, the script asserts what the picture has to be:
 - the second scene is not the first scene's colour (a transition that never cut,
   or a clip that never played, shows up as equal colours).
 
+## Save/reopen must not change the project
+
+The script opens the project through a real session, writes every clip's visual
+state back as it stands, saves, and compares the document before and after —
+ignoring only the revision the write itself advances. A field the wire format
+drops (a mask, a blend mode, an effect order) is present before and absent after.
+
+Proven able to fail by injecting `visual.mask = None;` into every visual write in
+`crates/or_cli/src/commands.rs`: the run reports
+`FAIL: save/reopen changed timeline` and `RESULT: 1 composite claim(s) failed`.
+
+Two drafts of this check were vacuous before that:
+
+1. Comparing pixels of the original export against a re-export after a save. The
+   save rewrote the same file, so both exports read the same bytes.
+2. Comparing `project.read_text()` before and after — same reason: the second read
+   happens after the rewrite. The check now snapshots the document to a separate
+   file before touching the session.
+
 ## Proven able to fail
 
 The negative control is the cheapest honest step in this page: point the
