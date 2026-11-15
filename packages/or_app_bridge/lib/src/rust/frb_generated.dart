@@ -8261,13 +8261,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return ProjectTimelineTrackStateView(
       locked: dco_decode_bool(arr[0]),
       visible: dco_decode_bool(arr[1]),
       muted: dco_decode_bool(arr[2]),
       solo: dco_decode_bool(arr[3]),
+      gainMillidecibels: dco_decode_i_32(arr[4]),
+      panBasisPoints: dco_decode_i_16(arr[5]),
     );
   }
 
@@ -10558,11 +10560,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_visible = sse_decode_bool(deserializer);
     var var_muted = sse_decode_bool(deserializer);
     var var_solo = sse_decode_bool(deserializer);
+    var var_gainMillidecibels = sse_decode_i_32(deserializer);
+    var var_panBasisPoints = sse_decode_i_16(deserializer);
     return ProjectTimelineTrackStateView(
       locked: var_locked,
       visible: var_visible,
       muted: var_muted,
       solo: var_solo,
+      gainMillidecibels: var_gainMillidecibels,
+      panBasisPoints: var_panBasisPoints,
     );
   }
 
@@ -12564,6 +12570,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.visible, serializer);
     sse_encode_bool(self.muted, serializer);
     sse_encode_bool(self.solo, serializer);
+    sse_encode_i_32(self.gainMillidecibels, serializer);
+    sse_encode_i_16(self.panBasisPoints, serializer);
   }
 
   @protected

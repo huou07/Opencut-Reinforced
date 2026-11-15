@@ -2820,6 +2820,14 @@ mod desktop {
         source_start: RationalTime,
         duration: RationalTime,
         settings: AudioSettings,
+        /// The fader and pan of the track this clip sits on.
+        ///
+        /// A track is a mixer channel: its gain applies to everything it
+        /// carries, after the clip's own gain and fades, so moving a clip within
+        /// a track does not change how loud it is and the same setting does not
+        /// have to be copied onto every clip on the track.
+        track_gain_millidecibels: i32,
+        track_pan_basis_points: i16,
     }
 
     struct Presentation {
@@ -2976,6 +2984,10 @@ mod desktop {
             };
             for clip in list_clips(key, &track, &mut query_request)? {
                 add_clip(
+                    (
+                        track.state.gain_millidecibels(),
+                        track.state.pan_basis_points(),
+                    ),
                     &mut content_end,
                     &mut video_clips,
                     &mut text_clips,
@@ -3044,6 +3056,7 @@ mod desktop {
 
     #[allow(clippy::too_many_arguments)]
     fn add_clip(
+        track_mix: (i32, i16),
         content_end: &mut Option<RationalTime>,
         video_clips: &mut Vec<VideoClip>,
         text_clips: &mut Vec<TextClip>,
@@ -3119,6 +3132,8 @@ mod desktop {
                         duration: clip.timeline_duration,
                         playback_rate,
                         settings: settings.audio,
+                        track_gain_millidecibels: track_mix.0,
+                        track_pan_basis_points: track_mix.1,
                     });
                 }
             }
@@ -3176,6 +3191,8 @@ mod desktop {
                     duration: clip.timeline_duration,
                     playback_rate,
                     settings,
+                    track_gain_millidecibels: track_mix.0,
+                    track_pan_basis_points: track_mix.1,
                 });
             }
             _ => {
@@ -4874,12 +4891,38 @@ mod desktop {
         }
         process_audio_clip(&mut resampled, clip_offset, clip.duration, clip.settings)
             .map_err(|error| error.to_string())?;
+        apply_track_mix(
+            &mut resampled,
+            clip.track_gain_millidecibels,
+            clip.track_pan_basis_points,
+        );
         for (frame, stereo) in resampled.as_chunks::<2>().0.iter().enumerate() {
             let destination = (first_frame + frame) * 2;
             output[destination] += stereo[0];
             output[destination + 1] += stereo[1];
         }
         Ok(())
+    }
+
+    /// Applies a track's fader and pan to a block of stereo samples.
+    ///
+    /// Pan is a balance, not a rotation: at centre both channels keep full
+    /// level, and turning it fully left silences the right channel rather than
+    /// moving the whole signal into the left one. That is what a stereo track's
+    /// balance control means, and it is the only pan law that leaves a centred
+    /// stereo mix untouched.
+    fn apply_track_mix(samples: &mut [f32], gain_millidecibels: i32, pan_basis_points: i16) {
+        if gain_millidecibels == 0 && pan_basis_points == 0 {
+            return;
+        }
+        let gain = 10.0_f32.powf(gain_millidecibels as f32 / 20_000.0);
+        let pan = f32::from(pan_basis_points) / 10_000.0;
+        let left = gain * (1.0 - pan).clamp(0.0, 1.0).min(1.0);
+        let right = gain * (1.0 + pan).clamp(0.0, 1.0).min(1.0);
+        for stereo in samples.as_chunks_mut::<2>().0 {
+            stereo[0] *= left;
+            stereo[1] *= right;
+        }
     }
 
     fn audio_time_for_frames(frames: u64) -> Result<RationalTime, or_core::TimeError> {
@@ -4976,6 +5019,8 @@ mod desktop {
                 duration: RationalTime::new(4, AUDIO_SAMPLE_RATE).unwrap(),
                 playback_rate: RationalRate::new(2, 1).unwrap(),
                 settings: AudioSettings::DEFAULT,
+                track_gain_millidecibels: 0,
+                track_pan_basis_points: 0,
             };
             let source_samples = (0..8)
                 .flat_map(|sample| [sample as f32, sample as f32])
@@ -4999,6 +5044,8 @@ mod desktop {
                 duration: RationalTime::new(8, AUDIO_SAMPLE_RATE).unwrap(),
                 playback_rate: RationalRate::new(1, 2).unwrap(),
                 settings: AudioSettings::DEFAULT,
+                track_gain_millidecibels: 0,
+                track_pan_basis_points: 0,
             };
             let slow_source_samples = (0..4)
                 .flat_map(|sample| [sample as f32, sample as f32])
@@ -5037,6 +5084,8 @@ mod desktop {
                     noise_reduction_decibels: 18,
                     ..AudioSettings::DEFAULT
                 },
+                track_gain_millidecibels: 0,
+                track_pan_basis_points: 0,
             };
             let frames = AUDIO_SAMPLE_RATE as usize;
             let mut burst = vec![0.0_f32; frames * 2];
@@ -5178,6 +5227,8 @@ mod desktop {
                     noise_reduction_decibels: 18,
                     ..AudioSettings::DEFAULT
                 },
+                track_gain_millidecibels: 0,
+                track_pan_basis_points: 0,
             };
             let key = ProgramKey {
                 project_id: or_core::ProjectId::generate(),
@@ -5327,6 +5378,8 @@ mod desktop {
                     noise_reduction_decibels: 18,
                     ..AudioSettings::DEFAULT
                 },
+                track_gain_millidecibels: 0,
+                track_pan_basis_points: 0,
             };
             let program = Arc::new(PreviewProgram {
                 canvas: None,
@@ -5434,6 +5487,8 @@ mod desktop {
                 duration: RationalTime::new(8, AUDIO_SAMPLE_RATE).unwrap(),
                 playback_rate: RationalRate::new(1, 1).unwrap(),
                 settings: AudioSettings::DEFAULT,
+                track_gain_millidecibels: 0,
+                track_pan_basis_points: 0,
             };
             let source_samples = (0..8)
                 .flat_map(|sample| [sample as f32, sample as f32])
@@ -5479,6 +5534,8 @@ mod desktop {
                     duration,
                     playback_rate: RationalRate::new(1, 1).unwrap(),
                     settings: AudioSettings::DEFAULT,
+                    track_gain_millidecibels: 0,
+                    track_pan_basis_points: 0,
                 };
                 let frames = audio_frames_ceil(duration).unwrap() as usize;
                 let cached = CachedAudioClip {
@@ -5546,6 +5603,60 @@ mod desktop {
         /// silence. The streaming mixer never had the bug, so the two paths
         /// disagreed — an export of a 317 s narration played only the cue at
         /// 0 s while the preview played all of them.
+        /// A track fader is a channel, not a per-clip setting.
+        ///
+        /// The same clip at the same level on two tracks must be audible at two
+        /// different levels if the tracks' faders differ, and a pan must move it
+        /// across the stereo field. Both are applied after the clip's own gain
+        /// and fades, so moving a clip within a track cannot change how loud it
+        /// is.
+        #[test]
+        fn a_track_fader_and_pan_change_the_mix() {
+            let build = |gain_millidecibels: i32, pan_basis_points: i16| {
+                let frames = AUDIO_SAMPLE_RATE as usize;
+                let clip = AudioClip {
+                    id: "faded".to_owned(),
+                    source: MediaSourceRef::local_file("file:///tmp/or-preview-track-mix.wav")
+                        .unwrap(),
+                    timeline_start: RationalTime::ZERO,
+                    source_start: RationalTime::ZERO,
+                    duration: RationalTime::new(1, 1).unwrap(),
+                    playback_rate: RationalRate::new(1, 1).unwrap(),
+                    settings: AudioSettings::DEFAULT,
+                    track_gain_millidecibels: gain_millidecibels,
+                    track_pan_basis_points: pan_basis_points,
+                };
+                let cached = CachedAudioClip {
+                    chunks: vec![CachedAudioChunk {
+                        timestamp: RationalTime::ZERO,
+                        end: RationalTime::new(1, 1).unwrap(),
+                        samples: vec![0.25; frames * 2],
+                    }],
+                };
+                let mut block = vec![0.0_f32; frames * 2];
+                mix_audio_window_cached(&mut block, &[clip], &[cached], RationalTime::ZERO)
+                    .expect("mix");
+                block
+            };
+
+            let unity = build(0, 0);
+            // A full right pan silences the left channel only.
+            let right = build(0, 10_000);
+            assert!(right[0].abs() < 1e-6, "a right pan must silence the left");
+            assert!(
+                (right[1] - unity[1]).abs() < 1e-6,
+                "a right pan must leave the right at unity"
+            );
+            // −6 dB is half amplitude, applied to both channels.
+            let quieter = build(-6_020, 0);
+            assert!(
+                (quieter[0] - unity[0] * 0.5).abs() < 1e-3,
+                "-6 dB must halve the level: {} vs {}",
+                quieter[0],
+                unity[0] * 0.5
+            );
+        }
+
         #[test]
         fn a_clip_placed_later_on_the_timeline_is_audible_in_the_cached_mixer() {
             let source =
@@ -5559,6 +5670,8 @@ mod desktop {
                 duration: RationalTime::new(4, AUDIO_SAMPLE_RATE).unwrap(),
                 playback_rate: RationalRate::new(1, 1).unwrap(),
                 settings: AudioSettings::DEFAULT,
+                track_gain_millidecibels: 0,
+                track_pan_basis_points: 0,
             };
             let samples = (0..4)
                 .flat_map(|sample| [0.25 + sample as f32, 0.25 + sample as f32])
@@ -5632,6 +5745,8 @@ mod desktop {
                 duration: RationalTime::new(6, 1).unwrap(),
                 playback_rate: RationalRate::new(1, 1).unwrap(),
                 settings: AudioSettings::DEFAULT,
+                track_gain_millidecibels: 0,
+                track_pan_basis_points: 0,
             };
             let key = ProgramKey {
                 project_id: ProjectId::generate(),
@@ -5686,6 +5801,8 @@ mod desktop {
                 duration: RationalTime::new(8, AUDIO_SAMPLE_RATE).unwrap(),
                 playback_rate: RationalRate::new(1, 1).unwrap(),
                 settings: AudioSettings::DEFAULT,
+                track_gain_millidecibels: 0,
+                track_pan_basis_points: 0,
             };
             let first = (0..4)
                 .flat_map(|sample| [sample as f32, sample as f32])

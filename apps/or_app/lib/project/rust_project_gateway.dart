@@ -364,6 +364,8 @@ class RustProjectGateway implements ProjectGateway {
                   visible: track.state.visible,
                   muted: track.state.muted,
                   solo: track.state.solo,
+                  gainMillidecibels: track.state.gainMillidecibels,
+                  panBasisPoints: track.state.panBasisPoints,
                 ),
               ),
             )
@@ -1076,6 +1078,8 @@ class RustProjectGateway implements ProjectGateway {
         visible: state.visible,
         muted: state.muted,
         solo: state.solo,
+        gainMillidecibels: state.gainMillidecibels,
+        panBasisPoints: state.panBasisPoints,
       ),
     ),
   );

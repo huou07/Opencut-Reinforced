@@ -1165,16 +1165,30 @@ class ProjectTimelineTrackStateView {
   final bool muted;
   final bool solo;
 
+  /// The track's fader, in millidecibels, applied to everything it carries
+  /// after the clip's own gain and fades.
+  final int gainMillidecibels;
+
+  /// Where the track sits in the stereo field, in basis points.
+  final int panBasisPoints;
+
   const ProjectTimelineTrackStateView({
     required this.locked,
     required this.visible,
     required this.muted,
     required this.solo,
+    required this.gainMillidecibels,
+    required this.panBasisPoints,
   });
 
   @override
   int get hashCode =>
-      locked.hashCode ^ visible.hashCode ^ muted.hashCode ^ solo.hashCode;
+      locked.hashCode ^
+      visible.hashCode ^
+      muted.hashCode ^
+      solo.hashCode ^
+      gainMillidecibels.hashCode ^
+      panBasisPoints.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1184,7 +1198,9 @@ class ProjectTimelineTrackStateView {
           locked == other.locked &&
           visible == other.visible &&
           muted == other.muted &&
-          solo == other.solo;
+          solo == other.solo &&
+          gainMillidecibels == other.gainMillidecibels &&
+          panBasisPoints == other.panBasisPoints;
 }
 
 class ProjectTimelineTrackView {

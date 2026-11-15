@@ -381,6 +381,11 @@ pub struct ProjectTimelineTrackStateView {
     pub visible: bool,
     pub muted: bool,
     pub solo: bool,
+    /// The track's fader, in millidecibels, applied to everything it carries
+    /// after the clip's own gain and fades.
+    pub gain_millidecibels: i32,
+    /// Where the track sits in the stereo field, in basis points.
+    pub pan_basis_points: i16,
 }
 
 #[derive(Clone, Debug)]

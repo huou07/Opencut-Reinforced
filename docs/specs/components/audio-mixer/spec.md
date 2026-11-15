@@ -81,6 +81,18 @@ the block deadline, the lookup complexity and the evidence required to claim it.
   command that names a clip by id MUST page the track until it finds that clip
   rather than reading the first page and reporting the clip missing; `100` clips
   per page is a transport limit, never a ceiling on what a caller may edit.
+- **R8b** A track is a mixer channel. Its fader and its pan MUST be stored on the
+  track — not copied onto each clip — and applied to everything the track
+  carries, after each clip's own gain and fades. Moving or trimming a clip inside
+  a track MUST NOT change the level it plays at, and one fader change MUST NOT
+  require editing every clip. Pan is a BALANCE, not a rotation: at centre both
+  channels keep full level, and a full pan silences the far channel rather than
+  moving the whole signal into the near one, which is the only law that leaves a
+  centred stereo mix untouched. The fader shares the clip gain range and the pan
+  is bounded, and a state outside either MUST be refused rather than clamped:
+  playing something other than what was asked is how a mix stops matching what
+  the screen says. Both fields are optional on the wire, so a project written
+  before a track had a fader opens at unity and reserialises unchanged.
 - **R9** The mixer MUST NOT mutate project state.
 - **R10** Gain, pan, mute and ducking MUST be applied in the audio engine, not in
   the UI layer.
@@ -194,6 +206,7 @@ the block deadline, the lookup complexity and the evidence required to claim it.
 | R3b | `crates/or_media/tests/software_decode.rs::an_audio_window_decoded_alone_matches_a_continuous_decode` (a 1600-frame window decoded alone, from a fresh decoder at each of 15 block boundaries, must match one continuous 4 s decode to within one 16-bit LSB; it drifted 1.16e-1 before the lead-in) | integration |
 | R3c | `crates/or_media/src/decoder.rs::audio_clipping_keeps_the_sample_that_straddles_the_range_start` (a range starting a third of a sample in keeps that sample), `crates/or_app_bridge/src/preview.rs::a_streamed_block_fills_its_first_frame_from_a_real_clip` (five block boundaries of a real AAC clip each mix a non-silent first frame) | unit, integration |
 | R8a | `crates/or_cli/tests/semantic_cli.rs::headless_set_text_reaches_a_caption_past_the_first_page` (cue 120 of a 130-cue track is restyled) | integration |
+| R8b | `crates/or_core/src/timeline.rs::tests::track_mix_is_optional_and_round_trips` (an old state reads unity, unity omits both fields), `crates/or_core/src/application/tests/queries.rs::a_track_fader_and_pan_travel_with_the_track_state` (the values reach the track; 999 000 mdB is refused), `crates/or_app_bridge/src/preview.rs::a_track_fader_and_pan_change_the_mix` (a right pan silences only the left; −6 020 mdB halves), `scripts/ui_scenarios/track-mixer.json` (the fader and pan reach the saved file) | unit, integration, ui journey |
 | AC5, AC7 | `crates/or_audio/tests/realtime.rs::device_callback_does_not_allocate` | integration |
 | AC6, AC8 | audio block rows recorded in [2026-11-10-preview-and-audio.md](../../../reference/performance/2026-11-10-preview-and-audio.md) (three hosts, load run) | measurement |
 | AC9 | `crates/or_app_bridge/src/preview.rs::the_streaming_export_keeps_one_noise_gate_across_audio_blocks` | unit |

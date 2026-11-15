@@ -2085,6 +2085,8 @@ fn timeline_track_view(track: &TimelineTrackSummaryV2) -> ProjectTimelineTrackVi
             visible: track.state.visible(),
             muted: track.state.muted(),
             solo: track.state.solo(),
+            gain_millidecibels: track.state.gain_millidecibels(),
+            pan_basis_points: track.state.pan_basis_points(),
         },
         clip_count: u64::try_from(track.clip_count).expect("bounded count fits in u64"),
     }

@@ -1180,3 +1180,170 @@ Future<void> confirmRippleDeleteTimelineClip({
   );
   if (confirmed == true) await onRippleDelete(project, clip);
 }
+
+/// The mixer for one track: its fader and its place in the stereo field.
+///
+/// A track is a channel, so these are the two numbers a person changes while
+/// listening rather than per clip. The dialog shows the resulting level in words
+/// as well as millidecibels, because −6 020 is not a number anyone reads.
+Future<void> showTrackMixDialog({
+  required BuildContext context,
+  required ProjectReadModel? project,
+  required ProjectTimelineTrack track,
+  required String label,
+  required Future<void> Function(
+    ProjectReadModel,
+    ProjectTimelineTrack,
+    ProjectTimelineTrackState,
+  )?
+  onSetState,
+}) async {
+  if (project == null || onSetState == null) return;
+  var state = track.state;
+  String gainWords(int millidecibels) {
+    if (millidecibels == 0) return 'Unity';
+    final decibels = (millidecibels / 1000).toStringAsFixed(1);
+    return millidecibels > 0 ? '+$decibels dB' : '$decibels dB';
+  }
+
+  String panWords(int basisPoints) {
+    if (basisPoints == 0) return 'Centre';
+    final percent = (basisPoints / 100).abs().toStringAsFixed(0);
+    return basisPoints < 0 ? '$percent% left' : '$percent% right';
+  }
+
+  await showDialog<void>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (dialogContext, setDialogState) {
+        return AlertDialog(
+          key: const ValueKey('timeline-track-mix'),
+          title: Text('Mix $label'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'The fader applies to everything this track carries, after each '
+                'clip\'s own gain and fades.',
+              ),
+              const SizedBox(height: OrSpacing.x3),
+              Text(
+                'Level: ${gainWords(state.gainMillidecibels)}',
+                key: const ValueKey('timeline-track-mix-gain-label'),
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              // A slider cannot be set to an exact level, and a fader is
+              // exactly the control where a person wants "−6 dB" rather than
+              // "about there". These are the two levels an edit reaches for.
+              Wrap(
+                spacing: OrSpacing.x1,
+                children: [
+                  for (final (label, millidecibels) in const [
+                    ('−6 dB', -6_020),
+                    ('−12 dB', -12_040),
+                    ('Unity', 0),
+                  ])
+                    ActionChip(
+                      key: ValueKey('timeline-track-mix-gain-$label'),
+                      label: Text(
+                        label,
+                        style: const TextStyle(
+                          color: OrColors.textSecondary,
+                          fontSize: OrType.tinySize,
+                        ),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      backgroundColor: OrColors.backgroundRaised,
+                      side: const BorderSide(color: OrColors.border),
+                      onPressed: () => setDialogState(
+                        () => state = state.copyWith(
+                          gainMillidecibels: millidecibels,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              Slider(
+                key: const ValueKey('timeline-track-mix-gain'),
+                value: state.gainMillidecibels.toDouble(),
+                min: -24_000,
+                max: 12_000,
+                divisions: 360,
+                label: gainWords(state.gainMillidecibels),
+                onChanged: (value) => setDialogState(
+                  () => state = state.copyWith(
+                    gainMillidecibels: value.round(),
+                  ),
+                ),
+              ),
+              const SizedBox(height: OrSpacing.x2),
+              Text(
+                'Pan: ${panWords(state.panBasisPoints)}',
+                key: const ValueKey('timeline-track-mix-pan-label'),
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              Wrap(
+                spacing: OrSpacing.x1,
+                children: [
+                  for (final (label, basisPoints) in const [
+                    ('Left', -10_000),
+                    ('Centre', 0),
+                    ('Right', 10_000),
+                  ])
+                    ActionChip(
+                      key: ValueKey('timeline-track-mix-pan-$label'),
+                      label: Text(
+                        label,
+                        style: const TextStyle(
+                          color: OrColors.textSecondary,
+                          fontSize: OrType.tinySize,
+                        ),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      backgroundColor: OrColors.backgroundRaised,
+                      side: const BorderSide(color: OrColors.border),
+                      onPressed: () => setDialogState(
+                        () => state = state.copyWith(
+                          panBasisPoints: basisPoints,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              Slider(
+                key: const ValueKey('timeline-track-mix-pan'),
+                value: state.panBasisPoints.toDouble(),
+                min: -10_000,
+                max: 10_000,
+                divisions: 200,
+                label: panWords(state.panBasisPoints),
+                onChanged: (value) => setDialogState(
+                  () => state = state.copyWith(
+                    panBasisPoints: value.round(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const ValueKey('timeline-track-mix-apply'),
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                unawaited(onSetState(project, track, state));
+              },
+              child: const Text('Apply'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}

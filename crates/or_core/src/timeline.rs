@@ -142,6 +142,17 @@ pub struct TrackState {
     visible: bool,
     muted: bool,
     solo: bool,
+    /// Gain applied to everything this track carries, before the master.
+    ///
+    /// A track fader is what a mixer is for: the same boost or cut should not
+    /// have to be copied onto every clip on the track, and it must not change
+    /// when a clip is moved within it. Omitted from the file at unity, so a
+    /// project written before track gain existed opens unchanged.
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    gain_millidecibels: i32,
+    /// Where this track sits in the stereo field, −10 000..=10 000 basis points.
+    #[serde(default, skip_serializing_if = "is_zero_i16")]
+    pan_basis_points: i16,
 }
 
 impl TrackState {
@@ -150,6 +161,8 @@ impl TrackState {
         visible: true,
         muted: false,
         solo: false,
+        gain_millidecibels: 0,
+        pan_basis_points: 0,
     };
 
     pub const fn new(locked: bool, visible: bool, muted: bool, solo: bool) -> Self {
@@ -158,7 +171,38 @@ impl TrackState {
             visible,
             muted,
             solo,
+            gain_millidecibels: 0,
+            pan_basis_points: 0,
         }
+    }
+
+    /// This track's mixer settings, kept as one value so a command writes both.
+    #[must_use]
+    pub const fn with_mix(mut self, gain_millidecibels: i32, pan_basis_points: i16) -> Self {
+        self.gain_millidecibels = gain_millidecibels;
+        self.pan_basis_points = pan_basis_points;
+        self
+    }
+
+    pub const fn gain_millidecibels(self) -> i32 {
+        self.gain_millidecibels
+    }
+
+    pub const fn pan_basis_points(self) -> i16 {
+        self.pan_basis_points
+    }
+
+    /// Whether this state is a state a track can hold.
+    ///
+    /// The fader shares the clip gain range so a track cannot reach a level no
+    /// clip could, and the pan is a balance within the stereo field. A value
+    /// outside either is refused rather than clamped: the caller asked for
+    /// something that cannot be played, and silently playing something else is
+    /// how a mix stops matching what the screen says.
+    pub fn is_valid(self) -> bool {
+        (MIN_AUDIO_GAIN_MILLIDECIBELS..=MAX_AUDIO_GAIN_MILLIDECIBELS)
+            .contains(&self.gain_millidecibels)
+            && (-10_000..=10_000).contains(&self.pan_basis_points)
     }
 
     pub const fn locked(self) -> bool {
@@ -2641,6 +2685,29 @@ impl Error for TimelineValidationError {}
 #[cfg(test)]
 mod tests {
     use super::{AudioSettings, MAX_NOISE_REDUCTION_DECIBELS};
+
+    /// A track's fader and pan are optional on the wire, so a project written
+    /// before they existed must read back at unity rather than fail to parse.
+    #[test]
+    fn track_mix_is_optional_and_round_trips() {
+        let old: super::TrackState =
+            serde_json::from_str(r#"{"locked":false,"visible":true,"muted":false,"solo":false}"#)
+                .expect("an old track state");
+        assert_eq!(old.gain_millidecibels(), 0);
+        assert_eq!(old.pan_basis_points(), 0);
+
+        let mixed = super::TrackState::DEFAULT.with_mix(-6_020, 10_000);
+        let carried = serde_json::to_string(&mixed).expect("serialize");
+        assert!(carried.contains("gain_millidecibels"));
+        let read_back: super::TrackState = serde_json::from_str(&carried).expect("reparse");
+        assert_eq!(read_back, mixed);
+
+        // At unity the fields are omitted, so a project that changed nothing
+        // writes the same bytes it always did.
+        let unity = serde_json::to_string(&super::TrackState::DEFAULT).expect("serialize");
+        assert!(!unity.contains("gain_millidecibels"), "{unity}");
+        assert!(!unity.contains("pan_basis_points"), "{unity}");
+    }
 
     #[test]
     fn noise_reduction_is_optional_in_old_settings_and_bounded_when_present() {

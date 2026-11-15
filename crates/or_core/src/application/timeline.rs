@@ -119,6 +119,9 @@ impl ProjectSession {
             .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
         let track_index = find_timeline_track_index(&self.project, arguments.track_id)
             .ok_or_else(|| OperationError::new(OperationErrorCode::TimelineTrackNotFound))?;
+        if !arguments.state.is_valid() {
+            return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+        }
         let before = self.project.timeline().tracks()[track_index].state();
         if before == arguments.state {
             return Ok(ChangeSet::default());

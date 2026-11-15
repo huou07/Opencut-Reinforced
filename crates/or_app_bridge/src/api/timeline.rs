@@ -79,7 +79,8 @@ impl ProjectHostHandle {
             Ok(track_id) => track_id,
             Err(error) => return invalid_timeline_id("INVALID_TRACK_ID", error.to_string()),
         };
-        let state = TrackState::new(state.locked, state.visible, state.muted, state.solo);
+        let state = TrackState::new(state.locked, state.visible, state.muted, state.solo)
+            .with_mix(state.gain_millidecibels, state.pan_basis_points);
         self.timeline_command(
             project_id,
             project_instance_id,

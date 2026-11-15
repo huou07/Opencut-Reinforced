@@ -3370,6 +3370,8 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--visible",
                     "--muted",
                     "--solo",
+                    "--gain",
+                    "--pan",
                 ],
                 &[],
                 json,
@@ -3381,6 +3383,10 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 required_bool(&options, "--visible", json)?,
                 required_bool(&options, "--muted", json)?,
                 required_bool(&options, "--solo", json)?,
+            )
+            .with_mix(
+                optional_i32(&options, "--gain", json)?.unwrap_or(0),
+                optional_i16(&options, "--pan", json)?.unwrap_or(0),
             );
             let result = timeline_mutation(
                 &path,

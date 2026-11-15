@@ -3016,6 +3016,33 @@ class _TimelineTrackHeader extends StatelessWidget {
                 size: 15,
               ),
             ),
+            if (!visual)
+              IconButton(
+                key: ValueKey('timeline-track-mix-${track.trackId}'),
+                tooltip: 'Mix $label',
+                onPressed: busy || project == null || onSetState == null
+                    ? null
+                    : () => unawaited(
+                        showTrackMixDialog(
+                          context: context,
+                          project: project,
+                          track: track,
+                          label: label,
+                          onSetState: onSetState,
+                        ),
+                      ),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+                visualDensity: VisualDensity.standard,
+                icon: Icon(
+                  Icons.tune,
+                  size: 15,
+                  color: track.state.gainMillidecibels == 0 &&
+                          track.state.panBasisPoints == 0
+                      ? OrColors.textSecondary
+                      : OrColors.selection,
+                ),
+              ),
             Semantics(
               button: true,
               label: 'Solo track ${trackIndex + 1}',

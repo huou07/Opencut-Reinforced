@@ -563,6 +563,8 @@ class ProjectTimelineTrackState {
     required this.visible,
     required this.muted,
     required this.solo,
+    this.gainMillidecibels = 0,
+    this.panBasisPoints = 0,
   });
 
   static const defaults = ProjectTimelineTrackState(
@@ -577,16 +579,28 @@ class ProjectTimelineTrackState {
   final bool muted;
   final bool solo;
 
+  /// The track's fader, in millidecibels. Applied to everything the track
+  /// carries after each clip's own gain and fades, so one setting covers the
+  /// whole track and moving a clip within it does not change how loud it is.
+  final int gainMillidecibels;
+
+  /// Where the track sits in the stereo field, in basis points.
+  final int panBasisPoints;
+
   ProjectTimelineTrackState copyWith({
     bool? locked,
     bool? visible,
     bool? muted,
     bool? solo,
+    int? gainMillidecibels,
+    int? panBasisPoints,
   }) => ProjectTimelineTrackState(
     locked: locked ?? this.locked,
     visible: visible ?? this.visible,
     muted: muted ?? this.muted,
     solo: solo ?? this.solo,
+    gainMillidecibels: gainMillidecibels ?? this.gainMillidecibels,
+    panBasisPoints: panBasisPoints ?? this.panBasisPoints,
   );
 }
 

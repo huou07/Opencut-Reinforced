@@ -8155,11 +8155,15 @@ impl SseDecode for crate::api::views::ProjectTimelineTrackStateView {
         let mut var_visible = <bool>::sse_decode(deserializer);
         let mut var_muted = <bool>::sse_decode(deserializer);
         let mut var_solo = <bool>::sse_decode(deserializer);
+        let mut var_gainMillidecibels = <i32>::sse_decode(deserializer);
+        let mut var_panBasisPoints = <i16>::sse_decode(deserializer);
         return crate::api::views::ProjectTimelineTrackStateView {
             locked: var_locked,
             visible: var_visible,
             muted: var_muted,
             solo: var_solo,
+            gain_millidecibels: var_gainMillidecibels,
+            pan_basis_points: var_panBasisPoints,
         };
     }
 }
@@ -10800,6 +10804,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineTrackSt
             self.visible.into_into_dart().into_dart(),
             self.muted.into_into_dart().into_dart(),
             self.solo.into_into_dart().into_dart(),
+            self.gain_millidecibels.into_into_dart().into_dart(),
+            self.pan_basis_points.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -12673,6 +12679,8 @@ impl SseEncode for crate::api::views::ProjectTimelineTrackStateView {
         <bool>::sse_encode(self.visible, serializer);
         <bool>::sse_encode(self.muted, serializer);
         <bool>::sse_encode(self.solo, serializer);
+        <i32>::sse_encode(self.gain_millidecibels, serializer);
+        <i16>::sse_encode(self.pan_basis_points, serializer);
     }
 }
 
