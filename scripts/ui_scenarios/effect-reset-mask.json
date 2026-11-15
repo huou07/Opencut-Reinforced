@@ -1,0 +1,215 @@
+{
+  "name": "effect-reset-mask",
+  "harness": "or_ui",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "budget_ms": 600000,
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Reset mask"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Import a video",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 800
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-blend-multiply"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -300,
+      "steps": 16
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-blend-multiply"
+      }
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-mask-ellipse"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -300,
+      "steps": 16
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-mask-ellipse"
+      }
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-visual-apply"
+      },
+      "scroll": "inspector-scroll",
+      "dy": 300,
+      "steps": 16
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-visual-apply"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "expect_absent",
+      "key": "inspector-error"
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.mask.shape",
+      "value": "ellipse"
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.blend",
+      "value": "multiply"
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-visual-reset"
+      },
+      "scroll": "inspector-scroll",
+      "dy": 300,
+      "steps": 16
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-visual-reset"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "expect_absent",
+      "key": "inspector-error"
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.mask",
+      "absent": true
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.blend",
+      "absent": true
+    }
+  ],
+  "description": "Sets an ellipse mask and a multiply blend, applies, saves and reads both back, then presses Reset and proves both are gone from the saved project. Reset is a promise about the whole layer, not only about the effect list.",
+  "hosts": [
+    "macos",
+    "linux",
+    "windows"
+  ]
+}

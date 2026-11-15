@@ -68,10 +68,11 @@ was the last one still writing values instead of an arrangement.
 
 ## Limits
 
-- Reset restores the clip's transform, crop, opacity, effects, transitions and
-  audio, but **not** its blend mode, mask or chroma key: those are layer
-  properties with their own `update_*` flags, and identity does not raise them.
-  That is a real gap, named here rather than fixed, because resetting them needs a
-  decision about what "Reset" means for a mask someone spent time shaping — the
-  honest options are "reset everything" and "reset everything but the mask", and
-  that is the owner's call, not a silent default.
+- The evidence page first claimed Reset did **not** clear the blend mode, mask or
+  chroma key, on the reading that `identity` does not raise those flags. That
+  reading was wrong: `updateBlend`, `updateMask` and `updateChromaKey` are raised
+  unconditionally by the gateway on every visual write, so Reset clears all three.
+  `scripts/ui_scenarios/effect-reset-mask.json` now proves it — an ellipse mask
+  and a multiply blend are applied and read back from the file, Reset is pressed,
+  and both are absent afterwards. **A claim written from reading code is not a
+  claim until something has run it.**
