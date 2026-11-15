@@ -74,9 +74,9 @@ each host and diffing the sets, not by comparing totals:
 
 | Host | Tests discovered | Passed | Ignored | Source files absent |
 |---|---|---|---|---|
-| macOS | 1 141 | 1 108 | 33 | — |
-| Debian | 1 140 | 1 107 | 33 | 1 Debian-only descriptor test; 2 macOS-only socket-path tests |
-| Windows | 1 120 | 1 087 | 33 | 23 Unix-only tests, 2 Windows-only tests |
+| macOS | 1 162 | 1 129 | 33 | — |
+| Debian | 1 161 | 1 128 | 33 | 1 Debian-only descriptor test; 2 macOS-only socket-path tests |
+| Windows | 1 141 | 1 108 | 33 | 23 Unix-only tests, 2 Windows-only tests |
 
 Every host discovers 33 ignored tests, so the ignored set is identical and the
 whole difference is in what is compiled at all. (This table is re-taken at each

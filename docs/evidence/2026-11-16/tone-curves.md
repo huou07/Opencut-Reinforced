@@ -119,7 +119,7 @@ windows]`): new project → import → insert → select → scroll to
 `inspector-visual-curve_master` → type `0:0,128:200,255:255` and
 `0:0,255:160` for blue → Apply → save → read the project:
 `curves.master.points.1.input == 128`, `.output == 200`,
-`curves.blue.points.1.output == 160`. **PASS on macOS, 27/27.** The screenshot
+`curves.blue.points.1.output == 160`. **PASS on **macOS and Debian**, 27/27 on both.** The screenshot
 reads `Tone curves • Saved` and shows the `Master` field and `Make linear`.
 
 ## Limits
@@ -130,5 +130,16 @@ reads `Tone curves • Saved` and shows the `Master` field and `Make linear`.
   storage form is the shown form) and it is not a curve editor.
 - No LUT (`.cube`) support yet; that is the other half of the grading gap.
 - The Windows GUI journey has not run (Task Scheduler there will not start a task,
-  and SSH would be session 0); the core, renderer, CLI and bridge are
-  Rust-verified on Windows.
+  and SSH would be session 0). What *is* verified there:
+  `cargo test --workspace` **1 108 passed / 0 failed / 33 ignored** at
+  `241a55ec`, which includes the 8 core curve lanes, the 7 renderer lanes, the
+  bridge predicate lane and the CLI round trip.
+- Gate counts after this round: Rust **macOS 1 162 discovered / 1 129 passed**,
+  **Debian 1 161 / 1 128**, **Windows 1 141 / 1 108**, all 33 ignored. Flutter is
+  unchanged at 653 on macOS.
+- One Debian full-workspace run crashed with `SIGSEGV` inside `blend_modes`
+  (`signal: 11`) after six of ten lanes passed; three isolated re-runs passed
+  10/10 and a second full run passed 1 128/0. It is recorded here rather than
+  dismissed: a GPU test binary that segfaults once in a full run is a real
+  observation, and the lanes it touches are the WGPU paths an intermittent driver
+  fault would hit first. Not reproducible on demand, so not fixed.
