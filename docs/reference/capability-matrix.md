@@ -1,7 +1,7 @@
 # Capability matrix — what OR can actually do today
 
 Last reviewed: 2026-11-15
-Revision audited: `7183651c`
+Revision audited: `7183651c`, refreshed after the 2026-11-15 vertical slices (`b52d1ef9`)
 
 This page is the honest inventory the production mission asks for. Every row was
 classified from **three** sources, not one: the Rust model and its validation, the
@@ -54,27 +54,30 @@ Classification:
 
 | Capability | Class | Where | Notes |
 |---|---|---|---|
-| Effect set: brightness, contrast, saturation, gaussian blur | EXISTING_DEFICIENT | `EffectReference` | closed set of 4, spec R3 |
+| Effect set: brightness, contrast, saturation, gaussian blur | EXISTING_GOOD | `EffectReference`, inspector EFFECTS row | spec R3 |
 | Effects applied CPU-side on RGBA before compositing | EXISTING_GOOD | `process_visual_rgba` | parity-tested |
 | Effect stack ordering | EXISTING_GOOD | `Vec<EffectReference>` | max 16 |
 | Effect presets (chips), apply/reset | EXISTING_GOOD | inspector | |
-| Color grading workspace (wheels, curves, scopes) | **MISSING** | — | |
+| Exposure, temperature, tint, vibrance, hue rotate | EXISTING_GOOD | `EffectReference`, inspector COLOUR AND LOOKS | multipliers/rotation, never offsets; golden lanes |
+| Vignette, sharpen, posterize | EXISTING_GOOD | `EffectReference`, inspector COLOUR AND LOOKS | posterize lands on 0/85/170/255 |
+| Per-effect enable/bypass | EXISTING_GOOD | `VisualSettings::bypassed`, inspector switch, `--bypass` | a bypassed entry keeps its place and its values |
+| Color grading workspace (wheels, curves, scopes) | **MISSING** | — | fields, not wheels/curves/scopes |
 | LUT 1D/3D, `.cube` | **MISSING** | — | |
-| Glow/bloom, sharpen, grain, vignette | **MISSING** | — | |
-| Stylize (glitch, pixelate, posterize, edge) | **MISSING** | — | |
+| Glow/bloom, film grain | **MISSING** | — | |
+| Stylize (glitch, pixelate, edge, sketch, VHS) | **MISSING** | — | posterize only |
 | Blur variants (directional, radial, zoom) | **MISSING** | — | only isotropic gaussian |
-| Per-effect enable/bypass | **MISSING** | — | removing is the only "off" |
-| Effect search / categories / favourites | **MISSING** | — | four chips in the inspector |
+| Effect search / categories / favourites | **MISSING** | — | chips in the inspector, no browser |
+| Effect-stack reorder, copy/paste, saved presets | **MISSING** | — | the stack is append-only from the panel |
 | Typed effect graph with scope + versioning | **MISSING** | — | settings are a flat struct |
 
 ## 4. Transitions
 
 | Capability | Class | Where | Notes |
 |---|---|---|---|
-| Cross dissolve, fade through black, wipe | EXISTING_GOOD | `TransitionKind` | three kinds |
-| Duration, direction, easing per transition | PARTIAL | duration only | no easing/direction fields |
-| Transition preview in a picker | PARTIAL | three chips | no animated preview |
-| Push/slide/zoom/rotate/light/glitch transitions | **MISSING** | — | |
+| Ten transitions: cross dissolve, three fades, wipe, diagonal wipe, radial wipe, iris, barn door, push, glitch | EXISTING_GOOD | `TransitionKind::ALL`, inspector TRANSITIONS row | one list feeds CLI, bridge and picker; both-ends and determinism lanes |
+| Duration per transition | EXISTING_GOOD | `TransitionReference` | |
+| Direction, easing per transition | PARTIAL | — | the kind names the direction (PushLeft); there is no separate field |
+| Transition preview in a picker | PARTIAL | chips with names | no animated preview in the picker |
 | Same-track vs cross-track distinction | EXISTING_GOOD | spec R4 | transition is clip-local |
 
 ## 5. Audio
@@ -138,12 +141,12 @@ Classification:
 
 | # | Item | Class today | Why first |
 |---|---|---|---|
-| 1 | Typed effect graph with scope, versioning, bypass | MISSING | every later feature writes into it |
+| 1 | Typed effect graph with scope and versioning | MISSING | every later feature writes into it; bypass already works as a per-entry bit |
 | 2 | Adjustment layers and per-pixel matte export | PARTIAL | the three compositing primitives are done: blend modes (ten, with a compositor pass and a parity lane), masks (rectangle/ellipse, feather, rotation, inversion) and a chroma key with spill. What remains is the scope that makes an adjustment layer affect the layers under it rather than being one more clip, and an alpha channel in the delivered file. Evidence: `docs/evidence/2026-11-15/blend-modes.md`, `masks.md`, `chroma-key.md` |
-| 3 | Colour grading (exposure, temperature, curves, LUT) | MISSING | expected of any editor |
-| 4 | Audio graph: track gain/pan, bus effects, EQ/compressor | MISSING | sound design is half the product |
-| 5 | Transition library expansion | EXISTING_DEFICIENT | three kinds is a demo, not a library |
-| 6 | Effect library UX (search, categories, bypass, presets) | MISSING | four chips cannot scale |
+| 3 | Colour grading: curves, wheels, scopes, LUT | PARTIAL | exposure/temperature/tint/vibrance/hue/vignette/sharpen/posterize are done and in the panel; what is missing is the grading workspace and `.cube` |
+| 4 | Audio graph: buses, routing, metering, reverb/delay, automation | PARTIAL | clip DSP (gate → EQ → compressor), track gain/pan and ducking are done and in the panel; buses, metering and time-based effects are not |
+| 5 | Transition library: movement, light and creative families | PARTIAL | ten kinds ship; push and glitch exist, but whip pan, light leak, film burn, morph and image-mask wipes do not |
+| 6 | Effect library UX (browser, search, categories, presets) | MISSING | a growing field list cannot scale; bypass and the panel sections are done |
 | 7 | Code-to-video adapters + linked composition | PARTIAL | the mission's first pillar |
 | 8 | Asset library with licences | MISSING | needed before shipping content |
 
