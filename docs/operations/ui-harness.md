@@ -65,6 +65,16 @@ project the scenario opens (copied to `scenario.orproj` in the scenario
 directory, so a save never writes into the repository fixture); other `copy:`
 fixtures are media.
 
+**Assertions about the saved file.** `expect_file` / `expect_no_file` only say a
+file exists. `expect_file_json` takes a dot path into the staged project
+(`project.timeline.tracks.0.clips.0.settings.value.effects.0.kind`, numeric
+segments indexing lists) and compares the value; adding `"absent": true` asserts
+the address does **not** exist, which is the only way to say "that effect is
+gone" — a missing value and a missing entry both read as null, so a value
+comparison cannot tell them apart. Use these whenever a journey's claim is that
+the *project* changed rather than that a panel showed a number: the track-mixer
+defect of 2026-11-15 passed a UI journey while the file stayed at unity.
+
 **One file per picker answer.** The harness picker stub returns exactly one staged
 file from `openMediaSources()`, so a scenario can import one file per gesture even
 though the real picker is multi-select. A journey that needs a video and an audio

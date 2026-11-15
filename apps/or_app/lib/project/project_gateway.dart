@@ -744,6 +744,7 @@ class ProjectTimelineVisualSettings {
     this.bypassedEffects = 0,
     this.updateEffectBypass = false,
     this.effectStack = const [],
+    this.updateEffectStack = false,
     this.updateTransitionIn = false,
     this.updateTransitionOut = false,
     this.audio,
@@ -844,6 +845,13 @@ class ProjectTimelineVisualSettings {
   /// The bypass mask is an index into this, so a control that offers a toggle
   /// needs it; a mask without the order cannot say which bit is which effect.
   final List<int> effectStack;
+
+  /// Whether this update writes [effectStack] as the clip's whole stack.
+  ///
+  /// It is the only way to say "in this order" or "without that one": the
+  /// per-kind values can change a parameter and add an entry, never reorder or
+  /// remove one.
+  final bool updateEffectStack;
 
   /// Whether an update writes the bypass mask. A caller that changes a
   /// parameter must not reset a bypass it was not asked about.

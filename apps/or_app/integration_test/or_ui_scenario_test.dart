@@ -730,6 +730,20 @@ class _Runner {
         } on FormatException catch (error) {
           throw _StepFailure('bad_project', '${file.path} is not JSON: $error');
         }
+        if (step['absent'] == true) {
+          // An address that must not exist. Comparing against a value cannot say
+          // "there is no second effect": a missing value equals null, and a claim
+          // that reads as "null == null" would pass whether the entry is gone or
+          // the path was never right.
+          if (actual != null) {
+            throw _StepFailure(
+              'still_present',
+              'expected ${step['path']} to be absent but it is $actual',
+            );
+          }
+          result.detail = '${step['path']} is absent';
+          return;
+        }
         final expected = step['value'];
         if (actual == null || '$actual' != '$expected') {
           throw _StepFailure(

@@ -9,20 +9,19 @@ use crate::transcription::TranscriptionService;
 use flutter_rust_bridge::frb;
 use or_core::{
     ApplicationRequest, ApplicationResponse, AudioSettings, CacheArtifactKind, CaptionFileFormat,
-    CompressorSettings, EqSettings,
-    ClipContent, ClipId, ClipSettings, CommandEnvelope, EffectReference, ExportRequest,
-    ExportResponse, FontIdentity, ImportedCaption, JobId, JobSnapshot, JobState,
-    MediaArtifactEvent, MediaArtifactEventState, MediaArtifactRequest, MediaArtifactRequestState,
-    MediaArtifactService, MediaId, MediaItem, MediaStreamMetadata, OperationError,
-    OperationErrorCode, ProjectFileSession, ProjectId, ProjectInstanceId, ProjectRecoveryError,
-    ProjectRevision, ProjectSession, QueryEnvelope, QueryResult, RationalRate, RationalTime,
-    RecoveryApplyOutcome, RecoveryConflictReason, RecoveryInspection, TextAlignment, TextColor,
-    TextFormatting, TextWeight, TimelineClipPageV2, TimelineClipState, TimelineMarkerPage,
-    TimelineMarkerState, TimelineSnapMovingAnchor, TimelineSnapOperation, TimelineSnapResult,
-    TimelineSnapTargetKind, TimelineTrackSummaryV2, TrackId, TrackKind, TranscriptionFailure,
-    TranscriptionJobView, TranscriptionProposalView, TranscriptionRequest, TranscriptionResponse,
-    TranscriptionSegmentView, TransitionKind, TransitionReference, VisualSettings,
-    apply_project_recovery, discard_project_recovery, encode_caption_file,
+    ClipContent, ClipId, ClipSettings, CommandEnvelope, CompressorSettings, EffectReference,
+    EqSettings, ExportRequest, ExportResponse, FontIdentity, ImportedCaption, JobId, JobSnapshot,
+    JobState, MediaArtifactEvent, MediaArtifactEventState, MediaArtifactRequest,
+    MediaArtifactRequestState, MediaArtifactService, MediaId, MediaItem, MediaStreamMetadata,
+    OperationError, OperationErrorCode, ProjectFileSession, ProjectId, ProjectInstanceId,
+    ProjectRecoveryError, ProjectRevision, ProjectSession, QueryEnvelope, QueryResult,
+    RationalRate, RationalTime, RecoveryApplyOutcome, RecoveryConflictReason, RecoveryInspection,
+    TextAlignment, TextColor, TextFormatting, TextWeight, TimelineClipPageV2, TimelineClipState,
+    TimelineMarkerPage, TimelineMarkerState, TimelineSnapMovingAnchor, TimelineSnapOperation,
+    TimelineSnapResult, TimelineSnapTargetKind, TimelineTrackSummaryV2, TrackId, TrackKind,
+    TranscriptionFailure, TranscriptionJobView, TranscriptionProposalView, TranscriptionRequest,
+    TranscriptionResponse, TranscriptionSegmentView, TransitionKind, TransitionReference,
+    VisualSettings, apply_project_recovery, discard_project_recovery, encode_caption_file,
     inspect_project_recovery, parse_caption_file, prepare_media_import,
     prepare_media_import_with_probe,
 };
@@ -2424,6 +2423,7 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
             .collect(),
         effect_bypassed_mask: settings.bypassed,
         update_effect_bypass: false,
+        update_effect_stack: false,
         update_brightness: false,
         update_contrast: false,
         update_saturation: false,
@@ -2450,6 +2450,30 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
         update_transition_out: false,
         audio: Some(audio_settings_view(settings.audio)),
     }
+}
+
+/// The stack a caller wrote whole, or `None` when it only named values.
+///
+/// `effects_from_view` can change an entry's parameters and append a new one, but
+/// it cannot express order or removal: "swap blur and sharpen" and "drop the
+/// contrast" are both arrangements of the same set. `update_effect_stack` says
+/// the caller is stating the arrangement, and the entries are rebuilt from the
+/// per-kind values exactly as they would be for an update — a stack the caller
+/// names is a stack whose parameters the same view carries.
+pub(crate) fn stack_from_view(
+    settings: &ProjectTimelineVisualSettingsView,
+) -> Option<Vec<EffectReference>> {
+    if !settings.update_effect_stack {
+        return None;
+    }
+    Some(
+        settings
+            .effect_stack
+            .iter()
+            .filter_map(|kind| effect_from_view(settings, *kind))
+            .take(or_core::MAX_CLIP_EFFECTS)
+            .collect(),
+    )
 }
 
 pub(crate) fn effects_from_view(
@@ -3769,5 +3793,108 @@ mod duration_label_tests {
         // the file rather than a very short one.
         assert_eq!(duration_label(at(1, 48_000)), "0.000021 s");
         assert_eq!(duration_label(at(0, 1)), "0 s");
+    }
+}
+
+#[cfg(test)]
+mod stack_tests {
+    use super::{effects_from_view, stack_from_view, visual_settings_view};
+    use crate::api::views::ProjectTimelineVisualSettingsView;
+    use or_core::{EffectReference, VisualSettings};
+
+    fn settings_with(effects: Vec<EffectReference>) -> VisualSettings {
+        VisualSettings {
+            effects,
+            ..VisualSettings::default()
+        }
+    }
+
+    /// A view that states the stack it wants, with the per-kind values the same
+    /// view would carry for an update.
+    fn view_stating(stack: &[u8], settings: &VisualSettings) -> ProjectTimelineVisualSettingsView {
+        let mut view = visual_settings_view(settings);
+        view.update_effect_stack = true;
+        view.effect_stack = stack.to_vec();
+        view
+    }
+
+    /// Reordering is the claim the per-kind flags cannot make: they can change a
+    /// value and append, never swap two entries. A stack written whole has to be
+    /// the order the caller named, with each entry rebuilt from the same view.
+    #[test]
+    fn a_stack_written_whole_is_the_order_the_caller_named() {
+        let original = settings_with(vec![
+            EffectReference::Contrast {
+                amount_milli: 1_500,
+            },
+            EffectReference::GaussianBlur {
+                radius_milli: 4_000,
+            },
+        ]);
+        let mut view = view_stating(&[4, 2], &original);
+        // The blur radius and the contrast amount travel in the same view, so the
+        // moved effect keeps its value rather than arriving at its default.
+        view.gaussian_blur_radius_milli = 4_000;
+        view.update_gaussian_blur = true;
+        view.contrast_amount_milli = 1_500;
+        view.update_contrast = true;
+
+        let stack = stack_from_view(&view).expect("the view states a stack");
+        assert_eq!(
+            stack,
+            vec![
+                EffectReference::GaussianBlur {
+                    radius_milli: 4_000
+                },
+                EffectReference::Contrast {
+                    amount_milli: 1_500
+                },
+            ],
+            "a whole-stack write must keep the caller's order and each entry's value"
+        );
+    }
+
+    /// Removal is the other half: a stack that omits an entry is a stack without
+    /// it, and the entry that remains keeps its place.
+    #[test]
+    fn a_stack_written_whole_can_drop_an_entry() {
+        let original = settings_with(vec![
+            EffectReference::Brightness { amount_milli: 200 },
+            EffectReference::Contrast {
+                amount_milli: 1_500,
+            },
+            EffectReference::Saturation { amount_milli: 800 },
+        ]);
+        let mut view = view_stating(&[1, 3], &original);
+        view.brightness_amount_milli = 200;
+        view.update_brightness = true;
+        view.saturation_amount_milli = 800;
+        view.update_saturation = true;
+
+        let stack = stack_from_view(&view).expect("the view states a stack");
+        assert_eq!(
+            stack,
+            vec![
+                EffectReference::Brightness { amount_milli: 200 },
+                EffectReference::Saturation { amount_milli: 800 },
+            ]
+        );
+    }
+
+    /// A view that does not state a stack keeps the additive behaviour, which is
+    /// what the ordinary Apply does and what older callers rely on.
+    #[test]
+    fn a_view_without_a_stack_still_updates_values_in_place() {
+        let original = settings_with(vec![EffectReference::Brightness { amount_milli: 100 }]);
+        let mut view = visual_settings_view(&original);
+        view.brightness_amount_milli = 900;
+        view.update_brightness = true;
+
+        assert!(stack_from_view(&view).is_none());
+        let effects = effects_from_view(&original.effects, &view);
+        assert_eq!(
+            effects,
+            vec![EffectReference::Brightness { amount_milli: 900 }]
+        );
     }
 }

@@ -29,7 +29,7 @@
 
 use crate::api::project::*;
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, ReadBytesExt, WriteBytesExt};
-use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
+use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
 use flutter_rust_bridge::{Handler, IntoIntoDart};
 
 // Section: boilerplate
@@ -8282,6 +8282,7 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
         let mut var_posterizeLevels = <u8>::sse_decode(deserializer);
         let mut var_hueRotateDegreesMilli = <i32>::sse_decode(deserializer);
         let mut var_effectStack = <Vec<u8>>::sse_decode(deserializer);
+        let mut var_updateEffectStack = <bool>::sse_decode(deserializer);
         let mut var_effectBypassedMask = <u32>::sse_decode(deserializer);
         let mut var_updateEffectBypass = <bool>::sse_decode(deserializer);
         let mut var_updateBrightness = <bool>::sse_decode(deserializer);
@@ -8352,6 +8353,7 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
             posterize_levels: var_posterizeLevels,
             hue_rotate_degrees_milli: var_hueRotateDegreesMilli,
             effect_stack: var_effectStack,
+            update_effect_stack: var_updateEffectStack,
             effect_bypassed_mask: var_effectBypassedMask,
             update_effect_bypass: var_updateEffectBypass,
             update_brightness: var_updateBrightness,
@@ -11020,6 +11022,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineVisualS
             self.posterize_levels.into_into_dart().into_dart(),
             self.hue_rotate_degrees_milli.into_into_dart().into_dart(),
             self.effect_stack.into_into_dart().into_dart(),
+            self.update_effect_stack.into_into_dart().into_dart(),
             self.effect_bypassed_mask.into_into_dart().into_dart(),
             self.update_effect_bypass.into_into_dart().into_dart(),
             self.update_brightness.into_into_dart().into_dart(),
@@ -12886,6 +12889,7 @@ impl SseEncode for crate::api::views::ProjectTimelineVisualSettingsView {
         <u8>::sse_encode(self.posterize_levels, serializer);
         <i32>::sse_encode(self.hue_rotate_degrees_milli, serializer);
         <Vec<u8>>::sse_encode(self.effect_stack, serializer);
+        <bool>::sse_encode(self.update_effect_stack, serializer);
         <u32>::sse_encode(self.effect_bypassed_mask, serializer);
         <bool>::sse_encode(self.update_effect_bypass, serializer);
         <bool>::sse_encode(self.update_brightness, serializer);
@@ -13254,7 +13258,7 @@ mod io {
     use flutter_rust_bridge::for_generated::byteorder::{
         NativeEndian, ReadBytesExt, WriteBytesExt,
     };
-    use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
+    use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
     use flutter_rust_bridge::{Handler, IntoIntoDart};
 
     // Section: boilerplate

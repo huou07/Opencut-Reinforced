@@ -501,6 +501,7 @@ class RustProjectGateway implements ProjectGateway {
         hueRotateDegreesMilli: settings.hueRotateDegreesMilli,
         bypassedEffects: settings.effectBypassedMask,
         effectStack: Uint8List.fromList(settings.effectStack),
+        updateEffectStack: settings.updateEffectStack,
         transitionIn: _projectTransition(settings.transitionInKind),
         transitionInDuration: _projectRationalTime(
           settings.transitionInDuration,
@@ -534,6 +535,7 @@ class RustProjectGateway implements ProjectGateway {
       clipId: clipId,
       settings: rust.ProjectTimelineVisualSettingsView(
         effectStack: Uint8List.fromList(settings.effectStack),
+        updateEffectStack: settings.updateEffectStack,
         effectBypassedMask: settings.bypassedEffects,
         updateEffectBypass: settings.updateEffectBypass,
         xMilliCanvas: settings.xMilliCanvas,

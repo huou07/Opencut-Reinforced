@@ -1411,6 +1411,13 @@ class ProjectTimelineVisualSettingsView {
   /// which effect, and a wrong guess switches off a grade nobody asked about.
   final Uint8List effectStack;
 
+  /// Whether an update writes `effect_stack` as the clip's whole stack.
+  ///
+  /// Writing it whole is the only way to say "in this order" or "without that
+  /// one": the per-kind flags can change values and add, never reorder or
+  /// remove.
+  final bool updateEffectStack;
+
   /// One bit per entry of `effect_stack`, set when that entry is switched off.
   final int effectBypassedMask;
   final bool updateEffectBypass;
@@ -1484,6 +1491,7 @@ class ProjectTimelineVisualSettingsView {
     required this.posterizeLevels,
     required this.hueRotateDegreesMilli,
     required this.effectStack,
+    required this.updateEffectStack,
     required this.effectBypassedMask,
     required this.updateEffectBypass,
     required this.updateBrightness,
@@ -1554,6 +1562,7 @@ class ProjectTimelineVisualSettingsView {
       posterizeLevels.hashCode ^
       hueRotateDegreesMilli.hashCode ^
       effectStack.hashCode ^
+      updateEffectStack.hashCode ^
       effectBypassedMask.hashCode ^
       updateEffectBypass.hashCode ^
       updateBrightness.hashCode ^
@@ -1626,6 +1635,7 @@ class ProjectTimelineVisualSettingsView {
           posterizeLevels == other.posterizeLevels &&
           hueRotateDegreesMilli == other.hueRotateDegreesMilli &&
           effectStack == other.effectStack &&
+          updateEffectStack == other.updateEffectStack &&
           effectBypassedMask == other.effectBypassedMask &&
           updateEffectBypass == other.updateEffectBypass &&
           updateBrightness == other.updateBrightness &&

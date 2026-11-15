@@ -1,0 +1,261 @@
+{
+  "name": "effect-stack-order",
+  "harness": "or_ui",
+  "description": "Adds brightness and contrast, moves contrast in front of brightness, applies and saves, then removes brightness and saves again. Each stage reads the saved project, because removal and reorder are the two arrangements the per-kind value fields cannot express: a journey that only read labels would pass while the file kept the old stack.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "budget_ms": 600000,
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Stack order"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Import a video",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 800
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-visual-brightness"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -260,
+      "steps": 16
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "inspector-visual-brightness"
+      },
+      "value": "10"
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-visual-contrast"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -200,
+      "steps": 10
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "inspector-visual-contrast"
+      },
+      "value": "20"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-visual-apply"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "expect_absent",
+      "key": "inspector-error"
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-effect-row-2"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -240,
+      "steps": 16
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-effect-up-2"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 600
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-visual-apply"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_absent",
+      "key": "inspector-error"
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.effects.0.kind",
+      "value": "contrast"
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.effects.1.kind",
+      "value": "brightness"
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.effects.1.value.amount_milli",
+      "value": 100
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-effect-row-1"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -240,
+      "steps": 14
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-effect-remove-1"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 600
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-visual-apply"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "expect_absent",
+      "key": "inspector-error"
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "stack-after"
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.effects.0.kind",
+      "value": "contrast"
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.effects.1",
+      "absent": true
+    }
+  ],
+  "hosts": [
+    "macos",
+    "linux",
+    "windows"
+  ]
+}

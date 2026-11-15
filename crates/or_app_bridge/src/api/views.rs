@@ -598,6 +598,12 @@ pub struct ProjectTimelineVisualSettingsView {
     /// travels with the mask. Without this the UI could only guess which bit is
     /// which effect, and a wrong guess switches off a grade nobody asked about.
     pub effect_stack: Vec<u8>,
+    /// Whether an update writes `effect_stack` as the clip's whole stack.
+    ///
+    /// Writing it whole is the only way to say "in this order" or "without that
+    /// one": the per-kind flags can change values and add, never reorder or
+    /// remove.
+    pub update_effect_stack: bool,
     /// One bit per entry of `effect_stack`, set when that entry is switched off.
     pub effect_bypassed_mask: u32,
     pub update_effect_bypass: bool,

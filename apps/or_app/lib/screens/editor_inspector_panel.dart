@@ -227,6 +227,9 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// bypass mask is an index into this, so the inspector cannot offer a toggle
   /// without it.
   List<int> _effectStack = const [];
+  /// Whether this apply writes the whole effect stack, which a reorder or a
+  /// removal needs because the per-kind values cannot express either.
+  bool _updateEffectStack = false;
   /// The EQ and compressor the panel will write, or null for none. Kept as
   /// whole values so a field the panel does not show cannot be reset by a
   /// field it does.
@@ -536,6 +539,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _bypassedEffects = settings.bypassedEffects;
     _effectStack = settings.effectStack;
     _updateEffectBypass = false;
+    _updateEffectStack = false;
     _updateTransitionIn = false;
     _updateTransitionOut = false;
     _blend = settings.blend;
@@ -725,6 +729,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       modifiedEffects: Set.unmodifiable(_modifiedEffects),
       bypassedEffects: _bypassedEffects,
       updateEffectBypass: _updateEffectBypass,
+      effectStack: List.unmodifiable(_effectStack),
+      updateEffectStack: _updateEffectStack,
       updateTransitionIn: _updateTransitionIn,
       updateTransitionOut: _updateTransitionOut,
       audio: audio,
@@ -1289,6 +1295,44 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// The switch flips one bit of the mask and marks the mask modified, so a
   /// bypass never rewrites the stack: every parameter and every position stays
   /// where the person put it, which is what makes an A/B comparison reversible.
+  /// Swaps two entries of the stack and raises the whole-stack flag.
+  ///
+  /// The bypass mask is a bit per *position*, so a move has to carry the bits
+  /// with their effects: swapping two entries and leaving the mask alone would
+  /// silently switch the other one off. The two bits are swapped here and both
+  /// flags are raised, so one Apply states the new order and the new mask.
+  void _moveEffect(int from, int to) {
+    if (to < 0 || to >= _effectStack.length) return;
+    setState(() {
+      final stack = [..._effectStack];
+      final moved = stack.removeAt(from);
+      stack.insert(to, moved);
+      _effectStack = stack;
+      final fromBit = (_bypassedEffects >> from) & 1;
+      final toBit = (_bypassedEffects >> to) & 1;
+      var mask = _bypassedEffects & ~(1 << from) & ~(1 << to);
+      mask |= toBit << from;
+      mask |= fromBit << to;
+      _bypassedEffects = mask;
+      _updateEffectBypass = true;
+      _updateEffectStack = true;
+    });
+  }
+
+  /// Removes one entry and shifts the bypass bits above it down, so the effects
+  /// that were switched off stay switched off.
+  void _removeEffect(int index) {
+    setState(() {
+      final stack = [..._effectStack]..removeAt(index);
+      final low = _bypassedEffects & ((1 << index) - 1);
+      final high = _bypassedEffects >> (index + 1);
+      _effectStack = stack;
+      _bypassedEffects = low | (high << index);
+      _updateEffectBypass = true;
+      _updateEffectStack = true;
+    });
+  }
+
   Widget _bypassRow() {
     final labels = {
       1: 'Brightness',
@@ -1341,6 +1385,36 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   fontSize: OrType.tinySize,
                 ),
               ),
+              IconButton(
+                key: ValueKey('inspector-effect-up-$kind'),
+                tooltip: 'Move earlier',
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                iconSize: 16,
+                color: OrColors.textMuted,
+                onPressed:
+                    widget.busy || _saving || _loading || widget.trackLocked ||
+                        index == 0
+                    ? null
+                    : () => _moveEffect(index, index - 1),
+                icon: const Icon(Icons.arrow_upward),
+              ),
+              IconButton(
+                key: ValueKey('inspector-effect-down-$kind'),
+                tooltip: 'Move later',
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                iconSize: 16,
+                color: OrColors.textMuted,
+                onPressed:
+                    widget.busy || _saving || _loading || widget.trackLocked ||
+                        index == _effectStack.length - 1
+                    ? null
+                    : () => _moveEffect(index, index + 1),
+                icon: const Icon(Icons.arrow_downward),
+              ),
               Switch(
                 key: ValueKey('inspector-effect-bypass-$kind'),
                 value: _bypassBitSet(index),
@@ -1353,6 +1427,19 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                             : _bypassedEffects & ~(1 << index);
                         _updateEffectBypass = true;
                       }),
+              ),
+              IconButton(
+                key: ValueKey('inspector-effect-remove-$kind'),
+                tooltip: 'Remove this effect',
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                iconSize: 16,
+                color: OrColors.textMuted,
+                onPressed: widget.busy || _saving || _loading || widget.trackLocked
+                    ? null
+                    : () => _removeEffect(index),
+                icon: const Icon(Icons.close),
               ),
             ],
           ),

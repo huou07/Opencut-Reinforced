@@ -1,10 +1,10 @@
 //! Timeline clip settings: visual, audio, playback speed, reverse and freeze.
 
 use super::project::*;
-use or_core::{CompressorSettings, EqSettings,
-    AudioSettings, BlendMode, ChromaKey, ClipContent, ClipSettings, CommandEnvelope, Crop, Mask,
-    MaskShape, Opacity, ProjectId, ProjectInstanceId, ProjectRevision, RationalRate,
-    TimelineClipState, TrackKind, Transform, VisualSettings,
+use or_core::{
+    AudioSettings, BlendMode, ChromaKey, ClipContent, ClipSettings, CommandEnvelope,
+    CompressorSettings, Crop, EqSettings, Mask, MaskShape, Opacity, ProjectId, ProjectInstanceId,
+    ProjectRevision, RationalRate, TimelineClipState, TrackKind, Transform, VisualSettings,
 };
 
 impl ProjectHostHandle {
@@ -128,7 +128,10 @@ impl ProjectHostHandle {
             visual.chroma_key =
                 (settings.chroma_key_present && !key.removes_nothing()).then_some(key);
         }
-        visual.effects = effects_from_view(&visual.effects, &settings);
+        visual.effects = match crate::api::project::stack_from_view(&settings) {
+            Some(stack) => stack,
+            None => effects_from_view(&visual.effects, &settings),
+        };
         if settings.update_effect_bypass {
             // The mask is written whole and then trimmed to the stack that
             // actually survived this update: a bypass bit past the end would
