@@ -130,6 +130,7 @@ Classification:
 | Capability | Class | Where | Notes |
 |---|---|---|---|
 | Preview/export parity lanes | EXISTING_GOOD | `or_render/tests/preview_export_parity.rs` | PSNR ≥30 dB |
+| Acceptance projects A–E with measured claims | EXISTING_GOOD | `scripts/acceptance_{compositing,cinematic,audio,code_video,full_production}.sh` | each claim proven able to fail; A/B/C/E on macOS + Debian, D on macOS (+ Debian's scene path) |
 | Export: MP4/H.264, WebM/VP9, MKV/FFV1+PCM | EXISTING_GOOD | `or_media::encoder` | hardware H.264 where present |
 | Export cancel/finalize/publish receipt | EXISTING_GOOD | fixed 2026-11-14 | |
 | Cached vs streaming audio mixer parity | EXISTING_GOOD | fixed 2026-11-15 | |
