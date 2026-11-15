@@ -11,8 +11,13 @@ project="$1"
 work="$2"
 or="$root/target/debug/or"
 
-OR_ACCEPTANCE_PROFILE=mp4 bash "$root/scripts/acceptance_audio_export.sh" "$project" "$work" >/dev/null
-cp -- "$work/export-mp4.mp4" "$work/before-edit.mp4"
+# The byte-identity claims are made on the **lossless** profile. An MP4 export is
+# lossy and its encoder may be hardware on one host and software on another, so two
+# runs of the same project can differ by a code or two at an edge — that is the
+# encoder, not the edit. FFV1 stores every pixel, so "this moment did not change"
+# is a claim the file can actually support.
+bash "$root/scripts/acceptance_audio_export.sh" "$project" "$work" >/dev/null
+cp -- "$work/export-mkv.mkv" "$work/before-edit.mkv"
 
 # Reopen through a session, the way the app does, and change one caption.
 descriptor="$work/reopen.descriptor.json"
@@ -30,8 +35,8 @@ wait "$server" 2>/dev/null || true
 
 # Export again: only the changed dependency should differ, and everything else has
 # to be identical to the first export.
-OR_ACCEPTANCE_PROFILE=mp4 bash "$root/scripts/acceptance_audio_export.sh" "$project" "$work" >/dev/null
-cp -- "$work/export-mp4.mp4" "$work/after-edit.mp4"
+bash "$root/scripts/acceptance_audio_export.sh" "$project" "$work" >/dev/null
+cp -- "$work/export-mkv.mkv" "$work/after-edit.mkv"
 
 python3 "$root/scripts/acceptance_full_production_check.py" \
-  "$work/before-edit.mp4" "$work/after-edit.mp4" "$project" "$work"
+  "$work/before-edit.mkv" "$work/after-edit.mkv" "$project" "$work"
