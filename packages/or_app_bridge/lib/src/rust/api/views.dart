@@ -1259,6 +1259,13 @@ class ProjectTimelineVisualSettingsView {
   final int cropRightBasisPoints;
   final int cropBottomBasisPoints;
   final int opacityBasisPoints;
+
+  /// How the layer composites over the picture already in the frame, as the
+  /// compositor's own code (0 normal … 9 soft light). `update_blend` decides
+  /// whether an update writes it, so a caller that only moves the picture
+  /// never resets a mode the user picked.
+  final int blendKind;
+  final bool updateBlend;
   final int brightnessAmountMilli;
   final int contrastAmountMilli;
   final int saturationAmountMilli;
@@ -1292,6 +1299,8 @@ class ProjectTimelineVisualSettingsView {
     required this.cropRightBasisPoints,
     required this.cropBottomBasisPoints,
     required this.opacityBasisPoints,
+    required this.blendKind,
+    required this.updateBlend,
     required this.brightnessAmountMilli,
     required this.contrastAmountMilli,
     required this.saturationAmountMilli,
@@ -1323,6 +1332,8 @@ class ProjectTimelineVisualSettingsView {
       cropRightBasisPoints.hashCode ^
       cropBottomBasisPoints.hashCode ^
       opacityBasisPoints.hashCode ^
+      blendKind.hashCode ^
+      updateBlend.hashCode ^
       brightnessAmountMilli.hashCode ^
       contrastAmountMilli.hashCode ^
       saturationAmountMilli.hashCode ^
@@ -1356,6 +1367,8 @@ class ProjectTimelineVisualSettingsView {
           cropRightBasisPoints == other.cropRightBasisPoints &&
           cropBottomBasisPoints == other.cropBottomBasisPoints &&
           opacityBasisPoints == other.opacityBasisPoints &&
+          blendKind == other.blendKind &&
+          updateBlend == other.updateBlend &&
           brightnessAmountMilli == other.brightnessAmountMilli &&
           contrastAmountMilli == other.contrastAmountMilli &&
           saturationAmountMilli == other.saturationAmountMilli &&

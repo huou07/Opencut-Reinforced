@@ -6,7 +6,7 @@
 //! software video layers. Native adapters own viewer presentation; full-rate
 //! frame bytes remain outside the Flutter boundary.
 
-use or_core::{Crop, EffectReference, Opacity, Transform, TransitionKind};
+use or_core::{BlendMode, Crop, EffectReference, Opacity, Transform, TransitionKind};
 use or_runtime::{
     FrameAccess, FrameColorInfo, FrameDescriptor, FrameMemoryDomain, FramePixelFormat, FrameTiming,
     RenderSnapshot,
@@ -322,6 +322,10 @@ pub struct RenderDevice {
     nv12_compute_pipeline: wgpu::ComputePipeline,
     nv12_layer_bind_group_layout: wgpu::BindGroupLayout,
     nv12_layer_pipeline: wgpu::RenderPipeline,
+    /// The blend-mode pipeline: same geometry as the blit, but it samples the
+    /// accumulated picture and writes the result with blending disabled.
+    blend_bind_group_layout: wgpu::BindGroupLayout,
+    blend_pipeline: wgpu::RenderPipeline,
     /// Reusable NV12 conversion targets and readback buffers.
     ///
     /// An export renders hundreds of frames at one size. Creating two textures
@@ -481,6 +485,147 @@ fn convert(@builtin(global_invocation_id) id: vec3<u32>) {
 /// saturated colour; the encode side converts back with BT.709 and tags it, as it
 /// already did. A source that spells out BT.709 in its container needs the
 /// metadata plumbed through before this inverse can follow it.
+/// A layer composited over the picture already in the target, with a blend mode.
+///
+/// The fast path draws `Normal` layers straight into the target with hardware
+/// alpha blending and never reads the backdrop. A layer that names another mode
+/// needs the pixel underneath it, so the compositor copies the accumulated
+/// picture into a scratch target, binds it as `backdrop`, and runs this shader
+/// with blending switched off: the shader does the mode arithmetic and the
+/// source-over in one step, so the result is identical whether one layer or
+/// fifty of them used a mode.
+const BLEND_LAYER_SHADER: &str = r#"
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+
+struct LayerSettings {
+    translation_scale: vec4<f32>,
+    rotation_anchor_aspect: vec4<f32>,
+    crop: vec4<f32>,
+    opacity: vec4<f32>,
+}
+
+@group(0) @binding(0) var source: texture_2d<f32>;
+@group(0) @binding(1) var source_sampler: sampler;
+@group(0) @binding(2) var<uniform> settings: LayerSettings;
+@group(0) @binding(3) var backdrop: texture_2d<f32>;
+@group(0) @binding(4) var backdrop_sampler: sampler;
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
+    let positions = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(3.0, -1.0),
+        vec2<f32>(-1.0, 3.0),
+    );
+    let point = positions[index];
+    let anchor = vec2<f32>(
+        settings.rotation_anchor_aspect.y * 2.0 - 1.0,
+        1.0 - settings.rotation_anchor_aspect.z * 2.0,
+    );
+    let aspect = settings.rotation_anchor_aspect.w;
+    let aspect_scale = vec2<f32>(aspect, 1.0);
+    let delta = (point - anchor) * aspect_scale;
+    let scaled = delta * settings.translation_scale.zw;
+    let angle = settings.rotation_anchor_aspect.x;
+    let cosine = cos(angle);
+    let sine = sin(angle);
+    let rotated = vec2<f32>(
+        cosine * scaled.x + sine * scaled.y,
+        -sine * scaled.x + cosine * scaled.y,
+    );
+    var output: VertexOutput;
+    output.position = vec4<f32>(
+        anchor + rotated / aspect_scale + settings.translation_scale.xy,
+        0.0,
+        1.0,
+    );
+    output.uv = vec2<f32>((point.x + 1.0) * 0.5, (1.0 - point.y) * 0.5);
+    return output;
+}
+
+/// The separable blend formulas, on straight (un-premultiplied) colour.
+///
+/// `Overlay` uses the backdrop to choose between Multiply and Screen, which is
+/// what makes it different from Hard Light; `Add` clamps, because a summed
+/// channel above 1.0 has nowhere to go in an 8-bit target.
+fn blend_channel(mode: u32, base: f32, blend: f32) -> f32 {
+    if (mode == 1u) {
+        return base * blend;
+    }
+    if (mode == 2u) {
+        return base + blend - base * blend;
+    }
+    if (mode == 3u) {
+        if (base <= 0.5) {
+            return 2.0 * base * blend;
+        }
+        return 1.0 - 2.0 * (1.0 - base) * (1.0 - blend);
+    }
+    if (mode == 4u) {
+        return min(base + blend, 1.0);
+    }
+    if (mode == 5u) {
+        return min(base, blend);
+    }
+    if (mode == 6u) {
+        return max(base, blend);
+    }
+    if (mode == 7u) {
+        return abs(base - blend);
+    }
+    // Hard Light is Overlay with the roles swapped: the layer above decides
+    // which half of the formula applies.
+    if (mode == 8u) {
+        if (blend <= 0.5) {
+            return 2.0 * base * blend;
+        }
+        return base + (2.0 * blend - 1.0) - base * (2.0 * blend - 1.0);
+    }
+    // Soft Light is the W3C formula: a gentle, continuous version of Overlay
+    // with no hard switch at the midpoint.
+    if (mode == 9u) {
+        if (blend <= 0.5) {
+            return base - (1.0 - 2.0 * blend) * base * (1.0 - base);
+        }
+        let d = select(
+            ((16.0 * base - 12.0) * base + 4.0) * base,
+            sqrt(base),
+            base > 0.25,
+        );
+        return base + (2.0 * blend - 1.0) * (d - base);
+    }
+    return blend;
+}
+
+@fragment
+fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    let crop_size = vec2<f32>(1.0) - settings.crop.xy - settings.crop.zw;
+    let source_uv = settings.crop.xy + input.uv * crop_size;
+    var layer = textureSample(source, source_sampler, source_uv);
+    layer.a *= settings.opacity.x;
+    // `textureLoad` on the pixel the fragment covers, not a filtered sample at
+    // the pixel corner: a linear tap there averages the 2x2 neighbourhood, so a
+    // Multiply read a blurred backdrop (a self-multiply measured 121 where the
+    // arithmetic says 79.7). The backdrop is the same size as the target, so
+    // the fragment's own coordinate is the exact texel.
+    let base = textureLoad(backdrop, vec2<i32>(i32(input.position.x), i32(input.position.y)), 0);
+    let mode = u32(settings.opacity.y + 0.5);
+    if (mode == 0u) {
+        return layer + base * (1.0 - layer.a);
+    }
+    let blend_rgb = vec3<f32>(
+        blend_channel(mode, base.r, layer.r),
+        blend_channel(mode, base.g, layer.g),
+        blend_channel(mode, base.b, layer.b),
+    );
+    let blended = mix(layer.rgb, blend_rgb, base.a);
+    return vec4<f32>(blended, 1.0) * layer.a + base * (1.0 - layer.a);
+}
+"#;
+
 const NV12_LAYER_SHADER: &str = r#"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -975,6 +1120,95 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             cache: None,
         });
 
+        // The blend pipeline copies the RGBA layout and adds the backdrop the
+        // fragment stage samples. Blending is off because the shader does the
+        // composite itself; leaving hardware alpha blending on would apply the
+        // source-over a second time.
+        let blend_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("or_render.blend_layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+        let blend_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("or_render.blend_layer"),
+            source: wgpu::ShaderSource::Wgsl(BLEND_LAYER_SHADER.into()),
+        });
+        let blend_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("or_render.blend_pipeline_layout"),
+                bind_group_layouts: &[&blend_bind_group_layout],
+                push_constant_ranges: &[],
+            });
+        let blend_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("or_render.blend_pipeline"),
+            layout: Some(&blend_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &blend_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &blend_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    // The shader composites; hardware blending must not.
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
         crate::trace::record_at("rd_nv12_layer", trace_init.take());
         Ok(Self {
             _instance: instance,
@@ -991,6 +1225,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             nv12_compute_pipeline,
             nv12_layer_bind_group_layout,
             nv12_layer_pipeline,
+            blend_bind_group_layout,
+            blend_pipeline,
             nv12_scratches: std::sync::Arc::new(Nv12ScratchPool::default()),
             nv12_mode: std::sync::atomic::AtomicU8::new(0),
             compositor_pool: Mutex::new(CompositorPool::default()),
@@ -1581,8 +1817,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
         let mut sources: Vec<SourceTexture> = Vec::with_capacity(layers.len() * 2);
         let mut uniforms: Vec<wgpu::Buffer> = Vec::with_capacity(layers.len());
-        let mut draws: Vec<(bool, wgpu::BindGroup, Option<LayerScissor>)> =
-            Vec::with_capacity(layers.len());
+        // One entry per layer. The source and uniform indices let a blend pass
+        // rebuild its bind group against a backdrop once every source exists.
+        let mut draws: Vec<Draw> = Vec::with_capacity(layers.len());
         crate::trace::count("compose_layers", layers.len() as u64);
         let outcome = (|| -> Result<(), RenderError> {
             let trace_upload = crate::trace::start();
@@ -1605,7 +1842,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                         contents: &layer.settings_uniform(size),
                         usage: wgpu::BufferUsages::UNIFORM,
                     });
-                let (nv12, bind_group) = match *layer {
+                let (nv12, source_index) = match *layer {
                     CompositorLayer::Rgba(rgba) => {
                         let mut source = self.checkout_source(
                             rgba.width,
@@ -1630,13 +1867,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                             );
                         }
                         source.cache_key = rgba.cache_key;
-                        let bind_group = self.create_layer_bind_group(
-                            &self.video_bind_group_layout,
-                            &source.view,
-                            &uniform,
-                        );
+                        let source_index = sources.len();
                         sources.push(source);
-                        (false, bind_group)
+                        (false, source_index)
                     }
                     CompositorLayer::Nv12(nv12) => {
                         let (chroma_width, chroma_height) = (nv12.width / 2, nv12.height / 2);
@@ -1682,67 +1915,115 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                         );
                         luma.cache_key = None;
                         chroma.cache_key = None;
-                        let bind_group =
-                            self.create_nv12_layer_bind_group(&luma.view, &chroma.view, &uniform);
+                        let source_index = sources.len();
                         sources.push(luma);
                         sources.push(chroma);
-                        (true, bind_group)
+                        (true, source_index)
                     }
                 };
+                let uniform_index = uniforms.len();
                 uniforms.push(uniform);
                 let scissor = match *layer {
                     CompositorLayer::Rgba(rgba) => rgba.scissor,
                     CompositorLayer::Nv12(_) => None,
                 };
-                draws.push((nv12, bind_group, scissor));
+                let blend = match *layer {
+                    CompositorLayer::Rgba(rgba) => rgba.blend,
+                    // An NV12 layer has no mode of its own: the YUV shader has
+                    // no backdrop binding, so there is nothing to name. A caller
+                    // that wants a mode hands the layer over as RGBA, which
+                    // `layer_wants_planes` refuses to do otherwise.
+                    CompositorLayer::Nv12(_) => BlendMode::Normal,
+                };
+                draws.push(Draw {
+                    nv12,
+                    blend,
+                    source_index,
+                    uniform_index,
+                    scissor,
+                });
             }
             crate::trace::record_at("compose_upload", trace_upload);
 
             let trace_draw = crate::trace::start();
-            let attachments = [Some(wgpu::RenderPassColorAttachment {
-                view: target_view,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(SyntheticColor::BLACK.wgpu()),
-                    store: wgpu::StoreOp::Store,
-                },
-            })];
+            // Bind groups can only be built once every source is uploaded, and a
+            // blend pass needs a fresh one per backdrop.
+            let bind_groups: Vec<wgpu::BindGroup> = draws
+                .iter()
+                .map(|draw| match draw.nv12 {
+                    false => self.create_layer_bind_group(
+                        &self.video_bind_group_layout,
+                        &sources[draw.source_index].view,
+                        &uniforms[draw.uniform_index],
+                    ),
+                    true => self.create_nv12_layer_bind_group(
+                        &sources[draw.source_index].view,
+                        &sources[draw.source_index + 1].view,
+                        &uniforms[draw.uniform_index],
+                    ),
+                })
+                .collect();
             let mut encoder = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("or_render.viewer_encoder"),
                 });
-            {
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("or_render.viewer_pass"),
-                    color_attachments: &attachments,
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                });
-                for (nv12, bind_group, scissor) in &draws {
-                    pass.set_pipeline(if *nv12 {
-                        &self.nv12_layer_pipeline
-                    } else {
-                        &self.video_pipeline
-                    });
-                    pass.set_bind_group(0, bind_group, &[]);
-                    let (x, y, width, height) = scissor
-                        .map(|(x, y, width, height)| {
-                            (
-                                x.min(size.width()),
-                                y.min(size.height()),
-                                width.min(size.width().saturating_sub(x)),
-                                height.min(size.height().saturating_sub(y)),
-                            )
-                        })
-                        .unwrap_or((0, 0, size.width(), size.height()));
-                    if width == 0 || height == 0 {
+            // A layer that names a blend mode needs the picture already under it,
+            // and a render pass cannot sample its own attachment. When any layer
+            // asks for a mode the stack accumulates in a pooled target: before a
+            // blended layer draws, the accumulation is copied into a scratch
+            // target that the shader then reads as the backdrop, and the
+            // destination loads so pixels the layer does not cover survive.
+            // A stack that names no mode still draws straight into the caller's
+            // target and pays nothing for any of this.
+            let has_blend = draws
+                .iter()
+                .any(|draw| !draw.nv12 && draw.blend != BlendMode::Normal);
+            if has_blend {
+                let accum = self.checkout_target(size)?;
+                let mut pending_start = 0_usize;
+                let mut first_clear = true;
+                for index in 0..draws.len() {
+                    if draws[index].nv12 || draws[index].blend == BlendMode::Normal {
                         continue;
                     }
-                    pass.set_scissor_rect(x, y, width, height);
-                    pass.draw(0..3, 0..1);
+                    self.draw_normal_run(
+                        &mut encoder,
+                        &accum.view,
+                        &draws[pending_start..index],
+                        &bind_groups[pending_start..index],
+                        first_clear,
+                        size,
+                    )?;
+                    first_clear = false;
+                    let scratch = self.checkout_target(size)?;
+                    self.blit_into(&mut encoder, &accum.view, &scratch.view, size);
+                    self.draw_blended_layer(
+                        &mut encoder,
+                        &accum.view,
+                        &scratch.view,
+                        &draws[index],
+                        Uploaded {
+                            sources: &sources,
+                            uniforms: &uniforms,
+                        },
+                        size,
+                    )?;
+                    self.return_target(scratch);
+                    pending_start = index + 1;
                 }
+                self.draw_normal_run(
+                    &mut encoder,
+                    &accum.view,
+                    &draws[pending_start..],
+                    &bind_groups[pending_start..],
+                    first_clear,
+                    size,
+                )?;
+                self.blit_into_loading(&mut encoder, &accum.view, target_view, size);
+                self.return_target(accum);
+            } else {
+                self.draw_normal_run(&mut encoder, target_view, &draws, &bind_groups, true, size)?;
             }
             self.queue.submit(Some(encoder.finish()));
             crate::trace::record_at("compose_draw", trace_draw);
@@ -1752,6 +2033,209 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             self.return_source(source);
         }
         outcome
+    }
+
+    /// Draws a consecutive run of `Normal` layers in one pass.
+    ///
+    /// `first_clear` is true only when this run starts the frame, so a run that
+    /// follows a blended layer loads what that layer wrote instead of wiping it.
+    fn draw_normal_run(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        draws: &[Draw],
+        bind_groups: &[wgpu::BindGroup],
+        first_clear: bool,
+        size: RenderSize,
+    ) -> Result<(), RenderError> {
+        if draws.is_empty() && !first_clear {
+            return Ok(());
+        }
+        let attachments = [Some(wgpu::RenderPassColorAttachment {
+            view,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: if first_clear {
+                    wgpu::LoadOp::Clear(SyntheticColor::BLACK.wgpu())
+                } else {
+                    wgpu::LoadOp::Load
+                },
+                store: wgpu::StoreOp::Store,
+            },
+        })];
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("or_render.viewer_pass"),
+            color_attachments: &attachments,
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        for (draw, bind_group) in draws.iter().zip(bind_groups) {
+            pass.set_pipeline(if draw.nv12 {
+                &self.nv12_layer_pipeline
+            } else {
+                &self.video_pipeline
+            });
+            pass.set_bind_group(0, bind_group, &[]);
+            let Some((x, y, width, height)) = clamped_scissor(draw.scissor, size) else {
+                continue;
+            };
+            pass.set_scissor_rect(x, y, width, height);
+            pass.draw(0..3, 0..1);
+        }
+        Ok(())
+    }
+
+    /// Draws one layer that names a blend mode over `backdrop`.
+    ///
+    /// The destination loads what it already holds, so pixels outside the
+    /// layer's scissor and footprint survive; the shader writes inside them.
+    fn draw_blended_layer(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        backdrop: &wgpu::TextureView,
+        draw: &Draw,
+        uploaded: Uploaded<'_>,
+        size: RenderSize,
+    ) -> Result<(), RenderError> {
+        let Some((x, y, width, height)) = clamped_scissor(draw.scissor, size) else {
+            return Ok(());
+        };
+        let bind_group = self.create_blend_bind_group(backdrop, draw, uploaded);
+        let attachments = [Some(wgpu::RenderPassColorAttachment {
+            view,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Load,
+                store: wgpu::StoreOp::Store,
+            },
+        })];
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("or_render.viewer_blend_pass"),
+            color_attachments: &attachments,
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(&self.blend_pipeline);
+        pass.set_bind_group(0, &bind_group, &[]);
+        pass.set_scissor_rect(x, y, width, height);
+        pass.draw(0..3, 0..1);
+        Ok(())
+    }
+
+    /// Builds the blend bind group: the layer's own source, sampler and uniform,
+    /// plus the backdrop texture the fragment stage reads.
+    fn create_blend_bind_group(
+        &self,
+        backdrop: &wgpu::TextureView,
+        draw: &Draw,
+        uploaded: Uploaded<'_>,
+    ) -> wgpu::BindGroup {
+        let source = &uploaded.sources[draw.source_index];
+        let uniform = &uploaded.uniforms[draw.uniform_index];
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("or_render.blend_layer"),
+            layout: &self.blend_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&source.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.video_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(backdrop),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&self.video_sampler),
+                },
+            ],
+        })
+    }
+
+    /// Draws `source` over all of `view` and clears what it does not cover.
+    fn blit_into(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        source: &wgpu::TextureView,
+        view: &wgpu::TextureView,
+        size: RenderSize,
+    ) {
+        self.blit_pass(
+            encoder,
+            source,
+            view,
+            size,
+            wgpu::LoadOp::Clear(SyntheticColor::BLACK.wgpu()),
+        );
+    }
+
+    /// Draws `source` over `view`, keeping what `view` already holds.
+    fn blit_into_loading(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        source: &wgpu::TextureView,
+        view: &wgpu::TextureView,
+        size: RenderSize,
+    ) {
+        self.blit_pass(encoder, source, view, size, wgpu::LoadOp::Load);
+    }
+
+    fn blit_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        source: &wgpu::TextureView,
+        view: &wgpu::TextureView,
+        size: RenderSize,
+        load: wgpu::LoadOp<wgpu::Color>,
+    ) {
+        // A blit copies the accumulated frame, so nothing about the layer
+        // settings may move, crop or fade it: identity transform, no crop, full
+        // opacity, Normal mode.
+        let uniform = layer_settings_uniform(
+            Transform::IDENTITY,
+            Crop::NONE,
+            Opacity::OPAQUE,
+            BlendMode::Normal,
+            size,
+        );
+        let buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("or_render.blit_settings"),
+                contents: &uniform,
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let bind_group =
+            self.create_layer_bind_group(&self.video_bind_group_layout, source, &buffer);
+        let attachments = [Some(wgpu::RenderPassColorAttachment {
+            view,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load,
+                store: wgpu::StoreOp::Store,
+            },
+        })];
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("or_render.viewer_blit_pass"),
+            color_attachments: &attachments,
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(&self.video_pipeline);
+        pass.set_bind_group(0, &bind_group, &[]);
+        pass.draw(0..3, 0..1);
     }
 
     fn create_layer_bind_group(
@@ -1835,8 +2319,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
+            // COPY_DST because a blend-mode layer seeds its destination with a
+            // copy of the accumulated picture before it draws over it.
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST
                 | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
@@ -2620,12 +3107,22 @@ impl CompositorLayer<'_> {
 
     fn settings_uniform(self, size: RenderSize) -> [u8; 64] {
         match self {
-            Self::Rgba(layer) => {
-                layer_settings_uniform(layer.transform, layer.crop, layer.opacity, size)
-            }
-            Self::Nv12(layer) => {
-                layer_settings_uniform(layer.transform, layer.crop, layer.opacity, size)
-            }
+            Self::Rgba(layer) => layer_settings_uniform(
+                layer.transform,
+                layer.crop,
+                layer.opacity,
+                layer.blend,
+                size,
+            ),
+            // NV12 layers never blend: they are video sources composited with
+            // source-over, and the plane path has no backdrop to read.
+            Self::Nv12(layer) => layer_settings_uniform(
+                layer.transform,
+                layer.crop,
+                layer.opacity,
+                BlendMode::Normal,
+                size,
+            ),
         }
     }
 
@@ -2638,6 +3135,43 @@ impl CompositorLayer<'_> {
 }
 
 /// A compositor target texture kept alive between frames of the same size.
+/// Everything a layer uploaded for the draw phase.
+///
+/// Sources and uniforms are indexed by `Draw`; a blend pass rebuilds its bind
+/// group from them because it also binds the backdrop.
+struct Uploaded<'a> {
+    sources: &'a [SourceTexture],
+    uniforms: &'a [wgpu::Buffer],
+}
+
+/// One layer queued for the draw phase.
+///
+/// The bind group is built after every source is uploaded, because a blend pass
+/// needs a second group that also binds the backdrop.
+struct Draw {
+    nv12: bool,
+    blend: BlendMode,
+    source_index: usize,
+    uniform_index: usize,
+    scissor: Option<LayerScissor>,
+}
+
+/// Clamps a layer's scissor to the frame, or `None` when it covers nothing.
+fn clamped_scissor(
+    scissor: Option<LayerScissor>,
+    size: RenderSize,
+) -> Option<(u32, u32, u32, u32)> {
+    let (x, y, width, height) = scissor.unwrap_or((0, 0, size.width(), size.height()));
+    let x = x.min(size.width());
+    let y = y.min(size.height());
+    let width = width.min(size.width().saturating_sub(x));
+    let height = height.min(size.height().saturating_sub(y));
+    if width == 0 || height == 0 {
+        return None;
+    }
+    Some((x, y, width, height))
+}
+
 struct TargetTexture {
     width: u32,
     height: u32,
@@ -2711,6 +3245,10 @@ pub struct RgbaVideoLayer<'a> {
     transform: Transform,
     crop: Crop,
     opacity: Opacity,
+    /// How this layer combines with the picture under it. `Normal` keeps the
+    /// hardware alpha-blend fast path; every other mode needs the backdrop, so
+    /// the compositor takes the two-pass route for that layer.
+    blend: BlendMode,
     /// Identifies pixels the caller already knows are unchanged since the last
     /// frame, so the compositor can skip re-uploading them (a static title, for
     /// example, is 8 MB of RGBA at 1080p that would otherwise cross the bus
@@ -2971,6 +3509,7 @@ impl<'a> RgbaVideoLayer<'a> {
             transform: Transform::IDENTITY,
             crop: Crop::NONE,
             opacity: Opacity::OPAQUE,
+            blend: BlendMode::Normal,
             cache_key: None,
             scissor: None,
         };
@@ -2992,6 +3531,13 @@ impl<'a> RgbaVideoLayer<'a> {
     #[must_use]
     pub const fn with_cache_key(mut self, key: u64) -> Self {
         self.cache_key = Some(key);
+        self
+    }
+
+    /// Combines this layer with the picture under it using `blend`.
+    #[must_use]
+    pub const fn with_blend(mut self, blend: BlendMode) -> Self {
+        self.blend = blend;
         self
     }
 
@@ -3176,6 +3722,7 @@ fn layer_settings_uniform(
     transform: Transform,
     crop: Crop,
     opacity: Opacity,
+    blend: BlendMode,
     size: RenderSize,
 ) -> [u8; 64] {
     let angle = (transform.rotation_milli_degrees as f32 / 1_000.0).to_radians();
@@ -3193,7 +3740,7 @@ fn layer_settings_uniform(
         crop.right_basis_points as f32 / 10_000.0,
         crop.bottom_basis_points as f32 / 10_000.0,
         opacity.basis_points as f32 / 10_000.0,
-        0.0,
+        blend.shader_code() as f32,
         0.0,
         0.0,
     ];

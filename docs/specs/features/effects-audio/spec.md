@@ -58,6 +58,15 @@ CLI without a second code path.
   (≤128 000 milli radius), `CrossDissolve`, `FadeThroughBlack` and `Wipe`. At most
   16 effects per clip (`MAX_CLIP_EFFECTS`). An effect reference is never an
   arbitrary shader or script.
+- **R3a** A clip's compositing mode is a closed, typed set — `Normal`,
+  `Multiply`, `Screen`, `Overlay`, `Add`, `Darken`, `Lighten`, `Difference`,
+  `HardLight`, `SoftLight` — carried as `VisualSettings::blend`, defaulting to
+  `Normal` and omitted from the file when it is. It decides how the layer
+  composites over the picture already in the frame, so it is evaluated by the
+  compositor, not by any per-clip effect: the layer must reach the compositor as
+  RGBA with the backdrop bound, and the shortcuts that hand back a source frame
+  untouched must refuse a layer that names a mode. A mode that falls back to
+  `Normal` in preview or in export is a wrong result, not a degraded one.
 - **R4** A transition duration is positive and no longer than the clip; a
   transition that cannot fit is rejected by validation.
 - **R5** Animation is per channel: opacity, x, y, scale x, scale y, rotation.
@@ -151,9 +160,13 @@ CLI without a second code path.
 
 ## Data model and invariants
 
-- `VisualSettings { transform, crop, opacity, animation, effects,
+- `VisualSettings { transform, crop, opacity, blend, animation, effects,
   transition_in, transition_out, audio }`; `AudioSettings { gain_millidecibels,
   pan_basis_points, fade_in, fade_out, noise_reduction_decibels }`.
+- `blend` is `BlendMode`, whose variants map to a stable wire name and to the
+  compositor's own code (`Normal` 0 … `SoftLight` 9). The bridge carries that
+  code plus an `update_blend` flag, so a caller that only moves the picture never
+  rewrites the mode.
 - A visual clip carries the audio of its own media; text and caption clips never
   contribute audio and keep the default settings.
 - Fade times are non-negative and fit inside the clip.
@@ -166,8 +179,13 @@ CLI without a second code path.
 
 - `or_core` owns the values, bounds and validation, and the duck command. It must
   not depend on the renderer or on FFmpeg.
-- `or_render` applies transform, crop, opacity, effects and transitions at
-  composition time and samples animation through `ClipAnimation::sample`.
+- `or_render` applies transform, crop, opacity, blend, effects and transitions
+  at composition time and samples animation through `ClipAnimation::sample`.
+  A `Normal` stack draws straight into the target with hardware alpha blending;
+  a stack holding any other mode accumulates in a pooled target and, before each
+  blended layer, copies the accumulation so the shader can read it as the
+  backdrop. That shader composites itself and the pass therefore runs with
+  hardware blending off. An all-`Normal` stack pays nothing for this.
 - `or_audio` owns gain, pan, fades and `NoiseGate`; `or_app_bridge` owns the
   streaming mixer that keeps gate state per clip across blocks.
 - `or_cli` exposes `timeline set-clip-visual`, `set-clip-audio`,
@@ -247,6 +265,17 @@ CLI without a second code path.
   whose decoded audio exceeds the cache budget, which is why the gate defect above
   survived a release. Measured at `101d1f15` on a gated three-second project, the
   decoded audio hashes are identical.
+- **AC15** A clip's blend mode is what the compositor draws: at full opacity the
+  composed pixel is the mode's formula on the backdrop and the layer, within one
+  8-bit step; a mode above a half-transparent layer mixes by that alpha; a mode
+  in the middle of a stack reads the layers under it and does not disturb the ones
+  above; and the RGBA and NV12 readbacks agree on that picture within 30 dB. A
+  mode that behaves as `Normal` fails these, which is the failure that matters:
+  the arithmetic is visible in the file, not just in the widget.
+- **AC16** A layer that names a blend mode never takes a shortcut that returns a
+  source frame untouched — not the covering-clip fast path and not the NV12
+  layer path, whose shader has no backdrop binding. Preview and export both
+  decode such a layer as RGBA and composite it.
 - **AC14** A blur covers the same share of the frame at any render size: a 4 px
   radius on a 320-wide canvas and on a 160-wide canvas leaves ramps of the same
   length *relative to the frame*, and the half-size render uses the smaller
@@ -282,12 +311,14 @@ CLI without a second code path.
 | AC10 | `crates/or_audio/src/lib.rs::a_gate_keeps_a_sustained_tone_and_quiets_hiss_under_a_burst`, `::a_gate_holds_a_hiss_tail_down_for_seconds_after_a_burst`, `::a_gate_leaves_a_steady_tone_alone`; recorded export measurement in [effects-audio.md](../../../features/effects-audio.md) (−24.09 → −24.09 dBFS tone, −51.4 → −66.3 dBFS hiss) | unit + measured |
 | AC11 | `crates/or_app_bridge/src/preview.rs::the_streaming_export_keeps_one_noise_gate_across_audio_blocks` (one map across 30 mixer calls against a fresh map per call, real decoded WAV) | unit |
 | AC12 | `crates/or_app_bridge/src/preview.rs::the_export_pre_decodes_its_audio_unless_asked_otherwise`; `OR_EXPORT_AUDIO=streaming` with `export_project_benchmark` on a gated project, decoded audio hashes compared | unit + measurement |
+| AC15 | `crates/or_render/tests/blend_modes.rs` (ten modes on real pixels: `::normal_replaces_the_picture_under_it`, `::multiply_darkens_by_the_layer_above`, `::screen_brightens_with_the_layer_above`, `::overlay_switches_on_the_backdrop`, `::add_clamps_at_white`, `::darken_and_lighten_pick_per_channel`, `::difference_is_the_absolute_gap`, `::a_half_opacity_layer_only_half_applies_its_mode`, `::a_blended_layer_reads_the_layers_under_it_in_order`, `::an_all_normal_stack_is_unchanged`); `crates/or_render/tests/preview_export_parity.rs::a_blended_layer_is_the_same_picture_in_both_output_layouts` | integration |
+| AC16 | `crates/or_app_bridge/src/preview.rs::a_blended_layer_never_takes_the_direct_path`, `::a_normal_layer_still_takes_the_direct_path` | unit |
 | AC13 | `crates/or_app_bridge/src/preview.rs::a_reversed_video_clip_drops_its_own_soundtrack_from_the_program` (a clip with sound loses it when reversed and gets it back when played forwards), `::a_reversed_audio_clip_is_silent`, `::undoing_a_reverse_restores_the_soundtrack`; `apps/or_app/test/widget_test.dart::reversing a clip with sound asks before it silences it` (dialog present, `reversedCalls` still 0 before it, cancel leaves the switch off), `::a clip with no sound reverses without asking`; `scripts/ui_scenarios/reverse-audio.json` | unit + widget + journey |
 
-Recorded test gaps: no automated check yet compares a *transition* between
-preview and export (a typed effect and a size-scaled caption composition are
-covered); no CPU-cost measurement of keyframe sampling under load; no Debian or
-Windows noise-gate run.
+Recorded test gaps: no CPU-cost measurement of keyframe sampling under load; no
+Debian or Windows noise-gate run. The transition parity gap recorded here was
+closed on 2026-11-14 by
+`crates/or_render/tests/preview_export_parity.rs::a_transitioned_layer_is_the_same_picture_in_both_output_layouts`.
 
 ## Non-goals and rejected alternatives
 

@@ -205,6 +205,9 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   final Set<ProjectTimelineEffectKind> _modifiedEffects = {};
   bool _updateTransitionIn = false;
   bool _updateTransitionOut = false;
+  /// The mode the inspector will write. It starts as whatever the clip holds,
+  /// so a cosmetic edit elsewhere never silently resets it.
+  ProjectTimelineBlend _blend = ProjectTimelineBlend.normal;
 
   @override
   void initState() {
@@ -262,6 +265,43 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
           backgroundColor: OrColors.backgroundRaised,
           side: const BorderSide(color: OrColors.border),
           onPressed: () => onPick(id),
+        ),
+    ],
+  );
+
+  /// The compositing mode, as a wrapped row of chips.
+  ///
+  /// A dropdown would hide the alternative modes behind a tap, and this is the
+  /// one control that changes how every layer above this one looks, so the
+  /// choices stay visible. The selected chip carries the clip's current mode.
+  Widget _blendPicker() => Wrap(
+    spacing: OrSpacing.x1,
+    runSpacing: OrSpacing.x1,
+    children: [
+      for (final mode in ProjectTimelineBlend.values)
+        ChoiceChip(
+          key: ValueKey('inspector-blend-${mode.wireName}'),
+          label: Text(
+            mode.label,
+            style: const TextStyle(
+              color: OrColors.textSecondary,
+              fontSize: OrType.tinySize,
+            ),
+          ),
+          selected: _blend == mode,
+          showCheckmark: false,
+          visualDensity: VisualDensity.compact,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          backgroundColor: OrColors.backgroundRaised,
+          selectedColor: OrColors.surfaceSelected,
+          labelStyle: TextStyle(
+            color: _blend == mode ? OrColors.text : OrColors.textSecondary,
+            fontSize: OrType.tinySize,
+          ),
+          side: BorderSide(
+            color: _blend == mode ? OrColors.selection : OrColors.border,
+          ),
+          onSelected: (_) => setState(() => _blend = mode),
         ),
     ],
   );
@@ -417,6 +457,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _modifiedEffects.clear();
     _updateTransitionIn = false;
     _updateTransitionOut = false;
+    _blend = settings.blend;
   }
 
   void _writeAudioSettings(ProjectTimelineAudioSettings settings) {
@@ -522,6 +563,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       cropRightBasisPoints: cropRight,
       cropBottomBasisPoints: cropBottom,
       opacityBasisPoints: opacity,
+      blend: _blend,
       brightnessAmountMilli: brightness,
       contrastAmountMilli: contrast,
       saturationAmountMilli: saturation,
@@ -1494,6 +1536,17 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   ),
                   const SizedBox(height: OrSpacing.x1),
                   _numberField('opacity', 'Opacity (%)', signed: false),
+                  const SizedBox(height: OrSpacing.x3),
+                  Text(
+                    'BLEND',
+                    style: TextStyle(
+                      color: OrColors.textMuted,
+                      fontSize: OrType.tinySize,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  _blendPicker(),
                   const SizedBox(height: OrSpacing.x3),
                   Text(
                     'EFFECTS',

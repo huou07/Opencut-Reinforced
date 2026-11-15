@@ -527,6 +527,126 @@ impl Default for Transform {
     }
 }
 
+/// How a layer combines with the picture already composited under it.
+///
+/// The set is closed and typed for the same reason the effect set is: a blend
+/// mode is a fixed formula the compositor implements once, not a shader a
+/// project can name. `Normal` is premultiplied source-over, which is what every
+/// layer did before blend modes existed, so a project that never chooses one
+/// composites exactly as it did.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub enum BlendMode {
+    #[default]
+    #[serde(rename = "normal")]
+    Normal,
+    #[serde(rename = "multiply")]
+    Multiply,
+    #[serde(rename = "screen")]
+    Screen,
+    #[serde(rename = "overlay")]
+    Overlay,
+    #[serde(rename = "add")]
+    Add,
+    #[serde(rename = "darken")]
+    Darken,
+    #[serde(rename = "lighten")]
+    Lighten,
+    #[serde(rename = "difference")]
+    Difference,
+    #[serde(rename = "hard_light")]
+    HardLight,
+    #[serde(rename = "soft_light")]
+    SoftLight,
+}
+
+impl BlendMode {
+    /// The mode's stable wire name, which is also what the CLI and MCP accept.
+    pub const fn wire_name(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Multiply => "multiply",
+            Self::Screen => "screen",
+            Self::Overlay => "overlay",
+            Self::Add => "add",
+            Self::Darken => "darken",
+            Self::Lighten => "lighten",
+            Self::Difference => "difference",
+            Self::HardLight => "hard_light",
+            Self::SoftLight => "soft_light",
+        }
+    }
+
+    /// The numeric code the compositor's uniform carries.
+    ///
+    /// The shader's `switch` and this list must stay in step; the renderer's
+    /// parity test computes each mode on the CPU and compares the pixels, so a
+    /// mismatch is a failing test rather than a silent wrong picture.
+    pub const fn shader_code(self) -> u32 {
+        match self {
+            Self::Normal => 0,
+            Self::Multiply => 1,
+            Self::Screen => 2,
+            Self::Overlay => 3,
+            Self::Add => 4,
+            Self::Darken => 5,
+            Self::Lighten => 6,
+            Self::Difference => 7,
+            Self::HardLight => 8,
+            Self::SoftLight => 9,
+        }
+    }
+
+    /// The mode a compositor code names, or `None` when the code is not one.
+    ///
+    /// The bridge and the shader share `shader_code`, so this is the inverse the
+    /// UI uses to read a saved project back.
+    pub const fn from_shader_code(code: u8) -> Option<Self> {
+        Some(match code {
+            0 => Self::Normal,
+            1 => Self::Multiply,
+            2 => Self::Screen,
+            3 => Self::Overlay,
+            4 => Self::Add,
+            5 => Self::Darken,
+            6 => Self::Lighten,
+            7 => Self::Difference,
+            8 => Self::HardLight,
+            9 => Self::SoftLight,
+            _ => return None,
+        })
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "normal" => Self::Normal,
+            "multiply" => Self::Multiply,
+            "screen" => Self::Screen,
+            "overlay" => Self::Overlay,
+            "add" => Self::Add,
+            "darken" => Self::Darken,
+            "lighten" => Self::Lighten,
+            "difference" => Self::Difference,
+            "hard_light" => Self::HardLight,
+            "soft_light" => Self::SoftLight,
+            _ => return None,
+        })
+    }
+
+    /// Every mode, in shader-code order.
+    pub const ALL: [Self; 10] = [
+        Self::Normal,
+        Self::Multiply,
+        Self::Screen,
+        Self::Overlay,
+        Self::Add,
+        Self::Darken,
+        Self::Lighten,
+        Self::Difference,
+        Self::HardLight,
+        Self::SoftLight,
+    ];
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Crop {
@@ -623,6 +743,11 @@ pub struct VisualSettings {
     pub transform: Transform,
     pub crop: Crop,
     pub opacity: Opacity,
+    /// How this layer combines with the picture under it. Omitted from the file
+    /// when it is `Normal`, so a project written before blend modes existed opens
+    /// and composites exactly as it did.
+    #[serde(default, skip_serializing_if = "blend_mode_is_default")]
+    pub blend: BlendMode,
     /// Keyframes that override the transform and opacity above for the frames
     /// they cover. Omitted from the file when unused, so a project written
     /// before animation existed opens unchanged.
@@ -636,6 +761,12 @@ pub struct VisualSettings {
     /// caption clips never contribute audio, so theirs stays at the default.
     #[serde(default)]
     pub audio: AudioSettings,
+}
+
+/// `skip_serializing_if` for the blend mode, kept free so the field can be
+/// omitted from the file without an inline closure at every use.
+fn blend_mode_is_default(mode: &BlendMode) -> bool {
+    *mode == BlendMode::Normal
 }
 
 impl TransitionReference {
@@ -709,6 +840,7 @@ impl Default for VisualSettings {
             transform: Transform::IDENTITY,
             crop: Crop::NONE,
             opacity: Opacity::OPAQUE,
+            blend: BlendMode::Normal,
             animation: ClipAnimation::default(),
             effects: Vec::new(),
             transition_in: None,

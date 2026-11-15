@@ -1,17 +1,18 @@
 use or_core::{
-    ApplicationRequest, ApplicationResponse, CaptionFileFormat, ClipAnimation, ClipContent, ClipId,
-    ClipSettings, CommandEnvelope, CommandResult, EffectReference, ExportProfile, ExportQuality,
-    ExportRequest, ExportResponse, FontIdentity, ImportedCaption, JobId, JobSnapshot, JobState,
-    Keyframe, KeyframeEasing, KeyframeTrack, MAX_TIMELINE_CLIP_PAGE_SIZE,
-    MAX_TIMELINE_MARKER_PAGE_SIZE, MarkerId, MediaId, MediaItem, MotionMaterializeRequest, Opacity,
-    OperationError, ProjectFileMediaImportError, ProjectFileMediaRelinkError, ProjectFileSession,
-    ProjectFileSessionError, QueryEnvelope, QueryResult, RationalRate, RationalTime,
-    RecoveryApplyOutcome, RecoveryConflictReason, RecoveryInspection, SequenceCanvas,
-    TextAlignment, TextBackground, TextColor, TextFormatting, TextVerticalAnchor, TextWeight,
-    TimelineClipState, TrackId, TrackKind, TrackState, TranscriptionRequest, TranscriptionResponse,
-    TransitionKind, TransitionReference, VisualSettings, apply_project_recovery, command_catalog,
-    discard_project_recovery, encode_caption_file, inspect_project_recovery, parse_caption_file,
-    prepare_media_import, query_catalog,
+    ApplicationRequest, ApplicationResponse, BlendMode, CaptionFileFormat, ClipAnimation,
+    ClipContent, ClipId, ClipSettings, CommandEnvelope, CommandResult, EffectReference,
+    ExportProfile, ExportQuality, ExportRequest, ExportResponse, FontIdentity, ImportedCaption,
+    JobId, JobSnapshot, JobState, Keyframe, KeyframeEasing, KeyframeTrack,
+    MAX_TIMELINE_CLIP_PAGE_SIZE, MAX_TIMELINE_MARKER_PAGE_SIZE, MarkerId, MediaId, MediaItem,
+    MotionMaterializeRequest, Opacity, OperationError, ProjectFileMediaImportError,
+    ProjectFileMediaRelinkError, ProjectFileSession, ProjectFileSessionError, QueryEnvelope,
+    QueryResult, RationalRate, RationalTime, RecoveryApplyOutcome, RecoveryConflictReason,
+    RecoveryInspection, SequenceCanvas, TextAlignment, TextBackground, TextColor, TextFormatting,
+    TextVerticalAnchor, TextWeight, TimelineClipState, TrackId, TrackKind, TrackState,
+    TranscriptionRequest, TranscriptionResponse, TransitionKind, TransitionReference,
+    VisualSettings, apply_project_recovery, command_catalog, discard_project_recovery,
+    encode_caption_file, inspect_project_recovery, parse_caption_file, prepare_media_import,
+    query_catalog,
 };
 use or_ipc::{
     ApplicationSuccess, DescribeResponse, IpcErrorCode, IpcProtocolError, LocalIpcClient,
@@ -2684,6 +2685,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--blur-radius",
                     "--transition-in",
                     "--transition-out",
+                    "--blend",
                 ],
                 &[],
                 json,
@@ -2784,6 +2786,26 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                         radius_milli: value,
                     },
                 );
+            }
+            if let Some(value) = options.value("--blend") {
+                // `normal` is the identity, so it is spelled like the other
+                // "clear this" forms rather than as a ninth mode name.
+                visual.blend = match value.to_str().unwrap_or_default() {
+                    "none" | "normal" => BlendMode::Normal,
+                    name => BlendMode::parse(name).ok_or_else(|| {
+                        CliError::usage(
+                            json,
+                            format!(
+                                "--blend must be one of {} (or none)",
+                                BlendMode::ALL
+                                    .iter()
+                                    .map(|mode| mode.wire_name())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ),
+                        )
+                    })?,
+                };
             }
             if let Some(value) = options.value("--transition-in") {
                 visual.transition_in = parse_transition_reference(value, "--transition-in", json)?;

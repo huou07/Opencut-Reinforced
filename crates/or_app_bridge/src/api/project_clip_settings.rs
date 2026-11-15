@@ -2,7 +2,7 @@
 
 use super::project::*;
 use or_core::{
-    AudioSettings, ClipContent, ClipSettings, CommandEnvelope, Crop, Opacity, ProjectId,
+    AudioSettings, BlendMode, ClipContent, ClipSettings, CommandEnvelope, Crop, Opacity, ProjectId,
     ProjectInstanceId, ProjectRevision, RationalRate, TimelineClipState, TrackKind, Transform,
     VisualSettings,
 };
@@ -69,6 +69,21 @@ impl ProjectHostHandle {
         visual.opacity = Opacity {
             basis_points: settings.opacity_basis_points,
         };
+        if settings.update_blend {
+            visual.blend = match BlendMode::from_shader_code(settings.blend_kind) {
+                Some(mode) => mode,
+                None => {
+                    return action_error(ProjectBridgeError {
+                        code: "INVALID_BLEND_MODE".to_owned(),
+                        message: format!(
+                            "unknown blend mode code {}: expected 0..={}",
+                            settings.blend_kind,
+                            BlendMode::ALL.len() - 1
+                        ),
+                    });
+                }
+            };
+        }
         visual.effects = effects_from_view(&visual.effects, &settings);
         if settings.update_transition_in {
             visual.transition_in = match transition_from_view(

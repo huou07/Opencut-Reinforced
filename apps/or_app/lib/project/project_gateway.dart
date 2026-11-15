@@ -706,6 +706,7 @@ class ProjectTimelineVisualSettings {
     required this.cropRightBasisPoints,
     required this.cropBottomBasisPoints,
     required this.opacityBasisPoints,
+    this.blend = ProjectTimelineBlend.normal,
     this.brightnessAmountMilli = 0,
     this.contrastAmountMilli = 1000,
     this.saturationAmountMilli = 1000,
@@ -733,6 +734,7 @@ class ProjectTimelineVisualSettings {
     cropRightBasisPoints: 0,
     cropBottomBasisPoints: 0,
     opacityBasisPoints: 10000,
+    blend: ProjectTimelineBlend.normal,
     brightnessAmountMilli: 0,
     contrastAmountMilli: 1000,
     saturationAmountMilli: 1000,
@@ -761,6 +763,9 @@ class ProjectTimelineVisualSettings {
   final int cropRightBasisPoints;
   final int cropBottomBasisPoints;
   final int opacityBasisPoints;
+
+  /// How this layer composites over whatever is already in the frame.
+  final ProjectTimelineBlend blend;
   final int brightnessAmountMilli;
   final int contrastAmountMilli;
   final int saturationAmountMilli;
@@ -776,6 +781,46 @@ class ProjectTimelineVisualSettings {
   final Set<ProjectTimelineEffectKind> modifiedEffects;
   final bool updateTransitionIn;
   final bool updateTransitionOut;
+}
+
+/// How a layer composites over the picture already in the frame.
+///
+/// The order and the names are the wire contract: `code` is the compositor's
+/// own number, and `wireName` is what the CLI and MCP accept.
+enum ProjectTimelineBlend {
+  normal(0, 'normal'),
+  multiply(1, 'multiply'),
+  screen(2, 'screen'),
+  overlay(3, 'overlay'),
+  add(4, 'add'),
+  darken(5, 'darken'),
+  lighten(6, 'lighten'),
+  difference(7, 'difference'),
+  hardLight(8, 'hard_light'),
+  softLight(9, 'soft_light');
+
+  const ProjectTimelineBlend(this.code, this.wireName);
+
+  final int code;
+  final String wireName;
+
+  static ProjectTimelineBlend fromCode(int code) => values.firstWhere(
+    (blend) => blend.code == code,
+    orElse: () => ProjectTimelineBlend.normal,
+  );
+
+  String get label => switch (this) {
+    ProjectTimelineBlend.normal => 'Normal',
+    ProjectTimelineBlend.multiply => 'Multiply',
+    ProjectTimelineBlend.screen => 'Screen',
+    ProjectTimelineBlend.overlay => 'Overlay',
+    ProjectTimelineBlend.add => 'Add',
+    ProjectTimelineBlend.darken => 'Darken',
+    ProjectTimelineBlend.lighten => 'Lighten',
+    ProjectTimelineBlend.difference => 'Difference',
+    ProjectTimelineBlend.hardLight => 'Hard light',
+    ProjectTimelineBlend.softLight => 'Soft light',
+  };
 }
 
 enum ProjectTimelineTransition { none, crossDissolve, fadeThroughBlack, wipe }

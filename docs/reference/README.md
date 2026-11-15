@@ -1,6 +1,6 @@
 # Reference — routing
 
-Last reviewed: 2026-11-12
+Last reviewed: 2026-11-15
 
 Scope: look-up material — product inventory, measured rows, capability matrices,
 quality bar, tooling, release. Facts and numbers, not contracts.
@@ -9,6 +9,7 @@ quality bar, tooling, release. Facts and numbers, not contracts.
 |---|---|---|
 | Product requirements — the requirement inventory and maturity labels | You need to know what the product is meant to do, not what is implemented | `docs/reference/product.md` |
 | Roadmap — current owner-selected focus, acceptance target, deferred work | You are choosing what to work on next or checking whether work is in scope | `docs/reference/roadmap.md` |
+| Capability matrix — every creative and production capability, classified by what actually works in the product, with priority, dependencies and test coverage | You are choosing what to build next, or checking whether a capability exists rather than assuming | `docs/reference/capability-matrix.md` |
 | Quality bar — attributes, measurements, known gaps | You are making or checking a quality, performance or reliability claim | `docs/reference/quality.md` |
 | Export and render performance — method, hosts, current ceilings, and the index of the dated campaign pages | You are measuring export or render throughput, or comparing one workload across hosts | `docs/reference/export-performance.md` |
 | Rejected experiments — every measured-then-dropped path, why it failed, what would reopen it | Before trying an optimisation, to check whether it has already been paid for | `docs/reference/performance/rejected-experiments.md` |

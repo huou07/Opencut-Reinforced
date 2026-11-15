@@ -1,0 +1,153 @@
+# Capability matrix — what OR can actually do today
+
+Last reviewed: 2026-11-15
+Revision audited: `7183651c`
+
+This page is the honest inventory the production mission asks for. Every row was
+classified from **three** sources, not one: the Rust model and its validation, the
+renderer/mixer code that consumes it, and the GUI surface a person can reach. A row
+is not COMPLETE because an API exists — it is COMPLETE only when a user can reach it,
+change it, undo it, save it, reopen it, and see it in preview *and* export.
+
+Classification:
+
+| Class | Meaning |
+|---|---|
+| **EXISTING_GOOD** | Works end to end, has tests, and the GUI exposes it |
+| **EXISTING_DEFICIENT** | Exists and works, but the behaviour, coverage or UX is below the bar |
+| **PARTIAL** | Some layers exist; a required piece is missing |
+| **MISSING** | Nothing in the tree does this |
+| **BLOCKED** | Needs a decision, a licence or hardware the project cannot assume |
+
+## 1. Project, timeline and editing
+
+| Capability | Class | Where | Notes |
+|---|---|---|---|
+| Project model, save/reopen, schema migration | EXISTING_GOOD | `crates/or_core/src/project_document.rs` | schema 11, revision-checked, recovery sidecar |
+| Undo/redo as state restore | EXISTING_GOOD | `application/history.rs` | one entry per gesture (editing R9) |
+| Tracks: video, audio, text, caption | EXISTING_GOOD | `timeline.rs` | lock/visible/muted/solo |
+| Clips: insert, move, trim, split, slip, roll, slide, ripple delete, duplicate | EXISTING_GOOD | `application/timeline.rs` | re-cut keeps animation (R6a) |
+| Exact rational time | EXISTING_GOOD | `or_core::time` | half-open ranges |
+| Speed, reverse, freeze | EXISTING_GOOD | `ClipContent::Media` | reverse now silences the clip (AC13) |
+| Markers, snapping | EXISTING_GOOD | `timeline.rs` | |
+| Nested/compound sequences | **MISSING** | — | a sequence inside a sequence |
+| Track-level effect stack | **MISSING** | — | effects live on clips only |
+| Adjustment layers | **MISSING** | — | |
+| Group/link audio-video | **MISSING** | — | |
+
+## 2. Compositing and transform
+
+| Capability | Class | Where | Notes |
+|---|---|---|---|
+| Multi-layer compositing, premultiplied alpha | EXISTING_GOOD | `or_render::composite_layers` | one compositor, two readback layouts |
+| Transform: position, scale, rotation, anchor, crop, opacity | EXISTING_GOOD | `from_core::Transform` | WGSL vertex transform |
+| Keyframes on opacity/x/y/scale/rotation, 6 easings | EXISTING_GOOD | `ClipAnimation` | bounded 64/channel |
+| Blend modes (Normal, Multiply, Screen, Overlay, Add, Darken, Lighten, Difference, Hard light, Soft light) | **EXISTING_GOOD** | `crates/or_core/src/timeline.rs::BlendMode`; `crates/or_render/src/lib.rs::BLEND_LAYER_SHADER`; `timeline set-clip-visual --blend`; inspector chip row | Ten typed modes, evaluated by the compositor over the real backdrop; RGBA/NV12 parity lane; a blended layer costs one full-frame copy and refuses the direct paths. Masks, chroma key and adjustment layers remain separate rows |
+| Masks (rect/ellipse/polygon/bezier) | **MISSING** | — | |
+| Chroma key / luma key / spill | **MISSING** | — | |
+| Picture-in-picture, split screen | PARTIAL | transform only | no preset UI; a user must set x/y/scale by hand |
+| Corner pin / perspective | **MISSING** | — | |
+| Motion tracking / stabilization | **MISSING** | — | |
+| Motion blur | **MISSING** | — | |
+
+## 3. Effects
+
+| Capability | Class | Where | Notes |
+|---|---|---|---|
+| Effect set: brightness, contrast, saturation, gaussian blur | EXISTING_DEFICIENT | `EffectReference` | closed set of 4, spec R3 |
+| Effects applied CPU-side on RGBA before compositing | EXISTING_GOOD | `process_visual_rgba` | parity-tested |
+| Effect stack ordering | EXISTING_GOOD | `Vec<EffectReference>` | max 16 |
+| Effect presets (chips), apply/reset | EXISTING_GOOD | inspector | |
+| Color grading workspace (wheels, curves, scopes) | **MISSING** | — | |
+| LUT 1D/3D, `.cube` | **MISSING** | — | |
+| Glow/bloom, sharpen, grain, vignette | **MISSING** | — | |
+| Stylize (glitch, pixelate, posterize, edge) | **MISSING** | — | |
+| Blur variants (directional, radial, zoom) | **MISSING** | — | only isotropic gaussian |
+| Per-effect enable/bypass | **MISSING** | — | removing is the only "off" |
+| Effect search / categories / favourites | **MISSING** | — | four chips in the inspector |
+| Typed effect graph with scope + versioning | **MISSING** | — | settings are a flat struct |
+
+## 4. Transitions
+
+| Capability | Class | Where | Notes |
+|---|---|---|---|
+| Cross dissolve, fade through black, wipe | EXISTING_GOOD | `TransitionKind` | three kinds |
+| Duration, direction, easing per transition | PARTIAL | duration only | no easing/direction fields |
+| Transition preview in a picker | PARTIAL | three chips | no animated preview |
+| Push/slide/zoom/rotate/light/glitch transitions | **MISSING** | — | |
+| Same-track vs cross-track distinction | EXISTING_GOOD | spec R4 | transition is clip-local |
+
+## 5. Audio
+
+| Capability | Class | Where | Notes |
+|---|---|---|---|
+| Timeline audio, per-clip position, sample-accurate mixing | EXISTING_GOOD | `preview.rs` mixers | fixed 2026-11-15 (source/timeline clocks) |
+| Clip gain, pan, fade in/out | EXISTING_GOOD | `AudioSettings` | |
+| Noise gate / noise reduction | EXISTING_GOOD | `or_audio::NoiseGate` | state carries across blocks |
+| Ducking (sidechain by voice track) | EXISTING_GOOD | `apply_timeline_clip_duck` | splits the ducked clip |
+| Track mixer (gain/pan per track) | **MISSING** | — | track has only mute/solo |
+| Buses, routing, master bus | **MISSING** | — | |
+| EQ, compressor, limiter, reverb, delay | **MISSING** | — | |
+| Volume/pan automation curves | **MISSING** | — | fades only |
+| Loudness metering, spectrum | **MISSING** | — | |
+| Waveform display | EXISTING_GOOD | timeline clip body | |
+| Audio asset browser / SFX library | **MISSING** | — | import + media library only |
+
+## 6. Text, motion graphics and code-to-video
+
+| Capability | Class | Where | Notes |
+|---|---|---|---|
+| Text and caption clips, rich formatting | EXISTING_GOOD | `TextFormatting` | font, size, weight, align, colour, background |
+| Caption import/export (SRT/VTT), transcription | EXISTING_GOOD | CLI + app | |
+| MotionScene: typed scene JSON → raster | EXISTING_GOOD | `or_render::motion` | ink bounds, glyph coverage |
+| Motion library (save/instantiate assets) | EXISTING_GOOD | `api::motion_library` | |
+| Motion presets (title animations) | EXISTING_GOOD | `ClipAnimation` presets | |
+| Code-to-video: HTML/CSS/JS/Three/Manim/D3/… | **PARTIAL** | companion tools (ffmpeg, node, lottie, gltf) | no engine adapters, no linked composition |
+| Linked composition (re-render on demand) | **MISSING** | — | |
+| SVG import as editable vector layer | PARTIAL | companion gltf/svg paths | rasterised, not editable |
+| Lottie/dotLottie playback | PARTIAL | runtime support in media | not as a live editable layer |
+| Rive | **MISSING** | — | |
+| Shader authoring (WGSL/GLSL) by a user | **MISSING** | — | fixed shaders only |
+
+## 7. Assets, presets, plugins
+
+| Capability | Class | Where | Notes |
+|---|---|---|---|
+| Template library on Home | EXISTING_GOOD | `templates` spec | starter projects |
+| Companion tools (ffmpeg, node, lottie, gltf) | EXISTING_GOOD | `external-tools` spec | install/launch/provenance |
+| Effect/transition presets saved by a user | **MISSING** | — | chips are built in |
+| Creative asset library (SFX, LUTs, overlays, models) | **MISSING** | — | |
+| Plugin system (OpenFX/LV2/CLAP/VST3) | **MISSING** | — | |
+| Asset provenance + licence metadata | PARTIAL | media provenance exists | not enforced for presets/assets |
+
+## 8. Preview, export, performance
+
+| Capability | Class | Where | Notes |
+|---|---|---|---|
+| Preview/export parity lanes | EXISTING_GOOD | `or_render/tests/preview_export_parity.rs` | PSNR ≥30 dB |
+| Export: MP4/H.264, WebM/VP9, MKV/FFV1+PCM | EXISTING_GOOD | `or_media::encoder` | hardware H.264 where present |
+| Export cancel/finalize/publish receipt | EXISTING_GOOD | fixed 2026-11-14 | |
+| Cached vs streaming audio mixer parity | EXISTING_GOOD | fixed 2026-11-15 | |
+| GPU effect path | **MISSING** | — | effects are CPU RGBA rewrites |
+| Dirty-region / partial re-render | **MISSING** | — | a change re-renders the frame |
+| Render-plan compiler (dead-node, fuse, reuse) | **MISSING** | — | no graph to compile yet |
+
+## Priorities
+
+| # | Item | Class today | Why first |
+|---|---|---|---|
+| 1 | Typed effect graph with scope, versioning, bypass | MISSING | every later feature writes into it |
+| 2 | Masks + chroma key + adjustment layers | PARTIAL | blend modes are done: `BlendMode` with ten modes, a compositor pass, CLI, bridge and inspector chips, and a parity lane (`docs/evidence/2026-11-15/blend-modes.md`). What remains is the matte that decides the alpha a mode mixes by, and the scope that makes an adjustment layer more than a clip |
+| 3 | Colour grading (exposure, temperature, curves, LUT) | MISSING | expected of any editor |
+| 4 | Audio graph: track gain/pan, bus effects, EQ/compressor | MISSING | sound design is half the product |
+| 5 | Transition library expansion | EXISTING_DEFICIENT | three kinds is a demo, not a library |
+| 6 | Effect library UX (search, categories, bypass, presets) | MISSING | four chips cannot scale |
+| 7 | Code-to-video adapters + linked composition | PARTIAL | the mission's first pillar |
+| 8 | Asset library with licences | MISSING | needed before shipping content |
+
+## What is deliberately not claimed
+
+- No row says COMPLETE because a CLI verb exists. Rows marked EXISTING_GOOD all
+  have a GUI path and a test named in the feature spec.
+- The classification was taken at `7183651c`; each row that moves will change in
+  the same commit that moves it.

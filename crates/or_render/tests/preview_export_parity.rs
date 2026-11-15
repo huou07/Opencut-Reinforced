@@ -584,3 +584,116 @@ fn mean_luma(pixels: &[u8]) -> f64 {
         .sum();
     total / (pixels.len() / 4) as f64
 }
+
+/// A blend mode must be the same arithmetic in the viewer and in the export.
+///
+/// The blend modes live in their own pipeline with its own bind group: it binds
+/// the picture under the layer and switches hardware blending off because the
+/// shader composites. An export reads that target back as NV12 while the viewer
+/// reads RGBA, so the mode has to survive the conversion too. A mode applied
+/// only on the RGBA readback — or one whose backdrop arrived one frame late —
+/// would make a graded composite look right in the viewer and wrong in the file.
+#[test]
+fn a_blended_layer_is_the_same_picture_in_both_output_layouts() {
+    let renderer = match block_on(RenderDevice::new()) {
+        Ok(renderer) => renderer,
+        Err(error) => {
+            eprintln!("skipping blend parity: no usable wgpu adapter: {error}");
+            return;
+        }
+    };
+    let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
+    let snapshot = snapshot();
+    // A flat mid-grey base and a flat warm top: every mode has something to do
+    // on every channel, and the expected result is arithmetic this lane can
+    // state without rendering it.
+    for mode in or_core::BlendMode::ALL {
+        let base = flat_layer([120, 150, 200, 255]);
+        let top = flat_layer([200, 90, 140, 255]);
+        let layers = vec![base, top.with_blend(mode)];
+        let rgba = renderer
+            .render_rgba_layers(snapshot, size, &layers)
+            .expect("rgba readback")
+            .pixels()
+            .to_vec();
+        let planes = renderer
+            .render_rgba_layers_nv12(snapshot, size, &layers)
+            .expect("nv12 readback");
+        let decoded = nv12_to_rgba(&planes);
+        let psnr = psnr(&rgba, &decoded);
+        assert!(
+            psnr >= 30.0,
+            "{mode:?}: the layouts disagreed, PSNR {psnr:.2} dB"
+        );
+        // The composed pixel must also be what the mode's own formula says, or
+        // both layouts would agree on the wrong picture.
+        let expected = expected_blend(mode, [120, 150, 200], [200, 90, 140]);
+        let centre = (((HEIGHT / 2) * WIDTH + WIDTH / 2) as usize) * 4;
+        for channel in 0..3 {
+            let got = i32::from(rgba[centre + channel]);
+            let want = i32::from(expected[channel]);
+            assert!(
+                (got - want).abs() <= 2,
+                "{mode:?} channel {channel}: expected {expected:?}, got {:?}",
+                &rgba[centre..centre + 3]
+            );
+        }
+    }
+}
+
+/// A flat opaque RGBA layer of one colour.
+fn flat_layer(rgba: [u8; 4]) -> RgbaVideoLayer<'static> {
+    let mut pixels = Vec::with_capacity((WIDTH * HEIGHT * 4) as usize);
+    for _ in 0..(WIDTH * HEIGHT) {
+        pixels.extend_from_slice(&rgba);
+    }
+    let leaked: &'static [u8] = Box::leak(pixels.into_boxed_slice());
+    RgbaVideoLayer::new(WIDTH, HEIGHT, leaked).expect("a flat layer")
+}
+
+/// The mode's formula on straight 8-bit colour, computed here rather than read
+/// from the shader, so an implementation change has to face this test.
+fn expected_blend(mode: or_core::BlendMode, base: [u8; 3], top: [u8; 3]) -> [u8; 3] {
+    let mut out = [0_u8; 3];
+    for channel in 0..3 {
+        let b = f32::from(base[channel]) / 255.0;
+        let s = f32::from(top[channel]) / 255.0;
+        let value = match mode {
+            or_core::BlendMode::Normal => s,
+            or_core::BlendMode::Multiply => b * s,
+            or_core::BlendMode::Screen => b + s - b * s,
+            or_core::BlendMode::Overlay => {
+                if b <= 0.5 {
+                    2.0 * b * s
+                } else {
+                    1.0 - 2.0 * (1.0 - b) * (1.0 - s)
+                }
+            }
+            or_core::BlendMode::Add => (b + s).min(1.0),
+            or_core::BlendMode::Darken => b.min(s),
+            or_core::BlendMode::Lighten => b.max(s),
+            or_core::BlendMode::Difference => (b - s).abs(),
+            or_core::BlendMode::HardLight => {
+                if s <= 0.5 {
+                    2.0 * b * s
+                } else {
+                    b + (2.0 * s - 1.0) - b * (2.0 * s - 1.0)
+                }
+            }
+            or_core::BlendMode::SoftLight => {
+                if s <= 0.5 {
+                    b - (1.0 - 2.0 * s) * b * (1.0 - b)
+                } else {
+                    let d = if b > 0.25 {
+                        b.sqrt()
+                    } else {
+                        ((16.0 * b - 12.0) * b + 4.0) * b
+                    };
+                    b + (2.0 * s - 1.0) * (d - b)
+                }
+            }
+        };
+        out[channel] = (value * 255.0).round().clamp(0.0, 255.0) as u8;
+    }
+    out
+}

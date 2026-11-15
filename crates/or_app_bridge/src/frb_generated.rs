@@ -8213,6 +8213,8 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
         let mut var_cropRightBasisPoints = <u16>::sse_decode(deserializer);
         let mut var_cropBottomBasisPoints = <u16>::sse_decode(deserializer);
         let mut var_opacityBasisPoints = <u16>::sse_decode(deserializer);
+        let mut var_blendKind = <u8>::sse_decode(deserializer);
+        let mut var_updateBlend = <bool>::sse_decode(deserializer);
         let mut var_brightnessAmountMilli = <i16>::sse_decode(deserializer);
         let mut var_contrastAmountMilli = <u16>::sse_decode(deserializer);
         let mut var_saturationAmountMilli = <u16>::sse_decode(deserializer);
@@ -8244,6 +8246,8 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
             crop_right_basis_points: var_cropRightBasisPoints,
             crop_bottom_basis_points: var_cropBottomBasisPoints,
             opacity_basis_points: var_opacityBasisPoints,
+            blend_kind: var_blendKind,
+            update_blend: var_updateBlend,
             brightness_amount_milli: var_brightnessAmountMilli,
             contrast_amount_milli: var_contrastAmountMilli,
             saturation_amount_milli: var_saturationAmountMilli,
@@ -10839,6 +10843,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineVisualS
             self.crop_right_basis_points.into_into_dart().into_dart(),
             self.crop_bottom_basis_points.into_into_dart().into_dart(),
             self.opacity_basis_points.into_into_dart().into_dart(),
+            self.blend_kind.into_into_dart().into_dart(),
+            self.update_blend.into_into_dart().into_dart(),
             self.brightness_amount_milli.into_into_dart().into_dart(),
             self.contrast_amount_milli.into_into_dart().into_dart(),
             self.saturation_amount_milli.into_into_dart().into_dart(),
@@ -12648,6 +12654,8 @@ impl SseEncode for crate::api::views::ProjectTimelineVisualSettingsView {
         <u16>::sse_encode(self.crop_right_basis_points, serializer);
         <u16>::sse_encode(self.crop_bottom_basis_points, serializer);
         <u16>::sse_encode(self.opacity_basis_points, serializer);
+        <u8>::sse_encode(self.blend_kind, serializer);
+        <bool>::sse_encode(self.update_blend, serializer);
         <i16>::sse_encode(self.brightness_amount_milli, serializer);
         <u16>::sse_encode(self.contrast_amount_milli, serializer);
         <u16>::sse_encode(self.saturation_amount_milli, serializer);

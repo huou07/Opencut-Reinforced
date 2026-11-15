@@ -538,6 +538,12 @@ pub struct ProjectTimelineVisualSettingsView {
     pub crop_right_basis_points: u16,
     pub crop_bottom_basis_points: u16,
     pub opacity_basis_points: u16,
+    /// How the layer composites over the picture already in the frame, as the
+    /// compositor's own code (0 normal … 9 soft light). `update_blend` decides
+    /// whether an update writes it, so a caller that only moves the picture
+    /// never resets a mode the user picked.
+    pub blend_kind: u8,
+    pub update_blend: bool,
     pub brightness_amount_milli: i16,
     pub contrast_amount_milli: u16,
     pub saturation_amount_milli: u16,

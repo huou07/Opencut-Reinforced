@@ -76,14 +76,14 @@ mod desktop {
     };
     use or_audio::{AudioDeviceOutput, AudioDeviceOutputError};
     use or_core::{
-        ApplicationRequest, ApplicationResponse, AudioSettings, ClipAnimation, ClipContent,
-        ClipSettings, Crop, EffectReference, ExportProfile, ExportQuality, ExportRequest,
-        ExportResponse, JobCancelOutcome, JobContext, JobFailure, JobKind, JobManager,
-        JobManagerConfig, JobState, MAX_TIMELINE_CLIP_PAGE_SIZE, MediaId, MediaSourceRef,
-        MediaStreamMetadata, MotionMaterializeRequest, MotionMaterializeResponse, Opacity,
-        ProjectId, ProjectInstanceId, ProjectRevision, ProjectSession, QueryEnvelope, QueryResult,
-        RationalRate, RationalTime, SequenceCanvas, TextFormatting, TimeRange, TimelineClipState,
-        TimelineTrackSummaryV2, TrackKind, Transform, TransitionReference,
+        ApplicationRequest, ApplicationResponse, AudioSettings, BlendMode, ClipAnimation,
+        ClipContent, ClipSettings, Crop, EffectReference, ExportProfile, ExportQuality,
+        ExportRequest, ExportResponse, JobCancelOutcome, JobContext, JobFailure, JobKind,
+        JobManager, JobManagerConfig, JobState, MAX_TIMELINE_CLIP_PAGE_SIZE, MediaId,
+        MediaSourceRef, MediaStreamMetadata, MotionMaterializeRequest, MotionMaterializeResponse,
+        Opacity, ProjectId, ProjectInstanceId, ProjectRevision, ProjectSession, QueryEnvelope,
+        QueryResult, RationalRate, RationalTime, SequenceCanvas, TextFormatting, TimeRange,
+        TimelineClipState, TimelineTrackSummaryV2, TrackKind, Transform, TransitionReference,
     };
     use or_ipc::{
         ExportRequestHandler, LiveProjectHost, MotionMaterializeHandler, ProjectSessionIdentity,
@@ -1717,7 +1717,8 @@ mod desktop {
                                 rgba.descriptor().height(),
                                 pixels,
                             )?
-                            .with_visual_settings(transform, clip.crop, opacity)?,
+                            .with_visual_settings(transform, clip.crop, opacity)?
+                            .with_blend(clip.blend),
                         ))
                     }
                     DecodedVideoFrame::Nv12(nv12) => {
@@ -1846,6 +1847,7 @@ mod desktop {
                     .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?
                     .with_visual_settings(transform, clip.crop, opacity)
                     .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?;
+                layer = layer.with_blend(clip.blend);
                 if let Some(key) = cache_key {
                     layer = layer.with_cache_key(*key);
                 }
@@ -2220,6 +2222,11 @@ mod desktop {
             && clip.effects.is_empty()
             && clip.transition_in.is_none()
             && clip.transition_out.is_none()
+            // A blend mode composites the layer over whatever is already in the
+            // frame, which the direct path does not draw at all: it returns the
+            // source frame as the output. Multiply over black would have to be
+            // black, so the shortcut must refuse the clip.
+            && clip.blend == BlendMode::Normal
             // Keyframes move the transform and opacity away from the static
             // values this test just checked, so an animated clip is not the
             // untransformed full-canvas picture the direct path returns. Without
@@ -2350,6 +2357,67 @@ mod desktop {
         }
     }
 
+    /// A blend mode is a compositing instruction, and the shortcuts in the
+    /// preview program are allowed only for a layer that composites normally.
+    ///
+    /// The direct paths hand back an untouched source frame as the whole output;
+    /// they never look at what is under the layer. A Multiply layer over black
+    /// would have to be black, so a clip that names any mode must fall back to
+    /// the compositor. Without this a blend mode would work in a stack of two
+    /// layers and silently do nothing when the layer covered the frame.
+    #[cfg(test)]
+    mod blend_shortcut_tests {
+        use super::*;
+
+        fn video_clip(blend: BlendMode) -> VideoClip {
+            VideoClip {
+                playback_rate: RationalRate::ONE,
+                reversed: false,
+                frozen: false,
+                source: MediaSourceRef::local_file(if cfg!(windows) {
+                    "file:///C:/blend.mp4"
+                } else {
+                    "file:///blend.mp4"
+                })
+                .unwrap(),
+                source_dimensions: Some((1920, 1080)),
+                packed_rgb: true,
+                timeline_start: RationalTime::ZERO,
+                source_start: RationalTime::ZERO,
+                duration: RationalTime::new(10, 1).unwrap(),
+                transform: Transform::IDENTITY,
+                crop: Crop::NONE,
+                opacity: Opacity::OPAQUE,
+                blend,
+                animation: ClipAnimation::default(),
+                effects: Vec::new(),
+                transition_in: None,
+                transition_out: None,
+            }
+        }
+
+        #[test]
+        fn a_normal_layer_still_takes_the_direct_path() {
+            assert!(
+                clip_covers_output(&video_clip(BlendMode::Normal)),
+                "a plain covering clip must keep the fast path"
+            );
+        }
+
+        #[test]
+        fn a_blended_layer_never_takes_the_direct_path() {
+            for mode in BlendMode::ALL {
+                if mode == BlendMode::Normal {
+                    continue;
+                }
+                assert!(
+                    !clip_covers_output(&video_clip(mode)),
+                    "{mode:?} would skip the compositor and draw the source untouched"
+                );
+            }
+        }
+    }
+
     #[cfg(test)]
     mod direct_frame_tests {
         use super::*;
@@ -2386,6 +2454,7 @@ mod desktop {
                     transform: Transform::IDENTITY,
                     crop: Crop::NONE,
                     opacity: Opacity::OPAQUE,
+                    blend: BlendMode::Normal,
                     animation: ClipAnimation::default(),
                     effects: Vec::new(),
                     transition_in: None,
@@ -2447,6 +2516,7 @@ mod desktop {
                 transform: Transform::IDENTITY,
                 crop: Crop::NONE,
                 opacity: Opacity::OPAQUE,
+                blend: BlendMode::Normal,
                 animation: ClipAnimation::default(),
                 effects: Vec::new(),
                 transition_in: None,
@@ -2462,6 +2532,7 @@ mod desktop {
                 transform: Transform::IDENTITY,
                 crop: Crop::NONE,
                 opacity: Opacity::OPAQUE,
+                blend: BlendMode::Normal,
                 animation: ClipAnimation::default(),
                 effects: Vec::new(),
                 transition_in: None,
@@ -2553,6 +2624,8 @@ mod desktop {
         transform: Transform,
         crop: Crop,
         opacity: Opacity,
+        /// How this layer composites over the picture already in the frame.
+        blend: BlendMode,
         animation: ClipAnimation,
         effects: Vec<EffectReference>,
         transition_in: Option<TransitionReference>,
@@ -2571,7 +2644,18 @@ mod desktop {
     /// A source that is already YUV is the one case where planes still win on a
     /// packed export: converting those frames to NV12 is nearly free, while
     /// RGBA would cost a scaler pass and a triple-size upload.
+    ///
+    /// A layer that names a blend mode always comes back as RGBA, because the
+    /// blend shader samples RGB and the picture underneath it. Asking for planes
+    /// there silently dropped the mode: an NV12 layer was composited as Normal,
+    /// so `--blend multiply` on a two-layer stack changed 4 of 128 luma steps
+    /// in an export and none of the arithmetic the mode promises. The cost is
+    /// one conversion for that layer on an NV12 export, which is what a blended
+    /// frame pays to be correct.
     fn layer_wants_planes(output: RenderOutput, clip: &VideoClip) -> bool {
+        if clip.blend != BlendMode::Normal {
+            return false;
+        }
         !clip.packed_rgb || matches!(output, RenderOutput::Nv12)
     }
 
@@ -2618,6 +2702,7 @@ mod desktop {
         pub(super) transform: Transform,
         pub(super) crop: Crop,
         pub(super) opacity: Opacity,
+        pub(super) blend: BlendMode,
         pub(super) animation: ClipAnimation,
         pub(super) effects: Vec<EffectReference>,
         pub(super) transition_in: Option<TransitionReference>,
@@ -2940,6 +3025,7 @@ mod desktop {
                     transform: settings.transform,
                     crop: settings.crop,
                     opacity: settings.opacity,
+                    blend: settings.blend,
                     animation: settings.animation,
                     effects: settings.effects,
                     transition_in: settings.transition_in,
@@ -2985,6 +3071,7 @@ mod desktop {
                     transform: settings.transform,
                     crop: settings.crop,
                     opacity: settings.opacity,
+                    blend: settings.blend,
                     animation: settings.animation,
                     effects: settings.effects,
                     transition_in: settings.transition_in,
@@ -6222,6 +6309,7 @@ mod desktop {
                     transform: Transform::IDENTITY,
                     crop: Crop::NONE,
                     opacity: Opacity::OPAQUE,
+                    blend: BlendMode::Normal,
                     animation: ClipAnimation::default(),
                     effects: Vec::new(),
                     transition_in: None,
@@ -6758,6 +6846,7 @@ mod desktop {
                     transform: Transform::IDENTITY,
                     crop: Crop::NONE,
                     opacity: Opacity::OPAQUE,
+                    blend: BlendMode::Normal,
                     animation: ClipAnimation {
                         opacity_basis_points: or_core::KeyframeTrack {
                             keyframes: vec![
@@ -7140,6 +7229,7 @@ mod desktop {
                     },
                     crop: Crop::NONE,
                     opacity: Opacity::OPAQUE,
+                    blend: BlendMode::Normal,
                     animation: animation.clone(),
                     effects: Vec::new(),
                     transition_in: None,
@@ -7154,6 +7244,7 @@ mod desktop {
                         transform: Transform::IDENTITY,
                         crop: Crop::NONE,
                         opacity: Opacity::OPAQUE,
+                        blend: BlendMode::Normal,
                         animation: ClipAnimation::default(),
                         effects: Vec::new(),
                         transition_in: None,
@@ -7896,8 +7987,8 @@ pub(crate) use desktop::PreviewRuntime;
 mod text_scissor_tests {
     use super::desktop::{TextClip, text_scissor};
     use or_core::{
-        ClipAnimation, Crop, EffectReference, Opacity, RationalTime, TextFormatting, Transform,
-        TransitionReference,
+        BlendMode, ClipAnimation, Crop, EffectReference, Opacity, RationalTime, TextFormatting,
+        Transform, TransitionReference,
     };
     use or_render::TextInkBounds;
 
@@ -7910,6 +8001,7 @@ mod text_scissor_tests {
             transform,
             crop: Crop::NONE,
             opacity: Opacity::OPAQUE,
+            blend: BlendMode::Normal,
             animation: ClipAnimation::default(),
             effects: Vec::<EffectReference>::new(),
             transition_in: None::<TransitionReference>,

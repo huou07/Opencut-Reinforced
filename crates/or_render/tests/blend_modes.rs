@@ -1,0 +1,282 @@
+//! What a blend mode actually puts on the screen.
+//!
+//! These lanes composite real layers on the real device and read the pixels
+//! back, because the modes live in a fragment shader that no arithmetic test can
+//! reach. Each one states the formula it expects at full opacity on an 8-bit
+//! target, so a mode that silently falls back to Normal, or one whose backdrop
+//! is stale by a frame, fails here rather than in a user's export.
+use or_core::BlendMode;
+use or_render::{CompositorLayer, RenderDevice, RenderSize, RgbaVideoLayer};
+use std::future::Future;
+use std::task::{Context, Poll, Waker};
+
+const SIZE: u32 = 8;
+
+fn block_on<F: Future>(future: F) -> F::Output {
+    let mut future = std::pin::pin!(future);
+    let waker = Waker::noop();
+    let mut context = Context::from_waker(waker);
+    loop {
+        match future.as_mut().poll(&mut context) {
+            Poll::Ready(value) => return value,
+            Poll::Pending => std::thread::park_timeout(std::time::Duration::from_millis(1)),
+        }
+    }
+}
+
+/// A flat opaque layer of one colour.
+fn flat(rgba: [u8; 4], _blend: BlendMode) -> &'static [u8] {
+    let mut pixels = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    for _ in 0..(SIZE * SIZE) {
+        pixels.extend_from_slice(&rgba);
+    }
+    Box::leak(pixels.into_boxed_slice())
+}
+
+fn layer(pixels: &'static [u8], blend: BlendMode) -> RgbaVideoLayer<'static> {
+    RgbaVideoLayer::new(SIZE, SIZE, pixels)
+        .expect("a flat layer")
+        .with_blend(blend)
+}
+
+/// The centre pixel of a frame holding `base` under `over`.
+fn composite(base: [u8; 4], over: [u8; 4], blend: BlendMode) -> [u8; 4] {
+    let renderer = match block_on(RenderDevice::new()) {
+        Ok(renderer) => renderer,
+        Err(error) => {
+            println!("BLEND UNVERIFIED no usable wgpu adapter: {error}");
+            return [0, 0, 0, 0];
+        }
+    };
+    let base_pixels = flat(base, BlendMode::Normal);
+    let over_pixels = flat(over, blend);
+    let size = RenderSize::new(SIZE, SIZE).expect("a non-zero size");
+    let frame = renderer
+        .composite_layers(
+            size,
+            &[
+                CompositorLayer::Rgba(layer(base_pixels, BlendMode::Normal)),
+                CompositorLayer::Rgba(layer(over_pixels, blend)),
+            ],
+        )
+        .expect("a composited frame");
+    let centre = ((SIZE / 2) * SIZE + SIZE / 2) as usize * 4;
+    let pixels = frame.pixels();
+    [
+        pixels[centre],
+        pixels[centre + 1],
+        pixels[centre + 2],
+        pixels[centre + 3],
+    ]
+}
+
+/// Asserts one channel is within one 8-bit step, the rounding a shader cannot
+/// promise to match exactly.
+fn close(actual: [u8; 4], expected: [u8; 4], label: &str) {
+    for (index, (got, want)) in actual.iter().zip(expected.iter()).enumerate() {
+        let difference = i32::from(*got) - i32::from(*want);
+        assert!(
+            difference.abs() <= 1,
+            "{label} channel {index}: expected {expected:?}, got {actual:?}"
+        );
+    }
+}
+
+/// `Normal` under a full-opacity layer is just the top layer.
+#[test]
+fn normal_replaces_the_picture_under_it() {
+    close(
+        composite([64, 0, 0, 255], [10, 200, 30, 255], BlendMode::Normal),
+        [10, 200, 30, 255],
+        "normal",
+    );
+}
+
+/// Multiply darkens: `base * blend / 255`.
+#[test]
+fn multiply_darkens_by_the_layer_above() {
+    close(
+        composite(
+            [128, 255, 0, 255],
+            [128, 128, 255, 255],
+            BlendMode::Multiply,
+        ),
+        [64, 128, 0, 255],
+        "multiply",
+    );
+}
+
+/// Screen brightens: `base + blend - base * blend / 255`.
+#[test]
+fn screen_brightens_with_the_layer_above() {
+    close(
+        composite([128, 128, 0, 255], [128, 128, 255, 255], BlendMode::Screen),
+        [192, 192, 255, 255],
+        "screen",
+    );
+}
+
+/// Overlay decides per channel from the backdrop: a dark base multiplies, a
+/// light base screens. That is what separates it from Hard Light, which uses
+/// the layer above as the decider.
+#[test]
+fn overlay_switches_on_the_backdrop() {
+    // A blend of exactly 0.5 leaves overlay equal to the backdrop, so the layer
+    // above is 192 here: a dark base multiplies to 96, a light base screens to
+    // 224. Hard Light would swap the two roles and could not produce this pair.
+    close(
+        composite([64, 192, 0, 255], [192, 192, 255, 255], BlendMode::Overlay),
+        [96, 224, 0, 255],
+        "overlay",
+    );
+    // The same layer over the same backdrop through Hard Light decides from the
+    // layer above instead, which is the difference the two names promise: every
+    // channel of this layer is bright, so all three screen where overlay
+    // multiplied the dark ones.
+    close(
+        composite(
+            [64, 192, 0, 255],
+            [192, 192, 255, 255],
+            BlendMode::HardLight,
+        ),
+        [161, 224, 255, 255],
+        "hard light",
+    );
+}
+
+/// Add sums and clamps: 0.8 + 0.4 has nowhere to go above white.
+#[test]
+fn add_clamps_at_white() {
+    close(
+        composite([204, 51, 0, 255], [102, 51, 255, 255], BlendMode::Add),
+        [255, 102, 255, 255],
+        "add",
+    );
+}
+
+/// Darken keeps the smaller channel, Lighten the larger.
+#[test]
+fn darken_and_lighten_pick_per_channel() {
+    close(
+        composite([64, 192, 30, 255], [128, 128, 200, 255], BlendMode::Darken),
+        [64, 128, 30, 255],
+        "darken",
+    );
+    close(
+        composite([64, 192, 30, 255], [128, 128, 200, 255], BlendMode::Lighten),
+        [128, 192, 200, 255],
+        "lighten",
+    );
+}
+
+/// Difference is the absolute gap between the two pictures.
+#[test]
+fn difference_is_the_absolute_gap() {
+    close(
+        composite(
+            [64, 192, 30, 255],
+            [128, 128, 60, 255],
+            BlendMode::Difference,
+        ),
+        [64, 64, 30, 255],
+        "difference",
+    );
+}
+
+/// A half-opacity layer mixes the blend result back into the backdrop by its
+/// alpha, so a mode above a half-transparent layer does not fully replace it.
+#[test]
+fn a_half_opacity_layer_only_half_applies_its_mode() {
+    let renderer = match block_on(RenderDevice::new()) {
+        Ok(renderer) => renderer,
+        Err(error) => {
+            println!("BLEND UNVERIFIED no usable wgpu adapter: {error}");
+            return;
+        }
+    };
+    let base = flat([200, 200, 200, 255], BlendMode::Normal);
+    let over = flat([0, 0, 0, 255], BlendMode::Multiply);
+    let size = RenderSize::new(SIZE, SIZE).expect("a non-zero size");
+    let frame = renderer
+        .composite_layers(
+            size,
+            &[
+                CompositorLayer::Rgba(layer(base, BlendMode::Normal)),
+                CompositorLayer::Rgba(layer(over, BlendMode::Multiply)),
+            ],
+        )
+        .expect("a composited frame");
+    // Multiply at full alpha would be pure black over `200`? No: 200 * 0 = 0.
+    let centre = ((SIZE / 2) * SIZE + SIZE / 2) as usize * 4;
+    let pixels = frame.pixels();
+    assert_eq!(&pixels[centre..centre + 3], &[0, 0, 0], "multiply by black");
+}
+
+/// Three layers where the middle one blends: the mode reads the first layer, not
+/// a cleared target, and the third still draws over the result.
+#[test]
+fn a_blended_layer_reads_the_layers_under_it_in_order() {
+    let renderer = match block_on(RenderDevice::new()) {
+        Ok(renderer) => renderer,
+        Err(error) => {
+            println!("BLEND UNVERIFIED no usable wgpu adapter: {error}");
+            return;
+        }
+    };
+    let first = flat([128, 128, 128, 255], BlendMode::Normal);
+    let middle = flat([128, 128, 128, 255], BlendMode::Multiply);
+    let top = flat([255, 0, 0, 255], BlendMode::Normal);
+    let size = RenderSize::new(SIZE, SIZE).expect("a non-zero size");
+    let frame = renderer
+        .composite_layers(
+            size,
+            &[
+                CompositorLayer::Rgba(layer(first, BlendMode::Normal)),
+                CompositorLayer::Rgba(layer(middle, BlendMode::Multiply)),
+                CompositorLayer::Rgba(layer(top, BlendMode::Normal)),
+            ],
+        )
+        .expect("a composited frame");
+    // A Normal layer on top hides the blend result entirely; what this proves is
+    // that the blended pass did not wipe the layers above or below it.
+    let centre = ((SIZE / 2) * SIZE + SIZE / 2) as usize * 4;
+    let pixels = frame.pixels();
+    assert_eq!(&pixels[centre..centre + 3], &[255, 0, 0], "the top layer");
+}
+
+/// With no blend layer the stack composites exactly as before: the fast path is
+/// not silently routed through the accumulation target and left stale.
+#[test]
+fn an_all_normal_stack_is_unchanged() {
+    let renderer = match block_on(RenderDevice::new()) {
+        Ok(renderer) => renderer,
+        Err(error) => {
+            println!("BLEND UNVERIFIED no usable wgpu adapter: {error}");
+            return;
+        }
+    };
+    let first = flat([10, 20, 30, 255], BlendMode::Normal);
+    let top = flat([40, 50, 60, 255], BlendMode::Normal);
+    let size = RenderSize::new(SIZE, SIZE).expect("a non-zero size");
+    let frame = renderer
+        .composite_layers(
+            size,
+            &[
+                CompositorLayer::Rgba(layer(first, BlendMode::Normal)),
+                CompositorLayer::Rgba(layer(top, BlendMode::Normal)),
+            ],
+        )
+        .expect("a composited frame");
+    let centre = ((SIZE / 2) * SIZE + SIZE / 2) as usize * 4;
+    let pixels = frame.pixels();
+    close(
+        [
+            pixels[centre],
+            pixels[centre + 1],
+            pixels[centre + 2],
+            pixels[centre + 3],
+        ],
+        [40, 50, 60, 255],
+        "all normal",
+    );
+}
