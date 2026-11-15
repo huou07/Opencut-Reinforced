@@ -194,9 +194,42 @@ def compare_round_trip(documents: dict) -> int:
     return failures
 
 
+def animation_travel(project: Path, library_path: str | None) -> int:
+    """The ink of one keyframed layer must move, and move monotonically.
+
+    Measured on its own project, where the animated layer is the only ink: an
+    overlay inside the full composite cannot be measured this way, because the
+    base video fills the frame and the frame's ink centre is the frame's centre.
+    """
+    failures = 0
+    output = export(project, "mkv", library_path, project.parent)[0]
+    centres: list[float] = []
+    for seconds in (0.15, 0.5, 0.85, 1.5, 2.85):
+        raw = frame_at(output, seconds, width=640, height=360)
+        xs = [
+            x
+            for y in range(0, 360, 2)
+            for x in range(0, 640, 2)
+            if any(channel > 40 for channel in pixel(raw, x, y, width=640))
+        ]
+        centres.append(sum(xs) / len(xs) if xs else 0.0)
+    print("   animation: ink centre at 0.15/0.50/0.85/1.50/2.85 s = "
+          + " / ".join(f"{centre:.1f}" for centre in centres))
+    ordered = all(left < right for left, right in zip(centres, centres[1:]))
+    if not ordered:
+        print(f"FAIL: the keyframed layer did not travel monotonically: {centres}")
+        failures += 1
+    # The keyframes ask for 800 milli-canvas across a 3 s clip, which is 0.4 of the
+    # half-width at each end: 0.8 * 320 = 256 px of travel on a 640 px canvas.
+    if centres[-1] - centres[0] < 100:
+        print(f"FAIL: the travel is far short of the keyframes: {centres}")
+        failures += 1
+    return failures
+
+
 def main() -> int:
-    if len(sys.argv) != 3:
-        raise SystemExit("usage: acceptance_compositing.py PROJECT WORKDIR")
+    if len(sys.argv) != 4:
+        raise SystemExit("usage: acceptance_compositing.py PROJECT WORKDIR ANIMATION_PROJECT")
     project = Path(sys.argv[1])
     library_path = os.environ.get("OR_FFMPEG_LIB_DIR")
     summaries = {
@@ -248,6 +281,7 @@ def main() -> int:
     # dropped field that happens not to matter at these six samples; comparing the
     # document the wire format kept does.
     failures += compare_round_trip(round_trip(project))
+    failures += animation_travel(Path(sys.argv[3]), library_path)
 
     if failures:
         print(f"RESULT: {failures} composite claim(s) failed")

@@ -50,6 +50,30 @@ Beyond agreement, the script asserts what the picture has to be:
 - the second scene is not the first scene's colour (a transition that never cut,
   or a clip that never played, shows up as equal colours).
 
+## Animation is measured on a project where the animated layer is the only ink
+
+The composite cannot answer "did this layer move": the base video fills the frame,
+so the frame's ink centre is the frame's centre, and the first attempt at this claim
+read `958.0 / 958.0 / 958.0` and failed for the right reason.
+
+The script builds a second, minimal project — one keyframed still, 300 % scale,
+travelling from −400 to +400 milli-canvas over three seconds on a 640×360 canvas —
+and measures the ink centre at five times:
+
+| Time | Ink centre x |
+|---|---|
+| 0.15 s | 125.6 |
+| 0.50 s | 180.6 |
+| 0.85 s | 242.6 |
+| 1.50 s | 350.9 |
+| 2.85 s | 538.5 |
+
+Monotonic, and **413 px** of travel against the 256 px the keyframes ask for as a
+floor (`0.8 × 320`); the ink's own width explains the rest. **Proven red** by
+returning the static transform from `animated_settings`: every sample reads 350.9
+and the run reports `the keyframed layer did not travel monotonically` plus `the
+travel is far short of the keyframes`.
+
 ## Save/reopen must not change the project
 
 The script opens the project through a real session, writes every clip's visual

@@ -99,10 +99,33 @@ title=$("$or" timeline insert-text --project "$project" --track "$vt" --at 1/2 -
 "$or" timeline set-text --project "$project" --track "$vt" --clip "$title" \
   --size-pt 96 --color '#FFFFFF' --offset-y -300 --json >/dev/null
 
+# A second, minimal project for the animation claim. A layer's motion inside the
+# composite cannot be measured by the frame's ink centre — the base video fills the
+# frame, so the centre is the frame's — and measuring it needs a picture where the
+# animated layer is the only ink.
+animation="$work/animation.orproj"
+rm -f -- "$animation" "$work/.animation.orproj.or-recovery"
+"$or" project create --file "$animation" --name "Animation" --json >/dev/null
+"$or" timeline set-frame-rate --project "$animation" --rate 30/1 --json >/dev/null
+"$or" timeline set-canvas --project "$animation" --width 640 --height 360 --json >/dev/null
+atrack=$("$or" timeline add-track --project "$animation" --kind video --json |
+  python3 -c 'import json,sys;print(json.load(sys.stdin)["track_id"])')
+"$or" media add --project "$animation" --source "$work/img0.png" --json >/dev/null
+amedia=$("$or" media list --project "$animation" --json |
+  python3 -c 'import json,sys;print(json.load(sys.stdin)["media_page"]["items"][0]["id"])')
+aclip=$("$or" timeline insert-clip --project "$animation" --track "$atrack" --media "$amedia" \
+  --at 0/1 --source-start 0/1 --duration 3/1 --json |
+  python3 -c 'import json,sys;print(json.load(sys.stdin)["clip_id"])')
+"$or" timeline set-clip-visual --project "$animation" --clip "$aclip" --scale 300 --json >/dev/null
+"$or" timeline add-keyframe --project "$animation" --clip "$aclip" --channel x \
+  --at 0/1 --value -400 --json >/dev/null
+"$or" timeline add-keyframe --project "$animation" --clip "$aclip" --channel x \
+  --at 3/1 --value 400 --json >/dev/null
+
 echo "== exported twice, comparing the two output layouts"
 default_lib="$HOME/Library/Caches/OpencutReinforced/ffmpeg-8.1.3-macos-image-support/ffmpeg-install/lib"
 OR_FFMPEG_LIB_DIR="${OR_FFMPEG_LIB_DIR:-$default_lib}" \
-  python3 "$root/scripts/acceptance_compositing.py" "$project" "$work"
+  python3 "$root/scripts/acceptance_compositing.py" "$project" "$work" "$animation"
 status=$?
 if [ "$keep" -eq 0 ]; then
   rm -rf -- "$work"
