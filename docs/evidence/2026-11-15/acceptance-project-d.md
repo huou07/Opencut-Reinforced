@@ -78,6 +78,20 @@ RESULT: 1 code-to-video claim(s) failed
    was still being written and then reported "lottie output: absent" on a later
    run. The builder now waits on `tools status` until `running` is false.
 
+## Where it runs
+
+| Host | Composition | Lottie companion | Result |
+|---|---|---|---|
+| macOS M5 | 4 media items, 1 provenance record | ready | PASS |
+| Debian i5-13500T | 3 media items, scene path only | **missing** | PASS, and says so |
+| Windows Core 5 120U | not run — host unreachable | | |
+
+Debian's renderer is installed per project and needs a browser, so it takes the
+scene path only. The first version reported that as a product defect ("the rendered
+clip carries no provenance record"); the check now reads the companion's state,
+takes the render path when it is ready, and states which path ran. A host limit is
+not a defect, and it must not be able to look like one.
+
 ## Limits
 
 - **No engine adapters.** Manim, Motion Canvas, Remotion, Blender, Bevy, D3 and
