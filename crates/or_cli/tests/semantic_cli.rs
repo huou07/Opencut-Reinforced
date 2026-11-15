@@ -4473,3 +4473,162 @@ fn every_scene_authoring_verb_refuses_text_that_cannot_be_drawn() {
         "the refusal names the diagnostic: {value}"
     );
 }
+
+/// Zeroing the live effect *below* a bypassed one must leave the bypassed effect
+/// bypassed, and must not leave a bit naming an entry that no longer exists.
+///
+/// The mask is one bit per position. Removing an entry without shifting the bits
+/// above it leaves the clip in a state validation refuses with "operation
+/// arguments are invalid" — a legal edit (set the brightness to zero) reported as
+/// a caller error with no explanation — and with three entries it instead
+/// switches the wrong effect off and reports success.
+#[test]
+fn zeroing_an_effect_below_a_bypassed_one_keeps_the_bypass_on_its_effect() {
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    create_project(&path, "Bypass mask");
+
+    let track_id = TrackId::generate();
+    let clip_id = ClipId::generate();
+    add_track(&path, "text", track_id);
+    insert_text_clip(&path, track_id, clip_id, "0/1", "4/1", "Tieu de");
+
+    let (_, _) = json_success(timeline_args(
+        &path,
+        &[
+            "set-clip-visual",
+            "--clip",
+            &clip_id.to_string(),
+            "--brightness",
+            "10",
+            "--contrast",
+            "20",
+        ],
+    ));
+    // Contrast sits at index 1 and is the effect that is switched off.
+    let (_, _) = json_success(timeline_args(
+        &path,
+        &[
+            "set-clip-visual",
+            "--clip",
+            &clip_id.to_string(),
+            "--bypass",
+            "contrast",
+        ],
+    ));
+
+    // Zero brightness, at index 0, below the bypassed entry. Against the
+    // mask-blind implementation this very call is refused, which is the user
+    // -visible form of the defect.
+    let (value, _) = json_success(timeline_args(
+        &path,
+        &[
+            "set-clip-visual",
+            "--clip",
+            &clip_id.to_string(),
+            "--brightness",
+            "0",
+        ],
+    ));
+    assert_eq!(value["clip_id"], clip_id.to_string());
+
+    let project = load_project_file(&path).unwrap();
+    let clip = project
+        .timeline()
+        .tracks()
+        .iter()
+        .find(|track| track.id() == track_id)
+        .unwrap()
+        .clips()
+        .iter()
+        .find(|clip| clip.id() == clip_id)
+        .unwrap();
+    let ClipSettings::Visual(visual) = clip.settings() else {
+        panic!("a text clip has visual settings");
+    };
+    let kinds: Vec<&str> = visual
+        .effects
+        .iter()
+        .map(|effect| effect.wire_name())
+        .collect();
+    assert_eq!(kinds, vec!["contrast"]);
+    // Contrast moved from index 1 to index 0, so its bit has to move with it:
+    // a stale bit 1 would name an effect that no longer exists.
+    assert_eq!(visual.bypassed, 0b01);
+}
+
+/// The same arithmetic with three entries: the bypassed effect must stay the one
+/// that is bypassed. A mask left alone here is worse than a refusal, because the
+/// command succeeds and the wrong effect is switched off.
+#[test]
+fn removing_a_live_effect_does_not_switch_off_a_different_one() {
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    create_project(&path, "Bypass mask three");
+
+    let track_id = TrackId::generate();
+    let clip_id = ClipId::generate();
+    add_track(&path, "text", track_id);
+    insert_text_clip(&path, track_id, clip_id, "0/1", "4/1", "Tieu de");
+
+    let (_, _) = json_success(timeline_args(
+        &path,
+        &[
+            "set-clip-visual",
+            "--clip",
+            &clip_id.to_string(),
+            "--brightness",
+            "10",
+            "--contrast",
+            "20",
+            "--saturation",
+            "30",
+        ],
+    ));
+    // Contrast (index 1) is switched off.
+    let (_, _) = json_success(timeline_args(
+        &path,
+        &[
+            "set-clip-visual",
+            "--clip",
+            &clip_id.to_string(),
+            "--bypass",
+            "contrast",
+        ],
+    ));
+    // Zero brightness, at index 0: below the bypassed entry. A mask left alone
+    // leaves bit 1 set, which now names saturation — the wrong effect, silently.
+    let (_, _) = json_success(timeline_args(
+        &path,
+        &[
+            "set-clip-visual",
+            "--clip",
+            &clip_id.to_string(),
+            "--brightness",
+            "0",
+        ],
+    ));
+
+    let project = load_project_file(&path).unwrap();
+    let clip = project
+        .timeline()
+        .tracks()
+        .iter()
+        .find(|track| track.id() == track_id)
+        .unwrap()
+        .clips()
+        .iter()
+        .find(|clip| clip.id() == clip_id)
+        .unwrap();
+    let ClipSettings::Visual(visual) = clip.settings() else {
+        panic!("a text clip has visual settings");
+    };
+    let kinds: Vec<&str> = visual
+        .effects
+        .iter()
+        .map(|effect| effect.wire_name())
+        .collect();
+    assert_eq!(kinds, vec!["contrast", "saturation"]);
+    // Contrast moved from index 1 to index 0, so it is index 0 that is bypassed.
+    assert_eq!(visual.bypassed, 0b01);
+}

@@ -118,6 +118,15 @@ CLI without a second code path.
   with no similarity and no smoothness removes nothing and is stored as absent.
   A keyed layer composites through the compositor; the shortcuts that return a
   source frame untouched refuse it, and preview and export read the same shader.
+- **R3f** An effect's bypass is a property of the **effect**, not of its
+  position. The mask is stored as one bit per stack index, so every operation
+  that adds, removes or reorders an entry MUST carry the bits with their
+  effects: a removal drops that entry's bit and shifts the bits above it down, a
+  reorder swaps the two bits, and an in-place value change keeps the bit. A mask
+  that drifts is worse than a lost setting, because setting the live effect at
+  index 0 to zero while index 1 is bypassed leaves a bit naming no entry (which
+  validation then refuses as an unexplained invalid operation) and, with three
+  entries, silently switches off the *wrong* effect and reports success.
 - **R3e** An effect stack MUST support switching one entry off without removing
   it. A bypass keeps the effect, its parameters and its position, because the
   point of a bypass is comparing the picture with and without it and then
@@ -440,6 +449,7 @@ CLI without a second code path.
 | AC16 | `crates/or_app_bridge/src/preview.rs::a_blended_layer_never_takes_the_direct_path`, `::a_normal_layer_still_takes_the_direct_path` | unit |
 | AC19 | `crates/or_render/tests/chroma_key.rs` (six lanes: `::the_key_colour_goes_transparent`, `::a_distant_colour_survives`, `::brightness_does_not_protect_the_key_colour`, `::similarity_decides_how_much_keys_out`, `::an_inert_key_changes_nothing`, `::spill_suppression_desaturates_towards_the_key`) | integration |
 | AC20 | `crates/or_app_bridge/src/preview.rs::a_keyed_layer_never_takes_the_direct_path` | unit |
+| R3f | `crates/or_cli/tests/semantic_cli.rs::zeroing_an_effect_below_a_bypassed_one_keeps_the_bypass_on_its_effect` (zeroing the live entry below a bypassed one is a legal edit and leaves bit 0 set) and `::removing_a_live_effect_does_not_switch_off_a_different_one` (three entries: the bypassed one keeps its bit after the entry below it is removed); both proven red against a mask-blind removal |
 | R3e | `crates/or_render/tests/effect_golden_frames.rs::a_bypassed_effect_keeps_its_place_and_its_parameters` (a fully bypassed stack equals no stack, bypassing the middle entry differs from bypassing the last, clearing the mask restores the graded frame exactly); `crates/or_app_bridge/src/preview.rs::a_fully_bypassed_stack_draws_the_source_and_clearing_it_restores_the_grade`, `::a_bypassed_entry_is_not_a_live_effect`; `scripts/ui_scenarios/effect-bypass.json` (the saved project keeps both effects and only the mask changed) | unit, journey |
 | R4a | `crates/or_render/tests/effect_golden_frames.rs::every_transition_is_whole_at_both_ends_of_its_progress` (all ten kinds), `::a_wipe_reveals_by_distance_and_a_diagonal_reaches_a_corner_first` (linear, diagonal, iris and barn door measure different things), `::a_glitch_off_frame_is_the_same_frame_every_time`; `scripts/ui_scenarios/transition-picker.json` (a pick reaches the saved project) | unit, journey |
 | AC21 | `crates/or_render/tests/effect_golden_frames.rs` (seven lanes, one per claim: `::exposure_is_a_multiplier_and_saturates_instead_of_wrapping`, `::temperature_warms_toward_amber_and_tint_toward_magenta`, `::vibrance_moves_a_muted_colour_more_than_an_already_vivid_one`, `::a_vignette_leaves_the_centre_alone_and_darkens_every_corner`, `::posterize_keeps_both_ends_of_the_scale`, `::a_hue_rotation_leaves_grey_grey_and_returns_red_after_a_full_turn`, `::sharpen_keeps_a_flat_area_flat_and_lifts_an_edge`); `scripts/ui_scenarios/colour-grading.json` (five effects reach the saved project through the inspector); an export measured with `--exposure 1000` (40 → 80) and `--vignette 4000` (centre 80, corner 0) | unit, integration, journey |

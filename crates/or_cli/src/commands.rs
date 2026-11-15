@@ -2781,6 +2781,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             if let Some(value) = optional_i16(&options, "--brightness", json)? {
                 upsert_effect(
                     &mut visual.effects,
+                    &mut visual.bypassed,
                     EffectReference::Brightness {
                         amount_milli: value,
                     },
@@ -2789,6 +2790,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             if let Some(value) = optional_u16(&options, "--contrast", json)? {
                 upsert_effect(
                     &mut visual.effects,
+                    &mut visual.bypassed,
                     EffectReference::Contrast {
                         amount_milli: value,
                     },
@@ -2797,6 +2799,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             if let Some(value) = optional_u16(&options, "--saturation", json)? {
                 upsert_effect(
                     &mut visual.effects,
+                    &mut visual.bypassed,
                     EffectReference::Saturation {
                         amount_milli: value,
                     },
@@ -2805,6 +2808,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             if let Some(value) = optional_u32(&options, "--blur-radius", json)? {
                 upsert_effect(
                     &mut visual.effects,
+                    &mut visual.bypassed,
                     EffectReference::GaussianBlur {
                         radius_milli: value,
                     },
@@ -2813,12 +2817,14 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             if let Some(value) = optional_i16(&options, "--exposure", json)? {
                 upsert_effect(
                     &mut visual.effects,
+                    &mut visual.bypassed,
                     EffectReference::Exposure { stops_milli: value },
                 );
             }
             if let Some(value) = optional_i16(&options, "--temperature", json)? {
                 upsert_effect(
                     &mut visual.effects,
+                    &mut visual.bypassed,
                     EffectReference::Temperature {
                         amount_milli: value,
                     },
@@ -2827,6 +2833,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             if let Some(value) = optional_i16(&options, "--tint", json)? {
                 upsert_effect(
                     &mut visual.effects,
+                    &mut visual.bypassed,
                     EffectReference::Tint {
                         amount_milli: value,
                     },
@@ -2835,6 +2842,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             if let Some(value) = optional_i16(&options, "--vibrance", json)? {
                 upsert_effect(
                     &mut visual.effects,
+                    &mut visual.bypassed,
                     EffectReference::Vibrance {
                         amount_milli: value,
                     },
@@ -2843,6 +2851,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             if let Some(value) = optional_u16(&options, "--vignette", json)? {
                 upsert_effect(
                     &mut visual.effects,
+                    &mut visual.bypassed,
                     EffectReference::Vignette {
                         amount_milli: value,
                     },
@@ -2851,6 +2860,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             if let Some(value) = optional_i32(&options, "--hue-rotate", json)? {
                 upsert_effect(
                     &mut visual.effects,
+                    &mut visual.bypassed,
                     EffectReference::HueRotate {
                         degrees_milli: value,
                     },
@@ -2859,6 +2869,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             if let Some(value) = optional_u8(&options, "--posterize-levels", json)? {
                 upsert_effect(
                     &mut visual.effects,
+                    &mut visual.bypassed,
                     EffectReference::Posterize { levels: value },
                 );
             }
@@ -2877,6 +2888,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 let (amount_milli, radius_milli) = existing.unwrap_or((0, 2_000));
                 upsert_effect(
                     &mut visual.effects,
+                    &mut visual.bypassed,
                     EffectReference::Sharpen {
                         amount_milli: sharpen_amount.unwrap_or(amount_milli),
                         radius_milli: sharpen_radius.unwrap_or(radius_milli),
@@ -4772,7 +4784,16 @@ fn parse_bool_value(value: &OsStr, flag: &str, json: bool) -> Result<bool, CliEr
 
 /// Keeps at most one effect of each kind, dropping a neutral value so a caller
 /// can clear an effect by setting its identity amount.
-fn upsert_effect(effects: &mut Vec<EffectReference>, effect: EffectReference) {
+/// Writes one effect into the stack and keeps the bypass mask aligned with it.
+///
+/// The mask is one bit per position, so removing or moving an entry has to carry
+/// the bits with their effects. Writing an entry in place keeps its own bit;
+/// removing an entry drops that bit and shifts the higher ones down. Leaving the
+/// mask alone is not a cosmetic error: zeroing the live effect at index 0 while
+/// index 1 is bypassed leaves a bit naming an entry that no longer exists, which
+/// validation then refuses as an operation with no explanation — and with three
+/// entries it instead silently switches the wrong effect off.
+fn upsert_effect(effects: &mut Vec<EffectReference>, bypassed: &mut u32, effect: EffectReference) {
     let neutral = match effect {
         EffectReference::Brightness { amount_milli } => amount_milli == 0,
         EffectReference::Contrast { amount_milli }
@@ -4791,10 +4812,24 @@ fn upsert_effect(effects: &mut Vec<EffectReference>, effect: EffectReference) {
         } => amount_milli == 0 || radius_milli == 0,
         EffectReference::Posterize { levels } => levels >= 64,
     };
-    effects
-        .retain(|candidate| std::mem::discriminant(candidate) != std::mem::discriminant(&effect));
-    if !neutral {
-        effects.push(effect);
+    let kind = std::mem::discriminant(&effect);
+    let existing = effects
+        .iter()
+        .position(|candidate| std::mem::discriminant(candidate) == kind);
+    match (existing, neutral) {
+        // Replacing a value in place: the entry keeps its position, so it keeps
+        // its bit too.
+        (Some(index), false) => effects[index] = effect,
+        // Removing an entry: its bit goes and every bit above it moves down one,
+        // so the effect that was switched off stays switched off.
+        (Some(index), true) => {
+            effects.remove(index);
+            let low = *bypassed & ((1 << index) - 1);
+            let high = *bypassed >> (index + 1);
+            *bypassed = low | (high << index);
+        }
+        (None, false) => effects.push(effect),
+        (None, true) => {}
     }
 }
 
