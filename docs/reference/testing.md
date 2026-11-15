@@ -81,9 +81,8 @@ each host and diffing the sets, not by comparing totals:
 Every host discovers 33 ignored tests, so the ignored set is identical and the
 whole difference is in what is compiled at all. (This table is re-taken at each
 revision; the counts above are the tree as of 2026-11-15, after the audio-decode,
-production-export and reversed-audio work added 41 tests. The Windows row is
-derived — that host was unreachable when this table was taken, so it is the
-previous Windows count plus the three tests this change adds.) The diff is exact and short:
+production-export and reversed-audio work added 41 tests. All three rows are
+measured at this revision.) The diff is exact and short:
 
 - **macOS only, 2 tests** — `server::tests::macos_runtime_directory_*`, which
   require `TMPDIR` and a bindable Unix socket path.

@@ -78,10 +78,17 @@ forwards again restores the sound."*
 **Product (real export through the project's own pipeline, 1280×720, 6 s,
 30 fps):**
 
-| project state | program audio clips | decoded audio |
-|---|---|---|
-| reversed | **0** | 288 768 samples, **peak 0** — digital silence |
-| forwards again | 1 | 288 768 samples, peak 3096 (identical to the pre-reverse export) |
+| project state | host | program audio clips | decoded audio |
+|---|---|---|---|
+| reversed | macOS M5 | **0** | 288 768 samples, **peak 0** — digital silence |
+| reversed | Debian i5-13500T | **0** | 288 768 samples, **peak 0** — digital silence |
+| forwards again | macOS M5 | 1 | 288 768 samples, peak 3096 (identical to the pre-reverse export) |
+
+The Debian output is 3 528 283 B against macOS's 3 057 844 B — the same
+duration and the same silent audio track, encoded by that host's own FFmpeg
+build. The file was decoded on macOS because the Debian FFmpeg prefix was
+built without the `s16le` muxer, so only the container and stream probe could
+run there (`aac,audio,48000,2`, 2 kb/s — an AAC stream carrying silence).
 
 **Product (real GUI, `scripts/ui_scenarios/reverse-audio.json`, 45 steps):**
 PASS on **macOS and Debian**. Screenshot OCR of the dialog step reads
@@ -94,7 +101,7 @@ same screenshot region reads `Play forwards`, and the saved project carries
 |---|---|---|---|
 | macOS M5 | PASS 45/45 | 1 018 passed, 0 failed, 33 ignored | 652 passed; analyze clean |
 | Debian i5-13500T | PASS 45/45 | 1 017 passed, 0 failed, 33 ignored | 647 passed, 5 skipped; analyze clean |
-| Windows Core 5 120U | **not run — host unreachable** | — | — |
+| Windows Core 5 120U | **blocked — Task Scheduler wedged** | 997 passed, 0 failed, 33 ignored | 646 passed, 6 skipped; analyze clean |
 
 ## Files
 
@@ -111,15 +118,34 @@ same screenshot region reads `Play forwards`, and the saved project carries
 
 ## Limits
 
-- **Windows is unverified for this change.** The host stopped answering SSH
-  during the pass (`ssh: connect to host 192.168.1.240 port 22: Operation
-  timed out`) before it was synced to this revision. When it comes back it needs:
-  sync to this commit, `cargo test --workspace` (expect 997 passed / 0 failed /
-  33 ignored, three more than the previous revision), `flutter analyze`,
-  `flutter test` (expect ~643 with 9 skipped), and
-  `scripts/ui_scenarios/reverse-audio.json` through `win_ui_run.ps1`. The code
-  path itself carries no platform features — it is a boolean check in the
-  program builder and a Flutter dialog — so a Windows-specific failure is not
-  expected, but that is a prediction, not a measurement.
+- **The Windows GUI journey did not run, and the reason is the host, not the
+  change.** Measured on 2026-11-15 after the host returned:
+
+  1. `cargo test --workspace` — **PASS**, 997 passed / 0 failed / 33 ignored at
+     `c3e06c44`.
+  2. `flutter analyze --no-pub` — clean.
+  3. `flutter test --no-pub` — **PASS**, 646 passed / 6 skipped. The skip count
+     fell from 9 to 6 because this session has Developer Mode, so the three
+     symlink tests ran.
+  4. The three reversed-audio widget tests, run individually and by filter —
+     all **PASS** on Windows (the dialog test, the switch-off test, and the
+     no-audio test).
+  5. `reverse-audio.json` — **could not run.** Windows Task Scheduler had stopped
+     starting *any* task: an interactive task, a non-interactive `/ru hp` task
+     and even a `/ru SYSTEM` task running `cmd /c echo` all sat in `Queued` with
+     `Last Result: 0`, minutes apart. Run directly over SSH the journey reached
+     step 10 and failed with `No Impeller context is available`, which is the
+     documented consequence of running a GUI in session 0 and exactly what the
+     mission forbids substituting for the interactive desktop.
+     `Restart-Service Schedule`, `sc stop Schedule` and `net stop schedule` were
+     all denied from this SSH session, so the scheduler could not be revived
+     without console access.
+
+  This is an infrastructure block, not a product finding. What it leaves
+  unverified on Windows is narrow and stated exactly: that the Flutter dialog
+  *renders and accepts a tap* in a real Windows desktop session. The decision
+  logic behind it, the Rust rule that silences the clip, and the widget-level
+  rendering are all verified there. Re-running the journey on that host is the
+  one remaining step.
 - The dialog is presentation only and deliberately adds no history entry, so a
   cancelled reverse is not undoable — there is nothing to undo.
