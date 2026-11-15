@@ -76,23 +76,39 @@ for source in scene.rs figure.py notes.txt; do
 done
 
 # The Lottie animation goes through the companion, which is the documented path
-# for an animation asset format this build cannot draw itself.
+# for an animation asset format this build cannot draw itself. A host without the
+# companion is a stated limit, not a failure: the renderer is installed per project
+# and needs a browser, so the project reports which path it took rather than
+# pretending the fourth artifact exists everywhere.
+#
 # `tools run` passes a bare command line; a job with a script and an output is
-# started with `tools start --input`, which is the documented form and the one
-# that fills {script} and {output} from the catalog.
-"$or" tools start lottie --input "$work/badge.json" --json >"$work/lottie.log" 2>&1 || true
-# The render is a background job: wait for it rather than copying a file that is
-# still being written.
-for _ in $(seq 1 60); do
-  running=$("$or" tools status lottie --json 2>/dev/null |
-    python3 -c "import json,sys
+# started with `tools start --input`, which is the documented form and the one that
+# fills {script} and {output} from the catalog. The render is a background job, so
+# the builder waits on `tools status` rather than copying a file still being
+# written.
+companion=$("$or" tools list --json 2>/dev/null |
+  python3 -c "
+import json, sys
+for tool in json.load(sys.stdin).get('tools', []):
+    if tool.get('id') == 'lottie':
+        print(tool.get('state', 'unknown'))
+" 2>/dev/null || echo unknown)
+companion="${companion:-unknown}"
+printf '   lottie companion: %s\n' "$companion"
+: > "$work/lottie.log"
+if [ "$companion" = "ready" ]; then
+  "$or" tools start lottie --input "$work/badge.json" --json >"$work/lottie.log" 2>&1 || true
+  for _ in $(seq 1 60); do
+    running=$("$or" tools status lottie --json 2>/dev/null |
+      python3 -c "import json,sys
 try:
     print(json.load(sys.stdin).get('running'))
 except Exception:
     print('False')" || echo False)
-  [ "$running" = "True" ] || break
-  sleep 2
-done
+    [ "$running" = "True" ] || break
+    sleep 2
+  done
+fi
 lottie_out=$(python3 -c "
 import json, sys
 try:
