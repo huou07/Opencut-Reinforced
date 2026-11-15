@@ -1,6 +1,6 @@
 # Test Inventory and Strategy
 
-Last reviewed: 2026-11-15
+Last reviewed: 2026-11-16
 
 Scope: which layer proves which contract, and where the existing suites live.
 Phase-by-phase historical coverage records are in `docs/archive/legacy/TESTING.md`.
@@ -34,9 +34,9 @@ skip, and the reason is host privilege, not lost assertions. Measured
 
 | Host | Discovered | Passed | Skipped | Why |
 |---|---|---|---|---|
-| macOS | 652 | 652 | 0 | — |
-| Debian | 652 | 647 | 5 | the macOS-only file picker and `say` tests |
-| Windows | 652 | 646 | 6 | those five, plus one that needs a privilege Windows withheld — Developer Mode is now present, so the symlink trio runs |
+| macOS | 653 | 653 | 0 | — |
+| Debian | 653 | 648 | 5 | the macOS-only file picker and `say` tests |
+| Windows | 653 | 647 | 6 | those five, plus one that needs a privilege Windows withheld — Developer Mode is now present, so the symlink trio runs |
 
 The five platform skips:
 
@@ -74,15 +74,15 @@ each host and diffing the sets, not by comparing totals:
 
 | Host | Tests discovered | Passed | Ignored | Source files absent |
 |---|---|---|---|---|
-| macOS | 1 162 | 1 129 | 33 | — |
-| Debian | 1 161 | 1 128 | 33 | 1 Debian-only descriptor test; 2 macOS-only socket-path tests |
-| Windows | 1 141 | 1 108 | 33 | 23 Unix-only tests, 2 Windows-only tests |
+| macOS | 1 190 | 1 157 | 33 | — |
+| Debian | 1 189 | 1 156 | 33 | 1 Debian-only descriptor test; 2 macOS-only socket-path tests |
+| Windows | 1 169 | 1 136 | 33 | 23 Unix-only tests, 2 Windows-only tests |
 
 Every host discovers 33 ignored tests, so the ignored set is identical and the
 whole difference is in what is compiled at all. (This table is re-taken at each
-revision; the counts above are the tree as of 2026-11-15, after the audio-decode,
-production-export and reversed-audio work added 41 tests. All three rows are
-measured at this revision.) The diff is exact and short:
+revision; the counts above are the tree as of 2026-11-16, after the effect
+library, saved presets, tone curves and lookup tables added 28 tests. All three
+rows are measured at this revision.) The diff is exact and short:
 
 - **macOS only, 2 tests** — `server::tests::macos_runtime_directory_*`, which
   require `TMPDIR` and a bindable Unix socket path.
