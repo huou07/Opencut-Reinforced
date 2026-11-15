@@ -8705,6 +8705,11 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
         let mut var_keySmoothnessBasisPoints = <u16>::sse_decode(deserializer);
         let mut var_keySpillBasisPoints = <u16>::sse_decode(deserializer);
         let mut var_updateChromaKey = <bool>::sse_decode(deserializer);
+        let mut var_curveMaster = <String>::sse_decode(deserializer);
+        let mut var_curveRed = <String>::sse_decode(deserializer);
+        let mut var_curveGreen = <String>::sse_decode(deserializer);
+        let mut var_curveBlue = <String>::sse_decode(deserializer);
+        let mut var_updateCurves = <bool>::sse_decode(deserializer);
         let mut var_brightnessAmountMilli = <i16>::sse_decode(deserializer);
         let mut var_contrastAmountMilli = <u16>::sse_decode(deserializer);
         let mut var_saturationAmountMilli = <u16>::sse_decode(deserializer);
@@ -8776,6 +8781,11 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
             key_smoothness_basis_points: var_keySmoothnessBasisPoints,
             key_spill_basis_points: var_keySpillBasisPoints,
             update_chroma_key: var_updateChromaKey,
+            curve_master: var_curveMaster,
+            curve_red: var_curveRed,
+            curve_green: var_curveGreen,
+            curve_blue: var_curveBlue,
+            update_curves: var_updateCurves,
             brightness_amount_milli: var_brightnessAmountMilli,
             contrast_amount_milli: var_contrastAmountMilli,
             saturation_amount_milli: var_saturationAmountMilli,
@@ -11618,6 +11628,11 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineVisualS
                 .into_dart(),
             self.key_spill_basis_points.into_into_dart().into_dart(),
             self.update_chroma_key.into_into_dart().into_dart(),
+            self.curve_master.into_into_dart().into_dart(),
+            self.curve_red.into_into_dart().into_dart(),
+            self.curve_green.into_into_dart().into_dart(),
+            self.curve_blue.into_into_dart().into_dart(),
+            self.update_curves.into_into_dart().into_dart(),
             self.brightness_amount_milli.into_into_dart().into_dart(),
             self.contrast_amount_milli.into_into_dart().into_dart(),
             self.saturation_amount_milli.into_into_dart().into_dart(),
@@ -13601,6 +13616,11 @@ impl SseEncode for crate::api::views::ProjectTimelineVisualSettingsView {
         <u16>::sse_encode(self.key_smoothness_basis_points, serializer);
         <u16>::sse_encode(self.key_spill_basis_points, serializer);
         <bool>::sse_encode(self.update_chroma_key, serializer);
+        <String>::sse_encode(self.curve_master, serializer);
+        <String>::sse_encode(self.curve_red, serializer);
+        <String>::sse_encode(self.curve_green, serializer);
+        <String>::sse_encode(self.curve_blue, serializer);
+        <bool>::sse_encode(self.update_curves, serializer);
         <i16>::sse_encode(self.brightness_amount_milli, serializer);
         <u16>::sse_encode(self.contrast_amount_milli, serializer);
         <u16>::sse_encode(self.saturation_amount_milli, serializer);

@@ -8707,8 +8707,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_project_timeline_visual_settings_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 67)
-      throw Exception('unexpected arr length: expect 67 but see ${arr.length}');
+    if (arr.length != 72)
+      throw Exception('unexpected arr length: expect 72 but see ${arr.length}');
     return ProjectTimelineVisualSettingsView(
       xMilliCanvas: dco_decode_i_32(arr[0]),
       yMilliCanvas: dco_decode_i_32(arr[1]),
@@ -8741,43 +8741,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       keySmoothnessBasisPoints: dco_decode_u_16(arr[28]),
       keySpillBasisPoints: dco_decode_u_16(arr[29]),
       updateChromaKey: dco_decode_bool(arr[30]),
-      brightnessAmountMilli: dco_decode_i_16(arr[31]),
-      contrastAmountMilli: dco_decode_u_16(arr[32]),
-      saturationAmountMilli: dco_decode_u_16(arr[33]),
-      gaussianBlurRadiusMilli: dco_decode_u_32(arr[34]),
-      exposureStopsMilli: dco_decode_i_16(arr[35]),
-      temperatureAmountMilli: dco_decode_i_16(arr[36]),
-      tintAmountMilli: dco_decode_i_16(arr[37]),
-      vibranceAmountMilli: dco_decode_i_16(arr[38]),
-      vignetteAmountMilli: dco_decode_u_16(arr[39]),
-      sharpenAmountMilli: dco_decode_u_16(arr[40]),
-      sharpenRadiusMilli: dco_decode_u_32(arr[41]),
-      posterizeLevels: dco_decode_u_8(arr[42]),
-      hueRotateDegreesMilli: dco_decode_i_32(arr[43]),
-      effectStack: dco_decode_list_prim_u_8_strict(arr[44]),
-      updateEffectStack: dco_decode_bool(arr[45]),
-      effectBypassedMask: dco_decode_u_32(arr[46]),
-      updateEffectBypass: dco_decode_bool(arr[47]),
-      updateBrightness: dco_decode_bool(arr[48]),
-      updateContrast: dco_decode_bool(arr[49]),
-      updateSaturation: dco_decode_bool(arr[50]),
-      updateGaussianBlur: dco_decode_bool(arr[51]),
-      updateExposure: dco_decode_bool(arr[52]),
-      updateTemperature: dco_decode_bool(arr[53]),
-      updateTint: dco_decode_bool(arr[54]),
-      updateVibrance: dco_decode_bool(arr[55]),
-      updateVignette: dco_decode_bool(arr[56]),
-      updateSharpen: dco_decode_bool(arr[57]),
-      updatePosterize: dco_decode_bool(arr[58]),
-      updateHueRotate: dco_decode_bool(arr[59]),
-      transitionInKind: dco_decode_u_8(arr[60]),
-      transitionInDuration: dco_decode_rational_time_view(arr[61]),
-      transitionOutKind: dco_decode_u_8(arr[62]),
-      transitionOutDuration: dco_decode_rational_time_view(arr[63]),
-      updateTransitionIn: dco_decode_bool(arr[64]),
-      updateTransitionOut: dco_decode_bool(arr[65]),
+      curveMaster: dco_decode_String(arr[31]),
+      curveRed: dco_decode_String(arr[32]),
+      curveGreen: dco_decode_String(arr[33]),
+      curveBlue: dco_decode_String(arr[34]),
+      updateCurves: dco_decode_bool(arr[35]),
+      brightnessAmountMilli: dco_decode_i_16(arr[36]),
+      contrastAmountMilli: dco_decode_u_16(arr[37]),
+      saturationAmountMilli: dco_decode_u_16(arr[38]),
+      gaussianBlurRadiusMilli: dco_decode_u_32(arr[39]),
+      exposureStopsMilli: dco_decode_i_16(arr[40]),
+      temperatureAmountMilli: dco_decode_i_16(arr[41]),
+      tintAmountMilli: dco_decode_i_16(arr[42]),
+      vibranceAmountMilli: dco_decode_i_16(arr[43]),
+      vignetteAmountMilli: dco_decode_u_16(arr[44]),
+      sharpenAmountMilli: dco_decode_u_16(arr[45]),
+      sharpenRadiusMilli: dco_decode_u_32(arr[46]),
+      posterizeLevels: dco_decode_u_8(arr[47]),
+      hueRotateDegreesMilli: dco_decode_i_32(arr[48]),
+      effectStack: dco_decode_list_prim_u_8_strict(arr[49]),
+      updateEffectStack: dco_decode_bool(arr[50]),
+      effectBypassedMask: dco_decode_u_32(arr[51]),
+      updateEffectBypass: dco_decode_bool(arr[52]),
+      updateBrightness: dco_decode_bool(arr[53]),
+      updateContrast: dco_decode_bool(arr[54]),
+      updateSaturation: dco_decode_bool(arr[55]),
+      updateGaussianBlur: dco_decode_bool(arr[56]),
+      updateExposure: dco_decode_bool(arr[57]),
+      updateTemperature: dco_decode_bool(arr[58]),
+      updateTint: dco_decode_bool(arr[59]),
+      updateVibrance: dco_decode_bool(arr[60]),
+      updateVignette: dco_decode_bool(arr[61]),
+      updateSharpen: dco_decode_bool(arr[62]),
+      updatePosterize: dco_decode_bool(arr[63]),
+      updateHueRotate: dco_decode_bool(arr[64]),
+      transitionInKind: dco_decode_u_8(arr[65]),
+      transitionInDuration: dco_decode_rational_time_view(arr[66]),
+      transitionOutKind: dco_decode_u_8(arr[67]),
+      transitionOutDuration: dco_decode_rational_time_view(arr[68]),
+      updateTransitionIn: dco_decode_bool(arr[69]),
+      updateTransitionOut: dco_decode_bool(arr[70]),
       audio: dco_decode_opt_box_autoadd_project_timeline_audio_settings_view(
-        arr[66],
+        arr[71],
       ),
     );
   }
@@ -11287,6 +11292,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_keySmoothnessBasisPoints = sse_decode_u_16(deserializer);
     var var_keySpillBasisPoints = sse_decode_u_16(deserializer);
     var var_updateChromaKey = sse_decode_bool(deserializer);
+    var var_curveMaster = sse_decode_String(deserializer);
+    var var_curveRed = sse_decode_String(deserializer);
+    var var_curveGreen = sse_decode_String(deserializer);
+    var var_curveBlue = sse_decode_String(deserializer);
+    var var_updateCurves = sse_decode_bool(deserializer);
     var var_brightnessAmountMilli = sse_decode_i_16(deserializer);
     var var_contrastAmountMilli = sse_decode_u_16(deserializer);
     var var_saturationAmountMilli = sse_decode_u_16(deserializer);
@@ -11358,6 +11368,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       keySmoothnessBasisPoints: var_keySmoothnessBasisPoints,
       keySpillBasisPoints: var_keySpillBasisPoints,
       updateChromaKey: var_updateChromaKey,
+      curveMaster: var_curveMaster,
+      curveRed: var_curveRed,
+      curveGreen: var_curveGreen,
+      curveBlue: var_curveBlue,
+      updateCurves: var_updateCurves,
       brightnessAmountMilli: var_brightnessAmountMilli,
       contrastAmountMilli: var_contrastAmountMilli,
       saturationAmountMilli: var_saturationAmountMilli,
@@ -13484,6 +13499,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_16(self.keySmoothnessBasisPoints, serializer);
     sse_encode_u_16(self.keySpillBasisPoints, serializer);
     sse_encode_bool(self.updateChromaKey, serializer);
+    sse_encode_String(self.curveMaster, serializer);
+    sse_encode_String(self.curveRed, serializer);
+    sse_encode_String(self.curveGreen, serializer);
+    sse_encode_String(self.curveBlue, serializer);
+    sse_encode_bool(self.updateCurves, serializer);
     sse_encode_i_16(self.brightnessAmountMilli, serializer);
     sse_encode_u_16(self.contrastAmountMilli, serializer);
     sse_encode_u_16(self.saturationAmountMilli, serializer);

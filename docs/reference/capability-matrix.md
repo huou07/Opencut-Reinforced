@@ -64,7 +64,8 @@ Classification:
 | Effect and transition catalogue: search, categories, swatches | EXISTING_GOOD | `or_core::effect_catalog`, `or effects list/preview`, inspector EFFECT LIBRARY | search matches tags and summaries, not only labels; every swatch is drawn by the render pass an export uses; a pick writes the catalogue's own default through the same apply path as a typed value. Evidence: `docs/evidence/2026-11-16/effect-library.md` |
 | Saved effect presets | EXISTING_GOOD | `or_core::EffectPreset`, `or effects presets`, `--preset`, inspector SAVED LOOKS | a look carries the grade, the bypasses and the blend mode and never the framing; one store at `~/.or/presets`, atomic writes, refused rather than repaired. Evidence: `docs/evidence/2026-11-16/effect-presets.md` |
 | Favourites and recents | **MISSING** | — | a look can be saved, applied and deleted; nothing ranks what someone reaches for most |
-| Color grading workspace (wheels, curves, scopes) | **MISSING** | — | fields, not wheels/curves/scopes |
+| Tone curves (master + RGB, monotone, ordered) | EXISTING_GOOD | `or_core::ToneCurve`, `--curve-*`, inspector TONE CURVES | points not a table; no overshoot; master before channel; after the stack, before transitions; identity stored as absent. Evidence: `docs/evidence/2026-11-16/tone-curves.md` |
+| Color grading workspace (wheels, scopes, LUT) | **MISSING** | — | curves are a text field, not a graph; no wheels, no scopes, no `.cube` |
 | LUT 1D/3D, `.cube` | **MISSING** | — | |
 | Glow/bloom, film grain | **MISSING** | — | |
 | Stylize (glitch, pixelate, edge, sketch, VHS) | **MISSING** | — | posterize only |

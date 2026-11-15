@@ -1,3 +1,4 @@
+use crate::tone_curve::ToneCurves;
 use crate::{
     MediaId, MediaItem, MediaStreamMetadata, RationalRate, RationalTime, TimeError, TimeRange,
 };
@@ -1151,6 +1152,11 @@ pub struct VisualSettings {
     /// when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chroma_key: Option<ChromaKey>,
+    /// Tone curves shaped for this layer: one master, one per channel, applied
+    /// master-first. Omitted when every curve is the identity, so a project that
+    /// never opened the curve editor carries nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curves: Option<ToneCurves>,
     /// Keyframes that override the transform and opacity above for the frames
     /// they cover. Omitted from the file when unused, so a project written
     /// before animation existed opens unchanged.
@@ -1262,6 +1268,7 @@ impl Default for VisualSettings {
             blend: BlendMode::Normal,
             mask: None,
             chroma_key: None,
+            curves: None,
             animation: ClipAnimation::default(),
             effects: Vec::new(),
             bypassed: 0,

@@ -172,6 +172,21 @@ CLI without a second code path.
   that names no entry are each refused with a message that says what to do. A
   preset this build cannot parse MUST be skipped by a listing rather than hiding
   the presets beside it.
+- **R3j** A tone curve MUST be a shape, not an offset. A curve is stored as the
+  points a person moved (`input:output`, 2 to 16 of them, increasing input) and
+  interpolated with a **monotone** cubic: no segment may leave the interval its
+  two endpoints define, because an interpolant that overshoots bands a gradient in
+  the direction opposite to the one asked for. Four curves exist — master, red,
+  green, blue — and **master runs first**, because shaping the picture and then
+  correcting the cast is the order the work happens; reversing it would let a
+  channel correction undo the shape. Curves run **after** the effect stack (whose
+  exposure and temperature are themselves grades, and a curve is the last word on
+  the shape) and **before** any transition blends (a transition joins two finished
+  pictures, so a curve on the blend is a curve on the join rather than on either
+  side). A curve set that changes nothing MUST be stored as absent, and MUST be
+  recognised by sampling rather than by point count, so a three-point diagonal
+  costs nothing. Every shortcut that skips the visual processor MUST be asked
+  about the curves: a graded clip that takes a shortcut exports ungraded.
 - **R4** A transition duration is positive and no longer than the clip; a
   transition that cannot fit is rejected by validation.
 - **R4a** The transition set is closed, typed and reachable: `CrossDissolve`,
@@ -487,6 +502,7 @@ CLI without a second code path.
 | AC20 | `crates/or_app_bridge/src/preview.rs::a_keyed_layer_never_takes_the_direct_path` | unit |
 | R3g | `scripts/ui_scenarios/effect-reset.json` — brightness and exposure applied, saved, read back (both present), Reset, saved, read back (`effects.0` absent, no brightness amount); proven red by restoring the four-kind identity, which leaves `{kind: exposure, value: {stops_milli: 1000}}` behind |
 | R3f | `crates/or_cli/tests/semantic_cli.rs::zeroing_an_effect_below_a_bypassed_one_keeps_the_bypass_on_its_effect` (zeroing the live entry below a bypassed one is a legal edit and leaves bit 0 set) and `::removing_a_live_effect_does_not_switch_off_a_different_one` (three entries: the bypassed one keeps its bit after the entry below it is removed); both proven red against a mask-blind removal |
+| R3j | `crates/or_core/src/tone_curve.rs::a_curve_never_overshoots_between_two_rising_points` (proven red by raising the tangent cap 3× → 30×: `level 95 dropped from 217 to 216`), `::an_identity_spelled_with_a_middle_point_is_still_identity`, `::a_curve_refuses_what_is_not_a_function`; `crates/or_render/tests/tone_curves.rs::the_master_curve_runs_before_the_per_channel_ones` (200 → 100 → 25 asserted exactly), `::curves_run_before_a_transition_blends_not_after` (proven red by moving the call after the loop), `::an_identity_curve_set_is_the_same_frame_byte_for_byte`, `::a_per_channel_curve_moves_only_its_own_channel`; `crates/or_app_bridge/src/preview.rs::a_graded_clip_is_processed_even_with_no_effects` (proven red against the old two-clause shortcut); `::a_graded_layer_never_takes_the_direct_path`; `crates/or_cli/tests/semantic_cli.rs::a_tone_curve_is_stored_as_the_shape_that_was_drawn`; `scripts/ui_scenarios/tone-curve.json` | unit, golden, CLI, journey |
 | R3i | `crates/or_core/src/effect_preset.rs::a_preset_carries_the_look_and_not_the_layer` (the target carries its own placement before the apply, so the claim is not vacuous), `::a_bypass_bit_that_names_no_entry_is_refused_rather_than_trimmed`, `::a_preset_from_a_newer_build_is_unreadable_rather_than_misread`, `::a_file_that_is_not_a_preset_is_skipped_and_the_others_still_list`; `crates/or_cli/tests/semantic_cli.rs::a_saved_preset_carries_the_grade_and_never_the_framing` (proven red by making `apply_to` write the saved transform); `scripts/ui_scenarios/effect-preset.json` (saved from a graded clip, the grade wiped and the clip moved, then applied: the file holds `effects.0.kind = vignette` and `transform.x_milli_canvas = -200`) | unit, CLI, journey |
 | R3h | `crates/or_core/src/effect_catalog.rs::every_effect_the_renderer_draws_is_in_the_catalog`, `::every_transition_the_renderer_draws_is_in_the_catalog`, `::every_entry_changes_the_picture_at_its_own_default`, `::a_search_matches_tags_and_summaries_not_only_labels`; `crates/or_render/src/lib.rs::effect_preview_tests::every_catalog_entry_changes_its_own_preview`; `apps/or_app/test/widget_test.dart` "the effect library finds an effect by what it does, not only by its label"; `scripts/ui_scenarios/effect-library.json` (the saved project holds `effects.0.kind = temperature`, `amount_milli = 300`) | unit, widget, journey |
 | R3e | `crates/or_render/tests/effect_golden_frames.rs::a_bypassed_effect_keeps_its_place_and_its_parameters` (a fully bypassed stack equals no stack, bypassing the middle entry differs from bypassing the last, clearing the mask restores the graded frame exactly); `crates/or_app_bridge/src/preview.rs::a_fully_bypassed_stack_draws_the_source_and_clearing_it_restores_the_grade`, `::a_bypassed_entry_is_not_a_live_effect`; `scripts/ui_scenarios/effect-bypass.json` (the saved project keeps both effects and only the mask changed) | unit, journey |

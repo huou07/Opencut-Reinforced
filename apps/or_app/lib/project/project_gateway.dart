@@ -782,10 +782,20 @@ class ProjectTimelineVisualSettings {
     this.updateEffectStack = false,
     this.updateTransitionIn = false,
     this.updateTransitionOut = false,
+    this.curveMaster = '',
+    this.curveRed = '',
+    this.curveGreen = '',
+    this.curveBlue = '',
+    this.updateCurves = false,
     this.audio,
   });
 
   static const identity = ProjectTimelineVisualSettings(
+    curveMaster: '',
+    curveRed: '',
+    curveGreen: '',
+    curveBlue: '',
+    updateCurves: true,
     xMilliCanvas: 0,
     yMilliCanvas: 0,
     scaleXMilli: 1000,
@@ -853,6 +863,18 @@ class ProjectTimelineVisualSettings {
 
   /// A colour in this layer that becomes transparent, or null.
   final ProjectTimelineChromaKey? chromaKey;
+
+  /// Tone curves as `input:output` pairs, one string per curve. Empty means the
+  /// curve is the identity. The text form is the storage form so the panel shows
+  /// back exactly what the engine holds.
+  final String curveMaster;
+  final String curveRed;
+  final String curveGreen;
+  final String curveBlue;
+
+  /// Whether this update writes the curve set, so a caller that only moves a
+  /// clip does not blank a grade it never mentioned.
+  final bool updateCurves;
   final int brightnessAmountMilli;
   final int contrastAmountMilli;
   final int saturationAmountMilli;

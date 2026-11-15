@@ -2448,6 +2448,11 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
             .chroma_key
             .map_or(5_000, |key| key.spill_basis_points),
         update_chroma_key: false,
+        curve_master: format_curve(settings.curves.as_ref().map(|curves| &curves.master)),
+        curve_red: format_curve(settings.curves.as_ref().map(|curves| &curves.red)),
+        curve_green: format_curve(settings.curves.as_ref().map(|curves| &curves.green)),
+        curve_blue: format_curve(settings.curves.as_ref().map(|curves| &curves.blue)),
+        update_curves: false,
         brightness_amount_milli,
         contrast_amount_milli,
         saturation_amount_milli,
@@ -2505,6 +2510,51 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
 /// the caller is stating the arrangement, and the entries are rebuilt from the
 /// per-kind values exactly as they would be for an update — a stack the caller
 /// names is a stack whose parameters the same view carries.
+/// Reads the `input:output` pairs a caller wrote, naming what is wrong when it
+/// cannot.
+pub(crate) fn parse_curve_text(text: &str) -> Result<Vec<or_core::CurvePoint>, String> {
+    let mut points = Vec::new();
+    for pair in text.split(',') {
+        let pair = pair.trim();
+        if pair.is_empty() {
+            continue;
+        }
+        let Some((input, output)) = pair.split_once(':') else {
+            return Err(format!(
+                "a curve needs input:output pairs, like 0:0,128:150,255:255, not {pair}"
+            ));
+        };
+        let input = input
+            .trim()
+            .parse::<u8>()
+            .map_err(|_| format!("{} is not a level from 0 to 255", input.trim()))?;
+        let output = output
+            .trim()
+            .parse::<u8>()
+            .map_err(|_| format!("{} is not a level from 0 to 255", output.trim()))?;
+        points.push(or_core::CurvePoint::new(input, output));
+    }
+    if points.is_empty() {
+        return Err("a curve needs at least two points".to_owned());
+    }
+    Ok(points)
+}
+
+/// A curve as the `input:output` pairs a person and a script both write.
+fn format_curve(curve: Option<&or_core::ToneCurve>) -> String {
+    let Some(curve) = curve else {
+        return String::new();
+    };
+    let mut text = String::new();
+    for (index, point) in curve.points().iter().enumerate() {
+        if index > 0 {
+            text.push(',');
+        }
+        text.push_str(&format!("{}:{}", point.input, point.output));
+    }
+    text
+}
+
 pub(crate) fn stack_from_view(
     settings: &ProjectTimelineVisualSettingsView,
 ) -> Option<Vec<EffectReference>> {
@@ -3941,5 +3991,45 @@ mod stack_tests {
             effects,
             vec![EffectReference::Brightness { amount_milli: 900 }]
         );
+    }
+}
+
+#[cfg(test)]
+mod curve_text_tests {
+    use super::*;
+
+    #[test]
+    fn a_curve_written_as_pairs_round_trips_through_its_text_form() {
+        // The panel shows the curve back as text and the CLI writes it as text,
+        // so the two must agree exactly or an edit would silently reshape the
+        // grade every time it was shown.
+        let curve = or_core::ToneCurve::new(vec![
+            or_core::CurvePoint::new(0, 4),
+            or_core::CurvePoint::new(128, 150),
+            or_core::CurvePoint::new(255, 250),
+        ])
+        .expect("valid");
+        let text = format_curve(Some(&curve));
+        assert_eq!(text, "0:4,128:150,255:250");
+        let parsed = parse_curve_text(&text).expect("parsed");
+        assert_eq!(or_core::ToneCurve::new(parsed).expect("valid"), curve);
+    }
+
+    #[test]
+    fn an_absent_curve_is_empty_text_and_parses_as_nothing_to_write() {
+        assert_eq!(format_curve(None), "");
+        assert!(
+            parse_curve_text("").is_err(),
+            "empty is a mistake, not a curve"
+        );
+        assert!(parse_curve_text("   ").is_err());
+    }
+
+    #[test]
+    fn a_typo_names_what_is_wrong_rather_than_failing_generically() {
+        let message = parse_curve_text("0:0,128").expect_err("needs a pair");
+        assert!(message.contains("input:output"), "got {message}");
+        let message = parse_curve_text("0:0,300:10").expect_err("300 is not a level");
+        assert!(message.contains("0 to 255"), "got {message}");
     }
 }

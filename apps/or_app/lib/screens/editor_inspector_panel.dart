@@ -211,7 +211,11 @@ class EditorInspectorPanel extends StatefulWidget {
 
 class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   final Map<String, TextEditingController> _fields = {
-    for (final key in [..._visualFieldKeys, ..._visualTimeFieldKeys])
+    for (final key in [
+      ..._visualFieldKeys,
+      ..._visualTimeFieldKeys,
+      ..._curveFieldKeys,
+    ])
       key: TextEditingController(),
   };
   final Map<String, TextEditingController> _audioFields = {
@@ -270,6 +274,15 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   ProjectTimelineMask? _mask;
   /// The chroma key the inspector will write, or null for none.
   ProjectTimelineChromaKey? _chromaKey;
+  /// The curve set as text, the same form the engine stores. Empty means the
+  /// identity, which is also how a project says it never graded.
+  String _curveMaster = '';
+  String _curveRed = '';
+  String _curveGreen = '';
+  String _curveBlue = '';
+  /// Whether the next apply writes the curve set. A panel that only moved a crop
+  /// must not blank a grade it never mentioned.
+  bool _updateCurves = false;
 
   @override
   void initState() {
@@ -739,6 +752,11 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _blend = settings.blend;
     _mask = settings.mask;
     _chromaKey = settings.chromaKey;
+    _curveMaster = settings.curveMaster;
+    _curveRed = settings.curveRed;
+    _curveGreen = settings.curveGreen;
+    _curveBlue = settings.curveBlue;
+    _updateCurves = false;
     final key = settings.chromaKey;
     if (key != null) {
       _fields['key_similarity']!.text = _basisPercentLabel(
@@ -903,6 +921,11 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       blend: _blend,
       mask: mask,
       chromaKey: chromaKey,
+      curveMaster: _curveMaster,
+      curveRed: _curveRed,
+      curveGreen: _curveGreen,
+      curveBlue: _curveBlue,
+      updateCurves: _updateCurves,
       brightnessAmountMilli: brightness,
       contrastAmountMilli: contrast,
       saturationAmountMilli: saturation,
@@ -1398,6 +1421,40 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         '4/1' => '4×',
         _ => '${rate.numerator}/${rate.denominator}×',
       };
+
+  /// One curve as the pairs a person types.
+  ///
+  /// A text field rather than a graph while the curve language is new: the form
+  /// is the storage form, so what is shown is exactly what the engine holds and a
+  /// script can produce the same string.
+  Widget _curveField(String key, String label) {
+    final controller = _fields[key]!;
+    return TextField(
+      key: ValueKey('inspector-visual-$key'),
+      controller: controller,
+      enabled: !widget.busy && !_saving && !_loading && !widget.trackLocked,
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: '0:0,128:150,255:255',
+        isDense: true,
+      ),
+      onChanged: (value) {
+        setState(() {
+          switch (key) {
+            case 'curve_master':
+              _curveMaster = value.trim();
+            case 'curve_red':
+              _curveRed = value.trim();
+            case 'curve_green':
+              _curveGreen = value.trim();
+            case 'curve_blue':
+              _curveBlue = value.trim();
+          }
+          _updateCurves = true;
+        });
+      },
+    );
+  }
 
   Widget _numberField(String key, String label, {required bool signed}) {
     final expression = RegExp(
@@ -2513,6 +2570,63 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                     _maskInvertRow(),
                   ],
                   const SizedBox(height: OrSpacing.x3),
+                  Text(
+                    'TONE CURVES',
+                    style: TextStyle(
+                      color: OrColors.textMuted,
+                      fontSize: OrType.tinySize,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  Text(
+                    'Points as input:output, shaped master first then per channel. '
+                    'The join is drawn before any transition blends.',
+                    style: TextStyle(
+                      color: OrColors.textMuted,
+                      fontSize: OrType.tinySize,
+                    ),
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  _curveField('curve_master', 'Master'),
+                  const SizedBox(height: OrSpacing.x1),
+                  _curveField('curve_red', 'Red'),
+                  const SizedBox(height: OrSpacing.x1),
+                  _curveField('curve_green', 'Green'),
+                  const SizedBox(height: OrSpacing.x1),
+                  _curveField('curve_blue', 'Blue'),
+                  const SizedBox(height: OrSpacing.x1),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          key: const ValueKey('inspector-curve-linear'),
+                          onPressed:
+                              widget.busy || _saving || _loading || widget.trackLocked
+                              ? null
+                              : () {
+                                  setState(() {
+                                    _curveMaster = '';
+                                    _curveRed = '';
+                                    _curveGreen = '';
+                                    _curveBlue = '';
+                                    for (final key in const [
+                                      'curve_master',
+                                      'curve_red',
+                                      'curve_green',
+                                      'curve_blue',
+                                    ]) {
+                                      _fields[key]!.text = '';
+                                    }
+                                    _updateCurves = true;
+                                  });
+                                },
+                          child: const Text('Make linear'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: OrSpacing.x3),
                   Row(
                     children: [
                       Text(
@@ -2856,6 +2970,13 @@ String _transitionPresetKey(ProjectTimelineTransition transition) =>
       ProjectTimelineTransition.fadeThroughBlack => 'black',
       _ => transition.name.toLowerCase(),
     };
+
+const _curveFieldKeys = [
+  'curve_master',
+  'curve_red',
+  'curve_green',
+  'curve_blue',
+];
 
 const _visualFieldKeys = [
   'x',

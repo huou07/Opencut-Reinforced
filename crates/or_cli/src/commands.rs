@@ -2970,6 +2970,10 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--key-smoothness",
                     "--key-spill",
                     "--preset",
+                    "--curve-master",
+                    "--curve-red",
+                    "--curve-green",
+                    "--curve-blue",
                 ],
                 // A flag with no value: `--clear-effects` alone means yes.
                 &["--clear-effects"],
@@ -3178,6 +3182,43 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             // keys and its transitions. It is applied after the individual flags
             // so a caller who passes both gets the preset, not a merge of two
             // opinions about the same stack.
+            // A curve is given as the points a person moved: "0:0,128:150,255:255".
+            // A lookup table would be unreadable in a command line and a spline
+            // needs its handles, so the points are the interface.
+            let mut curves = visual.curves.clone().unwrap_or_default();
+            let mut curve_given = false;
+            for (flag, channel) in [
+                ("--curve-master", 0u8),
+                ("--curve-red", 1u8),
+                ("--curve-green", 2u8),
+                ("--curve-blue", 3u8),
+            ] {
+                let Some(raw) = optional_name(&options, flag, json)? else {
+                    continue;
+                };
+                let points = parse_curve_points(&raw, flag, json)?;
+                let curve = or_core::ToneCurve::new(points)
+                    .map_err(|error| CliError::usage(json, error.message().to_owned()))?;
+                match channel {
+                    0 => curves.master = curve,
+                    1 => curves.red = curve,
+                    2 => curves.green = curve,
+                    _ => curves.blue = curve,
+                }
+                curve_given = true;
+            }
+            if curve_given {
+                if curves.is_identity() {
+                    // A curve set that changes nothing is stored as absent, so a
+                    // project that never graded carries nothing and pays nothing.
+                    visual.curves = None;
+                } else {
+                    curves
+                        .validate()
+                        .map_err(|error| CliError::usage(json, error.message().to_owned()))?;
+                    visual.curves = Some(curves);
+                }
+            }
             if let Some(value) = optional_name(&options, "--preset", json)? {
                 let store = or_core::PresetStore::default();
                 let preset = store.find(&value).ok_or_else(|| {
@@ -4991,6 +5032,46 @@ fn optional_u16(options: &Options, flag: &str, json: bool) -> Result<Option<u16>
 /// A caller names the effect it set, not a slot: the slot moves when an earlier
 /// effect is cleared, and a bypass addressed to the wrong slot would switch off
 /// a grade nobody asked about.
+/// A curve written as `input:output` pairs, comma separated.
+///
+/// The form a person types, and the form a script can emit: `"0:0,128:150,255:255"`.
+/// Spaces around the pairs are allowed because a shell will often add them.
+fn parse_curve_points(
+    raw: &str,
+    flag: &str,
+    json: bool,
+) -> Result<Vec<or_core::CurvePoint>, CliError> {
+    let mut points = Vec::new();
+    for pair in raw.split(',') {
+        let pair = pair.trim();
+        if pair.is_empty() {
+            continue;
+        }
+        let Some((input, output)) = pair.split_once(':') else {
+            return Err(CliError::usage(
+                json,
+                format!("{flag} needs input:output pairs, like 0:0,128:150,255:255"),
+            ));
+        };
+        let input = input
+            .trim()
+            .parse::<u8>()
+            .map_err(|_| CliError::usage(json, format!("{flag} input levels must be 0 to 255")))?;
+        let output = output
+            .trim()
+            .parse::<u8>()
+            .map_err(|_| CliError::usage(json, format!("{flag} output levels must be 0 to 255")))?;
+        points.push(or_core::CurvePoint::new(input, output));
+    }
+    if points.is_empty() {
+        return Err(CliError::usage(
+            json,
+            format!("{flag} needs at least two points"),
+        ));
+    }
+    Ok(points)
+}
+
 fn effect_index(effects: &[EffectReference], kind: &str) -> Option<usize> {
     effects.iter().position(|effect| effect.wire_name() == kind)
 }

@@ -583,6 +583,16 @@ pub struct ProjectTimelineVisualSettingsView {
     pub key_smoothness_basis_points: u16,
     pub key_spill_basis_points: u16,
     pub update_chroma_key: bool,
+    /// Tone curves as `input:output` pairs per curve. A string rather than a
+    /// list of structs because the form a person types and a script emits is the
+    /// same form, and the panel shows it back verbatim.
+    pub curve_master: String,
+    pub curve_red: String,
+    pub curve_green: String,
+    pub curve_blue: String,
+    /// Whether an update writes the curve set at all, so a caller that only
+    /// moves a crop does not blank a grade it never meant to touch.
+    pub update_curves: bool,
     pub brightness_amount_milli: i16,
     pub contrast_amount_milli: u16,
     pub saturation_amount_milli: u16,

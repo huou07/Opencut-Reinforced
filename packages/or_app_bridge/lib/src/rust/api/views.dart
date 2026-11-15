@@ -1394,6 +1394,18 @@ class ProjectTimelineVisualSettingsView {
   final int keySmoothnessBasisPoints;
   final int keySpillBasisPoints;
   final bool updateChromaKey;
+
+  /// Tone curves as `input:output` pairs per curve. A string rather than a
+  /// list of structs because the form a person types and a script emits is the
+  /// same form, and the panel shows it back verbatim.
+  final String curveMaster;
+  final String curveRed;
+  final String curveGreen;
+  final String curveBlue;
+
+  /// Whether an update writes the curve set at all, so a caller that only
+  /// moves a crop does not blank a grade it never meant to touch.
+  final bool updateCurves;
   final int brightnessAmountMilli;
   final int contrastAmountMilli;
   final int saturationAmountMilli;
@@ -1489,6 +1501,11 @@ class ProjectTimelineVisualSettingsView {
     required this.keySmoothnessBasisPoints,
     required this.keySpillBasisPoints,
     required this.updateChromaKey,
+    required this.curveMaster,
+    required this.curveRed,
+    required this.curveGreen,
+    required this.curveBlue,
+    required this.updateCurves,
     required this.brightnessAmountMilli,
     required this.contrastAmountMilli,
     required this.saturationAmountMilli,
@@ -1560,6 +1577,11 @@ class ProjectTimelineVisualSettingsView {
       keySmoothnessBasisPoints.hashCode ^
       keySpillBasisPoints.hashCode ^
       updateChromaKey.hashCode ^
+      curveMaster.hashCode ^
+      curveRed.hashCode ^
+      curveGreen.hashCode ^
+      curveBlue.hashCode ^
+      updateCurves.hashCode ^
       brightnessAmountMilli.hashCode ^
       contrastAmountMilli.hashCode ^
       saturationAmountMilli.hashCode ^
@@ -1633,6 +1655,11 @@ class ProjectTimelineVisualSettingsView {
           keySmoothnessBasisPoints == other.keySmoothnessBasisPoints &&
           keySpillBasisPoints == other.keySpillBasisPoints &&
           updateChromaKey == other.updateChromaKey &&
+          curveMaster == other.curveMaster &&
+          curveRed == other.curveRed &&
+          curveGreen == other.curveGreen &&
+          curveBlue == other.curveBlue &&
+          updateCurves == other.updateCurves &&
           brightnessAmountMilli == other.brightnessAmountMilli &&
           contrastAmountMilli == other.contrastAmountMilli &&
           saturationAmountMilli == other.saturationAmountMilli &&

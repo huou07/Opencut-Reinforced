@@ -7,7 +7,8 @@
 //! frame bytes remain outside the Flutter boundary.
 
 use or_core::{
-    BlendMode, ChromaKey, Crop, EffectReference, Mask, Opacity, Transform, TransitionKind,
+    BlendMode, ChromaKey, Crop, EffectReference, Mask, Opacity, ToneCurves, Transform,
+    TransitionKind,
 };
 use or_runtime::{
     FrameAccess, FrameColorInfo, FrameDescriptor, FrameMemoryDomain, FramePixelFormat, FrameTiming,
@@ -3590,6 +3591,50 @@ pub struct VisualTransition {
 
 /// Applies the closed Phase 8 visual-effect set and transitions to a bounded
 /// RGBA frame before it enters the shared compositor.
+/// Shapes every pixel through a curve set, master first and then per channel.
+///
+/// The four curves are sampled once into lookup tables rather than once per
+/// pixel: a 256-entry table is 1 KiB and turns three spline evaluations per
+/// channel into three array reads. The alpha channel is untouched — a curve is a
+/// grade, and a grade that changed opacity would be a second, hidden opacity
+/// control.
+fn apply_tone_curves(pixels: &mut [u8], curves: &ToneCurves) {
+    let mut master = [0u8; 256];
+    for (level, entry) in master.iter_mut().enumerate() {
+        *entry = curves.master.sample(level as u8);
+    }
+    let mut per_channel = [[0u8; 256]; 3];
+    for (channel, curve) in [&curves.red, &curves.green, &curves.blue]
+        .into_iter()
+        .enumerate()
+    {
+        for (level, entry) in per_channel[channel].iter_mut().enumerate() {
+            *entry = curve.sample(level as u8);
+        }
+    }
+    let master_is_identity = curves.master.is_identity();
+    let channels_are_identity =
+        curves.red.is_identity() && curves.green.is_identity() && curves.blue.is_identity();
+    for pixel in pixels.as_chunks_mut::<4>().0.iter_mut() {
+        for channel in 0..3 {
+            let mut value = pixel[channel];
+            if !master_is_identity {
+                value = master[value as usize];
+            }
+            if !channels_are_identity {
+                value = per_channel[channel][value as usize];
+            }
+            pixel[channel] = value;
+        }
+        // A curve may lift colour above alpha, which premultiplied colour cannot
+        // represent; the same clamp the effects apply keeps the frame legal.
+        let alpha = pixel[3];
+        for channel in &mut pixel[..3] {
+            *channel = (*channel).min(alpha);
+        }
+    }
+}
+
 pub fn process_visual_rgba(
     width: u32,
     height: u32,
@@ -3642,6 +3687,38 @@ pub fn process_visual_rgba_bypassed(
     bypassed: u32,
     transitions: &[VisualTransition],
     scale: RenderScale,
+) -> Result<Vec<u8>, RenderError> {
+    process_visual_rgba_graded(
+        width,
+        height,
+        pixels,
+        effects,
+        bypassed,
+        transitions,
+        scale,
+        None,
+    )
+}
+
+/// The same processing with tone curves.
+///
+/// Curves run **after** the effect stack and **before** the transitions, and the
+/// order is the contract. After the stack, because the stack's exposure and
+/// temperature are grades too and a curve is the last word on the shape; before
+/// the transitions, because a transition blends two finished pictures and a
+/// curve applied to the blend would be a curve on the join rather than on either
+/// side of it. Master runs before the per-channel curves, so correcting a cast
+/// cannot undo the shape.
+#[allow(clippy::too_many_arguments)]
+pub fn process_visual_rgba_graded(
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    effects: &[EffectReference],
+    bypassed: u32,
+    transitions: &[VisualTransition],
+    scale: RenderScale,
+    curves: Option<&ToneCurves>,
 ) -> Result<Vec<u8>, RenderError> {
     let length = rgba_length(width, height)?;
     if pixels.len() != length {
@@ -3946,6 +4023,15 @@ pub fn process_visual_rgba_bypassed(
                 }
             }
         }
+    }
+    // Curves sit between the stack and the transitions: the stack's exposure and
+    // temperature are grades too, and a curve is the last word on the shape; a
+    // transition blends two finished pictures, so a curve applied to the blend
+    // would be a curve on the join rather than on either side of it.
+    if let Some(curves) = curves
+        && !curves.is_identity()
+    {
+        apply_tone_curves(&mut output, curves);
     }
     let width = width as usize;
     let height = height as usize;

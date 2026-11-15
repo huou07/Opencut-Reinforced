@@ -4841,3 +4841,137 @@ fn a_saved_preset_carries_the_grade_and_never_the_framing() {
         "the refusal must say how to see what exists: {message}"
     );
 }
+
+/// A tone curve must reach the frame, and it must reach it as the shape the
+/// caller drew.
+///
+/// The curve is authored on the command line as the pairs a person types, so the
+/// claim is end to end: the text becomes points, the points become a spline, and
+/// the spline's value at a level is what the project holds. An identity curve
+/// must be stored as absent, because a project that never graded should carry
+/// nothing and pay nothing.
+#[test]
+fn a_tone_curve_is_stored_as_the_shape_that_was_drawn() {
+    let directory = TestDirectory::new();
+    let project_path = directory.project_path();
+    create_project(&project_path, "Curve round trip");
+    let srt_path = directory.0.join("one.srt");
+    fs::write(
+        &srt_path,
+        "1\n00:00:00,000 --> 00:00:06,000\nA caption to grade.\n\n",
+    )
+    .unwrap();
+    let (imported, _) = json_success(path_args(
+        &["timeline", "import-captions"],
+        "--project",
+        &project_path,
+        &["--file", srt_path.to_str().unwrap(), "--json"],
+    ));
+    assert_eq!(imported["imported"], 1);
+    let (tracks, _) = json_success(path_args(
+        &["timeline", "tracks"],
+        "--project",
+        &project_path,
+        &["--json"],
+    ));
+    let track = tracks["timeline_tracks_v2"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|track| track["kind"] == "caption")
+        .expect("caption track")["track_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (clips, _) = json_success(path_args(
+        &["timeline", "clips"],
+        "--project",
+        &project_path,
+        &["--track", &track, "--json"],
+    ));
+    let clip_id = clips["timeline_clip_page_v2"]["items"][0]["clip_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let (_, _) = json_success(path_args(
+        &["timeline", "set-clip-visual"],
+        "--project",
+        &project_path,
+        &[
+            "--clip",
+            &clip_id,
+            "--curve-master",
+            "0:0,128:150,255:255",
+            "--curve-blue",
+            "0:0,255:200",
+            "--json",
+        ],
+    ));
+
+    let (after, _) = json_success(path_args(
+        &["timeline", "clips"],
+        "--project",
+        &project_path,
+        &["--track", &track, "--json"],
+    ));
+    let visual = &after["timeline_clip_page_v2"]["items"][0]["settings"]["value"];
+    let master = visual["curves"]["master"]["points"].as_array().unwrap();
+    assert_eq!(master.len(), 3);
+    assert_eq!(master[1]["input"], 128);
+    assert_eq!(master[1]["output"], 150);
+    assert_eq!(
+        visual["curves"]["blue"]["points"].as_array().unwrap()[1]["output"],
+        200,
+        "the blue channel keeps its own shape"
+    );
+    assert_eq!(
+        visual["curves"]["red"]["points"].as_array().unwrap()[1]["output"],
+        255,
+        "a channel that was not named stays linear"
+    );
+
+    // A curve that changes nothing is stored as absent rather than as two points
+    // that happen to be diagonal.
+    let (_, _) = json_success(path_args(
+        &["timeline", "set-clip-visual"],
+        "--project",
+        &project_path,
+        &[
+            "--clip",
+            &clip_id,
+            "--curve-master",
+            "0:0,255:255",
+            "--curve-blue",
+            "0:0,255:255",
+            "--json",
+        ],
+    ));
+    let (after, _) = json_success(path_args(
+        &["timeline", "clips"],
+        "--project",
+        &project_path,
+        &["--track", &track, "--json"],
+    ));
+    assert!(
+        after["timeline_clip_page_v2"]["items"][0]["settings"]["value"]
+            .get("curves")
+            .is_none_or(|curves| curves.is_null()),
+        "an identity curve set must not be stored"
+    );
+
+    // A malformed curve says what it wanted, not that arguments were invalid.
+    let bad = cli(path_args(
+        &["timeline", "set-clip-visual"],
+        "--project",
+        &project_path,
+        &["--clip", &clip_id, "--curve-master", "0:0,128", "--json"],
+    ));
+    assert!(!bad.status.success());
+    let message =
+        String::from_utf8_lossy(&bad.stdout).into_owned() + &String::from_utf8_lossy(&bad.stderr);
+    assert!(
+        message.contains("input:output"),
+        "the refusal must say the shape it wanted: {message}"
+    );
+}

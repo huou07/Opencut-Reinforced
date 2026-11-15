@@ -114,6 +114,47 @@ impl ProjectHostHandle {
                 }
             };
         }
+        if settings.update_curves {
+            // Each curve is parsed on its own so a typo names the channel that
+            // carries it, and an all-identity set is stored as absent so a
+            // project that never graded pays nothing.
+            let mut curves = or_core::ToneCurves::default();
+            for (text, channel) in [
+                (&settings.curve_master, 0u8),
+                (&settings.curve_red, 1u8),
+                (&settings.curve_green, 2u8),
+                (&settings.curve_blue, 3u8),
+            ] {
+                if text.trim().is_empty() {
+                    continue;
+                }
+                let points = match crate::api::project::parse_curve_text(text) {
+                    Ok(points) => points,
+                    Err(message) => {
+                        return action_error(ProjectBridgeError {
+                            code: "INVALID_CURVE".to_owned(),
+                            message,
+                        });
+                    }
+                };
+                let curve = match or_core::ToneCurve::new(points) {
+                    Ok(curve) => curve,
+                    Err(error) => {
+                        return action_error(ProjectBridgeError {
+                            code: error.code().to_owned(),
+                            message: error.message().to_owned(),
+                        });
+                    }
+                };
+                match channel {
+                    0 => curves.master = curve,
+                    1 => curves.red = curve,
+                    2 => curves.green = curve,
+                    _ => curves.blue = curve,
+                }
+            }
+            visual.curves = (!curves.is_identity()).then_some(curves);
+        }
         if settings.update_chroma_key {
             // An inert key (no similarity, no smoothness) is the user asking for
             // none, which is what clearing it means.

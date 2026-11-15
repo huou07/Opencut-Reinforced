@@ -21,6 +21,7 @@ mod project_storage;
 mod subtitle_io;
 mod time;
 mod timeline;
+mod tone_curve;
 mod tool_provenance;
 
 pub use application::{
@@ -139,6 +140,9 @@ pub use timeline::{
     TextFormatting, TextVerticalAnchor, TextWeight, TimelineClip, TimelineIdParseError,
     TimelineMarker, TimelineTrack, TrackId, TrackKind, TrackState, Transform, TransitionKind,
     TransitionReference, VisualSettings,
+};
+pub use tone_curve::{
+    CurvePoint, MAX_CURVE_POINTS, MIN_CURVE_POINTS, ToneCurve, ToneCurveError, ToneCurves,
 };
 pub use tool_provenance::{PROVENANCE_SCHEMA, ProvenanceError, ToolProvenance};
 

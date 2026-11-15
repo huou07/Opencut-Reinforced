@@ -1650,9 +1650,10 @@ mod desktop {
                     clip.transition_in,
                     clip.transition_out,
                 )?;
+                let live_curves = clip.curves.as_ref().filter(|curves| !curves.is_identity());
                 let processed = match frame {
                     DecodedVideoFrame::Rgba(rgba) => {
-                        if clip.effects.is_empty() && transitions.is_empty() {
+                        if !rgba_frame_needs_processing(clip, &transitions) {
                             None
                         } else {
                             // A decoded frame is not necessarily the render canvas:
@@ -1670,7 +1671,7 @@ mod desktop {
                                             canvas.width(),
                                         )
                                     });
-                            let pixels = or_render::process_visual_rgba_bypassed(
+                            let pixels = or_render::process_visual_rgba_graded(
                                 rgba.descriptor().width(),
                                 rgba.descriptor().height(),
                                 rgba.pixels(),
@@ -1678,6 +1679,7 @@ mod desktop {
                                 clip.bypassed,
                                 &transitions,
                                 frame_scale,
+                                live_curves,
                             )
                             .map_err(|error| {
                                 PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
@@ -1794,32 +1796,35 @@ mod desktop {
                     clip.transition_out,
                 )?;
                 let ink = rasterized.bounds;
-                let processed = if clip.effects.is_empty() && transitions.is_empty() {
-                    (pixels, Some(rasterized.id), ink)
-                } else {
-                    let processed = or_render::process_visual_rgba_bypassed(
-                        width,
-                        height,
-                        &pixels,
-                        &clip.effects,
-                        clip.bypassed,
-                        &transitions,
-                        text_scale,
-                    )
-                    .map_err(|error| {
-                        PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
-                    })?;
-                    processed_bytes = processed_bytes
-                        .checked_add(processed.len())
-                        .filter(|bytes| *bytes <= MAX_VISUAL_PROCESS_BYTES)
-                        .ok_or_else(|| {
-                            PreviewError::new(
-                                "VISUAL_PROCESS_LIMIT",
-                                "active video and text effects exceed the preview memory limit",
-                            )
+                let curves = clip.curves.as_ref().filter(|curves| !curves.is_identity());
+                let processed =
+                    if clip.effects.is_empty() && transitions.is_empty() && curves.is_none() {
+                        (pixels, Some(rasterized.id), ink)
+                    } else {
+                        let processed = or_render::process_visual_rgba_graded(
+                            width,
+                            height,
+                            &pixels,
+                            &clip.effects,
+                            clip.bypassed,
+                            &transitions,
+                            text_scale,
+                            curves,
+                        )
+                        .map_err(|error| {
+                            PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
                         })?;
-                    (Arc::from(processed), None, ink)
-                };
+                        processed_bytes = processed_bytes
+                            .checked_add(processed.len())
+                            .filter(|bytes| *bytes <= MAX_VISUAL_PROCESS_BYTES)
+                            .ok_or_else(|| {
+                                PreviewError::new(
+                                    "VISUAL_PROCESS_LIMIT",
+                                    "active video and text effects exceed the preview memory limit",
+                                )
+                            })?;
+                        (Arc::from(processed), None, ink)
+                    };
                 text_pixels.push(processed);
             }
             or_render::trace::record_at("text_raster", trace_text_raster);
@@ -2236,6 +2241,22 @@ mod desktop {
         }
     }
 
+    /// Whether a decoded RGBA frame must go through the visual processor.
+    ///
+    /// The shortcut skips the processor when nothing would change the pixels — and
+    /// "nothing" has to include every per-layer decision, not only the two that
+    /// existed first. A curve added without this predicate silently exported the
+    /// ungraded frame while the panel showed the curve: measured as a flat `0x28`
+    /// frame sitting unchanged under a curve that maps 40 to 67.
+    fn rgba_frame_needs_processing(clip: &VideoClip, transitions: &[VisualTransition]) -> bool {
+        !clip.effects.is_empty()
+            || !transitions.is_empty()
+            || clip
+                .curves
+                .as_ref()
+                .is_some_and(|curves| !curves.is_identity())
+    }
+
     fn clip_covers_output(clip: &VideoClip) -> bool {
         clip.transform == Transform::IDENTITY
             && clip.crop == Crop::NONE
@@ -2257,6 +2278,14 @@ mod desktop {
             && clip.mask.is_none_or(|mask| mask.is_identity())
             // A chroma key removes pixels by colour, which a copy cannot do.
             && clip.chroma_key.is_none_or(|key| key.removes_nothing())
+            // Tone curves reshape every level, which a copy cannot do. This is
+            // the same class as the mask and the key: a new per-layer decision is
+            // not implemented until every shortcut that skips the processor has
+            // been asked about it.
+            && clip
+                .curves
+                .as_ref()
+                .is_none_or(or_core::ToneCurves::is_identity)
             // Keyframes move the transform and opacity away from the static
             // values this test just checked, so an animated clip is not the
             // untransformed full-canvas picture the direct path returns. Without
@@ -2399,6 +2428,10 @@ mod desktop {
     mod blend_shortcut_tests {
         use super::*;
 
+        pub(super) fn video_clip_for_test(blend: BlendMode) -> VideoClip {
+            video_clip(blend)
+        }
+
         fn video_clip(blend: BlendMode) -> VideoClip {
             VideoClip {
                 playback_rate: RationalRate::ONE,
@@ -2421,6 +2454,7 @@ mod desktop {
                 blend,
                 mask: None,
                 chroma_key: None,
+                curves: None,
                 animation: ClipAnimation::default(),
                 effects: Vec::new(),
                 bypassed: 0,
@@ -2479,6 +2513,34 @@ mod desktop {
         }
 
         #[test]
+        fn a_graded_layer_never_takes_the_direct_path() {
+            // The direct path hands back the source frame untouched, so a clip
+            // carrying a curve would export ungraded while the panel showed the
+            // curve — the same defect shape as the mask and the key.
+            let mut clip = video_clip(BlendMode::Normal);
+            clip.curves = Some(or_core::ToneCurves {
+                master: or_core::ToneCurve::new(vec![
+                    or_core::CurvePoint::new(0, 0),
+                    or_core::CurvePoint::new(255, 128),
+                ])
+                .expect("valid"),
+                ..or_core::ToneCurves::default()
+            });
+            assert!(
+                !clip_covers_output(&clip),
+                "a graded clip would skip the processor and draw the ungraded source"
+            );
+            // An identity set changes nothing and must keep the fast path.
+            clip.curves = Some(or_core::ToneCurves::default());
+            assert!(
+                clip_covers_output(&clip),
+                "an identity curve set must not cost the fast path"
+            );
+            clip.curves = None;
+            assert!(clip_covers_output(&clip));
+        }
+
+        #[test]
         fn a_blended_layer_never_takes_the_direct_path() {
             for mode in BlendMode::ALL {
                 if mode == BlendMode::Normal {
@@ -2531,6 +2593,7 @@ mod desktop {
                     blend: BlendMode::Normal,
                     mask: None,
                     chroma_key: None,
+                    curves: None,
                     animation: ClipAnimation::default(),
                     effects: Vec::new(),
                     bypassed: 0,
@@ -2596,6 +2659,7 @@ mod desktop {
                 blend: BlendMode::Normal,
                 mask: None,
                 chroma_key: None,
+                curves: None,
                 animation: ClipAnimation::default(),
                 effects: Vec::new(),
                 bypassed: 0,
@@ -2615,6 +2679,7 @@ mod desktop {
                 blend: BlendMode::Normal,
                 mask: None,
                 chroma_key: None,
+                curves: None,
                 animation: ClipAnimation::default(),
                 effects: Vec::new(),
                 bypassed: 0,
@@ -2713,6 +2778,9 @@ mod desktop {
         mask: Option<Mask>,
         /// A colour in this layer that becomes transparent.
         chroma_key: Option<ChromaKey>,
+        /// Tone curves shaped for this layer, applied after the effect stack and
+        /// before any transition blends.
+        curves: Option<or_core::ToneCurves>,
         animation: ClipAnimation,
         effects: Vec<EffectReference>,
         /// Bit `n` set means `effects[n]` is switched off. Kept beside the stack
@@ -2795,6 +2863,7 @@ mod desktop {
         pub(super) blend: BlendMode,
         pub(super) mask: Option<Mask>,
         pub(super) chroma_key: Option<ChromaKey>,
+        pub(super) curves: Option<or_core::ToneCurves>,
         pub(super) animation: ClipAnimation,
         pub(super) effects: Vec<EffectReference>,
         pub(super) bypassed: u32,
@@ -3134,6 +3203,7 @@ mod desktop {
                     blend: settings.blend,
                     mask: settings.mask,
                     chroma_key: settings.chroma_key,
+                    curves: settings.curves,
                     animation: settings.animation,
                     effects: settings.effects,
                     bypassed: settings.bypassed,
@@ -3185,6 +3255,7 @@ mod desktop {
                     blend: settings.blend,
                     mask: settings.mask,
                     chroma_key: settings.chroma_key,
+                    curves: settings.curves,
                     animation: settings.animation,
                     effects: settings.effects,
                     bypassed: settings.bypassed,
@@ -5774,6 +5845,7 @@ mod desktop {
                 blend: BlendMode::Normal,
                 mask: None,
                 chroma_key: None,
+                curves: None,
                 animation: ClipAnimation::default(),
                 effects,
                 bypassed,
@@ -5874,6 +5946,47 @@ mod desktop {
                 quieter[0],
                 unity[0] * 0.5
             );
+        }
+
+        /// The shortcut that skips the visual processor must ask about the curve.
+        ///
+        /// This is the regression test for a real defect: the RGBA branch skipped
+        /// processing when a clip had no effects and no transitions, so a graded
+        /// clip exported the ungraded frame while the panel showed the curve.
+        /// Measured on a real export as a flat `0x28` frame unchanged under a
+        /// curve that maps 40 to 67.
+        #[test]
+        fn a_graded_clip_is_processed_even_with_no_effects() {
+            use or_core::CurvePoint;
+            let mut clip = blend_shortcut_tests::video_clip_for_test(BlendMode::Normal);
+            assert!(
+                !rgba_frame_needs_processing(&clip, &[]),
+                "a plain clip may take the shortcut"
+            );
+            let curve = or_core::ToneCurve::new(vec![
+                CurvePoint::new(0, 0),
+                CurvePoint::new(128, 200),
+                CurvePoint::new(255, 255),
+            ])
+            .expect("valid");
+            clip.curves = Some(or_core::ToneCurves {
+                master: curve,
+                ..or_core::ToneCurves::default()
+            });
+            assert!(
+                rgba_frame_needs_processing(&clip, &[]),
+                "a graded clip must be processed or it exports ungraded"
+            );
+            // An identity set is not a grade, so it must keep the shortcut.
+            clip.curves = Some(or_core::ToneCurves::default());
+            assert!(
+                !rgba_frame_needs_processing(&clip, &[]),
+                "an identity curve set must not cost the shortcut"
+            );
+            // An effect alone still demands processing.
+            clip.curves = None;
+            clip.effects = vec![EffectReference::Brightness { amount_milli: 10 }];
+            assert!(rgba_frame_needs_processing(&clip, &[]));
         }
 
         #[test]
@@ -6719,6 +6832,7 @@ mod desktop {
                     blend: BlendMode::Normal,
                     mask: None,
                     chroma_key: None,
+                    curves: None,
                     animation: ClipAnimation::default(),
                     effects: Vec::new(),
                     bypassed: 0,
@@ -7259,6 +7373,7 @@ mod desktop {
                     blend: BlendMode::Normal,
                     mask: None,
                     chroma_key: None,
+                    curves: None,
                     animation: ClipAnimation {
                         opacity_basis_points: or_core::KeyframeTrack {
                             keyframes: vec![
@@ -7645,6 +7760,7 @@ mod desktop {
                     blend: BlendMode::Normal,
                     mask: None,
                     chroma_key: None,
+                    curves: None,
                     animation: animation.clone(),
                     effects: Vec::new(),
                     bypassed: 0,
@@ -7663,6 +7779,7 @@ mod desktop {
                         blend: BlendMode::Normal,
                         mask: None,
                         chroma_key: None,
+                        curves: None,
                         animation: ClipAnimation::default(),
                         effects: Vec::new(),
                         bypassed: 0,
@@ -8423,6 +8540,7 @@ mod text_scissor_tests {
             blend: BlendMode::Normal,
             mask: None,
             chroma_key: None,
+            curves: None,
             animation: ClipAnimation::default(),
             effects: Vec::<EffectReference>::new(),
             bypassed: 0,
