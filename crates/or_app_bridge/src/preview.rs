@@ -2946,8 +2946,16 @@ mod desktop {
                     transition_out: settings.transition_out,
                 });
                 // A video clip's own audio is mixed like an audio clip's, using
-                // the settings stored on the visual clip.
-                if media_with_audio.contains(&media_id) {
+                // the settings stored on the visual clip — unless the clip plays
+                // backwards. The mixer walks a decoded window forward, so a
+                // reversed clip's soundtrack would run forwards under a backwards
+                // picture and disagree with what the timeline says. Reversing is
+                // therefore a picture-only operation and the clip plays silent;
+                // the inspector and the CLI both say so before they apply it
+                // (owner decision, 2026-11-15, option 3). The clip keeps its
+                // content and its audio settings, so playing forwards again
+                // restores the soundtrack untouched.
+                if !reversed && media_with_audio.contains(&media_id) {
                     audio_clips.push(AudioClip {
                         id: clip.clip_id.to_string(),
                         source,
@@ -2989,11 +2997,16 @@ mod desktop {
                     media_id,
                     source_range,
                     playback_rate,
-                    reversed: _,
+                    reversed,
                     frozen: _,
                 },
                 ClipSettings::Audio(settings),
             ) => {
+                // The same rule as a video clip's soundtrack, so an audio clip
+                // cannot be the one place where a reversed clip still sounds.
+                if reversed {
+                    return Ok(());
+                }
                 let source = sources.get(&media_id).cloned().ok_or_else(|| {
                     PreviewError::new("PREVIEW_QUERY_FAILED", "timeline media source was missing")
                 })?;
@@ -5559,6 +5572,215 @@ mod desktop {
             let mut cached = vec![0.0; 4];
             mix_audio_window_cached(&mut cached, &[clip], &cache, block_start).unwrap();
             assert_eq!(cached, expected);
+        }
+
+        /// A project with one video track holding one clip of a media file that
+        /// carries both picture and sound, so the clip has a soundtrack of its
+        /// own to lose.
+        fn video_with_sound_project() -> (or_core::ProjectDocument, or_core::ClipId) {
+            let media = r#"{"id":"00000043-2222-4222-8222-222222222222","source":{"kind":"local_file","uri":"file:///fixture-with-sound.mp4"},"metadata":{"format_names":["mp4"],"duration":{"numerator":4,"denominator":1},"file_size_bytes":4096,"streams":[{"kind":"video","metadata":{"index":0,"codec_name":"h264","width":16,"height":16,"pixel_format":"yuv420p","average_frame_rate":{"numerator":30,"denominator":1},"duration":{"numerator":4,"denominator":1}}},{"kind":"audio","metadata":{"index":1,"codec_name":"aac","sample_rate":48000,"channels":2,"channel_layout":"stereo","duration":{"numerator":4,"denominator":1}}}]}}"#;
+            let project = decode_project(&format!(r#"{{"format":"opencut-reinforced-project","schema_version":7,"project":{{"id":"01234567-89ab-4def-8123-456789abcdff","revision":0,"name":"Reversed audio","media":[{media}],"timeline":{{"tracks":[],"markers":[],"sequence_frame_rate":{{"numerator":30,"denominator":1}}}}}}}}"#)).unwrap();
+            let mut session = ProjectSession::open(project);
+            let track = or_core::TrackId::generate();
+            session
+                .execute_command(or_core::CommandEnvelope::add_timeline_track(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    track,
+                    TrackKind::Video,
+                ))
+                .unwrap();
+            let clip_id = or_core::ClipId::generate();
+            session
+                .execute_command(or_core::CommandEnvelope::insert_timeline_clip(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    clip_id,
+                    track,
+                    session.project().media_items()[0].id(),
+                    RationalTime::ZERO,
+                    TimeRange::new(RationalTime::ZERO, RationalTime::new(4, 1).unwrap()).unwrap(),
+                ))
+                .unwrap();
+            (session.project().clone(), clip_id)
+        }
+
+        /// Set a clip's reversed flag the way the inspector and the CLI do.
+        fn set_reversed(session: &mut ProjectSession, clip_id: or_core::ClipId, reversed: bool) {
+            let state = session
+                .execute_query(or_core::QueryEnvelope::timeline_clips_v2(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session
+                        .project()
+                        .timeline()
+                        .tracks()
+                        .first()
+                        .expect("a track exists")
+                        .id(),
+                    0,
+                    10,
+                ))
+                .unwrap()
+                .timeline_clip_page_v2
+                .expect("a clip page")
+                .items
+                .into_iter()
+                .find(|clip| clip.clip_id == clip_id)
+                .expect("the clip exists");
+            let mut content = state.content;
+            match &mut content {
+                ClipContent::Media {
+                    reversed: current, ..
+                } => *current = reversed,
+                ClipContent::Text { .. } | ClipContent::Caption { .. } => {
+                    panic!("the fixture clip is media")
+                }
+            }
+            session
+                .execute_command(or_core::CommandEnvelope::update_timeline_clip(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    clip_id,
+                    state.timeline_duration,
+                    content,
+                    state.settings,
+                ))
+                .unwrap();
+        }
+
+        /// A reversed clip's own soundtrack must not reach either mixer: the
+        /// mixer walks a decoded window forward, so the sound would contradict
+        /// the picture. One rule in the program means preview and export cannot
+        /// disagree about it.
+        #[test]
+        fn a_reversed_video_clip_drops_its_own_soundtrack_from_the_program() {
+            let (project, clip_id) = video_with_sound_project();
+            let mut session = ProjectSession::open(project);
+            assert_eq!(
+                load_program_from_session(&session)
+                    .unwrap()
+                    .audio_clips
+                    .len(),
+                1,
+                "the fixture clip must start with an audible soundtrack"
+            );
+
+            set_reversed(&mut session, clip_id, true);
+            let program = load_program_from_session(&session).unwrap();
+            assert!(
+                program.audio_clips.is_empty(),
+                "a reversed clip played its soundtrack forwards; the program still holds {} audio clip(s)",
+                program.audio_clips.len()
+            );
+            assert_eq!(
+                program.video_clips.len(),
+                1,
+                "the picture must still be drawn"
+            );
+            assert!(program.video_clips[0].reversed, "the picture must reverse");
+
+            set_reversed(&mut session, clip_id, false);
+            let restored = load_program_from_session(&session).unwrap();
+            assert_eq!(
+                restored.audio_clips.len(),
+                1,
+                "playing forwards again must restore the soundtrack untouched"
+            );
+        }
+
+        /// A reversed media clip on an audio track is silent for the same reason,
+        /// so there is no second place where a reversed clip still sounds.
+        #[test]
+        fn a_reversed_audio_clip_is_silent() {
+            let media = r#"{"id":"00000044-2222-4222-8222-222222222222","source":{"kind":"local_file","uri":"file:///fixture-voice.wav"},"metadata":{"format_names":["wav"],"duration":{"numerator":4,"denominator":1},"file_size_bytes":1024,"streams":[{"kind":"audio","metadata":{"index":0,"codec_name":"pcm_s16le","sample_rate":48000,"channels":2,"channel_layout":"stereo","duration":{"numerator":4,"denominator":1}}}]}}"#;
+            let project = decode_project(&format!(r#"{{"format":"opencut-reinforced-project","schema_version":7,"project":{{"id":"01234567-89ab-4def-8123-456789abcdf0","revision":0,"name":"Reversed voice","media":[{media}],"timeline":{{"tracks":[],"markers":[],"sequence_frame_rate":{{"numerator":30,"denominator":1}}}}}}}}"#)).unwrap();
+            let mut session = ProjectSession::open(project);
+            let track = or_core::TrackId::generate();
+            session
+                .execute_command(or_core::CommandEnvelope::add_timeline_track(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    track,
+                    TrackKind::Audio,
+                ))
+                .unwrap();
+            let clip_id = or_core::ClipId::generate();
+            session
+                .execute_command(or_core::CommandEnvelope::insert_timeline_clip(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    clip_id,
+                    track,
+                    session.project().media_items()[0].id(),
+                    RationalTime::ZERO,
+                    TimeRange::new(RationalTime::ZERO, RationalTime::new(4, 1).unwrap()).unwrap(),
+                ))
+                .unwrap();
+            assert_eq!(
+                load_program_from_session(&session)
+                    .unwrap()
+                    .audio_clips
+                    .len(),
+                1
+            );
+            set_reversed(&mut session, clip_id, true);
+            assert!(
+                load_program_from_session(&session)
+                    .unwrap()
+                    .audio_clips
+                    .is_empty(),
+                "an audio track's reversed clip must be silent"
+            );
+        }
+
+        /// The flag stays ordinary clip content, so undoing the command that set
+        /// it restores the sound without any special case in the mixer.
+        #[test]
+        fn undoing_a_reverse_restores_the_soundtrack() {
+            let (project, clip_id) = video_with_sound_project();
+            let mut session = ProjectSession::open(project);
+            set_reversed(&mut session, clip_id, true);
+            assert!(
+                load_program_from_session(&session)
+                    .unwrap()
+                    .audio_clips
+                    .is_empty()
+            );
+            session
+                .execute_command(or_core::CommandEnvelope::undo(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                ))
+                .unwrap();
+            assert_eq!(
+                load_program_from_session(&session)
+                    .unwrap()
+                    .audio_clips
+                    .len(),
+                1,
+                "undo must bring the soundtrack back"
+            );
+            session
+                .execute_command(or_core::CommandEnvelope::redo(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                ))
+                .unwrap();
+            assert!(
+                load_program_from_session(&session)
+                    .unwrap()
+                    .audio_clips
+                    .is_empty(),
+                "redo must silence it again"
+            );
         }
 
         fn late_source_project() -> or_core::ProjectDocument {

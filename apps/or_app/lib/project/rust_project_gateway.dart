@@ -412,6 +412,7 @@ class RustProjectGateway implements ProjectGateway {
                     ? null
                     : _projectTextFormatting(clip.formatting!),
                 reversed: clip.reversed,
+                hasAudio: clip.hasAudio,
                 animated: clip.animated,
                 frozen: clip.frozen,
                 timelineStart: _projectRationalTime(clip.timelineStart),

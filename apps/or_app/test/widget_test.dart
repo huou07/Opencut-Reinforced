@@ -4580,6 +4580,166 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('reversing a clip with sound asks before it silences it', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    final clip = ProjectTimelineClip(
+      clipId: 'reverse-audio-clip',
+      hasAudio: true,
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'reverse-audio-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'reverse-audio-track': [clip],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/reverse-audio.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Reverse with sound');
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-reverse-audio-clip')));
+    await tester.pumpAndSettle();
+
+    // The label names the consequence before anything is applied.
+    expect(find.text('Play backwards (silent)'), findsWidgets);
+
+    final toggle = find.byKey(const ValueKey('inspector-clip-reversed'));
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+
+    // The disclosure dialog is on screen and nothing has been written yet.
+    expect(
+      find.byKey(const ValueKey('timeline-confirm-reverse')),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Its sound is muted while it plays backwards'),
+      findsOneWidget,
+    );
+    expect(gateway.reversedCalls, 0, reason: 'the dialog must come first');
+
+    // Cancelling writes nothing: no command, so no revision and no history.
+    await tester.tap(
+      find.byKey(const ValueKey('timeline-confirm-reverse-cancel')),
+    );
+    await tester.pumpAndSettle();
+    expect(gateway.reversedCalls, 0);
+    expect(
+      tester.widget<Switch>(find.byKey(const ValueKey('inspector-clip-reversed'))).value,
+      isFalse,
+      reason: 'a cancelled reverse must leave the switch off',
+    );
+
+    // Confirming applies it as one ordinary command.
+    await tester.tap(find.byKey(const ValueKey('inspector-clip-reversed')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('timeline-confirm-reverse-apply')),
+    );
+    await tester.pumpAndSettle();
+    expect(gateway.reversedCalls, 1);
+    expect(gateway.lastReversed, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('turning the switch off plays the clip forwards again', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    // A clip that is already reversed and has sound: turning the switch off must
+    // send `false`, and must not ask anything, because restoring the sound is not
+    // a consequence anyone needs warning about.
+    final clip = ProjectTimelineClip(
+      clipId: 'reversed-clip',
+      hasAudio: true,
+      reversed: true,
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'reversed-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'reversed-track': [clip],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/reversed.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Reversed review');
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-reversed-clip')));
+    await tester.pumpAndSettle();
+
+    // A reversed clip's label offers the way back, not the way in.
+    expect(find.text('Play forwards'), findsWidgets);
+
+    final toggle = find.byKey(const ValueKey('inspector-clip-reversed'));
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('timeline-confirm-reverse')), findsNothing);
+    expect(gateway.reversedCalls, 1);
+    expect(
+      gateway.lastReversed,
+      isFalse,
+      reason: 'turning the switch off must write false, not true again',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a clip with no sound reverses without asking', (tester) async {
+    _setViewport(tester, const Size(1440, 900));
+    final clip = ProjectTimelineClip(
+      clipId: 'reverse-silent-clip',
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'reverse-silent-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'reverse-silent-track': [clip],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/reverse-silent.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Reverse silent');
+    await tester.tap(
+      find.byKey(const ValueKey('timeline-clip-reverse-silent-clip')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Play backwards (silent)'), findsNothing);
+
+    final toggle = find.byKey(const ValueKey('inspector-clip-reversed'));
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+
+    // Nothing to disclose, so the command applies straight away.
+    expect(find.byKey(const ValueKey('timeline-confirm-reverse')), findsNothing);
+    expect(gateway.reversedCalls, 1);
+    expect(gateway.lastReversed, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'effect and transition presets fill the inspector before applying',
     (tester) async {

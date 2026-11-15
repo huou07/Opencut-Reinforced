@@ -638,6 +638,7 @@ class ProjectTimelineClip {
     this.contentKind = ProjectTimelineClipContentKind.media,
     this.playbackRate = const ProjectRationalRate(1, 1),
     this.reversed = false,
+    this.hasAudio = false,
     this.frozen = false,
     this.mediaId,
     this.mediaName,
@@ -654,7 +655,19 @@ class ProjectTimelineClip {
   final ProjectRationalRate playbackRate;
 
   /// Whether the clip walks its source backwards.
+  ///
+  /// A reversed clip plays silent: the mixer walks a decoded window forward, so
+  /// a soundtrack under a backwards picture would contradict the timeline. The
+  /// reverse control says so before it applies, and [hasAudio] decides whether
+  /// there is anything to disclose.
   final bool reversed;
+
+  /// Whether the clip's media carries an audio stream.
+  ///
+  /// Reversing a clip with sound silences it, so the control names that
+  /// consequence and asks first. A clip with no audio has nothing to disclose
+  /// and applies straight away.
+  final bool hasAudio;
 
   /// Whether the clip holds one frame for its whole duration.
   final bool frozen;

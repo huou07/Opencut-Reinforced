@@ -1110,6 +1110,46 @@ Future<void> confirmDeleteTimelineClip({
   if (confirmed == true) await onDelete(project, clip);
 }
 
+/// Explains what reversing a clip does to its sound, then applies it.
+///
+/// Only called when the clip's media actually carries audio. Reversing is a
+/// picture-only operation: the mixer walks a decoded window forward, so a
+/// soundtrack under a backwards picture would contradict the timeline, and the
+/// clip plays silent instead. The clip keeps its content and its audio settings,
+/// so playing forwards again restores the sound — which is why the dialog says
+/// "mutes" rather than "removes", and why cancelling writes nothing at all.
+Future<void> confirmReverseTimelineClip({
+  required BuildContext context,
+  required ProjectTimelineClip clip,
+  required Future<void> Function() onReverse,
+}) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      key: const ValueKey('timeline-confirm-reverse'),
+      title: const Text('Play this clip backwards?'),
+      content: const Text(
+        'Its sound is muted while it plays backwards, because reversed audio is '
+        'not mixed. Nothing is deleted: the clip keeps its audio and playing it '
+        'forwards again restores the sound.',
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('timeline-confirm-reverse-cancel'),
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('timeline-confirm-reverse-apply'),
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: const Text('Play backwards'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed == true) await onReverse();
+}
+
 Future<void> confirmRippleDeleteTimelineClip({
   required BuildContext context,
   required ProjectReadModel? project,

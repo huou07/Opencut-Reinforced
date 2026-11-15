@@ -1,6 +1,9 @@
 # Owner decision required — what should reversing a clip do to its sound?
 
-Status: OPEN, waiting on the owner. No behaviour was changed while this was open.
+Status: **ANSWERED 2026-11-15 — option 3, with the disclosure dialog required.**
+Implemented and verified; the shipped rule is recorded in
+[effects-audio/spec.md](../../specs/features/effects-audio/spec.md) AC13 and
+under Open decisions. This page is kept as the decision record.
 
 Last reviewed: 2026-11-13
 

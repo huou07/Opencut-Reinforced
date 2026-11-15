@@ -1813,7 +1813,11 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
               !widget.busy &&
               clip.contentKind == ProjectTimelineClipContentKind.media,
           child: _ClipMenuItem(
-            clip.reversed ? 'Play forwards' : 'Play backwards',
+            clip.reversed
+                ? 'Play forwards'
+                : clip.hasAudio
+                ? 'Play backwards (silent)'
+                : 'Play backwards',
             '',
           ),
         ),
@@ -1863,12 +1867,21 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       case _ClipMenuChoice.duplicate:
         await widget.onDuplicateClip!(project, track, clip);
       case _ClipMenuChoice.reverse:
-        await widget.onSetClipReversed!(
-          project,
-          track.trackId,
-          clip.clipId,
-          !clip.reversed,
-        );
+        final onSet = widget.onSetClipReversed!;
+        final reversing = !clip.reversed;
+        if (reversing && clip.hasAudio) {
+          // Reversing silences the clip, so say so before the edit lands. The
+          // dialog is presentation only: cancelling writes nothing and does not
+          // move the revision, and confirming is one ordinary command.
+          if (!mounted) return;
+          await confirmReverseTimelineClip(
+            context: context,
+            clip: clip,
+            onReverse: () => onSet(project, track.trackId, clip.clipId, true),
+          );
+          return;
+        }
+        await onSet(project, track.trackId, clip.clipId, reversing);
       case _ClipMenuChoice.freeze:
         await widget.onSetClipFrozen!(
           project,

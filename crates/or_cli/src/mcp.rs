@@ -1684,7 +1684,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "set_clip_playback",
-            "description": "Change a media clip's playback speed, direction and freeze. rate is an exact rational such as 2/1 or 1/2 and recomputes the clip's timeline duration from its source range; reversed flips direction for video and audio; frozen holds one frame and works only on video. Omitted fields keep their current value.",
+            "description": "Change a media clip's playback speed, direction and freeze. rate is an exact rational such as 2/1 or 1/2 and recomputes the clip's timeline duration from its source range; reversed flips the picture and a reversed clip plays SILENT, because the mixer only plays a clip's audio forwards at 1x — the clip keeps its audio, and setting reversed false restores it; frozen holds one frame and works only on video. Omitted fields keep their current value.",
             "inputSchema": object_schema(json!({
                 "clip_id": {"type": "string"},
                 "rate": {"type": "string"},

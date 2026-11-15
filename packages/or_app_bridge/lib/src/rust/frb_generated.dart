@@ -8160,24 +8160,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectTimelineClipView dco_decode_project_timeline_clip_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 13)
-      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
+    if (arr.length != 14)
+      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
     return ProjectTimelineClipView(
       clipId: dco_decode_String(arr[0]),
       contentKind: dco_decode_timeline_clip_content_kind_view(arr[1]),
       mediaName: dco_decode_opt_String(arr[2]),
       playbackRate: dco_decode_rational_rate_view(arr[3]),
       reversed: dco_decode_bool(arr[4]),
-      frozen: dco_decode_bool(arr[5]),
-      mediaId: dco_decode_opt_String(arr[6]),
-      text: dco_decode_opt_String(arr[7]),
+      hasAudio: dco_decode_bool(arr[5]),
+      frozen: dco_decode_bool(arr[6]),
+      mediaId: dco_decode_opt_String(arr[7]),
+      text: dco_decode_opt_String(arr[8]),
       formatting: dco_decode_opt_box_autoadd_project_text_formatting_view(
-        arr[8],
+        arr[9],
       ),
-      timelineStart: dco_decode_rational_time_view(arr[9]),
-      timelineDuration: dco_decode_rational_time_view(arr[10]),
-      sourceStart: dco_decode_opt_box_autoadd_rational_time_view(arr[11]),
-      animated: dco_decode_bool(arr[12]),
+      timelineStart: dco_decode_rational_time_view(arr[10]),
+      timelineDuration: dco_decode_rational_time_view(arr[11]),
+      sourceStart: dco_decode_opt_box_autoadd_rational_time_view(arr[12]),
+      animated: dco_decode_bool(arr[13]),
     );
   }
 
@@ -10398,6 +10399,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_mediaName = sse_decode_opt_String(deserializer);
     var var_playbackRate = sse_decode_rational_rate_view(deserializer);
     var var_reversed = sse_decode_bool(deserializer);
+    var var_hasAudio = sse_decode_bool(deserializer);
     var var_frozen = sse_decode_bool(deserializer);
     var var_mediaId = sse_decode_opt_String(deserializer);
     var var_text = sse_decode_opt_String(deserializer);
@@ -10415,6 +10417,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       mediaName: var_mediaName,
       playbackRate: var_playbackRate,
       reversed: var_reversed,
+      hasAudio: var_hasAudio,
       frozen: var_frozen,
       mediaId: var_mediaId,
       text: var_text,
@@ -12414,6 +12417,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.mediaName, serializer);
     sse_encode_rational_rate_view(self.playbackRate, serializer);
     sse_encode_bool(self.reversed, serializer);
+    sse_encode_bool(self.hasAudio, serializer);
     sse_encode_bool(self.frozen, serializer);
     sse_encode_opt_String(self.mediaId, serializer);
     sse_encode_opt_String(self.text, serializer);

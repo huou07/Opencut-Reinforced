@@ -32,7 +32,7 @@ use or_ipc::{
     ProjectHostEvent, ProjectHostEventKind, TranscriptionRequestHandler,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::Path,
@@ -735,7 +735,12 @@ impl ProjectHostHandle {
             .timeline_clip_page_v2
             .as_ref()
             .ok_or_else(unexpected_response_error)?;
-        Ok(timeline_clip_page_view(&result, page, &self.media_names()))
+        Ok(timeline_clip_page_view(
+            &result,
+            page,
+            &self.media_names(),
+            &self.media_with_audio(),
+        ))
     }
 
     /// Every library item's file name, keyed by media id.
@@ -743,6 +748,47 @@ impl ProjectHostHandle {
     /// One paged read over the library is cheaper than resolving each clip's
     /// title from the UI, which only holds the page it has loaded and therefore
     /// showed `Media <id>` for everything else.
+    /// The ids of library items that carry an audio stream.
+    ///
+    /// Read once per page so a clip can say whether reversing it would silence
+    /// anything, without the UI paging the whole library itself.
+    fn media_with_audio(&self) -> HashSet<MediaId> {
+        let Ok(described) = self.host.describe() else {
+            return HashSet::new();
+        };
+        let mut with_audio = HashSet::new();
+        let mut offset = 0usize;
+        loop {
+            let request = QueryEnvelope::media_list(
+                described.summary.project_id,
+                described.summary.project_instance_id,
+                offset,
+                or_core::MAX_MEDIA_PAGE_SIZE,
+            );
+            let Ok(result) = self.query(request) else {
+                break;
+            };
+            let Some(page) = result.media_page else {
+                break;
+            };
+            for item in &page.items {
+                if item
+                    .metadata()
+                    .streams()
+                    .iter()
+                    .any(|stream| matches!(stream, MediaStreamMetadata::Audio(_)))
+                {
+                    with_audio.insert(item.id());
+                }
+            }
+            match page.next_offset {
+                Some(next) if next > offset => offset = next,
+                _ => break,
+            }
+        }
+        with_audio
+    }
+
     fn media_names(&self) -> HashMap<MediaId, String> {
         let Ok(described) = self.host.describe() else {
             return HashMap::new();
@@ -2048,6 +2094,7 @@ fn timeline_clip_page_view(
     result: &QueryResult,
     page: &TimelineClipPageV2,
     media_names: &HashMap<MediaId, String>,
+    media_with_audio: &HashSet<MediaId>,
 ) -> ProjectTimelineClipPageView {
     ProjectTimelineClipPageView {
         project_id: result.summary.project_id.to_string(),
@@ -2057,7 +2104,7 @@ fn timeline_clip_page_view(
         items: page
             .items
             .iter()
-            .map(|clip| timeline_clip_view(clip, media_names))
+            .map(|clip| timeline_clip_view(clip, media_names, media_with_audio))
             .collect(),
         total_count: u64::try_from(page.total_count).expect("bounded count fits in u64"),
         offset: u64::try_from(page.offset).expect("bounded offset fits in u64"),
@@ -2071,6 +2118,7 @@ fn timeline_clip_page_view(
 fn timeline_clip_view(
     clip: &TimelineClipState,
     media_names: &HashMap<MediaId, String>,
+    media_with_audio: &HashSet<MediaId>,
 ) -> ProjectTimelineClipView {
     let (content_kind, media_id, text, formatting, source_start) = match &clip.content {
         ClipContent::Media {
@@ -2110,6 +2158,10 @@ fn timeline_clip_view(
             .and_then(|id| media_names.get(&id).cloned()),
         playback_rate: rational_rate_view(clip.content.playback_rate()),
         reversed: clip.content.reversed(),
+        has_audio: media_id
+            .as_deref()
+            .and_then(|id| MediaId::from_str(id).ok())
+            .is_some_and(|id| media_with_audio.contains(&id)),
         frozen: clip.content.frozen(),
         media_id,
         text,
@@ -3066,7 +3118,12 @@ mod tests {
         };
         let media_names =
             std::collections::HashMap::from([(media_id, "narration/mo1.wav".to_owned())]);
-        let view = timeline_clip_page_view(&result, &clip_page, &media_names);
+        let view = timeline_clip_page_view(
+            &result,
+            &clip_page,
+            &media_names,
+            &std::collections::HashSet::new(),
+        );
         assert_eq!(view.project_id, project_id.to_string());
         assert_eq!(view.project_instance_id, project_instance_id.to_string());
         assert_eq!(view.project_revision, 17);

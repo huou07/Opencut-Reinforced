@@ -11,6 +11,7 @@ import '../widgets/or_widgets.dart';
 import 'clip_animation_panel.dart';
 import 'editor_frame_rate.dart';
 import 'editor_panel_header.dart';
+import 'editor_timeline_dialogs.dart';
 import 'inspector_audio_validation.dart';
 
 /// Human-facing unit conversion for the inspector. Canonical state stays in the
@@ -615,9 +616,42 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     final trackId = widget.trackId;
     final clipId = widget.clipId;
     final onSet = widget.onSetReversed;
-    if (project == null || trackId == null || clipId == null || onSet == null) {
+    final clip = widget.clip;
+    if (project == null ||
+        trackId == null ||
+        clipId == null ||
+        onSet == null ||
+        clip == null) {
       return;
     }
+    if (reversed && clip.hasAudio) {
+      // The clip plays silent while reversed, so the toggle says so and asks
+      // first. Cancelling returns the switch to its old position without writing
+      // anything: no command, no revision, no history entry.
+      await confirmReverseTimelineClip(
+        context: context,
+        clip: clip,
+        onReverse: () =>
+            _commitReversed(project, trackId, clipId, onSet, reversed),
+      );
+      return;
+    }
+    await _commitReversed(project, trackId, clipId, onSet, reversed);
+  }
+
+  Future<void> _commitReversed(
+    ProjectReadModel project,
+    String trackId,
+    String clipId,
+    Future<ProjectReadModel?> Function(
+      ProjectReadModel,
+      String,
+      String,
+      bool,
+    )
+    onSet,
+    bool reversed,
+  ) async {
     setState(() {
       _saving = true;
       _error = null;
@@ -640,7 +674,11 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         children: [
           Expanded(
             child: Text(
-              'Play backwards',
+              clip.reversed
+                  ? 'Play forwards'
+                  : clip.hasAudio
+                  ? 'Play backwards (silent)'
+                  : 'Play backwards',
               style: TextStyle(
                 color: OrColors.textSecondary,
                 fontSize: OrType.tinySize,

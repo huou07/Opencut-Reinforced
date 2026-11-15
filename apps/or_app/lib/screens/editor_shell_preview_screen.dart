@@ -1136,7 +1136,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   /// The clip object lives in the timeline page, not in this state, so the lookup
   /// is the same one the panels use; a missing clip is a no-op rather than an
   /// error, because the palette can outlive a selection change by one frame.
-  void toggleSelectedClipReverse() {
+  Future<void> toggleSelectedClipReverse() async {
     final clipId = _selectedClipId;
     final onSet = widget.onSetTimelineClipReversed;
     final project = widget.project;
@@ -1145,7 +1145,21 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       for (final clip in entry.value.items) {
         if (clip.clipId != clipId) continue;
         if (clip.contentKind != ProjectTimelineClipContentKind.media) return;
-        unawaited(onSet(project, entry.key, clip.clipId, !clip.reversed));
+        final reversing = !clip.reversed;
+        if (reversing && clip.hasAudio) {
+          // Same disclosure as the context menu and the inspector: the command
+          // palette and the keyboard shortcut must not be a way to silence a
+          // clip without being told.
+          if (!mounted) return;
+          await confirmReverseTimelineClip(
+            context: context,
+            clip: clip,
+            onReverse: () =>
+                onSet(project, entry.key, clip.clipId, true).then((_) {}),
+          );
+          return;
+        }
+        await onSet(project, entry.key, clip.clipId, reversing);
         return;
       }
     }

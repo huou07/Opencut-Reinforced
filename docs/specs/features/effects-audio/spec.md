@@ -251,12 +251,18 @@ CLI without a second code path.
   radius on a 320-wide canvas and on a 160-wide canvas leaves ramps of the same
   length *relative to the frame*, and the half-size render uses the smaller
   kernel. At unity scale the radius is unchanged.
-- **AC13** A reversed or non-1× clip's audio obeys the behaviour the owner picks
-  from the three options recorded under Open decisions, and preview and export
-  agree in every case. This criterion is intentionally without a test until that
-  decision is made: writing one now would encode a guess as a contract. What is
-  asserted today is only that the two paths cannot disagree silently once the
-  choice lands, which the existing R16 rule already requires.
+- **AC13** A reversed clip plays its picture backwards and **silent**. The flag
+  is picture-only: the mixer walks a decoded window forwards at 1×, so a
+  soundtrack under a backwards picture would contradict the timeline. The clip
+  keeps its content and its audio settings, so `reversed: false` restores the
+  sound with no audible change, and undo/redo of the reverse command behaves
+  like any other clip edit. Preview and export agree because both read one
+  program, and there is no second place a reversed clip can still be heard:
+  a media clip on an audio track is silenced by the same rule. The disclosure is
+  part of the criterion — a reversing action on a clip whose media carries audio
+  MUST state the consequence and confirm before it applies; a clip with no audio
+  stream applies straight away. Cancelling writes nothing, so it moves neither
+  the revision nor the history.
 
 ## Test mapping
 
@@ -276,12 +282,12 @@ CLI without a second code path.
 | AC10 | `crates/or_audio/src/lib.rs::a_gate_keeps_a_sustained_tone_and_quiets_hiss_under_a_burst`, `::a_gate_holds_a_hiss_tail_down_for_seconds_after_a_burst`, `::a_gate_leaves_a_steady_tone_alone`; recorded export measurement in [effects-audio.md](../../../features/effects-audio.md) (−24.09 → −24.09 dBFS tone, −51.4 → −66.3 dBFS hiss) | unit + measured |
 | AC11 | `crates/or_app_bridge/src/preview.rs::the_streaming_export_keeps_one_noise_gate_across_audio_blocks` (one map across 30 mixer calls against a fresh map per call, real decoded WAV) | unit |
 | AC12 | `crates/or_app_bridge/src/preview.rs::the_export_pre_decodes_its_audio_unless_asked_otherwise`; `OR_EXPORT_AUDIO=streaming` with `export_project_benchmark` on a gated project, decoded audio hashes compared | unit + measurement |
+| AC13 | `crates/or_app_bridge/src/preview.rs::a_reversed_video_clip_drops_its_own_soundtrack_from_the_program` (a clip with sound loses it when reversed and gets it back when played forwards), `::a_reversed_audio_clip_is_silent`, `::undoing_a_reverse_restores_the_soundtrack`; `apps/or_app/test/widget_test.dart::reversing a clip with sound asks before it silences it` (dialog present, `reversedCalls` still 0 before it, cancel leaves the switch off), `::a clip with no sound reverses without asking`; `scripts/ui_scenarios/reverse-audio.json` | unit + widget + journey |
 
 Recorded test gaps: no automated check yet compares a *transition* between
 preview and export (a typed effect and a size-scaled caption composition are
 covered); no CPU-cost measurement of keyframe sampling under load; no Debian or
-Windows noise-gate run; AC13 has no test by design until the reversed-audio
-decision is made.
+Windows noise-gate run.
 
 ## Non-goals and rejected alternatives
 
@@ -345,99 +351,62 @@ decision is made.
 - **Effect stack semantics.** More than one instance of the same effect is
   permitted up to the bound, but the ordering rule between instances of different
   effects is fixed by the stored vector, not by an explicit product decision.
-- **Reversed clips and audio — DECISION REQUIRED, with a recommendation.**
-  This is the one item on this page that is a product choice rather than an
-  engineering gap, so it is written out in full and left un-implemented. The
-  states below are what the tree does **today** at `1bfd72e4`; the recommendation
-  is what this document proposes should happen instead.
+- **Reversed clips and audio — DECIDED 2026-11-15, option 3, implemented.**
+  The owner answered the decision request
+  ([evidence/2026-11-13/reversed-audio-decision-request.md](../../../evidence/2026-11-13/reversed-audio-decision-request.md))
+  with option 3: reverse the picture, mute the clip's own sound, and disclose it
+  before the edit. The disclosure dialog is required, not optional.
 
-  **The defect.** `timeline set-clip-playback --reversed true` is documented to
-  the model and to the user as flipping "direction for video and audio"
-  (`crates/or_cli/src/mcp.rs:1686`), and the capability is offered in the UI as
-  "Reverse Selected Clip" for any media clip. The video path honours it: the
-  mapping mirrors inside the clip span (`crates/or_app_bridge/src/preview.rs:2103`,
-  `mapped_source_time`). The audio path does not: `AudioClip`
-  (`crates/or_app_bridge/src/preview.rs:2629`) has no `reversed` field, and both
-  construction sites that drop it are the ones that build a *video track's own
-  soundtrack* (`reversed,` at `:2891` and `reversed,` at `:2907`) and the audio
-  track's clip (`reversed: _,` at `:2961`). So a reversed clip with sound plays
-  its picture backwards over audio that still runs forwards. The two paths
-  disagree, which R16 makes a defect whichever answer is chosen.
+  **What the tree does now.** A reversed media clip is dropped from the preview
+  program's `audio_clips` at both construction sites
+  (`crates/or_app_bridge/src/preview.rs`, the video track's own soundtrack and
+  the audio track's clip), so preview and export cannot disagree: they read one
+  program. The picture still reverses through `mapped_source_time`. Nothing about
+  the clip's content, `settings.audio` or source range changes, so playing
+  forwards again restores the sound exactly, and undo/redo of the reverse command
+  is ordinary clip history.
 
-  **Three behaviours a user could plausibly mean**, each with what it would
-  require:
+  **Why option 3 and not the other two.** It makes one rule out of three —
+  *the mixer only ever plays a media clip's audio forwards at 1×* — which also
+  covers the rate cases that were already silent. Option 2 (picture only, sound
+  forwards) leaves a soundtrack that contradicts the picture and is
+  indistinguishable from a bug; option 1 (synchronous reversal) needs a direction
+  in the real-time mixer's position arithmetic and a backward decode walk, which
+  is its own project and is recorded as the roadmap answer if reversed audio is
+  ever requested as a feature.
 
-  1. **Reverse picture and sound together (synchronous reversal).** What the
-     current capability text literally promises. The export and preview mixers
-     would walk the decoded audio window backwards and resample it in the reverse
-     direction; the noise gate, fades and gain apply to the reversed signal in the
-     same positions. Cost: the mixer's position arithmetic
-     (`mix_audio_samples`, which advances `position_numerator` forward) gains a
-     direction, the streaming path gains a reversed block walk, and the cached
-     path's chunk order reverses. Audibly this makes a reversed clip's ambience
-     run backwards — which is correct for the "reverse a moment" effect and wrong
-     for anything with speech or music, because reversed speech is unintelligible
-     and reversed music is not a thing users ask for.
-  2. **Reverse picture, keep sound forward (today's actual behaviour).** Cheap,
-     already shipped, and defensible only if it is *stated*: the reverse flag
-     becomes a picture-only operation and the capability text says so. The
-     problem is that it is currently indistinguishable from a bug for the user who
-     noticed the mismatch, and the CLI copy promises otherwise.
-  3. **Reverse picture, silence the clip.** Treat reverse like a non-1× preview
-     speed, which already turns audio off
-     (`crates/or_app_bridge/src/preview.rs:659`, with the reasoning at `:737`:
-     "the mixer renders at 1x; a speed other than 1x is therefore silent"). One
-     rule — "the mixer only ever plays a media clip's audio forward at 1×" —
-     covers reverse, freeze and the rate cases together, and no user is misled by
-     a soundtrack that silently disagrees with the picture.
+  **The disclosure, in all four places the action can be invoked.** The
+  inspector's switch, the timeline context menu, the command palette entry and
+  the keyboard shortcut all route through `confirmReverseTimelineClip`
+  (`apps/or_app/lib/screens/editor_timeline_dialogs.dart`) whenever the clip's
+  media carries an audio stream. The label reads "Play backwards (silent)" in
+  that case and plain "Play backwards" when there is nothing to disclose. The
+  clip view carries `has_audio` (`crates/or_app_bridge/src/api/views.rs`,
+  populated from the library's stream metadata in `api/project.rs`) so the UI
+  answers the question without paging the library itself. Cancelling pops the
+  dialog and writes nothing: no command, no revision, no history entry.
 
-  **A decision request for the owner is at
-  [evidence/2026-11-13/reversed-audio-decision-request.md](../../../evidence/2026-11-13/reversed-audio-decision-request.md)**,
-  which states the impact of each answer on preview, export, timeline and
-  undo/redo in one table and separates what is blocked on the answer from what is
-  not. Nothing below has been implemented while the question is open.
+  **Illustrated behaviour**, for one 4 s clip whose audio is `A B C D` (one
+  letter per second) and whose picture frames are `1 2 3 4`:
 
-  **Recommendation: option 3 for this product, with option 1 recorded as the
-  roadmap answer if reversed-audio ever becomes a requested feature.** Reasons:
-  (a) it is the only option that makes the existing non-1× audio rule apply
-  uniformly instead of carving a second exception; (b) the capability text and the
-  CLI description then change in one place from "direction for video and audio" to
-  "direction for picture; reversed and slowed clips play silent", which is a
-  sentence a user can act on; (c) it needs no new mixer arithmetic on the real-time
-  path, so it cannot regress the 10 ms deadline the audio-mixer spec sets; and
-  (d) the "reverse a moment" effect that option 1 serves is rare compared with the
-  mis-click that would silently reverse a music bed. The trade-off is explicit and
-  should be shown in the UI: **a user who reverses a clip with sound gets a silent
-  clip, and the reverse action must say so before it is applied** rather than after
-  playback surprises them.
+  | state | picture | audio |
+  |---|---|---|
+  | forward | `1 2 3 4` | `A B C D` |
+  | reversed | `4 3 2 1` | silence |
+  | reversed, then split at 2 s | `4 3` + `2 1` | silence + silence |
+  | reversed, then played forwards again | `1 2 3 4` | `A B C D` restored |
+  | frozen (video only) | `1 1 1 1` | audio untouched, as today |
 
-  **Illustrated behaviour**, for one 4 s clip whose audio is
-  `A B C D` (one letter per second) and whose picture frames are `1 2 3 4`:
+  **What the capability text says now.** The MCP description of
+  `timeline set-clip-playback` and the `or --help` tail both state that
+  `reversed` flips the picture and that a reversed clip plays silent, that the
+  clip keeps its audio, and that setting it back to false restores it. Before
+  this change both promised "direction for video and audio" and the audio path
+  silently ignored the flag.
 
-  | state | picture (today, all options) | audio option 1 | audio option 2 (today) | audio option 3 (recommended) |
-  |---|---|---|---|---|
-  | forward | `1 2 3 4` | `A B C D` | `A B C D` | `A B C D` |
-  | reversed | `4 3 2 1` | `D C B A` | `A B C D` (mismatched) | silence |
-  | reversed, then split at 2 s | `4 3` + `2 1` | `D C` + `B A` | `A B` + `C D` | silence + silence |
-  | frozen (video only) | `1 1 1 1` | — | — | audio untouched, as today |
-
-  **Coverage the decision must carry.** Whichever option is chosen, it has to hold
-  in all five places a reversed clip can be observed, and the choice must be
-  recorded in each: preview playback, streaming export (`OR_EXPORT_AUDIO` unset),
-  cached export, save/reopen (the flag round-trips and is asserted by
-  `a_reversed_media_clip_round_trips_and_stays_forward_by_default`), and undo/redo
-  — which today already works for the flag itself because it is ordinary clip
-  content. Option 1 additionally needs a decoder-level reverse read: a backward
-  `frame_at`/`samples_at` walk, because seeking a compressed audio stream backwards
-  once per block is not viable. That is the engineering cost that separates option
-  1 from the other two, and it is why this page does not implement it speculatively.
-
-  **What the split/trim work in this pass already changed for reverse.** The
-  source-range arithmetic for a reversed clip is now correct in
-  `split_content`, `trim_content_start` and `slip_content`
-  ([editing spec](../editing/spec.md) AC2): splitting a reversed clip gives the
-  later half the earlier source, and trimming a reversed head does not move the
-  source start. So if option 1 is chosen later, the timeline state it would have to
-  render backwards is already consistent; only the audio walk is missing.
-  `frozen` is documented as video-only and the audio path already ignores it, which
-  stays consistent under all three options.
+  **Coverage.** Preview playback drops the clip (the program is the single
+  source); streaming and cached export both read the same program, so parity is
+  by construction rather than by two matching implementations; save/reopen keeps
+  the flag as ordinary content
+  (`a_reversed_media_clip_round_trips_and_stays_forward_by_default`); undo/redo
+  is asserted directly (`undoing_a_reverse_restores_the_soundtrack`).

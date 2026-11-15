@@ -488,7 +488,18 @@ pub struct ProjectTimelineClipView {
     pub media_name: Option<String>,
     pub playback_rate: RationalRateView,
     /// True when the clip walks its source backwards.
+    ///
+    /// A reversed clip plays silent: the mixer walks a decoded window forward, so
+    /// a soundtrack under a backwards picture would contradict the timeline. The
+    /// UI reads this to say so before the toggle is applied, and reads
+    /// [`Self::has_audio`] to know whether there is anything to disclose.
     pub reversed: bool,
+    /// True when the clip's media carries an audio stream.
+    ///
+    /// A reversed clip with sound loses that sound, so the reverse control names
+    /// the consequence and confirms it first. A clip whose media has no audio has
+    /// nothing to disclose and applies straight away.
+    pub has_audio: bool,
     pub frozen: bool,
     pub media_id: Option<String>,
     pub text: Option<String>,
