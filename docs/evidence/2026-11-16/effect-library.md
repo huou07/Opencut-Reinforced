@@ -90,9 +90,9 @@ appears and Contrast does not → tap Temperature → assert no inspector error 
 → **read the saved project**: `…settings.value.effects.0.kind == "temperature"`
 and `…effects.0.value.amount_milli == 300`.
 
-PASS on macOS at 1440×900. The applied screenshot reads `Effect library • Saved`;
-the library screenshot shows the category chips and the grouped tiles with their
-swatches.
+PASS on **macOS and Debian**, both at 1440×900 and both 27/27. The applied
+screenshot reads `Effect library • Saved`; the library screenshot shows the
+category chips and the grouped tiles with their swatches.
 
 Two harness mistakes worth recording, because both would have hidden a real
 failure:
@@ -105,12 +105,16 @@ failure:
 
 ## Limits
 
-* The Windows GUI journey has not run: Task Scheduler there still reports `Queued`
-  with `Last Result: 0` for every task, and running the harness over SSH would be
-  session 0, which is the substitute the mission forbids. The catalogue, the CLI,
-  the bridge and the widget test are macOS- and Linux-verified; the panel's Windows
-  rendering is not.
+* The Windows GUI journey has not run. Task Scheduler on that host stopped
+  starting tasks (`Queued`, `Last Result: 0`), and running the harness over SSH
+  would be session 0, which is the substitute the mission forbids. What *is*
+  verified there: `cargo test --workspace` **1 072 passed / 0 failed / 33
+  ignored** at `2ef57b7e`, so the catalogue, the CLI verb and the bridge compile
+  and pass on Windows. The panel's Windows rendering is not verified.
 * The catalogue has twelve effects and ten transitions because that is what the
   renderer draws. A real library over a small set is not evidence of a large one.
 * No favourites, no recents and no saved presets yet: this is a browse-and-apply
   library, and those three remain open.
+* Gate counts after this round: Rust **macOS 1 126 discovered / 1 093 passed**,
+  **Debian 1 125 / 1 092**, **Windows 1 105 / 1 072**, all 33 ignored; Flutter
+  **653 passed** on macOS and **648 + 5 skipped** on Debian.
