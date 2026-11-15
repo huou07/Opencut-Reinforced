@@ -47,6 +47,18 @@ was working; the test was measuring a transition that is supposed to animate. Bo
 samples now sit at 6.6 s and 8.5 s, after the wipe has finished. **A tolerance is
 not the fix for a badly chosen sample** — moving the sample is.
 
+## Where it runs
+
+| Host | Result | Transition luma |
+|---|---|---|
+| macOS M5 | PASS | 45.7 → 24.4 → 46.5 |
+| Debian i5-13500T (VAAPI) | PASS | 44.8 → 24.4 → 45.5 |
+| Windows Core 5 120U | not run — host unreachable | |
+
+The 0.9 luma difference at the two ends is the two hardware H.264 encoders (VideoToolbox
+against VAAPI) meeting the same grade; the midpoint is identical, which is what the
+transition claim actually rests on.
+
 ## Limits
 
 - This project cannot measure a **whip pan** or a **light leak**: those transitions
