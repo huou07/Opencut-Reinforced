@@ -1844,6 +1844,11 @@ abstract interface class ProjectGateway {
     ProjectSessionHandle session,
     ProjectRationalTime position,
   );
+  /// Forgets every track's held level.
+  ///
+  /// A hold is what a person acts on: they see a track clipping, lower the
+  /// fader, and need the meter to stop accusing them.
+  Future<ProjectPreviewState> previewResetMeters(ProjectSessionHandle session);
   Future<ProjectPreviewState> previewPlay(ProjectSessionHandle session);
   Future<ProjectPreviewState> previewPause(ProjectSessionHandle session);
   Future<ProjectPreviewState> previewStep(

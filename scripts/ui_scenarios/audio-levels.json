@@ -163,6 +163,21 @@
       "budget_ms": 15000
     },
     {
+      "op": "tap",
+      "selector": {
+        "key": "meter-reset"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 900
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Silent|No audio has played",
+      "budget_ms": 15000
+    },
+    {
       "op": "shot",
       "name": "levels-after-playback"
     }

@@ -120,6 +120,11 @@ class RustProjectGateway implements ProjectGateway {
   }
 
   @override
+  Future<ProjectPreviewState> previewResetMeters(ProjectSessionHandle session) async {
+    return _preview(await _host(session).previewResetMeters());
+  }
+
+  @override
   Future<ProjectPreviewState> previewPlay(ProjectSessionHandle session) async {
     try {
       if (Platform.isAndroid) {

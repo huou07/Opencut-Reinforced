@@ -885,6 +885,25 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     );
   }
 
+  /// Forgets every track's held level.
+  ///
+  /// A hold is what a person acts on, so it has to be clearable: they see a track
+  /// clipping, lower the fader, and need the number to stop describing the moment
+  /// they already fixed.
+  Future<void> _resetMeterHolds() async {
+    final gateway = widget.projectGateway;
+    final session = widget.projectSession;
+    if (gateway == null || session == null) return;
+    try {
+      final state = await gateway.previewResetMeters(session);
+      if (!mounted) return;
+      _onPreviewStateChanged(state);
+    } catch (error) {
+      if (!mounted) return;
+      OrSnackBar.show(context, 'The meter holds could not be cleared: $error');
+    }
+  }
+
   void _onPreviewStateChanged(ProjectPreviewState state) {
     final previous = _previewState.value;
     _previewState.value = state;
@@ -1250,6 +1269,12 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   selectedTool: _selectedTool,
                   onSelectedTool: (picked) =>
                       setState(() => _selectedTool = picked),
+                  // Null when there is no session, so the reset is absent
+                  // rather than a button that cannot reset.
+                  onResetMeterHolds: widget.projectGateway != null &&
+                          widget.projectSession != null
+                      ? _resetMeterHolds
+                      : null,
                   mediaSearchController: _mediaSearchController,
                   isProjectWorkspace: widget.isProjectWorkspace,
                   project: widget.project,
@@ -1682,6 +1707,12 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 pickMotionImage: widget.pickMotionImage,
                 pickMotionScene: widget.pickMotionScene,
                 onNotice: (message) => OrSnackBar.show(context, message),
+                // Null when there is no session, so the reset is absent rather
+                // than a button that cannot reset.
+                onResetMeterHolds: widget.projectGateway != null &&
+                        widget.projectSession != null
+                    ? _resetMeterHolds
+                    : null,
                 selectedTool: tool,
                 onSelectedTool: (picked) =>
                     setState(() => _selectedTool = picked),
@@ -2033,10 +2064,14 @@ class _EditorToolPanel extends StatelessWidget {
     this.pickMotionScene,
     required this.onNotice,
     this.onClose,
+    this.onResetMeterHolds,
   });
 
   final String selectedTool;
   final ValueChanged<String> onSelectedTool;
+
+  /// Forgets every track's held level; null when there is no session.
+  final Future<void> Function()? onResetMeterHolds;
   final TextEditingController? mediaSearchController;
   final bool isProjectWorkspace;
   final ProjectReadModel? project;
@@ -2230,6 +2265,10 @@ class _EditorToolPanel extends StatelessWidget {
                 child: MeterPanel(
                   levels: previewState?.trackLevels ?? const [],
                   labels: tracks,
+                  // Absent rather than inert when there is no session: a Reset
+                  // button that cannot reset is the control this round exists to
+                  // remove.
+                  onReset: onResetMeterHolds,
                 ),
               ),
             ),

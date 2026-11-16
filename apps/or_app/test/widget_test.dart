@@ -9304,6 +9304,9 @@ class _FakeProjectGateway implements ProjectGateway {
   /// Lets a widget test exercise the installable-runtime path.
   bool transcriptionProviderAvailable = false;
 
+  /// How many times the meter holds were cleared.
+  int previewResetMeterCalls = 0;
+
   /// Reverse flips the surface asked for, in order.
   int reversedCalls = 0;
   bool? lastReversed;
@@ -9634,6 +9637,12 @@ class _FakeProjectGateway implements ProjectGateway {
       advanceGeneration: true,
       advanceFrame: true,
     );
+  }
+
+  @override
+  Future<ProjectPreviewState> previewResetMeters(ProjectSessionHandle session) async {
+    previewResetMeterCalls++;
+    return _copyPreview();
   }
 
   @override

@@ -68,6 +68,30 @@ void main() {
     expect(find.textContaining('137 samples'), findsOneWidget);
   });
 
+  testWidgets('a reset control appears only when there is something to reset', (
+    tester,
+  ) async {
+    // Absent rather than inert: a Reset button that cannot reset is the exact
+    // defect this round removed.
+    await tester.pumpWidget(
+      _host(MeterPanel(levels: [_level('track-a', -6.0, -12.0)])),
+    );
+    expect(find.byKey(const ValueKey('meter-reset')), findsNothing);
+
+    var resets = 0;
+    await tester.pumpWidget(
+      _host(
+        MeterPanel(
+          levels: [_level('track-a', -6.0, -12.0)],
+          onReset: () async => resets++,
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('meter-reset')));
+    await tester.pumpAndSettle();
+    expect(resets, 1, reason: 'the control must reach the callback');
+  });
+
   test('the bar is a decibel scale, where a quiet track still has room', () {
     // Linear amplitude would put -30 dBFS at 3 % of the bar, which is where a
     // person needs the most resolution.

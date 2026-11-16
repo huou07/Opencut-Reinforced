@@ -540,6 +540,21 @@ mod desktop {
             Ok(self.snapshot())
         }
 
+        /// Forgets every track's held level.
+        ///
+        /// A hold is what a person acts on: they see a track clipping, lower the
+        /// fader, and then need the meter to stop accusing them. Without a reset
+        /// the number stays until the program changes, so the reading describes a
+        /// moment nobody can reach — which is the state this shipped in, with
+        /// `Meter::reset` present and unreachable.
+        pub fn reset_meters(&self) -> Result<PreviewSnapshot, PreviewError> {
+            let meters = Arc::clone(&lock(&self.state).track_meters);
+            for meter in lock(&meters).values_mut() {
+                meter.reset();
+            }
+            Ok(self.snapshot())
+        }
+
         pub fn seek(
             &self,
             host: &LiveProjectHost,
@@ -6273,6 +6288,64 @@ mod desktop {
         }
 
         #[test]
+        /// A reset must clear every track's hold, and nothing else.
+        ///
+        /// The panel says "since the last reset", so a reset that did nothing, or
+        /// one that also forgot the track list, would be a control a person uses
+        /// and cannot observe.
+        #[test]
+        fn a_meter_reset_forgets_every_hold_and_keeps_the_tracks() {
+            let frames = AUDIO_SAMPLE_RATE as usize;
+            let track_id = or_core::TrackId::generate();
+            let clip = AudioClip {
+                id: "loud".to_owned(),
+                source: MediaSourceRef::local_file("file:///tmp/or-preview-reset.wav").unwrap(),
+                timeline_start: RationalTime::ZERO,
+                source_start: RationalTime::ZERO,
+                duration: RationalTime::new(1, 1).unwrap(),
+                playback_rate: RationalRate::new(1, 1).unwrap(),
+                settings: AudioSettings::DEFAULT,
+                track_gain_millidecibels: 0,
+                track_pan_basis_points: 0,
+                track_id,
+            };
+            let cached = CachedAudioClip {
+                chunks: vec![CachedAudioChunk {
+                    timestamp: RationalTime::ZERO,
+                    end: RationalTime::new(1, 1).unwrap(),
+                    samples: vec![1.5_f32; frames * 2],
+                }],
+            };
+            let meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>> =
+                Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+            let mut block = vec![0.0_f32; frames * 2];
+            let mut levels = std::collections::HashMap::new();
+            mix_audio_window_cached(
+                &mut block,
+                &[clip],
+                &[cached],
+                RationalTime::ZERO,
+                &mut levels,
+            )
+            .expect("mix");
+            observe_track_levels(&meters, &levels);
+            {
+                let held = meters.lock().expect("the meters");
+                let meter = held.get(&track_id).expect("metered");
+                assert!(meter.clipped_samples() > 0, "the block must have clipped");
+            }
+
+            for meter in lock(&meters).values_mut() {
+                meter.reset();
+            }
+
+            let held = meters.lock().expect("the meters");
+            let meter = held.get(&track_id).expect("the track survives a reset");
+            assert_eq!(meter.clipped_samples(), 0, "a reset must forget the clip");
+            assert_eq!(meter.hold_peak_db(), or_audio::SILENCE_DB);
+            assert_eq!(held.len(), 1, "a reset must not drop the track list");
+        }
+
         /// Two tracks carrying the same audio at different levels must report
         /// their own level, not the mix's.
         ///
@@ -8983,6 +9056,10 @@ mod desktop {
         }
 
         pub fn status(&self, _host: &LiveProjectHost) -> Result<PreviewSnapshot, PreviewError> {
+            Err(Self::unavailable())
+        }
+
+        pub fn reset_meters(&self) -> Result<PreviewSnapshot, PreviewError> {
             Err(Self::unavailable())
         }
         pub fn seek(

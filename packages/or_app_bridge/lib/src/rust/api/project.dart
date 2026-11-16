@@ -293,6 +293,10 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     RationalTimeView? position,
   });
 
+  /// Forgets every track's held level, so a meter a person already acted on
+  /// stops reporting the moment they fixed.
+  Future<ProjectPreviewStateView> previewResetMeters();
+
   Future<ProjectPreviewStateView> previewSeek({
     required RationalTimeView position,
   });

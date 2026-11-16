@@ -28,6 +28,7 @@ class MeterPanel extends StatelessWidget {
     required this.levels,
     this.labels = const {},
     this.compact = false,
+    this.onReset,
   });
 
   final List<ProjectTrackLevel> levels;
@@ -36,6 +37,10 @@ class MeterPanel extends StatelessWidget {
   final Map<String, String> labels;
 
   final bool compact;
+
+  /// Forgets every hold. Null when there is nothing to reset against, so the
+  /// control is absent rather than present and inert.
+  final Future<void> Function()? onReset;
 
   static const double _floorDb = -60.0;
 
@@ -66,6 +71,21 @@ class MeterPanel extends StatelessWidget {
       key: const ValueKey('meter-tracks'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (onReset != null) ...[
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              key: const ValueKey('meter-reset'),
+              onPressed: () => onReset!(),
+              icon: const Icon(Icons.restart_alt, size: 14),
+              label: Text(
+                'Reset holds',
+                style: TextStyle(fontSize: OrType.tinySize),
+              ),
+            ),
+          ),
+          const SizedBox(height: OrSpacing.x1),
+        ],
         for (final level in levels) ...[
           _row(level),
           const SizedBox(height: OrSpacing.x2),

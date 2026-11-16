@@ -92,6 +92,26 @@ nobody can match to the timeline. After the label fix the screenshot read `V1` /
 | Debian | **1 208** | 0 | 33 | same revision |
 | Windows | **1 188** | 0 | 33 | same revision |
 
+## A third defect, found by reading the panel against its own doc comment
+
+`Meter::reset()` existed, was documented, and had a test — and **nothing in the app
+or the bridge could call it**. The panel's own doc comment said a reading is "the
+loudest moment since the last reset", and there was no reset: a person who saw a
+track clipping and lowered the fader watched the same red number until the program
+changed, so the meter kept accusing them of a moment they had already fixed.
+
+That is the "control that looks implemented and is not" shape, in reverse: the
+*sentence* promised a control that did not exist. Fixed by `PreviewRuntime::
+reset_meters`, the bridge method `preview_reset_meters`, `ProjectGateway::
+previewResetMeters`, and a `Reset holds` button that is **absent** rather than
+inert when there is no session to reset against.
+
+Proven able to fail twice over: the bridge lane
+`a_meter_reset_forgets_every_hold_and_keeps_the_tracks` fails with `a reset must
+forget the clip` when `Meter::reset` forgets only the peak, and the widget test
+asserts the button is absent without a callback. The journey taps it and reads
+`Silent` afterwards.
+
 ## Limits
 
 - The panel shows the held peak; it does not decay. A real console's meter falls

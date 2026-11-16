@@ -1829,6 +1829,10 @@ class _ObservedRustProjectGateway implements ProjectGateway {
   ) => _gateway.previewSeek(session, position);
 
   @override
+  Future<ProjectPreviewState> previewResetMeters(ProjectSessionHandle session) =>
+      _gateway.previewResetMeters(session);
+
+  @override
   Future<ProjectPreviewState> previewPlay(ProjectSessionHandle session) =>
       _gateway.previewPlay(session);
 

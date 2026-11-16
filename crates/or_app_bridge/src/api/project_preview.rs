@@ -29,6 +29,15 @@ impl ProjectHostHandle {
             .map_err(preview_bridge_error)
     }
 
+    /// Forgets every track's held level, so a meter a person already acted on
+    /// stops reporting the moment they fixed.
+    pub fn preview_reset_meters(&self) -> Result<ProjectPreviewStateView, ProjectBridgeError> {
+        self.preview_runtime
+            .reset_meters()
+            .map(preview_state_view)
+            .map_err(preview_bridge_error)
+    }
+
     pub fn preview_play(&self) -> Result<ProjectPreviewStateView, ProjectBridgeError> {
         self.preview_runtime
             .play(&self.host)
