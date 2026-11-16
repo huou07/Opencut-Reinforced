@@ -100,15 +100,19 @@ effect is refused rather than left to apply to whatever lands in that slot.
   (`brightness`, `contrast`, `saturation`, `blur-radius`). The eight colour effects
   carry their own camera-ready flags on `set-clip-visual` and would need the same
   on the track command.
-- Debian and Windows ran the Rust gate only; no GUI journey exists for this slice
-  yet.
+- No GUI journey exists for this slice yet. A person cannot yet see or edit a
+  track's grade; the CLI writes it and the renderer applies it.
 
 ## Gates
 
-| Gate | Result |
-|---|---|
-| `cargo test --workspace` (macOS) | **1 228 passed / 0 failed / 35 ignored** |
-| `or_app_bridge --lib` | **120 passed / 12 ignored** |
-| `cargo fmt --all -- --check` | clean |
-| `clippy -D warnings` | 0 errors |
-| `check-repo.sh` | PASS (1 271 files) |
+| Gate | macOS | Debian | Windows |
+|---|---|---|---|
+| Rust | **1 228 passed / 0 failed / 35 ignored** | **692 passed / 0 failed** (`or_core` + `or_app_bridge`) | **1 207 passed / 0 failed / 35 ignored**, log's first line `8a680c0b` |
+| `or_app_bridge --lib` | 120 passed / 12 ignored | — | — |
+| `cargo fmt --all -- --check` | clean | — | — |
+| `clippy -D warnings` | 0 errors | — | — |
+| `check-repo.sh` | PASS (1 271 files) | — | — |
+
+The Windows count is read from the log's own `test result` lines after confirming
+the log's first line names this revision; a gate is only evidence for the commit
+its log names.
