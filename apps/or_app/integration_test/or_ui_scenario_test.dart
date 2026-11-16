@@ -765,18 +765,46 @@ class _Runner {
         // Long inspectors build rows lazily, so `ensureVisible` cannot find a
         // row that was never built. Drag the named scroll view in steps until
         // the target exists, then reveal it fully.
+        // A row's distance below the viewport is not a fact a scenario should
+        // have to know, and a pointer drag is not a reliable way to travel: a
+        // patch of the list that captures pointers — a curve graph, a colour
+        // wheel pad — swallows the drag and the position stops moving. Measured
+        // 2026-11-16 on effect-reset, where a -260 px drag over the tone-curve
+        // section never reached the brightness field above it while a -600 px
+        // drag did.
+        //
+        // So travel by position instead of by gesture: jump the named list by
+        // `dy` until the target exists or the list reaches its end. A field that
+        // is genuinely absent still fails, and it fails without a timeout.
         final target = _requireFinder(step);
         final scroller = find.byKey(
           ValueKey('${step['scroll'] ?? 'inspector-scroll'}'),
         );
-        final delta = (step['dy'] as num?)?.toDouble() ?? -600;
-        final limit = (step['steps'] as num?)?.toInt() ?? 12;
+        // A drag of `dy` moves the content, so the offset moves the other way:
+        // dragging up by 260 reveals the rows 260 px further down.
+        // `steps` is no longer a budget. It used to be, and a section added
+        // above a field then pushed it out of reach of a journey that had not
+        // changed: measured 2026-11-16, `effect-reset` asked for 16 steps of
+        // 260 px, and the brightness field sits past that because the effects
+        // section is below the curves, the table and the key. The list's own end
+        // is the stop condition, so the count a scenario happens to name is a
+        // hint rather than a limit on how far the product may grow.
+        final delta = -((step['dy'] as num?)?.toDouble() ?? -600);
+        const limit = 256;
         for (var attempt = 0; attempt < limit; attempt++) {
           if (target.evaluate().isNotEmpty) {
             await _scrollIntoView(target);
             return;
           }
-          await tester.drag(scroller, Offset(0, delta));
+          final position = _scrollPosition(scroller);
+          if (position == null) {
+            break;
+          }
+          final next = (position.pixels + delta)
+              .clamp(position.minScrollExtent, position.maxScrollExtent)
+              .toDouble();
+          if (next == position.pixels) break;
+          position.jumpTo(next);
           await _settle();
         }
         if (target.evaluate().isEmpty) {
@@ -1284,6 +1312,19 @@ class _Runner {
   /// 2026-10-18 on the compact editor at 320x440, the timeline's Add Audio button
   /// reported a successful tap and no track was added, because the button had
   /// just been scrolled into view inside a horizontal viewport.
+
+  /// The position of the list named by `scroller`, or `null` when it cannot be
+  /// read yet.
+  ///
+  /// The key sits on the widget that owns the list — a `SingleChildScrollView`,
+  /// not the `Scrollable` it builds inside — so the state is read from the
+  /// scrollable descendant rather than from the keyed element itself.
+  ScrollPosition? _scrollPosition(Finder scroller) {
+    final inner = find.descendant(of: scroller, matching: find.byType(Scrollable));
+    if (inner.evaluate().isEmpty) return null;
+    return tester.state<ScrollableState>(inner.first).position;
+  }
+
   Future<void> _scrollIntoView(Finder finder, {bool settle = true}) async {
     await tester.ensureVisible(finder);
     if (settle) await _settle();
