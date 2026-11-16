@@ -48,7 +48,8 @@ Classification:
 | Picture-in-picture, split screen | PARTIAL | transform only | no preset UI; a user must set x/y/scale by hand |
 | Corner pin / perspective | **MISSING** | — | |
 | Motion tracking / stabilization | **MISSING** | — | |
-| Motion blur | **MISSING** | — | |
+| Motion blur (directional streak) | **EXISTING_GOOD** | `crates/or_core/src/timeline.rs` `EffectReference::MotionBlur`, `crates/or_render/src/lib.rs` `streak_line`, inspector `inspector-visual-motion_blur_distance`/`_angle`, CLI `--motion-blur-distance`/`--motion-blur-angle`, journey `scripts/ui_scenarios/motion-blur.json` | Centred on the subject, so the angle is orientation, not travel. 64 px bound. Spec R3n. |
+| Motion blur (temporal accumulation) | **MISSING** | — | Integrating several frames weighted by a shutter interval — needs a decoder contract that survives cuts, freezes and speed ramps. Deliberately not claimed by the streak above. |
 
 ## 3. Effects
 
