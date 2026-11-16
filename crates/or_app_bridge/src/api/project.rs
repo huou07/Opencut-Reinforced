@@ -1962,6 +1962,24 @@ fn hex_digit(byte: u8) -> Option<u8> {
     }
 }
 
+
+/// Whether a media source points at a file this host can see.
+///
+/// The distinction that matters: `None` means "not a local file this host can
+/// inspect", which must not be reported as missing; `Some(false)` means a local
+/// file that is not there, which the user has to be told about.
+fn source_is_available(source: &or_core::MediaSourceRef) -> bool {
+    match source {
+        or_core::MediaSourceRef::FileUri { .. } => source
+            .to_file_path()
+            .map(|path| path.exists())
+            // A `file:` URI that this platform cannot parse as a path is still a
+            // file this host cannot see, and saying so is the honest answer.
+            .unwrap_or(false),
+        or_core::MediaSourceRef::AndroidSafDocumentUri { .. } => true,
+    }
+}
+
 fn media_item_view(item: &MediaItem) -> ProjectMediaItemView {
     let metadata = item.metadata();
     let video_details = metadata.streams().iter().find_map(|stream| match stream {
@@ -2026,14 +2044,15 @@ fn media_item_view(item: &MediaItem) -> ProjectMediaItemView {
                     .to_string()
             })
         }),
-        // A file URI resolves to a path; anything else (a stream, an Android
-        // content URI) is not something this host can check, so it is reported
-        // available rather than falsely missing.
-        source_available: item
-            .source()
-            .to_file_path()
-            .map(|path| path.exists())
-            .unwrap_or(true),
+        // A source this host cannot turn into a path is reported available
+        // rather than falsely missing — an Android content URI is a real case.
+        // A `file:` URI that resolves on *another* platform is not: Windows
+        // rejects a URI whose path does not start with a drive letter, so a
+        // project made on macOS for `file:///private/tmp/clip.mp4` used to report
+        // the deleted file as available and the library showed no warning at all.
+        // A `file:` URI is therefore always checkable; only the non-file kinds
+        // are excused.
+        source_available: source_is_available(item.source()),
         container_duration: metadata.duration().map(rational_time_view),
         first_video_duration: metadata
             .streams()
@@ -3113,6 +3132,52 @@ fn recovery_conflict_name(reason: RecoveryConflictReason) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    /// A `file:` URI naming a file that is not there is missing, whatever
+    /// platform wrote the path.
+    ///
+    /// Measured 2026-11-16: a project built on macOS for
+    /// `file:///private/tmp/clip.mp4` opened on Windows reported its deleted
+    /// source as available, because `Url::to_file_path` refuses a path that does
+    /// not begin with a drive letter and the old code read any error as
+    /// "cannot check". The library then showed no warning and the person found
+    /// out from a decoder error at export time.
+    #[test]
+    fn a_file_uri_for_a_missing_file_is_missing_on_every_platform() {
+        let source = or_core::MediaSourceRef::local_file("file:///private/tmp/or-missing-probe/clip.mp4")
+            .expect("a well-formed file uri");
+        assert!(
+            !super::source_is_available(&source),
+            "a deleted file must not be reported as available"
+        );
+        let saved = or_core::MediaSourceRef::local_file("file:///definitely/not/a/real/path.wav")
+            .expect("a well-formed file uri");
+        assert!(!super::source_is_available(&saved));
+        // The Windows half of this defect cannot be constructed here: `Uri::parse`
+        // already refuses a `file:` uri whose path does not start with `/`, so on
+        // this host every accepted uri resolves to a path and the old
+        // `unwrap_or(true)` only ever saw a path that exists or does not. Windows
+        // refuses the *conversion* of a path without a drive letter, which is the
+        // same file seen from the other side — so the assertion that reproduces it
+        // lives in the journey (`scripts/ui_scenarios/missing-media.json`), which
+        // failed on that host before this change and passes after it.
+    }
+
+    /// A source that is not a local file this host can inspect is not called
+    /// missing — an Android content URI is the case that must keep working.
+    #[test]
+    fn a_source_this_host_cannot_inspect_is_not_called_missing() {
+        let saf = or_core::MediaSourceRef::AndroidSafDocumentUri {
+            uri: or_core::AndroidSafDocumentUri::parse(
+                "content://com.android.providers.media.documents/document/video%3A42",
+            )
+            .expect("a well-formed content uri"),
+        };
+        assert!(
+            super::source_is_available(&saf),
+            "a content uri cannot be checked here and must not be reported missing"
+        );
+    }
+
     use super::super::media_artifact_config::{
         CachePlatform, configured_media_artifact_cache_root, media_artifact_worker_count_for,
     };

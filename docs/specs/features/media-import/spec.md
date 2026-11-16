@@ -89,7 +89,13 @@ transcode, install a build, or file a bug.
   deleted file leaves a clip that plays nothing, and the only other place that
   fact would surface is a decoder error in the viewer — which names neither the
   cause nor the action. A source this host cannot inspect (a content URI, a
-  stream) MUST report available rather than falsely missing.
+  stream) MUST report available rather than falsely missing, and the excuse MUST be
+  drawn on the source **kind**, never on a conversion that failed: a `file:` URI
+  names a file, so it is always checkable, and a path this platform cannot resolve
+  is a file this host cannot see — missing, not available. Measured 2026-11-16: a
+  project made on macOS for `file:///private/tmp/clip.mp4`, opened on Windows where
+  `Url::to_file_path` refuses a path without a drive letter, reported its deleted
+  source as available and the library showed no warning.
 - **R18** A library page that fails MUST say so in a footer with its own retry that
   reloads project state rather than appending a duplicate page; that retry MUST be
   unavailable while a request is in flight.
@@ -169,7 +175,8 @@ transcode, install a build, or file a bug.
 ## Test mapping
 
 | Criterion | Check | Kind |
-| R19 | `scripts/ui_scenarios/missing-media.json` — opens `crates/or_core/tests/fixtures/missing-media.orproj` (a real project whose media was deleted after the clip was placed) and asserts `media-missing-<id>` exists; proven red by reporting every source available | journey |
+| R19 | `scripts/ui_scenarios/missing-media.json` — opens `crates/or_core/tests/fixtures/missing-media.orproj` (a real project whose media was deleted after the clip was placed) and asserts `media-missing-<id>` exists; proven red by reporting every source available, and proven red on Windows by the `file:`-uri escape above | journey |
+| R19 | `a_file_uri_for_a_missing_file_is_missing_on_every_platform` and `a_source_this_host_cannot_inspect_is_not_called_missing` in `crates/or_app_bridge/src/api/project.rs` | unit |
 |---|---|---|
 | AC1 | `crates/or_core/tests/media_probe_integration.rs`, `media_artifacts_integration.rs`; `scripts/ui_scenarios/existing-project-import.json` | integration + journey |
 | AC2, AC3, AC10 | `crates/or_core/src/media_import.rs` unit tests (`an_in_process_probe_is_held_to_the_same_import_matrix`, `a_decoder_that_cannot_run_on_this_machine_is_refused_with_the_reason`, `non_regular_path_is_rejected_before_spawning_ffprobe`) | unit |
