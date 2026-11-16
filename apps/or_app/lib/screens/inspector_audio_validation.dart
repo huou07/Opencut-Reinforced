@@ -32,6 +32,8 @@ ProjectTimelineAudioSettings? audioSettingsFromTexts({
   required String reduction,
   ProjectTimelineEq? eq,
   ProjectTimelineCompressor? compressor,
+  String gainCurve = '',
+  String panCurve = '',
 }) {
   final gainValue = double.tryParse(gain.trim());
   final panValue = double.tryParse(pan.trim());
@@ -56,6 +58,12 @@ ProjectTimelineAudioSettings? audioSettingsFromTexts({
     return null;
   }
   return ProjectTimelineAudioSettings(
+    gainCurvePresent: gainCurve.isNotEmpty,
+    gainCurve: gainCurve,
+    panCurvePresent: panCurve.isNotEmpty,
+    panCurve: panCurve,
+    updateGainCurve: true,
+    updatePanCurve: true,
     gainMilliDecibels: (gainValue * 1000).round(),
     panBasisPoints: (panValue * 100).round(),
     fadeIn: fadeInValue,

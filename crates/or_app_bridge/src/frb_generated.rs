@@ -8770,6 +8770,12 @@ impl SseDecode for crate::api::views::ProjectTimelineAudioSettingsView {
         let mut var_compressorReleaseMilliseconds = <u16>::sse_decode(deserializer);
         let mut var_compressorMakeupMillidecibels = <i16>::sse_decode(deserializer);
         let mut var_updateCompressor = <bool>::sse_decode(deserializer);
+        let mut var_gainCurvePresent = <bool>::sse_decode(deserializer);
+        let mut var_gainCurve = <String>::sse_decode(deserializer);
+        let mut var_updateGainCurve = <bool>::sse_decode(deserializer);
+        let mut var_panCurvePresent = <bool>::sse_decode(deserializer);
+        let mut var_panCurve = <String>::sse_decode(deserializer);
+        let mut var_updatePanCurve = <bool>::sse_decode(deserializer);
         return crate::api::views::ProjectTimelineAudioSettingsView {
             gain_millidecibels: var_gainMillidecibels,
             pan_basis_points: var_panBasisPoints,
@@ -8792,6 +8798,12 @@ impl SseDecode for crate::api::views::ProjectTimelineAudioSettingsView {
             compressor_release_milliseconds: var_compressorReleaseMilliseconds,
             compressor_makeup_millidecibels: var_compressorMakeupMillidecibels,
             update_compressor: var_updateCompressor,
+            gain_curve_present: var_gainCurvePresent,
+            gain_curve: var_gainCurve,
+            update_gain_curve: var_updateGainCurve,
+            pan_curve_present: var_panCurvePresent,
+            pan_curve: var_panCurve,
+            update_pan_curve: var_updatePanCurve,
         };
     }
 }
@@ -11828,6 +11840,12 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineAudioSe
                 .into_into_dart()
                 .into_dart(),
             self.update_compressor.into_into_dart().into_dart(),
+            self.gain_curve_present.into_into_dart().into_dart(),
+            self.gain_curve.into_into_dart().into_dart(),
+            self.update_gain_curve.into_into_dart().into_dart(),
+            self.pan_curve_present.into_into_dart().into_dart(),
+            self.pan_curve.into_into_dart().into_dart(),
+            self.update_pan_curve.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -14078,6 +14096,12 @@ impl SseEncode for crate::api::views::ProjectTimelineAudioSettingsView {
         <u16>::sse_encode(self.compressor_release_milliseconds, serializer);
         <i16>::sse_encode(self.compressor_makeup_millidecibels, serializer);
         <bool>::sse_encode(self.update_compressor, serializer);
+        <bool>::sse_encode(self.gain_curve_present, serializer);
+        <String>::sse_encode(self.gain_curve, serializer);
+        <bool>::sse_encode(self.update_gain_curve, serializer);
+        <bool>::sse_encode(self.pan_curve_present, serializer);
+        <String>::sse_encode(self.pan_curve, serializer);
+        <bool>::sse_encode(self.update_pan_curve, serializer);
     }
 }
 

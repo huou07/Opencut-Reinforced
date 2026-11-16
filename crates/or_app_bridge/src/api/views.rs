@@ -764,7 +764,7 @@ pub struct ProjectTimelineVisualSettingsView {
     pub audio: Option<ProjectTimelineAudioSettingsView>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectTimelineAudioSettingsView {
     pub gain_millidecibels: i32,
     pub pan_basis_points: i16,
@@ -790,6 +790,19 @@ pub struct ProjectTimelineAudioSettingsView {
     pub compressor_release_milliseconds: u16,
     pub compressor_makeup_millidecibels: i16,
     pub update_compressor: bool,
+    /// Whether the clip's gain follows a curve. The pairs below carry defaults,
+    /// so reading them without this flag cannot tell "no curve" from one point.
+    pub gain_curve_present: bool,
+    /// `seconds:millidecibels` pairs, the same text the CLI takes. Text rather
+    /// than a list of structs because it is what a person types, edits and reads
+    /// back, and a malformed curve must be refused with the position it broke at
+    /// rather than silently rounded into a valid one.
+    pub gain_curve: String,
+    pub update_gain_curve: bool,
+    pub pan_curve_present: bool,
+    /// `seconds:basis_points` pairs.
+    pub pan_curve: String,
+    pub update_pan_curve: bool,
 }
 
 #[derive(Clone, Debug)]

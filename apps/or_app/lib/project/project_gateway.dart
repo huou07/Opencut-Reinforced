@@ -1466,6 +1466,12 @@ class ProjectTimelineAudioSettings {
     this.compressor,
     this.updateEq = false,
     this.updateCompressor = false,
+    this.gainCurvePresent = false,
+    this.gainCurve = '',
+    this.updateGainCurve = false,
+    this.panCurvePresent = false,
+    this.panCurve = '',
+    this.updatePanCurve = false,
   });
 
   static final identity = ProjectTimelineAudioSettings(
@@ -1495,6 +1501,18 @@ class ProjectTimelineAudioSettings {
   final bool updateEq;
   final bool updateCompressor;
 
+  /// Whether the clip's gain follows a curve, and its `seconds:millidecibels`
+  /// text. Kept as text because that is what a person reads and edits; the engine
+  /// stores keyframes.
+  final bool gainCurvePresent;
+  final String gainCurve;
+  final bool updateGainCurve;
+
+  /// The same pair for pan, in `seconds:basis_points`.
+  final bool panCurvePresent;
+  final String panCurve;
+  final bool updatePanCurve;
+
   ProjectTimelineAudioSettings copyWith({
     int? gainMilliDecibels,
     int? panBasisPoints,
@@ -1505,6 +1523,12 @@ class ProjectTimelineAudioSettings {
     bool clearEq = false,
     ProjectTimelineCompressor? compressor,
     bool clearCompressor = false,
+    bool? gainCurvePresent,
+    String? gainCurve,
+    bool clearGainCurve = false,
+    bool? panCurvePresent,
+    String? panCurve,
+    bool clearPanCurve = false,
   }) => ProjectTimelineAudioSettings(
     gainMilliDecibels: gainMilliDecibels ?? this.gainMilliDecibels,
     panBasisPoints: panBasisPoints ?? this.panBasisPoints,
@@ -1516,6 +1540,12 @@ class ProjectTimelineAudioSettings {
     updateEq: updateEq || eq != null || clearEq,
     compressor: clearCompressor ? null : (compressor ?? this.compressor),
     updateCompressor: updateCompressor || compressor != null || clearCompressor,
+    gainCurvePresent: clearGainCurve ? false : (gainCurvePresent ?? this.gainCurvePresent),
+    gainCurve: clearGainCurve ? '' : (gainCurve ?? this.gainCurve),
+    updateGainCurve: updateGainCurve || gainCurve != null || clearGainCurve,
+    panCurvePresent: clearPanCurve ? false : (panCurvePresent ?? this.panCurvePresent),
+    panCurve: clearPanCurve ? '' : (panCurve ?? this.panCurve),
+    updatePanCurve: updatePanCurve || panCurve != null || clearPanCurve,
   );
 }
 

@@ -963,6 +963,22 @@ class ProjectTimelineAudioSettingsView {
   final int compressorMakeupMillidecibels;
   final bool updateCompressor;
 
+  /// Whether the clip's gain follows a curve. The pairs below carry defaults,
+  /// so reading them without this flag cannot tell "no curve" from one point.
+  final bool gainCurvePresent;
+
+  /// `seconds:millidecibels` pairs, the same text the CLI takes. Text rather
+  /// than a list of structs because it is what a person types, edits and reads
+  /// back, and a malformed curve must be refused with the position it broke at
+  /// rather than silently rounded into a valid one.
+  final String gainCurve;
+  final bool updateGainCurve;
+  final bool panCurvePresent;
+
+  /// `seconds:basis_points` pairs.
+  final String panCurve;
+  final bool updatePanCurve;
+
   const ProjectTimelineAudioSettingsView({
     required this.gainMillidecibels,
     required this.panBasisPoints,
@@ -985,6 +1001,12 @@ class ProjectTimelineAudioSettingsView {
     required this.compressorReleaseMilliseconds,
     required this.compressorMakeupMillidecibels,
     required this.updateCompressor,
+    required this.gainCurvePresent,
+    required this.gainCurve,
+    required this.updateGainCurve,
+    required this.panCurvePresent,
+    required this.panCurve,
+    required this.updatePanCurve,
   });
 
   @override
@@ -1009,7 +1031,13 @@ class ProjectTimelineAudioSettingsView {
       compressorAttackMilliseconds.hashCode ^
       compressorReleaseMilliseconds.hashCode ^
       compressorMakeupMillidecibels.hashCode ^
-      updateCompressor.hashCode;
+      updateCompressor.hashCode ^
+      gainCurvePresent.hashCode ^
+      gainCurve.hashCode ^
+      updateGainCurve.hashCode ^
+      panCurvePresent.hashCode ^
+      panCurve.hashCode ^
+      updatePanCurve.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1039,7 +1067,13 @@ class ProjectTimelineAudioSettingsView {
               other.compressorReleaseMilliseconds &&
           compressorMakeupMillidecibels ==
               other.compressorMakeupMillidecibels &&
-          updateCompressor == other.updateCompressor;
+          updateCompressor == other.updateCompressor &&
+          gainCurvePresent == other.gainCurvePresent &&
+          gainCurve == other.gainCurve &&
+          updateGainCurve == other.updateGainCurve &&
+          panCurvePresent == other.panCurvePresent &&
+          panCurve == other.panCurve &&
+          updatePanCurve == other.updatePanCurve;
 }
 
 class ProjectTimelineClipPageView {

@@ -16,6 +16,7 @@ import 'editor_panel_header.dart';
 import 'curve_editor.dart';
 import 'editor_timeline_dialogs.dart';
 import 'effect_browser_panel.dart';
+import 'automation_editor.dart';
 import 'inspector_audio_validation.dart';
 
 /// Human-facing unit conversion for the inspector. Canonical state stays in the
@@ -224,6 +225,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   };
   bool _loading = false;
   bool _saving = false;
+  bool _busy = false;
   String? _error;
   int _loadGeneration = 0;
   final Set<ProjectTimelineEffectKind> _modifiedEffects = {};
@@ -272,6 +274,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// field it does.
   ProjectTimelineEq? _eq;
   ProjectTimelineCompressor? _compressor;
+  List<AutomationPoint> _gainCurve = const [];
+  List<AutomationPoint> _panCurve = const [];
   final Map<String, TextEditingController> _eqFields = {};
   final Map<String, TextEditingController> _compressorFields = {};
   /// The fields the person typed into. A field that was not touched follows the
@@ -839,6 +843,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   void _writeAudioSettings(ProjectTimelineAudioSettings settings) {
     _eq = settings.eq;
     _compressor = settings.compressor;
+    _gainCurve = parseAutomationPoints(settings.gainCurve);
+    _panCurve = parseAutomationPoints(settings.panCurve);
     _audioFields['gain_db']!.text = (settings.gainMilliDecibels / 1000)
         .toStringAsFixed(3);
     _audioFields['pan_percent']!.text = (settings.panBasisPoints / 100)
@@ -1205,6 +1211,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     reduction: _audioFields['noise_reduction_db']!.text,
     eq: _eq,
     compressor: _compressor,
+    gainCurve: formatAutomationPoints(_gainCurve),
+    panCurve: formatAutomationPoints(_panCurve),
   );
 
   Future<void> _apply(ProjectTimelineVisualSettings settings) async {
@@ -2440,7 +2448,47 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _eqSection(),
     const SizedBox(height: OrSpacing.x3),
     _compressorSection(),
+    const SizedBox(height: OrSpacing.x3),
+    ..._automationSections(),
   ];
+
+  /// Gain and pan drawn over the clip's own time.
+  ///
+  /// The horizontal axis is the clip, not the sequence: a curve belongs to the
+  /// clip and travels with it when the clip moves or is trimmed, so drawing it on
+  /// a timeline axis would be a picture of something the file does not store.
+  List<Widget> _automationSections() {
+    final duration = widget.clip?.timelineDuration;
+    final seconds = duration == null
+        ? 0.0
+        : duration.numerator.toDouble() / duration.denominator;
+    if (seconds <= 0) {
+      return const [];
+    }
+    return [
+      AutomationEditor(
+        fieldKey: 'gain',
+        label: 'Gain automation (dB)',
+        points: _gainCurve,
+        clipSeconds: seconds,
+        minimum: -96000,
+        maximum: 24000,
+        enabled: !_busy,
+        onChanged: (points) => setState(() => _gainCurve = points),
+      ),
+      const SizedBox(height: OrSpacing.x2),
+      AutomationEditor(
+        fieldKey: 'pan',
+        label: 'Pan automation',
+        points: _panCurve,
+        clipSeconds: seconds,
+        minimum: -10000,
+        maximum: 10000,
+        enabled: !_busy,
+        onChanged: (points) => setState(() => _panCurve = points),
+      ),
+    ];
+  }
 
   /// The three-band EQ. Off by default, and one tap turns it on with sensible
   /// bands rather than an empty filter the person has to fill in.

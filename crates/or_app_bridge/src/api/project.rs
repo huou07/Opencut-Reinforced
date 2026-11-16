@@ -11,7 +11,7 @@ use or_core::{
     ApplicationRequest, ApplicationResponse, AudioSettings, CacheArtifactKind, CaptionFileFormat,
     ClipContent, ClipId, ClipSettings, CommandEnvelope, CompressorSettings, EffectReference,
     EqSettings, ExportRequest, ExportResponse, FontIdentity, ImportedCaption, JobId, JobSnapshot,
-    JobState, MediaArtifactEvent, MediaArtifactEventState, MediaArtifactRequest,
+    JobState, KeyframeTrack, MediaArtifactEvent, MediaArtifactEventState, MediaArtifactRequest,
     MediaArtifactRequestState, MediaArtifactService, MediaId, MediaItem, MediaStreamMetadata,
     OperationError, OperationErrorCode, ProjectFileSession, ProjectId, ProjectInstanceId,
     ProjectRecoveryError, ProjectRevision, ProjectSession, QueryEnvelope, QueryResult,
@@ -2795,7 +2795,44 @@ pub(crate) fn audio_settings_view(settings: AudioSettings) -> ProjectTimelineAud
         compressor_release_milliseconds: compressor.release_milliseconds,
         compressor_makeup_millidecibels: compressor.makeup_gain_millidecibels,
         update_compressor: false,
+        gain_curve_present: settings.gain_automation.is_some(),
+        gain_curve: settings
+            .gain_automation
+            .as_ref()
+            .map(format_automation_curve)
+            .unwrap_or_default(),
+        update_gain_curve: false,
+        pan_curve_present: settings.pan_automation.is_some(),
+        pan_curve: settings
+            .pan_automation
+            .as_ref()
+            .map(format_automation_curve)
+            .unwrap_or_default(),
+        update_pan_curve: false,
     }
+}
+
+/// Renders a keyframe track as `seconds:value` pairs, the text the CLI takes.
+///
+/// Seconds are printed with the precision the rational actually needs rather than
+/// a fixed number of decimals, so a curve typed as `0:0,1.5:-6000` reads back as
+/// the same text instead of a rounded version of it. A value that is not exactly
+/// representable in decimal is printed at six places, which is a microsecond —
+/// finer than any frame boundary a person can point at.
+pub(crate) fn format_automation_curve(track: &KeyframeTrack) -> String {
+    let mut parts = Vec::with_capacity(track.keyframes.len());
+    for keyframe in &track.keyframes {
+        let seconds = keyframe.at.numerator() as f64 / f64::from(keyframe.at.denominator());
+        let mut text = format!("{seconds:.6}");
+        while text.ends_with('0') && text.contains('.') && text.len() > 2 {
+            text.pop();
+        }
+        if text.ends_with('.') {
+            text.pop();
+        }
+        parts.push(format!("{text}:{}", keyframe.value));
+    }
+    parts.join(",")
 }
 
 pub(crate) fn time_from_view(time: RationalTimeView) -> Result<RationalTime, ProjectBridgeError> {

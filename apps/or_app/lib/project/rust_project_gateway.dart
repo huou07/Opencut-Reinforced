@@ -2170,6 +2170,12 @@ class RustProjectGateway implements ProjectGateway {
     final eq = settings.eq;
     final compressor = settings.compressor;
     return rust.ProjectTimelineAudioSettingsView(
+      gainCurve: settings.gainCurve,
+      gainCurvePresent: settings.gainCurvePresent,
+      updateGainCurve: settings.updateGainCurve,
+      panCurve: settings.panCurve,
+      panCurvePresent: settings.panCurvePresent,
+      updatePanCurve: settings.updatePanCurve,
       gainMillidecibels: settings.gainMilliDecibels,
       panBasisPoints: settings.panBasisPoints,
       fadeIn: _rustTime(settings.fadeIn),
@@ -2228,6 +2234,10 @@ class RustProjectGateway implements ProjectGateway {
             makeupMillidecibels: settings.compressorMakeupMillidecibels,
           )
         : null,
+    gainCurvePresent: settings.gainCurvePresent,
+    gainCurve: settings.gainCurve,
+    panCurvePresent: settings.panCurvePresent,
+    panCurve: settings.panCurve,
   );
 
   static ProjectTimelineTransition _projectTransition(int value) =>

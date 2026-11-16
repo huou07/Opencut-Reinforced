@@ -3,8 +3,9 @@
 use super::project::*;
 use or_core::{
     AudioSettings, BlendMode, ChromaKey, ClipContent, ClipSettings, CommandEnvelope,
-    CompressorSettings, Crop, EqSettings, Mask, MaskShape, Opacity, ProjectId, ProjectInstanceId,
-    ProjectRevision, RationalRate, TimelineClipState, TrackKind, Transform, VisualSettings,
+    CompressorSettings, Crop, EqSettings, Keyframe, KeyframeEasing, KeyframeTrack, Mask, MaskShape,
+    Opacity, ProjectId, ProjectInstanceId, ProjectRevision, RationalRate, RationalTime,
+    TimelineClipState, TrackKind, Transform, VisualSettings,
 };
 
 impl ProjectHostHandle {
@@ -666,9 +667,63 @@ fn audio_stages(
     } else {
         existing.compressor
     };
+    let gain_automation = if view.update_gain_curve {
+        parse_automation_text(&view.gain_curve, view.gain_curve_present)
+    } else {
+        existing.gain_automation
+    };
+    let pan_automation = if view.update_pan_curve {
+        parse_automation_text(&view.pan_curve, view.pan_curve_present)
+    } else {
+        existing.pan_automation
+    };
     AudioSettings {
         eq,
         compressor,
+        gain_automation,
+        pan_automation,
         ..existing
     }
+}
+
+/// Parses `seconds:value` pairs, or `None` when the caller says there is no curve.
+///
+/// A malformed curve becomes `None` rather than an error here because this
+/// function's caller has already validated the text through the same parse on the
+/// way in: the panel sends back what it read. A value that fails to parse is
+/// therefore a curve this bridge could never have produced, and storing no curve
+/// is the honest answer — the alternative is a clip that silently holds a curve
+/// nobody wrote.
+fn parse_automation_text(text: &str, present: bool) -> Option<KeyframeTrack> {
+    if !present {
+        return None;
+    }
+    let mut keyframes = Vec::new();
+    for pair in text.split(',') {
+        let pair = pair.trim();
+        if pair.is_empty() {
+            continue;
+        }
+        let (at, value) = pair.split_once(':')?;
+        let seconds: f64 = at.trim().parse().ok()?;
+        if !seconds.is_finite() || seconds < 0.0 {
+            return None;
+        }
+        let numerator = (seconds * 1_000_000.0).round() as i64;
+        let at = RationalTime::new(numerator, 1_000_000).ok()?;
+        let value: i32 = value.trim().parse().ok()?;
+        keyframes.push(Keyframe {
+            at,
+            value,
+            easing: KeyframeEasing::default(),
+        });
+    }
+    if keyframes.is_empty() {
+        return None;
+    }
+    keyframes.sort_by_key(|keyframe| keyframe.at);
+    if keyframes.windows(2).any(|pair| pair[0].at == pair[1].at) {
+        return None;
+    }
+    Some(KeyframeTrack { keyframes })
 }
