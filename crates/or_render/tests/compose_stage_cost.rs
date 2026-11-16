@@ -1,6 +1,11 @@
 //! Stage breakdown of the composited NV12 path on this named host.
 //!
 //! `#[ignore]`d by default: this is a measurement lane, not a pass/fail test.
+//!
+//! Run it in `--release`. The rows that measure CPU effect arithmetic are one to
+//! two orders of magnitude slower in a debug build (`effect_none` 25.65 ms debug
+//! against 0.34 ms release, measured 2026-11-16), while the GPU rows do not move —
+//! so a debug run of this lane says nothing about the product.
 //! It answers one question the export rows cannot: of the ~19 ms a composited
 //! 1080p frame costs on an Intel iGPU, how much is plane upload, how much is
 //! the conversion pass, and how much is the host readback?
