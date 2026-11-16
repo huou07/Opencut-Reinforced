@@ -898,7 +898,48 @@ impl ProjectHostHandle {
                 width: canvas.width(),
                 height: canvas.height(),
             }),
+            master_gain_millidecibels: settings.master.gain_millidecibels(),
+            master_ceiling_millidecibels: settings.master.ceiling_millidecibels(),
         })
+    }
+
+    /// Writes the programme's output stage.
+    ///
+    /// One command for the two controls, because they are one stage: a caller
+    /// that could set the gain without being able to say what the ceiling is
+    /// would have to read the current ceiling first, and a read between an edit
+    /// and its write is how two surfaces come to disagree.
+    pub fn set_timeline_master(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        gain_millidecibels: i32,
+        ceiling_millidecibels: Option<i32>,
+    ) -> ProjectActionResult {
+        let master = or_core::MasterBus::from_parts(gain_millidecibels, ceiling_millidecibels);
+        if !master.is_valid() {
+            return action_error(ProjectBridgeError {
+                code: "INVALID_MASTER".to_owned(),
+                message: format!(
+                    "a master gain of {gain_millidecibels} mdB with a ceiling of \
+                     {ceiling_millidecibels:?} mdB is outside the range this build accepts"
+                ),
+            });
+        }
+        self.timeline_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            |project_id, project_instance_id, revision| {
+                CommandEnvelope::set_timeline_master(
+                    project_id,
+                    project_instance_id,
+                    revision,
+                    master,
+                )
+            },
+        )
     }
 
     pub fn set_timeline_sequence_frame_rate(

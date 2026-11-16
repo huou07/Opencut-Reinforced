@@ -27,7 +27,7 @@ pub struct QueryDescriptor {
     pub schema_version: u64,
 }
 
-pub(super) const COMMANDS: [CommandDescriptor; 30] = [
+pub(super) const COMMANDS: [CommandDescriptor; 31] = [
     CommandDescriptor {
         id: PROJECT_RENAME_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -204,6 +204,12 @@ pub(super) const COMMANDS: [CommandDescriptor; 30] = [
     },
     CommandDescriptor {
         id: TIMELINE_SEQUENCE_SET_CANVAS_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: TIMELINE_MASTER_SET_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
         mutates_project: true,
         allowed_in_transaction: false,
@@ -883,6 +889,22 @@ impl CommandEnvelope {
         }
     }
 
+    pub fn set_timeline_master(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        master: crate::MasterBus,
+    ) -> Self {
+        Self {
+            command_id: TIMELINE_MASTER_SET_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({ "master": master }),
+        }
+    }
+
     pub fn undo(
         project_id: ProjectId,
         project_instance_id: ProjectInstanceId,
@@ -1290,6 +1312,10 @@ pub enum ProjectChange {
         before: Option<SequenceCanvas>,
         after: Option<SequenceCanvas>,
     },
+    TimelineMasterChanged {
+        before: crate::MasterBus,
+        after: crate::MasterBus,
+    },
     MediaAdded {
         item: MediaItem,
         index: usize,
@@ -1498,6 +1524,16 @@ impl ChangeSet {
         Self::try_single(ProjectChange::TimelineSequenceCanvasChanged { before, after })
     }
 
+    pub(super) fn timeline_master_changed(
+        before: crate::MasterBus,
+        after: crate::MasterBus,
+    ) -> Result<Self, OperationError> {
+        if before == after {
+            return Ok(Self::default());
+        }
+        Self::try_single(ProjectChange::TimelineMasterChanged { before, after })
+    }
+
     pub(super) fn stage_history_change(
         &self,
         project: &ProjectDocument,
@@ -1550,6 +1586,21 @@ impl ChangeSet {
                 Ok((
                     StagedHistoryChange::SetSequenceCanvas(target),
                     Self::timeline_sequence_canvas_changed(current, target)?,
+                ))
+            }
+            ProjectChange::TimelineMasterChanged { before, after } => {
+                let (expected, target) = if reverse {
+                    (after.clone(), before.clone())
+                } else {
+                    (before.clone(), after.clone())
+                };
+                let current = project.timeline().master();
+                if *current != expected {
+                    return Err(OperationError::new(OperationErrorCode::HistoryConflict));
+                }
+                Ok((
+                    StagedHistoryChange::SetMaster(target.clone()),
+                    Self::timeline_master_changed(current.clone(), target)?,
                 ))
             }
             ProjectChange::MediaAdded { item, index } => {
@@ -1906,6 +1957,7 @@ pub(super) enum StagedHistoryChange {
     Rename(String),
     SetSequenceFrameRate(Option<RationalRate>),
     SetSequenceCanvas(Option<SequenceCanvas>),
+    SetMaster(crate::MasterBus),
     InsertMedia {
         item: MediaItem,
         index: usize,
@@ -2048,11 +2100,15 @@ pub struct QueryResult {
     pub timeline_sequence_settings: Option<Box<TimelineSequenceSettings>>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TimelineSequenceSettings {
     pub sequence_frame_rate: Option<RationalRate>,
     pub sequence_canvas: Option<SequenceCanvas>,
+    /// The programme's output stage. Carried by the settings query so a renderer
+    /// builds its program from one read rather than two that could disagree.
+    #[serde(default)]
+    pub master: crate::MasterBus,
 }
 
 /// One bounded, insertion-ordered page from the persistent media library.

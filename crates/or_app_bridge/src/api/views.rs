@@ -292,6 +292,10 @@ pub struct ProjectTimelineSequenceSettingsView {
     pub project_revision: u64,
     pub sequence_frame_rate: Option<RationalRateView>,
     pub sequence_canvas: Option<SequenceCanvasView>,
+    /// The master gain, in millidecibels.
+    pub master_gain_millidecibels: i32,
+    /// The limiter ceiling below full scale, or `None` when there is no limiter.
+    pub master_ceiling_millidecibels: Option<i32>,
 }
 
 /// Composition canvas exposed to the Flutter shell.

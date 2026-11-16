@@ -6636,6 +6636,7 @@ void main() {
     }
   });
 
+
   testWidgets('short compact viewer does not overflow once frames exist', (
     tester,
   ) async {
@@ -9512,6 +9513,8 @@ class _FakeProjectGateway implements ProjectGateway {
   ProjectRationalRate? lastPreviewRate;
   double? lastPreviewSpeed;
   ProjectSequenceCanvas? lastSequenceCanvas;
+  int? lastMasterGainMillidecibels;
+  int? lastMasterCeilingMillidecibels;
   int? lastExportShortSide;
   String? lastExportPerformanceProfile;
   String? lastExportPreferredH264Encoder;
@@ -9799,6 +9802,18 @@ class _FakeProjectGateway implements ProjectGateway {
     ProjectSequenceCanvas? canvas,
   ) async {
     lastSequenceCanvas = canvas;
+    return ProjectActionResult(succeeded: true, view: current);
+  }
+
+  @override
+  Future<ProjectActionResult> setTimelineMaster(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required int gainMillidecibels,
+    required int? ceilingMillidecibels,
+  }) async {
+    lastMasterGainMillidecibels = gainMillidecibels;
+    lastMasterCeilingMillidecibels = ceilingMillidecibels;
     return ProjectActionResult(succeeded: true, view: current);
   }
 

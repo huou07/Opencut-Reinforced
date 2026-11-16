@@ -890,6 +890,60 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   /// A hold is what a person acts on, so it has to be clearable: they see a track
   /// clipping, lower the fader, and need the number to stop describing the moment
   /// they already fixed.
+  /// The master's current values, or a unity master before one is read.
+  int _masterGain = 0;
+  int? _masterCeiling;
+
+  Future<void> _loadMasterSettings() async {
+    final gateway = widget.projectGateway;
+    final session = widget.projectSession;
+    if (gateway == null || session == null) return;
+    try {
+      final settings = await gateway.timelineSequenceSettings(session);
+      if (!mounted) return;
+      setState(() {
+        _masterGain = settings.masterGainMillidecibels;
+        _masterCeiling = settings.masterCeilingMillidecibels;
+      });
+    } catch (_) {
+      // A settings read that fails leaves the panel at unity rather than
+      // blocking the meter: the wrong ceiling is recoverable, a panel that will
+      // not open is not.
+    }
+  }
+
+  Future<void> _setMaster({required int gain, required int? ceiling}) async {
+    final gateway = widget.projectGateway;
+    final session = widget.projectSession;
+    final project = widget.project;
+    if (gateway == null || session == null || project == null) return;
+    try {
+      final result = await gateway.setTimelineMaster(
+        session,
+        project,
+        gainMillidecibels: gain,
+        ceilingMillidecibels: ceiling,
+      );
+      if (!mounted) return;
+      if (!result.succeeded) {
+        OrSnackBar.show(
+          context,
+          result.message.isEmpty
+              ? 'The master could not be changed.'
+              : result.message,
+        );
+        return;
+      }
+      setState(() {
+        _masterGain = gain;
+        _masterCeiling = ceiling;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      OrSnackBar.show(context, 'The master could not be changed: $error');
+    }
+  }
+
   Future<void> _resetMeterHolds() async {
     final gateway = widget.projectGateway;
     final session = widget.projectSession;
@@ -1267,13 +1321,25 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 width: wide ? 320 : 264,
                 child: _EditorToolPanel(
                   selectedTool: _selectedTool,
-                  onSelectedTool: (picked) =>
-                      setState(() => _selectedTool = picked),
+                  onSelectedTool: (picked) {
+                    setState(() => _selectedTool = picked);
+                    // The Levels panel states the master's real setting, so the
+                    // read happens when the panel that shows it opens rather than
+                    // on every frame.
+                    if (picked == 'Levels') unawaited(_loadMasterSettings());
+                  },
                   // Null when there is no session, so the reset is absent
                   // rather than a button that cannot reset.
                   onResetMeterHolds: widget.projectGateway != null &&
                           widget.projectSession != null
                       ? _resetMeterHolds
+                      : null,
+                  masterGainMillidecibels: _masterGain,
+                  masterCeilingMillidecibels: _masterCeiling,
+                  onSetMaster: widget.projectGateway != null &&
+                          widget.projectSession != null &&
+                          widget.project != null
+                      ? _setMaster
                       : null,
                   mediaSearchController: _mediaSearchController,
                   isProjectWorkspace: widget.isProjectWorkspace,
@@ -1713,9 +1779,18 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                         widget.projectSession != null
                     ? _resetMeterHolds
                     : null,
+                masterGainMillidecibels: _masterGain,
+                masterCeilingMillidecibels: _masterCeiling,
+                onSetMaster: widget.projectGateway != null &&
+                        widget.projectSession != null &&
+                        widget.project != null
+                    ? _setMaster
+                    : null,
                 selectedTool: tool,
-                onSelectedTool: (picked) =>
-                    setState(() => _selectedTool = picked),
+                onSelectedTool: (picked) {
+                  setState(() => _selectedTool = picked);
+                  if (picked == 'Levels') unawaited(_loadMasterSettings());
+                },
                 mediaSearchController: _mediaSearchController,
                 isProjectWorkspace: true,
                 project: widget.project,
@@ -2065,6 +2140,9 @@ class _EditorToolPanel extends StatelessWidget {
     required this.onNotice,
     this.onClose,
     this.onResetMeterHolds,
+    this.masterGainMillidecibels,
+    this.masterCeilingMillidecibels,
+    this.onSetMaster,
   });
 
   final String selectedTool;
@@ -2072,6 +2150,16 @@ class _EditorToolPanel extends StatelessWidget {
 
   /// Forgets every track's held level; null when there is no session.
   final Future<void> Function()? onResetMeterHolds;
+
+  /// The master gain, in millidecibels. Zero is unity.
+  final int? masterGainMillidecibels;
+
+  /// The limiter ceiling below full scale, or null when there is no limiter.
+  final int? masterCeilingMillidecibels;
+
+  /// Writes both master controls; null when there is no session.
+  final Future<void> Function({required int gain, required int? ceiling})?
+  onSetMaster;
   final TextEditingController? mediaSearchController;
   final bool isProjectWorkspace;
   final ProjectReadModel? project;
@@ -2265,6 +2353,9 @@ class _EditorToolPanel extends StatelessWidget {
                 child: MeterPanel(
                   levels: previewState?.trackLevels ?? const [],
                   master: previewState?.masterLevels,
+                  masterGainMillidecibels: masterGainMillidecibels ?? 0,
+                  masterCeilingMillidecibels: masterCeilingMillidecibels,
+                  onSetMaster: onSetMaster,
                   labels: tracks,
                   // Absent rather than inert when there is no session: a Reset
                   // button that cannot reset is the control this round exists to

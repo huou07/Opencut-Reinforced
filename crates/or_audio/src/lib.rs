@@ -1722,6 +1722,106 @@ mod dsp_tests {
     }
 }
 
+/// A peak limiter for the whole programme.
+///
+/// The compressor beside it is a mixing tool: it decides how loud a passage is
+/// *on average*, with a knee, a ratio and makeup gain. This is the last thing
+/// before the samples leave the graph, so it answers a different question — "did
+/// this block go over the ceiling" — and its answer has to be per sample rather
+/// than per envelope. A compressor's envelope is smooth by design, and a smooth
+/// gain that is still above the ceiling for a few samples lets exactly the
+/// overloads it was meant to catch through.
+///
+/// The design is therefore a **peak follower with an instant attack and a
+/// gradual release**: the gain needed to hold each sample under the ceiling is
+/// applied at once, and it recovers over the release time so the recovery itself
+/// is not a click. That is what makes the ceiling a guarantee rather than a
+/// target — a limiter that needs time to react cannot promise anything about the
+/// sample at the moment the peak arrives.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Limiter {
+    /// The gain reduction currently applied, in linear amplitude.
+    gain: f32,
+    /// The released gain available this block, in linear amplitude.
+    released: Option<f32>,
+    applied: Option<i32>,
+    release_coefficient: f32,
+}
+
+impl Limiter {
+    /// An open limiter: unity gain, nothing applied.
+    pub const OPEN: Self = Self {
+        gain: 1.0,
+        released: None,
+        applied: None,
+        release_coefficient: 1.0,
+    };
+
+    /// Holds `samples` under `ceiling_millidecibels` below full scale.
+    ///
+    /// A `ceiling_millidecibels` of 0 means full scale, which is the same ceiling
+    /// the output converter already applies, so it is still a limiter: it catches
+    /// peaks the sum produced rather than letting the converter truncate them.
+    pub fn process(&mut self, samples: &mut [f32], ceiling_millidecibels: i32) {
+        if !samples.len().is_multiple_of(2) {
+            return;
+        }
+        if self.applied != Some(ceiling_millidecibels) {
+            // Ten milliseconds is short enough that the recovery is inaudible and
+            // long enough that it is not a second attack.
+            self.release_coefficient = one_pole(0.01, ENGINE_SAMPLE_RATE);
+            self.applied = Some(ceiling_millidecibels);
+            if self.gain <= 0.0 || self.gain > 1.0 {
+                self.gain = 1.0;
+            }
+        }
+        let ceiling = 10.0_f32.powf(ceiling_millidecibels as f32 / 20_000.0);
+        for stereo in samples.as_chunks_mut::<2>().0 {
+            let peak = stereo[0].abs().max(stereo[1].abs());
+            // The gain this sample needs to sit at the ceiling. Computed per
+            // sample, not from an envelope: an envelope would lag the peak and let
+            // the loudest sample through unchanged, which is the one sample a
+            // limiter exists for.
+            let needed = if peak > ceiling && peak > 0.0 {
+                ceiling / peak
+            } else {
+                1.0
+            };
+            if needed < self.gain {
+                // Instant attack: a reduction is applied on the sample that needs
+                // it, never one sample later.
+                self.gain = needed;
+            } else {
+                // Gradual release back toward the gain this block allows, so a
+                // single peak does not pump the rest of the passage.
+                self.gain += (needed.min(1.0) - self.gain) * self.release_coefficient;
+            }
+            stereo[0] *= self.gain;
+            stereo[1] *= self.gain;
+        }
+        self.released = Some(self.gain);
+    }
+
+    /// The reduction currently applied, in millidecibels below unity.
+    ///
+    /// A mixer reports this so a person can see the limiter working rather than
+    /// wonder why the master meter stopped moving.
+    pub fn reduction_millidecibels(&self) -> i32 {
+        if self.gain >= 1.0 || self.gain <= 0.0 {
+            return 0;
+        }
+        let decibels = 20_000.0 * self.gain.log10();
+        decibels.round() as i32
+    }
+
+    /// Forgets the current reduction, for a seek or a program change.
+    pub fn reset(&mut self) {
+        self.gain = 1.0;
+        self.released = None;
+        self.applied = None;
+    }
+}
+
 /// Everything one clip's audio passes through, in signal order.
 ///
 /// The order is the one a mixing engineer would reach for: clean the noise out
@@ -2062,5 +2162,141 @@ mod automation_tests {
             assert!((left - right).abs() < 1e-5, "{left} vs {right}");
         }
         let _ = ClipDsp::default();
+    }
+}
+
+#[cfg(test)]
+mod limiter_tests {
+    use super::{ENGINE_SAMPLE_RATE, Limiter};
+
+    /// A block of stereo frames alternating between a quiet and a loud sample.
+    fn block(samples: &[(f32, f32)]) -> Vec<f32> {
+        let mut out = Vec::with_capacity(samples.len() * 2);
+        for (left, right) in samples {
+            out.push(*left);
+            out.push(*right);
+        }
+        out
+    }
+
+    /// The claim the whole feature rests on: no sample leaves above the ceiling.
+    ///
+    /// A limiter that needs time to react would let the first sample of a peak
+    /// through unchanged — which is precisely the sample it exists for.
+    #[test]
+    fn the_first_sample_of_a_peak_is_already_under_the_ceiling() {
+        let mut limiter = Limiter::OPEN;
+        // One silent sample, then a hard peak, then silence: the peak is the very
+        // first thing the limiter sees above the ceiling.
+        let mut samples = block(&[(0.0, 0.0), (0.9, -0.9), (0.8, 0.8), (0.0, 0.0)]);
+        limiter.process(&mut samples, -6_000);
+        let ceiling = 10.0_f32.powf(-6_000.0 / 20_000.0);
+        for sample in &samples {
+            assert!(
+                sample.abs() <= ceiling + 1.0e-6,
+                "a sample left the limiter at {} above the ceiling {ceiling}",
+                sample.abs()
+            );
+        }
+        // And it did real work: the peak was 0.9 and must now be reduced.
+        assert!(
+            samples[2].abs() < 0.9,
+            "the limiter reduced nothing, so it is not in the path"
+        );
+    }
+
+    /// A signal already under the ceiling is not touched, sample for sample.
+    #[test]
+    fn a_quiet_passage_passes_through_untouched() {
+        let mut limiter = Limiter::OPEN;
+        let original = block(&[(0.1, -0.1), (0.2, -0.2), (0.05, 0.05)]);
+        let mut samples = original.clone();
+        limiter.process(&mut samples, -6_000);
+        assert_eq!(
+            samples, original,
+            "a signal under the ceiling must be untouched"
+        );
+        assert_eq!(limiter.reduction_millidecibels(), 0);
+    }
+
+    /// The reduction must recover rather than stay applied forever, and it must
+    /// recover gradually rather than snapping back on the next quiet sample.
+    #[test]
+    fn the_reduction_holds_and_then_recovers() {
+        let mut limiter = Limiter::OPEN;
+        let mut peak = block(&[(0.95, -0.95)]);
+        limiter.process(&mut peak, -6_000);
+        let held = limiter.reduction_millidecibels();
+        assert!(held < 0, "a peak must produce a reduction, got {held}");
+
+        // A long quiet passage: the gain walks back toward unity one release
+        // coefficient at a time.
+        let mut quiet = block(&[(0.01, -0.01)]);
+        limiter.process(&mut quiet, -6_000);
+        let after_one = limiter.reduction_millidecibels();
+        assert!(
+            after_one > held && after_one < 0,
+            "one sample must release part of the reduction, not all of it: {held} -> {after_one}"
+        );
+        for _ in 0..i32::from(ENGINE_SAMPLE_RATE as u16) {
+            let mut quiet = block(&[(0.01, -0.01)]);
+            limiter.process(&mut quiet, -6_000);
+        }
+        assert_eq!(
+            limiter.reduction_millidecibels(),
+            0,
+            "the reduction must return to unity once the peak is over"
+        );
+    }
+
+    /// A ceiling of zero is still a limiter: the converter's own clamp is not a
+    /// limiter, because it truncates a waveform instead of holding it.
+    #[test]
+    fn a_zero_ceiling_still_catches_what_the_converter_would_truncate() {
+        let mut limiter = Limiter::OPEN;
+        let mut samples = block(&[(1.8, -1.8), (1.4, 1.4)]);
+        limiter.process(&mut samples, 0);
+        for sample in &samples {
+            assert!(
+                sample.abs() <= 1.0 + 1.0e-6,
+                "a sample left at {} above full scale",
+                sample.abs()
+            );
+        }
+    }
+
+    /// Both channels get the same gain, so the stereo image does not shift when
+    /// one side is louder — the same claim the compressor makes.
+    #[test]
+    fn the_reduction_is_linked_across_both_channels() {
+        let mut limiter = Limiter::OPEN;
+        // The left channel is loud and the right is quiet: a per-channel gain
+        // would move the image, a linked one keeps the ratio.
+        let mut samples = block(&[(0.9, 0.09), (0.9, 0.09)]);
+        limiter.process(&mut samples, -6_000);
+        let left = samples[0].abs();
+        let right = samples[1].abs();
+        assert!(
+            (left / right - 10.0).abs() < 0.01,
+            "the channels must keep their ratio: {left} vs {right}"
+        );
+    }
+
+    /// A reset forgets the reduction, because a seek must not start mid-release.
+    #[test]
+    fn a_reset_opens_the_limiter_again() {
+        let mut limiter = Limiter::OPEN;
+        let mut peak = block(&[(0.95, -0.95)]);
+        limiter.process(&mut peak, -6_000);
+        assert!(limiter.reduction_millidecibels() < 0);
+        limiter.reset();
+        assert_eq!(limiter.reduction_millidecibels(), 0);
+        let mut quiet = block(&[(0.3, -0.3)]);
+        let expected = quiet.clone();
+        limiter.process(&mut quiet, -6_000);
+        assert_eq!(
+            quiet, expected,
+            "an open limiter must not change a quiet block"
+        );
     }
 }

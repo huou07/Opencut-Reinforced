@@ -94,7 +94,8 @@ Classification:
 | Noise gate / noise reduction | EXISTING_GOOD | `or_audio::NoiseGate` | state carries across blocks |
 | Ducking (sidechain by voice track) | EXISTING_GOOD | `apply_timeline_clip_duck` | splits the ducked clip |
 | Track mixer (gain/pan per track) | EXISTING_GOOD | `TrackState::with_mix`, `apply_track_mix`, the track-mix dialog | pan is a balance, not a rotation |
-| Buses, routing, master bus | **MISSING** | — | |
+| Master bus | **EXISTING_GOOD** | `crates/or_core/src/timeline.rs` `MasterBus`, `crates/or_audio/src/lib.rs` `Limiter`, `crates/or_app_bridge/src/preview.rs` `apply_master_bus`, Level panel `meter-master-gain`/`meter-master-ceiling-*`, CLI `timeline set-master` | One gain and one optional ceiling, gain before ceiling, preview and export through one helper. Spec R8m. |
+| Buses and routing | **MISSING** | — | A named bus with its own effects that tracks feed; the master is not one, because a bus can be several |
 | Three-band EQ | EXISTING_GOOD | `or_audio::Equalizer`, `inspector-eq-toggle` | gains in the panel, frequencies and Q on the CLI |
 | Compressor | EXISTING_GOOD | `or_audio::Compressor`, `inspector-compressor-toggle` | soft knee, no sidechain |
 | Limiter, reverb, delay, chorus, pitch shift | **MISSING** | — | next audio slice |

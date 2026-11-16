@@ -2716,15 +2716,94 @@ impl<'de> Deserialize<'de> for SequenceCanvas {
     }
 }
 
+/// The whole programme's output stage.
+///
+/// A master bus exists because the meter already reports the sum: two tracks at
+/// −6 dBFS each read fine on their own and reach full scale together, and before
+/// this a person could see that number and had no control that acted on it. The
+/// master is the one place where everything meets, so it is the only place a
+/// single control can catch what no track alone shows.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MasterBus {
+    /// Gain applied to the summed mix, before the limiter.
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    gain_millidecibels: i32,
+    /// The ceiling a limiter holds the mix under, in millidecibels below full
+    /// scale. `None` means no limiter: the mix is clamped at the output as it
+    /// always was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ceiling_millidecibels: Option<i32>,
+}
+
+impl MasterBus {
+    /// A master at unity with no limiter, which is what a project without one has.
+    pub const UNITY: Self = Self {
+        gain_millidecibels: 0,
+        ceiling_millidecibels: None,
+    };
+
+    /// Builds a master from the two values a caller states.
+    ///
+    /// Public because the two are written together: a surface that could set the
+    /// gain but not the ceiling, or the reverse, would have to read the other
+    /// value first — and a read between an edit and its write is how two surfaces
+    /// come to disagree about what the mix is.
+    pub const fn from_parts(gain_millidecibels: i32, ceiling_millidecibels: Option<i32>) -> Self {
+        Self {
+            gain_millidecibels,
+            ceiling_millidecibels,
+        }
+    }
+
+    pub const fn gain_millidecibels(&self) -> i32 {
+        self.gain_millidecibels
+    }
+
+    pub const fn ceiling_millidecibels(&self) -> Option<i32> {
+        self.ceiling_millidecibels
+    }
+
+    pub const fn is_unity(&self) -> bool {
+        self.gain_millidecibels == 0 && self.ceiling_millidecibels.is_none()
+    }
+
+    /// Whether this master is inside the ranges the model accepts.
+    ///
+    /// Public so a command line can refuse an out-of-range value with its own
+    /// sentence instead of sending a request it already knows is invalid and
+    /// reporting "operation arguments are invalid".
+    pub fn is_valid(&self) -> bool {
+        // The same range the clip and track faders take: a master that could go
+        // further than the channels feeding it would be a fader nobody can reason
+        // about. The ceiling sits at or below full scale and no lower than −40 dB,
+        // because a ceiling under that is silence with a limiter's name on it.
+        (-96_000..=24_000).contains(&self.gain_millidecibels)
+            && self
+                .ceiling_millidecibels
+                .is_none_or(|ceiling| (-40_000..=0).contains(&ceiling))
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ProjectTimeline {
     tracks: Vec<TimelineTrack>,
     markers: Vec<TimelineMarker>,
     sequence_frame_rate: Option<RationalRate>,
     sequence_canvas: Option<SequenceCanvas>,
+    master: MasterBus,
 }
 
 impl ProjectTimeline {
+    /// The programme's output stage.
+    pub const fn master(&self) -> &MasterBus {
+        &self.master
+    }
+
+    pub(crate) fn set_master_for_command(&mut self, master: MasterBus) {
+        self.master = master;
+    }
+
     pub fn tracks(&self) -> &[TimelineTrack] {
         &self.tracks
     }
@@ -2834,6 +2913,7 @@ impl ProjectTimeline {
             markers: Vec::new(),
             sequence_frame_rate: None,
             sequence_canvas: None,
+            master: MasterBus::UNITY,
         }
     }
 
@@ -2846,6 +2926,7 @@ impl ProjectTimeline {
             markers,
             sequence_frame_rate: None,
             sequence_canvas: None,
+            master: MasterBus::UNITY,
         }
     }
 
@@ -2859,6 +2940,7 @@ impl ProjectTimeline {
             markers,
             sequence_frame_rate,
             sequence_canvas: None,
+            master: MasterBus::UNITY,
         }
     }
 

@@ -2544,6 +2544,19 @@ class _ObservedRustProjectGateway implements ProjectGateway {
   ) => _gateway.setTimelineSequenceCanvas(session, current, canvas);
 
   @override
+  Future<ProjectActionResult> setTimelineMaster(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required int gainMillidecibels,
+    required int? ceilingMillidecibels,
+  }) => _gateway.setTimelineMaster(
+    session,
+    current,
+    gainMillidecibels: gainMillidecibels,
+    ceilingMillidecibels: ceilingMillidecibels,
+  );
+
+  @override
   Future<ProjectPreviewState> previewSetSpeed(
     ProjectSessionHandle session,
     double speed,

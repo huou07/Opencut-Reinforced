@@ -1577,6 +1577,37 @@ impl ProjectSession {
         Ok(change_set)
     }
 
+    pub(super) fn apply_timeline_master_set(
+        &mut self,
+        arguments: Value,
+    ) -> Result<ChangeSet, OperationError> {
+        let arguments: TimelineMasterSetArguments = serde_json::from_value(arguments)
+            .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        let before = self.project.timeline().master().clone();
+        let after = arguments.master;
+        if !after.is_valid() {
+            return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+        }
+        if before == after {
+            return Ok(ChangeSet::default());
+        }
+        let after_revision = self
+            .project_revision()
+            .checked_next()
+            .map_err(|_| OperationError::new(OperationErrorCode::RevisionOverflow))?;
+        let change_set = ChangeSet::timeline_master_changed(before, after.clone())?;
+        let history_entry = change_set.clone();
+        self.history
+            .undo
+            .try_reserve(1)
+            .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
+
+        self.project.set_master_for_command(after, after_revision);
+        self.history.undo.push(history_entry);
+        self.history.redo.clear();
+        Ok(change_set)
+    }
+
     pub(super) fn apply_timeline_marker_add(
         &mut self,
         arguments: Value,
@@ -1844,6 +1875,12 @@ impl ProjectSession {
         self.history.redo.clear();
         Ok(change_set)
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimelineMasterSetArguments {
+    master: crate::MasterBus,
 }
 
 #[derive(Deserialize)]

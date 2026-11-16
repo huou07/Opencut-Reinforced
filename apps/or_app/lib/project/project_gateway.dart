@@ -258,10 +258,18 @@ class ProjectTimelineSequenceSettings {
   const ProjectTimelineSequenceSettings({
     this.sequenceFrameRate,
     this.sequenceCanvas,
+    this.masterGainMillidecibels = 0,
+    this.masterCeilingMillidecibels,
   });
 
   final ProjectRationalRate? sequenceFrameRate;
   final ProjectSequenceCanvas? sequenceCanvas;
+
+  /// Gain applied to the summed mix, in millidecibels. Zero is unity.
+  final int masterGainMillidecibels;
+
+  /// The ceiling the limiter holds the mix under, or null when there is none.
+  final int? masterCeilingMillidecibels;
 }
 
 enum ProjectPreviewFrameStep { previous, next }
@@ -1980,6 +1988,14 @@ abstract interface class ProjectGateway {
     ProjectReadModel current,
     ProjectSequenceCanvas? canvas,
   );
+
+  /// Writes both master controls at once, because they are one stage.
+  Future<ProjectActionResult> setTimelineMaster(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required int gainMillidecibels,
+    required int? ceilingMillidecibels,
+  });
   Future<ProjectPreviewState> previewSetSpeed(
     ProjectSessionHandle session,
     double speed,

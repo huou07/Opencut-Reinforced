@@ -225,11 +225,29 @@ class RustProjectGateway implements ProjectGateway {
         sequenceCanvas: canvas == null
             ? null
             : ProjectSequenceCanvas(canvas.width, canvas.height),
+        masterGainMillidecibels: settings.masterGainMillidecibels,
+        masterCeilingMillidecibels: settings.masterCeilingMillidecibels,
       );
     } on rust.ProjectBridgeError catch (error) {
       throw ProjectGatewayException(error.code, error.message);
     }
   }
+
+  @override
+  Future<ProjectActionResult> setTimelineMaster(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required int gainMillidecibels,
+    required int? ceilingMillidecibels,
+  }) async => _action(
+    await _host(session).setTimelineMaster(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      gainMillidecibels: gainMillidecibels,
+      ceilingMillidecibels: ceilingMillidecibels,
+    ),
+  );
 
   @override
   Future<ProjectActionResult> setTimelineSequenceCanvas(

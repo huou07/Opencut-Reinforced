@@ -441,6 +441,20 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required bool reversed,
   });
 
+  /// Writes the programme's output stage.
+  ///
+  /// One command for the two controls, because they are one stage: a caller
+  /// that could set the gain without being able to say what the ceiling is
+  /// would have to read the current ceiling first, and a read between an edit
+  /// and its write is how two surfaces come to disagree.
+  Future<ProjectActionResult> setTimelineMaster({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required int gainMillidecibels,
+    int? ceilingMillidecibels,
+  });
+
   Future<ProjectActionResult> setTimelineSequenceCanvas({
     required String projectId,
     required String projectInstanceId,

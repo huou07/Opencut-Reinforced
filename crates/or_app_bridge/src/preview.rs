@@ -89,8 +89,8 @@ mod desktop {
     use super::{PreviewError, PreviewPreparation, PreviewPreparationAction, PreviewSnapshot};
     use crate::viewer_texture;
     use or_audio::{
-        AudioClockMessage, AudioProducer, AvSynchronizer, ClipDsp, Levels, Meter, VideoSyncAction,
-        measure_levels, process_audio_clip,
+        AudioClockMessage, AudioProducer, AvSynchronizer, ClipDsp, Levels, Limiter, Meter,
+        VideoSyncAction, measure_levels, process_audio_clip,
     };
     use or_audio::{AudioDeviceOutput, AudioDeviceOutputError};
     use or_core::{
@@ -2373,6 +2373,13 @@ mod desktop {
         /// that it is muted rather than be left wondering whether it is still
         /// there.
         audio_tracks: Vec<or_core::TrackId>,
+        /// The programme's output stage: one gain, and an optional ceiling.
+        ///
+        /// Carried on the program rather than read at mix time, because the
+        /// program is what both the preview and the export mix from — a master
+        /// read from the project in one path and from the program in the other
+        /// is the shape of the defect this whole mission started with.
+        master: or_core::MasterBus,
     }
 
     /// Source time for a timeline offset inside one clip.
@@ -2992,6 +2999,7 @@ mod desktop {
                 text_clips: Vec::new(),
                 audio_clips: Vec::new(),
                 audio_tracks: Vec::new(),
+                master: or_core::MasterBus::UNITY,
             }
         }
 
@@ -3630,6 +3638,7 @@ mod desktop {
             text_clips,
             audio_clips,
             audio_tracks,
+            master: settings.master.clone(),
         })
     }
 
@@ -4884,6 +4893,28 @@ mod desktop {
         lock(master).observe(samples);
     }
 
+    /// Runs the programme's output stage over one summed block.
+    ///
+    /// Two controls, in this order, because that is the order of the signal: the
+    /// master gain lifts or lowers everything, then the limiter holds the result
+    /// under its ceiling. Applying the ceiling first and the gain after would let
+    /// the gain put the mix back over the ceiling the limiter just removed.
+    pub(super) fn apply_master_bus(
+        samples: &mut [f32],
+        master: &or_core::MasterBus,
+        limiter: &mut Limiter,
+    ) {
+        if !master.is_unity() && master.gain_millidecibels() != 0 {
+            let gain = 10.0_f32.powf(master.gain_millidecibels() as f32 / 20_000.0);
+            for sample in samples.iter_mut() {
+                *sample *= gain;
+            }
+        }
+        if let Some(ceiling) = master.ceiling_millidecibels() {
+            limiter.process(samples, ceiling);
+        }
+    }
+
     /// Folds one block's per-track levels into the held meters.
     ///
     /// A meter holds rather than reports: the block that clipped is over before
@@ -4942,6 +4973,10 @@ mod desktop {
         cancellation: &CancellationToken,
         write_frames: &mut impl FnMut(&[i16], u64) -> Result<(), String>,
     ) -> Result<(), String> {
+        // The export runs the same two controls as the preview, in the same order
+        // and through the same helper. A master that only existed in the preview
+        // would be a fader that changes what you hear but not what you ship.
+        let mut limiter = or_audio::Limiter::OPEN;
         while *audio_cursor < audio_until {
             if job.is_cancelled() || cancellation.is_cancelled() {
                 return Err("export was cancelled".to_owned());
@@ -4989,6 +5024,7 @@ mod desktop {
             if job.is_cancelled() || cancellation.is_cancelled() {
                 return Err("export was cancelled".to_owned());
             }
+            apply_master_bus(&mut mixed, &program.master, &mut limiter);
             let pcm: Vec<i16> = mixed.into_iter().map(float_to_s16).collect();
             write_frames(&pcm, *audio_cursor)?;
             *audio_cursor += frame_count;
@@ -5055,6 +5091,7 @@ mod desktop {
             let clips = program.audio_clips.clone();
             let key = program.key;
             let content_end = program.content_end;
+            let master = program.master.clone();
             let worker = thread::Builder::new()
                 .name("or-preview-audio".to_owned())
                 .spawn(move || {
@@ -5070,6 +5107,7 @@ mod desktop {
                         ready_sender,
                         meters,
                         master_meter,
+                        master,
                     )
                 })
                 .map_err(|error| PreviewError::new("AUDIO_WORKER_FAILED", error.to_string()))?;
@@ -5277,6 +5315,7 @@ mod desktop {
         ready: mpsc::SyncSender<()>,
         meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>>,
         master_meter: Arc<std::sync::Mutex<Meter>>,
+        master: or_core::MasterBus,
     ) {
         let Some(content_end) = content_end else {
             let _ = ready.send(());
@@ -5312,6 +5351,7 @@ mod desktop {
         let mut ready = Some(ready);
         let mut track_levels: std::collections::HashMap<or_core::TrackId, Levels> =
             std::collections::HashMap::new();
+        let mut limiter = or_audio::Limiter::OPEN;
         while cursor < end_frame as u64 && !cancellation.is_cancelled() {
             let frame_count = (end_frame as u64 - cursor).min(AUDIO_BUFFER_FRAMES as u64) as usize;
             samples.clear();
@@ -5347,6 +5387,11 @@ mod desktop {
             // clamping would read 0 dBFS with no way to tell a signal that
             // touched the ceiling from one that went through it. A non-finite
             // sample is a mixer bug; it is measured as it is and zeroed below.
+            // The master stage runs on the summed block, before the meter reads it
+            // and before the clamp: a limiter that ran after the clamp could not
+            // prevent the overload, and a meter that read before the limiter would
+            // report a peak the loudest sample no longer carries.
+            apply_master_bus(&mut samples, &master, &mut limiter);
             observe_master_level(&master_meter, &samples);
             for sample in &mut samples {
                 *sample = if sample.is_finite() {
@@ -6314,6 +6359,7 @@ mod desktop {
                 video_clips: Vec::new(),
                 text_clips: Vec::new(),
                 audio_tracks: vec![clip.track_id],
+                master: or_core::MasterBus::UNITY,
                 audio_clips: vec![clip],
             });
             let budgets = RuntimeBudgets::new(
@@ -8130,6 +8176,7 @@ mod desktop {
                 text_clips: Vec::new(),
                 audio_clips: Vec::new(),
                 audio_tracks: Vec::new(),
+                master: or_core::MasterBus::UNITY,
             });
             let render_resources = Arc::new(RenderResources {
                 budgets: RuntimeBudgets::new(
@@ -8224,6 +8271,7 @@ mod desktop {
                 text_clips: Vec::new(),
                 audio_clips: Vec::new(),
                 audio_tracks: Vec::new(),
+                master: or_core::MasterBus::UNITY,
             });
             let render_resources = Arc::new(RenderResources {
                 budgets: RuntimeBudgets::new(
@@ -8346,6 +8394,7 @@ mod desktop {
                     text_clips: Vec::new(),
                     audio_clips: Vec::new(),
                     audio_tracks: Vec::new(),
+                    master: or_core::MasterBus::UNITY,
                 });
                 let render_resources = Arc::new(RenderResources {
                     budgets: RuntimeBudgets::new(
@@ -8453,6 +8502,7 @@ mod desktop {
                 text_clips: Vec::new(),
                 audio_clips: Vec::new(),
                 audio_tracks: Vec::new(),
+                master: or_core::MasterBus::UNITY,
             });
             let render_resources = Arc::new(RenderResources {
                 budgets: RuntimeBudgets::new(
@@ -8546,6 +8596,7 @@ mod desktop {
                     text_clips: Vec::new(),
                     audio_clips: Vec::new(),
                     audio_tracks: Vec::new(),
+                    master: or_core::MasterBus::UNITY,
                 });
                 let render_resources = Arc::new(RenderResources {
                     budgets: RuntimeBudgets::new(
@@ -8693,6 +8744,7 @@ mod desktop {
                 }],
                 audio_clips: Vec::new(),
                 audio_tracks: Vec::new(),
+                master: or_core::MasterBus::UNITY,
             });
             let render_resources = Arc::new(RenderResources {
                 budgets: RuntimeBudgets::new(
@@ -8825,6 +8877,7 @@ mod desktop {
                 text_clips: Vec::new(),
                 audio_clips: Vec::new(),
                 audio_tracks: Vec::new(),
+                master: or_core::MasterBus::UNITY,
             });
             let render_resources = Arc::new(RenderResources {
                 budgets: RuntimeBudgets::new(
@@ -9095,6 +9148,7 @@ mod desktop {
                 },
                 audio_clips: Vec::new(),
                 audio_tracks: Vec::new(),
+                master: or_core::MasterBus::UNITY,
             });
             let render_resources = Arc::new(RenderResources {
                 budgets: RuntimeBudgets::new(
@@ -9981,5 +10035,81 @@ mod source_time_tests {
         )
         .expect("reversed mapping");
         assert_eq!(mapped, seconds(1), "the last offset maps back to the start");
+    }
+}
+
+#[cfg(test)]
+mod master_bus_tests {
+    use super::desktop::apply_master_bus;
+    use or_audio::Limiter;
+    use or_core::MasterBus;
+
+    /// A master that lowers every sample by exactly the gain it states.
+    #[test]
+    fn the_master_gain_scales_the_summed_block() {
+        let master: MasterBus =
+            serde_json::from_str(r#"{"gain_millidecibels": -6020}"#).expect("a master with a gain");
+        let mut samples = vec![0.5_f32, -0.5, 0.25, -0.25];
+        let mut limiter = Limiter::OPEN;
+        apply_master_bus(&mut samples, &master, &mut limiter);
+        // −6.02 dB is very nearly half.
+        assert!((samples[0] - 0.25).abs() < 1.0e-3, "left: {}", samples[0]);
+        assert!((samples[2] - 0.125).abs() < 1.0e-3, "left: {}", samples[2]);
+    }
+
+    /// A unity master changes nothing, which is what makes the feature opt-in.
+    #[test]
+    fn a_unity_master_is_the_identity() {
+        let mut samples = vec![0.3_f32, -0.3, 0.9, -0.9];
+        let original = samples.clone();
+        let mut limiter = Limiter::OPEN;
+        apply_master_bus(&mut samples, &MasterBus::UNITY, &mut limiter);
+        assert_eq!(samples, original);
+    }
+
+    /// The ceiling holds the sum under it, which is the whole point: two tracks at
+    /// −6 dBFS each read fine on their own and reach full scale together.
+    ///
+    /// Asserted with the master at unity gain, so the only thing that can catch
+    /// the sum is the limiter — a test that also lowered the gain would pass
+    /// against a limiter that did nothing.
+    #[test]
+    fn a_ceiling_holds_a_sum_that_reaches_full_scale() {
+        let master: MasterBus =
+            serde_json::from_str(r#"{"ceiling_millidecibels": -3000}"#).expect("a ceiling");
+        assert_eq!(master.gain_millidecibels(), 0);
+        let mut samples = vec![1.6_f32, -1.6, 1.2, -1.2];
+        let mut limiter = Limiter::OPEN;
+        apply_master_bus(&mut samples, &master, &mut limiter);
+        let ceiling = 10.0_f32.powf(-3_000.0 / 20_000.0);
+        for sample in &samples {
+            assert!(
+                sample.abs() <= ceiling + 1.0e-6,
+                "a sample left at {} above the ceiling {ceiling}",
+                sample.abs()
+            );
+        }
+    }
+
+    /// Gain runs before the ceiling: a master that boosted after limiting would
+    /// put the mix back over the ceiling the limiter just removed.
+    #[test]
+    fn the_gain_runs_before_the_ceiling() {
+        let master: MasterBus =
+            serde_json::from_str(r#"{"gain_millidecibels": 6020, "ceiling_millidecibels": 0}"#)
+                .expect("gain and ceiling");
+        // A quiet block that only becomes loud because of the master gain. With
+        // the order reversed the limiter would see 0.5, leave it alone, and the
+        // gain would then take it to 1.0 — over the ceiling.
+        let mut samples = vec![0.5_f32, -0.5];
+        let mut limiter = Limiter::OPEN;
+        apply_master_bus(&mut samples, &master, &mut limiter);
+        for sample in &samples {
+            assert!(
+                sample.abs() <= 1.0 + 1.0e-6,
+                "the ceiling must be the last word, got {}",
+                sample.abs()
+            );
+        }
     }
 }

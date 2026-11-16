@@ -30,6 +30,9 @@ class MeterPanel extends StatelessWidget {
     this.labels = const {},
     this.compact = false,
     this.onReset,
+    this.masterGainMillidecibels = 0,
+    this.masterCeilingMillidecibels,
+    this.onSetMaster,
   });
 
   final List<ProjectTrackLevel> levels;
@@ -46,6 +49,17 @@ class MeterPanel extends StatelessWidget {
   /// Forgets every hold. Null when there is nothing to reset against, so the
   /// control is absent rather than present and inert.
   final Future<void> Function()? onReset;
+
+  /// Gain applied to the summed mix, in millidecibels. Zero is unity.
+  final int masterGainMillidecibels;
+
+  /// The ceiling the limiter holds the mix under, or null when there is none.
+  final int? masterCeilingMillidecibels;
+
+  /// Writes both master controls. Null when there is no session, so the controls
+  /// are absent rather than present and inert.
+  final Future<void> Function({required int gain, required int? ceiling})?
+  onSetMaster;
 
   static const double _floorDb = -60.0;
 
@@ -93,6 +107,10 @@ class MeterPanel extends StatelessWidget {
         ],
         if (master != null) ...[
           _row(master!, overrideLabel: 'Master'),
+          // The master's own two controls live beside its meter, because the
+          // whole reason they exist is the number above them: a person reads
+          // "the mix is over" and needs the control in the same glance.
+          if (onSetMaster != null) _masterControls(),
           const Divider(height: OrSpacing.x3),
         ],
         for (final level in levels) ...[
@@ -100,6 +118,111 @@ class MeterPanel extends StatelessWidget {
           const SizedBox(height: OrSpacing.x2),
         ],
       ],
+    );
+  }
+
+  /// The master gain and limiter, stated as values rather than as positions.
+  ///
+  /// A slider alone cannot say what it is set to, and "−3.0 dB" is exactly what a
+  /// person needs after the meter told them the sum clips.
+  Widget _masterControls() {
+    final gainDecibels = masterGainMillidecibels / 1000.0;
+    final ceiling = masterCeilingMillidecibels;
+    final ceilingWords = ceiling == null
+        ? 'Off'
+        : '${(ceiling / 1000.0).toStringAsFixed(1)} dB';
+    return Padding(
+      key: const ValueKey('meter-master-controls'),
+      padding: const EdgeInsets.only(bottom: OrSpacing.x2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Master gain',
+                  style: TextStyle(
+                    fontSize: OrType.tinySize,
+                    color: OrColors.textMuted,
+                  ),
+                ),
+              ),
+              Text(
+                '${gainDecibels.toStringAsFixed(1)} dB',
+                key: const ValueKey('meter-master-gain-label'),
+                style: TextStyle(fontSize: OrType.tinySize),
+              ),
+            ],
+          ),
+          Slider(
+            key: const ValueKey('meter-master-gain'),
+            min: -24.0,
+            max: 12.0,
+            divisions: 72,
+            value: gainDecibels.clamp(-24.0, 12.0),
+            onChanged: (value) => _write(gain: (value * 1000).round()),
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Limiter ceiling',
+                  style: TextStyle(
+                    fontSize: OrType.tinySize,
+                    color: OrColors.textMuted,
+                  ),
+                ),
+              ),
+              Text(
+                ceilingWords,
+                key: const ValueKey('meter-master-ceiling-label'),
+                style: TextStyle(fontSize: OrType.tinySize),
+              ),
+            ],
+          ),
+          SizedBox(
+            height: 32,
+            child: Row(
+              children: [
+                TextButton(
+                  key: const ValueKey('meter-master-ceiling-off'),
+                  onPressed: ceiling == null
+                      ? null
+                      : () => _write(ceiling: null),
+                  child: const Text('Off'),
+                ),
+                for (final limit in const [-1000, -3000, -6000])
+                  TextButton(
+                    key: ValueKey('meter-master-ceiling-$limit'),
+                    onPressed: ceiling == limit
+                        ? null
+                        : () => _write(ceiling: limit),
+                    child: Text(
+                      '${(limit / 1000.0).toStringAsFixed(0)} dB',
+                      style: TextStyle(
+                        fontSize: OrType.tinySize,
+                        color: ceiling == limit
+                            ? OrColors.selection
+                            : OrColors.textSecondary,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Writes the stage, keeping the half the caller did not name.
+  void _write({int? gain, int? ceiling, bool clearCeiling = false}) {
+    final write = onSetMaster;
+    if (write == null) return;
+    write(
+      gain: gain ?? masterGainMillidecibels,
+      ceiling: clearCeiling ? null : (ceiling ?? masterCeilingMillidecibels),
     );
   }
 

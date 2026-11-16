@@ -1300,12 +1300,20 @@ class ProjectTimelineSequenceSettingsView {
   final RationalRateView? sequenceFrameRate;
   final SequenceCanvasView? sequenceCanvas;
 
+  /// The master gain, in millidecibels.
+  final int masterGainMillidecibels;
+
+  /// The limiter ceiling below full scale, or `None` when there is no limiter.
+  final int? masterCeilingMillidecibels;
+
   const ProjectTimelineSequenceSettingsView({
     required this.projectId,
     required this.projectInstanceId,
     required this.projectRevision,
     this.sequenceFrameRate,
     this.sequenceCanvas,
+    required this.masterGainMillidecibels,
+    this.masterCeilingMillidecibels,
   });
 
   @override
@@ -1314,7 +1322,9 @@ class ProjectTimelineSequenceSettingsView {
       projectInstanceId.hashCode ^
       projectRevision.hashCode ^
       sequenceFrameRate.hashCode ^
-      sequenceCanvas.hashCode;
+      sequenceCanvas.hashCode ^
+      masterGainMillidecibels.hashCode ^
+      masterCeilingMillidecibels.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1325,7 +1335,9 @@ class ProjectTimelineSequenceSettingsView {
           projectInstanceId == other.projectInstanceId &&
           projectRevision == other.projectRevision &&
           sequenceFrameRate == other.sequenceFrameRate &&
-          sequenceCanvas == other.sequenceCanvas;
+          sequenceCanvas == other.sequenceCanvas &&
+          masterGainMillidecibels == other.masterGainMillidecibels &&
+          masterCeilingMillidecibels == other.masterCeilingMillidecibels;
 }
 
 class ProjectTimelineSnapView {

@@ -80,6 +80,9 @@ impl ProjectSession {
                 self.project
                     .set_sequence_canvas_for_command(canvas, after_revision);
             }
+            StagedHistoryChange::SetMaster(master) => {
+                self.project.set_master_for_command(master, after_revision);
+            }
             StagedHistoryChange::InsertMedia { item, index } => {
                 self.project
                     .insert_media_for_command(item, index, after_revision);

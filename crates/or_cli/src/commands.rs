@@ -2905,6 +2905,7 @@ const TIMELINE_ACTIONS: &[&str] = &[
     "set-frame-rate",
     "clear-frame-rate",
     "set-canvas",
+    "set-master",
     "snap",
     "add-marker",
     "move-marker",
@@ -3028,6 +3029,74 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 attached,
                 "timeline.sequence.set_canvas",
                 json!({"sequence_canvas": canvas}),
+                json,
+            )?;
+            Ok(render_timeline_command(&result, attached, json, None))
+        }
+        "set-master" => {
+            let options = Options::parse(
+                action_args,
+                &["--project", "--attach", "--gain", "--ceiling"],
+                &["--clear-ceiling"],
+                json,
+            )?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let gain = match options.value("--gain") {
+                Some(raw) => parse_i32(
+                    raw.to_str()
+                        .ok_or_else(|| CliError::usage(json, "--gain must be valid UTF-8"))?,
+                    "--gain",
+                    json,
+                )?,
+                None => 0,
+            };
+            let ceiling = if options.has_flag("--clear-ceiling") {
+                if options.value("--ceiling").is_some() {
+                    return Err(CliError::usage(
+                        json,
+                        "--clear-ceiling does not accept --ceiling",
+                    ));
+                }
+                Value::Null
+            } else {
+                match options.value("--ceiling") {
+                    Some(raw) => json!(parse_i32(
+                        raw.to_str().ok_or_else(|| CliError::usage(
+                            json,
+                            "--ceiling must be valid UTF-8",
+                        ))?,
+                        "--ceiling",
+                        json,
+                    )?),
+                    None => Value::Null,
+                }
+            };
+            if options.value("--gain").is_none() && ceiling.is_null() {
+                return Err(CliError::usage(
+                    json,
+                    "pass --gain, --ceiling or --clear-ceiling",
+                ));
+            }
+            if !(-96_000..=24_000).contains(&gain) {
+                return Err(CliError::usage(
+                    json,
+                    "--gain must be -96000 to 24000 millidecibels",
+                ));
+            }
+            if let Some(ceiling) = ceiling.as_i64()
+                && !(-40_000..=0).contains(&ceiling)
+            {
+                return Err(CliError::usage(
+                    json,
+                    "--ceiling must be -40000 to 0 millidecibels",
+                ));
+            }
+            let master = json!({ "gain_millidecibels": gain, "ceiling_millidecibels": ceiling });
+            let result = timeline_mutation(
+                &path,
+                attached,
+                "timeline.master.set",
+                json!({"master": master}),
                 json,
             )?;
             Ok(render_timeline_command(&result, attached, json, None))
@@ -5380,6 +5449,12 @@ fn optional_i32(options: &Options, flag: &str, json: bool) -> Result<Option<i32>
         .ok_or_else(|| CliError::usage(json, format!("{flag} must be valid UTF-8")))?
         .parse::<i32>()
         .map(Some)
+        .map_err(|_| CliError::usage(json, format!("{flag} must be an integer")))
+}
+
+/// Reads a required integer flag, with the message the optional helpers use.
+fn parse_i32(raw: &str, flag: &str, json: bool) -> Result<i32, CliError> {
+    raw.parse::<i32>()
         .map_err(|_| CliError::usage(json, format!("{flag} must be an integer")))
 }
 

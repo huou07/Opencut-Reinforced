@@ -2,7 +2,7 @@ use crate::{
     AudioStreamMetadata, ClipContent, ClipId, ClipSettings, MAX_MEDIA_FORMAT_NAME_BYTES,
     MAX_MEDIA_FORMAT_NAMES, MAX_MEDIA_SOURCE_URI_BYTES, MAX_MEDIA_STREAMS,
     MAX_TIMELINE_CLIPS_PER_TRACK, MAX_TIMELINE_MARKER_LABEL_BYTES, MAX_TIMELINE_MARKERS,
-    MAX_TIMELINE_TRACKS, MarkerId, MediaId, MediaItem, MediaMetadata, MediaSourceRef,
+    MAX_TIMELINE_TRACKS, MarkerId, MasterBus, MediaId, MediaItem, MediaMetadata, MediaSourceRef,
     MediaStreamMetadata, OtherStreamMetadata, ProjectId, ProjectRevision, ProjectTimeline,
     RationalRate, RationalTime, SequenceCanvas, TimeRange, TimelineClip, TimelineMarker,
     TimelineTrack, TrackId, TrackKind, TrackState, VideoStreamMetadata,
@@ -77,6 +77,15 @@ impl ProjectDocument {
         self.timeline
             .set_sequence_frame_rate_for_command(sequence_frame_rate);
         self.revision = revision;
+    }
+
+    pub(crate) fn set_master_for_command(
+        &mut self,
+        master: MasterBus,
+        after_revision: ProjectRevision,
+    ) {
+        self.revision = after_revision;
+        self.timeline.set_master_for_command(master);
     }
 
     pub(crate) fn set_sequence_canvas_for_command(
@@ -764,6 +773,16 @@ struct ProjectTimelineV7 {
     sequence_frame_rate: Option<Option<RationalRate>>,
     #[serde(default, deserialize_with = "deserialize_nullable_field")]
     sequence_canvas: Option<Option<SequenceCanvas>>,
+    /// The programme's output stage. Omitted when it is at unity, so a project
+    /// written before a master bus existed opens with none and reserialises
+    /// identically.
+    #[serde(default, skip_serializing_if = "master_bus_is_unity")]
+    master: MasterBus,
+}
+
+/// True when a master bus is the default, which is when it is not written.
+fn master_bus_is_unity(master: &MasterBus) -> bool {
+    master.is_unity()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1002,6 +1021,7 @@ impl ProjectTimelineV7 {
                 .ok_or(crate::timeline::TimelineValidationError)?,
         );
         timeline.set_sequence_canvas_for_command(sequence_canvas);
+        timeline.set_master_for_command(self.master);
         timeline.validate(media)?;
         Ok(timeline)
     }
@@ -1693,6 +1713,7 @@ impl From<&ProjectDocument> for ProjectFileV11 {
                         .collect(),
                     sequence_frame_rate: Some(document.timeline.sequence_frame_rate()),
                     sequence_canvas: Some(document.timeline.sequence_canvas()),
+                    master: document.timeline.master().clone(),
                 },
             },
         }
