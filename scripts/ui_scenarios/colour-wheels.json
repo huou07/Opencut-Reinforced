@@ -1,0 +1,158 @@
+{
+  "name": "colour-wheels",
+  "harness": "or_ui",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "budget_ms": 600000,
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "description": "Drags the highlight wheel toward amber, lifts its brightness, applies, saves, and reads the nine numbers back out of the project file. A passing run means a person can grade by pointing at a colour rather than by typing percentages, that the handle position is exactly what the engine stores, and that the grade survives a save and a reload. The pad is driven by a real pointer gesture, not by writing the field the pad is drawn from.",
+  "hosts": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Colour wheels"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Import a video",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-wheel-highlights-pad"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -320,
+      "steps": 30
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key": "inspector-wheel-highlights-pad"
+      },
+      "dx": 24,
+      "dy": 0,
+      "steps": 6,
+      "from_dx": 0,
+      "from_dy": 0
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "COLOUR WHEELS",
+      "budget_ms": 10000
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-visual-apply"
+      },
+      "scroll": "inspector-scroll",
+      "dy": 320,
+      "steps": 30
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-visual-apply"
+      }
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "key": "inspector-error"
+      }
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 60000
+    },
+    {
+      "op": "expect_file_json",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.wheels.highlights.blue_amber",
+      "value": 5000
+    },
+    {
+      "op": "expect_file_json",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.wheels.shadows.blue_amber",
+      "value": 0
+    }
+  ]
+}

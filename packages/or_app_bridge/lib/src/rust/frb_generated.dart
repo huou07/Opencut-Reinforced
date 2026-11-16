@@ -8766,8 +8766,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_project_timeline_visual_settings_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 75)
-      throw Exception('unexpected arr length: expect 75 but see ${arr.length}');
+    if (arr.length != 85)
+      throw Exception('unexpected arr length: expect 85 but see ${arr.length}');
     return ProjectTimelineVisualSettingsView(
       xMilliCanvas: dco_decode_i_32(arr[0]),
       yMilliCanvas: dco_decode_i_32(arr[1]),
@@ -8805,46 +8805,56 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       curveGreen: dco_decode_String(arr[33]),
       curveBlue: dco_decode_String(arr[34]),
       updateCurves: dco_decode_bool(arr[35]),
-      lutName: dco_decode_String(arr[36]),
-      lutAmountBasisPoints: dco_decode_u_16(arr[37]),
-      updateLut: dco_decode_bool(arr[38]),
-      brightnessAmountMilli: dco_decode_i_16(arr[39]),
-      contrastAmountMilli: dco_decode_u_16(arr[40]),
-      saturationAmountMilli: dco_decode_u_16(arr[41]),
-      gaussianBlurRadiusMilli: dco_decode_u_32(arr[42]),
-      exposureStopsMilli: dco_decode_i_16(arr[43]),
-      temperatureAmountMilli: dco_decode_i_16(arr[44]),
-      tintAmountMilli: dco_decode_i_16(arr[45]),
-      vibranceAmountMilli: dco_decode_i_16(arr[46]),
-      vignetteAmountMilli: dco_decode_u_16(arr[47]),
-      sharpenAmountMilli: dco_decode_u_16(arr[48]),
-      sharpenRadiusMilli: dco_decode_u_32(arr[49]),
-      posterizeLevels: dco_decode_u_8(arr[50]),
-      hueRotateDegreesMilli: dco_decode_i_32(arr[51]),
-      effectStack: dco_decode_list_prim_u_8_strict(arr[52]),
-      updateEffectStack: dco_decode_bool(arr[53]),
-      effectBypassedMask: dco_decode_u_32(arr[54]),
-      updateEffectBypass: dco_decode_bool(arr[55]),
-      updateBrightness: dco_decode_bool(arr[56]),
-      updateContrast: dco_decode_bool(arr[57]),
-      updateSaturation: dco_decode_bool(arr[58]),
-      updateGaussianBlur: dco_decode_bool(arr[59]),
-      updateExposure: dco_decode_bool(arr[60]),
-      updateTemperature: dco_decode_bool(arr[61]),
-      updateTint: dco_decode_bool(arr[62]),
-      updateVibrance: dco_decode_bool(arr[63]),
-      updateVignette: dco_decode_bool(arr[64]),
-      updateSharpen: dco_decode_bool(arr[65]),
-      updatePosterize: dco_decode_bool(arr[66]),
-      updateHueRotate: dco_decode_bool(arr[67]),
-      transitionInKind: dco_decode_u_8(arr[68]),
-      transitionInDuration: dco_decode_rational_time_view(arr[69]),
-      transitionOutKind: dco_decode_u_8(arr[70]),
-      transitionOutDuration: dco_decode_rational_time_view(arr[71]),
-      updateTransitionIn: dco_decode_bool(arr[72]),
-      updateTransitionOut: dco_decode_bool(arr[73]),
+      wheelShadowsBlueAmber: dco_decode_i_16(arr[36]),
+      wheelShadowsGreenMagenta: dco_decode_i_16(arr[37]),
+      wheelShadowsLumaCodes: dco_decode_i_16(arr[38]),
+      wheelMidtonesBlueAmber: dco_decode_i_16(arr[39]),
+      wheelMidtonesGreenMagenta: dco_decode_i_16(arr[40]),
+      wheelMidtonesLumaCodes: dco_decode_i_16(arr[41]),
+      wheelHighlightsBlueAmber: dco_decode_i_16(arr[42]),
+      wheelHighlightsGreenMagenta: dco_decode_i_16(arr[43]),
+      wheelHighlightsLumaCodes: dco_decode_i_16(arr[44]),
+      updateWheels: dco_decode_bool(arr[45]),
+      lutName: dco_decode_String(arr[46]),
+      lutAmountBasisPoints: dco_decode_u_16(arr[47]),
+      updateLut: dco_decode_bool(arr[48]),
+      brightnessAmountMilli: dco_decode_i_16(arr[49]),
+      contrastAmountMilli: dco_decode_u_16(arr[50]),
+      saturationAmountMilli: dco_decode_u_16(arr[51]),
+      gaussianBlurRadiusMilli: dco_decode_u_32(arr[52]),
+      exposureStopsMilli: dco_decode_i_16(arr[53]),
+      temperatureAmountMilli: dco_decode_i_16(arr[54]),
+      tintAmountMilli: dco_decode_i_16(arr[55]),
+      vibranceAmountMilli: dco_decode_i_16(arr[56]),
+      vignetteAmountMilli: dco_decode_u_16(arr[57]),
+      sharpenAmountMilli: dco_decode_u_16(arr[58]),
+      sharpenRadiusMilli: dco_decode_u_32(arr[59]),
+      posterizeLevels: dco_decode_u_8(arr[60]),
+      hueRotateDegreesMilli: dco_decode_i_32(arr[61]),
+      effectStack: dco_decode_list_prim_u_8_strict(arr[62]),
+      updateEffectStack: dco_decode_bool(arr[63]),
+      effectBypassedMask: dco_decode_u_32(arr[64]),
+      updateEffectBypass: dco_decode_bool(arr[65]),
+      updateBrightness: dco_decode_bool(arr[66]),
+      updateContrast: dco_decode_bool(arr[67]),
+      updateSaturation: dco_decode_bool(arr[68]),
+      updateGaussianBlur: dco_decode_bool(arr[69]),
+      updateExposure: dco_decode_bool(arr[70]),
+      updateTemperature: dco_decode_bool(arr[71]),
+      updateTint: dco_decode_bool(arr[72]),
+      updateVibrance: dco_decode_bool(arr[73]),
+      updateVignette: dco_decode_bool(arr[74]),
+      updateSharpen: dco_decode_bool(arr[75]),
+      updatePosterize: dco_decode_bool(arr[76]),
+      updateHueRotate: dco_decode_bool(arr[77]),
+      transitionInKind: dco_decode_u_8(arr[78]),
+      transitionInDuration: dco_decode_rational_time_view(arr[79]),
+      transitionOutKind: dco_decode_u_8(arr[80]),
+      transitionOutDuration: dco_decode_rational_time_view(arr[81]),
+      updateTransitionIn: dco_decode_bool(arr[82]),
+      updateTransitionOut: dco_decode_bool(arr[83]),
       audio: dco_decode_opt_box_autoadd_project_timeline_audio_settings_view(
-        arr[74],
+        arr[84],
       ),
     );
   }
@@ -11382,6 +11392,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_curveGreen = sse_decode_String(deserializer);
     var var_curveBlue = sse_decode_String(deserializer);
     var var_updateCurves = sse_decode_bool(deserializer);
+    var var_wheelShadowsBlueAmber = sse_decode_i_16(deserializer);
+    var var_wheelShadowsGreenMagenta = sse_decode_i_16(deserializer);
+    var var_wheelShadowsLumaCodes = sse_decode_i_16(deserializer);
+    var var_wheelMidtonesBlueAmber = sse_decode_i_16(deserializer);
+    var var_wheelMidtonesGreenMagenta = sse_decode_i_16(deserializer);
+    var var_wheelMidtonesLumaCodes = sse_decode_i_16(deserializer);
+    var var_wheelHighlightsBlueAmber = sse_decode_i_16(deserializer);
+    var var_wheelHighlightsGreenMagenta = sse_decode_i_16(deserializer);
+    var var_wheelHighlightsLumaCodes = sse_decode_i_16(deserializer);
+    var var_updateWheels = sse_decode_bool(deserializer);
     var var_lutName = sse_decode_String(deserializer);
     var var_lutAmountBasisPoints = sse_decode_u_16(deserializer);
     var var_updateLut = sse_decode_bool(deserializer);
@@ -11461,6 +11481,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       curveGreen: var_curveGreen,
       curveBlue: var_curveBlue,
       updateCurves: var_updateCurves,
+      wheelShadowsBlueAmber: var_wheelShadowsBlueAmber,
+      wheelShadowsGreenMagenta: var_wheelShadowsGreenMagenta,
+      wheelShadowsLumaCodes: var_wheelShadowsLumaCodes,
+      wheelMidtonesBlueAmber: var_wheelMidtonesBlueAmber,
+      wheelMidtonesGreenMagenta: var_wheelMidtonesGreenMagenta,
+      wheelMidtonesLumaCodes: var_wheelMidtonesLumaCodes,
+      wheelHighlightsBlueAmber: var_wheelHighlightsBlueAmber,
+      wheelHighlightsGreenMagenta: var_wheelHighlightsGreenMagenta,
+      wheelHighlightsLumaCodes: var_wheelHighlightsLumaCodes,
+      updateWheels: var_updateWheels,
       lutName: var_lutName,
       lutAmountBasisPoints: var_lutAmountBasisPoints,
       updateLut: var_updateLut,
@@ -13618,6 +13648,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.curveGreen, serializer);
     sse_encode_String(self.curveBlue, serializer);
     sse_encode_bool(self.updateCurves, serializer);
+    sse_encode_i_16(self.wheelShadowsBlueAmber, serializer);
+    sse_encode_i_16(self.wheelShadowsGreenMagenta, serializer);
+    sse_encode_i_16(self.wheelShadowsLumaCodes, serializer);
+    sse_encode_i_16(self.wheelMidtonesBlueAmber, serializer);
+    sse_encode_i_16(self.wheelMidtonesGreenMagenta, serializer);
+    sse_encode_i_16(self.wheelMidtonesLumaCodes, serializer);
+    sse_encode_i_16(self.wheelHighlightsBlueAmber, serializer);
+    sse_encode_i_16(self.wheelHighlightsGreenMagenta, serializer);
+    sse_encode_i_16(self.wheelHighlightsLumaCodes, serializer);
+    sse_encode_bool(self.updateWheels, serializer);
     sse_encode_String(self.lutName, serializer);
     sse_encode_u_16(self.lutAmountBasisPoints, serializer);
     sse_encode_bool(self.updateLut, serializer);

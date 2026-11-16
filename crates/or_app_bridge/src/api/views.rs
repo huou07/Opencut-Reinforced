@@ -593,6 +593,22 @@ pub struct ProjectTimelineVisualSettingsView {
     /// Whether an update writes the curve set at all, so a caller that only
     /// moves a crop does not blank a grade it never meant to touch.
     pub update_curves: bool,
+    /// Shadow, midtone and highlight wheels, two axes each plus a brightness
+    /// slider. Nine plain numbers rather than a nested type: the caller numbers
+    /// its fields the same way, and a nested view would add a layer to the
+    /// generated bindings for no reader's benefit.
+    pub wheel_shadows_blue_amber: i16,
+    pub wheel_shadows_green_magenta: i16,
+    pub wheel_shadows_luma_codes: i16,
+    pub wheel_midtones_blue_amber: i16,
+    pub wheel_midtones_green_magenta: i16,
+    pub wheel_midtones_luma_codes: i16,
+    pub wheel_highlights_blue_amber: i16,
+    pub wheel_highlights_green_magenta: i16,
+    pub wheel_highlights_luma_codes: i16,
+    /// Whether an update writes the wheels at all, so a caller that only moves a
+    /// crop does not blank a grade it never meant to touch.
+    pub update_wheels: bool,
     /// The lookup table this clip names, empty for none, and how much of it.
     pub lut_name: String,
     pub lut_amount_basis_points: u16,

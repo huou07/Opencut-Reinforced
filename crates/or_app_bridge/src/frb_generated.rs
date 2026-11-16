@@ -8789,6 +8789,16 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
         let mut var_curveGreen = <String>::sse_decode(deserializer);
         let mut var_curveBlue = <String>::sse_decode(deserializer);
         let mut var_updateCurves = <bool>::sse_decode(deserializer);
+        let mut var_wheelShadowsBlueAmber = <i16>::sse_decode(deserializer);
+        let mut var_wheelShadowsGreenMagenta = <i16>::sse_decode(deserializer);
+        let mut var_wheelShadowsLumaCodes = <i16>::sse_decode(deserializer);
+        let mut var_wheelMidtonesBlueAmber = <i16>::sse_decode(deserializer);
+        let mut var_wheelMidtonesGreenMagenta = <i16>::sse_decode(deserializer);
+        let mut var_wheelMidtonesLumaCodes = <i16>::sse_decode(deserializer);
+        let mut var_wheelHighlightsBlueAmber = <i16>::sse_decode(deserializer);
+        let mut var_wheelHighlightsGreenMagenta = <i16>::sse_decode(deserializer);
+        let mut var_wheelHighlightsLumaCodes = <i16>::sse_decode(deserializer);
+        let mut var_updateWheels = <bool>::sse_decode(deserializer);
         let mut var_lutName = <String>::sse_decode(deserializer);
         let mut var_lutAmountBasisPoints = <u16>::sse_decode(deserializer);
         let mut var_updateLut = <bool>::sse_decode(deserializer);
@@ -8868,6 +8878,16 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
             curve_green: var_curveGreen,
             curve_blue: var_curveBlue,
             update_curves: var_updateCurves,
+            wheel_shadows_blue_amber: var_wheelShadowsBlueAmber,
+            wheel_shadows_green_magenta: var_wheelShadowsGreenMagenta,
+            wheel_shadows_luma_codes: var_wheelShadowsLumaCodes,
+            wheel_midtones_blue_amber: var_wheelMidtonesBlueAmber,
+            wheel_midtones_green_magenta: var_wheelMidtonesGreenMagenta,
+            wheel_midtones_luma_codes: var_wheelMidtonesLumaCodes,
+            wheel_highlights_blue_amber: var_wheelHighlightsBlueAmber,
+            wheel_highlights_green_magenta: var_wheelHighlightsGreenMagenta,
+            wheel_highlights_luma_codes: var_wheelHighlightsLumaCodes,
+            update_wheels: var_updateWheels,
             lut_name: var_lutName,
             lut_amount_basis_points: var_lutAmountBasisPoints,
             update_lut: var_updateLut,
@@ -11746,6 +11766,26 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineVisualS
             self.curve_green.into_into_dart().into_dart(),
             self.curve_blue.into_into_dart().into_dart(),
             self.update_curves.into_into_dart().into_dart(),
+            self.wheel_shadows_blue_amber.into_into_dart().into_dart(),
+            self.wheel_shadows_green_magenta
+                .into_into_dart()
+                .into_dart(),
+            self.wheel_shadows_luma_codes.into_into_dart().into_dart(),
+            self.wheel_midtones_blue_amber.into_into_dart().into_dart(),
+            self.wheel_midtones_green_magenta
+                .into_into_dart()
+                .into_dart(),
+            self.wheel_midtones_luma_codes.into_into_dart().into_dart(),
+            self.wheel_highlights_blue_amber
+                .into_into_dart()
+                .into_dart(),
+            self.wheel_highlights_green_magenta
+                .into_into_dart()
+                .into_dart(),
+            self.wheel_highlights_luma_codes
+                .into_into_dart()
+                .into_dart(),
+            self.update_wheels.into_into_dart().into_dart(),
             self.lut_name.into_into_dart().into_dart(),
             self.lut_amount_basis_points.into_into_dart().into_dart(),
             self.update_lut.into_into_dart().into_dart(),
@@ -13756,6 +13796,16 @@ impl SseEncode for crate::api::views::ProjectTimelineVisualSettingsView {
         <String>::sse_encode(self.curve_green, serializer);
         <String>::sse_encode(self.curve_blue, serializer);
         <bool>::sse_encode(self.update_curves, serializer);
+        <i16>::sse_encode(self.wheel_shadows_blue_amber, serializer);
+        <i16>::sse_encode(self.wheel_shadows_green_magenta, serializer);
+        <i16>::sse_encode(self.wheel_shadows_luma_codes, serializer);
+        <i16>::sse_encode(self.wheel_midtones_blue_amber, serializer);
+        <i16>::sse_encode(self.wheel_midtones_green_magenta, serializer);
+        <i16>::sse_encode(self.wheel_midtones_luma_codes, serializer);
+        <i16>::sse_encode(self.wheel_highlights_blue_amber, serializer);
+        <i16>::sse_encode(self.wheel_highlights_green_magenta, serializer);
+        <i16>::sse_encode(self.wheel_highlights_luma_codes, serializer);
+        <bool>::sse_encode(self.update_wheels, serializer);
         <String>::sse_encode(self.lut_name, serializer);
         <u16>::sse_encode(self.lut_amount_basis_points, serializer);
         <bool>::sse_encode(self.update_lut, serializer);

@@ -793,6 +793,16 @@ class ProjectTimelineVisualSettings {
     this.curveGreen = '',
     this.curveBlue = '',
     this.updateCurves = false,
+    this.wheelShadowsBlueAmber = 0,
+    this.wheelShadowsGreenMagenta = 0,
+    this.wheelShadowsLumaCodes = 0,
+    this.wheelMidtonesBlueAmber = 0,
+    this.wheelMidtonesGreenMagenta = 0,
+    this.wheelMidtonesLumaCodes = 0,
+    this.wheelHighlightsBlueAmber = 0,
+    this.wheelHighlightsGreenMagenta = 0,
+    this.wheelHighlightsLumaCodes = 0,
+    this.updateWheels = false,
     this.lutName = '',
     this.lutAmountBasisPoints = 10000,
     this.updateLut = false,
@@ -808,6 +818,9 @@ class ProjectTimelineVisualSettings {
     // Reset also drops a lookup table: it is the clip's grade, and a Reset that
     // leaves a table applied is the same defect as a Reset that leaves a curve.
     updateLut: true,
+    // The same for the three wheels: all nine numbers are zero above, and
+    // `updateWheels` is what makes the engine write them.
+    updateWheels: true,
     xMilliCanvas: 0,
     yMilliCanvas: 0,
     scaleXMilli: 1000,
@@ -887,6 +900,23 @@ class ProjectTimelineVisualSettings {
   /// Whether this update writes the curve set, so a caller that only moves a
   /// clip does not blank a grade it never mentioned.
   final bool updateCurves;
+
+  /// Shadow, midtone and highlight wheels: two colour axes and a brightness
+  /// slider each, in the units the engine stores. Nine plain numbers so a
+  /// caller that moves one wheel cannot accidentally reshuffle the others.
+  final int wheelShadowsBlueAmber;
+  final int wheelShadowsGreenMagenta;
+  final int wheelShadowsLumaCodes;
+  final int wheelMidtonesBlueAmber;
+  final int wheelMidtonesGreenMagenta;
+  final int wheelMidtonesLumaCodes;
+  final int wheelHighlightsBlueAmber;
+  final int wheelHighlightsGreenMagenta;
+  final int wheelHighlightsLumaCodes;
+
+  /// Whether this update writes the wheels, so a caller editing a crop does not
+  /// clear a grade it never mentioned.
+  final bool updateWheels;
 
   /// The lookup table this clip names, empty for none, and how much of it.
   final String lutName;

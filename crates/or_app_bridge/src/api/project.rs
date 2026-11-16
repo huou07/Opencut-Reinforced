@@ -2355,6 +2355,7 @@ pub(crate) fn text_clip_content(
 }
 
 pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimelineVisualSettingsView {
+    let wheels = settings.wheels.as_ref();
     let mut brightness_amount_milli = 0;
     let mut contrast_amount_milli = 1_000;
     let mut saturation_amount_milli = 1_000;
@@ -2448,6 +2449,16 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
             .chroma_key
             .map_or(5_000, |key| key.spill_basis_points),
         update_chroma_key: false,
+        wheel_shadows_blue_amber: wheels.map_or(0, |wheels| wheels.shadows.blue_amber),
+        wheel_shadows_green_magenta: wheels.map_or(0, |wheels| wheels.shadows.green_magenta),
+        wheel_shadows_luma_codes: wheels.map_or(0, |wheels| wheels.shadows.luma_codes),
+        wheel_midtones_blue_amber: wheels.map_or(0, |wheels| wheels.midtones.blue_amber),
+        wheel_midtones_green_magenta: wheels.map_or(0, |wheels| wheels.midtones.green_magenta),
+        wheel_midtones_luma_codes: wheels.map_or(0, |wheels| wheels.midtones.luma_codes),
+        wheel_highlights_blue_amber: wheels.map_or(0, |wheels| wheels.highlights.blue_amber),
+        wheel_highlights_green_magenta: wheels.map_or(0, |wheels| wheels.highlights.green_magenta),
+        wheel_highlights_luma_codes: wheels.map_or(0, |wheels| wheels.highlights.luma_codes),
+        update_wheels: false,
         lut_name: settings
             .lut
             .as_ref()

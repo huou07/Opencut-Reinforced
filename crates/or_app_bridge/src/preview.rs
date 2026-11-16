@@ -1680,10 +1680,14 @@ mod desktop {
                                 clip.bypassed,
                                 &transitions,
                                 frame_scale,
-                                live_curves,
-                                clip.lut
-                                    .as_ref()
-                                    .map(|(lut, amount)| (lut.as_ref(), *amount)),
+                                or_render::GradeControls {
+                                    wheels: clip.wheels.as_ref(),
+                                    curves: live_curves,
+                                    lut: clip
+                                        .lut
+                                        .as_ref()
+                                        .map(|(lut, amount)| (lut.as_ref(), *amount)),
+                                },
                             )
                             .map_err(|error| {
                                 PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
@@ -1808,10 +1812,14 @@ mod desktop {
                     .lut
                     .as_ref()
                     .map(|(lut, amount)| (lut.as_ref(), *amount));
+                let grade = or_render::GradeControls {
+                    wheels: clip.wheels.as_ref(),
+                    curves,
+                    lut,
+                };
                 let processed = if clip.effects.is_empty()
                     && transitions.is_empty()
-                    && curves.is_none()
-                    && lut.is_none()
+                    && !grade.changes_the_picture()
                 {
                     (pixels, Some(rasterized.id), ink)
                 } else {
@@ -1823,8 +1831,7 @@ mod desktop {
                         clip.bypassed,
                         &transitions,
                         text_scale,
-                        curves,
-                        lut,
+                        grade,
                     )
                     .map_err(|error| {
                         PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
@@ -2272,6 +2279,10 @@ mod desktop {
                 .as_ref()
                 .is_some_and(|curves| !curves.is_identity())
             || clip.lut.as_ref().is_some_and(|(_, amount)| *amount > 0)
+            || clip
+                .wheels
+                .as_ref()
+                .is_some_and(|wheels| !wheels.is_neutral())
     }
 
     fn clip_covers_output(clip: &VideoClip) -> bool {
@@ -2304,6 +2315,13 @@ mod desktop {
                 .curves
                 .as_ref()
                 .is_none_or(or_core::ToneCurves::is_identity)
+            // The wheels shift colour by zone, which a copy cannot do. Fifth
+            // time this class has appeared: a new per-layer decision is not
+            // implemented until every shortcut has been asked about it.
+            && clip
+                .wheels
+                .as_ref()
+                .is_none_or(or_core::ColourWheels::is_neutral)
             // Keyframes move the transform and opacity away from the static
             // values this test just checked, so an animated clip is not the
             // untransformed full-canvas picture the direct path returns. Without
@@ -2473,6 +2491,7 @@ mod desktop {
                 mask: None,
                 chroma_key: None,
                 curves: None,
+                wheels: None,
                 lut: None,
                 animation: ClipAnimation::default(),
                 effects: Vec::new(),
@@ -2586,6 +2605,39 @@ mod desktop {
         }
 
         #[test]
+        fn a_wheel_graded_layer_never_takes_the_direct_path() {
+            // Both shortcuts return the source frame untouched, so a clip carrying
+            // a wheel would export without its grade while the panel named it.
+            // The fifth time this shape has appeared: a new per-layer decision is
+            // not implemented until every shortcut has been asked about it.
+            use or_core::{ColourWheel, ColourWheels};
+            let mut clip = video_clip(BlendMode::Normal);
+            clip.wheels = Some(ColourWheels {
+                highlights: ColourWheel {
+                    blue_amber: 4_000,
+                    green_magenta: 0,
+                    luma_codes: 0,
+                },
+                ..ColourWheels::NEUTRAL
+            });
+            assert!(
+                !clip_covers_output(&clip),
+                "a graded clip would skip the processor and draw the source"
+            );
+            assert!(
+                rgba_frame_needs_processing(&clip, &[]),
+                "a graded clip with no effects still has work to do"
+            );
+            // A neutral set is the identity and must keep the fast path, or every
+            // clip that ever opened the grading panel would pay for the copy.
+            clip.wheels = Some(ColourWheels::NEUTRAL);
+            assert!(clip_covers_output(&clip));
+            assert!(!rgba_frame_needs_processing(&clip, &[]));
+            clip.wheels = None;
+            assert!(clip_covers_output(&clip));
+        }
+
+        #[test]
         fn a_blended_layer_never_takes_the_direct_path() {
             for mode in BlendMode::ALL {
                 if mode == BlendMode::Normal {
@@ -2639,6 +2691,7 @@ mod desktop {
                     mask: None,
                     chroma_key: None,
                     curves: None,
+                    wheels: None,
                     lut: None,
                     animation: ClipAnimation::default(),
                     effects: Vec::new(),
@@ -2706,6 +2759,7 @@ mod desktop {
                 mask: None,
                 chroma_key: None,
                 curves: None,
+                wheels: None,
                 lut: None,
                 animation: ClipAnimation::default(),
                 effects: Vec::new(),
@@ -2727,6 +2781,7 @@ mod desktop {
                 mask: None,
                 chroma_key: None,
                 curves: None,
+                wheels: None,
                 lut: None,
                 animation: ClipAnimation::default(),
                 effects: Vec::new(),
@@ -2829,6 +2884,8 @@ mod desktop {
         /// Tone curves shaped for this layer, applied after the effect stack and
         /// before any transition blends.
         curves: Option<or_core::ToneCurves>,
+        /// Shadow, midtone and highlight wheels for this layer.
+        wheels: Option<or_core::ColourWheels>,
         /// A lookup table applied to this layer, and how much of it.
         lut: Option<(std::sync::Arc<or_core::Lut>, u16)>,
         animation: ClipAnimation,
@@ -2914,6 +2971,7 @@ mod desktop {
         pub(super) mask: Option<Mask>,
         pub(super) chroma_key: Option<ChromaKey>,
         pub(super) curves: Option<or_core::ToneCurves>,
+        pub(super) wheels: Option<or_core::ColourWheels>,
         pub(super) lut: Option<(std::sync::Arc<or_core::Lut>, u16)>,
         pub(super) animation: ClipAnimation,
         pub(super) effects: Vec<EffectReference>,
@@ -3301,6 +3359,7 @@ mod desktop {
                     mask: settings.mask,
                     chroma_key: settings.chroma_key,
                     curves: settings.curves,
+                    wheels: settings.wheels,
                     lut: resolve_lut(lut_tables, settings.lut.as_ref()),
                     animation: settings.animation,
                     effects: settings.effects,
@@ -3354,6 +3413,7 @@ mod desktop {
                     mask: settings.mask,
                     chroma_key: settings.chroma_key,
                     curves: settings.curves,
+                    wheels: settings.wheels,
                     lut: resolve_lut(lut_tables, settings.lut.as_ref()),
                     animation: settings.animation,
                     effects: settings.effects,
@@ -5945,6 +6005,7 @@ mod desktop {
                 mask: None,
                 chroma_key: None,
                 curves: None,
+                wheels: None,
                 lut: None,
                 animation: ClipAnimation::default(),
                 effects,
@@ -6935,6 +6996,7 @@ mod desktop {
                     mask: None,
                     chroma_key: None,
                     curves: None,
+                    wheels: None,
                     lut: None,
                     animation: ClipAnimation::default(),
                     effects: Vec::new(),
@@ -7477,6 +7539,7 @@ mod desktop {
                     mask: None,
                     chroma_key: None,
                     curves: None,
+                    wheels: None,
                     lut: None,
                     animation: ClipAnimation {
                         opacity_basis_points: or_core::KeyframeTrack {
@@ -7865,6 +7928,7 @@ mod desktop {
                     mask: None,
                     chroma_key: None,
                     curves: None,
+                    wheels: None,
                     lut: None,
                     animation: animation.clone(),
                     effects: Vec::new(),
@@ -7885,6 +7949,7 @@ mod desktop {
                         mask: None,
                         chroma_key: None,
                         curves: None,
+                        wheels: None,
                         lut: None,
                         animation: ClipAnimation::default(),
                         effects: Vec::new(),
@@ -8658,6 +8723,7 @@ mod text_scissor_tests {
             mask: None,
             chroma_key: None,
             curves: None,
+            wheels: None,
             lut: None,
             animation: ClipAnimation::default(),
             effects: Vec::<EffectReference>::new(),

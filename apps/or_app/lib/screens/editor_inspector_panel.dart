@@ -298,6 +298,23 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// must not blank a grade it never mentioned.
   bool _updateCurves = false;
 
+  /// The three wheels, held as pairs of axis percentages plus a brightness in
+  /// code levels. Kept apart from [_fields] because a wheel is a pad rather than
+  /// a text field: the pads write here, and the numbers below the pad and the pad
+  /// itself therefore cannot disagree.
+  final Map<String, Offset> _wheelAxes = {
+    'shadows': Offset.zero,
+    'midtones': Offset.zero,
+    'highlights': Offset.zero,
+  };
+  final Map<String, double> _wheelLuma = {
+    'shadows': 0,
+    'midtones': 0,
+    'highlights': 0,
+  };
+  /// Whether the next apply writes the wheels.
+  bool _updateWheels = false;
+
   /// The lookup table the inspector will write, empty for none. A name the
   /// project's folder does not hold is refused by the engine, so this field is
   /// never a grade that silently renders ungraded.
@@ -783,6 +800,22 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _curveGreen = settings.curveGreen;
     _curveBlue = settings.curveBlue;
     _updateCurves = false;
+    _wheelAxes['shadows'] = Offset(
+      settings.wheelShadowsBlueAmber / 10000,
+      settings.wheelShadowsGreenMagenta / 10000,
+    );
+    _wheelAxes['midtones'] = Offset(
+      settings.wheelMidtonesBlueAmber / 10000,
+      settings.wheelMidtonesGreenMagenta / 10000,
+    );
+    _wheelAxes['highlights'] = Offset(
+      settings.wheelHighlightsBlueAmber / 10000,
+      settings.wheelHighlightsGreenMagenta / 10000,
+    );
+    _wheelLuma['shadows'] = settings.wheelShadowsLumaCodes.toDouble();
+    _wheelLuma['midtones'] = settings.wheelMidtonesLumaCodes.toDouble();
+    _wheelLuma['highlights'] = settings.wheelHighlightsLumaCodes.toDouble();
+    _updateWheels = false;
     final key = settings.chromaKey;
     if (key != null) {
       _fields['key_similarity']!.text = _basisPercentLabel(
@@ -952,6 +985,16 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       curveGreen: _curveGreen,
       curveBlue: _curveBlue,
       updateCurves: _updateCurves,
+      wheelShadowsBlueAmber: _wheelAxis('shadows', 0),
+      wheelShadowsGreenMagenta: _wheelAxis('shadows', 1),
+      wheelShadowsLumaCodes: _wheelLumaInteger('shadows'),
+      wheelMidtonesBlueAmber: _wheelAxis('midtones', 0),
+      wheelMidtonesGreenMagenta: _wheelAxis('midtones', 1),
+      wheelMidtonesLumaCodes: _wheelLumaInteger('midtones'),
+      wheelHighlightsBlueAmber: _wheelAxis('highlights', 0),
+      wheelHighlightsGreenMagenta: _wheelAxis('highlights', 1),
+      wheelHighlightsLumaCodes: _wheelLumaInteger('highlights'),
+      updateWheels: _updateWheels,
       lutName: _lutName,
       lutAmountBasisPoints: (_lutPercent * 100).round(),
       updateLut: _updateLut,
@@ -1482,6 +1525,167 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
           _updateCurves = true;
         });
       },
+    );
+  }
+
+  /// One axis of one wheel as the engine's basis points.
+  int _wheelAxis(String zone, int axis) {
+    final handle = _wheelAxes[zone] ?? Offset.zero;
+    final value = axis == 0 ? handle.dx : handle.dy;
+    return (value.clamp(-1.0, 1.0) * 10000).round();
+  }
+
+  int _wheelLumaInteger(String zone) =>
+      (_wheelLuma[zone] ?? 0).round().clamp(-96, 96);
+
+  /// A wheel: a pad whose centre is neutral, plus a brightness slider.
+  ///
+  /// The pad is a gesture, not a text field, because that is what the control
+  /// means — "put the colour here" — and a pair of percentages would be a worse
+  /// way to say the same thing. Every handle position is also written under the
+  /// pad as a number, so a look can be reproduced exactly rather than by eye.
+  /// The wheel pad's side in logical pixels. Constant so a gesture maps to the
+  /// same grade at every window size and in every layout.
+  static const double _wheelSide = 96;
+
+  Widget _wheel(String zone, String label) {
+    final handle = _wheelAxes[zone] ?? Offset.zero;
+    final enabled = !widget.busy && !_saving && !_loading && !widget.trackLocked;
+    final amber = _wheelAxis(zone, 0);
+    final magenta = _wheelAxis(zone, 1);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.tinySize,
+              ),
+            ),
+            const Spacer(),
+            Text(
+              '${(amber / 100).toStringAsFixed(0)} / '
+              '${(magenta / 100).toStringAsFixed(0)}',
+              key: ValueKey('inspector-wheel-$zone-value'),
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.tinySize,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: OrSpacing.x1),
+        LayoutBuilder(
+          builder: (context, _) {
+            // A fixed side rather than one derived from the panel width: the
+            // handle position is what the engine stores, so the distance a
+            // pointer travels has to mean the same thing at every window size.
+            // A pad that grew with its column would make one gesture write a
+            // different grade in the panel and in the narrow layout.
+            const side = _wheelSide;
+            void place(Offset localPosition) {
+              // The pad follows the pointer exactly, so the gesture is a raw
+              // pointer rather than a drag the arena has to arbitrate: inside a
+              // scrolling inspector a vertical drag is contested by the scroll
+              // and the handle would stop following the hand mid-gesture.
+              setState(() {
+                _wheelAxes[zone] = Offset(
+                  (localPosition.dx / (side / 2) - 1.0).clamp(-1.0, 1.0),
+                  (localPosition.dy / (side / 2) - 1.0).clamp(-1.0, 1.0),
+                );
+                _updateWheels = true;
+              });
+            }
+
+            return Align(
+              alignment: Alignment.centerLeft,
+              child: Listener(
+                key: ValueKey('inspector-wheel-$zone-pad'),
+                behavior: HitTestBehavior.opaque,
+                onPointerDown: enabled ? (event) => place(event.localPosition) : null,
+                onPointerMove: enabled ? (event) => place(event.localPosition) : null,
+                child: CustomPaint(
+                  size: Size.square(side),
+                  painter: _WheelPainter(handle: handle, enabled: enabled),
+                ),
+              ),
+            );
+          },
+        ),
+        Slider(
+          key: ValueKey('inspector-wheel-$zone-luma'),
+          value: (_wheelLuma[zone] ?? 0).clamp(-96.0, 96.0),
+          min: -96,
+          max: 96,
+          divisions: 24,
+          label: '${(_wheelLuma[zone] ?? 0).round()}',
+          onChanged: enabled
+              ? (value) => setState(() {
+                  _wheelLuma[zone] = value;
+                  _updateWheels = true;
+                })
+              : null,
+        ),
+      ],
+    );
+  }
+
+  Widget _wheelsSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text(
+              'COLOUR WHEELS',
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.tinySize,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const Spacer(),
+            TextButton(
+              key: const ValueKey('inspector-wheels-neutral'),
+              onPressed: widget.busy || _saving || _loading || widget.trackLocked
+                  ? null
+                  : () {
+                      setState(() {
+                        for (final zone in _wheelAxes.keys.toList()) {
+                          _wheelAxes[zone] = Offset.zero;
+                          _wheelLuma[zone] = 0;
+                        }
+                        _updateWheels = true;
+                      });
+                    },
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: OrSpacing.x1),
+                minimumSize: Size.zero,
+              ),
+              child: const Text('Neutral'),
+            ),
+          ],
+        ),
+        Text(
+          'Shadows, midtones and highlights. Each pad is blue-to-amber across and '
+          'green-to-magenta down; the slider lifts that zone only. The wheels run '
+          'before the curves and the lookup table.',
+          style: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.tinySize,
+          ),
+        ),
+        const SizedBox(height: OrSpacing.x1),
+        _wheel('shadows', 'Shadows'),
+        const SizedBox(height: OrSpacing.x1),
+        _wheel('midtones', 'Midtones'),
+        const SizedBox(height: OrSpacing.x1),
+        _wheel('highlights', 'Highlights'),
+      ],
     );
   }
 
@@ -2660,6 +2864,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                     _maskInvertRow(),
                   ],
                   const SizedBox(height: OrSpacing.x3),
+                  _wheelsSection(),
+                  const SizedBox(height: OrSpacing.x3),
                   Text(
                     'TONE CURVES',
                     style: TextStyle(
@@ -3147,3 +3353,96 @@ const _audioFieldKeys = [
 /// measured 2026-10-20 at 1280x800, "Export Captions" and "Add Caption" were
 /// off-screen. A persistent scrollbar keeps the remaining actions discoverable
 /// and draggable with a pointer.
+/// Draws one colour wheel: a tinted disc, the two axis lines and the handle.
+///
+/// A painter rather than an image, because the wheel has to show its own state —
+/// where the handle is — and an image cannot. The tint is drawn as two crossed
+/// gradients rather than a hue ring: the control is two axes, so a ring would
+/// promise a circular travel it does not have. What a person sees is exactly the
+/// range the engine accepts, and the handle cannot leave the disc because the
+/// gesture clamps it in the same way.
+class _WheelPainter extends CustomPainter {
+  const _WheelPainter({required this.handle, required this.enabled});
+
+  final Offset handle;
+  final bool enabled;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final centre = size.center(Offset.zero);
+    final radius = size.shortestSide / 2;
+    final disc = Path()..addOval(Rect.fromCircle(center: centre, radius: radius));
+    canvas.save();
+    canvas.clipPath(disc);
+    // Blue on the left to amber on the right, then green down to magenta across,
+    // painted over one another so a corner reads as the mixture it produces.
+    canvas.drawRect(
+      Rect.fromCircle(center: centre, radius: radius),
+      Paint()
+        ..shader = LinearGradient(
+          colors: [
+            const Color(0xFF2F6FDB).withValues(alpha: enabled ? 0.55 : 0.25),
+            const Color(0xFF8A8A8A).withValues(alpha: 0.12),
+            const Color(0xFFE0A22F).withValues(alpha: enabled ? 0.55 : 0.25),
+          ],
+        ).createShader(Rect.fromCircle(center: centre, radius: radius)),
+    );
+    canvas.drawRect(
+      Rect.fromCircle(center: centre, radius: radius),
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            const Color(0xFF3FBF6F).withValues(alpha: enabled ? 0.45 : 0.2),
+            const Color(0x00000000),
+            const Color(0xFFBF3FBF).withValues(alpha: enabled ? 0.45 : 0.2),
+          ],
+        ).createShader(Rect.fromCircle(center: centre, radius: radius)),
+    );
+    canvas.restore();
+    canvas.drawCircle(
+      centre,
+      radius,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = OrColors.border,
+    );
+    final axis = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1
+      ..color = OrColors.border.withValues(alpha: 0.6);
+    canvas.drawLine(
+      Offset(centre.dx - radius, centre.dy),
+      Offset(centre.dx + radius, centre.dy),
+      axis,
+    );
+    canvas.drawLine(
+      Offset(centre.dx, centre.dy - radius),
+      Offset(centre.dx, centre.dy + radius),
+      axis,
+    );
+    final position = Offset(
+      centre.dx + handle.dx * radius,
+      centre.dy + handle.dy * radius,
+    );
+    canvas.drawCircle(
+      position,
+      5,
+      Paint()..color = enabled ? OrColors.selection : OrColors.textMuted,
+    );
+    canvas.drawCircle(
+      position,
+      5,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = OrColors.surface,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_WheelPainter oldDelegate) =>
+      oldDelegate.handle != handle || oldDelegate.enabled != enabled;
+}

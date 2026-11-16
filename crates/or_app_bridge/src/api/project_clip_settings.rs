@@ -155,6 +155,36 @@ impl ProjectHostHandle {
             }
             visual.curves = (!curves.is_identity()).then_some(curves);
         }
+        if settings.update_wheels {
+            // The three wheels travel as nine plain numbers rather than as a
+            // nested view, because a wheel is two axes and a slider and the
+            // caller already numbers its fields that way; a nested type would add
+            // a layer to the bindings for no reader's benefit.
+            let wheels = or_core::ColourWheels {
+                shadows: or_core::ColourWheel {
+                    blue_amber: settings.wheel_shadows_blue_amber,
+                    green_magenta: settings.wheel_shadows_green_magenta,
+                    luma_codes: settings.wheel_shadows_luma_codes,
+                },
+                midtones: or_core::ColourWheel {
+                    blue_amber: settings.wheel_midtones_blue_amber,
+                    green_magenta: settings.wheel_midtones_green_magenta,
+                    luma_codes: settings.wheel_midtones_luma_codes,
+                },
+                highlights: or_core::ColourWheel {
+                    blue_amber: settings.wheel_highlights_blue_amber,
+                    green_magenta: settings.wheel_highlights_green_magenta,
+                    luma_codes: settings.wheel_highlights_luma_codes,
+                },
+            };
+            if let Err(error) = wheels.validate() {
+                return action_error(ProjectBridgeError {
+                    code: error.code().to_owned(),
+                    message: error.message().to_owned(),
+                });
+            }
+            visual.wheels = (!wheels.is_neutral()).then_some(wheels);
+        }
         if settings.update_lut {
             // A table is stored beside the project and referenced by name, so a
             // reference to a name the folder does not hold would render ungraded

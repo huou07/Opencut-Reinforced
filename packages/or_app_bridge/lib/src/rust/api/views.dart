@@ -1407,6 +1407,24 @@ class ProjectTimelineVisualSettingsView {
   /// moves a crop does not blank a grade it never meant to touch.
   final bool updateCurves;
 
+  /// Shadow, midtone and highlight wheels, two axes each plus a brightness
+  /// slider. Nine plain numbers rather than a nested type: the caller numbers
+  /// its fields the same way, and a nested view would add a layer to the
+  /// generated bindings for no reader's benefit.
+  final int wheelShadowsBlueAmber;
+  final int wheelShadowsGreenMagenta;
+  final int wheelShadowsLumaCodes;
+  final int wheelMidtonesBlueAmber;
+  final int wheelMidtonesGreenMagenta;
+  final int wheelMidtonesLumaCodes;
+  final int wheelHighlightsBlueAmber;
+  final int wheelHighlightsGreenMagenta;
+  final int wheelHighlightsLumaCodes;
+
+  /// Whether an update writes the wheels at all, so a caller that only moves a
+  /// crop does not blank a grade it never meant to touch.
+  final bool updateWheels;
+
   /// The lookup table this clip names, empty for none, and how much of it.
   final String lutName;
   final int lutAmountBasisPoints;
@@ -1515,6 +1533,16 @@ class ProjectTimelineVisualSettingsView {
     required this.curveGreen,
     required this.curveBlue,
     required this.updateCurves,
+    required this.wheelShadowsBlueAmber,
+    required this.wheelShadowsGreenMagenta,
+    required this.wheelShadowsLumaCodes,
+    required this.wheelMidtonesBlueAmber,
+    required this.wheelMidtonesGreenMagenta,
+    required this.wheelMidtonesLumaCodes,
+    required this.wheelHighlightsBlueAmber,
+    required this.wheelHighlightsGreenMagenta,
+    required this.wheelHighlightsLumaCodes,
+    required this.updateWheels,
     required this.lutName,
     required this.lutAmountBasisPoints,
     required this.updateLut,
@@ -1594,6 +1622,16 @@ class ProjectTimelineVisualSettingsView {
       curveGreen.hashCode ^
       curveBlue.hashCode ^
       updateCurves.hashCode ^
+      wheelShadowsBlueAmber.hashCode ^
+      wheelShadowsGreenMagenta.hashCode ^
+      wheelShadowsLumaCodes.hashCode ^
+      wheelMidtonesBlueAmber.hashCode ^
+      wheelMidtonesGreenMagenta.hashCode ^
+      wheelMidtonesLumaCodes.hashCode ^
+      wheelHighlightsBlueAmber.hashCode ^
+      wheelHighlightsGreenMagenta.hashCode ^
+      wheelHighlightsLumaCodes.hashCode ^
+      updateWheels.hashCode ^
       lutName.hashCode ^
       lutAmountBasisPoints.hashCode ^
       updateLut.hashCode ^
@@ -1675,6 +1713,16 @@ class ProjectTimelineVisualSettingsView {
           curveGreen == other.curveGreen &&
           curveBlue == other.curveBlue &&
           updateCurves == other.updateCurves &&
+          wheelShadowsBlueAmber == other.wheelShadowsBlueAmber &&
+          wheelShadowsGreenMagenta == other.wheelShadowsGreenMagenta &&
+          wheelShadowsLumaCodes == other.wheelShadowsLumaCodes &&
+          wheelMidtonesBlueAmber == other.wheelMidtonesBlueAmber &&
+          wheelMidtonesGreenMagenta == other.wheelMidtonesGreenMagenta &&
+          wheelMidtonesLumaCodes == other.wheelMidtonesLumaCodes &&
+          wheelHighlightsBlueAmber == other.wheelHighlightsBlueAmber &&
+          wheelHighlightsGreenMagenta == other.wheelHighlightsGreenMagenta &&
+          wheelHighlightsLumaCodes == other.wheelHighlightsLumaCodes &&
+          updateWheels == other.updateWheels &&
           lutName == other.lutName &&
           lutAmountBasisPoints == other.lutAmountBasisPoints &&
           updateLut == other.updateLut &&
