@@ -87,7 +87,7 @@ impl ProjectSession {
             return Err(OperationError::new(OperationErrorCode::TimelineTrackLocked));
         }
         let kind = track.kind();
-        let state = track.state();
+        let state = track.state().clone();
         let after_revision = self
             .project_revision()
             .checked_next()
@@ -122,7 +122,9 @@ impl ProjectSession {
         if !arguments.state.is_valid() {
             return Err(OperationError::new(OperationErrorCode::InvalidArguments));
         }
-        let before = self.project.timeline().tracks()[track_index].state();
+        let before = self.project.timeline().tracks()[track_index]
+            .state()
+            .clone();
         if before == arguments.state {
             return Ok(ChangeSet::default());
         }
@@ -134,7 +136,7 @@ impl ProjectSession {
             timeline_change_sets(ProjectChange::TimelineTrackStateChanged {
                 track_id: arguments.track_id,
                 before,
-                after: arguments.state,
+                after: arguments.state.clone(),
             })?;
         self.history
             .undo
@@ -2540,7 +2542,7 @@ pub(super) fn stage_track_history_change(
 ) -> Result<(StagedHistoryChange, ChangeSet), OperationError> {
     let remove = reverse == was_added;
     if remove {
-        ensure_empty_track_at(project, track_id, kind, state, index)?;
+        ensure_empty_track_at(project, track_id, kind, state.clone(), index)?;
         Ok((
             StagedHistoryChange::RemoveTimelineTrack { index },
             ChangeSet::try_single(ProjectChange::TimelineTrackRemoved {
@@ -2556,7 +2558,7 @@ pub(super) fn stage_track_history_change(
             StagedHistoryChange::InsertTimelineTrack {
                 track_id,
                 kind,
-                state,
+                state: state.clone(),
                 index,
             },
             ChangeSet::try_single(ProjectChange::TimelineTrackAdded {
@@ -2657,7 +2659,7 @@ pub(super) fn ensure_empty_track_at(
         Some(track)
             if track.id() == track_id
                 && track.kind() == kind
-                && track.state() == state
+                && track.state() == &state
                 && track.clips().is_empty() =>
         {
             Ok(())
@@ -2680,13 +2682,13 @@ pub(super) fn stage_track_state_history_change(
     } else {
         (before, after)
     };
-    if current != expected {
+    if current != &expected {
         return Err(history_conflict());
     }
     Ok((
         StagedHistoryChange::SetTimelineTrackState {
             track_index,
-            state: target,
+            state: target.clone(),
         },
         ChangeSet::try_single(ProjectChange::TimelineTrackStateChanged {
             track_id,

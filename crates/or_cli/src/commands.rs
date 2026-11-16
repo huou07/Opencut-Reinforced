@@ -702,6 +702,30 @@ fn default_motion_publish_output(attach: &Path, name: &str) -> PathBuf {
     ))
 }
 
+/// Reads one track's state through the attached session.
+///
+/// A track command that touches one field must start from the state the project
+/// holds, not from the flags on the command line: a `set-track-state` that carried
+/// only the fader once erased the effect stack, and one that carried only the
+/// stack would erase the fader. Reading first makes every field the command does
+/// not mention keep its value.
+fn timeline_track_state(
+    path: &Path,
+    attached: bool,
+    track_id: TrackId,
+    json: bool,
+) -> Result<TrackState, CliError> {
+    let result = timeline_query(path, attached, "timeline.tracks", json!({}), json)?;
+    let tracks = result
+        .timeline_tracks_v2
+        .ok_or_else(|| CliError::operation_message(json, "timeline.tracks returned no tracks"))?;
+    tracks
+        .into_iter()
+        .find(|track| track.track_id == track_id)
+        .map(|track| track.state)
+        .ok_or_else(|| CliError::usage(json, "the track is not on that timeline"))
+}
+
 fn first_editable_video_track(
     attach: &Path,
     client: &LocalIpcClient,
@@ -4137,12 +4161,65 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--solo",
                     "--gain",
                     "--pan",
+                    "--brightness",
+                    "--contrast",
+                    "--saturation",
+                    "--blur-radius",
                 ],
-                &[],
+                // The effect stack flags: naming a track's grade must not require
+                // rewriting the whole state, and clearing it must be one word.
+                &["--clear-effects"],
                 json,
             )?;
             let (path, attached) = media_project_path(&options, json)?;
             let track_id = parse_track_id(&required_name(&options, "--track", json)?, json)?;
+            let existing = timeline_track_state(&path, attached, track_id, json)?;
+            let mut effects = if options.flag("--clear-effects") {
+                Vec::new()
+            } else {
+                existing.effects().to_vec()
+            };
+            let mut bypassed = if options.flag("--clear-effects") {
+                0
+            } else {
+                existing.bypassed()
+            };
+            if let Some(value) = optional_i16(&options, "--brightness", json)? {
+                upsert_effect(
+                    &mut effects,
+                    &mut bypassed,
+                    EffectReference::Brightness {
+                        amount_milli: value,
+                    },
+                );
+            }
+            if let Some(value) = optional_u16(&options, "--contrast", json)? {
+                upsert_effect(
+                    &mut effects,
+                    &mut bypassed,
+                    EffectReference::Contrast {
+                        amount_milli: value,
+                    },
+                );
+            }
+            if let Some(value) = optional_u16(&options, "--saturation", json)? {
+                upsert_effect(
+                    &mut effects,
+                    &mut bypassed,
+                    EffectReference::Saturation {
+                        amount_milli: value,
+                    },
+                );
+            }
+            if let Some(value) = optional_u32(&options, "--blur-radius", json)? {
+                upsert_effect(
+                    &mut effects,
+                    &mut bypassed,
+                    EffectReference::GaussianBlur {
+                        radius_milli: value,
+                    },
+                );
+            }
             let state = TrackState::new(
                 required_bool(&options, "--locked", json)?,
                 required_bool(&options, "--visible", json)?,
@@ -4152,7 +4229,8 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             .with_mix(
                 optional_i32(&options, "--gain", json)?.unwrap_or(0),
                 optional_i16(&options, "--pan", json)?.unwrap_or(0),
-            );
+            )
+            .with_effects(effects, bypassed);
             let result = timeline_mutation(
                 &path,
                 attached,

@@ -1606,7 +1606,7 @@ impl From<&ProjectDocument> for ProjectFileV8 {
                         .map(|track| TimelineTrackV6 {
                             id: track.id(),
                             kind: track.kind(),
-                            state: track.state(),
+                            state: track.state().clone(),
                             clips: track
                                 .clips()
                                 .iter()
@@ -1665,7 +1665,7 @@ impl From<&ProjectDocument> for ProjectFileV11 {
                         .map(|track| TimelineTrackV6 {
                             id: track.id(),
                             kind: track.kind(),
-                            state: track.state(),
+                            state: track.state().clone(),
                             clips: track
                                 .clips()
                                 .iter()
@@ -2602,7 +2602,7 @@ mod tests {
         assert_eq!(migrated.media_items()[0].id(), media_id);
         let track = &migrated.timeline().tracks()[0];
         let clip = &track.clips()[0];
-        assert_eq!(track.state(), TrackState::DEFAULT);
+        assert_eq!(track.state(), &TrackState::DEFAULT);
         assert_eq!(clip.id(), clip_id);
         assert_eq!(clip.timeline_start(), RationalTime::new(2, 3).unwrap());
         assert_eq!(clip.timeline_duration(), source_range.duration());

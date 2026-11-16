@@ -140,7 +140,7 @@ impl TrackKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrackState {
     locked: bool,
@@ -158,6 +158,19 @@ pub struct TrackState {
     /// Where this track sits in the stereo field, −10 000..=10 000 basis points.
     #[serde(default, skip_serializing_if = "is_zero_i16")]
     pan_basis_points: i16,
+    /// Effects applied to everything this track draws, before it composites.
+    ///
+    /// A track effect is not a clip effect written once per clip: a grade that
+    /// belongs to the track applies to every clip on it, including ones inserted
+    /// later, and moving a clip between tracks moves it in or out of the grade.
+    /// Empty when absent, so a project written before track effects opens with
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    effects: Vec<EffectReference>,
+    /// Which of this track's effects are bypassed, one bit per entry of
+    /// `effects`. Same representation as a clip's stack, so the two read alike.
+    #[serde(default, skip_serializing_if = "is_empty_effect_bypass")]
+    bypassed: u32,
 }
 
 impl TrackState {
@@ -166,6 +179,8 @@ impl TrackState {
         visible: true,
         muted: false,
         solo: false,
+        effects: Vec::new(),
+        bypassed: 0,
         gain_millidecibels: 0,
         pan_basis_points: 0,
     };
@@ -178,6 +193,8 @@ impl TrackState {
             solo,
             gain_millidecibels: 0,
             pan_basis_points: 0,
+            effects: Vec::new(),
+            bypassed: 0,
         }
     }
 
@@ -189,11 +206,26 @@ impl TrackState {
         self
     }
 
-    pub const fn gain_millidecibels(self) -> i32 {
+    /// Replaces this track's effect stack.
+    pub fn with_effects(mut self, effects: Vec<EffectReference>, bypassed: u32) -> Self {
+        self.effects = effects;
+        self.bypassed = bypassed;
+        self
+    }
+
+    pub fn effects(&self) -> &[EffectReference] {
+        &self.effects
+    }
+
+    pub const fn bypassed(&self) -> u32 {
+        self.bypassed
+    }
+
+    pub const fn gain_millidecibels(&self) -> i32 {
         self.gain_millidecibels
     }
 
-    pub const fn pan_basis_points(self) -> i16 {
+    pub const fn pan_basis_points(&self) -> i16 {
         self.pan_basis_points
     }
 
@@ -204,25 +236,36 @@ impl TrackState {
     /// outside either is refused rather than clamped: the caller asked for
     /// something that cannot be played, and silently playing something else is
     /// how a mix stops matching what the screen says.
-    pub fn is_valid(self) -> bool {
+    /// Whether this track's mixer and effect settings are inside their bounds.
+    ///
+    /// Takes `&self` because a state is no longer `Copy`: its effect stack holds a
+    /// list, and a validation that consumed the value would force every caller to
+    /// clone before asking a question about it.
+    pub fn is_valid(&self) -> bool {
         (MIN_AUDIO_GAIN_MILLIDECIBELS..=MAX_AUDIO_GAIN_MILLIDECIBELS)
             .contains(&self.gain_millidecibels)
             && (-10_000..=10_000).contains(&self.pan_basis_points)
+            && self.effects.len() <= MAX_CLIP_EFFECTS
+            && self.effects.iter().all(|effect| effect.is_valid())
+            // A bit that names no effect is a stale bypass from an earlier stack;
+            // it would silently apply to whatever lands in that slot. The clip
+            // stack refuses this and a track stack must refuse it the same way.
+            && self.bypassed >> self.effects.len() == 0
     }
 
-    pub const fn locked(self) -> bool {
+    pub const fn locked(&self) -> bool {
         self.locked
     }
 
-    pub const fn visible(self) -> bool {
+    pub const fn visible(&self) -> bool {
         self.visible
     }
 
-    pub const fn muted(self) -> bool {
+    pub const fn muted(&self) -> bool {
         self.muted
     }
 
-    pub const fn solo(self) -> bool {
+    pub const fn solo(&self) -> bool {
         self.solo
     }
 }
@@ -2442,8 +2485,13 @@ impl TimelineTrack {
         self.kind
     }
 
-    pub const fn state(&self) -> TrackState {
-        self.state
+    /// This track's state.
+    ///
+    /// Borrowed rather than returned by value: the state carries an effect stack,
+    /// and a `const fn` that moved it out would force a clone at every call site
+    /// that only reads a flag.
+    pub const fn state(&self) -> &TrackState {
+        &self.state
     }
 
     pub fn clips(&self) -> &[TimelineClip] {
@@ -3474,19 +3522,19 @@ mod tests {
             TimelineTrack::from_parts_with_state_for_codec(
                 text_track_id,
                 TrackKind::Text,
-                text_state,
+                text_state.clone(),
                 vec![text_clip],
             ),
             TimelineTrack::from_parts_with_state_for_codec(
                 caption_track_id,
                 TrackKind::Caption,
-                caption_state,
+                caption_state.clone(),
                 vec![caption_clip],
             ),
             TimelineTrack::from_parts_with_state_for_codec(
                 audio_track_id,
                 TrackKind::Audio,
-                audio_state,
+                audio_state.clone(),
                 vec![],
             ),
         ]);
@@ -3503,9 +3551,9 @@ mod tests {
             timeline.track_enabled_for_evaluation(audio_track_id),
             Some(true)
         );
-        assert_eq!(timeline.tracks()[0].state(), text_state);
-        assert_eq!(timeline.tracks()[1].state(), caption_state);
-        assert_eq!(timeline.tracks()[2].state(), audio_state);
+        assert_eq!(timeline.tracks()[0].state(), &text_state);
+        assert_eq!(timeline.tracks()[1].state(), &caption_state);
+        assert_eq!(timeline.tracks()[2].state(), &audio_state);
 
         let mismatched = TimelineClip::from_content_for_codec(
             ClipId::from_str("66666666-6666-4666-8666-666666666666").unwrap(),

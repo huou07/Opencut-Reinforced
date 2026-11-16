@@ -1762,7 +1762,13 @@ mod desktop {
                                             canvas.width(),
                                         )
                                     });
-                            let pixels = or_render::process_visual_rgba_fully_graded(
+                            // Clip stack first, then the track's, because the
+                            // track is downstream: a clip grade shapes its own
+                            // picture and the track grade shapes what the track
+                            // sends on. One call with the two stacks concatenated
+                            // would run them in that order by accident of layout;
+                            // two calls say so.
+                            let clip_grade = or_render::process_visual_rgba_fully_graded(
                                 rgba.descriptor().width(),
                                 rgba.descriptor().height(),
                                 rgba.pixels(),
@@ -1782,6 +1788,22 @@ mod desktop {
                             .map_err(|error| {
                                 PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
                             })?;
+                            let pixels = if live_track_effects(clip) == 0 {
+                                clip_grade
+                            } else {
+                                or_render::process_visual_rgba_bypassed(
+                                    rgba.descriptor().width(),
+                                    rgba.descriptor().height(),
+                                    &clip_grade,
+                                    &clip.track_effects,
+                                    clip.track_bypassed,
+                                    &[],
+                                    or_render::RenderScale::UNITY,
+                                )
+                                .map_err(|error| {
+                                    PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
+                                })?
+                            };
                             processed_bytes = processed_bytes
                                 .checked_add(pixels.len())
                                 .filter(|bytes| *bytes <= MAX_VISUAL_PROCESS_BYTES)
@@ -2470,6 +2492,10 @@ mod desktop {
     /// frame sitting unchanged under a curve that maps 40 to 67.
     fn rgba_frame_needs_processing(clip: &VideoClip, transitions: &[VisualTransition]) -> bool {
         !clip.effects.is_empty()
+            // A track grade is a per-layer decision too. Eighth time this shortcut
+            // has had to be asked about a new decision: a clip with no effects of
+            // its own but a graded track must still go through the processor.
+            || live_track_effects(clip) != 0
             || !transitions.is_empty()
             || clip
                 .curves
@@ -2480,6 +2506,18 @@ mod desktop {
                 .wheels
                 .as_ref()
                 .is_some_and(|wheels| !wheels.is_neutral())
+    }
+
+    /// How many of a clip's track effects are switched on.
+    ///
+    /// A bypassed entry keeps its place and its parameters but does not run, so
+    /// the count is what decides whether the processor is needed at all.
+    fn live_track_effects(clip: &VideoClip) -> usize {
+        clip.track_effects
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| clip.track_bypassed & (1 << index) == 0)
+            .count()
     }
 
     /// Whether a clip can put sound into the mix.
@@ -2538,6 +2576,12 @@ mod desktop {
                 .wheels
                 .as_ref()
                 .is_none_or(or_core::ColourWheels::is_neutral)
+            // A graded track grades this layer, and the direct path returns the
+            // decoded source without ever reaching the processor. Eighth time
+            // this class has appeared, and the first time the decision lives on
+            // the track rather than the clip — which is exactly why the shortcut
+            // had to be asked again rather than reused.
+            && live_track_effects(clip) == 0
             // Keyframes move the transform and opacity away from the static
             // values this test just checked, so an animated clip is not the
             // untransformed full-canvas picture the direct path returns. Without
@@ -2719,7 +2763,29 @@ mod desktop {
                 transition_in: None,
                 transition_out: None,
                 adjustment: false,
+                track_effects: Vec::new(),
+                track_bypassed: 0,
             }
+        }
+
+        #[test]
+        fn a_track_graded_layer_never_takes_the_direct_path() {
+            let mut clip = video_clip(BlendMode::Normal);
+            assert!(
+                clip_covers_output(&clip),
+                "the control: a plain clip keeps the fast path"
+            );
+            clip.track_effects = vec![EffectReference::Brightness { amount_milli: 200 }];
+            assert!(
+                !clip_covers_output(&clip),
+                "a graded track must not be handed back as its decoded source"
+            );
+            assert!(rgba_frame_needs_processing(&clip, &[]));
+            // A bypassed track effect draws exactly what no effect draws, so the
+            // shortcut is legal again — the same rule a clip's own stack follows.
+            clip.track_bypassed = 1;
+            assert!(clip_covers_output(&clip));
+            assert!(!rgba_frame_needs_processing(&clip, &[]));
         }
 
         #[test]
@@ -2920,6 +2986,8 @@ mod desktop {
                     transition_in: None,
                     transition_out: None,
                     adjustment: false,
+                    track_effects: Vec::new(),
+                    track_bypassed: 0,
                 }],
                 text_clips: Vec::new(),
                 audio_clips: Vec::new(),
@@ -2990,6 +3058,8 @@ mod desktop {
                 transition_in: None,
                 transition_out: None,
                 adjustment: false,
+                track_effects: Vec::new(),
+                track_bypassed: 0,
             });
             assert!(direct_video_clip_at(&program, middle, (1920, 1080)).is_none());
             program.video_clips.pop();
@@ -3123,6 +3193,19 @@ mod desktop {
         /// one. It still decodes nothing — an adjustment layer has no source — and
         /// the renderer turns it into a stack boundary.
         adjustment: bool,
+        /// Effects belonging to this clip's TRACK, applied after the clip's own
+        /// stack.
+        ///
+        /// A track holds non-overlapping clips, so at any instant the track draws
+        /// exactly one layer and grading that layer is grading the track. That is
+        /// why a track effect needs no stack boundary of its own: it lands on the
+        /// single layer the track contributes. Track effects run **after** clip
+        /// effects because the track is downstream of the clip — a clip grade
+        /// shapes its own picture, and the track grade shapes what the track
+        /// sends on.
+        track_effects: Vec<EffectReference>,
+        /// Which of `track_effects` are bypassed.
+        track_bypassed: u32,
     }
 
     /// Whether a layer asks the decoder for NV12 planes.
@@ -3524,6 +3607,8 @@ mod desktop {
                     &media_with_audio,
                     &media_packed_rgb,
                     &lut_tables,
+                    track.state.effects(),
+                    track.state.bypassed(),
                 )?;
             }
         }
@@ -3614,6 +3699,8 @@ mod desktop {
         media_with_audio: &HashSet<MediaId>,
         media_packed_rgb: &HashSet<MediaId>,
         lut_tables: &HashMap<String, std::sync::Arc<or_core::Lut>>,
+        track_effects: &[EffectReference],
+        track_bypassed: u32,
     ) -> Result<(), PreviewError> {
         let end = clip
             .timeline_start
@@ -3696,6 +3783,8 @@ mod desktop {
                     transition_in: settings.transition_in,
                     transition_out: settings.transition_out,
                     adjustment: settings.adjustment,
+                    track_effects: track_effects.to_vec(),
+                    track_bypassed,
                 });
                 // A video clip's own audio is mixed like an audio clip's, using
                 // the settings stored on the visual clip — unless the clip plays
@@ -6490,6 +6579,8 @@ mod desktop {
                 transition_in: None,
                 transition_out: None,
                 adjustment: false,
+                track_effects: Vec::new(),
+                track_bypassed: 0,
             };
             let stack = vec![
                 EffectReference::Brightness { amount_milli: 200 },
@@ -6727,15 +6818,15 @@ mod desktop {
             assert_eq!(both.audio_clips.len(), 1, "the video soundtrack is mixed");
 
             // Solo the voice track: the video track's own sound must go quiet.
-            let video_state = session.project().timeline().tracks()[0].state();
-            let voice_state = session.project().timeline().tracks()[1].state();
+            let video_state = session.project().timeline().tracks()[0].state().clone();
+            let voice_state = session.project().timeline().tracks()[1].state().clone();
             session
                 .execute_command(or_core::CommandEnvelope::set_timeline_track_state(
                     session.project_id(),
                     session.project_instance_id(),
                     session.project_revision(),
                     video_track,
-                    video_state,
+                    video_state.clone(),
                 ))
                 .unwrap();
             session
@@ -8033,6 +8124,8 @@ mod desktop {
                     transition_in: None,
                     transition_out: None,
                     adjustment: false,
+                    track_effects: Vec::new(),
+                    track_bypassed: 0,
                 }],
                 text_clips: Vec::new(),
                 audio_clips: Vec::new(),
@@ -8973,6 +9066,8 @@ mod desktop {
                     transition_in: None,
                     transition_out: None,
                     adjustment: false,
+                    track_effects: Vec::new(),
+                    track_bypassed: 0,
                 }],
                 text_clips: if with_text {
                     vec![TextClip {

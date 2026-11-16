@@ -47,7 +47,7 @@ impl ProjectSession {
             .map(|track| TimelineTrackSummaryV2 {
                 track_id: track.id(),
                 kind: track.kind(),
-                state: track.state(),
+                state: track.state().clone(),
                 clip_count: track.clips().len(),
             })
             .collect())
