@@ -67,7 +67,8 @@ always the old history or the new one.
   asserts there is **no** FAVOURITES group before the star, taps
   `effect-browser-star-temperature`, then asserts both
   `effect-browser-group-favourites` and
-  `effect-browser-favourite-entry-temperature` exist. **PASS on macOS**, 22 steps.
+  `effect-browser-favourite-entry-temperature` exist. **PASS on macOS, Debian and
+  Windows**, 22 steps on each.
 - `apps/or_app/test/widget_test.dart` "the effect library remembers what a person
   stars and used" — starring adds the group, a second tap removes it (a star is a
   toggle, not a one-way door), and applying records a use that raises the RECENT
@@ -84,5 +85,5 @@ always the old history or the new one.
 - The history is not edited from the ledger: unfavouriting is the star, and clearing
   the recents is deleting the file. A "clear history" control is an addition, not a
   gap, and is listed in the capability matrix.
-- The journey ran on macOS only in this commit; Debian and Windows runs are queued
-  with the three-host sync that follows.
+- The journey ran on **macOS, Debian and Windows**, `RESULT: OR_UI=PASS` with all 22
+  steps on each, all three at `5b2cc9ab`.
