@@ -145,7 +145,7 @@ writing a journey here:
 
 | gate | result |
 |---|---|
-| `cargo test --workspace` (macOS) | **1 235 passed / 0 failed / 35 ignored** |
+| `cargo test --workspace` — macOS **1 235 / 0 / 35**, Windows **1 214 / 0 / 35** (`RESULT exit=0`, log's first line `4d82dd5d`) | three hosts |
 | `or_app_bridge --lib` | 136 tests, 0 failed |
 | `or_core` | 522 passed |
 | `or_render --test effect_golden_frames` | 20 passed |
@@ -160,8 +160,9 @@ writing a journey here:
   that integrates several frames needs a decoder contract the timeline can honour
   across cuts, freezes and speed ramps; that is a separate slice with its own
   spec, not a parameter on this one.
-- **Only macOS ran the journey.** Debian and Windows have the Rust and Flutter
-  lanes; the interactive journey has not been run there for this slice.
+- **The journey ran on macOS and Debian**, both PASS 24/24. Windows has the Rust
+  lanes at this revision; the interactive journey has not been run there for this
+  slice, and that is a gap in evidence rather than a claim of parity.
 - The streak samples with nearest-neighbour taps. A bilinear tap would be softer
   and cost four reads per sample; nothing measured says the softness is worth it,
   so it is not done.
