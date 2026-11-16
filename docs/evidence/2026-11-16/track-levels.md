@@ -92,6 +92,9 @@ nobody can match to the timeline. After the label fix the screenshot read `V1` /
 | Debian | **1 208** | 0 | 33 | same revision |
 | Windows | **1 189** | 0 | 33 | same revision |
 
+After the vacuous-test fix (`481ae7a0`), the journey passes on **macOS, Debian and
+Windows** with 33 steps, and deleting the reset tap fails it on macOS.
+
 At `b1d887e0` the reset slice adds one bridge lane and one widget test: macOS 1 210,
 Debian 1 209, Windows 1 189, all 0 failed, and the journey is 32 steps.
 
