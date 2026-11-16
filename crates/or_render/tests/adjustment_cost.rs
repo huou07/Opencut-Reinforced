@@ -30,7 +30,7 @@ const HEIGHT: u32 = 1080;
 
 fn frame(seed: u8) -> Vec<u8> {
     let mut pixels = vec![0_u8; (WIDTH * HEIGHT * 4) as usize];
-    for (index, pixel) in pixels.chunks_exact_mut(4).enumerate() {
+    for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let x = (index as u32) % WIDTH;
         let y = (index as u32) / WIDTH;
         pixel[0] = ((x + u32::from(seed)) % 256) as u8;
