@@ -898,6 +898,35 @@ second time a debug number reached a decision in this mission.
 Recorded rather than asserted in the lane: a threshold would be a number chosen to
 fit whichever machine answered.
 
+## The same lane, in release: the CPU effect rows were a debug build's (2026-11-16)
+
+`crates/or_render/tests/compose_stage_cost.rs` was run in `--release` after the
+adjustment-layer measurement turned out to be a debug artefact. The GPU rows barely
+moved; **every row that measures CPU effect arithmetic fell by one to two orders of
+magnitude**:
+
+| Row | debug median | release median |
+|---|---|---|
+| `effect_none` | 25.65 | **0.34** |
+| `effect_brightness` | — | 1.66 |
+| `effect_contrast` | — | 1.85 |
+| `effect_saturation` | — | 2.06 |
+| `effect_blur_8px` | — | 16.23 |
+| `effect_blur_64px` | — | 20.74 |
+| `effect_blur_128px` | — | 22.00 |
+| `effect_all_four` | 28.8 (saturation) | 28.82 |
+
+The GPU rows are stable (empty scene 1.69 vs 1.64; one video layer 2.03 vs 2.01;
+blended text 4.42 vs 4.42). So the conclusion those rows supported — "the effect
+stack's plain colour effects are cheap, blur is not" — gets **stronger**, and its
+figures were wrong by 25× for a no-op frame.
+
+The blur figures are the interesting ones and they are **not** a debug artefact:
+16–22 ms for an 8–128 px gaussian at 1080p survives into release, because it is a
+separable box blur over 2 073 600 pixels per axis in scalar Rust. That is the real
+remaining CPU cost in the compositor, and it is now a measured number rather than an
+impression.
+
 ## A compositing decision has a measured price (2026-11-15)
 
 `crates/or_render/tests/compose_stage_cost.rs` gained three rows beside the
