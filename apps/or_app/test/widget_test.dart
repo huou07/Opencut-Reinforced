@@ -2627,6 +2627,44 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a video track can be muted without being hidden', (
+    tester,
+  ) async {
+    // Before this, `muted` was reachable only from a control drawn for audio
+    // tracks, so a video track's soundtrack could only be silenced by hiding the
+    // picture — which is why one flag decided both. The mute must now write
+    // `muted` and leave `visible` alone.
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'mute-video',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 0,
+        ),
+      ];
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/timeline-mute-video.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Mute video');
+
+    await tester.tap(
+      find.byKey(const ValueKey('timeline-track-move-mute-video')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Mute sound'), findsOneWidget);
+
+    await tester.tap(find.text('Mute sound'));
+    await tester.pumpAndSettle();
+    expect(gateway.lastTrackState?.muted, isTrue);
+    expect(
+      gateway.lastTrackState?.visible,
+      isTrue,
+      reason: 'muting a video track must not hide its picture',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the text dialog sets line height and tracking', (tester) async {
     _setViewport(tester, const Size(1280, 800));
     final gateway = _FakeProjectGateway();

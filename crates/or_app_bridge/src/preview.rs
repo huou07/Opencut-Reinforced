@@ -3389,10 +3389,16 @@ mod desktop {
             .zip(&carries_sound)
             .any(|(track, carries)| *carries && track.state.solo());
         for (index, track) in tracks.into_iter().enumerate() {
-            let fires = match track.kind {
-                TrackKind::Audio => !track.state.muted(),
-                TrackKind::Video | TrackKind::Text | TrackKind::Caption => track.state.visible(),
-            };
+            // Two questions, two answers, and they must not share a flag.
+            //
+            // `visible` is about the picture; `audible` is about the mix. An audio
+            // track has no picture to hide, so visibility is not asked of it; a
+            // video track's own soundtrack is governed by its mute, never by
+            // whether its frames are drawn. Sharing one flag here meant that
+            // hiding a layer to see what is underneath also silenced it, and the
+            // control that did it is labelled "Hide track".
+            let visible = track.kind == TrackKind::Audio || track.state.visible();
+            let audible = !track.state.muted();
             // Two solos, because a track can be heard and seen and the two
             // questions are answered separately: the picture solo decides what is
             // drawn, the audio solo decides what reaches the mix.
@@ -3408,13 +3414,13 @@ mod desktop {
             );
             let visual_solo_holds = !obeys_visual_solo || !has_visual_solo || track.state.solo();
             let audio_solo_holds = !carries_sound[index] || !has_audio_solo || track.state.solo();
-            let render_track = fires && visual_solo_holds;
+            let render_track = visible && visual_solo_holds;
             // Two questions, two answers. `render_track` decides whether the track
             // contributes a picture; `render_audio` decides whether it reaches the
             // mix. Collapsing them into one flag is what made an audio solo hide a
             // video track's picture, and what made a muted track lose its audio
             // while its frames still drew.
-            let render_audio = fires && audio_solo_holds;
+            let render_audio = audible && audio_solo_holds;
             // A track is metered when it can put sound into the mix, and a video
             // track's own soundtrack counts. The mixer pushes an `AudioClip` for
             // one, so a list of audio-kind tracks alone would mix a track whose
@@ -3683,6 +3689,16 @@ mod desktop {
                 },
                 ClipSettings::Audio(settings),
             ) => {
+                // An audio clip reaches the mix only when the track reaches the
+                // mix. This used to be implied: a muted audio track answered
+                // `render_track = false`, so the early return above dropped it.
+                // Once visibility and audibility became separate questions, an
+                // audio track is always "visible" (it has no picture to hide) and
+                // the arm has to ask about audibility itself, or a muted track
+                // mixes anyway.
+                if !render_audio {
+                    return Ok(());
+                }
                 // The same rule as a video clip's soundtrack, so an audio clip
                 // cannot be the one place where a reversed clip still sounds.
                 if reversed {
@@ -6671,6 +6687,68 @@ mod desktop {
                 soloed.video_clips.len(),
                 1,
                 "an audio solo must not hide the picture"
+            );
+        }
+
+        /// Hiding a track must not silence it.
+        ///
+        /// `fires` used to be one flag: `visible()` for a video track and
+        /// `!muted()` for an audio one. It fed both `render_track` and
+        /// `render_audio`, so the control labelled "Hide track" also stopped the
+        /// track reaching the mix — a person who hid a layer to see what was
+        /// underneath lost its sound, and could not get the sound back without
+        /// putting the picture back too. The two questions are separable and the
+        /// timeline offers them as two controls, so they must be two decisions.
+        #[test]
+        fn hiding_a_track_leaves_its_sound_in_the_mix() {
+            let (project, _clip) = video_with_sound_project();
+            let track = project.timeline().tracks()[0].id();
+            let mut session = ProjectSession::open(project);
+
+            let heard = load_program_from_session(&session, None).unwrap();
+            assert_eq!(heard.audio_clips.len(), 1, "the clip carries sound");
+            assert_eq!(heard.video_clips.len(), 1, "the clip carries a picture");
+
+            let state = session.project().timeline().tracks()[0].state();
+            session
+                .execute_command(or_core::CommandEnvelope::set_timeline_track_state(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    track,
+                    or_core::TrackState::new(state.locked(), false, state.muted(), state.solo()),
+                ))
+                .unwrap();
+
+            let hidden = load_program_from_session(&session, None).unwrap();
+            assert!(
+                hidden.video_clips.is_empty(),
+                "a hidden track must not draw a picture"
+            );
+            assert_eq!(
+                hidden.audio_clips.len(),
+                1,
+                "hiding a track must not silence it; {} clip(s) reach the mix",
+                hidden.audio_clips.len()
+            );
+
+            // And the reverse control still works: muting keeps the picture.
+            let state = session.project().timeline().tracks()[0].state();
+            session
+                .execute_command(or_core::CommandEnvelope::set_timeline_track_state(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    track,
+                    or_core::TrackState::new(state.locked(), true, true, state.solo()),
+                ))
+                .unwrap();
+
+            let muted = load_program_from_session(&session, None).unwrap();
+            assert_eq!(muted.video_clips.len(), 1, "muting must not hide a picture");
+            assert!(
+                muted.audio_clips.is_empty(),
+                "a muted track must not reach the mix"
             );
         }
 

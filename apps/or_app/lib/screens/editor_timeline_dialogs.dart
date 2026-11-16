@@ -1279,6 +1279,42 @@ Future<void> showTrackMixDialog({
                 ),
               ),
               const SizedBox(height: OrSpacing.x2),
+              // A fader is not a mute. A video track's soundtrack has no other
+              // control that can silence it, so without this a person could only
+              // reach -96 dB by dragging, and could not tell a muted track from a
+              // quiet one.
+              Text(
+                state.muted ? 'Sound: muted' : 'Sound: on',
+                key: const ValueKey('timeline-track-mix-mute-label'),
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              Wrap(
+                spacing: OrSpacing.x1,
+                children: [
+                  for (final (text, muted) in const [
+                    ('Sound on', false),
+                    ('Muted', true),
+                  ])
+                    ActionChip(
+                      key: ValueKey('timeline-track-mix-mute-$text'),
+                      label: Text(
+                        text,
+                        style: const TextStyle(
+                          color: OrColors.textSecondary,
+                          fontSize: OrType.tinySize,
+                        ),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      backgroundColor: OrColors.backgroundRaised,
+                      side: const BorderSide(color: OrColors.border),
+                      onPressed: () => setDialogState(
+                        () => state = state.copyWith(muted: muted),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: OrSpacing.x2),
               Text(
                 'Pan: ${panWords(state.panBasisPoints)}',
                 key: const ValueKey('timeline-track-mix-pan-label'),

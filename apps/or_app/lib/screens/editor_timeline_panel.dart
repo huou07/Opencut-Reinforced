@@ -2979,11 +2979,14 @@ class _TimelineTrackHeader extends StatelessWidget {
                 // The tooltip names the track, so the control is unambiguous to a
                 // screen reader and to scripts/or_ui.py without a generated id.
                 tooltip: 'Move track $label',
+                // The menu carries the mute as well as the moves, so it must be
+                // reachable on a one-track project: gating the whole menu on
+                // `trackCount > 1` made the mute a control no one could press.
                 enabled:
                     !busy &&
-                    onMove != null &&
                     project != null &&
-                    trackCount > 1,
+                    ((onMove != null && trackCount > 1) ||
+                        track.kind == ProjectTimelineTrackKind.video),
                 itemBuilder: (context) => [
                   PopupMenuItem(
                     value: trackIndex - 1,
@@ -2995,9 +2998,27 @@ class _TimelineTrackHeader extends StatelessWidget {
                     enabled: trackIndex + 1 < trackCount,
                     child: const Text('Move down'),
                   ),
+                  // A video track's own soundtrack is sound like any other, and
+                  // it needs a mute that is not its visibility. The header has no
+                  // room for a sixth control (a 101-clip count already ellipsized
+                  // at 272 px), so the mute lives here, where it costs no width.
+                  if (track.kind == ProjectTimelineTrackKind.video) ...[
+                    const PopupMenuDivider(),
+                    PopupMenuItem(
+                      value: -2,
+                      child: Text(
+                        track.state.muted ? 'Unmute sound' : 'Mute sound',
+                      ),
+                    ),
+                  ],
                 ],
-                onSelected: (target) =>
-                    unawaited(onMove!(project!, track, target)),
+                onSelected: (target) {
+                  if (target == -2) {
+                    submit(track.state.copyWith(muted: !track.state.muted));
+                    return;
+                  }
+                  unawaited(onMove!(project!, track, target));
+                },
                 child: const Padding(
                   padding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                   child: Icon(Icons.swap_vert, size: 17),
