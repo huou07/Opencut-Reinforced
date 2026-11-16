@@ -72,6 +72,18 @@ and the journey asserts that key directly, mid-playback, at `00:00:02:07`. A scr
 showing a master row with no reading, or the reading of a track under a master
 label, fails.
 
+## Three-host gates at `d3ae75f9`
+
+| host | Rust | failed | ignored | journey |
+|---|---|---|---|---|
+| macOS | **1 213** | 0 | 33 | PASS, 36 steps |
+| Debian | **1 212** | 0 | 33 | — queued with the next journey sweep |
+| Windows | **1 192** | 0 | 33 | — queued |
+
+Counts were taken with `cargo test --workspace --list` on each host rather than
+carried forward: the table first said 1 214/1 213 because I incremented a previous
+figure instead of measuring, and the run disagreed.
+
 ## Limits
 
 - The master is peak and RMS over a block, not an integrated loudness measurement.
