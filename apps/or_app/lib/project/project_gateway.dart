@@ -127,6 +127,7 @@ class ProjectPreviewState {
     this.errorCode,
     this.errorMessage,
     this.scopes,
+    this.trackLevels = const [],
   });
 
   final ProjectRationalTime position;
@@ -143,6 +144,40 @@ class ProjectPreviewState {
 
   /// The scopes of the frame this state describes, or null before one is shown.
   final ProjectPreviewScopes? scopes;
+
+  /// The held levels of every audio track, in track order.
+  ///
+  /// Empty until the first block has been mixed, which is the honest state: a
+  /// meter showing silence before any audio arrived could not be told from one
+  /// reading a silent track.
+  final List<ProjectTrackLevel> trackLevels;
+}
+
+/// One audio track's held levels.
+///
+/// A hold, not a snapshot: the block that clipped is over before the eye reaches
+/// the meter, so what it shows is the loudest moment since the last reset.
+class ProjectTrackLevel {
+  const ProjectTrackLevel({
+    required this.trackId,
+    required this.peakDb,
+    required this.rmsDb,
+    required this.clippedSamples,
+  });
+
+  final String trackId;
+
+  /// The loudest sample since the last reset, in dBFS.
+  final double peakDb;
+
+  /// The loudest block average since the last reset, in dBFS.
+  final double rmsDb;
+
+  /// How many samples have clipped since the last reset.
+  final int clippedSamples;
+
+  /// Whether anything has been heard on this track at all.
+  bool get isSilent => peakDb <= -120.0;
 }
 
 /// One frame's histogram, waveform and vectorscope, as the panel draws them.

@@ -338,10 +338,32 @@ pub struct ProjectPreviewStateView {
     pub error_message: Option<String>,
     /// The scopes of the presented frame, or `None` before any frame is shown.
     pub scopes: Option<PreviewScopesView>,
+    /// The held levels of every audio track, in track order.
+    ///
+    /// Empty until the first block has been mixed, which is the honest state: a
+    /// meter that showed silence before any audio arrived could not be told from
+    /// a meter reading a silent track.
+    pub track_levels: Vec<TrackLevelView>,
 }
 
 /// One frame's histogram, waveform and vectorscope.
 ///
+/// One audio track's held levels.
+///
+/// The hold is what a person reads: a peak that only described the current block
+/// would be gone before the eye arrived. `peak_db` is the loudest sample since the
+/// last reset and `rms_db` the loudest block average, both in dBFS with -120 for
+/// silence. `clipped_samples` counts samples at or above full scale, because one
+/// clipped sample in a minute and a block of nothing but clipping are different
+/// reports.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackLevelView {
+    pub track_id: String,
+    pub peak_db: f32,
+    pub rms_db: f32,
+    pub clipped_samples: u32,
+}
+
 /// Flat vectors rather than nested types: each is a grid of counts whose shape is
 /// stated by its own length constant, and a nested type per scope would add three
 /// generated Dart classes for three arrays.

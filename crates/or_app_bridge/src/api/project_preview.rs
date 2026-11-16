@@ -164,6 +164,7 @@ fn preview_state_view(snapshot: PreviewSnapshot) -> ProjectPreviewStateView {
         error_code: snapshot.error_code,
         error_message: snapshot.error_message,
         scopes: snapshot.scopes,
+        track_levels: snapshot.track_levels,
     }
 }
 

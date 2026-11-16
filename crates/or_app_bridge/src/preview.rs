@@ -14,6 +14,11 @@ pub(crate) struct PreviewSnapshot {
     /// snapshot crosses the bridge, and a renderer type that leaked into it made
     /// the code generator bind an opaque handle nobody can construct.
     pub scopes: Option<crate::api::views::PreviewScopesView>,
+    /// The held levels of every audio track, in track order.
+    ///
+    /// Carried as a view for the same reason the scopes are: a renderer or audio
+    /// type in the snapshot makes the code generator bind an opaque handle.
+    pub track_levels: Vec<crate::api::views::TrackLevelView>,
 }
 
 #[derive(Debug)]
@@ -77,8 +82,8 @@ mod desktop {
     use super::{PreviewError, PreviewPreparation, PreviewPreparationAction, PreviewSnapshot};
     use crate::viewer_texture;
     use or_audio::{
-        AudioClockMessage, AudioProducer, AvSynchronizer, ClipDsp, VideoSyncAction,
-        process_audio_clip,
+        AudioClockMessage, AudioProducer, AvSynchronizer, ClipDsp, Levels, Meter, VideoSyncAction,
+        measure_levels, process_audio_clip,
     };
     use or_audio::{AudioDeviceOutput, AudioDeviceOutputError};
     use or_core::{
@@ -673,6 +678,7 @@ mod desktop {
                     state.transport.speed(),
                 )
             };
+            let meters = Arc::clone(&lock(&self.state).track_meters);
             let (audio_playback, audio_error) =
                 if !start_audio || program.audio_clips.is_empty() || speed != RationalRate::ONE {
                     (None, None)
@@ -681,6 +687,7 @@ mod desktop {
                         Arc::clone(&program),
                         origin,
                         self.render_resources.budgets.clone(),
+                        Arc::clone(&meters),
                     )
                 };
             let mut state = lock(&self.state);
@@ -919,6 +926,20 @@ mod desktop {
                     .map_err(transport_error)?;
                 state.program = Some(Arc::clone(&program));
                 state.key = Some(key);
+                // A new program starts a new set of meters: a hold from the
+                // previous edit would describe audio this timeline no longer
+                // has, and a person who fixed a clipped track would keep seeing
+                // the old red.
+                lock(&state.track_meters).clear();
+                state.track_order = {
+                    let mut seen = Vec::new();
+                    for clip in &program.audio_clips {
+                        if !seen.contains(&clip.track_id) {
+                            seen.push(clip.track_id);
+                        }
+                    }
+                    seen
+                };
                 state.width = 0;
                 state.height = 0;
                 state.error_code = None;
@@ -1042,11 +1063,13 @@ mod desktop {
                 return Err(stale_preparation());
             }
             if frame.start_audio_after_registration {
+                let meters = Arc::clone(&lock(&self.state).track_meters);
                 let origin = lock(&self.state).transport.snapshot().position;
                 let (audio_playback, audio_error) = start_audio_playback(
                     Arc::clone(&frame.program),
                     origin,
                     self.render_resources.budgets.clone(),
+                    Arc::clone(&meters),
                 );
                 let mut state = lock(&self.state);
                 if state.transport.snapshot().playing && state.audio_playback.is_none() {
@@ -2131,6 +2154,16 @@ mod desktop {
         /// publish time is also what makes the panel agree with the picture —
         /// a scope computed later would describe whatever frame existed then.
         scopes: Option<crate::api::views::PreviewScopesView>,
+        /// One meter per audio track, kept across blocks so the hold means
+        /// something: the block that clipped is gone before the eye arrives.
+        ///
+        /// Shared with the playback thread through an `Arc`: the mixer runs where
+        /// the samples are produced, and copying a block back to the UI thread to
+        /// measure it would double the work and measure a different frame.
+        track_meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>>,
+        /// The tracks the meters should be reported for, in timeline order, so
+        /// the panel can draw a row per track even before it has carried audio.
+        track_order: Vec<or_core::TrackId>,
     }
 
     impl Default for SessionState {
@@ -2146,6 +2179,8 @@ mod desktop {
                 error_message: None,
                 audio_error: None,
                 scopes: None,
+                track_meters: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+                track_order: Vec::new(),
             }
         }
     }
@@ -2166,6 +2201,21 @@ mod desktop {
                     .clone()
                     .or_else(|| self.audio_error.clone()),
                 scopes: self.scopes.clone(),
+                track_levels: {
+                    let meters = lock(&self.track_meters);
+                    self.track_order
+                        .iter()
+                        .filter_map(|track_id| {
+                            let meter = meters.get(track_id)?;
+                            Some(crate::api::views::TrackLevelView {
+                                track_id: track_id.to_string(),
+                                peak_db: meter.hold_peak_db(),
+                                rms_db: meter.hold_rms_db(),
+                                clipped_samples: meter.clipped_samples(),
+                            })
+                        })
+                        .collect()
+                },
             }
         }
     }
@@ -3063,6 +3113,12 @@ mod desktop {
         /// have to be copied onto every clip on the track.
         track_gain_millidecibels: i32,
         track_pan_basis_points: i16,
+        /// The track this clip belongs to, so a meter can be kept per channel.
+        ///
+        /// A meter per clip would be a meter nobody can use: what a person turns
+        /// is the track fader, and the question "is this track too hot" is about
+        /// everything the track carries at once, not about one clip in it.
+        track_id: or_core::TrackId,
     }
 
     struct Presentation {
@@ -3246,6 +3302,7 @@ mod desktop {
             };
             for clip in list_clips(key, &track, &mut query_request)? {
                 add_clip(
+                    track.track_id,
                     (
                         track.state.gain_millidecibels(),
                         track.state.pan_basis_points(),
@@ -3336,6 +3393,7 @@ mod desktop {
 
     #[allow(clippy::too_many_arguments)]
     fn add_clip(
+        track_id: or_core::TrackId,
         track_mix: (i32, i16),
         content_end: &mut Option<RationalTime>,
         video_clips: &mut Vec<VideoClip>,
@@ -3419,6 +3477,7 @@ mod desktop {
                         settings: settings.audio,
                         track_gain_millidecibels: track_mix.0,
                         track_pan_basis_points: track_mix.1,
+                        track_id,
                     });
                 }
             }
@@ -3482,6 +3541,7 @@ mod desktop {
                     settings,
                     track_gain_millidecibels: track_mix.0,
                     track_pan_basis_points: track_mix.1,
+                    track_id,
                 });
             }
             _ => {
@@ -4394,11 +4454,17 @@ mod desktop {
     /// Mixes one block from decoded clips. No decoder, thread or sleep is created
     /// here; the only work left is sample-rate mapping and the clip's audio
     /// settings.
+    /// Mixes a block from the pre-decoded cache and reports each track's levels.
+    ///
+    /// The levels are accumulated per track and the loudest of a track's clips
+    /// wins for the block: two clips on one track are one channel, and a meter
+    /// that summed their decibels would report a level no sample ever reached.
     fn mix_audio_window_cached(
         output: &mut [f32],
         clips: &[AudioClip],
         cache: &[CachedAudioClip],
         block_start: RationalTime,
+        track_levels: &mut std::collections::HashMap<or_core::TrackId, Levels>,
     ) -> Result<(), String> {
         if output.is_empty() {
             return Ok(());
@@ -4465,10 +4531,54 @@ mod desktop {
                 if chunk.timestamp >= source_to {
                     break;
                 }
-                mix_audio_samples(output, clip, block_start, chunk.timestamp, &chunk.samples)?;
+                let levels =
+                    mix_audio_samples(output, clip, block_start, chunk.timestamp, &chunk.samples)?;
+                merge_track_level(track_levels, clip.track_id, levels);
             }
         }
         Ok(())
+    }
+
+    /// Folds one block's per-track levels into the held meters.
+    ///
+    /// A meter holds rather than reports: the block that clipped is over before
+    /// a person's eye reaches the meter, so what it shows is the loudest moment
+    /// since the last reset. The levels are measured on each clip's own
+    /// contribution before it is summed, so a quiet track beside a loud one
+    /// reports its own level rather than the mix's.
+    fn observe_track_levels(
+        meters: &Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>>,
+        track_levels: &std::collections::HashMap<or_core::TrackId, Levels>,
+    ) {
+        if track_levels.is_empty() {
+            return;
+        }
+        let mut meters = lock(meters);
+        for (track_id, levels) in track_levels {
+            meters.entry(*track_id).or_default().observe_levels(*levels);
+        }
+    }
+
+    /// Keeps the loudest contribution a track made to one block.
+    fn merge_track_level(
+        track_levels: &mut std::collections::HashMap<or_core::TrackId, Levels>,
+        track_id: or_core::TrackId,
+        levels: Levels,
+    ) {
+        track_levels
+            .entry(track_id)
+            .and_modify(|current| {
+                if levels.peak_db > current.peak_db {
+                    current.peak_db = levels.peak_db;
+                }
+                if levels.rms_db > current.rms_db {
+                    current.rms_db = levels.rms_db;
+                }
+                current.clipped_samples = current
+                    .clipped_samples
+                    .saturating_add(levels.clipped_samples);
+            })
+            .or_insert(levels);
     }
 
     /// Mixes and writes the audio samples the video frames up to `audio_until`
@@ -4499,10 +4609,19 @@ mod desktop {
             let mut mixed = vec![0.0_f32; sample_count];
             let block_start = audio_time_for_frames(*audio_cursor)
                 .map_err(|_| "audio block time exceeds the sample clock".to_owned())?;
+            // The export does not draw a meter, so it passes a map it discards:
+            // one mixer, one code path, and no second version that could drift
+            // from what the preview measures.
+            let mut levels: std::collections::HashMap<or_core::TrackId, Levels> =
+                std::collections::HashMap::new();
             match cache {
-                Some(cache) => {
-                    mix_audio_window_cached(&mut mixed, &program.audio_clips, cache, block_start)?
-                }
+                Some(cache) => mix_audio_window_cached(
+                    &mut mixed,
+                    &program.audio_clips,
+                    cache,
+                    block_start,
+                    &mut levels,
+                )?,
                 None => {
                     let error = Mutex::new(None);
                     mix_audio_window(
@@ -4515,6 +4634,7 @@ mod desktop {
                         cancellation,
                         &error,
                         true,
+                        &mut levels,
                     )?;
                     if let Some(message) = error.into_inner().unwrap_or_default() {
                         return Err(message);
@@ -4562,6 +4682,7 @@ mod desktop {
             program: Arc<PreviewProgram>,
             origin: RationalTime,
             budgets: RuntimeBudgets,
+            meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>>,
         ) -> Result<Self, PreviewError> {
             if !*FFMPEG_LICENSE_OK.get_or_init(or_media::verify_ffmpeg_runtime) {
                 return Err(PreviewError::new(
@@ -4601,6 +4722,7 @@ mod desktop {
                         &worker_cancellation,
                         &thread_error,
                         ready_sender,
+                        meters,
                     )
                 })
                 .map_err(|error| PreviewError::new("AUDIO_WORKER_FAILED", error.to_string()))?;
@@ -4670,8 +4792,9 @@ mod desktop {
         program: Arc<PreviewProgram>,
         origin: RationalTime,
         budgets: RuntimeBudgets,
+        meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>>,
     ) -> (Option<AudioPlayback>, Option<String>) {
-        match AudioPlayback::start(program, origin, budgets) {
+        match AudioPlayback::start(program, origin, budgets, meters) {
             Ok(audio) => (Some(audio), None),
             Err(error) => (None, Some(error.message)),
         }
@@ -4804,6 +4927,7 @@ mod desktop {
         cancellation: &CancellationToken,
         error: &Mutex<Option<String>>,
         ready: mpsc::SyncSender<()>,
+        meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>>,
     ) {
         let Some(content_end) = content_end else {
             let _ = ready.send(());
@@ -4837,10 +4961,13 @@ mod desktop {
         );
         let mut samples = Vec::new();
         let mut ready = Some(ready);
+        let mut track_levels: std::collections::HashMap<or_core::TrackId, Levels> =
+            std::collections::HashMap::new();
         while cursor < end_frame as u64 && !cancellation.is_cancelled() {
             let frame_count = (end_frame as u64 - cursor).min(AUDIO_BUFFER_FRAMES as u64) as usize;
             samples.clear();
             samples.resize(frame_count.saturating_mul(2), 0.0);
+            track_levels.clear();
             let block_start = match audio_time_for_frames(cursor) {
                 Ok(offset) => origin.checked_add(offset),
                 Err(_) => Err(or_core::TimeError::ArithmeticOverflow),
@@ -4862,6 +4989,7 @@ mod desktop {
                 cancellation,
                 error,
                 false,
+                &mut track_levels,
             ) {
                 set_audio_error(error, &message);
             }
@@ -4872,6 +5000,7 @@ mod desktop {
                     0.0
                 };
             }
+            observe_track_levels(&meters, &track_levels);
             loop {
                 match producer.try_push(&samples, cancellation) {
                     Ok(()) => {
@@ -4914,6 +5043,7 @@ mod desktop {
         cancellation: &CancellationToken,
         error: &Mutex<Option<String>>,
         fail_on_decode_error: bool,
+        track_levels: &mut std::collections::HashMap<or_core::TrackId, Levels>,
     ) -> Result<(), String> {
         let block_duration = audio_time_for_frames((output.len() / 2) as u64)
             .map_err(|_| "audio block duration overflowed".to_owned())?;
@@ -4973,11 +5103,21 @@ mod desktop {
                     if let Some(item) =
                         queue.try_pop_current().map_err(|error| error.to_string())?
                     {
-                        if !cancellation.is_cancelled()
-                            && let Err(message) =
-                                mix_audio_chunk(output, clip, gates, block_start, item.into_value())
-                        {
-                            mix_error.get_or_insert(message);
+                        if !cancellation.is_cancelled() {
+                            match mix_audio_chunk(
+                                output,
+                                clip,
+                                gates,
+                                block_start,
+                                item.into_value(),
+                            ) {
+                                Ok(levels) => {
+                                    merge_track_level(track_levels, clip.track_id, levels);
+                                }
+                                Err(message) => {
+                                    mix_error.get_or_insert(message);
+                                }
+                            }
                         }
                     } else if decode.is_finished() {
                         break;
@@ -5038,7 +5178,7 @@ mod desktop {
         gates: &mut HashMap<String, ClipDsp>,
         block_start: RationalTime,
         mut chunk: or_media::AudioChunk,
-    ) -> Result<(), String> {
+    ) -> Result<Levels, String> {
         process_clip_audio(clip, gates, chunk.samples_mut());
         mix_audio_samples(
             output,
@@ -5049,20 +5189,32 @@ mod desktop {
         )
     }
 
+    /// Mixes one decoded chunk into `output` and reports the levels it added.
+    ///
+    /// The returned [`Levels`] describe **this clip's contribution after its own
+    /// processing and the track fader**, which is what a track meter must show:
+    /// a clip's source level would tell a person nothing about the fader they are
+    /// moving, and the mix's level would tell them nothing about which track did
+    /// it.
     fn mix_audio_samples(
         output: &mut [f32],
         clip: &AudioClip,
         block_start: RationalTime,
         source_timestamp: RationalTime,
         source_samples: &[f32],
-    ) -> Result<(), String> {
+    ) -> Result<Levels, String> {
         if !output.len().is_multiple_of(2) || !source_samples.len().is_multiple_of(2) {
             return Err("audio mixer received an incomplete stereo frame".to_owned());
         }
+        let silent = Levels {
+            peak_db: or_audio::SILENCE_DB,
+            rms_db: or_audio::SILENCE_DB,
+            clipped_samples: 0,
+        };
         let output_frames = output.len() / 2;
         let source_frames = source_samples.len() / 2;
         if output_frames == 0 || source_frames == 0 {
-            return Ok(());
+            return Ok(silent);
         }
 
         let inverse_rate = RationalRate::new(
@@ -5116,7 +5268,7 @@ mod desktop {
             .max(clip.timeline_start);
         let overlap_end = chunk_timeline_end.min(block_end).min(clip_end);
         if overlap_start >= overlap_end {
-            return Ok(());
+            return Ok(silent);
         }
 
         let first_frame = usize::try_from(
@@ -5133,7 +5285,7 @@ mod desktop {
         .map_err(|_| "audio chunk end exceeds the device clock".to_owned())?
         .min(output_frames);
         if first_frame >= end_frame {
-            return Ok(());
+            return Ok(silent);
         }
 
         let first_time = block_start
@@ -5192,12 +5344,16 @@ mod desktop {
             clip.track_gain_millidecibels,
             clip.track_pan_basis_points,
         );
+        // Measured on `resampled` rather than on `output`: the output carries
+        // every other clip on the track and the whole point of a per-track meter
+        // is that it is per track.
+        let levels = measure_levels(&resampled);
         for (frame, stereo) in resampled.as_chunks::<2>().0.iter().enumerate() {
             let destination = (first_frame + frame) * 2;
             output[destination] += stereo[0];
             output[destination + 1] += stereo[1];
         }
-        Ok(())
+        Ok(levels)
     }
 
     /// Applies a track's fader and pan to a block of stereo samples.
@@ -5424,6 +5580,7 @@ mod desktop {
                 settings: AudioSettings::DEFAULT,
                 track_gain_millidecibels: 0,
                 track_pan_basis_points: 0,
+                track_id: or_core::TrackId::generate(),
             };
             let source_samples = (0..8)
                 .flat_map(|sample| [sample as f32, sample as f32])
@@ -5449,6 +5606,7 @@ mod desktop {
                 settings: AudioSettings::DEFAULT,
                 track_gain_millidecibels: 0,
                 track_pan_basis_points: 0,
+                track_id: or_core::TrackId::generate(),
             };
             let slow_source_samples = (0..4)
                 .flat_map(|sample| [sample as f32, sample as f32])
@@ -5489,6 +5647,7 @@ mod desktop {
                 },
                 track_gain_millidecibels: 0,
                 track_pan_basis_points: 0,
+                track_id: or_core::TrackId::generate(),
             };
             let frames = AUDIO_SAMPLE_RATE as usize;
             let mut burst = vec![0.0_f32; frames * 2];
@@ -5632,6 +5791,7 @@ mod desktop {
                 },
                 track_gain_millidecibels: 0,
                 track_pan_basis_points: 0,
+                track_id: or_core::TrackId::generate(),
             };
             let key = ProgramKey {
                 project_id: or_core::ProjectId::generate(),
@@ -5665,6 +5825,7 @@ mod desktop {
                         &cancellation,
                         &Mutex::new(None),
                         true,
+                        &mut std::collections::HashMap::new(),
                     )
                     .expect("the unprimed mix runs");
                     for sample in &mixed {
@@ -5702,6 +5863,7 @@ mod desktop {
                         &cancellation,
                         &Mutex::new(None),
                         true,
+                        &mut std::collections::HashMap::new(),
                     )
                     .expect("the primed mix runs");
                     for sample in &mixed {
@@ -5783,6 +5945,7 @@ mod desktop {
                 },
                 track_gain_millidecibels: 0,
                 track_pan_basis_points: 0,
+                track_id: or_core::TrackId::generate(),
             };
             let program = Arc::new(PreviewProgram {
                 canvas: None,
@@ -5892,6 +6055,7 @@ mod desktop {
                 settings: AudioSettings::DEFAULT,
                 track_gain_millidecibels: 0,
                 track_pan_basis_points: 0,
+                track_id: or_core::TrackId::generate(),
             };
             let source_samples = (0..8)
                 .flat_map(|sample| [sample as f32, sample as f32])
@@ -5913,7 +6077,14 @@ mod desktop {
                 }],
             }];
             let mut cached = vec![0.0; 8];
-            mix_audio_window_cached(&mut cached, &[clip], &cache, RationalTime::ZERO).unwrap();
+            mix_audio_window_cached(
+                &mut cached,
+                &[clip],
+                &cache,
+                RationalTime::ZERO,
+                &mut std::collections::HashMap::new(),
+            )
+            .unwrap();
             assert_eq!(cached, direct);
         }
 
@@ -5939,6 +6110,7 @@ mod desktop {
                     settings: AudioSettings::DEFAULT,
                     track_gain_millidecibels: 0,
                     track_pan_basis_points: 0,
+                    track_id: or_core::TrackId::generate(),
                 };
                 let frames = audio_frames_ceil(duration).unwrap() as usize;
                 let cached = CachedAudioClip {
@@ -5965,7 +6137,14 @@ mod desktop {
             for block in 0..(61 * 100) {
                 let block_start = audio_time_for_frames((block * frames) as u64).unwrap();
                 let mut cached = vec![0.0_f32; frames];
-                mix_audio_window_cached(&mut cached, &clips, &cache, block_start).unwrap();
+                mix_audio_window_cached(
+                    &mut cached,
+                    &clips,
+                    &cache,
+                    block_start,
+                    &mut std::collections::HashMap::new(),
+                )
+                .unwrap();
                 let mut streamed = vec![0.0_f32; frames];
                 for (clip, entry) in clips.iter().zip(cache.iter()) {
                     let chunk = &entry.chunks[0];
@@ -6094,6 +6273,129 @@ mod desktop {
         }
 
         #[test]
+        /// Two tracks carrying the same audio at different levels must report
+        /// their own level, not the mix's.
+        ///
+        /// This is the whole reason the mixer measures each clip's contribution
+        /// before summing it: a person balancing a bed against a voice needs to
+        /// know which of the two is loud, and a meter that reported the sum
+        /// would say the same thing for a loud track and a quiet one beside it.
+        #[test]
+        fn a_meter_reports_each_track_and_not_the_mix() {
+            let frames = AUDIO_SAMPLE_RATE as usize;
+            let make = |id: &str, amplitude: f32, gain_millidecibels: i32| {
+                let track_id = or_core::TrackId::generate();
+                let clip = AudioClip {
+                    id: id.to_owned(),
+                    source: MediaSourceRef::local_file("file:///tmp/or-preview-meter.wav").unwrap(),
+                    timeline_start: RationalTime::ZERO,
+                    source_start: RationalTime::ZERO,
+                    duration: RationalTime::new(1, 1).unwrap(),
+                    playback_rate: RationalRate::new(1, 1).unwrap(),
+                    settings: AudioSettings::DEFAULT,
+                    track_gain_millidecibels: gain_millidecibels,
+                    track_pan_basis_points: 0,
+                    track_id,
+                };
+                let cached = CachedAudioClip {
+                    chunks: vec![CachedAudioChunk {
+                        timestamp: RationalTime::ZERO,
+                        end: RationalTime::new(1, 1).unwrap(),
+                        samples: vec![amplitude; frames * 2],
+                    }],
+                };
+                (clip, cached, track_id)
+            };
+            let (loud, loud_cache, loud_track) = make("loud", 0.5, 0);
+            let (quiet, quiet_cache, quiet_track) = make("quiet", 0.05, 0);
+            let mut block = vec![0.0_f32; frames * 2];
+            let mut levels = std::collections::HashMap::new();
+            mix_audio_window_cached(
+                &mut block,
+                &[loud.clone(), quiet.clone()],
+                &[loud_cache, quiet_cache],
+                RationalTime::ZERO,
+                &mut levels,
+            )
+            .expect("mix");
+
+            let loud_level = levels.get(&loud_track).copied().expect("the loud track");
+            let quiet_level = levels.get(&quiet_track).copied().expect("the quiet track");
+            assert!(
+                (loud_level.peak_db - (-6.02)).abs() < 0.2,
+                "a 0.5 amplitude reads -6 dBFS, got {}",
+                loud_level.peak_db
+            );
+            assert!(
+                (quiet_level.peak_db - (-26.02)).abs() < 0.2,
+                "a 0.05 amplitude reads -26 dBFS, got {}",
+                quiet_level.peak_db
+            );
+            // And the mixed block really is their sum, so the claim is not an
+            // artefact of measuring silence.
+            assert!(
+                (block[0] - 0.55).abs() < 1e-5,
+                "the block must be the sum of both tracks, got {}",
+                block[0]
+            );
+        }
+
+        /// A clipped track must say so, and the hold must survive a quieter
+        /// block: the moment that clipped is over before the eye arrives.
+        #[test]
+        fn a_meter_holds_the_clip_after_the_track_goes_quiet() {
+            let frames = AUDIO_SAMPLE_RATE as usize;
+            let track_id = or_core::TrackId::generate();
+            let clip = AudioClip {
+                id: "clipped".to_owned(),
+                source: MediaSourceRef::local_file("file:///tmp/or-preview-clip.wav").unwrap(),
+                timeline_start: RationalTime::ZERO,
+                source_start: RationalTime::ZERO,
+                duration: RationalTime::new(1, 1).unwrap(),
+                playback_rate: RationalRate::new(1, 1).unwrap(),
+                settings: AudioSettings::DEFAULT,
+                track_gain_millidecibels: 0,
+                track_pan_basis_points: 0,
+                track_id,
+            };
+            let meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>> =
+                Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+
+            // A block that clips, then a quiet block after it.
+            for amplitude in [1.5_f32, 0.01] {
+                let cached = CachedAudioClip {
+                    chunks: vec![CachedAudioChunk {
+                        timestamp: RationalTime::ZERO,
+                        end: RationalTime::new(1, 1).unwrap(),
+                        samples: vec![amplitude; frames * 2],
+                    }],
+                };
+                let mut block = vec![0.0_f32; frames * 2];
+                let mut levels = std::collections::HashMap::new();
+                mix_audio_window_cached(
+                    &mut block,
+                    &[clip.clone()],
+                    &[cached],
+                    RationalTime::ZERO,
+                    &mut levels,
+                )
+                .expect("mix");
+                observe_track_levels(&meters, &levels);
+            }
+
+            let held = meters.lock().expect("the meters");
+            let meter = held.get(&track_id).expect("the track is metered");
+            assert!(
+                meter.clipped_samples() > 0,
+                "1.5 amplitude must report clipped samples"
+            );
+            assert!(
+                meter.hold_peak_db() > -1.0,
+                "the hold must keep the loud block, got {} dBFS",
+                meter.hold_peak_db()
+            );
+        }
+
         fn a_track_fader_and_pan_change_the_mix() {
             let build = |gain_millidecibels: i32, pan_basis_points: i16| {
                 let frames = AUDIO_SAMPLE_RATE as usize;
@@ -6108,6 +6410,7 @@ mod desktop {
                     settings: AudioSettings::DEFAULT,
                     track_gain_millidecibels: gain_millidecibels,
                     track_pan_basis_points: pan_basis_points,
+                    track_id: or_core::TrackId::generate(),
                 };
                 let cached = CachedAudioClip {
                     chunks: vec![CachedAudioChunk {
@@ -6117,8 +6420,14 @@ mod desktop {
                     }],
                 };
                 let mut block = vec![0.0_f32; frames * 2];
-                mix_audio_window_cached(&mut block, &[clip], &[cached], RationalTime::ZERO)
-                    .expect("mix");
+                mix_audio_window_cached(
+                    &mut block,
+                    &[clip],
+                    &[cached],
+                    RationalTime::ZERO,
+                    &mut std::collections::HashMap::new(),
+                )
+                .expect("mix");
                 block
             };
 
@@ -6196,6 +6505,7 @@ mod desktop {
                 settings: AudioSettings::DEFAULT,
                 track_gain_millidecibels: 0,
                 track_pan_basis_points: 0,
+                track_id: or_core::TrackId::generate(),
             };
             let samples = (0..4)
                 .flat_map(|sample| [0.25 + sample as f32, 0.25 + sample as f32])
@@ -6210,8 +6520,14 @@ mod desktop {
 
             // A block well inside the clip, one minute into the timeline.
             let mut mixed = vec![0.0; 4];
-            mix_audio_window_cached(&mut mixed, std::slice::from_ref(&clip), &cache, at_60)
-                .unwrap();
+            mix_audio_window_cached(
+                &mut mixed,
+                std::slice::from_ref(&clip),
+                &cache,
+                at_60,
+                &mut std::collections::HashMap::new(),
+            )
+            .unwrap();
             assert_eq!(
                 mixed,
                 vec![0.25, 0.25, 1.25, 1.25],
@@ -6225,6 +6541,7 @@ mod desktop {
                 std::slice::from_ref(&clip),
                 &cache,
                 RationalTime::ZERO,
+                &mut std::collections::HashMap::new(),
             )
             .unwrap();
             assert_eq!(before, vec![0.0; 4], "a block before the clip is silent");
@@ -6271,6 +6588,7 @@ mod desktop {
                 settings: AudioSettings::DEFAULT,
                 track_gain_millidecibels: 0,
                 track_pan_basis_points: 0,
+                track_id: or_core::TrackId::generate(),
             };
             let key = ProgramKey {
                 project_id: ProjectId::generate(),
@@ -6301,6 +6619,7 @@ mod desktop {
                     &CancellationToken::new(),
                     &error,
                     true,
+                    &mut std::collections::HashMap::new(),
                 )
                 .unwrap();
                 if mixed[0] == 0.0 && mixed[1] == 0.0 {
@@ -6327,6 +6646,7 @@ mod desktop {
                 settings: AudioSettings::DEFAULT,
                 track_gain_millidecibels: 0,
                 track_pan_basis_points: 0,
+                track_id: or_core::TrackId::generate(),
             };
             let first = (0..4)
                 .flat_map(|sample| [sample as f32, sample as f32])
@@ -6369,7 +6689,14 @@ mod desktop {
             )
             .unwrap();
             let mut cached = vec![0.0; 4];
-            mix_audio_window_cached(&mut cached, &[clip], &cache, block_start).unwrap();
+            mix_audio_window_cached(
+                &mut cached,
+                &[clip],
+                &cache,
+                block_start,
+                &mut std::collections::HashMap::new(),
+            )
+            .unwrap();
             assert_eq!(cached, expected);
         }
 
@@ -8598,6 +8925,7 @@ mod desktop {
                     &program.audio_clips,
                     &cache,
                     block_start,
+                    &mut std::collections::HashMap::new(),
                 )
                 .expect("the mix succeeds");
                 let elapsed = started.elapsed().as_secs_f64() * 1_000.0;

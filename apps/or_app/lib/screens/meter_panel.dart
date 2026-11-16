@@ -1,0 +1,163 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../design/or_colors.dart';
+import '../design/or_spacing.dart';
+import '../design/or_typography.dart';
+import '../project/project_gateway.dart';
+
+/// One track's level, drawn as a horizontal bar with a numbers row.
+///
+/// Three decisions shape this panel, and all three are about telling the truth
+/// about a moving signal:
+///
+/// * **It shows a hold, not a snapshot.** The block that clipped is over before
+///   a person's eye reaches the meter, so the reading is the loudest moment
+///   since the last reset. A meter that only showed the current block would
+///   flicker through a clip nobody saw.
+/// * **Peak and RMS are separate bars.** A peak says how close the track came to
+///   full scale; RMS says how loud it is. A track can be loud with quiet peaks
+///   and quiet with one sharp transient, and one bar cannot say both.
+/// * **Silence is a word, not a bar at zero.** An empty bar and a bar at -120
+///   dBFS look identical, and one of them means "this track is playing nothing"
+///   while the other means "this track has never played".
+class MeterPanel extends StatelessWidget {
+  const MeterPanel({
+    super.key,
+    required this.levels,
+    this.labels = const {},
+    this.compact = false,
+  });
+
+  final List<ProjectTrackLevel> levels;
+
+  /// Track id to the name a person sees, so a row says "A1" and not a UUID.
+  final Map<String, String> labels;
+
+  final bool compact;
+
+  static const double _floorDb = -60.0;
+
+  /// Where a level sits between the floor and full scale, as 0..1.
+  ///
+  /// A dB scale, not a linear amplitude one: linear puts everything below -20
+  /// dBFS in the last fifth of the bar, which is where a person needs the most
+  /// resolution because that is where a quiet track lives.
+  static double fraction(double db) {
+    if (db <= _floorDb) return 0.0;
+    if (db >= 0.0) return 1.0;
+    return (db - _floorDb) / -_floorDb;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (levels.isEmpty) {
+      return Padding(
+        key: const ValueKey('meter-empty'),
+        padding: const EdgeInsets.symmetric(vertical: OrSpacing.x4),
+        child: Text(
+          'No audio has played yet. Press play, and each audio track reports its level here.',
+          style: TextStyle(color: OrColors.textMuted, fontSize: OrType.tinySize),
+        ),
+      );
+    }
+    return Column(
+      key: const ValueKey('meter-tracks'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final level in levels) ...[
+          _row(level),
+          const SizedBox(height: OrSpacing.x2),
+        ],
+      ],
+    );
+  }
+
+  Widget _row(ProjectTrackLevel level) {
+    final label = labels[level.trackId] ?? level.trackId;
+    final clipped = level.clippedSamples > 0;
+    return Column(
+      key: ValueKey('meter-track-${level.trackId}'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: OrColors.text,
+                  fontSize: OrType.tinySize,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            Text(
+              level.isSilent
+                  ? 'Silent'
+                  : '${level.peakDb.toStringAsFixed(1)} dBFS',
+              key: ValueKey('meter-value-${level.trackId}'),
+              style: TextStyle(
+                color: clipped ? OrColors.warning : OrColors.textSecondary,
+                fontSize: OrType.tinySize,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 2),
+        _bar(key: 'meter-peak-${level.trackId}', db: level.peakDb, bold: true),
+        if (!compact) ...[
+          const SizedBox(height: 2),
+          _bar(key: 'meter-rms-${level.trackId}', db: level.rmsDb, bold: false),
+        ],
+        if (clipped)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              'Clipped ${level.clippedSamples} ${level.clippedSamples == 1 ? 'sample' : 'samples'} — lower this track\'s level.',
+              key: ValueKey('meter-clipped-${level.trackId}'),
+              style: TextStyle(
+                color: OrColors.warning,
+                fontSize: OrType.tinySize,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _bar({
+    required String key,
+    required double db,
+    required bool bold,
+  }) {
+    final fraction = MeterPanel.fraction(db);
+    return ClipRRect(
+      key: ValueKey(key),
+      borderRadius: BorderRadius.circular(2),
+      child: SizedBox(
+        height: bold ? 8 : 4,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ColoredBox(color: OrColors.backgroundRecessed),
+            FractionallySizedBox(
+              alignment: Alignment.centerLeft,
+              widthFactor: math.max(fraction, 0.001),
+              child: ColoredBox(
+                color: db > -1.0
+                    ? OrColors.warning
+                    : bold
+                    ? OrColors.selection
+                    : OrColors.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

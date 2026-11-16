@@ -1,6 +1,6 @@
 # Capability matrix — what OR can actually do today
 
-Last reviewed: 2026-11-15
+Last reviewed: 2026-11-16
 Revision audited: `7183651c`, refreshed after the 2026-11-15 vertical slices (`b52d1ef9`)
 
 This page is the honest inventory the production mission asks for. Every row was
@@ -154,7 +154,7 @@ Classification:
 | 1 | Typed effect graph with scope and versioning | MISSING | every later feature writes into it; bypass already works as a per-entry bit |
 | 2 | Adjustment layers and per-pixel matte export | PARTIAL | the three compositing primitives are done: blend modes (ten, with a compositor pass and a parity lane), masks (rectangle/ellipse, feather, rotation, inversion) and a chroma key with spill. What remains is the scope that makes an adjustment layer affect the layers under it rather than being one more clip, and an alpha channel in the delivered file. Evidence: `docs/evidence/2026-11-15/blend-modes.md`, `masks.md`, `chroma-key.md` |
 | 3 | Colour grading: curves, wheels, scopes, LUT | EXISTING_GOOD | exposure/temperature/tint/vibrance/hue/vignette/sharpen/posterize, tone curves with a graph per channel, `.cube` tables, three colour wheels **and the three scopes** are done and in the workspace; a parade and false colour remain, and they are additions rather than gaps |
-| 4 | Audio graph: buses, routing, metering, reverb/delay, automation | PARTIAL | clip DSP (gate → EQ → compressor), track gain/pan and ducking are done and in the panel; buses, metering and time-based effects are not |
+| 4 | Audio graph: buses, routing, metering, reverb/delay, automation | PARTIAL | clip DSP (gate → EQ → compressor), track gain/pan, ducking and **per-track peak/RMS metering with a held clip count** are done and in the panel (the Levels tool); buses, routing, volume/pan automation and time-based effects are not |
 | 5 | Transition library: movement, light and creative families | PARTIAL | ten kinds ship; push and glitch exist, but whip pan, light leak, film burn, morph and image-mask wipes do not |
 | 6 | Effect library UX (browser, search, categories, presets) | PARTIAL | the browser, search, categories and swatches are done and journey-tested (`scripts/ui_scenarios/effect-library.json`), and saved presets are done (`docs/evidence/2026-11-16/effect-presets.md`, `scripts/ui_scenarios/effect-preset.json`). Favourites and recents are not |
 | 7 | Code-to-video adapters + linked composition | PARTIAL | the mission's first pillar |

@@ -7593,6 +7593,20 @@ impl SseDecode for Vec<(String, String)> {
     }
 }
 
+impl SseDecode for Vec<crate::api::views::TrackLevelView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::views::TrackLevelView>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for crate::api::views::MediaArtifactBytesView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -8583,6 +8597,8 @@ impl SseDecode for crate::api::views::ProjectPreviewStateView {
         let mut var_errorMessage = <Option<String>>::sse_decode(deserializer);
         let mut var_scopes =
             <Option<crate::api::views::PreviewScopesView>>::sse_decode(deserializer);
+        let mut var_trackLevels =
+            <Vec<crate::api::views::TrackLevelView>>::sse_decode(deserializer);
         return crate::api::views::ProjectPreviewStateView {
             position: var_position,
             presented_time: var_presentedTime,
@@ -8596,6 +8612,7 @@ impl SseDecode for crate::api::views::ProjectPreviewStateView {
             error_code: var_errorCode,
             error_message: var_errorMessage,
             scopes: var_scopes,
+            track_levels: var_trackLevels,
         };
     }
 }
@@ -9448,6 +9465,22 @@ impl SseDecode for crate::api::views::TimelineTrimEdgeView {
             0 => crate::api::views::TimelineTrimEdgeView::Start,
             1 => crate::api::views::TimelineTrimEdgeView::End,
             _ => unreachable!("Invalid variant for TimelineTrimEdgeView: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::views::TrackLevelView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_trackId = <String>::sse_decode(deserializer);
+        let mut var_peakDb = <f32>::sse_decode(deserializer);
+        let mut var_rmsDb = <f32>::sse_decode(deserializer);
+        let mut var_clippedSamples = <u32>::sse_decode(deserializer);
+        return crate::api::views::TrackLevelView {
+            track_id: var_trackId,
+            peak_db: var_peakDb,
+            rms_db: var_rmsDb,
+            clipped_samples: var_clippedSamples,
         };
     }
 }
@@ -11588,6 +11621,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectPreviewStateVie
             self.error_code.into_into_dart().into_dart(),
             self.error_message.into_into_dart().into_dart(),
             self.scopes.into_into_dart().into_dart(),
+            self.track_levels.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -12558,6 +12592,29 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::views::TimelineTrimEdgeView>
         self
     }
 }
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::views::TrackLevelView {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.track_id.into_into_dart().into_dart(),
+            self.peak_db.into_into_dart().into_dart(),
+            self.rms_db.into_into_dart().into_dart(),
+            self.clipped_samples.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::views::TrackLevelView
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::views::TrackLevelView>
+    for crate::api::views::TrackLevelView
+{
+    fn into_into_dart(self) -> crate::api::views::TrackLevelView {
+        self
+    }
+}
 
 impl SseEncode for flutter_rust_bridge::for_generated::anyhow::Error {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -13144,6 +13201,16 @@ impl SseEncode for Vec<(String, String)> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <(String, String)>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::views::TrackLevelView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::views::TrackLevelView>::sse_encode(item, serializer);
         }
     }
 }
@@ -13852,6 +13919,7 @@ impl SseEncode for crate::api::views::ProjectPreviewStateView {
         <Option<String>>::sse_encode(self.error_code, serializer);
         <Option<String>>::sse_encode(self.error_message, serializer);
         <Option<crate::api::views::PreviewScopesView>>::sse_encode(self.scopes, serializer);
+        <Vec<crate::api::views::TrackLevelView>>::sse_encode(self.track_levels, serializer);
     }
 }
 
@@ -14437,6 +14505,16 @@ impl SseEncode for crate::api::views::TimelineTrimEdgeView {
             },
             serializer,
         );
+    }
+}
+
+impl SseEncode for crate::api::views::TrackLevelView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.track_id, serializer);
+        <f32>::sse_encode(self.peak_db, serializer);
+        <f32>::sse_encode(self.rms_db, serializer);
+        <u32>::sse_encode(self.clipped_samples, serializer);
     }
 }
 

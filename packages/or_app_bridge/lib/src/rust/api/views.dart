@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `failure`, `from_scopes`, `job_state_name`, `model_download_view`, `transcription_error`, `transcription_job_view`, `transcription_model_option_view`, `transcription_model_view`, `transcription_proposal_view`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 enum CaptionFileFormatView { srt, webVtt }
 
@@ -230,8 +230,6 @@ enum PreviewFrameStepView { previous, next }
 
 enum PreviewPreparationActionView { seek, play, stepPrevious, stepNext, tick }
 
-/// One frame's histogram, waveform and vectorscope.
-///
 /// Flat vectors rather than nested types: each is a grid of counts whose shape is
 /// stated by its own length constant, and a nested type per scope would add three
 /// generated Dart classes for three arrays.
@@ -752,6 +750,13 @@ class ProjectPreviewStateView {
   /// The scopes of the presented frame, or `None` before any frame is shown.
   final PreviewScopesView? scopes;
 
+  /// The held levels of every audio track, in track order.
+  ///
+  /// Empty until the first block has been mixed, which is the honest state: a
+  /// meter that showed silence before any audio arrived could not be told from
+  /// a meter reading a silent track.
+  final List<TrackLevelView> trackLevels;
+
   const ProjectPreviewStateView({
     required this.position,
     this.presentedTime,
@@ -765,6 +770,7 @@ class ProjectPreviewStateView {
     this.errorCode,
     this.errorMessage,
     this.scopes,
+    required this.trackLevels,
   });
 
   @override
@@ -780,7 +786,8 @@ class ProjectPreviewStateView {
       height.hashCode ^
       errorCode.hashCode ^
       errorMessage.hashCode ^
-      scopes.hashCode;
+      scopes.hashCode ^
+      trackLevels.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -798,7 +805,8 @@ class ProjectPreviewStateView {
           height == other.height &&
           errorCode == other.errorCode &&
           errorMessage == other.errorMessage &&
-          scopes == other.scopes;
+          scopes == other.scopes &&
+          trackLevels == other.trackLevels;
 }
 
 class ProjectTextBackgroundView {
@@ -2276,3 +2284,44 @@ enum TimelineSnapTargetKindView {
 enum TimelineTrackKindView { video, audio, text, caption }
 
 enum TimelineTrimEdgeView { start, end }
+
+/// One frame's histogram, waveform and vectorscope.
+///
+/// One audio track's held levels.
+///
+/// The hold is what a person reads: a peak that only described the current block
+/// would be gone before the eye arrived. `peak_db` is the loudest sample since the
+/// last reset and `rms_db` the loudest block average, both in dBFS with -120 for
+/// silence. `clipped_samples` counts samples at or above full scale, because one
+/// clipped sample in a minute and a block of nothing but clipping are different
+/// reports.
+class TrackLevelView {
+  final String trackId;
+  final double peakDb;
+  final double rmsDb;
+  final int clippedSamples;
+
+  const TrackLevelView({
+    required this.trackId,
+    required this.peakDb,
+    required this.rmsDb,
+    required this.clippedSamples,
+  });
+
+  @override
+  int get hashCode =>
+      trackId.hashCode ^
+      peakDb.hashCode ^
+      rmsDb.hashCode ^
+      clippedSamples.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TrackLevelView &&
+          runtimeType == other.runtimeType &&
+          trackId == other.trackId &&
+          peakDb == other.peakDb &&
+          rmsDb == other.rmsDb &&
+          clippedSamples == other.clippedSamples;
+}

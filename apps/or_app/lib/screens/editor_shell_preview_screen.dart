@@ -18,6 +18,7 @@ import 'editor_panel_header.dart';
 import 'editor_timeline_dialogs.dart';
 import 'editor_guided_bar.dart';
 import 'editor_timeline_panel.dart';
+import 'meter_panel.dart';
 import 'scopes_panel.dart';
 import 'editor_tool_actions.dart';
 import '../motion/motion_library_controller.dart';
@@ -419,6 +420,7 @@ const _editorTools = [
   _EditorTool('Audio', Icons.graphic_eq_outlined),
   _EditorTool('Motion', Icons.animation_outlined),
   _EditorTool('Scopes', Icons.insights_outlined),
+  _EditorTool('Levels', Icons.graphic_eq),
 ];
 
 class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
@@ -2188,6 +2190,50 @@ class _EditorToolPanel extends StatelessWidget {
           onGenerateVoiceover: onGenerateVoiceover,
           onGenerateMusic: onGenerateMusic,
           onManageSpeechModel: onManageSpeechModel,
+        ),
+      );
+    }
+    if (selectedTool == 'Levels') {
+      // Levels sit beside the viewer for the same reason the scopes do: a person
+      // sets a fader by watching the meter answer, and a meter behind a modal
+      // cannot be watched while the fader moves.
+      // The label a person knows each track by, so a row says "A1" and not a
+      // UUID. Every track is named, not just the audio ones: a video track's
+      // own soundtrack is mixed too, and a row reading a UUID is a row nobody
+      // can match to the timeline.
+      final tracks = <String, String>{};
+      var audioIndex = 0;
+      var videoIndex = 0;
+      var textIndex = 0;
+      var captionIndex = 0;
+      for (final track in timelineTracks?.items ??
+          const <ProjectTimelineTrack>[]) {
+        final label = switch (track.kind) {
+          ProjectTimelineTrackKind.audio => 'A${++audioIndex}',
+          ProjectTimelineTrackKind.video => 'V${++videoIndex}',
+          ProjectTimelineTrackKind.text => 'T${++textIndex}',
+          ProjectTimelineTrackKind.caption => 'C${++captionIndex}',
+        };
+        tracks[track.trackId] = label;
+      }
+      return ColoredBox(
+        color: OrColors.backgroundRaised,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            EditorPanelHeader(title: 'Levels'),
+            const Divider(height: 1),
+            Expanded(
+              child: SingleChildScrollView(
+                key: const ValueKey('levels-scroll'),
+                padding: const EdgeInsets.all(OrSpacing.x2),
+                child: MeterPanel(
+                  levels: previewState?.trackLevels ?? const [],
+                  labels: tracks,
+                ),
+              ),
+            ),
+          ],
         ),
       );
     }

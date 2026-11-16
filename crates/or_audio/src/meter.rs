@@ -25,7 +25,13 @@ pub const SILENCE_DB: f32 = -120.0;
 pub const FULL_SCALE_DB: f32 = 0.0;
 
 /// One block's levels.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+///
+/// The default is **silence, not zero**: `f32::default()` is `0.0`, and 0 dBFS is
+/// full scale, so a derived `Default` would make every uninitialised block report
+/// the loudest level a sample can carry. That is the shape of a meter that says
+/// "clipping" on a silent track — measured in the Levels panel on 2026-11-16,
+/// where a track whose source peaks at -17.6 dBFS read 0.0 dBFS.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Levels {
     /// The largest absolute sample in the block, in dBFS.
     pub peak_db: f32,
@@ -36,6 +42,16 @@ pub struct Levels {
     /// A count rather than a flag, because one clipped sample in a minute is a
     /// different report from a block that is nothing but clipped samples.
     pub clipped_samples: u32,
+}
+
+impl Default for Levels {
+    fn default() -> Self {
+        Self {
+            peak_db: SILENCE_DB,
+            rms_db: SILENCE_DB,
+            clipped_samples: 0,
+        }
+    }
 }
 
 impl Levels {
@@ -97,11 +113,21 @@ pub fn measure(samples: &[f32]) -> Levels {
 /// A peak that only describes the current block is unreadable at playback speed:
 /// the block that clipped is gone before the eye arrives. The hold is the number a
 /// person actually uses, and it is reset deliberately rather than per frame.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// A held reading for one track.
+///
+/// The default is a meter that has heard nothing, not one holding full scale, for
+/// the same reason [`Levels`] is: `f32::default()` is full scale in decibels.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Meter {
     hold_peak_db: f32,
     hold_rms_db: f32,
     clipped_samples: u32,
+}
+
+impl Default for Meter {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Meter {
@@ -117,6 +143,17 @@ impl Meter {
     /// Feeds one block and returns the levels that block carried.
     pub fn observe(&mut self, samples: &[f32]) -> Levels {
         let levels = measure(samples);
+        self.observe_levels(levels);
+        levels
+    }
+
+    /// Folds in a block that has already been measured.
+    ///
+    /// The mixer measures each clip's own contribution before summing it, because
+    /// a quiet track beside a loud one has its own level and reporting the sum
+    /// would describe neither. Re-measuring the same block here would therefore
+    /// measure something else, so the caller hands over the reading it took.
+    pub fn observe_levels(&mut self, levels: Levels) {
         if levels.peak_db > self.hold_peak_db {
             self.hold_peak_db = levels.peak_db;
         }
@@ -124,7 +161,6 @@ impl Meter {
             self.hold_rms_db = levels.rms_db;
         }
         self.clipped_samples = self.clipped_samples.saturating_add(levels.clipped_samples);
-        levels
     }
 
     /// The loudest peak since the last reset, in dBFS.
@@ -226,6 +262,32 @@ mod tests {
         meter.reset();
         assert_eq!(meter.hold_peak_db(), SILENCE_DB);
         assert_eq!(meter.clipped_samples(), 0);
+    }
+
+    /// A fresh meter must hold silence, and a fresh block must report silence.
+    ///
+    /// A derived `Default` gives `0.0` for `f32`, and 0 dBFS is FULL SCALE: every
+    /// uninitialised meter would claim it was clipping. This is the defect the
+    /// Levels panel showed on 2026-11-16, where a source peaking at -17.6 dBFS
+    /// read 0.0 dBFS.
+    #[test]
+    fn a_fresh_meter_holds_silence_and_not_full_scale() {
+        let meter = Meter::new();
+        assert_eq!(meter.hold_peak_db(), SILENCE_DB);
+        assert_eq!(meter.hold_rms_db(), SILENCE_DB);
+        assert_eq!(meter.clipped_samples(), 0);
+
+        let defaulted = Meter::default();
+        assert_eq!(
+            defaulted.hold_peak_db(),
+            SILENCE_DB,
+            "Default must mean silence, not full scale"
+        );
+
+        let block = Levels::default();
+        assert_eq!(block.peak_db, SILENCE_DB);
+        assert_eq!(block.rms_db, SILENCE_DB);
+        assert!(block.is_silent());
     }
 
     #[test]

@@ -1,0 +1,170 @@
+{
+  "name": "audio-levels",
+  "harness": "or_ui",
+  "description": "Plays a project with two audio tracks and reads the Levels panel: before playback it says no audio has played, and after it each audio track reports a level under the name a person knows rather than a UUID.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "budget_ms": 900000,
+  "hosts": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Projects"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Levels"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Import a video",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "editor-tool-audio"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 600
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "tool-add-audio-track"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 600
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "editor-tool-levels"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 600
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "meter-empty"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "editor-tool-media"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "key",
+      "chord": "space"
+    },
+    {
+      "op": "pump",
+      "ms": 2500
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "editor-tool-levels"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 800
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "meter-tracks"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "dBFS|Silent",
+      "budget_ms": 15000
+    },
+    {
+      "op": "shot",
+      "name": "levels-after-playback"
+    }
+  ]
+}

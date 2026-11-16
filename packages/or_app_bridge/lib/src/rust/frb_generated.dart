@@ -7969,6 +7969,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<TrackLevelView> dco_decode_list_track_level_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_track_level_view).toList();
+  }
+
+  @protected
   MediaArtifactBytesView dco_decode_media_artifact_bytes_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -8646,8 +8652,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectPreviewStateView dco_decode_project_preview_state_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return ProjectPreviewStateView(
       position: dco_decode_rational_time_view(arr[0]),
       presentedTime: dco_decode_opt_box_autoadd_rational_time_view(arr[1]),
@@ -8661,6 +8667,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       errorCode: dco_decode_opt_String(arr[9]),
       errorMessage: dco_decode_opt_String(arr[10]),
       scopes: dco_decode_opt_box_autoadd_preview_scopes_view(arr[11]),
+      trackLevels: dco_decode_list_track_level_view(arr[12]),
     );
   }
 
@@ -9267,6 +9274,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TimelineTrimEdgeView dco_decode_timeline_trim_edge_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return TimelineTrimEdgeView.values[raw as int];
+  }
+
+  @protected
+  TrackLevelView dco_decode_track_level_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return TrackLevelView(
+      trackId: dco_decode_String(arr[0]),
+      peakDb: dco_decode_f_32(arr[1]),
+      rmsDb: dco_decode_f_32(arr[2]),
+      clippedSamples: dco_decode_u_32(arr[3]),
+    );
   }
 
   @protected
@@ -10237,6 +10258,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <(String, String)>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_record_string_string(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<TrackLevelView> sse_decode_list_track_level_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <TrackLevelView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_track_level_view(deserializer));
     }
     return ans_;
   }
@@ -11227,6 +11262,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_scopes = sse_decode_opt_box_autoadd_preview_scopes_view(
       deserializer,
     );
+    var var_trackLevels = sse_decode_list_track_level_view(deserializer);
     return ProjectPreviewStateView(
       position: var_position,
       presentedTime: var_presentedTime,
@@ -11240,6 +11276,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       errorCode: var_errorCode,
       errorMessage: var_errorMessage,
       scopes: var_scopes,
+      trackLevels: var_trackLevels,
     );
   }
 
@@ -12071,6 +12108,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return TimelineTrimEdgeView.values[inner];
+  }
+
+  @protected
+  TrackLevelView sse_decode_track_level_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_trackId = sse_decode_String(deserializer);
+    var var_peakDb = sse_decode_f_32(deserializer);
+    var var_rmsDb = sse_decode_f_32(deserializer);
+    var var_clippedSamples = sse_decode_u_32(deserializer);
+    return TrackLevelView(
+      trackId: var_trackId,
+      peakDb: var_peakDb,
+      rmsDb: var_rmsDb,
+      clippedSamples: var_clippedSamples,
+    );
   }
 
   @protected
@@ -12951,6 +13003,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_track_level_view(
+    List<TrackLevelView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_track_level_view(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_media_artifact_bytes_view(
     MediaArtifactBytesView self,
     SseSerializer serializer,
@@ -13683,6 +13747,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.errorCode, serializer);
     sse_encode_opt_String(self.errorMessage, serializer);
     sse_encode_opt_box_autoadd_preview_scopes_view(self.scopes, serializer);
+    sse_encode_list_track_level_view(self.trackLevels, serializer);
   }
 
   @protected
@@ -14237,6 +14302,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_track_level_view(
+    TrackLevelView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.trackId, serializer);
+    sse_encode_f_32(self.peakDb, serializer);
+    sse_encode_f_32(self.rmsDb, serializer);
+    sse_encode_u_32(self.clippedSamples, serializer);
   }
 
   @protected
