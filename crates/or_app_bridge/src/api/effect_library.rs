@@ -295,9 +295,8 @@ pub fn effect_usage() -> EffectUsageView {
 /// Stars or unstars one catalogue id, and returns the whole history.
 pub fn toggle_effect_favourite(id: String) -> EffectUsageView {
     let store = or_core::UsageStore::default();
-    let usage = store.toggle_favourite(&id, |candidate| {
-        or_core::catalog_entry(candidate).is_some()
-    });
+    let usage =
+        store.toggle_favourite(&id, |candidate| or_core::catalog_entry(candidate).is_some());
     let mut usage = usage;
     usage.retain_known(|candidate| or_core::catalog_entry(candidate).is_some());
     EffectUsageView::from_usage(&usage)

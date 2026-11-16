@@ -293,9 +293,11 @@ def run_linux(payload: dict, report_dir: Path) -> int:
         # A scenario that types a file path names it as $OR_UI_ROOT/..., which the
         # runner expands from this value; the path then holds on every host.
         GITHUB_WORKSPACE=str(ROOT),
-        # A scenario that saves or applies a look must not read or write the
-        # person's real store, so every run owns one under the report directory.
+        # A scenario that saves or applies a look, or stars an effect, must not
+        # read or write the person's real stores, so every run owns both under
+        # the report directory.
         OR_PRESET_ROOT=str(report_dir / "presets"),
+        OR_USAGE_ROOT=str(report_dir / "usage"),
     )
     wayland = linux_wayland_display()
     if wayland:
@@ -367,9 +369,11 @@ def run_macos(payload: dict, report_dir: Path) -> int:
         OR_UI_SCENARIO_FILE=str(scenario_path),
         OR_UI_ARTIFACT_DIR=str(artifacts),
         GITHUB_WORKSPACE=str(ROOT),
-        # A scenario that saves or applies a look must not read or write the
-        # person's real store, so every run owns one under the report directory.
+        # A scenario that saves or applies a look, or stars an effect, must not
+        # read or write the person's real stores, so every run owns both under
+        # the report directory.
         OR_PRESET_ROOT=str(report_dir / "presets"),
+        OR_USAGE_ROOT=str(report_dir / "usage"),
     )
     # The debug app has no packaged CLI beside it, and its working directory is
     # not the checkout, so the assistant scenario needs the built CLI named.
@@ -482,9 +486,11 @@ def run_windows(payload: dict, report_dir: Path) -> int:
         OR_UI_SCENARIO_FILE=str(scenario_path),
         OR_UI_ARTIFACT_DIR=str(artifacts),
         GITHUB_WORKSPACE=str(ROOT),
-        # A scenario that saves or applies a look must not read or write the
-        # person's real store, so every run owns one under the report directory.
+        # A scenario that saves or applies a look, or stars an effect, must not
+        # read or write the person's real stores, so every run owns both under
+        # the report directory.
         OR_PRESET_ROOT=str(report_dir / "presets"),
+        OR_USAGE_ROOT=str(report_dir / "usage"),
     )
     # The bridge links FFmpeg as shared libraries, so the freshly tested app
     # needs them beside it or on PATH. A packaged build ships them; a debug run

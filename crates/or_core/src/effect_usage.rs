@@ -106,9 +106,11 @@ impl EffectUsage {
     /// UI show an effect twice.
     pub fn retain_known(&mut self, known: impl Fn(&str) -> bool) {
         let mut seen = BTreeSet::new();
-        self.favourites.retain(|id| known(id) && seen.insert(id.clone()));
+        self.favourites
+            .retain(|id| known(id) && seen.insert(id.clone()));
         let mut seen = BTreeSet::new();
-        self.recent.retain(|id| known(id) && seen.insert(id.clone()));
+        self.recent
+            .retain(|id| known(id) && seen.insert(id.clone()));
         self.favourites.truncate(MAX_FAVOURITES);
         self.recent.truncate(MAX_RECENTS);
     }
@@ -240,7 +242,9 @@ impl UsageError {
 
     pub const fn message(self) -> &'static str {
         match self {
-            Self::Storage => "The effect history could not be written, so favourites were not saved.",
+            Self::Storage => {
+                "The effect history could not be written, so favourites were not saved."
+            }
         }
     }
 }
