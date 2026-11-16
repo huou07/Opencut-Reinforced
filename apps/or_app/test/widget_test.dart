@@ -3269,6 +3269,21 @@ void main() {
       await tester.pumpAndSettle();
 
       final before = gateway.updateVisualSettingsCalls;
+      // The inspector's list builds rows lazily, and at this viewport the
+      // transform field's row is below the fold: reach it by scroll position,
+      // because a finder for an unbuilt row matches nothing and
+      // `scrollUntilVisible` cannot start without a target.
+      final rangeScrollable = find
+          .descendant(
+            of: find.byKey(const ValueKey('inspector-scroll')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await _scrollInspectorTo(
+        tester,
+        rangeScrollable,
+        const ValueKey('inspector-visual-x'),
+      );
       // The field itself now enforces the range the conversion enforces, so a
       // typed value the clip cannot hold never lands in the field at all: this
       // is the half of the defect the range table closed. What remains is that
@@ -3681,6 +3696,13 @@ void main() {
         find.byKey(const ValueKey('timeline-selection-duplicate')),
         findsOneWidget,
       );
+      // The inspector may be showing its empty state: adding a track clears the
+      // clip selection, so the panel the rest of this test types into exists only
+      // after the clip is selected again.
+      await tester.tap(
+        find.byKey(const ValueKey('timeline-clip-keyboard-clip')),
+      );
+      await tester.pumpAndSettle();
       final inspectorScrollable = find
           .descendant(
             of: find.byKey(const ValueKey('inspector-scroll')),
@@ -3688,8 +3710,17 @@ void main() {
           )
           .first;
       expect(find.text('TRANSFORM'), findsOneWidget);
+      // The panel builds rows lazily, so reach the field by scroll position rather
+      // than by asking the lazy list to conjure it: `scrollUntilVisible` needs its
+      // target to exist before it starts dragging, and here it does not.
+      final inspectorPosition =
+          tester.state<ScrollableState>(inspectorScrollable).position;
+      inspectorPosition.jumpTo(300);
+      await tester.pumpAndSettle();
       // The field collapsed to 23 px once and the floating label sat on top of
       // the value. A full-height input keeps the label on the notch.
+      // ignore: avoid_print
+      print('DEBUG after300=${find.byKey(const ValueKey('inspector-visual-x')).evaluate().length}');
       expect(
         tester.getSize(find.byKey(const ValueKey('inspector-visual-x'))).height,
         greaterThanOrEqualTo(40),
@@ -3705,16 +3736,34 @@ void main() {
       await tester.tap(find.text('Add video track'));
       await tester.pumpAndSettle();
       expect(find.text('Ctrl+K'), findsOneWidget);
+      // Adding a track clears the clip selection, so the inspector is showing its
+      // empty state and no clip field exists. Selecting the clip again is what a
+      // person does, and it is the only way the rest of this test has a panel.
+      await tester.tap(
+        find.byKey(const ValueKey('timeline-clip-keyboard-clip')),
+      );
+      await tester.pumpAndSettle();
+      final inspectorAgain = find
+          .descendant(
+            of: find.byKey(const ValueKey('inspector-scroll')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await _scrollInspectorTo(
+        tester,
+        inspectorAgain,
+        const ValueKey('inspector-visual-x'),
+      );
       await tester.enterText(
         find.byKey(const ValueKey('inspector-visual-x')),
         '25',
       );
       // Full-height fields push the effects section below the fold; a lazy
       // ListView does not build a field that was never scrolled into view.
-      await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('inspector-visual-brightness')),
-        200,
-        scrollable: inspectorScrollable,
+      await _scrollInspectorTo(
+        tester,
+        inspectorAgain,
+        const ValueKey('inspector-visual-brightness'),
       );
       await tester.enterText(
         find.byKey(const ValueKey('inspector-visual-brightness')),
@@ -9048,6 +9097,30 @@ Future<void> _mountClipWorkspace(
     ..savePath = '/tmp/${name.replaceAll(' ', '-').toLowerCase()}.orproj';
   await _mount(tester, gateway: gateway, picker: picker);
   await _createProject(tester, name);
+}
+
+/// Scrolls the inspector by position until `key` has been built.
+///
+/// A lazily built list does not hold its rows until they are near the viewport, so
+/// a finder for a row below the fold matches nothing and `scrollUntilVisible`
+/// cannot start. This walks the scroll position instead, stopping as soon as the
+/// widget exists or a step moves nothing.
+Future<void> _scrollInspectorTo(
+  WidgetTester tester,
+  Finder scrollable,
+  ValueKey<String> key, {
+  double step = 200,
+  int limit = 40,
+}) async {
+  final position = tester.state<ScrollableState>(scrollable).position;
+  for (var attempt = 0; attempt < limit; attempt++) {
+    if (find.byKey(key).evaluate().isNotEmpty) return;
+    final before = position.pixels;
+    final next = (before + step).clamp(0.0, position.maxScrollExtent);
+    if (next == before) return;
+    position.jumpTo(next);
+    await tester.pump();
+  }
 }
 
 Future<void> _mount(
