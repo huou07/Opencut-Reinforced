@@ -115,6 +115,20 @@ then open the track menu, press `Mute sound`, save, read the file again.
 **Proven red** by removing the menu item: `step 26 (tap) not_found: {'text':
 'Mute sound'}`.
 
+PASS on all three hosts, each in a real session:
+
+| Host | Journey | Rust | Flutter |
+|---|---|---|---|
+| macOS M5 | PASS 32/32 | 1 218 passed / 0 failed / 34 ignored | 675 passed |
+| Debian i5-13500T | PASS 32/32 | 1 217 | not re-run |
+| Windows Core 5 120U | PASS 32/32 (scheduled task, interactive desktop) | 1 197 / 0 / 34 | not re-run |
+
+The Windows result took three attempts and the first two are worth recording:
+running the journey over SSH failed at step 11 with `No Impeller context is
+available`, which is the session-0 consequence the mission forbids substituting
+for the desktop. The same script through `schtasks /run` in the interactive
+session passed. **A GUI claim is only a claim about the session it ran in.**
+
 Two harness facts this journey cost: a clip key is
 `^timeline-clip-[0-9a-f-]+$` (not `timeline-clip-0`), and `expect_file_json`
 compares against a `value` key — an `equals` key is silently ignored, so a claim
