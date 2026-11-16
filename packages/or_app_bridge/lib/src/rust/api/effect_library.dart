@@ -9,8 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'project.dart';
 
-// These functions are ignored because they are not marked as `pub`: `entry_view`, `failed`, `from_usage`, `known_usage`, `preset_values`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `effect_values`, `entry_view`, `failed`, `from_usage`, `known_usage`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// The catalogue, filtered by a query, a category and a target.
 ///
@@ -149,7 +149,7 @@ class EffectCatalogEntryView {
           levels == other.levels;
 }
 
-/// One effect inside a saved look, with the value it carries.
+/// One effect inside a saved look or a track stack, with the value it carries.
 class EffectPresetEntryView {
   final String id;
   final int? amountMilli;

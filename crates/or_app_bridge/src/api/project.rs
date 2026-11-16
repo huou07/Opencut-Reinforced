@@ -1522,7 +1522,7 @@ impl ProjectHostHandle {
         self.dispatch_command(build(project_id, project_instance_id, revision))
     }
 
-    fn query(&self, request: QueryEnvelope) -> Result<QueryResult, ProjectBridgeError> {
+    pub(crate) fn query(&self, request: QueryEnvelope) -> Result<QueryResult, ProjectBridgeError> {
         match self
             .host
             .handle_application_request(ApplicationRequest::Query(request))
@@ -2150,6 +2150,8 @@ fn timeline_track_view(track: &TimelineTrackSummaryV2) -> ProjectTimelineTrackVi
             solo: track.state.solo(),
             gain_millidecibels: track.state.gain_millidecibels(),
             pan_basis_points: track.state.pan_basis_points(),
+            effects: effect_entries_view(track.state.effects(), track.state.bypassed()),
+            update_effects: false,
         },
         clip_count: u64::try_from(track.clip_count).expect("bounded count fits in u64"),
     }
@@ -2636,6 +2638,31 @@ pub(crate) fn effects_from_view(
         }
     }
     effects
+}
+
+/// Renders a stack as the entry shape the app reads.
+///
+/// The same shape a saved look carries, so a track stack and a preset are one
+/// representation in Dart rather than two that can drift.
+pub(crate) fn effect_entries_view(
+    effects: &[EffectReference],
+    bypassed: u32,
+) -> Vec<crate::api::effect_library::EffectPresetEntryView> {
+    effects
+        .iter()
+        .enumerate()
+        .map(|(index, effect)| {
+            let (amount_milli, radius_milli, levels) =
+                crate::api::effect_library::effect_values(effect);
+            crate::api::effect_library::EffectPresetEntryView {
+                id: effect.wire_name().to_owned(),
+                amount_milli,
+                radius_milli,
+                levels,
+                bypassed: bypassed & (1 << index) != 0,
+            }
+        })
+        .collect()
 }
 
 /// The stable code for an effect kind, used by the bridge to decide which one a

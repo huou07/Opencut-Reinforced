@@ -248,8 +248,8 @@ pub struct EffectPresetView {
     pub effects: Vec<EffectPresetEntryView>,
 }
 
-/// One effect inside a saved look, with the value it carries.
-#[derive(Clone, Debug)]
+/// One effect inside a saved look or a track stack, with the value it carries.
+#[derive(Clone, Debug, PartialEq)]
 pub struct EffectPresetEntryView {
     pub id: String,
     pub amount_milli: Option<i32>,
@@ -329,7 +329,7 @@ pub fn list_effect_presets() -> Vec<EffectPresetView> {
                 .iter()
                 .enumerate()
                 .map(|(index, effect)| {
-                    let (amount_milli, radius_milli, levels) = preset_values(effect);
+                    let (amount_milli, radius_milli, levels) = effect_values(effect);
                     EffectPresetEntryView {
                         id: effect.wire_name().to_owned(),
                         amount_milli,
@@ -360,7 +360,9 @@ pub fn list_effect_presets() -> Vec<EffectPresetView> {
 }
 
 /// The value one effect carries, in the shape a field expects.
-fn preset_values(effect: &or_core::EffectReference) -> (Option<i32>, Option<u32>, Option<u8>) {
+pub(crate) fn effect_values(
+    effect: &or_core::EffectReference,
+) -> (Option<i32>, Option<u32>, Option<u8>) {
     match *effect {
         or_core::EffectReference::Brightness { amount_milli }
         | or_core::EffectReference::Exposure {
@@ -540,5 +542,90 @@ impl ProjectHostHandle {
                 is_3d: stored.is_3d,
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod track_stack_tests {
+    use super::EffectPresetEntryView;
+    use crate::api::project::effect_entries_view;
+    use or_core::EffectReference;
+
+    fn entry(id: &str, amount: Option<i32>, bypassed: bool) -> EffectPresetEntryView {
+        EffectPresetEntryView {
+            id: id.to_owned(),
+            amount_milli: amount,
+            radius_milli: None,
+            levels: None,
+            bypassed,
+        }
+    }
+
+    /// The app reads a stack in the entry shape and writes it back in that shape,
+    /// so a stack must survive a trip through the view unchanged.
+    ///
+    /// This is the round trip a person actually performs: open the panel, change
+    /// one value, apply. If the shape loses a member or a bypass, the picture
+    /// changes under them with no message.
+    #[test]
+    fn a_stack_survives_the_trip_through_the_entry_shape() {
+        let stack = vec![
+            EffectReference::Brightness { amount_milli: 250 },
+            EffectReference::Contrast {
+                amount_milli: 1_500,
+            },
+            EffectReference::GaussianBlur {
+                radius_milli: 8_000,
+            },
+            EffectReference::Posterize { levels: 8 },
+        ];
+        // The middle entry is bypassed, so the bit pattern has a gap in it.
+        let entries = effect_entries_view(&stack, 0b0100);
+        assert_eq!(entries.len(), stack.len());
+        assert!(entries[2].bypassed, "the third entry is the bypassed one");
+        assert!(!entries[0].bypassed && !entries[1].bypassed && !entries[3].bypassed);
+
+        let rebuilt: Vec<EffectReference> = entries
+            .iter()
+            .map(|entry| {
+                EffectReference::from_wire_values(
+                    &entry.id,
+                    entry.amount_milli,
+                    entry.radius_milli,
+                    entry.levels,
+                )
+                .expect("every entry this bridge produced must build")
+            })
+            .collect();
+        assert_eq!(rebuilt, stack, "the stack must come back identical");
+    }
+
+    /// A bypass bit is index-aligned with the stack, and a view that reorders the
+    /// entries would silently bypass the wrong one.
+    #[test]
+    fn a_bypass_bit_names_the_entry_at_its_own_index() {
+        let stack = vec![
+            EffectReference::Brightness { amount_milli: 100 },
+            EffectReference::Saturation {
+                amount_milli: 2_000,
+            },
+        ];
+        let entries = effect_entries_view(&stack, 0b01);
+        assert!(entries[0].bypassed);
+        assert!(!entries[1].bypassed);
+        let entries = effect_entries_view(&stack, 0b10);
+        assert!(!entries[0].bypassed);
+        assert!(entries[1].bypassed);
+    }
+
+    /// An entry naming something this build cannot build must be refused by the
+    /// write path rather than dropped: a stack that loses a member is a wrong
+    /// picture with no message.
+    #[test]
+    fn an_unknown_entry_builds_nothing() {
+        assert!(EffectReference::from_wire_values("not_an_effect", Some(1), None, None).is_none());
+        // A known name with a missing required value is also nothing.
+        assert!(EffectReference::from_wire_values("gaussian_blur", None, None, None).is_none());
+        let _ = entry("brightness", Some(1), false);
     }
 }

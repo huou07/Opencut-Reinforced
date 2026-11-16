@@ -3,6 +3,7 @@ export 'src/rust/api.dart'
 export 'src/rust/api/effect_library.dart'
     show
         EffectCatalogEntryView,
+        EffectPresetEntryView,
         EffectPresetSaveView,
         EffectPresetView,
         EffectPreviewView,

@@ -372,6 +372,16 @@ class RustProjectGateway implements ProjectGateway {
                   solo: track.state.solo,
                   gainMillidecibels: track.state.gainMillidecibels,
                   panBasisPoints: track.state.panBasisPoints,
+                  effects: [
+                    for (final effect in track.state.effects)
+                      ProjectTrackEffect(
+                        id: effect.id,
+                        amountMilli: effect.amountMilli,
+                        radiusMilli: effect.radiusMilli,
+                        levels: effect.levels,
+                        bypassed: effect.bypassed,
+                      ),
+                  ],
                 ),
               ),
             )
@@ -1151,6 +1161,17 @@ class RustProjectGateway implements ProjectGateway {
         solo: state.solo,
         gainMillidecibels: state.gainMillidecibels,
         panBasisPoints: state.panBasisPoints,
+        effects: [
+          for (final effect in state.effects)
+            rust.EffectPresetEntryView(
+              id: effect.id,
+              amountMilli: effect.amountMilli,
+              radiusMilli: effect.radiusMilli,
+              levels: effect.levels,
+              bypassed: effect.bypassed,
+            ),
+        ],
+        updateEffects: state.updateEffects,
       ),
     ),
   );

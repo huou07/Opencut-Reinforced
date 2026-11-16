@@ -1,0 +1,157 @@
+{
+  "name": "track-effects",
+  "harness": "or_ui",
+  "description": "Puts an effect on a TRACK from its header menu, applies it, and reads the saved project back. A passing run means a person can grade a whole track without the CLI, and that the grade reaches the file rather than only the dialog.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "budget_ms": 600000,
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Blend GUI"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Import a video",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-track-move-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "shot",
+      "name": "track-menu"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Track effects\u2026",
+        "allow_multiple": true
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "timeline-track-effects",
+      "budget_ms": 15000
+    },
+    {
+      "op": "shot",
+      "name": "effects-dialog"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "effect-browser-entry-brightness"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "timeline-track-effects-summary"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-track-effects-apply"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 600
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 30000
+    },
+    {
+      "op": "expect_file_json",
+      "path": "project.timeline.tracks.0.state.effects.0.kind",
+      "value": "brightness"
+    },
+    {
+      "op": "expect_file_json",
+      "path": "project.timeline.tracks.0.state.effects.0.value.amount_milli",
+      "value": 100
+    }
+  ]
+}

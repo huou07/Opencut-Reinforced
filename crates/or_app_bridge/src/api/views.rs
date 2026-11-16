@@ -470,7 +470,7 @@ pub struct ProjectTimelineTrackView {
     pub clip_count: u64,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ProjectTimelineTrackStateView {
     pub locked: bool,
     pub visible: bool,
@@ -481,6 +481,20 @@ pub struct ProjectTimelineTrackStateView {
     pub gain_millidecibels: i32,
     /// Where the track sits in the stereo field, in basis points.
     pub pan_basis_points: i16,
+    /// Effects the track applies to everything it draws, in evaluation order.
+    ///
+    /// Carried as the bridge's own entry shape rather than `EffectReference`
+    /// because the generator cannot represent a foreign enum: an `EffectReference`
+    /// field becomes an opaque handle with no constructor, and the binding does not
+    /// compile. The entry shape is the same one a saved look uses, so a track stack
+    /// and a preset travel the same way.
+    pub effects: Vec<crate::api::effect_library::EffectPresetEntryView>,
+    /// Whether an update writes `effects` as the track's whole stack.
+    ///
+    /// A flag rather than an empty list meaning "none": a control that moves the
+    /// fader must leave the grade alone, and an empty list is also what a track
+    /// with no grade looks like.
+    pub update_effects: bool,
 }
 
 #[derive(Clone, Debug)]

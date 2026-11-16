@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../project/project_gateway.dart';
 import '../widgets/or_color_field.dart';
+import 'effect_browser_panel.dart';
 import 'editor_timeline_shared.dart';
 
 class TimelineTextClipEdit {
@@ -1186,6 +1188,161 @@ Future<void> confirmRippleDeleteTimelineClip({
 /// A track is a channel, so these are the two numbers a person changes while
 /// listening rather than per clip. The dialog shows the resulting level in words
 /// as well as millidecibels, because −6 020 is not a number anyone reads.
+/// The effect stack a track applies to everything it draws.
+///
+/// The catalogue is the same one clips use, because an effect is an effect: a
+/// separate track list would let the two drift until a name meant different
+/// parameters in the two places. Applying from here writes the track's whole
+/// stack, which is what the command expects when it is told the stack changed.
+Future<void> showTrackEffectsDialog({
+  required BuildContext context,
+  required ProjectReadModel? project,
+  required ProjectTimelineTrack track,
+  required String label,
+  required Future<void> Function(
+    ProjectReadModel,
+    ProjectTimelineTrack,
+    ProjectTimelineTrackState,
+  )?
+  onSetState,
+  Future<List<rust.EffectCatalogEntryView>> Function({
+    required String query,
+    String? category,
+  })?
+  loadEntries,
+  Future<rust.EffectPreviewView> Function({
+    required String id,
+    required int width,
+    required int height,
+  })?
+  loadSwatch,
+}) async {
+  if (project == null || onSetState == null) return;
+  var state = track.state;
+
+  String summaryOf(List<ProjectTrackEffect> effects) {
+    if (effects.isEmpty) return 'No effects on this track';
+    final names = effects
+        .map((effect) => effect.bypassed ? '${effect.id} (off)' : effect.id)
+        .join(', ');
+    return names;
+  }
+
+  await showDialog<void>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (context, setState) => AlertDialog(
+        key: const ValueKey('timeline-track-effects'),
+        title: Text('Effects on $label'),
+        content: SizedBox(
+          width: 460,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                summaryOf(state.effects),
+                key: const ValueKey('timeline-track-effects-summary'),
+                style: TextStyle(color: OrColors.textMuted, fontSize: OrType.metadataSize),
+              ),
+              const SizedBox(height: OrSpacing.x2),
+              for (final (index, effect) in state.effects.indexed)
+                Row(
+                  key: ValueKey('timeline-track-effect-${effect.id}'),
+                  children: [
+                    Expanded(child: Text(effect.id)),
+                    // A bypass keeps the entry and its value but stops it
+                    // drawing, which is the difference between "not wanted" and
+                    // "not wanting it yet".
+                    TextButton(
+                      key: ValueKey('timeline-track-effect-bypass-${effect.id}'),
+                      onPressed: () => setState(() {
+                        final next = [...state.effects];
+                        next[index] = effect.copyWith(bypassed: !effect.bypassed);
+                        state = state.copyWith(effects: next);
+                      }),
+                      child: Text(effect.bypassed ? 'Turn on' : 'Turn off'),
+                    ),
+                    IconButton(
+                      key: ValueKey('timeline-track-effect-remove-${effect.id}'),
+                      tooltip: 'Remove ${effect.id}',
+                      onPressed: () => setState(() {
+                        final next = [...state.effects]..removeAt(index);
+                        state = state.copyWith(effects: next);
+                      }),
+                      icon: const Icon(Icons.close, size: 16),
+                    ),
+                  ],
+                ),
+              if (state.effects.isEmpty)
+                Text(
+                  'Pick one below and it applies to every clip on this track, '
+                  'including clips added later.',
+                  key: const ValueKey('timeline-track-effects-empty'),
+                  style: TextStyle(color: OrColors.textMuted),
+                ),
+              const SizedBox(height: OrSpacing.x2),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 260),
+                child: EffectBrowserPanel(
+                  scrollable: true,
+                  loadEntries: loadEntries,
+                  loadSwatch: loadSwatch,
+                  onApply: (id) async {
+                    // The catalogue carries each effect's own default, so a pick
+                    // applies something visible rather than the identity.
+                    final entries = await (loadEntries ?? rust.listEffects)(
+                      query: '',
+                      category: null,
+                    );
+                    final entry = entries.firstWhere(
+                      (candidate) => candidate.id == id,
+                      orElse: () => entries.first,
+                    );
+                    final next = [
+                      ...state.effects.where((effect) => effect.id != id),
+                      ProjectTrackEffect(
+                        id: id,
+                        amountMilli: entry.amountMilli,
+                        radiusMilli: entry.radiusMilli,
+                        levels: entry.levels,
+                      ),
+                    ];
+                    setState(() => state = state.copyWith(effects: next));
+                  },
+                  onApplyTransition: (_) async {},
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('timeline-track-effects-clear'),
+            onPressed: state.effects.isEmpty
+                ? null
+                : () => setState(() => state = state.copyWith(effects: const [])),
+            child: const Text('Clear all'),
+          ),
+          TextButton(
+            key: const ValueKey('timeline-track-effects-cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('timeline-track-effects-apply'),
+            onPressed: () async {
+              Navigator.of(dialogContext).pop();
+              await onSetState(project, track, state);
+            },
+            child: const Text('Apply'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 Future<void> showTrackMixDialog({
   required BuildContext context,
   required ProjectReadModel? project,

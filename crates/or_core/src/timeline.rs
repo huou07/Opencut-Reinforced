@@ -1059,6 +1059,63 @@ impl EffectReference {
     }
 
     /// The effect's stable wire name, which is also what the CLI accepts.
+    /// Builds an effect from its wire name and the values a view carries.
+    ///
+    /// The inverse of `wire_name` plus `preset_values`, in one place, because two
+    /// callers that each wrote their own table would be free to disagree about
+    /// which value slot belongs to which field — and the disagreement would show
+    /// up as a wrong picture rather than a compile error.
+    ///
+    /// A name this build does not know, or a missing required value, is `None`:
+    /// refusing to build is honest, and the caller reports it.
+    pub fn from_wire_values(
+        id: &str,
+        amount_milli: Option<i32>,
+        radius_milli: Option<u32>,
+        levels: Option<u8>,
+    ) -> Option<Self> {
+        let amount_i16 = || amount_milli.and_then(|value| i16::try_from(value).ok());
+        let amount_u16 = || amount_milli.and_then(|value| u16::try_from(value).ok());
+        Some(match id {
+            "brightness" => Self::Brightness {
+                amount_milli: amount_i16()?,
+            },
+            "contrast" => Self::Contrast {
+                amount_milli: amount_u16()?,
+            },
+            "saturation" => Self::Saturation {
+                amount_milli: amount_u16()?,
+            },
+            "gaussian_blur" => Self::GaussianBlur {
+                radius_milli: radius_milli?,
+            },
+            "exposure" => Self::Exposure {
+                stops_milli: amount_i16()?,
+            },
+            "temperature" => Self::Temperature {
+                amount_milli: amount_i16()?,
+            },
+            "tint" => Self::Tint {
+                amount_milli: amount_i16()?,
+            },
+            "vibrance" => Self::Vibrance {
+                amount_milli: amount_i16()?,
+            },
+            "vignette" => Self::Vignette {
+                amount_milli: amount_u16()?,
+            },
+            "sharpen" => Self::Sharpen {
+                amount_milli: amount_u16()?,
+                radius_milli: radius_milli?,
+            },
+            "posterize" => Self::Posterize { levels: levels? },
+            "hue_rotate" => Self::HueRotate {
+                degrees_milli: amount_milli?,
+            },
+            _ => return None,
+        })
+    }
+
     pub const fn wire_name(self) -> &'static str {
         match self {
             Self::Brightness { .. } => "brightness",
@@ -3125,10 +3182,78 @@ impl Error for TimelineValidationError {}
 
 #[cfg(test)]
 mod tests {
-    use super::{AudioSettings, MAX_NOISE_REDUCTION_DECIBELS};
+    use super::{AudioSettings, EffectReference, MAX_NOISE_REDUCTION_DECIBELS};
 
-    /// A track's fader and pan are optional on the wire, so a project written
-    /// before they existed must read back at unity rather than fail to parse.
+    /// The name/value form is how the bridge and the CLI transport an effect, so
+    /// it must round-trip for every variant.
+    ///
+    /// A new effect that forgets this table reaches the app as nothing at all —
+    /// a silent no-op rather than a compile error — which is why the lane walks
+    /// the whole set instead of a sample.
+    #[test]
+    fn every_effect_round_trips_through_its_wire_values() {
+        let samples = [
+            EffectReference::Brightness { amount_milli: 250 },
+            EffectReference::Contrast {
+                amount_milli: 1_500,
+            },
+            EffectReference::Saturation {
+                amount_milli: 2_000,
+            },
+            EffectReference::GaussianBlur {
+                radius_milli: 8_000,
+            },
+            EffectReference::Exposure {
+                stops_milli: -1_500,
+            },
+            EffectReference::Temperature { amount_milli: 300 },
+            EffectReference::Tint { amount_milli: -200 },
+            EffectReference::Vibrance { amount_milli: 400 },
+            EffectReference::Vignette { amount_milli: 500 },
+            EffectReference::Sharpen {
+                amount_milli: 600,
+                radius_milli: 4_000,
+            },
+            EffectReference::Posterize { levels: 8 },
+            EffectReference::HueRotate {
+                degrees_milli: 90_000,
+            },
+        ];
+        for effect in samples {
+            let (amount, radius, levels) = match effect {
+                EffectReference::GaussianBlur { radius_milli } => (None, Some(radius_milli), None),
+                EffectReference::Sharpen {
+                    amount_milli,
+                    radius_milli,
+                } => (Some(i32::from(amount_milli)), Some(radius_milli), None),
+                EffectReference::Posterize { levels } => (None, None, Some(levels)),
+                EffectReference::HueRotate { degrees_milli } => (Some(degrees_milli), None, None),
+                EffectReference::Brightness { amount_milli }
+                | EffectReference::Exposure {
+                    stops_milli: amount_milli,
+                }
+                | EffectReference::Temperature { amount_milli }
+                | EffectReference::Tint { amount_milli }
+                | EffectReference::Vibrance { amount_milli } => {
+                    (Some(i32::from(amount_milli)), None, None)
+                }
+                EffectReference::Contrast { amount_milli }
+                | EffectReference::Saturation { amount_milli }
+                | EffectReference::Vignette { amount_milli } => {
+                    (Some(i32::from(amount_milli)), None, None)
+                }
+            };
+            let rebuilt =
+                EffectReference::from_wire_values(effect.wire_name(), amount, radius, levels);
+            assert_eq!(rebuilt, Some(effect), "{}", effect.wire_name());
+        }
+        assert_eq!(
+            EffectReference::from_wire_values("nope", Some(1), None, None),
+            None,
+            "an unknown name must build nothing rather than something arbitrary"
+        );
+    }
+
     #[test]
     fn track_mix_is_optional_and_round_trips() {
         let old: super::TrackState =

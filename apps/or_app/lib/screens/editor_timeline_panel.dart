@@ -2986,7 +2986,8 @@ class _TimelineTrackHeader extends StatelessWidget {
                     !busy &&
                     project != null &&
                     ((onMove != null && trackCount > 1) ||
-                        track.kind == ProjectTimelineTrackKind.video),
+                        track.kind == ProjectTimelineTrackKind.video ||
+                        track.state.effects.isNotEmpty),
                 itemBuilder: (context) => [
                   PopupMenuItem(
                     value: trackIndex - 1,
@@ -3011,10 +3012,46 @@ class _TimelineTrackHeader extends StatelessWidget {
                       ),
                     ),
                   ],
+                  // A track's grade, for the same reason the mute is here: the
+                  // header has five controls at 272 px and a sixth ellipsized a
+                  // 101-clip count, which an existing lane caught. A menu item
+                  // costs no width, and the entry says how many effects are on
+                  // so the grade is discoverable without opening it.
+                  ...(() {
+                    if (track.kind != ProjectTimelineTrackKind.video &&
+                        track.kind != ProjectTimelineTrackKind.text &&
+                        track.kind != ProjectTimelineTrackKind.caption) {
+                      return const <PopupMenuEntry<int>>[];
+                    }
+                    final count = track.state.effects.length;
+                    return <PopupMenuEntry<int>>[
+                      const PopupMenuDivider(),
+                      PopupMenuItem(
+                        value: -3,
+                        child: Text(
+                          count == 0
+                              ? 'Track effects…'
+                              : 'Track effects ($count)…',
+                        ),
+                      ),
+                    ];
+                  })(),
                 ],
                 onSelected: (target) {
                   if (target == -2) {
                     submit(track.state.copyWith(muted: !track.state.muted));
+                    return;
+                  }
+                  if (target == -3) {
+                    unawaited(
+                      showTrackEffectsDialog(
+                        context: context,
+                        project: project,
+                        track: track,
+                        label: label,
+                        onSetState: onSetState,
+                      ),
+                    );
                     return;
                   }
                   unawaited(onMove!(project!, track, target));

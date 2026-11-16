@@ -693,6 +693,47 @@ class ProjectTimelineTextContent {
   final ProjectTextFormatting formatting;
 }
 
+/// One effect on a track, in the same shape a saved look uses.
+///
+/// Its own class rather than a reuse of the generated `EffectPresetEntryView`,
+/// because the app's model must not depend on the bridge's generated types: a
+/// codegen change would then ripple through the UI.
+class ProjectTrackEffect {
+  const ProjectTrackEffect({
+    required this.id,
+    this.amountMilli,
+    this.radiusMilli,
+    this.levels,
+    this.bypassed = false,
+  });
+
+  final String id;
+  final int? amountMilli;
+  final int? radiusMilli;
+  final int? levels;
+  final bool bypassed;
+
+  ProjectTrackEffect copyWith({bool? bypassed}) => ProjectTrackEffect(
+    id: id,
+    amountMilli: amountMilli,
+    radiusMilli: radiusMilli,
+    levels: levels,
+    bypassed: bypassed ?? this.bypassed,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is ProjectTrackEffect &&
+      other.id == id &&
+      other.amountMilli == amountMilli &&
+      other.radiusMilli == radiusMilli &&
+      other.levels == levels &&
+      other.bypassed == bypassed;
+
+  @override
+  int get hashCode => Object.hash(id, amountMilli, radiusMilli, levels, bypassed);
+}
+
 class ProjectTimelineTrackState {
   const ProjectTimelineTrackState({
     required this.locked,
@@ -701,6 +742,8 @@ class ProjectTimelineTrackState {
     required this.solo,
     this.gainMillidecibels = 0,
     this.panBasisPoints = 0,
+    this.effects = const [],
+    this.updateEffects = false,
   });
 
   static const defaults = ProjectTimelineTrackState(
@@ -723,6 +766,16 @@ class ProjectTimelineTrackState {
   /// Where the track sits in the stereo field, in basis points.
   final int panBasisPoints;
 
+  /// Effects this track applies to everything it draws, in evaluation order.
+  final List<ProjectTrackEffect> effects;
+
+  /// Whether an update writes [effects] as the track's whole stack.
+  ///
+  /// A control that moves the fader must leave the grade alone, and an empty list
+  /// is also what a track with no grade looks like — so "no stack" and "do not
+  /// touch the stack" cannot be the same value.
+  final bool updateEffects;
+
   ProjectTimelineTrackState copyWith({
     bool? locked,
     bool? visible,
@@ -730,6 +783,8 @@ class ProjectTimelineTrackState {
     bool? solo,
     int? gainMillidecibels,
     int? panBasisPoints,
+    List<ProjectTrackEffect>? effects,
+    bool updateEffects = false,
   }) => ProjectTimelineTrackState(
     locked: locked ?? this.locked,
     visible: visible ?? this.visible,
@@ -737,6 +792,8 @@ class ProjectTimelineTrackState {
     solo: solo ?? this.solo,
     gainMillidecibels: gainMillidecibels ?? this.gainMillidecibels,
     panBasisPoints: panBasisPoints ?? this.panBasisPoints,
+    effects: effects ?? this.effects,
+    updateEffects: updateEffects || effects != null,
   );
 }
 

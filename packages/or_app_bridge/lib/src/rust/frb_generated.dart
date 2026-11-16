@@ -8945,8 +8945,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return ProjectTimelineTrackStateView(
       locked: dco_decode_bool(arr[0]),
       visible: dco_decode_bool(arr[1]),
@@ -8954,6 +8954,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       solo: dco_decode_bool(arr[3]),
       gainMillidecibels: dco_decode_i_32(arr[4]),
       panBasisPoints: dco_decode_i_16(arr[5]),
+      effects: dco_decode_list_effect_preset_entry_view(arr[6]),
+      updateEffects: dco_decode_bool(arr[7]),
     );
   }
 
@@ -11678,6 +11680,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_solo = sse_decode_bool(deserializer);
     var var_gainMillidecibels = sse_decode_i_32(deserializer);
     var var_panBasisPoints = sse_decode_i_16(deserializer);
+    var var_effects = sse_decode_list_effect_preset_entry_view(deserializer);
+    var var_updateEffects = sse_decode_bool(deserializer);
     return ProjectTimelineTrackStateView(
       locked: var_locked,
       visible: var_visible,
@@ -11685,6 +11689,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       solo: var_solo,
       gainMillidecibels: var_gainMillidecibels,
       panBasisPoints: var_panBasisPoints,
+      effects: var_effects,
+      updateEffects: var_updateEffects,
     );
   }
 
@@ -14078,6 +14084,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.solo, serializer);
     sse_encode_i_32(self.gainMillidecibels, serializer);
     sse_encode_i_16(self.panBasisPoints, serializer);
+    sse_encode_list_effect_preset_entry_view(self.effects, serializer);
+    sse_encode_bool(self.updateEffects, serializer);
   }
 
   @protected

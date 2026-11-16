@@ -6,8 +6,9 @@
 
 use super::project::*;
 use or_core::{
-    ClipContent, ClipId, ClipSettings, CommandEnvelope, MarkerId, MediaId, RationalTime, TimeRange,
-    TimelineTrimEdge, TrackId, TrackKind, TrackState, VisualSettings,
+    ClipContent, ClipId, ClipSettings, CommandEnvelope, EffectReference, MarkerId, MediaId,
+    ProjectId, ProjectInstanceId, QueryEnvelope, RationalTime, TimeRange, TimelineTrimEdge,
+    TrackId, TrackKind, TrackState, VisualSettings,
 };
 use std::str::FromStr;
 
@@ -79,8 +80,57 @@ impl ProjectHostHandle {
             Ok(track_id) => track_id,
             Err(error) => return invalid_timeline_id("INVALID_TRACK_ID", error.to_string()),
         };
+        // A view that does not restate the stack leaves it alone: the mix dialog
+        // writes a fader, and a fader write must not erase a grade. When the caller
+        // does restate it, an entry the engine cannot build is refused rather than
+        // silently dropped, because a stack that loses a member is a wrong picture
+        // with no message.
+        //
+        // Reading the track first is the same rule the CLI follows, and for the
+        // same reason: a command that writes one field must start from the state
+        // the project holds, or it erases every field it does not mention.
+        let (project_id_parsed, instance_parsed) = match (
+            ProjectId::from_str(&project_id),
+            ProjectInstanceId::from_str(&project_instance_id),
+        ) {
+            (Ok(project), Ok(instance)) => (project, instance),
+            _ => {
+                return invalid_timeline_id("INVALID_PROJECT_ID", project_id);
+            }
+        };
+        let current = match self.track_state_now(project_id_parsed, instance_parsed, track_id) {
+            Ok(state) => state,
+            Err(error) => return action_error(error),
+        };
+        let mut effects = current.effects().to_vec();
+        let mut bypassed = current.bypassed();
+        if state.update_effects {
+            effects.clear();
+            bypassed = 0;
+            for (index, entry) in state.effects.iter().enumerate() {
+                let Some(effect) = EffectReference::from_wire_values(
+                    &entry.id,
+                    entry.amount_milli,
+                    entry.radius_milli,
+                    entry.levels,
+                ) else {
+                    return invalid_timeline_id(
+                        "INVALID_EFFECT",
+                        format!(
+                            "the app named an effect this build cannot build: {}",
+                            entry.id
+                        ),
+                    );
+                };
+                effects.push(effect);
+                if entry.bypassed {
+                    bypassed |= 1 << index;
+                }
+            }
+        }
         let state = TrackState::new(state.locked, state.visible, state.muted, state.solo)
-            .with_mix(state.gain_millidecibels, state.pan_basis_points);
+            .with_mix(state.gain_millidecibels, state.pan_basis_points)
+            .with_effects(effects, bypassed);
         self.timeline_command(
             project_id,
             project_instance_id,
@@ -95,6 +145,36 @@ impl ProjectHostHandle {
                 )
             },
         )
+    }
+
+    /// Reads one track's state as the project currently holds it.
+    ///
+    /// A command that names only the fields it changes must begin from this, not
+    /// from a default, or the fields it does not name are erased.
+    fn track_state_now(
+        &self,
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        track_id: TrackId,
+    ) -> Result<TrackState, ProjectBridgeError> {
+        let result = self.query(QueryEnvelope::timeline_tracks_v2(
+            project_id,
+            project_instance_id,
+        ))?;
+        let Some(tracks) = result.timeline_tracks_v2 else {
+            return Err(ProjectBridgeError {
+                code: "PREVIEW_QUERY_FAILED".to_owned(),
+                message: "timeline tracks returned no tracks".to_owned(),
+            });
+        };
+        tracks
+            .into_iter()
+            .find(|track| track.track_id == track_id)
+            .map(|track| track.state)
+            .ok_or_else(|| ProjectBridgeError {
+                code: "TRACK_NOT_FOUND".to_owned(),
+                message: "the track is not on that timeline".to_owned(),
+            })
     }
 
     #[allow(clippy::too_many_arguments)]
