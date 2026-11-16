@@ -183,3 +183,86 @@ fn preview_bridge_error(error: PreviewError) -> ProjectBridgeError {
         message: error.message,
     }
 }
+
+#[cfg(test)]
+mod scope_payload_tests {
+    use super::*;
+    use crate::api::views::PreviewScopesView;
+
+    /// What one snapshot's scope payload costs, so a decision about it is made
+    /// with a number rather than a guess.
+    ///
+    /// The viewer ticks at 16 ms whether or not the Scopes tool is open, and
+    /// every snapshot carries the whole payload, so the cost is paid at all
+    /// times, not only while somebody is looking at a histogram.
+    #[test]
+    fn a_snapshot_carries_one_hundred_and_fifty_kilobytes_of_scopes() {
+        let view = PreviewScopesView::from_scopes(&or_render::scopes::Scopes::empty());
+        let values = view.luma.len()
+            + view.red.len()
+            + view.green.len()
+            + view.blue.len()
+            + view.waveform.len()
+            + view.vectorscope.len();
+        assert_eq!(values, 256 * 4 + 256 * 128 + 64 * 64);
+        let bytes = values * std::mem::size_of::<u32>();
+        assert_eq!(
+            bytes, 151_552,
+            "a snapshot's scopes are 151 552 bytes; a change to the payload size \
+             changes what the viewer pays sixty times a second"
+        );
+    }
+}
+
+#[cfg(test)]
+mod snapshot_cost_tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn snapshot_with(scopes: bool) -> PreviewSnapshot {
+        let playback = or_runtime::PlaybackSnapshot {
+            position: RationalTime::ZERO,
+            presented_time: None,
+            frame_rate: None,
+            content_end: None,
+            playing: false,
+            generation: 1,
+            frame_sequence: 1,
+        };
+        PreviewSnapshot {
+            playback,
+            width: 1920,
+            height: 1080,
+            error_code: None,
+            error_message: None,
+            scopes: scopes.then(|| {
+                crate::api::views::PreviewScopesView::from_scopes(
+                    &or_render::scopes::Scopes::empty(),
+                )
+            }),
+            track_levels: Vec::new(),
+        }
+    }
+
+    /// What building one snapshot costs, with and without scopes.
+    ///
+    /// This is the number that decides whether carrying the scopes on every tick
+    /// matters. It prints rather than asserts a threshold: a wall-clock assertion
+    /// on a shared machine is a flaky test, while the printed figure is evidence.
+    #[test]
+    fn building_a_snapshot_prints_its_cost_with_and_without_scopes() {
+        let rounds = 2_000;
+        for (label, scopes) in [("without scopes", false), ("with scopes", true)] {
+            // Warm up, so the first allocation does not dominate the average.
+            for _ in 0..50 {
+                std::hint::black_box(preview_state_view(snapshot_with(scopes)));
+            }
+            let started = Instant::now();
+            for _ in 0..rounds {
+                std::hint::black_box(preview_state_view(snapshot_with(scopes)));
+            }
+            let per_call = started.elapsed().as_secs_f64() * 1e6 / f64::from(rounds);
+            println!("PREVIEW_SNAPSHOT {label}: {per_call:.2} us per snapshot");
+        }
+    }
+}

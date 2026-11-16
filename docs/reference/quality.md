@@ -6,6 +6,20 @@ Scope: the attributes OR holds itself to, how each is measured, and which gaps
 are known. The current runtime target is the local macOS app on the owner's M5
 MacBook Air; older Linux/hosted numbers are historical, not a current baseline.
 
+## A preview snapshot costs 20 µs with scopes and 0.09 µs without (2026-11-16)
+
+Measured on the M5 at `160e4058`, 2 000 calls after 50 warm-ups, building the whole
+`ProjectPreviewStateView`: **0.09 µs** without the scope payload, **20.16 µs** with
+it. The payload is 37 888 `u32`s (**151 552 bytes**) and the viewer ticks at 16 ms,
+so the scopes cost **0.126 %** of the tick and **1.26 ms of CPU per second**.
+
+Deliberately not changed: making the payload conditional would add a second piece
+of state to keep in step with a panel that can be opened at any moment, to save a
+thousandth of a frame budget. Two lanes in
+`crates/or_app_bridge/src/api/project_preview.rs` keep the numbers visible — one
+pins the payload size, one prints the per-call cost. Evidence:
+`docs/evidence/2026-11-16/preview-snapshot-cost.md`.
+
 ## Attributes
 
 | Attribute | Target | Measured by | Gate |
