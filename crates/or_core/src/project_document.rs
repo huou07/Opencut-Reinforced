@@ -12,7 +12,7 @@ use serde_json::value::RawValue;
 use std::{collections::HashSet, error::Error, fmt, num::NonZeroU32};
 
 const PROJECT_FORMAT_MARKER: &str = "opencut-reinforced-project";
-pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 11;
+pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 12;
 
 /// Canonical persistent state for a project.
 ///
@@ -435,6 +435,24 @@ impl ProjectDocument {
         })
     }
 
+    /// Version 12's payload is version 11's: every field the compositing rounds
+    /// added is `serde(default)`, so a version 11 file opens as a version 12 one and
+    /// the number only records which build wrote it.
+    fn from_v12(project: ProjectStateV8) -> Result<Self, ProjectCodecError> {
+        let media = decode_media_library_v7(project.media, ProjectCodecError::InvalidV12Data)?;
+        let timeline = project
+            .timeline
+            .into_domain(&media)
+            .map_err(|_| ProjectCodecError::InvalidV12Data)?;
+        Ok(Self {
+            id: project.id,
+            revision: project.revision,
+            name: project.name,
+            media,
+            timeline,
+        })
+    }
+
     fn from_v7_state(
         project: ProjectStateV7,
         invalid_data: ProjectCodecError,
@@ -690,6 +708,28 @@ struct ProjectFileV9 {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectFileV10 {
+    format: String,
+    schema_version: u32,
+    project: ProjectStateV8,
+}
+
+/// Version 12: the clip settings the compositing rounds added.
+///
+/// The number moved because a version 11 file can now carry `blend`, `mask`,
+/// `chroma_key`, `curves`, `wheels`, `lut` and `adjustment`, and a build from
+/// before those existed parses `VisualSettings` with `deny_unknown_fields` — so it
+/// rejects the file. Leaving the number at 11 made such a build answer "project
+/// schema version 11 data is invalid", which sounds like a damaged file rather than
+/// an older build. At 12 it answers "project schema version 12 is not supported",
+/// which is true and actionable.
+///
+/// The payload here is the version 11 shape, because the fields are additive and
+/// every one of them is `serde(default)`; the version identifies *which* build wrote
+/// the file, not a different structure to migrate between. That distinction is
+/// recorded in `docs/architecture/project-format.md` rather than left implied.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectFileV12 {
     format: String,
     schema_version: u32,
     project: ProjectStateV8,
@@ -1696,7 +1736,8 @@ pub enum ProjectCodecError {
     InvalidV9Data,
     InvalidV10Data,
     InvalidV11Data,
-    /// Version 11 data that names something this build does not know.
+    InvalidV12Data,
+    /// Version 11 or 12 data that names something this build does not know.
     ///
     /// A project naming a value the engine has no variant for — an effect, a track
     /// kind, a mask shape — used to fail with the same sentence as a corrupt file,
@@ -1723,12 +1764,19 @@ impl ProjectCodecError {
     /// document: strictness about fields is a separate guarantee, and a hand-edited
     /// or truncated file produces the same message, so claiming "a newer version
     /// did this" there would be a guess presented as a diagnosis.
-    fn unknown_name_from_v11(error: serde_json::Error) -> Self {
+    /// Classifies a serde failure, falling back to the version's own "invalid".
+    ///
+    /// The fallback is a parameter rather than a constant because it is not one:
+    /// the first version of this took no fallback and the version 12 path therefore
+    /// reported a version 12 file as "schema version 11 data is invalid". A lane
+    /// caught it. A diagnostic that names the wrong version is the same failure as
+    /// one that names the wrong kind of thing.
+    fn unknown_name(error: serde_json::Error, fallback: Self) -> Self {
         let message = error.to_string();
         if message.contains("unknown variant") {
             return Self::UnknownNamedValue(message);
         }
-        Self::InvalidV11Data
+        fallback
     }
 }
 
@@ -1765,6 +1813,9 @@ impl fmt::Display for ProjectCodecError {
             }
             Self::InvalidV11Data => {
                 formatter.write_str("project schema version 11 data is invalid")
+            }
+            Self::InvalidV12Data => {
+                formatter.write_str("project schema version 12 data is invalid")
             }
             Self::UnknownNamedValue(detail) => {
                 write!(
@@ -1901,12 +1952,22 @@ pub fn decode_project(encoded: &str) -> Result<ProjectDocument, ProjectCodecErro
             ProjectDocument::from_v10(file.project)
         }
         11 => {
-            let file: ProjectFileV11 =
-                serde_json::from_str(encoded).map_err(ProjectCodecError::unknown_name_from_v11)?;
+            let file: ProjectFileV11 = serde_json::from_str(encoded).map_err(|error| {
+                ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV11Data)
+            })?;
             if file.format != PROJECT_FORMAT_MARKER || file.schema_version != 11 {
                 return Err(ProjectCodecError::InvalidV11Data);
             }
             ProjectDocument::from_v11(file.project)
+        }
+        12 => {
+            let file: ProjectFileV12 = serde_json::from_str(encoded).map_err(|error| {
+                ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV12Data)
+            })?;
+            if file.format != PROJECT_FORMAT_MARKER || file.schema_version != 12 {
+                return Err(ProjectCodecError::InvalidV12Data);
+            }
+            ProjectDocument::from_v12(file.project)
         }
         _ => Err(ProjectCodecError::UnsupportedSchemaVersion(schema_version)),
     }
@@ -1935,6 +1996,50 @@ mod tests {
         CURRENT_PROJECT_SCHEMA_VERSION, ProjectCodecError, ProjectDocument, decode_project,
         deserialize_v3_clips_with_limit, deserialize_v3_tracks_with_limits, encode_project,
     };
+
+    /// A file's version identifies the build that wrote it, so it must be reported
+    /// as itself.
+    ///
+    /// The first version of this code bumped the version but left the classification
+    /// falling back to `InvalidV11Data`, so a version 12 file with a bad value was
+    /// reported as "schema version 11 data is invalid". A person reading that would
+    /// go looking for a version 11 build that does not exist. A lane caught it.
+    #[test]
+    fn a_version_twelve_file_never_reports_itself_as_version_eleven() {
+        let encoded = encode_project(&ProjectDocument::new("Version twelve")).expect("encode");
+        let value: Value = serde_json::from_str(&encoded).expect("json");
+        assert_eq!(value["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
+        assert_eq!(value["schema_version"], 12);
+
+        // A known value opens.
+        assert!(decode_project(&encoded).is_ok());
+
+        // An unknown value is named, and the fallback for everything else is the
+        // version this file actually claims.
+        let unknown = encoded.replacen(
+            "\"tracks\": []",
+            "\"tracks\": [{\"id\": \"00000000-0000-4000-8000-000000000002\", \
+             \"kind\": \"sundial\", \"clips\": [], \"state\": {\"locked\": false, \
+             \"visible\": true, \"muted\": false, \"solo\": false}}]",
+            1,
+        );
+        assert_ne!(unknown, encoded, "the fixture must actually be patched");
+        match decode_project(&unknown) {
+            Err(ProjectCodecError::UnknownNamedValue(detail)) => {
+                assert!(detail.contains("sundial"), "{detail}");
+            }
+            other => panic!("a v12 file naming an unknown kind must be named: {other:?}"),
+        }
+
+        // And damage is damage, in version 12's own words rather than version 11's.
+        let damaged = encoded.replacen("\"tracks\": []", "\"tracks\": [], \"extra\": 1", 1);
+        assert_ne!(damaged, encoded, "the fixture must actually be patched");
+        assert_eq!(
+            decode_project(&damaged),
+            Err(ProjectCodecError::InvalidV12Data),
+            "a damaged version 12 file must not be reported against version 11"
+        );
+    }
 
     /// A project naming a value this build has no variant for says which one.
     ///
@@ -2123,7 +2228,7 @@ mod tests {
 
         let encoded = encode_project(&project).unwrap();
         let value: Value = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(value["schema_version"], 11);
+        assert_eq!(value["schema_version"], 12);
         assert_eq!(
             value["project"]["timeline"]["tracks"][0]["clips"][0]["content"]["playback_rate"],
             json!({"numerator": 3, "denominator": 2})
@@ -2165,7 +2270,7 @@ mod tests {
         assert_eq!(clip.timeline_duration(), source_range.duration());
         assert_eq!(
             serde_json::from_str::<Value>(&encode_project(&migrated).unwrap()).unwrap()["schema_version"],
-            11
+            CURRENT_PROJECT_SCHEMA_VERSION
         );
     }
 
@@ -2183,7 +2288,7 @@ mod tests {
         assert_eq!(decoded, project);
         assert_eq!(
             serde_json::from_str::<Value>(&encode_project(&decoded).unwrap()).unwrap()["schema_version"],
-            11
+            CURRENT_PROJECT_SCHEMA_VERSION
         );
     }
 
@@ -2205,7 +2310,7 @@ mod tests {
 
         let encoded = encode_project(&project).unwrap();
         let value: Value = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(value["schema_version"], 11);
+        assert_eq!(value["schema_version"], 12);
         assert_eq!(
             value["project"]["media"][0]["source"]["kind"],
             "android_saf_document_uri"
@@ -2238,7 +2343,7 @@ mod tests {
             value,
             json!({
                 "format": "opencut-reinforced-project",
-                "schema_version": 11,
+                "schema_version": 12,
                 "project": {
                     "id": project.id().to_string(),
                     "revision": 0,
@@ -2254,8 +2359,8 @@ mod tests {
             })
         );
         assert!(encoded.ends_with('\n'));
-        assert_eq!(value["schema_version"], 11);
-        assert_eq!(CURRENT_PROJECT_SCHEMA_VERSION, 11);
+        assert_eq!(value["schema_version"], 12);
+        assert_eq!(CURRENT_PROJECT_SCHEMA_VERSION, 12);
     }
 
     #[test]
@@ -2301,7 +2406,7 @@ mod tests {
         let decoded = decode_project(&legacy.to_string()).unwrap();
         assert_eq!(decoded, project);
         let rewritten: Value = serde_json::from_str(&encode_project(&decoded).unwrap()).unwrap();
-        assert_eq!(rewritten["schema_version"], 11);
+        assert_eq!(rewritten["schema_version"], 12);
     }
 
     #[test]
@@ -2327,7 +2432,7 @@ mod tests {
 
         let encoded = encode_project(&migrated).unwrap();
         let value: Value = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(value["schema_version"], 11);
+        assert_eq!(value["schema_version"], 12);
         assert_eq!(
             value["project"]["timeline"]["sequence_frame_rate"],
             Value::Null
@@ -2356,7 +2461,7 @@ mod tests {
         assert!(migrated.timeline().tracks().is_empty());
         assert!(migrated.timeline().markers().is_empty());
         let encoded: Value = serde_json::from_str(&encode_project(&migrated).unwrap()).unwrap();
-        assert_eq!(encoded["schema_version"], 11);
+        assert_eq!(encoded["schema_version"], 12);
         assert_eq!(
             encoded["project"]["timeline"]["sequence_frame_rate"],
             Value::Null
@@ -2382,7 +2487,7 @@ mod tests {
         assert_eq!(migrated.timeline().sequence_frame_rate(), None);
 
         let encoded: Value = serde_json::from_str(&encode_project(&migrated).unwrap()).unwrap();
-        assert_eq!(encoded["schema_version"], 11);
+        assert_eq!(encoded["schema_version"], 12);
         assert_eq!(encoded["project"]["revision"], 19);
         assert_eq!(
             encoded["project"]["timeline"]["sequence_frame_rate"],
@@ -2536,7 +2641,7 @@ mod tests {
 
         let encoded = encode_project(&project).unwrap();
         let value: Value = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(value["schema_version"], 11);
+        assert_eq!(value["schema_version"], 12);
         assert_eq!(
             value["project"]["timeline"]["tracks"][0]["state"]["locked"],
             true
@@ -2587,7 +2692,7 @@ mod tests {
             json!(true);
         assert_eq!(
             decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV11Data)
+            Err(ProjectCodecError::InvalidV12Data)
         );
 
         let mut invalid = value;
@@ -2595,7 +2700,7 @@ mod tests {
             json!("x".repeat(MAX_TIMELINE_TEXT_BYTES + 1));
         assert_eq!(
             decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV11Data)
+            Err(ProjectCodecError::InvalidV12Data)
         );
     }
 
@@ -2669,7 +2774,7 @@ mod tests {
         let value: Value = serde_json::from_str(&encoded).unwrap();
         let decoded = decode_project(&encoded).unwrap();
 
-        assert_eq!(value["schema_version"], 11);
+        assert_eq!(value["schema_version"], 12);
         assert_eq!(value["project"]["timeline"]["markers"], json!([]));
         assert_eq!(value["project"]["timeline"]["tracks"][0]["kind"], "video");
         assert_eq!(value["project"]["timeline"]["tracks"][1]["kind"], "audio");
@@ -2951,7 +3056,7 @@ mod tests {
         for case in cases {
             assert_eq!(
                 decode_project(&case.to_string()),
-                Err(ProjectCodecError::InvalidV11Data)
+                Err(ProjectCodecError::InvalidV12Data)
             );
         }
 
@@ -2962,7 +3067,7 @@ mod tests {
         ]);
         assert_eq!(
             decode_project(&out_of_order.to_string()),
-            Err(ProjectCodecError::InvalidV11Data)
+            Err(ProjectCodecError::InvalidV12Data)
         );
 
         let too_many = (0..=crate::MAX_TIMELINE_MARKERS)
@@ -2978,7 +3083,7 @@ mod tests {
         too_many_value["project"]["timeline"]["markers"] = json!(too_many);
         assert_eq!(
             decode_project(&too_many_value.to_string()),
-            Err(ProjectCodecError::InvalidV11Data)
+            Err(ProjectCodecError::InvalidV12Data)
         );
     }
 

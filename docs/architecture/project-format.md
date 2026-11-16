@@ -21,6 +21,20 @@ What is guaranteed today:
   "save as older version".
 - An unknown future `schema_version` is rejected rather than guessed at, because
   silently misreading a project risks data loss.
+- **The version must move whenever an added field would make an older build refuse
+  the file.** Clip settings are serialised with `deny_unknown_fields`, so a new
+  field is a new version even though the payload shape is otherwise unchanged.
+  Leaving the number behind means the older build answers "schema version N data
+  is invalid", which reads as a damaged file rather than an older build; moving it
+  makes the same build answer "schema version N+1 is not supported", which is true
+  and actionable. Version 12 exists for exactly this reason: the compositing
+  rounds added `blend`, `mask`, `chroma_key`, `curves`, `wheels`, `lut` and
+  `adjustment` while the envelope still said 11.
+- The version identifies **which build wrote the file**, not a different structure
+  to migrate between. Version 12's payload is version 11's, because every field
+  the compositing rounds added is `serde(default)` and therefore absent from files
+  that predate it. A future version that needs a real shape change adds a new
+  payload type beside `ProjectFileV12`, as the earlier versions already do.
 
 ## Envelope
 
@@ -29,7 +43,7 @@ UTF-8 JSON:
 ```json
 {
   "format": "opencut-reinforced-project",
-  "schema_version": 11,
+  "schema_version": 12,
   "project": {
     "id": "01234567-89ab-4def-8123-456789abcdef",
     "revision": 0,
@@ -41,7 +55,7 @@ UTF-8 JSON:
 | Field | Type | Meaning |
 |---|---|---|
 | `format` | string | Always `opencut-reinforced-project` |
-| `schema_version` | integer | Document layout version; current **11** |
+| `schema_version` | integer | Document layout version; current **12** |
 | `project` | object | Project identity and revision |
 
 The authoritative constant is `CURRENT_PROJECT_SCHEMA_VERSION` in
