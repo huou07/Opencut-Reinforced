@@ -75,6 +75,17 @@ a soloed audio track must silence the video track's soundtrack; 1 clip(s) still 
 - **An unrelated unused import** in `project_preview.rs`'s test module, from the
   snapshot-cost lanes.
 
+## Three-host gates at `0b16ae71`
+
+| host | Rust | failed | ignored |
+|---|---|---|---|
+| macOS | **1 217** | 0 | 33 |
+| Debian | **1 216** | 0 | 33 |
+| Windows | **1 196** | 0 | 33 |
+
+`check-repo.sh` PASS (1 253 files), `cargo fmt --check` clean,
+`cargo clippy -p or_app_bridge --all-targets -- -D warnings` clean.
+
 ## Limits
 
 - Solo is still per-track-kind for the picture: a text track soloed does not hide a
