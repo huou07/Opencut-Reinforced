@@ -958,15 +958,10 @@ mod desktop {
                 // the old red.
                 lock(&state.track_meters).clear();
                 lock(&state.master_meter).reset();
-                state.track_order = {
-                    let mut seen = Vec::new();
-                    for clip in &program.audio_clips {
-                        if !seen.contains(&clip.track_id) {
-                            seen.push(clip.track_id);
-                        }
-                    }
-                    seen
-                };
+                // Every audio track is metered, including one that is muted or
+                // un-soloed: a row that disappears when a track is muted leaves a
+                // person unable to tell "muted" from "gone".
+                state.track_order = program.audio_tracks.clone();
                 state.width = 0;
                 state.height = 0;
                 state.error_code = None;
@@ -2277,6 +2272,15 @@ mod desktop {
         video_clips: Vec<VideoClip>,
         text_clips: Vec<TextClip>,
         audio_clips: Vec<AudioClip>,
+        /// Every audio track in the timeline, in order, whether or not it is
+        /// audible right now.
+        ///
+        /// Separate from `audio_clips` on purpose: a muted or un-soloed track
+        /// contributes no clip, and a meter list built from the clips would make
+        /// that track's row vanish. A person who mutes a track must be able to see
+        /// that it is muted rather than be left wondering whether it is still
+        /// there.
+        audio_tracks: Vec<or_core::TrackId>,
     }
 
     /// Source time for a timeline offset inside one clip.
@@ -2824,6 +2828,7 @@ mod desktop {
                 }],
                 text_clips: Vec::new(),
                 audio_clips: Vec::new(),
+                audio_tracks: Vec::new(),
             }
         }
 
@@ -3326,6 +3331,7 @@ mod desktop {
         let mut video_clips = Vec::new();
         let mut text_clips = Vec::new();
         let mut audio_clips = Vec::new();
+        let mut audio_tracks = Vec::new();
         let has_visual_solo = tracks.iter().any(|track| {
             matches!(
                 track.kind,
@@ -3342,6 +3348,9 @@ mod desktop {
                     track.state.visible() && (!has_visual_solo || track.state.solo())
                 }
             };
+            if track.kind == TrackKind::Audio {
+                audio_tracks.push(track.track_id);
+            }
             for clip in list_clips(key, &track, &mut query_request)? {
                 add_clip(
                     track.track_id,
@@ -3381,6 +3390,7 @@ mod desktop {
             video_clips,
             text_clips,
             audio_clips,
+            audio_tracks,
         })
     }
 
@@ -6015,6 +6025,7 @@ mod desktop {
                 content_end: Some(RationalTime::new(1, 1).expect("content")),
                 video_clips: Vec::new(),
                 text_clips: Vec::new(),
+                audio_tracks: vec![clip.track_id],
                 audio_clips: vec![clip],
             });
             let budgets = RuntimeBudgets::new(
@@ -6400,6 +6411,71 @@ mod desktop {
                 held.hold_peak_db() >= -0.01,
                 "the sum of two -6 dBFS tracks must reach full scale, got {}",
                 held.hold_peak_db()
+            );
+        }
+
+        /// A muted track keeps its row in the meter list.
+        ///
+        /// The list is built from the tracks, not from the clips. Built from the
+        /// clips, a muted track contributes nothing audibly and therefore no row
+        /// at all: a person who mutes a track would watch it disappear and could
+        /// not tell "muted" from "deleted", nor see which track the silence came
+        /// from. Built through the real program builder, so the claim is about
+        /// what the app assembles rather than about a literal in the test.
+        #[test]
+        fn a_muted_track_keeps_its_meter_row() {
+            let media = r#"{"id":"00000043-2222-4222-8222-222222222222","source":{"kind":"local_file","uri":"file:///fixture-muted.wav"},"metadata":{"format_names":["wav"],"duration":{"numerator":2,"denominator":1},"file_size_bytes":4096,"streams":[{"kind":"audio","metadata":{"index":0,"codec_name":"pcm_s16le","sample_rate":48000,"channels":2,"channel_layout":"stereo","duration":{"numerator":2,"denominator":1}}}]}}"#;
+            let project = decode_project(&format!(r#"{{"format":"opencut-reinforced-project","schema_version":7,"project":{{"id":"01234567-89ab-4def-8123-456789abcdff","revision":0,"name":"Muted meters","media":[{media}],"timeline":{{"tracks":[],"markers":[],"sequence_frame_rate":{{"numerator":30,"denominator":1}}}}}}}}"#)).unwrap();
+            let mut session = ProjectSession::open(project);
+            let track = or_core::TrackId::generate();
+            session
+                .execute_command(or_core::CommandEnvelope::add_timeline_track(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    track,
+                    TrackKind::Audio,
+                ))
+                .unwrap();
+            session
+                .execute_command(or_core::CommandEnvelope::insert_timeline_clip(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    or_core::ClipId::generate(),
+                    track,
+                    session.project().media_items()[0].id(),
+                    RationalTime::ZERO,
+                    TimeRange::new(RationalTime::ZERO, RationalTime::new(2, 1).unwrap()).unwrap(),
+                ))
+                .unwrap();
+
+            let audible = load_program_from_session(&session, None).unwrap();
+            assert_eq!(audible.audio_clips.len(), 1, "the fixture clip is audible");
+            assert_eq!(audible.audio_tracks, vec![track], "the track is listed");
+
+            // Mute the track the way the timeline header does.
+            let state = session.project().timeline().tracks()[0].state();
+            session
+                .execute_command(or_core::CommandEnvelope::set_timeline_track_state(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    track,
+                    or_core::TrackState::new(state.locked(), state.visible(), true, state.solo())
+                        .with_mix(state.gain_millidecibels(), state.pan_basis_points()),
+                ))
+                .unwrap();
+
+            let muted = load_program_from_session(&session, None).unwrap();
+            assert!(
+                muted.audio_clips.is_empty(),
+                "a muted track must contribute no audio"
+            );
+            assert_eq!(
+                muted.audio_tracks,
+                vec![track],
+                "a muted track must keep its meter row, or a person cannot tell muted from deleted"
             );
         }
 
@@ -7552,6 +7628,7 @@ mod desktop {
                 }],
                 text_clips: Vec::new(),
                 audio_clips: Vec::new(),
+                audio_tracks: Vec::new(),
             });
             let render_resources = Arc::new(RenderResources {
                 budgets: RuntimeBudgets::new(
@@ -7645,6 +7722,7 @@ mod desktop {
                 video_clips: Vec::new(),
                 text_clips: Vec::new(),
                 audio_clips: Vec::new(),
+                audio_tracks: Vec::new(),
             });
             let render_resources = Arc::new(RenderResources {
                 budgets: RuntimeBudgets::new(
@@ -7766,6 +7844,7 @@ mod desktop {
                     video_clips: Vec::new(),
                     text_clips: Vec::new(),
                     audio_clips: Vec::new(),
+                    audio_tracks: Vec::new(),
                 });
                 let render_resources = Arc::new(RenderResources {
                     budgets: RuntimeBudgets::new(
@@ -7872,6 +7951,7 @@ mod desktop {
                 video_clips: Vec::new(),
                 text_clips: Vec::new(),
                 audio_clips: Vec::new(),
+                audio_tracks: Vec::new(),
             });
             let render_resources = Arc::new(RenderResources {
                 budgets: RuntimeBudgets::new(
@@ -7964,6 +8044,7 @@ mod desktop {
                     video_clips: Vec::new(),
                     text_clips: Vec::new(),
                     audio_clips: Vec::new(),
+                    audio_tracks: Vec::new(),
                 });
                 let render_resources = Arc::new(RenderResources {
                     budgets: RuntimeBudgets::new(
@@ -8110,6 +8191,7 @@ mod desktop {
                     transition_out: None,
                 }],
                 audio_clips: Vec::new(),
+                audio_tracks: Vec::new(),
             });
             let render_resources = Arc::new(RenderResources {
                 budgets: RuntimeBudgets::new(
@@ -8241,6 +8323,7 @@ mod desktop {
                 video_clips: Vec::new(),
                 text_clips: Vec::new(),
                 audio_clips: Vec::new(),
+                audio_tracks: Vec::new(),
             });
             let render_resources = Arc::new(RenderResources {
                 budgets: RuntimeBudgets::new(
@@ -8507,6 +8590,7 @@ mod desktop {
                     Vec::new()
                 },
                 audio_clips: Vec::new(),
+                audio_tracks: Vec::new(),
             });
             let render_resources = Arc::new(RenderResources {
                 budgets: RuntimeBudgets::new(
