@@ -63,15 +63,15 @@ Classification:
 | Per-effect enable/bypass | EXISTING_GOOD | `VisualSettings::bypassed`, inspector switch, `--bypass` | a bypassed entry keeps its place and its values |
 | Effect and transition catalogue: search, categories, swatches | EXISTING_GOOD | `or_core::effect_catalog`, `or effects list/preview`, inspector EFFECT LIBRARY | search matches tags and summaries, not only labels; every swatch is drawn by the render pass an export uses; a pick writes the catalogue's own default through the same apply path as a typed value. Evidence: `docs/evidence/2026-11-16/effect-library.md` |
 | Saved effect presets | EXISTING_GOOD | `or_core::EffectPreset`, `or effects presets`, `--preset`, inspector SAVED LOOKS | a look carries the grade, the bypasses and the blend mode and never the framing; one store at `~/.or/presets`, atomic writes, refused rather than repaired. Evidence: `docs/evidence/2026-11-16/effect-presets.md` |
-| Favourites and recents | **MISSING** | — | a look can be saved, applied and deleted; nothing ranks what someone reaches for most |
+| Favourites and recents | EXISTING_GOOD | `or_core::effect_usage`, bridge `effect_usage`/`toggle_effect_favourite`, inspector FAVOURITES and RECENT groups | append-only favourites, recents newest-first and capped at 8, pruned against the catalogue so a renamed entry cannot linger; a broken file is an empty history rather than a failed panel. Evidence: `docs/evidence/2026-11-16/effect-favourites-and-recents.md` |
 | Tone curves (master + RGB, monotone, ordered) | EXISTING_GOOD | `or_core::ToneCurve`, `--curve-*`, inspector TONE CURVES | points not a table; no overshoot; master before channel; after the stack, before transitions; identity stored as absent. Evidence: `docs/evidence/2026-11-16/tone-curves.md` |
-| Color grading workspace (wheels, scopes) | **MISSING** | — | curves and `.cube` tables exist but read as text fields and a dropdown: no graph editor, no colour wheels, no histogram/waveform/vectorscope |
+| Color grading workspace (wheels, scopes) | EXISTING_GOOD | `or_core::colour_wheels`, `or_render::scopes`, `apps/or_app/lib/screens/{curve_editor,scopes_panel}.dart`, inspector WHEELS / TONE CURVES, Scopes tool | three wheels whose zone weights sum to 1 at every luma, a draggable curve graph that samples the engine's own monotone cubic at every horizontal pixel, and a histogram/waveform/vectorscope read at publish time. Evidence: `docs/evidence/2026-11-16/{colour-wheels,scopes,curve-editor}.md` |
 | LUT 1D/3D, `.cube` | **EXISTING_GOOD** | or_core `Lut`/`LutLibrary`, renderer `apply_lut`, CLI `or lut`, inspector LOOKUP TABLE | 1D ramps and trilinear 3D cubes, stored in `<project>.or-luts/` and referenced by name; domain 0..1 only; order effects → curves → table → transitions; journey `lut-look.json` |
 | Glow/bloom, film grain | **MISSING** | — | |
 | Stylize (glitch, pixelate, edge, sketch, VHS) | **MISSING** | — | posterize only |
 | Blur variants (directional, radial, zoom) | **MISSING** | — | only isotropic gaussian |
-| Effect search / categories / favourites | **MISSING** | — | chips in the inspector, no browser |
-| Effect-stack reorder, copy/paste, saved presets | **MISSING** | — | the stack is append-only from the panel |
+| Effect search / categories / favourites | EXISTING_GOOD | `effect_browser_panel.dart` in the inspector EFFECT LIBRARY | one row above, seen from the browsing side |
+| Effect-stack reorder, saved presets | EXISTING_GOOD | inspector stack rows, `_moveEffect`/`_removeEffect`, `or_core::EffectPreset` | reorder is **arrow buttons, not drag**: a stack row names an effect by its kind code, so a drag would have to disambiguate two rows of one kind. Copy/paste of a stack is not implemented — saving a look and applying it is the reachable form. Journey `effect-reorder-remove.json` |
 | Typed effect graph with scope + versioning | **MISSING** | — | settings are a flat struct |
 
 ## 4. Transitions
@@ -124,7 +124,7 @@ Classification:
 |---|---|---|---|
 | Template library on Home | EXISTING_GOOD | `templates` spec | starter projects |
 | Companion tools (ffmpeg, node, lottie, gltf) | EXISTING_GOOD | `external-tools` spec | install/launch/provenance |
-| Effect/transition presets saved by a user | **MISSING** | — | chips are built in |
+| Transition presets saved by a user | **MISSING** | — | *effect* presets are saved (see section 3); a transition preset would be a named kind+duration+curve, and nothing stores one yet |
 | Creative asset library (SFX, LUTs, overlays, models) | **MISSING** | — | |
 | Plugin system (OpenFX/LV2/CLAP/VST3) | **MISSING** | — | |
 | Asset provenance + licence metadata | PARTIAL | media provenance exists | not enforced for presets/assets |
