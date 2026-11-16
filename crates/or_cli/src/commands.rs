@@ -3100,6 +3100,8 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--sharpen-radius",
                     "--posterize-levels",
                     "--hue-rotate",
+                    "--motion-blur-distance",
+                    "--motion-blur-angle",
                     "--bypass",
                     "--transition-in",
                     "--transition-out",
@@ -3293,6 +3295,24 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     &mut visual.bypassed,
                     EffectReference::HueRotate {
                         degrees_milli: value,
+                    },
+                );
+            }
+            // A streak needs both a length and a direction, so they are read
+            // together: a distance without an angle would silently mean
+            // horizontal, and an angle without a distance would be a no-op the
+            // caller thought they had set.
+            let motion_distance = optional_u32(&options, "--motion-blur-distance", json)?;
+            let motion_angle = optional_i32(&options, "--motion-blur-angle", json)?;
+            if motion_distance.is_some() || motion_angle.is_some() {
+                let distance = motion_distance.unwrap_or(8_000);
+                let angle = motion_angle.unwrap_or(0);
+                upsert_effect(
+                    &mut visual.effects,
+                    &mut visual.bypassed,
+                    EffectReference::MotionBlur {
+                        distance_milli: distance,
+                        angle_milli_degrees: angle,
                     },
                 );
             }
@@ -5630,6 +5650,7 @@ fn upsert_effect(effects: &mut Vec<EffectReference>, bypassed: &mut u32, effect:
             radius_milli,
         } => amount_milli == 0 || radius_milli == 0,
         EffectReference::Posterize { levels } => levels >= 64,
+        EffectReference::MotionBlur { distance_milli, .. } => distance_milli == 0,
     };
     let kind = std::mem::discriminant(&effect);
     let existing = effects

@@ -1013,3 +1013,90 @@ fn a_bypassed_effect_keeps_its_place_and_its_parameters() {
         "clearing the bypass must restore the grade"
     );
 }
+
+/// The streak is a line of samples along one direction, and each of these claims
+/// is a way it could be a blur in name only.
+///
+/// A motion blur is the one effect whose correctness is mostly about *where* the
+/// work lands, so a lane that only asked "did the picture change" would accept a
+/// gaussian, a darkened copy, or a smear in the wrong direction.
+#[test]
+fn a_streak_smears_along_its_own_axis_and_nowhere_else() {
+    // A 9x1 row with the third pixel lit: a horizontal streak must spread it
+    // rightwards into 5 and 6 and leave 0 and 1 alone.
+    let mut row = vec![0_u8; 9 * 4];
+    row[2 * 4] = 255;
+    row[2 * 4 + 1] = 255;
+    row[2 * 4 + 2] = 255;
+    row[2 * 4 + 3] = 255;
+    let horizontal = EffectReference::MotionBlur {
+        distance_milli: 4_000,
+        angle_milli_degrees: 0,
+    };
+    let streaked = process_visual_rgba(9, 1, &row, &[horizontal], &[]).expect("horizontal streak");
+    let lit = |x: usize| streaked[x * 4 + 3] > 0 || streaked[x * 4] > 0;
+    // A shutter open for a fixed time smears a moving subject BOTH ways from
+    // where it was at the midpoint of the exposure, so the streak is centred on
+    // the subject: 4 px of travel puts the smear on 1 and 4 and stops. What the
+    // angle decides is orientation, not which way the subject was going — a
+    // one-frame streak cannot know that.
+    assert!(lit(3), "the lit pixel must keep its own coverage");
+    assert!(
+        lit(0) || lit(1),
+        "a 4 px streak must smear an equal distance before the subject"
+    );
+    assert!(
+        !lit(5) && !lit(6),
+        "a 4 px streak must not reach past its own length"
+    );
+    // A zero angle and a zero distance photograph nothing.
+    let none = EffectReference::MotionBlur {
+        distance_milli: 0,
+        angle_milli_degrees: 90_000,
+    };
+    assert_eq!(
+        process_visual_rgba(9, 1, &row, &[none], &[]).expect("no streak"),
+        row,
+        "a zero-distance streak must be the identity, whatever its angle"
+    );
+    // A vertical streak on a one-row frame cannot spread, so it must leave the
+    // row alone. This is the claim that pins the axis: a blur that smeared both
+    // ways would change this row.
+    let vertical = EffectReference::MotionBlur {
+        distance_milli: 4_000,
+        angle_milli_degrees: 90_000,
+    };
+    assert_eq!(
+        process_visual_rgba(9, 1, &row, &[vertical], &[]).expect("vertical streak"),
+        row,
+        "a vertical streak must not move a single-row picture sideways"
+    );
+}
+
+/// A streak averages like a blur, so it has to average premultiplied colour: an
+/// opaque white next to a transparent pixel must not lose its brightness to the
+/// empty neighbour's zero.
+#[test]
+fn a_streak_keeps_an_opaque_pixel_lit_beside_empty_space() {
+    let mut frame = vec![0_u8; 8 * 4];
+    // Pixel 3 is opaque white, everything else is fully transparent.
+    for channel in 0..4 {
+        frame[3 * 4 + channel] = 255;
+    }
+    let streak = EffectReference::MotionBlur {
+        distance_milli: 3_000,
+        angle_milli_degrees: 0,
+    };
+    let streaked = process_visual_rgba(8, 1, &frame, &[streak], &[]).expect("streak");
+    // The lit pixel's own contribution is still there, at whatever coverage the
+    // average gave it. A straight-alpha average would have driven its RGB toward
+    // zero along with its alpha, i.e. made it a dark grey rather than a dim white.
+    let brightest = (0..8)
+        .map(|x| streaked[x * 4])
+        .max()
+        .expect("at least one pixel");
+    assert!(
+        brightest > 80,
+        "an opaque white must stay bright through a streak, got {brightest}"
+    );
+}

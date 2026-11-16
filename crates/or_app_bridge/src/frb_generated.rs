@@ -9095,6 +9095,8 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
         let mut var_sharpenRadiusMilli = <u32>::sse_decode(deserializer);
         let mut var_posterizeLevels = <u8>::sse_decode(deserializer);
         let mut var_hueRotateDegreesMilli = <i32>::sse_decode(deserializer);
+        let mut var_motionBlurDistanceMilli = <u32>::sse_decode(deserializer);
+        let mut var_motionBlurAngleMilliDegrees = <i32>::sse_decode(deserializer);
         let mut var_effectStack = <Vec<u8>>::sse_decode(deserializer);
         let mut var_updateEffectStack = <bool>::sse_decode(deserializer);
         let mut var_effectBypassedMask = <u32>::sse_decode(deserializer);
@@ -9111,6 +9113,7 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
         let mut var_updateSharpen = <bool>::sse_decode(deserializer);
         let mut var_updatePosterize = <bool>::sse_decode(deserializer);
         let mut var_updateHueRotate = <bool>::sse_decode(deserializer);
+        let mut var_updateMotionBlur = <bool>::sse_decode(deserializer);
         let mut var_transitionInKind = <u8>::sse_decode(deserializer);
         let mut var_transitionInDuration =
             <crate::api::views::RationalTimeView>::sse_decode(deserializer);
@@ -9186,6 +9189,8 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
             sharpen_radius_milli: var_sharpenRadiusMilli,
             posterize_levels: var_posterizeLevels,
             hue_rotate_degrees_milli: var_hueRotateDegreesMilli,
+            motion_blur_distance_milli: var_motionBlurDistanceMilli,
+            motion_blur_angle_milli_degrees: var_motionBlurAngleMilliDegrees,
             effect_stack: var_effectStack,
             update_effect_stack: var_updateEffectStack,
             effect_bypassed_mask: var_effectBypassedMask,
@@ -9202,6 +9207,7 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
             update_sharpen: var_updateSharpen,
             update_posterize: var_updatePosterize,
             update_hue_rotate: var_updateHueRotate,
+            update_motion_blur: var_updateMotionBlur,
             transition_in_kind: var_transitionInKind,
             transition_in_duration: var_transitionInDuration,
             transition_out_kind: var_transitionOutKind,
@@ -12188,6 +12194,10 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineVisualS
             self.sharpen_radius_milli.into_into_dart().into_dart(),
             self.posterize_levels.into_into_dart().into_dart(),
             self.hue_rotate_degrees_milli.into_into_dart().into_dart(),
+            self.motion_blur_distance_milli.into_into_dart().into_dart(),
+            self.motion_blur_angle_milli_degrees
+                .into_into_dart()
+                .into_dart(),
             self.effect_stack.into_into_dart().into_dart(),
             self.update_effect_stack.into_into_dart().into_dart(),
             self.effect_bypassed_mask.into_into_dart().into_dart(),
@@ -12204,6 +12214,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineVisualS
             self.update_sharpen.into_into_dart().into_dart(),
             self.update_posterize.into_into_dart().into_dart(),
             self.update_hue_rotate.into_into_dart().into_dart(),
+            self.update_motion_blur.into_into_dart().into_dart(),
             self.transition_in_kind.into_into_dart().into_dart(),
             self.transition_in_duration.into_into_dart().into_dart(),
             self.transition_out_kind.into_into_dart().into_dart(),
@@ -14315,6 +14326,8 @@ impl SseEncode for crate::api::views::ProjectTimelineVisualSettingsView {
         <u32>::sse_encode(self.sharpen_radius_milli, serializer);
         <u8>::sse_encode(self.posterize_levels, serializer);
         <i32>::sse_encode(self.hue_rotate_degrees_milli, serializer);
+        <u32>::sse_encode(self.motion_blur_distance_milli, serializer);
+        <i32>::sse_encode(self.motion_blur_angle_milli_degrees, serializer);
         <Vec<u8>>::sse_encode(self.effect_stack, serializer);
         <bool>::sse_encode(self.update_effect_stack, serializer);
         <u32>::sse_encode(self.effect_bypassed_mask, serializer);
@@ -14331,6 +14344,7 @@ impl SseEncode for crate::api::views::ProjectTimelineVisualSettingsView {
         <bool>::sse_encode(self.update_sharpen, serializer);
         <bool>::sse_encode(self.update_posterize, serializer);
         <bool>::sse_encode(self.update_hue_rotate, serializer);
+        <bool>::sse_encode(self.update_motion_blur, serializer);
         <u8>::sse_encode(self.transition_in_kind, serializer);
         <crate::api::views::RationalTimeView>::sse_encode(self.transition_in_duration, serializer);
         <u8>::sse_encode(self.transition_out_kind, serializer);

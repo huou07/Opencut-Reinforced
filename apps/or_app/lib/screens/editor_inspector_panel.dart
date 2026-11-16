@@ -79,6 +79,15 @@ int? _degreesToMilliDegrees(String text) {
   return milli >= -360000 && milli <= 360000 ? milli : null;
 }
 
+/// Reads a pixel count and refuses it past `limit` rather than clamping: a
+/// silently shortened streak is a picture nobody asked for.
+int? _boundedPixelsToMilli(String text, int limit) {
+  final value = _finiteNumber(text);
+  if (value == null || value < 0) return null;
+  final milli = (value * 1000).round();
+  return milli <= limit * 1000 ? milli : null;
+}
+
 int? _pixelsToMilliPixels(String text) {
   final value = _finiteNumber(text);
   if (value == null || value < 0) return null;
@@ -114,6 +123,8 @@ int? _pixelsToMilliPixels(String text) {
   'sharpen_radius' => (0, 32),
   'posterize_levels' => (2, 64),
   'hue_rotate' => (-360, 360),
+  'motion_blur_distance' => (0, 64),
+  'motion_blur_angle' => (-360, 360),
   _ => (-1000, 1000),
 };
 
@@ -566,6 +577,17 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         _setFieldText('posterize_levels', '${levels ?? 8}');
       case 'hue_rotate':
         _setFieldText('hue_rotate', _plainNumber((amountMilli ?? 0) / 1000));
+      case 'motion_blur':
+        // The catalogue carries the distance in milli-pixels and the angle in
+        // milli-degrees; the fields are pixels and degrees.
+        _setFieldText(
+          'motion_blur_distance',
+          _plainNumber((amountMilli ?? 0) / 1000),
+        );
+        _setFieldText(
+          'motion_blur_angle',
+          _plainNumber((radiusMilli ?? 0) / 1000),
+        );
       default:
         return false;
     }
@@ -592,6 +614,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     'sharpen' => ProjectTimelineEffectKind.sharpen,
     'posterize' => ProjectTimelineEffectKind.posterize,
     'hue_rotate' => ProjectTimelineEffectKind.hueRotate,
+    'motion_blur' => ProjectTimelineEffectKind.motionBlur,
     _ => null,
   };
 
@@ -766,6 +789,12 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _fields['sharpen_radius']!.text = _pixelsLabel(settings.sharpenRadiusMilli);
     _fields['posterize_levels']!.text = '${settings.posterizeLevels}';
     _fields['hue_rotate']!.text = _degreesLabel(settings.hueRotateDegreesMilli);
+    _fields['motion_blur_distance']!.text = _plainNumber(
+      settings.motionBlurDistanceMilli / 1000,
+    );
+    _fields['motion_blur_angle']!.text = _degreesLabel(
+      settings.motionBlurAngleMilliDegrees,
+    );
     final mask = settings.mask;
     if (mask != null) {
       _fields['mask_centre_x']!.text = _basisPercentLabel(
@@ -921,6 +950,15 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     final sharpenRadius = _pixelsToMilliPixels(_fields['sharpen_radius']!.text);
     final posterizeLevels = int.tryParse(_fields['posterize_levels']!.text);
     final hueRotate = _degreesToMilliDegrees(_fields['hue_rotate']!.text);
+    // A streak's distance is bounded by the engine's own maximum, not the blur
+    // radius's: 64 px is the longest steak the model accepts, so a value past it
+    // is refused here rather than by the command.
+    final motionBlurDistance = _boundedPixelsToMilli(
+      _fields['motion_blur_distance']!.text,
+      64,
+    );
+    final motionBlurAngle =
+        _degreesToMilliDegrees(_fields['motion_blur_angle']!.text) ?? 0;
     final transitionInKind = int.tryParse(_fields['transition_in_kind']!.text);
     final transitionOutKind = int.tryParse(
       _fields['transition_out_kind']!.text,
@@ -1027,6 +1065,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       sharpenRadiusMilli: sharpenRadius,
       posterizeLevels: posterizeLevels,
       hueRotateDegreesMilli: hueRotate,
+      motionBlurDistanceMilli: motionBlurDistance ?? 0,
+      motionBlurAngleMilliDegrees: motionBlurAngle,
       transitionIn: ProjectTimelineTransition.values[transitionInKind],
       transitionInDuration: transitionInDuration,
       transitionOut: ProjectTimelineTransition.values[transitionOutKind],
@@ -1839,6 +1879,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
             ProjectTimelineEffectKind.sharpen,
           'posterize_levels' => ProjectTimelineEffectKind.posterize,
           'hue_rotate' => ProjectTimelineEffectKind.hueRotate,
+          'motion_blur_distance' || 'motion_blur_angle' =>
+            ProjectTimelineEffectKind.motionBlur,
           _ => null,
         };
         if (effect != null) _modifiedEffects.add(effect);
@@ -3285,6 +3327,15 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   ),
                   const SizedBox(height: OrSpacing.x1),
                   _pair(
+                    'motion_blur_distance',
+                    'Motion blur (px)',
+                    false,
+                    'motion_blur_angle',
+                    'Blur angle (°)',
+                    true,
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  _pair(
                     'sharpen_amount',
                     'Sharpen (%)',
                     false,
@@ -3474,6 +3525,8 @@ const _visualFieldKeys = [
   'sharpen_radius',
   'posterize_levels',
   'hue_rotate',
+  'motion_blur_distance',
+  'motion_blur_angle',
   'transition_in_kind',
   'transition_out_kind',
   'mask_centre_x',

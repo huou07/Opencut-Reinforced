@@ -1631,6 +1631,12 @@ class ProjectTimelineVisualSettingsView {
   final int posterizeLevels;
   final int hueRotateDegreesMilli;
 
+  /// How far a motion-blur streak reaches, in milli-pixels of the composition.
+  final int motionBlurDistanceMilli;
+
+  /// Which way the streak runs, in milli-degrees clockwise from the right.
+  final int motionBlurAngleMilliDegrees;
+
   /// The clip's effect stack in evaluation order, as `effect_kind_code` values.
   ///
   /// A bypass mask is meaningless without the order it indexes, so the stack
@@ -1660,6 +1666,7 @@ class ProjectTimelineVisualSettingsView {
   final bool updateSharpen;
   final bool updatePosterize;
   final bool updateHueRotate;
+  final bool updateMotionBlur;
   final int transitionInKind;
   final RationalTimeView transitionInDuration;
   final int transitionOutKind;
@@ -1737,6 +1744,8 @@ class ProjectTimelineVisualSettingsView {
     required this.sharpenRadiusMilli,
     required this.posterizeLevels,
     required this.hueRotateDegreesMilli,
+    required this.motionBlurDistanceMilli,
+    required this.motionBlurAngleMilliDegrees,
     required this.effectStack,
     required this.updateEffectStack,
     required this.effectBypassedMask,
@@ -1753,6 +1762,7 @@ class ProjectTimelineVisualSettingsView {
     required this.updateSharpen,
     required this.updatePosterize,
     required this.updateHueRotate,
+    required this.updateMotionBlur,
     required this.transitionInKind,
     required this.transitionInDuration,
     required this.transitionOutKind,
@@ -1828,6 +1838,8 @@ class ProjectTimelineVisualSettingsView {
       sharpenRadiusMilli.hashCode ^
       posterizeLevels.hashCode ^
       hueRotateDegreesMilli.hashCode ^
+      motionBlurDistanceMilli.hashCode ^
+      motionBlurAngleMilliDegrees.hashCode ^
       effectStack.hashCode ^
       updateEffectStack.hashCode ^
       effectBypassedMask.hashCode ^
@@ -1844,6 +1856,7 @@ class ProjectTimelineVisualSettingsView {
       updateSharpen.hashCode ^
       updatePosterize.hashCode ^
       updateHueRotate.hashCode ^
+      updateMotionBlur.hashCode ^
       transitionInKind.hashCode ^
       transitionInDuration.hashCode ^
       transitionOutKind.hashCode ^
@@ -1921,6 +1934,8 @@ class ProjectTimelineVisualSettingsView {
           sharpenRadiusMilli == other.sharpenRadiusMilli &&
           posterizeLevels == other.posterizeLevels &&
           hueRotateDegreesMilli == other.hueRotateDegreesMilli &&
+          motionBlurDistanceMilli == other.motionBlurDistanceMilli &&
+          motionBlurAngleMilliDegrees == other.motionBlurAngleMilliDegrees &&
           effectStack == other.effectStack &&
           updateEffectStack == other.updateEffectStack &&
           effectBypassedMask == other.effectBypassedMask &&
@@ -1937,6 +1952,7 @@ class ProjectTimelineVisualSettingsView {
           updateSharpen == other.updateSharpen &&
           updatePosterize == other.updatePosterize &&
           updateHueRotate == other.updateHueRotate &&
+          updateMotionBlur == other.updateMotionBlur &&
           transitionInKind == other.transitionInKind &&
           transitionInDuration == other.transitionInDuration &&
           transitionOutKind == other.transitionOutKind &&

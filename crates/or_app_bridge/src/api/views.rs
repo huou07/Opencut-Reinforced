@@ -739,6 +739,10 @@ pub struct ProjectTimelineVisualSettingsView {
     pub sharpen_radius_milli: u32,
     pub posterize_levels: u8,
     pub hue_rotate_degrees_milli: i32,
+    /// How far a motion-blur streak reaches, in milli-pixels of the composition.
+    pub motion_blur_distance_milli: u32,
+    /// Which way the streak runs, in milli-degrees clockwise from the right.
+    pub motion_blur_angle_milli_degrees: i32,
     /// The clip's effect stack in evaluation order, as `effect_kind_code` values.
     ///
     /// A bypass mask is meaningless without the order it indexes, so the stack
@@ -766,6 +770,7 @@ pub struct ProjectTimelineVisualSettingsView {
     pub update_sharpen: bool,
     pub update_posterize: bool,
     pub update_hue_rotate: bool,
+    pub update_motion_blur: bool,
     pub transition_in_kind: u8,
     pub transition_in_duration: RationalTimeView,
     pub transition_out_kind: u8,

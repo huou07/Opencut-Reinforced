@@ -20,6 +20,13 @@ pub const MAX_TIMELINE_TEXT_BYTES: usize = 65_536;
 pub const MAX_TIMELINE_CAPTION_BYTES: usize = 4_096;
 pub const MAX_CLIP_EFFECTS: usize = 16;
 
+/// The longest motion-blur streak, in milli-pixels of the composition.
+///
+/// Sixty-four pixels is a fast subject at a slow shutter and already costs the
+/// renderer a wide kernel; a longer streak is a stylised smear, which is what the
+/// directional blur entry is for.
+pub const MAX_MOTION_BLUR_DISTANCE_MILLI: u32 = 64_000;
+
 /// Most keyframes one channel may hold. Six channels per clip keep a project
 /// file predictable; a longer animation belongs in a MotionScene.
 pub const MAX_KEYFRAMES_PER_CHANNEL: usize = 64;
@@ -1011,6 +1018,25 @@ pub enum EffectReference {
     HueRotate {
         degrees_milli: i32,
     },
+    /// Streaks the picture along one direction, the smear a fast subject leaves
+    /// in a single frame.
+    ///
+    /// This is a blur with a shaped kernel, not an accumulation of neighbouring
+    /// frames: the renderer is given one decoded frame at a time, so a shutter
+    /// that integrates over time would have to ask the decoder for frames the
+    /// timeline may not even contain. A directional streak is what an editor's
+    /// "motion blur" control means, and it is honest about being one frame's
+    /// worth of smear.
+    MotionBlur {
+        /// How far the streak reaches, in milli-pixels of the composition. The
+        /// distance is authored against the composition so the same value looks
+        /// the same at any proxy size.
+        distance_milli: u32,
+        /// Direction in milli-degrees, 0 pointing right and growing clockwise
+        /// (screen convention, matching the rotation control). The full circle is
+        /// allowed so a sweep can carry on past 360°.
+        angle_milli_degrees: i32,
+    },
 }
 
 impl EffectReference {
@@ -1026,6 +1052,13 @@ impl EffectReference {
             | Self::Tint { amount_milli }
             | Self::Vibrance { amount_milli } => (-1_000..=1_000).contains(&amount_milli),
             Self::HueRotate { degrees_milli } => (-360_000..=360_000).contains(&degrees_milli),
+            Self::MotionBlur {
+                distance_milli,
+                angle_milli_degrees,
+            } => {
+                distance_milli <= MAX_MOTION_BLUR_DISTANCE_MILLI
+                    && (-360_000..=360_000).contains(&angle_milli_degrees)
+            }
             Self::Sharpen {
                 amount_milli,
                 radius_milli,
@@ -1050,6 +1083,9 @@ impl EffectReference {
             | Self::Tint { amount_milli }
             | Self::Vibrance { amount_milli } => amount_milli != 0,
             Self::HueRotate { degrees_milli } => degrees_milli % 360_000 != 0,
+            // A zero-distance streak draws the source unchanged, whatever its
+            // angle: an entry that applies nothing is a button that does nothing.
+            Self::MotionBlur { distance_milli, .. } => distance_milli != 0,
             Self::Sharpen {
                 amount_milli,
                 radius_milli,
@@ -1112,6 +1148,10 @@ impl EffectReference {
             "hue_rotate" => Self::HueRotate {
                 degrees_milli: amount_milli?,
             },
+            "motion_blur" => Self::MotionBlur {
+                distance_milli: u32::try_from(amount_milli?).ok()?,
+                angle_milli_degrees: radius_milli.and_then(|r| i32::try_from(r).ok())?,
+            },
             _ => return None,
         })
     }
@@ -1130,6 +1170,7 @@ impl EffectReference {
             Self::Sharpen { .. } => "sharpen",
             Self::Posterize { .. } => "posterize",
             Self::HueRotate { .. } => "hue_rotate",
+            Self::MotionBlur { .. } => "motion_blur",
         }
     }
 }
@@ -3218,6 +3259,10 @@ mod tests {
             EffectReference::HueRotate {
                 degrees_milli: 90_000,
             },
+            EffectReference::MotionBlur {
+                distance_milli: 12_000,
+                angle_milli_degrees: 45_000,
+            },
         ];
         for effect in samples {
             let (amount, radius, levels) = match effect {
@@ -3228,6 +3273,14 @@ mod tests {
                 } => (Some(i32::from(amount_milli)), Some(radius_milli), None),
                 EffectReference::Posterize { levels } => (None, None, Some(levels)),
                 EffectReference::HueRotate { degrees_milli } => (Some(degrees_milli), None, None),
+                EffectReference::MotionBlur {
+                    distance_milli,
+                    angle_milli_degrees,
+                } => (
+                    Some(i32::try_from(distance_milli).unwrap_or(i32::MAX)),
+                    Some(u32::try_from(angle_milli_degrees).unwrap_or(0)),
+                    None,
+                ),
                 EffectReference::Brightness { amount_milli }
                 | EffectReference::Exposure {
                     stops_milli: amount_milli,

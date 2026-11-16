@@ -929,6 +929,8 @@ class ProjectTimelineVisualSettings {
     this.sharpenRadiusMilli = 0,
     this.posterizeLevels = 64,
     this.hueRotateDegreesMilli = 0,
+    this.motionBlurDistanceMilli = 0,
+    this.motionBlurAngleMilliDegrees = 0,
     this.transitionIn = ProjectTimelineTransition.none,
     this.transitionInDuration,
     this.transitionOut = ProjectTimelineTransition.none,
@@ -1112,6 +1114,10 @@ class ProjectTimelineVisualSettings {
   /// Colour levels per channel; 64 is the identity (everything is a level).
   final int posterizeLevels;
   final int hueRotateDegreesMilli;
+  /// How far a motion-blur streak reaches, in milli-pixels of the composition.
+  final int motionBlurDistanceMilli;
+  /// Which way the streak runs, in milli-degrees clockwise from the right.
+  final int motionBlurAngleMilliDegrees;
 
   /// The clip's own sound, present on a video clip that carries audio. A
   /// visual update that leaves this null does not rewrite the clip's sound.
@@ -1389,6 +1395,7 @@ enum ProjectTimelineEffectKind {
   sharpen,
   posterize,
   hueRotate,
+  motionBlur,
 }
 
 /// How a keyframe hands its value to the next one.

@@ -2389,6 +2389,8 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
     let mut sharpen_radius_milli = 0;
     let mut posterize_levels = 64;
     let mut hue_rotate_degrees_milli = 0;
+    let mut motion_blur_distance_milli = 0;
+    let mut motion_blur_angle_milli_degrees = 0;
     for effect in &settings.effects {
         match *effect {
             EffectReference::Brightness { amount_milli } => {
@@ -2420,6 +2422,13 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
             EffectReference::Posterize { levels } => posterize_levels = levels,
             EffectReference::HueRotate { degrees_milli } => {
                 hue_rotate_degrees_milli = degrees_milli;
+            }
+            EffectReference::MotionBlur {
+                distance_milli,
+                angle_milli_degrees,
+            } => {
+                motion_blur_distance_milli = distance_milli;
+                motion_blur_angle_milli_degrees = angle_milli_degrees;
             }
         }
     }
@@ -2509,6 +2518,8 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
         sharpen_radius_milli,
         posterize_levels,
         hue_rotate_degrees_milli,
+        motion_blur_distance_milli,
+        motion_blur_angle_milli_degrees,
         effect_stack: settings
             .effects
             .iter()
@@ -2529,6 +2540,7 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
         update_sharpen: false,
         update_posterize: false,
         update_hue_rotate: false,
+        update_motion_blur: false,
         transition_in_kind: transition_kind_code(settings.transition_in),
         transition_in_duration: settings
             .transition_in
@@ -2627,7 +2639,11 @@ pub(crate) fn effects_from_view(
             effects.push(updated);
         }
     }
-    for kind in 1..=12 {
+    // The bound is the last kind code, and it is spelled as that rather than as a
+    // number: a kind added to `effect_kind_code` without being added here would be
+    // editable in the inspector and simply not exist in the project, which looks
+    // like "Apply did nothing".
+    for kind in 1..=LAST_EFFECT_KIND {
         if effect_kind_modified(settings, kind)
             && !existing
                 .iter()
@@ -2665,6 +2681,13 @@ pub(crate) fn effect_entries_view(
         .collect()
 }
 
+/// The highest effect kind code this build knows.
+///
+/// `effect_kind_code` and `effect_from_view` must agree about it: this constant,
+/// the match arms and the append loop above are one table in three places, and a
+/// kind that appears in one but not the others is a control that writes nothing.
+const LAST_EFFECT_KIND: u8 = 13;
+
 /// The stable code for an effect kind, used by the bridge to decide which one a
 /// caller is updating. Never renumber: a saved view carries these.
 fn effect_kind_code(effect: EffectReference) -> u8 {
@@ -2681,6 +2704,7 @@ fn effect_kind_code(effect: EffectReference) -> u8 {
         EffectReference::Sharpen { .. } => 10,
         EffectReference::Posterize { .. } => 11,
         EffectReference::HueRotate { .. } => 12,
+        EffectReference::MotionBlur { .. } => 13,
     }
 }
 
@@ -2698,6 +2722,7 @@ fn effect_kind_modified(settings: &ProjectTimelineVisualSettingsView, kind: u8) 
         10 => settings.update_sharpen,
         11 => settings.update_posterize,
         12 => settings.update_hue_rotate,
+        13 => settings.update_motion_blur,
         _ => false,
     }
 }
@@ -2745,6 +2770,10 @@ fn effect_from_view(
         }),
         12 if settings.hue_rotate_degrees_milli != 0 => Some(EffectReference::HueRotate {
             degrees_milli: settings.hue_rotate_degrees_milli,
+        }),
+        13 if settings.motion_blur_distance_milli != 0 => Some(EffectReference::MotionBlur {
+            distance_milli: settings.motion_blur_distance_milli,
+            angle_milli_degrees: settings.motion_blur_angle_milli_degrees,
         }),
         _ => None,
     }
@@ -4184,5 +4213,65 @@ mod curve_text_tests {
         assert!(message.contains("input:output"), "got {message}");
         let message = parse_curve_text("0:0,300:10").expect_err("300 is not a level");
         assert!(message.contains("0 to 255"), "got {message}");
+    }
+}
+
+#[cfg(test)]
+mod effect_kind_table_tests {
+    use super::{LAST_EFFECT_KIND, effect_kind_code};
+    use or_core::EffectReference;
+
+    /// Every kind the writer can build must be reachable by the loop that appends
+    /// a new effect to a stack.
+    ///
+    /// The three places agree only by inspection: `effect_kind_code` numbers the
+    /// kinds, `effect_from_view` builds them, and `effects_from_view` walks them.
+    /// A kind missing from the walk is editable in the inspector and never lands
+    /// in the project — which a person reads as "Apply did nothing".
+    #[test]
+    fn every_kind_the_writer_knows_is_appended_by_the_loop() {
+        let codes: Vec<u8> = [
+            EffectReference::Brightness { amount_milli: 1 },
+            EffectReference::Contrast { amount_milli: 1 },
+            EffectReference::Saturation { amount_milli: 1 },
+            EffectReference::GaussianBlur { radius_milli: 1 },
+            EffectReference::Exposure { stops_milli: 1 },
+            EffectReference::Temperature { amount_milli: 1 },
+            EffectReference::Tint { amount_milli: 1 },
+            EffectReference::Vibrance { amount_milli: 1 },
+            EffectReference::Vignette { amount_milli: 1 },
+            EffectReference::Sharpen {
+                amount_milli: 1,
+                radius_milli: 1,
+            },
+            EffectReference::Posterize { levels: 8 },
+            EffectReference::HueRotate { degrees_milli: 1 },
+            EffectReference::MotionBlur {
+                distance_milli: 1,
+                angle_milli_degrees: 1,
+            },
+        ]
+        .iter()
+        .map(|effect| effect_kind_code(*effect))
+        .collect();
+        assert_eq!(
+            codes.len(),
+            usize::from(LAST_EFFECT_KIND),
+            "the table has {codes:?} but LAST_EFFECT_KIND is {LAST_EFFECT_KIND}"
+        );
+        let mut sorted = codes.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(
+            sorted.len(),
+            codes.len(),
+            "two kinds share a code: {codes:?}"
+        );
+        assert!(
+            codes
+                .iter()
+                .all(|code| (1..=LAST_EFFECT_KIND).contains(code)),
+            "a kind is numbered outside the loop's range: {codes:?}"
+        );
     }
 }

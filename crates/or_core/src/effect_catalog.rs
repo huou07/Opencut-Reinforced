@@ -304,6 +304,18 @@ fn effect_entries() -> Vec<EffectCatalogEntry> {
             "Rotates every hue around the colour wheel by the stated degrees, leaving brightness alone.",
             &["hue", "colour wheel", "shift", "psychedelic", "rotate"],
         ),
+        entry_for_effect(
+            // A visible default: picking this entry must draw a streak, not the
+            // identity, or the catalogue offers a button that does nothing.
+            EffectReference::MotionBlur {
+                distance_milli: 8_000,
+                angle_milli_degrees: 0,
+            },
+            "Motion blur",
+            EffectCategory::Transform,
+            "Streaks the picture along one direction, the smear a fast subject leaves in a single frame.",
+            &["motion", "blur", "streak", "smear", "speed", "fast"],
+        ),
     ]
 }
 
@@ -403,6 +415,10 @@ mod tests {
             },
             EffectReference::Posterize { levels: 8 },
             EffectReference::HueRotate { degrees_milli: 1 },
+            EffectReference::MotionBlur {
+                distance_milli: 1,
+                angle_milli_degrees: 1,
+            },
         ] {
             assert!(
                 ids.contains(effect.wire_name()),

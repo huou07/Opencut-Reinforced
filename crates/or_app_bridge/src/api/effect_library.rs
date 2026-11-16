@@ -147,6 +147,16 @@ fn entry_view(entry: EffectCatalogEntry) -> EffectCatalogEntryView {
         Some(or_core::EffectReference::HueRotate { degrees_milli }) => {
             (Some(degrees_milli), None, None)
         }
+        // The streak carries both slots: the distance is the amount and the
+        // direction the radius, which is the pair `from_wire_values` reads back.
+        Some(or_core::EffectReference::MotionBlur {
+            distance_milli,
+            angle_milli_degrees,
+        }) => (
+            Some(i32::try_from(distance_milli).unwrap_or(i32::MAX)),
+            Some(u32::try_from(angle_milli_degrees).unwrap_or(0)),
+            None,
+        ),
         Some(or_core::EffectReference::GaussianBlur { radius_milli }) => {
             (None, Some(radius_milli), None)
         }
@@ -374,6 +384,14 @@ pub(crate) fn effect_values(
             (Some(i32::from(amount_milli)), None, None)
         }
         or_core::EffectReference::HueRotate { degrees_milli } => (Some(degrees_milli), None, None),
+        or_core::EffectReference::MotionBlur {
+            distance_milli,
+            angle_milli_degrees,
+        } => (
+            Some(i32::try_from(distance_milli).unwrap_or(i32::MAX)),
+            Some(u32::try_from(angle_milli_degrees).unwrap_or(0)),
+            None,
+        ),
         or_core::EffectReference::Contrast { amount_milli }
         | or_core::EffectReference::Saturation { amount_milli }
         | or_core::EffectReference::Vignette { amount_milli } => {

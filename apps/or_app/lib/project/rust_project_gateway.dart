@@ -535,6 +535,8 @@ class RustProjectGateway implements ProjectGateway {
         sharpenRadiusMilli: settings.sharpenRadiusMilli,
         posterizeLevels: settings.posterizeLevels,
         hueRotateDegreesMilli: settings.hueRotateDegreesMilli,
+        motionBlurDistanceMilli: settings.motionBlurDistanceMilli,
+        motionBlurAngleMilliDegrees: settings.motionBlurAngleMilliDegrees,
         bypassedEffects: settings.effectBypassedMask,
         effectStack: Uint8List.fromList(settings.effectStack),
         updateEffectStack: settings.updateEffectStack,
@@ -640,6 +642,8 @@ class RustProjectGateway implements ProjectGateway {
         sharpenRadiusMilli: settings.sharpenRadiusMilli,
         posterizeLevels: settings.posterizeLevels,
         hueRotateDegreesMilli: settings.hueRotateDegreesMilli,
+        motionBlurDistanceMilli: settings.motionBlurDistanceMilli,
+        motionBlurAngleMilliDegrees: settings.motionBlurAngleMilliDegrees,
         updateExposure: settings.modifiedEffects.contains(
           ProjectTimelineEffectKind.exposure,
         ),
@@ -660,6 +664,9 @@ class RustProjectGateway implements ProjectGateway {
         ),
         updatePosterize: settings.modifiedEffects.contains(
           ProjectTimelineEffectKind.posterize,
+        ),
+        updateMotionBlur: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.motionBlur,
         ),
         updateHueRotate: settings.modifiedEffects.contains(
           ProjectTimelineEffectKind.hueRotate,

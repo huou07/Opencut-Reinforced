@@ -4056,6 +4056,13 @@ pub fn process_visual_rgba_fully_graded(
                 radius_milli,
             } => amount_milli <= 4_000 && radius_milli <= 32_000,
             EffectReference::Posterize { levels } => (2..=64).contains(&levels),
+            EffectReference::MotionBlur {
+                distance_milli,
+                angle_milli_degrees,
+            } => {
+                distance_milli <= or_core::MAX_MOTION_BLUR_DISTANCE_MILLI
+                    && (-360_000..=360_000).contains(&angle_milli_degrees)
+            }
         };
         if !valid {
             return Err(RenderError::InvalidVideoSettings);
@@ -4089,6 +4096,38 @@ pub fn process_visual_rgba_fully_graded(
                     for (channel, value) in pixel[..3].iter_mut().zip([red, green, blue]) {
                         *channel = (luma + (value - luma) * factor).round().clamp(0.0, 255.0) as u8;
                     }
+                }
+            }
+            EffectReference::MotionBlur {
+                distance_milli,
+                angle_milli_degrees,
+            } => {
+                // The streak is authored against the composition, so it is scaled
+                // into this surface's pixels exactly like a blur radius.
+                let streak = scale
+                    .scale_milli(distance_milli)
+                    .div_ceil(1_000)
+                    .min(MAX_STREAK_PIXELS);
+                if streak != 0 {
+                    if scratch.is_none() {
+                        scratch = Some(allocate_rgba(length)?);
+                    }
+                    let scratch = scratch.as_mut().expect("streak scratch was initialized");
+                    // The same argument as the blur, for the same reason: an
+                    // average taken over straight-alpha colour drags every
+                    // transparent neighbour in, so the streak would darken the
+                    // picture it is supposed to smear.
+                    premultiply_in_place(&mut output);
+                    streak_line(
+                        &output,
+                        scratch,
+                        width as usize,
+                        height as usize,
+                        streak,
+                        angle_milli_degrees,
+                    )?;
+                    std::mem::swap(&mut output, scratch);
+                    un_premultiply_in_place(&mut output);
                 }
             }
             EffectReference::GaussianBlur { radius_milli } => {
@@ -4542,6 +4581,91 @@ fn rgba_length(width: u32, height: u32) -> Result<usize, RenderError> {
         .and_then(|pixels| pixels.checked_mul(4))
         .filter(|length| width != 0 && height != 0 && *length <= 256 * 1024 * 1024)
         .ok_or(RenderError::InvalidSourceFrame)
+}
+
+/// The longest streak the renderer will draw, in pixels.
+///
+/// The kernel is a line, so its cost grows with the distance rather than with
+/// its area. 256 px is four times the authored maximum at 4K, which leaves room
+/// for a proxy at half size without letting a malformed value ask for a kernel
+/// the size of the frame.
+const MAX_STREAK_PIXELS: u32 = 256;
+
+/// Streaks the picture along one line, in place through `destination`.
+///
+/// Every sample along the line contributes equally, which is what a shutter open
+/// for a fixed time does. The pass is a gather rather than a scatter: each output
+/// pixel asks its neighbours for their contribution, so a pixel is written once
+/// and the result does not depend on the order the kernel is walked. The line is
+/// sampled at unit steps along its direction rather than at every pixel its width
+/// crosses, because a nearly-horizontal streak would otherwise sample the same
+/// pixel many times and a nearly-vertical one would skip rows.
+fn streak_line(
+    source: &[u8],
+    destination: &mut [u8],
+    width: usize,
+    height: usize,
+    length: u32,
+    angle_milli_degrees: i32,
+) -> Result<(), RenderError> {
+    if width == 0 || height == 0 {
+        return Ok(());
+    }
+    // Normalised direction. The angle is in milli-degrees with the screen's
+    // convention: zero points right and positive turns clockwise, so the y term
+    // is negated to match the renderer's y-down surface.
+    let radians = (angle_milli_degrees as f32) * std::f32::consts::PI / 180_000.0;
+    let step_x = radians.cos();
+    let step_y = -radians.sin();
+    let half = (length as f32) * 0.5;
+    let samples = i32::try_from(length.max(1)).map_err(|_| RenderError::InvalidVideoSettings)?;
+    for row in 0..height {
+        for column in 0..width {
+            let mut red = 0_u32;
+            let mut green = 0_u32;
+            let mut blue = 0_u32;
+            let mut alpha = 0_u32;
+            let mut taken = 0_u32;
+            for index in 0..=samples {
+                let offset = (index as f32) / (samples as f32) * length as f32 - half;
+                let x = column as f32 + step_x * offset;
+                let y = row as f32 + step_y * offset;
+                // Nearest neighbour: a streak is a blur, so the extra softness of
+                // a bilinear tap would only blur it twice and cost four reads.
+                let Some(x) = clamp_coordinate(x, width) else {
+                    continue;
+                };
+                let Some(y) = clamp_coordinate(y, height) else {
+                    continue;
+                };
+                let at = (y * width + x) * 4;
+                red += u32::from(source[at]);
+                green += u32::from(source[at + 1]);
+                blue += u32::from(source[at + 2]);
+                alpha += u32::from(source[at + 3]);
+                taken += 1;
+            }
+            let at = (row * width + column) * 4;
+            if taken == 0 {
+                destination[at..at + 4].copy_from_slice(&source[at..at + 4]);
+                continue;
+            }
+            destination[at] = (red / taken) as u8;
+            destination[at + 1] = (green / taken) as u8;
+            destination[at + 2] = (blue / taken) as u8;
+            destination[at + 3] = (alpha / taken) as u8;
+        }
+    }
+    Ok(())
+}
+
+/// Rounds a fractional coordinate to a pixel, or `None` when it leaves the frame.
+fn clamp_coordinate(value: f32, limit: usize) -> Option<usize> {
+    if !value.is_finite() || value < 0.0 {
+        return None;
+    }
+    let rounded = value.round() as usize;
+    (rounded < limit).then_some(rounded)
 }
 
 fn allocate_rgba(length: usize) -> Result<Vec<u8>, RenderError> {
