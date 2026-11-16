@@ -123,11 +123,11 @@ argued instead of measured.
 
 ## Three hosts
 
-| Host | `adjustment_layer` lanes | Journey | Rust |
-|---|---|---|---|
-| macOS M5 | 2/2 PASS | PASS 27/27 | 1 220 / 0 failed / 35 ignored |
-| Debian i5-13500T | 2/2 PASS | PASS 27/27 | — |
-| Windows Core 5 120U | — | PASS 27/27 (scheduled task, interactive desktop) | — |
+| Host | `adjustment_layer` lanes | Journey | Acceptance script | Rust |
+|---|---|---|---|---|
+| macOS M5 | 3/3 PASS | PASS 27/27 | PASS (80 / 80 / 0) | 1 221 / 0 failed / 35 ignored |
+| Debian i5-13500T | 3/3 PASS | PASS 27/27 | not run (needs a release exporter build there) | — |
+| Windows Core 5 120U | — | PASS 27/27 (scheduled task, interactive desktop) | not run | — |
 
 ## Limits
 
