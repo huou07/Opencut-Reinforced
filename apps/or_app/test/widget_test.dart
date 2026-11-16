@@ -3709,18 +3709,20 @@ void main() {
             matching: find.byType(Scrollable),
           )
           .first;
+      // The panel builds rows lazily. At 1280x800 the inspector is 339 px tall
+      // against 6 400 px of content, so neither the TRANSFORM heading nor the
+      // field under it has been built at offset zero — and the exact fold depends
+      // on the host's font metrics, which is why this must scroll rather than
+      // assume a position. `scrollUntilVisible` cannot start without a target, so
+      // the scroll happens by position until the row is real.
+      await _scrollInspectorTo(
+        tester,
+        inspectorScrollable,
+        const ValueKey('inspector-visual-x'),
+      );
       expect(find.text('TRANSFORM'), findsOneWidget);
-      // The panel builds rows lazily, so reach the field by scroll position rather
-      // than by asking the lazy list to conjure it: `scrollUntilVisible` needs its
-      // target to exist before it starts dragging, and here it does not.
-      final inspectorPosition =
-          tester.state<ScrollableState>(inspectorScrollable).position;
-      inspectorPosition.jumpTo(300);
-      await tester.pumpAndSettle();
       // The field collapsed to 23 px once and the floating label sat on top of
       // the value. A full-height input keeps the label on the notch.
-      // ignore: avoid_print
-      print('DEBUG after300=${find.byKey(const ValueKey('inspector-visual-x')).evaluate().length}');
       expect(
         tester.getSize(find.byKey(const ValueKey('inspector-visual-x'))).height,
         greaterThanOrEqualTo(40),
