@@ -64,7 +64,9 @@ takes 6.7 s (initialisation) and a second lane in the same binary is free.
 ## After the fix
 
 - Twelve consecutive runs of `blend_modes` on macOS: **0 crashes**.
-- Debian: the lane passes, and the previously-crashing full gate is re-run below.
+- Six consecutive runs of `blend_modes` on Debian: **0 crashes**.
+- The full Debian gate that had failed twice with exit 101 now reports
+  **1 184 passed / 0 failed / 33 ignored, `EXIT=0`** at `7bd5840d`.
 - `masks` (6 lanes) 18.1 s and `chroma_key` (6 lanes) 18.4 s, both single lanes in
   their own binary, both paying the one-time initialisation once.
 - `cargo clippy -p or_render --all-targets -- -D warnings` clean.
