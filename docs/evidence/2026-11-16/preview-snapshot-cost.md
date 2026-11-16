@@ -51,6 +51,17 @@ instead of re-deriving it, and so a real regression — the payload doubling, or
 build path getting slower than the budget it lives in — shows up as a changed
 number in a test run rather than as a stutter somebody has to chase.
 
+## Three-host gates at `ac8618f1`
+
+| host | Rust | failed | ignored |
+|---|---|---|---|
+| macOS | **1 212** | 0 | 33 |
+| Debian | **1 211** | 0 | 33 |
+| Windows | **1 191** | 0 | 33 |
+
+`check-repo.sh` PASS; `cargo fmt --check` clean. Two lanes added, no behaviour
+changed.
+
 ## What would change the answer
 
 - The payload growing by an order of magnitude (the size lane would say so).
