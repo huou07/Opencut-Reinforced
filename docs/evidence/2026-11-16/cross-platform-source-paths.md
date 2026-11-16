@@ -80,14 +80,16 @@ What the unit tests do pin, on every platform:
   still reports available, so the Android path is not broken by the change.
 
 The Windows half is pinned where it actually happens: `missing-media.json`, which
-failed there before this change and passes after it.
+failed there before this change (`step 5 not_found`) and reports
+`RESULT: OR_UI=PASS` with all nine steps after it, on the synced revision
+`a63d03be`.
 
 ## Verification
 
 | host | before | after |
 |---|---|---|
 | macOS (`/tmp/ui-ev-mm2`) | PASS | **PASS** |
-| Windows | FAIL `step 5 not_found` | verified after the fix in the same interactive session |
+| Windows (`C:\Users\hp\ui-ev-missing-media`) | FAIL `step 5 not_found` | **PASS**, 9 steps, `exit=0` |
 | unit tests (`or_app_bridge --lib`) | — | 108 passed / 0 failed / 12 ignored |
 | `cargo clippy -p or_app_bridge --all-targets -D warnings` | — | clean |
 
