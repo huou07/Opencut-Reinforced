@@ -105,9 +105,12 @@ class MeterPanel extends StatelessWidget {
 
   Widget _row(ProjectTrackLevel level, {String? overrideLabel}) {
     final label = overrideLabel ?? labels[level.trackId] ?? level.trackId;
+    // The master has no track id, so its key needs a name of its own or two
+    // widgets share an empty one.
+    final keyName = level.trackId.isEmpty ? 'master' : level.trackId;
     final clipped = level.clippedSamples > 0;
     return Column(
-      key: ValueKey('meter-track-${level.trackId.isEmpty ? 'master' : level.trackId}'),
+      key: ValueKey('meter-track-$keyName'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
@@ -128,7 +131,7 @@ class MeterPanel extends StatelessWidget {
               level.isSilent
                   ? 'Silent'
                   : '${level.peakDb.toStringAsFixed(1)} dBFS',
-              key: ValueKey('meter-value-${level.trackId}'),
+              key: ValueKey('meter-value-$keyName'),
               style: TextStyle(
                 color: clipped ? OrColors.warning : OrColors.textSecondary,
                 fontSize: OrType.tinySize,
@@ -137,17 +140,17 @@ class MeterPanel extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 2),
-        _bar(key: 'meter-peak-${level.trackId}', db: level.peakDb, bold: true),
+        _bar(key: 'meter-peak-$keyName', db: level.peakDb, bold: true),
         if (!compact) ...[
           const SizedBox(height: 2),
-          _bar(key: 'meter-rms-${level.trackId}', db: level.rmsDb, bold: false),
+          _bar(key: 'meter-rms-$keyName', db: level.rmsDb, bold: false),
         ],
         if (clipped)
           Padding(
             padding: const EdgeInsets.only(top: 2),
             child: Text(
               'Clipped ${level.clippedSamples} ${level.clippedSamples == 1 ? 'sample' : 'samples'} — lower this track\'s level.',
-              key: ValueKey('meter-clipped-${level.trackId}'),
+              key: ValueKey('meter-clipped-$keyName'),
               style: TextStyle(
                 color: OrColors.warning,
                 fontSize: OrType.tinySize,

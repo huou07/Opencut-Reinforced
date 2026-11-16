@@ -63,6 +63,15 @@ A holder that decays would need a timer whose cadence competes with the audio
 thread; a hold plus an explicit reset is the honest minimum, and it is what the
 tracks already do.
 
+## Proving the journey is not vacuous
+
+The first version of the journey assertion was `wait_label "Master"` plus the
+existing `dBFS` regex — which matches *any* row's reading, so it would pass on a
+track row alone. The master's value now carries its own key (`meter-value-master`)
+and the journey asserts that key directly, mid-playback, at `00:00:02:07`. A screen
+showing a master row with no reading, or the reading of a track under a master
+label, fails.
+
 ## Limits
 
 - The master is peak and RMS over a block, not an integrated loudness measurement.

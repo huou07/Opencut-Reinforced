@@ -108,6 +108,9 @@ void main() {
     expect(find.text('Master'), findsOneWidget);
     expect(find.byKey(const ValueKey('meter-track-master')), findsOneWidget);
     expect(find.text('0.3 dBFS'), findsOneWidget);
+    // The value carries its own key, so a test can assert the master's reading
+    // rather than "some row shows a number".
+    expect(find.byKey(const ValueKey('meter-value-master')), findsOneWidget);
     expect(find.text('-6.0 dBFS'), findsNWidgets(2));
   });
 

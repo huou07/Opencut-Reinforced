@@ -171,6 +171,23 @@
       "budget_ms": 15000
     },
     {
+      "op": "expect",
+      "selector": {
+        "key": "meter-track-master"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "meter-value-master"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Master",
+      "budget_ms": 15000
+    },
+    {
       "op": "tap",
       "selector": {
         "key": "meter-reset"
