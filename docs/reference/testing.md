@@ -28,15 +28,15 @@ Phase-by-phase historical coverage records are in `docs/archive/legacy/TESTING.m
 
 ## Why the Flutter count differs per host
 
-All three hosts discover the same 649 tests. What differs is how many of them
+All three hosts discover the same 675 tests. What differs is how many of them
 skip, and the reason is host privilege, not lost assertions. Measured
 2026-11-15 by running the lane on each host and reading its own skip lines:
 
 | Host | Discovered | Passed | Skipped | Why |
 |---|---|---|---|---|
-| macOS | 674 | 674 | 0 | — |
-| Debian | 674 | 669 | 5 | the macOS-only file picker and `say` tests |
-| Windows | 674 | 668 | 6 | those five, plus one that needs a privilege Windows withheld — Developer Mode is now present, so the symlink trio runs |
+| macOS | 675 | 675 | 0 | — |
+| Debian | 675 | 670 | 5 | the macOS-only file picker and `say` tests |
+| Windows | 675 | 669 | 6 | those five, plus one that needs a privilege Windows withheld — Developer Mode is now present, so the symlink trio runs |
 
 The five platform skips:
 
