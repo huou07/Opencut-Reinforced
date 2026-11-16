@@ -84,6 +84,14 @@ nobody can match to the timeline. After the label fix the screenshot read `V1` /
 | the panel after the fix | `V1` / **-20.6 dBFS**, against the source's mean -21.1 and max -17.6 |
 | the panel before the default fix | **0.0 dBFS** on that same source |
 
+## Three-host result
+
+| host | Rust | failed | ignored | `audio-levels` journey |
+|---|---|---|---|---|
+| macOS | **1 209** | 0 | 33 | PASS, 29 steps |
+| Debian | **1 208** | 0 | 33 | same revision |
+| Windows | **1 188** | 0 | 33 | same revision |
+
 ## Limits
 
 - The panel shows the held peak; it does not decay. A real console's meter falls
