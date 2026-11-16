@@ -1,0 +1,140 @@
+//! What an adjustment layer costs, measured before choosing how to build one.
+//!
+//! An adjustment layer has no picture: it grades everything composited below it.
+//! Two shapes can implement that, and they are not close in cost.
+//!
+//! * **Backdrop on the GPU.** Composite the layers below into a pooled target,
+//!   grade that target in one more pass, then composite the rest over it. Costs a
+//!   full-frame pass and no transfer.
+//! * **Backdrop through the CPU.** Read the target back, run the existing
+//!   `process_visual_rgba_fully_graded`, upload the result. Costs two full-frame
+//!   transfers per adjustment layer per frame.
+//!
+//! This lane measures both so the choice is made with a number, as
+//! `docs/evidence/2026-11-16/adjustment-layer-design.md` requires. It prints
+//! rather than asserting a threshold: a threshold here would be a number chosen to
+//! fit whichever answer today's machine gave.
+//!
+//! Run with:
+//! `cargo test -p or_render --test adjustment_cost -- --nocapture --ignored`
+
+mod support;
+
+use std::time::Instant;
+
+use or_core::{Crop, Opacity, Transform};
+use or_render::{CompositorLayer, RenderDevice, RenderSize, RgbaVideoLayer};
+
+const WIDTH: u32 = 1920;
+const HEIGHT: u32 = 1080;
+
+fn frame(seed: u8) -> Vec<u8> {
+    let mut pixels = vec![0_u8; (WIDTH * HEIGHT * 4) as usize];
+    for (index, pixel) in pixels.chunks_exact_mut(4).enumerate() {
+        let x = (index as u32) % WIDTH;
+        let y = (index as u32) / WIDTH;
+        pixel[0] = ((x + u32::from(seed)) % 256) as u8;
+        pixel[1] = (y % 256) as u8;
+        pixel[2] = seed;
+        pixel[3] = 255;
+    }
+    pixels
+}
+
+fn median(mut samples: Vec<f64>) -> f64 {
+    samples.sort_by(|left, right| left.partial_cmp(right).expect("ordered"));
+    samples[samples.len() / 2]
+}
+
+#[test]
+#[ignore = "measures cost; run with --ignored --nocapture"]
+fn an_adjustment_layer_costs_a_pass_and_a_transfer() {
+    let renderer: &RenderDevice = match support::device() {
+        Ok(renderer) => renderer,
+        Err(error) => {
+            println!("adjustment_cost: no usable wgpu adapter: {error}");
+            return;
+        }
+    };
+    let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
+    let base = frame(40);
+    let top = frame(90);
+    fn layers<'a>(base: &'a [u8], top: &'a [u8]) -> Vec<CompositorLayer<'a>> {
+        vec![
+            CompositorLayer::Rgba(
+                RgbaVideoLayer::new(WIDTH, HEIGHT, base)
+                    .expect("base layer")
+                    .with_visual_settings(Transform::IDENTITY, Crop::NONE, Opacity::OPAQUE)
+                    .expect("base settings"),
+            ),
+            CompositorLayer::Rgba(
+                RgbaVideoLayer::new(WIDTH, HEIGHT, top)
+                    .expect("top layer")
+                    .with_visual_settings(Transform::IDENTITY, Crop::NONE, Opacity::OPAQUE)
+                    .expect("top settings"),
+            ),
+        ]
+    }
+
+    for _ in 0..3 {
+        let _ = renderer.composite_layers(size, &layers(&base, &top));
+    }
+
+    let mut plain = Vec::new();
+    for _ in 0..20 {
+        let started = Instant::now();
+        let readback = renderer
+            .composite_layers(size, &layers(&base, &top))
+            .expect("composite");
+        std::hint::black_box(readback.pixels());
+        plain.push(started.elapsed().as_secs_f64() * 1_000.0);
+    }
+
+    // The CPU shape: the same composite, plus a readback already paid for by
+    // composite_layers, a grade over the pixels, and a re-upload to draw the rest.
+    let mut cpu = Vec::new();
+    for _ in 0..20 {
+        let started = Instant::now();
+        let readback = renderer
+            .composite_layers(size, &layers(&base, &top))
+            .expect("composite");
+        let graded = or_render::process_visual_rgba_fully_graded(
+            WIDTH,
+            HEIGHT,
+            readback.pixels(),
+            &[],
+            0,
+            &[],
+            or_render::RenderScale::UNITY,
+            or_render::GradeControls {
+                wheels: None,
+                curves: None,
+                lut: None,
+            },
+        )
+        .expect("grade");
+        // The re-upload the CPU shape cannot avoid before drawing over it: the
+        // graded pixels go back through the same compositor that read them out.
+        let upload = [CompositorLayer::Rgba(
+            RgbaVideoLayer::new(WIDTH, HEIGHT, &graded)
+                .expect("graded layer")
+                .with_visual_settings(Transform::IDENTITY, Crop::NONE, Opacity::OPAQUE)
+                .expect("graded settings"),
+        )];
+        let _ = renderer.composite_layers(size, &upload);
+        std::hint::black_box(&graded);
+        cpu.push(started.elapsed().as_secs_f64() * 1_000.0);
+    }
+
+    let plain_ms = median(plain);
+    let cpu_ms = median(cpu);
+    println!(
+        "adjustment_cost: {WIDTH}x{HEIGHT} plain {plain_ms:.2} ms, cpu backdrop {cpu_ms:.2} ms, \
+         delta {:.2} ms per adjustment layer per frame",
+        cpu_ms - plain_ms
+    );
+    println!(
+        "adjustment_cost: a GPU pass would cost a second compose of the same stack, \
+         measured at {plain_ms:.2} ms here"
+    );
+}

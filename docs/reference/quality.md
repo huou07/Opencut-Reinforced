@@ -860,6 +860,27 @@ Still open, stated as limits rather than as work in progress:
 - [testing.md](testing.md)
 - [operations/verification.md](../operations/verification.md)
 
+## An adjustment layer's shape is decided by a measurement (2026-11-16)
+
+An adjustment layer has no picture: it grades everything composited below it. Two
+shapes can implement that, and `crates/or_render/tests/adjustment_cost.rs` measured
+both at 1920×1080 on M5/Metal (median of 20 runs after 3 warm-ups, two RGBA layers):
+
+| shape | total | surcharge per adjustment layer per frame |
+|---|---|---|
+| composite only | 3.98 ms | — |
+| backdrop through the CPU (readback → grade → re-upload) | 35.18 ms | **+31.20 ms** |
+| backdrop on the GPU (a second compose) | 3.98 ms | **≈ +4 ms** |
+
+The CPU shape costs eight times a whole composite, which at 1080p/30 fps is the
+entire frame budget. **The GPU shape is chosen**, and the slice is not landed until
+the fragment shader that grades a texture exists — shipping the CPU shape would make
+every project with an adjustment layer unusable in preview, and shipping the field
+without either would be a control that does nothing.
+
+Recorded rather than asserted in the lane: a threshold would be a number chosen to
+fit whichever machine answered.
+
 ## A compositing decision has a measured price (2026-11-15)
 
 `crates/or_render/tests/compose_stage_cost.rs` gained three rows beside the

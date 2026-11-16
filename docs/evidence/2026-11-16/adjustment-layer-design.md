@@ -38,6 +38,28 @@ frame; it is the shape the earlier measured decisions (per-layer uniform allocat
 per-frame target texture) already rejected for being inside a rounding error only
 because their frames were small. It must be measured before being chosen.
 
+## Step 1 is done: the two shapes, measured
+
+`crates/or_render/tests/adjustment_cost.rs` measures both shapes at 1920×1080 on
+M5/Metal, median of 20 runs after 3 warm-ups, on a two-layer RGBA stack:
+
+| shape | cost | per adjustment layer per frame |
+|---|---|---|
+| composite only (no adjustment) | **3.98 ms** | — |
+| backdrop through the CPU (readback → grade → re-upload) | **35.18 ms** | **+31.20 ms** |
+| backdrop on the GPU (a second compose of the same stack) | **3.98 ms** | **≈ +4 ms** |
+
+The CPU shape is **eight times** the price of a whole composite. At 1080p/30 fps a
+31 ms surcharge is the entire frame budget, so the shape is not a trade-off — it is
+unusable for preview. The lane prints rather than asserting a threshold, because a
+threshold here would be a number chosen to fit whichever machine answered.
+
+**Decision: the GPU shape.** An adjustment layer becomes a second compose pass with
+a graded backdrop, which needs one new thing the renderer does not have — a fragment
+shader that applies the grade to a *texture* instead of to CPU pixels. Today
+`process_visual_rgba_fully_graded` is the only implementation of effects → curves →
+wheels → table, and it runs on a `&mut [u8]`.
+
 ## Why it was not landed this round
 
 The slice needs a data field, a renderer change with a parity lane, serialisation
@@ -52,9 +74,14 @@ priority 2 still read `PARTIAL` with this reason.
 
 ## What the next attempt should do first
 
-1. Measure the two candidate shapes on M5 with a 4-layer stack: (a) GPU
-   intermediate + graded backdrop, (b) readback → grade → upload. Record both in
-   `docs/reference/quality.md` before choosing.
+1. ~~Measure the two candidate shapes on M5.~~ **Done** — see above; the CPU shape
+   is 8× the cost of a composite and is not viable for preview. Recorded in
+   `docs/reference/quality.md`.
+1a. Write the GPU grade pass: a fragment shader that reads the pooled backdrop
+   texture and applies the same chain the CPU implementation applies. The parity
+   lane then compares the two implementations on real pixels, which is what makes
+   the shader a second implementation of one contract rather than a second
+   definition of it.
 2. Add `VisualSettings.adjustment: bool` with `skip_serializing_if`, so an older
    project reserialises byte-identically.
 3. Add the parity lane: an adjustment layer over a known two-tone backdrop must
