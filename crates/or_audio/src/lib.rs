@@ -702,6 +702,12 @@ impl fmt::Display for AudioProcessError {
 
 impl Error for AudioProcessError {}
 
+mod meter;
+
+pub use meter::{
+    FULL_SCALE_DB, Levels, Meter, SILENCE_DB, amplitude_to_db, measure as measure_levels,
+};
+
 #[cfg(any(
     target_os = "macos",
     target_os = "linux",
