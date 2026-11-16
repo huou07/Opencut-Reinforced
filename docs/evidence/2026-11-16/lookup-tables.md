@@ -93,7 +93,7 @@ Fixed with `percent.saturating_mul(100)`; the project now reads
 |---|---|---|---|
 | macOS (M5) | 1 157 passed / 0 failed / 33 ignored | 653 passed | **PASS** 23/23 |
 | Debian (i5-13500T) | 1 156 / 0 / 33 | 648 passed + 5 skipped | **PASS** 23/23 |
-| Windows (Core 5 120U) | 1 136 / 0 / 33 | 647 passed + 6 skipped | **not run** — see Limits |
+Windows: **PASS** on 2026-11-16 in an interactive desktop session — see `docs/evidence/2026-11-16/windows-gui-recovery.md`.
 
 `check-repo.sh` PASS (1 218 tracked files), `cargo fmt --all -- --check` clean,
 `cargo clippy -p or_core -p or_render -p or_cli -p or_app_bridge -p or_ipc
@@ -125,9 +125,7 @@ new project → import a clip → select it → scroll to the picker → choose
   missing-table refusal names the folder so a person can act on it.
 - Reading a table happens once per program build, not per frame, so the cost is
   paid on the first frame after an edit rather than during playback.
-- The journey ran on macOS and Debian only. Windows Task Scheduler has not
-  started a task on that host since the 2026-11-15 block (`Status: Queued`,
-  `Last result: 0`, no log), and running the harness over SSH would be session 0,
-  which the mission forbids substituting for the desktop. The Rust lane, the CLI
-  round trip and the Flutter suite are all verified there; what is unverified is
-  that the picker renders and accepts a tap in a real Windows desktop session.
+- The journey ran on **macOS, Debian and Windows**. The Windows host had been
+  refusing to start any scheduled task; it recovered on 2026-11-16 and the same
+  scenario then reported `RESULT: OR_UI=PASS` in an interactive desktop session
+  (`docs/evidence/2026-11-16/windows-gui-recovery.md`).

@@ -90,7 +90,7 @@ appears and Contrast does not → tap Temperature → assert no inspector error 
 → **read the saved project**: `…settings.value.effects.0.kind == "temperature"`
 and `…effects.0.value.amount_milli == 300`.
 
-PASS on **macOS and Debian**, both at 1440×900 and both 27/27. The applied
+PASS on **macOS and Debian**, 27/27 on both. The applied
 screenshot reads `Effect library • Saved`; the library screenshot shows the
 category chips and the grouped tiles with their swatches.
 

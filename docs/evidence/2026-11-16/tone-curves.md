@@ -119,7 +119,7 @@ windows]`): new project → import → insert → select → scroll to
 `inspector-visual-curve_master` → type `0:0,128:200,255:255` and
 `0:0,255:160` for blue → Apply → save → read the project:
 `curves.master.points.1.input == 128`, `.output == 200`,
-`curves.blue.points.1.output == 160`. **PASS on **macOS and Debian**, 27/27 on both.** The screenshot
+`curves.blue.points.1.output == 160`. **PASS on macOS and Debian, 27/27 on both** (the journey predates the Windows host recovery and is not re-claimed for Windows). The screenshot
 reads `Tone curves • Saved` and shows the `Master` field and `Make linear`.
 
 ## Limits

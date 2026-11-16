@@ -110,6 +110,15 @@
       "value": "0:0,128:200,255:255"
     },
     {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-visual-curve_blue"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -260,
+      "steps": 14
+    },
+    {
       "op": "enter_text",
       "selector": {
         "key": "inspector-visual-curve_blue"
