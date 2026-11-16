@@ -1962,7 +1962,6 @@ fn hex_digit(byte: u8) -> Option<u8> {
     }
 }
 
-
 /// Whether a media source points at a file this host can see.
 ///
 /// The distinction that matters: `None` means "not a local file this host can
@@ -3143,8 +3142,9 @@ mod tests {
     /// out from a decoder error at export time.
     #[test]
     fn a_file_uri_for_a_missing_file_is_missing_on_every_platform() {
-        let source = or_core::MediaSourceRef::local_file("file:///private/tmp/or-missing-probe/clip.mp4")
-            .expect("a well-formed file uri");
+        let source =
+            or_core::MediaSourceRef::local_file("file:///private/tmp/or-missing-probe/clip.mp4")
+                .expect("a well-formed file uri");
         assert!(
             !super::source_is_available(&source),
             "a deleted file must not be reported as available"
