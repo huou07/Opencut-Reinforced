@@ -65,6 +65,34 @@ a muted track must keep its meter row, or a person cannot tell muted from delete
 
 The left side is empty, which is the old behaviour: no audible clips, no tracks.
 
+## Correction: the first fix did not fix the panel
+
+The change above made `track_order` list every audio track, and the test proved it.
+**The panel still lost the row**, because the snapshot filtered the list one layer
+further down:
+
+```rust
+self.track_order.iter().filter_map(|track_id| {
+    let meter = meters.get(track_id)?;   // no meter yet -> the row vanishes
+    ...
+})
+```
+
+A track that is muted, un-soloed, or whose clips are all ahead of the playhead has
+**no meter entry at all** — meters are created lazily by `observe_track_levels`
+when a block containing that track is mixed. So the list was right and the drawing
+list was still a list of tracks that happened to contribute samples.
+
+The previous page claimed this fix was complete. It was not: the test asserted on
+`program.audio_tracks`, which is the *input* to the panel, not its output. **A test
+one layer above the defect proves the layer above it.**
+
+Fix: `.map(...)` with `meters.get(track_id).copied().unwrap_or_default()`, so a
+missing meter reads silence (`Meter::default()` is silence since the earlier fix)
+instead of dropping the row. Test `a_track_with_no_meter_still_gets_a_row` asserts
+two tracks with no meters produce two rows — **proven red** against the
+`filter_map`: `a track with no meter must still be listed, or the row disappears`.
+
 ## Three-host gates at `3dbd20a1`
 
 | host | Rust | failed | ignored |

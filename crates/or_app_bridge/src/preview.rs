@@ -2233,14 +2233,21 @@ mod desktop {
                     let meters = lock(&self.track_meters);
                     self.track_order
                         .iter()
-                        .filter_map(|track_id| {
-                            let meter = meters.get(track_id)?;
-                            Some(crate::api::views::TrackLevelView {
+                        // A track with no meter yet is a track that has played
+                        // nothing since the program loaded — muted, un-soloed, or
+                        // simply silent up to the playhead. It still gets a row,
+                        // reading silence: dropping it would make the list describe
+                        // which tracks happened to contribute samples rather than
+                        // which tracks exist, and a person who muted a track would
+                        // watch it vanish.
+                        .map(|track_id| {
+                            let meter = meters.get(track_id).copied().unwrap_or_default();
+                            crate::api::views::TrackLevelView {
                                 track_id: track_id.to_string(),
                                 peak_db: meter.hold_peak_db(),
                                 rms_db: meter.hold_rms_db(),
                                 clipped_samples: meter.clipped_samples(),
-                            })
+                            }
                         })
                         .collect()
                 },
@@ -6477,6 +6484,37 @@ mod desktop {
                 vec![track],
                 "a muted track must keep its meter row, or a person cannot tell muted from deleted"
             );
+        }
+
+        /// A track that has played nothing still gets a row, reading silence.
+        ///
+        /// The list is built from the tracks and each row reads a meter that may
+        /// not exist yet — a muted track, an un-soloed one, or one whose clips are
+        /// all ahead of the playhead. Dropping those rows would make the panel
+        /// describe which tracks happened to contribute samples rather than which
+        /// tracks exist, which is the defect `a_muted_track_keeps_its_meter_row`
+        /// exists to prevent one layer up. This asserts it at the row layer, where
+        /// the `filter_map` actually was.
+        #[test]
+        fn a_track_with_no_meter_still_gets_a_row() {
+            let state = SessionState {
+                track_order: vec![or_core::TrackId::generate(), or_core::TrackId::generate()],
+                ..SessionState::default()
+            };
+            let snapshot = state.snapshot();
+            assert_eq!(
+                snapshot.track_levels.len(),
+                2,
+                "a track with no meter must still be listed, or the row disappears"
+            );
+            for row in &snapshot.track_levels {
+                assert!(
+                    row.peak_db <= or_audio::SILENCE_DB,
+                    "a row with no meter must read silence, got {}",
+                    row.peak_db
+                );
+                assert_eq!(row.clipped_samples, 0);
+            }
         }
 
         /// A reset must clear every track's hold, and nothing else.
