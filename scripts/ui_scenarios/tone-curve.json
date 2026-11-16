@@ -2,37 +2,175 @@
   "name": "tone-curve",
   "harness": "or_ui",
   "description": "Shapes a clip through the master tone curve in the inspector, applies it, saves, and reads the saved project to prove the curve reached the file as the points that were typed. A passing run means a person can grade a shot by its curve without the CLI, and that the panel shows back exactly what the engine holds.",
-  "hosts": ["macos", "linux", "windows"],
-  "viewport": {"width": 1440, "height": 900},
+  "hosts": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
   "budget_ms": 600000,
-  "fixtures": ["copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"],
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
   "steps": [
-    {"op": "tap", "selector": {"key": "nav-projects"}},
-    {"op": "tap", "selector": {"key": "projects-new-project"}},
-    {"op": "enter_text", "selector": {"key": "new-project-name"}, "value": "Tone curves"},
-    {"op": "tap", "selector": {"key": "confirm-new-project"}},
-    {"op": "wait_label", "label_regex": "Import a video", "budget_ms": 20000},
-    {"op": "picker", "next": "media"},
-    {"op": "tap", "selector": {"key": "timeline-empty-import-media"}},
-    {"op": "wait_label", "label_regex": "long720", "budget_ms": 30000},
-    {"op": "tap", "selector": {"key_regex": "^media-add-timeline-.*$"}},
-    {"op": "wait_label", "label_regex": "Insert", "budget_ms": 15000},
-    {"op": "tap", "selector": {"key": "timeline-confirm-insert"}},
-    {"op": "wait_label", "label_regex": "1 clip", "budget_ms": 30000},
-    {"op": "tap", "selector": {"key_regex": "^timeline-clip-[0-9a-f-]+$"}},
-    {"op": "scroll_until", "selector": {"key": "inspector-visual-curve_master"}, "scroll": "inspector-scroll", "dy": -320, "steps": 30},
-    {"op": "shot", "name": "curves"},
-    {"op": "enter_text", "selector": {"key": "inspector-visual-curve_master"}, "value": "0:0,128:200,255:255"},
-    {"op": "enter_text", "selector": {"key": "inspector-visual-curve_blue"}, "value": "0:0,255:160"},
-    {"op": "scroll_until", "selector": {"key": "inspector-visual-apply"}, "scroll": "inspector-scroll", "dy": 300, "steps": 26},
-    {"op": "tap", "selector": {"key": "inspector-visual-apply"}},
-    {"op": "pump", "ms": 1500},
-    {"op": "expect_absent", "selector": {"key": "inspector-error"}},
-    {"op": "key", "chord": "cmd+s"},
-    {"op": "wait_label", "label_regex": "Saved", "budget_ms": 20000},
-    {"op": "expect_file_json", "path": "project.timeline.tracks.0.clips.0.settings.value.curves.master.points.1.input", "value": 128},
-    {"op": "expect_file_json", "path": "project.timeline.tracks.0.clips.0.settings.value.curves.master.points.1.output", "value": 200},
-    {"op": "expect_file_json", "path": "project.timeline.tracks.0.clips.0.settings.value.curves.blue.points.1.output", "value": 160},
-    {"op": "shot", "name": "after-curve"}
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Tone curves"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Import a video",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-visual-curve_master"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -320,
+      "steps": 30
+    },
+    {
+      "op": "shot",
+      "name": "curves"
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "inspector-visual-curve_master"
+      },
+      "value": "0:0,128:200,255:255"
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "inspector-visual-curve_blue"
+      },
+      "value": "0:0,255:160"
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-visual-apply"
+      },
+      "scroll": "inspector-scroll",
+      "dy": 300,
+      "steps": 26
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-visual-apply"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "key": "inspector-error"
+      }
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_file_json",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.curves.master.points.1.input",
+      "value": 128,
+      "name_regex": "\\.orproj$"
+    },
+    {
+      "op": "expect_file_json",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.curves.master.points.1.output",
+      "value": 200,
+      "name_regex": "\\.orproj$"
+    },
+    {
+      "op": "expect_file_json",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.curves.blue.points.1.output",
+      "value": 160,
+      "name_regex": "\\.orproj$"
+    },
+    {
+      "op": "shot",
+      "name": "after-curve"
+    }
   ]
 }

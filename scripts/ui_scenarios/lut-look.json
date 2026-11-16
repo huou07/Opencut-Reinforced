@@ -138,12 +138,14 @@
     {
       "op": "expect_file_json",
       "path": "project.timeline.tracks.0.clips.0.settings.value.lut.name",
-      "value": "warm-film"
+      "value": "warm-film",
+      "name_regex": "\\.orproj$"
     },
     {
       "op": "expect_file_json",
       "path": "project.timeline.tracks.0.clips.0.settings.value.lut.amount_basis_points",
-      "value": "10000"
+      "value": "10000",
+      "name_regex": "\\.orproj$"
     }
   ],
   "description": "Applies a .cube lookup table stored beside the project through the inspector's LOOKUP TABLE section, saves, and reads the table's name and strength back out of the project file. A passing run means a person can grade a clip with a table they dropped next to the project without a CLI, that the table survives the app reading it back from disk, and that the picker lists the folder the engine reads rather than a path the UI guessed.",

@@ -1067,11 +1067,23 @@ class _Runner {
     if (!directory.existsSync()) return null;
     final pattern = step['name_regex'];
     final regex = pattern == null ? null : RegExp('$pattern');
+    File? firstMatch;
     for (final entry in directory.listSync()) {
       final name = entry.path.split(Platform.pathSeparator).last;
-      if (entry is File && (regex == null || regex.hasMatch(name))) return entry;
+      if (entry is! File) continue;
+      if (regex != null) {
+        if (regex.hasMatch(name)) return entry;
+        continue;
+      }
+      // With no pattern the step means "the project", so a project file wins
+      // over whatever else the directory holds. Staged media sits in the same
+      // folder, and on some hosts it sorts first: a run on Windows decoded the
+      // fixture's MP4 as UTF-8 and reported `Failed to decode data using
+      // encoding 'utf-8'` for a step that only wanted to read the project.
+      if (name.endsWith('.orproj')) return entry;
+      firstMatch ??= entry;
     }
-    return null;
+    return firstMatch;
   }
 
   /// Walks a dot-separated path into a decoded project document. Numeric

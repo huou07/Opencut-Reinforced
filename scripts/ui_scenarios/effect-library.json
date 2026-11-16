@@ -153,12 +153,14 @@
     {
       "op": "expect_file_json",
       "path": "project.timeline.tracks.0.clips.0.settings.value.effects.0.kind",
-      "value": "temperature"
+      "value": "temperature",
+      "name_regex": "\\.orproj$"
     },
     {
       "op": "expect_file_json",
       "path": "project.timeline.tracks.0.clips.0.settings.value.effects.0.value.amount_milli",
-      "value": 300
+      "value": 300,
+      "name_regex": "\\.orproj$"
     },
     {
       "op": "shot",
