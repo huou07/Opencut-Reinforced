@@ -15,8 +15,12 @@
 //! rather than asserting a threshold: a threshold here would be a number chosen to
 //! fit whichever answer today's machine gave.
 //!
-//! Run with:
-//! `cargo test -p or_render --test adjustment_cost -- --nocapture --ignored`
+//! Run in **release**: `cargo test --release -p or_render --test adjustment_cost
+//! -- --nocapture --ignored`. A debug build's per-pixel `Vec<u8>` loops cost about
+//! a hundred times a release build's, and the CPU shape's cost is almost entirely
+//! that arithmetic. The first measurement of this lane was taken in debug and led
+//! to the wrong shape decision — see
+//! `docs/evidence/2026-11-16/adjustment-layer-design.md`.
 
 mod support;
 
@@ -126,7 +130,71 @@ fn an_adjustment_layer_costs_a_pass_and_a_transfer() {
         cpu.push(started.elapsed().as_secs_f64() * 1_000.0);
     }
 
+    // Where the CPU shape's time actually goes. The delta above mixes three
+    // things: the readback (already paid in `plain`), the grade itself, and the
+    // re-upload plus a second composite. A design decision needs to know which.
+    let pixels = renderer
+        .composite_layers(size, &layers(&base, &top))
+        .expect("composite");
+    let mut grade_only = Vec::new();
+    for _ in 0..20 {
+        let started = Instant::now();
+        let graded = or_render::process_visual_rgba_fully_graded(
+            WIDTH,
+            HEIGHT,
+            pixels.pixels(),
+            &[],
+            0,
+            &[],
+            or_render::RenderScale::UNITY,
+            or_render::GradeControls {
+                wheels: None,
+                curves: None,
+                lut: None,
+            },
+        )
+        .expect("grade");
+        std::hint::black_box(&graded);
+        grade_only.push(started.elapsed().as_secs_f64() * 1_000.0);
+    }
+    let graded_pixels = or_render::process_visual_rgba_fully_graded(
+        WIDTH,
+        HEIGHT,
+        pixels.pixels(),
+        &[],
+        0,
+        &[],
+        or_render::RenderScale::UNITY,
+        or_render::GradeControls {
+            wheels: None,
+            curves: None,
+            lut: None,
+        },
+    )
+    .expect("grade");
+    let single = [CompositorLayer::Rgba(
+        RgbaVideoLayer::new(WIDTH, HEIGHT, &graded_pixels)
+            .expect("graded layer")
+            .with_visual_settings(Transform::IDENTITY, Crop::NONE, Opacity::OPAQUE)
+            .expect("graded settings"),
+    )];
+    for _ in 0..3 {
+        let _ = renderer.composite_layers(size, &single);
+    }
+    let mut upload_only = Vec::new();
+    for _ in 0..20 {
+        let started = Instant::now();
+        let readback = renderer.composite_layers(size, &single).expect("composite");
+        std::hint::black_box(readback.pixels());
+        upload_only.push(started.elapsed().as_secs_f64() * 1_000.0);
+    }
     let plain_ms = median(plain);
+    println!(
+        "adjustment_cost: a bare 1080p grade over pixels costs {:.2} ms; one layer's \
+         upload-plus-composite-plus-readback costs {:.2} ms",
+        median(grade_only),
+        median(upload_only)
+    );
     let cpu_ms = median(cpu);
     println!(
         "adjustment_cost: {WIDTH}x{HEIGHT} plain {plain_ms:.2} ms, cpu backdrop {cpu_ms:.2} ms, \
@@ -136,5 +204,42 @@ fn an_adjustment_layer_costs_a_pass_and_a_transfer() {
     println!(
         "adjustment_cost: a GPU pass would cost a second compose of the same stack, \
          measured at {plain_ms:.2} ms here"
+    );
+}
+
+/// What a grade costs when the frame is already in hand.
+///
+/// The lane above measures the grade inside a composite's readback, so its
+/// number mixes the transfer with the arithmetic. This one isolates the
+/// arithmetic: the same call on a buffer that has already been read back, with
+/// an empty stack and no grade controls, which must be close to a copy.
+#[test]
+#[ignore = "measures cost; run with --ignored --nocapture"]
+fn a_grade_with_nothing_to_do_costs_about_a_copy() {
+    let pixels = frame(30);
+    let mut samples = Vec::new();
+    for _ in 0..20 {
+        let started = Instant::now();
+        let graded = or_render::process_visual_rgba_fully_graded(
+            WIDTH,
+            HEIGHT,
+            &pixels,
+            &[],
+            0,
+            &[],
+            or_render::RenderScale::UNITY,
+            or_render::GradeControls {
+                wheels: None,
+                curves: None,
+                lut: None,
+            },
+        )
+        .expect("grade");
+        std::hint::black_box(&graded);
+        samples.push(started.elapsed().as_secs_f64() * 1_000.0);
+    }
+    println!(
+        "adjustment_cost: an empty grade over a standing 1080p buffer costs {:.2} ms",
+        median(samples)
     );
 }
