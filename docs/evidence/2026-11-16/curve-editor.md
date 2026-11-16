@@ -61,11 +61,12 @@ holds `0:0, 128:191, 255:255`.
 
 ## Limits
 
-- Only the master curve has a graph; the three per-channel curves are still text
-  fields. The editor is shaped to take any curve, so wiring the other three is
-  mechanical — it is left out because the panel already shows four fields and
-  four graphs would push the effect stack off the first screen.
+- Every channel now has a graph; the panel is longer for it, and a person scrolls
+  to reach the table and the chroma key. A collapsing per-channel section would
+  be the next ergonomic step, not a correctness one.
 - The graph is 240×160 logical pixels with no zoom or numeric entry per handle. A
   precise level still means typing it in the field beside the graph.
-- The journey ran on macOS; the Debian and Windows runs are part of the
-  three-host sync that follows this commit.
+- The journey ran on **all three hosts**: macOS PASS, Debian PASS, Windows PASS.
+- Only the master curve's graph is covered by the journey; the three per-channel
+  graphs share the same widget and are wired identically, but no journey drags
+  them yet.

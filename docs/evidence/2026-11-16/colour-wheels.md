@@ -85,6 +85,10 @@ control with a colour-shaped handle.
 - The pad is a control, not a graph: there is no curve editor for the zone
   weights, so a person cannot reshape where the shadows end. That is the next
   grading-workspace item, not a defect in this one.
-- The journey ran on macOS and Debian. Windows Task Scheduler has not started a
-  task on that host since 2026-11-15, and SSH would be session 0, so the Windows
-  claim here is the Rust lane and the Flutter suite only.
+- The journey ran on **all three hosts**: macOS PASS, Debian PASS, Windows PASS
+  (`C:\Users\hp\ui-wheels.log`, task `OrWheels`). The Windows run first failed at
+  step 21 with `Failed to decode data using encoding 'utf-8'`, a harness defect
+  rather than a product one — `expect_file_json` with no pattern returned the
+  first file in the staged directory, and the staged media sorted before the
+  project. Fixed in `868e7368` by preferring the project file, and every journey
+  that asserts persistence now names `\.orproj$` explicitly.
