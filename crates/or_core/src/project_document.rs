@@ -1696,7 +1696,40 @@ pub enum ProjectCodecError {
     InvalidV9Data,
     InvalidV10Data,
     InvalidV11Data,
+    /// Version 11 data that names something this build does not know.
+    ///
+    /// A project naming a value the engine has no variant for — an effect, a track
+    /// kind, a mask shape — used to fail with the same sentence as a corrupt file,
+    /// "project schema version 11 data is invalid", and nothing about which name or
+    /// where. The serde error already carried both; it was thrown away by a
+    /// `map_err(|_| …)`. A person whose file will not open needs the difference
+    /// between "this build is older than the file" and "this file is damaged",
+    /// because only the first is fixable by opening it in a newer OR.
+    ///
+    /// Named for what it is rather than for effects: the first draft called it
+    /// `UnknownEffectName` and a lane caught it reporting a bad *track kind* under
+    /// that name.
+    UnknownNamedValue(String),
     SerializationFailure,
+}
+
+impl ProjectCodecError {
+    /// Turns a serde failure on version 11 data into a reason a person can act on.
+    ///
+    /// Only an **unknown enum variant** is separated out: that is the shape a newer
+    /// writer produces when it adds a value to a closed set — a new effect, a new
+    /// track kind, a new transition — and it is the case a person can act on by
+    /// opening the file in a newer build. An unknown *field* stays a plain invalid
+    /// document: strictness about fields is a separate guarantee, and a hand-edited
+    /// or truncated file produces the same message, so claiming "a newer version
+    /// did this" there would be a guess presented as a diagnosis.
+    fn unknown_name_from_v11(error: serde_json::Error) -> Self {
+        let message = error.to_string();
+        if message.contains("unknown variant") {
+            return Self::UnknownNamedValue(message);
+        }
+        Self::InvalidV11Data
+    }
 }
 
 impl fmt::Display for ProjectCodecError {
@@ -1732,6 +1765,13 @@ impl fmt::Display for ProjectCodecError {
             }
             Self::InvalidV11Data => {
                 formatter.write_str("project schema version 11 data is invalid")
+            }
+            Self::UnknownNamedValue(detail) => {
+                write!(
+                    formatter,
+                    "the project names something this build does not recognise ({detail}); \
+                     it was probably written by a newer version of Opencut Reinforced"
+                )
             }
             Self::SerializationFailure => {
                 formatter.write_str("project document could not be serialized")
@@ -1862,7 +1902,7 @@ pub fn decode_project(encoded: &str) -> Result<ProjectDocument, ProjectCodecErro
         }
         11 => {
             let file: ProjectFileV11 =
-                serde_json::from_str(encoded).map_err(|_| ProjectCodecError::InvalidV11Data)?;
+                serde_json::from_str(encoded).map_err(ProjectCodecError::unknown_name_from_v11)?;
             if file.format != PROJECT_FORMAT_MARKER || file.schema_version != 11 {
                 return Err(ProjectCodecError::InvalidV11Data);
             }
@@ -1895,6 +1935,46 @@ mod tests {
         CURRENT_PROJECT_SCHEMA_VERSION, ProjectCodecError, ProjectDocument, decode_project,
         deserialize_v3_clips_with_limit, deserialize_v3_tracks_with_limits, encode_project,
     };
+
+    /// A project naming a value this build has no variant for says which one.
+    ///
+    /// Both this and a corrupt file used to answer "project schema version 11 data
+    /// is invalid", which is true of neither in a way a person can act on: one is
+    /// fixed by opening the file in a newer build, the other is not fixed at all.
+    #[test]
+    fn a_project_naming_a_value_this_build_lacks_says_which_one() {
+        let project = ProjectDocument::new("Unknown value");
+        let encoded = encode_project(&project).expect("encode");
+        // An unknown *variant* is the shape a newer writer leaves behind when a
+        // closed set grows, so that is what this injects — a track of a kind this
+        // build has never heard of. An unknown field would be strictness, not a
+        // version skew, and the code deliberately keeps those apart.
+        let injected = encoded.replacen(
+            "\"tracks\": []",
+            "\"tracks\": [{\"id\": \"00000000-0000-4000-8000-000000000001\", \
+             \"kind\": \"hologram\", \"clips\": [], \"state\": {\"locked\": false, \
+             \"visible\": true, \"muted\": false, \"solo\": false}}]",
+            1,
+        );
+        assert_ne!(injected, encoded, "the fixture must actually be patched");
+        match decode_project(&injected) {
+            Err(ProjectCodecError::UnknownNamedValue(detail)) => {
+                // Both halves matter, for different reasons: the name is what a
+                // person can search for, and the position is what makes a 3 MB file
+                // tractable. The old message carried neither.
+                assert!(
+                    detail.contains("hologram"),
+                    "the message must name the value it did not recognise: {detail}"
+                );
+                assert!(
+                    detail.contains("line ") && detail.contains("column "),
+                    "the message must say where: {detail}"
+                );
+            }
+            other => panic!("expected a named refusal, got {other:?}"),
+        }
+    }
+
     use crate::{
         AudioStreamMetadata, ClipContent, ClipId, ClipSettings, MAX_TIMELINE_MARKER_LABEL_BYTES,
         MAX_TIMELINE_TEXT_BYTES, MarkerId, MediaId, MediaItem, MediaMetadata, MediaSourceRef,
@@ -2469,25 +2549,38 @@ mod tests {
 
         let mut invalid = value.clone();
         invalid["project"]["timeline"]["tracks"][0]["kind"] = json!("motion");
-        assert_eq!(
-            decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV11Data)
-        );
+        // Refused, and refused with the name and the position: an unknown *variant*
+        // is the shape a newer writer leaves behind, so the message has to be one a
+        // person can act on. The claim that matters is "refused"; the message is
+        // asserted alongside it so a later change cannot quietly make it opaque again.
+        match decode_project(&invalid.to_string()) {
+            Err(ProjectCodecError::UnknownNamedValue(detail)) => {
+                assert!(detail.contains("motion"), "{detail}");
+            }
+            other => panic!("an unknown track kind must be named: {other:?}"),
+        }
 
         let mut invalid = value.clone();
         invalid["project"]["timeline"]["tracks"][0]["clips"][0]["content"]["type"] = json!("html");
-        assert_eq!(
-            decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV11Data)
-        );
+        match decode_project(&invalid.to_string()) {
+            Err(ProjectCodecError::UnknownNamedValue(detail)) => {
+                assert!(detail.contains("html"), "{detail}");
+            }
+            other => panic!("an unknown clip content type must be named: {other:?}"),
+        }
 
         let mut invalid = value.clone();
         invalid["project"]["timeline"]["tracks"][0]["clips"][0]["content"]["formatting"]["font"] =
             json!("host_path");
-        assert_eq!(
-            decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV11Data)
-        );
+        // A font that is not one of the bundled families is exactly a newer-writer
+        // value: it is a closed set, and the file says a name this build does not
+        // carry. Named, not opaque.
+        match decode_project(&invalid.to_string()) {
+            Err(ProjectCodecError::UnknownNamedValue(detail)) => {
+                assert!(detail.contains("host_path"), "{detail}");
+            }
+            other => panic!("an unknown font family must be named: {other:?}"),
+        }
 
         let mut invalid = value.clone();
         invalid["project"]["timeline"]["tracks"][0]["clips"][0]["content"]["unexpected"] =
