@@ -282,13 +282,20 @@ class _CurveEditorState extends State<CurveEditor> {
           ),
           const SizedBox(height: OrSpacing.x1),
           Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                '${_points.length} points',
-                key: ValueKey('inspector-curve-points${widget.fieldKey == null ? '' : '-${widget.fieldKey}'}'),
-                style: TextStyle(
-                  color: OrColors.textMuted,
-                  fontSize: OrType.tinySize,
+              // The footer lives inside the control's fixed width, so the text
+              // has to yield before the button does: measured at Ahem metrics the
+              // row wanted 249 px in a 240 px box.
+              Flexible(
+                child: Text(
+                  '${_points.length} points',
+                  key: ValueKey('inspector-curve-points${widget.fieldKey == null ? '' : '-${widget.fieldKey}'}'),
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: OrColors.textMuted,
+                    fontSize: OrType.tinySize,
+                  ),
                 ),
               ),
               const Spacer(),
