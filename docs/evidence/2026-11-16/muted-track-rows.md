@@ -125,6 +125,7 @@ all*. Each was invisible at the layer below it.
 | `2e94ea32` | macOS | **1 215** | 0 | 33 |
 | `2e94ea32` | Debian | **1 214** | 0 | 33 |
 | `2e94ea32` | Windows | **1 194** | 0 | 33 |
+| `fea2141c` | macOS | **1 216** | 0 | 33 |
 
 All three trees clean at both revisions.
 
