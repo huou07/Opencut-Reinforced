@@ -93,15 +93,18 @@ instead of dropping the row. Test `a_track_with_no_meter_still_gets_a_row` asser
 two tracks with no meters produce two rows — **proven red** against the
 `filter_map`: `a track with no meter must still be listed, or the row disappears`.
 
-## Three-host gates at `3dbd20a1`
+## Three-host gates
 
-| host | Rust | failed | ignored |
-|---|---|---|---|
-| macOS | **1 214** | 0 | 33 |
-| Debian | **1 213** | 0 | 33 |
-| Windows | **1 193** | 0 | 33 |
+| revision | host | Rust | failed | ignored |
+|---|---|---|---|---|
+| `3dbd20a1` | macOS | 1 214 | 0 | 33 |
+| `3dbd20a1` | Debian | 1 213 | 0 | 33 |
+| `3dbd20a1` | Windows | 1 193 | 0 | 33 |
+| `2e94ea32` | macOS | **1 215** | 0 | 33 |
+| `2e94ea32` | Debian | **1 214** | 0 | 33 |
+| `2e94ea32` | Windows | **1 194** | 0 | 33 |
 
-All three trees clean at that revision.
+All three trees clean at both revisions.
 
 ## Limits
 
