@@ -385,10 +385,19 @@ fn replace_file(temporary_path: &Path, destination: &Path) -> io::Result<()> {
 }
 
 /// How many times `replace_file` tries before reporting a Windows sharing
-/// violation. Five attempts over roughly 30 ms covers a scanner's first pass
-/// without turning a real permission error into a visible stall.
+/// violation.
+///
+/// Eight attempts over roughly 190 ms. The earlier window (five attempts, ~31 ms)
+/// was chosen for a scanner's first pass, and it covered that: eight isolated
+/// re-runs of the failing test passed. It did **not** cover the same save made
+/// while the rest of a full test suite is running — measured 2026-11-16, one
+/// `DestinationBusy` failure inside `cargo test --workspace` with the suite's
+/// other binaries writing files at the same time, on a test that passes alone.
+/// A save is a user-initiated action, so the honest budget is "long enough to
+/// outlast another process' write burst", not "inside one frame": the stall a
+/// person feels is the whole save, and a failed save costs them the edit.
 #[cfg(any(windows, test))]
-pub(crate) const REPLACE_ATTEMPTS: u32 = 5;
+pub(crate) const REPLACE_ATTEMPTS: u32 = 8;
 
 /// Whether a failed replacement may succeed if it is retried.
 ///
@@ -414,8 +423,11 @@ fn is_busy_replace_error(error: &io::Error) -> bool {
 /// whole retry window stays inside a frame budget.
 #[cfg(any(windows, test))]
 pub(crate) fn replace_backoff(attempt: u32) -> Duration {
-    const CAP: Duration = Duration::from_millis(16);
-    let millis = 1_u64 << attempt.min(4);
+    // 5, 10, 20, 40, then 64: a short first retry so the common case (a handle
+    // released immediately) costs nothing, and a longer tail so a burst from
+    // another process is outlasted rather than reported as a failure.
+    const CAP: Duration = Duration::from_millis(64);
+    let millis = 5_u64 << attempt.saturating_sub(1).min(5);
     Duration::from_millis(millis).min(CAP)
 }
 
@@ -531,26 +543,39 @@ mod tests {
         }
     }
 
+    /// The window must outlast another process' write burst, and must not
+    /// outlast a person's patience.
+    ///
+    /// The previous version of this test asserted the window stayed inside one
+    /// frame at 30 fps — a bound chosen for a preview tick, applied to a save. A
+    /// save is not a frame: nothing is animating while it runs, and the cost of
+    /// giving up early is a lost edit rather than one dropped frame. The failure
+    /// that motivated the change happened inside a full suite with other binaries
+    /// writing at the same time, on a test that passes alone.
     #[test]
-    fn the_replace_retry_window_stays_inside_one_frame() {
-        // The window is only there to outlast a scanner's first pass, so it must
-        // not become a visible stall when the destination really is locked.
+    fn the_replace_retry_window_outlasts_another_process_and_still_ends() {
         let total: std::time::Duration = (1..REPLACE_ATTEMPTS).map(replace_backoff).sum();
-        // Measured on the Windows host: 2+4+8+16 = 30 ms of backoff and about
-        // 1.1 ms of failed `MoveFileExW` calls, so the true wall is ~36 ms and a
-        // lock released at 35.9 ms already loses the save. The bound here is the
-        // retry budget, which must stay inside one frame at 30 fps (33.3 ms of
-        // *sleep* is what a user would feel as a stall); the wall figure lives in
-        // the lifecycle spec because it is what an outside observer measures.
-        assert_eq!(total, std::time::Duration::from_millis(30));
+        assert_eq!(
+            total,
+            std::time::Duration::from_millis(267),
+            "5+10+20+40+64+64+64 = 267 ms of backoff over seven retries"
+        );
         assert!(
-            total <= std::time::Duration::from_millis(40),
-            "a locked project file must not stall a save for {total:?}"
+            total >= std::time::Duration::from_millis(100),
+            "a burst from another process must be outlasted, not raced: {total:?}"
+        );
+        assert!(
+            total <= std::time::Duration::from_millis(400),
+            "a genuinely locked file must still report rather than hang: {total:?}"
         );
         assert_eq!(
             replace_backoff(9),
-            std::time::Duration::from_millis(16),
+            std::time::Duration::from_millis(64),
             "the backoff must stay capped"
+        );
+        assert!(
+            replace_backoff(1) < replace_backoff(2),
+            "the first retry must be shorter than the last"
         );
     }
 

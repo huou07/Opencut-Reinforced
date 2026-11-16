@@ -135,12 +135,26 @@ silently destroy it.
   empirical boundary over 72 trials is `MAX_SUCCESS_OFFSET_MS=34.03` against
   `MIN_FAILURE_OFFSET_MS=35.98`. Any test that calibrates to "40 ms" is wrong by
   about 4 ms and will flake at the edge.
-  **The window is sufficient and must not be widened.** Against a real
+  **The window is sufficient when the destination is the only thing contending.**
+  Against a real
   adversarial holder it passes with margin: with Defender's on-access scan on the
   destination, the longest observed un-replaceable stretch was **5.25 ms** over 6
   rounds, and 5 000 unattended write-and-replace cycles produced **zero**
-  failures — about 6.5x margin against the 34 ms ceiling. Widening it would only
-  lengthen the stall a genuinely locked file causes.
+  failures — about 6.5x margin against the 34 ms ceiling.
+  **That evidence covers a contended destination, not a contended machine.** On
+  2026-11-16 a full `cargo test --workspace` on Windows failed
+  `sequence_settings_use_generic_application_requests_over_ipc_v1` with
+  `Remote(DestinationBusy)`, while eight isolated re-runs of the same test were
+  clean. Under a whole-suite run many binaries write project files at once, so a
+  scanner's burst is longer than one file's worth — the ~36 ms window was sized for
+  one file's scan and is the wrong measurement for a loaded machine. The retry
+  budget is now **eight attempts, 5+10+20+40+64+64+64 = 267 ms of backoff**, still
+  bounded below 400 ms so a genuinely locked file reports rather than hangs.
+  **A save that does not contend pays nothing**: the backoff only runs after a
+  failed `MoveFileExW`, so the normal path is unchanged. The wider tail buys the
+  loaded case at the price of a longer stall only when the file is really locked,
+  and a lost save costs the person their edit while a 267 ms stall costs them a
+  moment.
   **A destination that stays busy is reported as such.** When the retries are
   exhausted the storage layer returns a distinct busy state, not the raw Windows
   code, because `ERROR_ACCESS_DENIED` reads "Access is denied" and sends the user
@@ -179,7 +193,7 @@ silently destroy it.
 | Criterion | Check | Kind |
 |---|---|---|
 | AC1 | `crates/or_core/tests/project_storage.rs::saves_and_loads_canonical_state_without_runtime_session_history`, `::application_timeline_commands_save_reopen_exactly_and_do_not_persist_history`; `scripts/ui_scenarios/save-reopen.json`, `reopen-twice.json` | integration + journey |
-| R2 | `crates/or_core/src/project_storage.rs::a_busy_destination_is_retried_but_a_permanent_failure_is_not`, `::the_replace_retry_window_stays_inside_one_frame` (asserts the measured 30 ms of backoff), `::an_exhausted_sharing_violation_names_the_real_cause` (the busy variant's message names the cause and does not say "denied"; the permanent variant keeps the OS detail) | unit |
+| R2 | `crates/or_core/src/project_storage.rs::a_busy_destination_is_retried_but_a_permanent_failure_is_not`, `::the_replace_retry_window_outlasts_another_process_and_still_ends` (asserts the measured 267 ms of backoff, that it outlasts a burst, and that it still ends below 400 ms), `::an_exhausted_sharing_violation_names_the_real_cause` (the busy variant's message names the cause and does not say "denied"; the permanent variant keeps the OS detail) | unit |
 | AC2, AC9 | `crates/or_core/tests/project_storage.rs::failed_replacement_preserves_destination_and_removes_the_temporary_sibling`, `::rejects_oversized_encoded_state_before_creating_a_temporary_file`, `::rejects_files_over_the_limit_before_decoding_them`, `::rejects_missing_files_and_does_not_create_missing_parent_directories` | integration |
 | R2a | `crates/or_core/src/project_file_session.rs::undoing_back_to_the_saved_content_is_not_unsaved_work`; `crates/or_cli/tests/semantic_cli.rs::attached_media_commands_share_history_and_wait_for_explicit_save`; `scripts/ui_scenarios/undo-to-saved.json` | unit + integration + UI |
 | AC3 | `crates/or_core/src/project_file_session.rs::a_save_removes_the_snapshot_it_supersedes`, `::explicit_save_promotes_its_autosaved_snapshot_to_the_canonical_project`, `::explicit_save_promotes_newer_live_state_over_its_own_autosave_checkpoint`, `::a_save_leaves_a_checkpoint_it_never_wrote_alone`, `::stale_recovery_allows_open_and_save_without_sidecar_cleanup`; `scripts/ui_scenarios/autosave-checkpoint.json`, `recovery-apply.json`, `recovery-discard.json`; `crates/or_core/tests/project_recovery.rs::no_sidecar_inspects_none_and_apply_is_controlled`, `::valid_checkpoint_inspects_candidate_with_metadata_and_recovered_document`, `::dirty_timeline_commands_round_trip_through_recovery_snapshot_and_apply`; `apps/or_app/test/project_recovery_test.dart`, `apps/or_app/test/autosave_controller_test.dart` | integration + widget |
