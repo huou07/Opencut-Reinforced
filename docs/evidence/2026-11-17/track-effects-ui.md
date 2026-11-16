@@ -119,7 +119,7 @@ project.timeline.tracks.0.state.effects.0.kind to be brightness but it is null`.
 |---|---|
 | `cargo test --workspace` (macOS) | **1 232 passed / 0 failed / 35 ignored** |
 | `or_app_bridge --lib` | **123 passed / 12 ignored** |
-| `flutter test` | **679 passed / 0 failed** |
+| `flutter test` — macOS **679 / 0**, Debian **674 / 5 skipped**, Windows **670 / 9 skipped** (`RESULT exit=0`) |
 | `flutter analyze` | clean |
 | `cargo fmt --all -- --check` | clean |
 | `clippy -D warnings` | 0 errors |
@@ -131,8 +131,11 @@ project.timeline.tracks.0.state.effects.0.kind to be brightness but it is null`.
 - No screen recording or screenshot review of the dialog beyond the journey's own
   `shot` steps; the visual layout of the effects list inside a dialog was not
   assessed by eye.
-- Only macOS ran the journey. Debian and Windows have the Rust and Flutter lanes
-  only for this slice.
+- Only macOS ran the journey. Debian and Windows ran the Flutter lane
+  (**674 / 5 skipped** and **670 / 9 skipped**), which compiles and exercises the
+  new dialog widget; the interactive journey itself has not been run there. That is
+  a real gap in evidence, not a claim of parity: a dialog can render correctly in a
+  widget test and sit under the fold in a real window.
 - `--brightness` style CLI flags cover four of the twelve effects; the dialog
   reaches all twelve through the catalogue, so the gap is now CLI-only rather than
   product-wide.
