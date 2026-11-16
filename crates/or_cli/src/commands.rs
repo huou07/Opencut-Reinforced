@@ -3105,9 +3105,15 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--wheel-shadows-luma",
                     "--wheel-midtones-luma",
                     "--wheel-highlights-luma",
+                    // A value, not a bare flag. A one-way `--adjustment` reads
+                    // well and cannot be undone: the panel's switch can turn a
+                    // grade layer back into a picture layer and the CLI could not,
+                    // which is a state one surface can reach and another cannot.
+                    // `--frozen` and `--reversed` already take `true|false` here.
+                    "--adjustment",
                 ],
                 // A flag with no value: `--clear-effects` alone means yes.
-                &["--clear-effects", "--adjustment"],
+                &["--clear-effects"],
                 json,
             )?;
             let (path, attached) = media_project_path(&options, json)?;
@@ -3130,10 +3136,8 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--scale cannot be combined with --scale-x or --scale-y",
                 ));
             }
-            // A flag rather than a value: an adjustment layer is a decision, not
-            // a measurement, and `--adjustment false` would read as a third state.
-            if options.flag("--adjustment") {
-                visual.adjustment = true;
+            if let Some(value) = options.value("--adjustment") {
+                visual.adjustment = parse_bool_value(value, "--adjustment", json)?;
             }
             if let Some(value) = optional_i32(&options, "--x", json)? {
                 visual.transform.x_milli_canvas = value;

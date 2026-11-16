@@ -154,3 +154,69 @@ fn a_layer_above_the_adjustment_draws_over_the_graded_backdrop() {
         "the layer above must still be drawn, not replaced: {graded}"
     );
 }
+
+/// The graded picture is the same whether it is read back as RGBA or as NV12.
+///
+/// A preview reads RGBA and an export encodes NV12, so an adjustment layer that
+/// reached only one of them would show a grade in the viewer and none in the file.
+/// The tolerance is the colour conversion's own: 4:2:0 chroma is subsampled, so
+/// the planes are compared on luma exactly and on chroma as an average.
+#[test]
+fn an_adjustment_layer_is_the_same_picture_in_both_output_layouts() {
+    let renderer = match support::device() {
+        Ok(renderer) => renderer,
+        Err(error) => {
+            println!("adjustment_layer: no usable wgpu adapter: {error}");
+            return;
+        }
+    };
+    // Even dimensions: NV12 cannot represent an odd size, and that refusal is
+    // tested elsewhere.
+    let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
+    let base = solid(40);
+    let stack = [layer(&base), CompositorLayer::Adjustment(exposure(1_000))];
+
+    let packed = renderer
+        .composite_layers(size, &stack)
+        .expect("packed composite")
+        .into_pixels();
+    let planes = renderer
+        .composite_layers_nv12(size, &stack)
+        .expect("an adjustment layer must now convert to NV12");
+
+    // Luma is derived from the packed picture with the same BT.709 weights and the
+    // same limited (MPEG) range the conversion uses — `16 + 219 * Y`, not the
+    // BT.601 coefficients — so this compares the two paths rather than two
+    // definitions of luma. Getting this wrong is what the first draft did: it
+    // predicted 80 for a value the convertor correctly wrote as 85.
+    let width = WIDTH as usize;
+    for (index, pixel) in packed.as_chunks::<4>().0.iter().enumerate() {
+        let relative = 0.2126 * f64::from(pixel[0]) / 255.0
+            + 0.7152 * f64::from(pixel[1]) / 255.0
+            + 0.0722 * f64::from(pixel[2]) / 255.0;
+        let expected = (16.0 + 219.0 * relative).round().clamp(0.0, 255.0) as i32;
+        let actual = i32::from(planes.luma()[index]);
+        assert!(
+            (expected - actual).abs() <= 2,
+            "luma differs at {index} ({},{}): packed {expected}, nv12 {actual}",
+            index % width,
+            index / width
+        );
+    }
+
+    // And the grade really happened in both: a frame that skipped it would read
+    // the base value in both paths and pass a parity check while being wrong.
+    let ungraded = renderer
+        .composite_layers_nv12(size, &[layer(&base)])
+        .expect("ungraded composite");
+    let graded_luma = i32::from(planes.luma()[0]);
+    let ungraded_luma = i32::from(ungraded.luma()[0]);
+    // A limited-range code value carries a +16 offset, so doubling 40 to 80 in RGB
+    // moves 50 to 85 rather than to 100. Asserting "twice" here would be asserting
+    // the wrong colour model, which is what the first draft of this assertion did.
+    assert!(
+        graded_luma >= ungraded_luma + 30,
+        "the NV12 path must carry the grade too: {ungraded_luma} -> {graded_luma}"
+    );
+    assert_eq!(ungraded_luma, 50, "an ungraded 40 is 50 in limited range");
+}

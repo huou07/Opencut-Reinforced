@@ -1465,9 +1465,17 @@ mod desktop {
             if let Some((width, height)) = fixed_size
                 && let Some(clip) =
                     direct_video_clip_at(program, time, (width, height)).or_else(|| {
+                        // The NV12 fallback hands the decoder's planes straight to
+                        // the encoder, so it is a compositor shortcut exactly like
+                        // the one `clip_covers_output` guards — and it was the
+                        // seventh place that had to be asked whether an adjustment
+                        // layer may take it. It may not: a grade layer has no
+                        // picture, and an export that returned its decoded source
+                        // would be an ungraded frame that looked like success.
                         matches!(output, RenderOutput::Nv12)
                             .then(|| covers_canvas_clip_at(program, time))
                             .flatten()
+                            .filter(|clip| !clip.adjustment && clip_covers_output(clip))
                     })
             {
                 let trace_direct = or_render::trace::start();
@@ -2017,10 +2025,26 @@ mod desktop {
                     // Queued, not waited for: the export resolves this once the
                     // frame reaches the writer, which is a frame later, so the
                     // readback overlaps the next frame's decode and compositing.
-                    let pending = renderer
-                        .composite_layers_nv12_pending(size, &layers)
-                        .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?;
-                    (Vec::new(), None, Some(pending))
+                    //
+                    // A stack with an adjustment layer cannot be queued: the grade
+                    // is a host-side pass that needs the backdrop back first. That
+                    // frame converts eagerly instead, so an export pays the wait
+                    // once per adjustment layer rather than losing the grade.
+                    match renderer.composite_layers_nv12_pending(size, &layers) {
+                        Ok(pending) => (Vec::new(), None, Some(pending)),
+                        Err(or_render::RenderError::AdjustmentLayerNv12Unsupported) => {
+                            let planes =
+                                renderer
+                                    .composite_layers_nv12(size, &layers)
+                                    .map_err(|error| {
+                                        PreviewError::new("RENDER_FAILED", error.to_string())
+                                    })?;
+                            (Vec::new(), Some(planes), None)
+                        }
+                        Err(error) => {
+                            return Err(PreviewError::new("RENDER_FAILED", error.to_string()));
+                        }
+                    }
                 }
             };
             or_render::trace::record_at("composite", trace_composite);

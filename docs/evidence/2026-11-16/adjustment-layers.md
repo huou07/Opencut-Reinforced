@@ -55,14 +55,34 @@ and is already covered by lanes, where a WGSL reimplementation of twelve effects
 four curves, three wheels and a lookup table would be a new divergence surface only
 an export would reveal.
 
-## The gap this leaves, stated rather than hidden
+## The NV12 path, and the seventh shortcut
 
-`composite_layers_nv12` and `composite_layers_nv12_pending` **refuse** a stack with
-an adjustment layer, returning `RenderError::AdjustmentLayerNv12Unsupported`
-("an adjustment layer cannot be read back as NV12 yet; render it packed"). An
-explicit error rather than an ungraded frame: an export that silently dropped a
-grade would be a wrong picture with nothing to notice. Converting the graded RGBA
-picture to NV12 is the next slice.
+The first cut refused an adjustment-layer stack in both NV12 entry points rather
+than shipping an ungraded frame. It now implements the eager one:
+`nv12_from_rgba` uploads the graded picture and runs the **same**
+`begin_texture_nv12` the direct path uses, so there is one implementation of
+RGBA-to-NV12 and an adjustment layer cannot convert differently from every other
+frame. `composite_layers_nv12_pending` still refuses: its contract is "return
+immediately", and a host-side grade has to wait for its backdrop, so blocking
+inside it would be a lie. The export falls back to the eager call for those frames
+(`crates/or_app_bridge/src/preview.rs`), which costs one wait per grade layer
+instead of losing the grade.
+
+**The shortcut defect, for the seventh time in this mission.** `clip_covers_output`
+already refused an adjustment layer, and the first export still delivered
+**(0, 0, 0)** — because the NV12 export has a *second* shortcut the predicate never
+guarded: `covers_canvas_clip_at(...).or_else(...)` handed the decoder's planes
+straight to the encoder, bypassing the compositor. It now asks:
+
+```rust
+.filter(|clip| !clip.adjustment && clip_covers_output(clip))
+```
+
+That fix also revealed the real shape of the bug, because with only the guard in
+place the two-layer probe read **80** and looked correct for the wrong reason: the
+upper picture layer covered the frame anyway. The case that proves it is a layer
+with **nothing under it** — an adjustment layer alone must deliver black. With the
+guards removed it delivered **40**, its own decoded source.
 
 ## Reachable, not just testable
 
@@ -86,6 +106,16 @@ picture to NV12 is the next slice.
 | an adjustment layer draws no picture; its grade reaches the picture below | `crates/or_render/tests/adjustment_layer.rs::an_adjustment_layer_grades_the_picture_under_it_and_draws_nothing` | ignoring the boundary: `the grade must reach the picture below it: 40 -> 40` |
 | a layer **above** it draws over the *graded* backdrop | `::a_layer_above_the_adjustment_draws_over_the_graded_backdrop` | the same: `the layer above must see the graded backdrop: 120 -> 120` |
 | the flag persists through the panel | `scripts/ui_scenarios/adjustment-layer.json` (27 steps) | not writing the flag: `expected … adjustment to be true but it is null` |
+| the delivered file carries the grade, the same clip as a picture layer is unaffected, and a layer with nothing under it is black | `scripts/acceptance_adjustment.py` | removing the shortcut guards: `an adjustment layer with nothing under it: (40, 40, 40), expected (0, 0, 0)` |
+
+The acceptance script drives the real CLI, the real release exporter and the real
+file: base 40 → **80** with one stop, the same clip as a picture layer → **80** from
+its own exposure, and an adjustment layer alone → **(0, 0, 0)**.
+
+`--adjustment` took a value after this: the first version was a bare flag, which
+reads well and **cannot be undone** — the panel's switch could turn a grade layer
+back into a picture layer and the CLI could not. `--frozen` and `--reversed`
+already take `true|false` here.
 
 The first lane uses **exposure**, not brightness, because exposure is a multiplier:
 an offset would lift black, and "draws no picture of its own" would then have to be

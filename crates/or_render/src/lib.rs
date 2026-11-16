@@ -2074,22 +2074,56 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         // handed to the conversion. An export of such a stack therefore pays the
         // RGBA detour for that one frame — the price of the grade — and a stack
         // without one keeps the direct NV12 path untouched.
-        if layers
-            .iter()
-            .any(|layer| matches!(layer, CompositorLayer::Adjustment(_)))
-        {
-            // Not implemented yet, and deliberately an error rather than a frame
-            // that ignores the adjustment: an export that silently dropped a grade
-            // would be a wrong picture with no signal. The RGBA answer is already
-            // correct (`composite_layers`), so a caller can use the packed path
-            // until this lands.
-            return Err(RenderError::AdjustmentLayerNv12Unsupported);
+        if Self::has_adjustment(layers) {
+            let pixels = self.composite_segmented(size, layers)?;
+            return self.nv12_from_rgba(size, &pixels);
         }
         let target = self.checkout_target(size)?;
         let planes = self
             .compose_into(size, layers, &target.view)
             .and_then(|()| self.readback_texture_nv12(&target.texture, size));
         self.return_target(target);
+        planes
+    }
+
+    /// Whether any layer in the stack is a grade boundary.
+    fn has_adjustment(layers: &[CompositorLayer<'_>]) -> bool {
+        layers
+            .iter()
+            .any(|layer| matches!(layer, CompositorLayer::Adjustment(_)))
+    }
+
+    /// Converts a graded RGBA picture into NV12 planes.
+    ///
+    /// The segmented path has to read its backdrop back as RGBA to grade it, so a
+    /// stack with an adjustment layer reaches this with pixels rather than a
+    /// texture. Uploading them and running the same conversion the direct path
+    /// uses keeps one implementation of RGBA-to-NV12: a second one here could
+    /// convert the same picture differently from the path every other frame takes.
+    fn nv12_from_rgba(&self, size: RenderSize, pixels: &[u8]) -> Result<Nv12Planes, RenderError> {
+        let mut source = self.checkout_source(
+            size.width(),
+            size.height(),
+            wgpu::TextureFormat::Rgba8Unorm,
+            None,
+        );
+        self.queue.write_texture(
+            source.texture.as_image_copy(),
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size.width() * 4),
+                rows_per_image: Some(size.height()),
+            },
+            wgpu::Extent3d {
+                width: size.width(),
+                height: size.height(),
+                depth_or_array_layers: 1,
+            },
+        );
+        let planes = self.readback_texture_nv12(&source.texture, size);
+        source.cache_key = None;
+        self.return_source(source);
         planes
     }
 
@@ -2105,6 +2139,15 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         size: RenderSize,
         layers: &[CompositorLayer<'_>],
     ) -> Result<PendingNv12Planes, RenderError> {
+        if Self::has_adjustment(layers) {
+            // The grade is a host-side pass, so this frame cannot be pipelined: the
+            // backdrop has to come back before it can be graded, and the graded
+            // picture has to be uploaded before it can be converted. Refusing here
+            // rather than blocking inside a function whose contract is "returns
+            // immediately" keeps the slowness visible to the caller, which asks
+            // for this path only when it was already willing to wait.
+            return Err(RenderError::AdjustmentLayerNv12Unsupported);
+        }
         let target = self.checkout_target(size)?;
         let pending = self
             .compose_into(size, layers, &target.view)
