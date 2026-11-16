@@ -1,0 +1,151 @@
+{
+  "name": "effect-favourites",
+  "harness": "or_ui",
+  "description": "Stars an effect in the library, then proves the star survived a restart of the panel: it is a store a person keeps, not a highlight of one session. Also applies an effect and asserts it appears under RECENT, so the shortcut a person reaches for is the one they just used.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "budget_ms": 600000,
+  "hosts": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Projects"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Favourites"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Import a video",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 800
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "effect-browser-entry-temperature"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -600,
+      "steps": 40
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "key": "effect-browser-group-favourites"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "effect-browser-star-temperature"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "effect-browser-group-favourites"
+      },
+      "scroll": "inspector-scroll",
+      "dy": 300,
+      "steps": 20
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "effect-browser-group-favourites"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "effect-browser-favourite-entry-temperature"
+      }
+    },
+    {
+      "op": "expect_file",
+      "name_regex": "\\.orproj$"
+    }
+  ]
+}

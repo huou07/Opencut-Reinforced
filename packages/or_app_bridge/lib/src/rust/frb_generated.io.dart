@@ -174,6 +174,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EffectPreviewView dco_decode_effect_preview_view(dynamic raw);
 
   @protected
+  EffectUsageView dco_decode_effect_usage_view(dynamic raw);
+
+  @protected
   EncoderProbeView dco_decode_encoder_probe_view(dynamic raw);
 
   @protected
@@ -808,6 +811,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EffectPreviewView sse_decode_effect_preview_view(
     SseDeserializer deserializer,
   );
+
+  @protected
+  EffectUsageView sse_decode_effect_usage_view(SseDeserializer deserializer);
 
   @protected
   EncoderProbeView sse_decode_encoder_probe_view(SseDeserializer deserializer);
@@ -1596,6 +1602,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_effect_preview_view(
     EffectPreviewView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_effect_usage_view(
+    EffectUsageView self,
     SseSerializer serializer,
   );
 

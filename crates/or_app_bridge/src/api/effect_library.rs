@@ -258,6 +258,58 @@ pub struct EffectPresetEntryView {
     pub bypassed: bool,
 }
 
+/// What a person reaches for, as the browser shows it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EffectUsageView {
+    /// Starred ids, in the order they were starred.
+    pub favourites: Vec<String>,
+    /// Recently used ids, newest first.
+    pub recent: Vec<String>,
+}
+
+impl EffectUsageView {
+    fn from_usage(usage: &or_core::EffectUsage) -> Self {
+        Self {
+            favourites: usage.favourites.clone(),
+            recent: usage.recent.clone(),
+        }
+    }
+}
+
+/// The stored history with every id the catalogue no longer holds dropped.
+///
+/// The pruning happens on the way out rather than in the panel: an id that no
+/// longer matches an entry is a button that can only fail, and the read path is
+/// the one place that can know.
+fn known_usage() -> or_core::EffectUsage {
+    let mut usage = or_core::UsageStore::default().load();
+    usage.retain_known(|id| or_core::catalog_entry(id).is_some());
+    usage
+}
+
+/// The favourites and recents, pruned to what this build can apply.
+pub fn effect_usage() -> EffectUsageView {
+    EffectUsageView::from_usage(&known_usage())
+}
+
+/// Stars or unstars one catalogue id, and returns the whole history.
+pub fn toggle_effect_favourite(id: String) -> EffectUsageView {
+    let store = or_core::UsageStore::default();
+    let usage = store.toggle_favourite(&id, |candidate| {
+        or_core::catalog_entry(candidate).is_some()
+    });
+    let mut usage = usage;
+    usage.retain_known(|candidate| or_core::catalog_entry(candidate).is_some());
+    EffectUsageView::from_usage(&usage)
+}
+
+/// Records that an effect was applied, moving it to the front of the recents.
+pub fn record_effect_use(id: String) -> EffectUsageView {
+    let mut usage = or_core::UsageStore::default().record_use(&id);
+    usage.retain_known(|candidate| or_core::catalog_entry(candidate).is_some());
+    EffectUsageView::from_usage(&usage)
+}
+
 /// Every saved look, sorted by name.
 pub fn list_effect_presets() -> Vec<EffectPresetView> {
     or_core::PresetStore::default()

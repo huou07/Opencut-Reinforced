@@ -6,6 +6,7 @@ mod cache;
 mod colour_wheels;
 mod effect_catalog;
 mod effect_preset;
+mod effect_usage;
 mod external_tools;
 mod hardware;
 mod jobs;
@@ -61,6 +62,10 @@ pub use effect_catalog::{
 pub use effect_preset::{
     EffectPreset, MAX_PRESET_NAME_CHARS, MAX_PRESETS, PRESET_ROOT_ENV, PRESET_SCHEMA,
     PRESET_VERSION, PresetError, PresetStore, preset_root, slugify,
+};
+pub use effect_usage::{
+    EffectUsage, MAX_FAVOURITES, MAX_RECENTS, USAGE_ROOT_ENV, USAGE_SCHEMA, UsageError, UsageStore,
+    usage_root,
 };
 pub use external_tools::{
     CommandOutput, CommandRunner, CommandSpec, GLTF_RENDER_SCRIPT, InstallCommand, JobInput,

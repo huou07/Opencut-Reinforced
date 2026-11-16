@@ -6,13 +6,17 @@ export 'src/rust/api/effect_library.dart'
         EffectPresetSaveView,
         EffectPresetView,
         EffectPreviewView,
+        EffectUsageView,
         deleteEffectPreset,
         effectCategories,
         effectPresetRoot,
+        effectUsage,
         listEffectPresets,
         listEffects,
         previewEffect,
-        saveEffectPreset;
+        recordEffectUse,
+        saveEffectPreset,
+        toggleEffectFavourite;
 export 'src/rust/api/external_tools.dart'
     show
         CompanionRunView,

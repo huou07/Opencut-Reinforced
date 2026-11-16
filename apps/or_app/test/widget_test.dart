@@ -3476,6 +3476,124 @@ void main() {
   );
 
   testWidgets(
+    'the effect library remembers what a person stars and used',
+    (tester) async {
+      _setViewport(tester, const Size(900, 700));
+      final applied = <String>[];
+      final catalogue = <rust.EffectCatalogEntryView>[
+        const rust.EffectCatalogEntryView(
+          id: 'temperature',
+          label: 'Temperature',
+          category: 'colour',
+          categoryLabel: 'Colour',
+          target: 'clip',
+          summary: 'White balance along blue-to-amber.',
+          tags: ['warm'],
+          amountMilli: 300,
+        ),
+        const rust.EffectCatalogEntryView(
+          id: 'contrast',
+          label: 'Contrast',
+          category: 'colour',
+          categoryLabel: 'Colour',
+          target: 'clip',
+          summary: 'Pushes values away from mid grey.',
+          tags: ['punch'],
+          amountMilli: 200,
+        ),
+      ];
+      var favourites = <String>[];
+      var recent = <String>[];
+
+      Future<rust.EffectUsageView> usage() async =>
+          rust.EffectUsageView(favourites: favourites, recent: recent);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: EffectBrowserPanel(
+              loadEntries: ({required query, category}) async => catalogue,
+              loadSwatch: ({required id, required width, required height}) async =>
+                  rust.EffectPreviewView(
+                    ok: false,
+                    code: 'EFFECT_PREVIEW_FAILED',
+                    message: 'the test draws no pictures',
+                    png: Uint8List(0),
+                    width: width,
+                    height: height,
+                  ),
+              loadPresets: () async => const <rust.EffectPresetView>[],
+              loadUsage: usage,
+              // The store's own rules, applied in the test: starring appends,
+              // unstarring removes, a use moves to the front.
+              toggleFavourite: (id) async {
+                if (favourites.contains(id)) {
+                  favourites = favourites.where((entry) => entry != id).toList();
+                } else {
+                  favourites = [...favourites, id];
+                }
+                return usage();
+              },
+              recordUse: (id) async {
+                recent = [id, ...recent.where((entry) => entry != id)];
+                return usage();
+              },
+              onApply: (id) async => applied.add(id),
+              onApplyTransition: (id) async => applied.add(id),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Nothing starred and nothing used yet: no shortcut group, because an
+      // empty heading is a heading that teaches nothing.
+      expect(
+        find.byKey(const ValueKey('effect-browser-group-favourites')),
+        findsNothing,
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('effect-browser-star-contrast')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('effect-browser-group-favourites')),
+        findsOneWidget,
+        reason: 'starring an effect must add it to the shortcuts',
+      );
+
+      // A second tap unstars it, so a star is a toggle rather than a one-way
+      // door into a list nobody can prune.
+      await tester.tap(
+        find.byKey(const ValueKey('effect-browser-star-contrast')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('effect-browser-group-favourites')),
+        findsNothing,
+      );
+
+      // Applying records a use, and the recent group appears after it.
+      final temperature = find.byKey(
+        const ValueKey('effect-browser-entry-temperature'),
+      );
+      await tester.ensureVisible(temperature);
+      await tester.pumpAndSettle();
+      await tester.tap(temperature);
+      await tester.pumpAndSettle();
+      expect(applied, ['temperature']);
+      expect(recent, ['temperature']);
+      expect(
+        find.byKey(const ValueKey('effect-browser-group-recent')),
+        findsOneWidget,
+        reason: 'an applied effect must be reachable again without a search',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'timeline selection supports Ctrl+D and zoom stays presentation-only',
     (tester) async {
       _setViewport(tester, const Size(1280, 800));

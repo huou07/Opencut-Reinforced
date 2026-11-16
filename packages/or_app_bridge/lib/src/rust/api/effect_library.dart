@@ -9,8 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'project.dart';
 
-// These functions are ignored because they are not marked as `pub`: `entry_view`, `failed`, `preset_values`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `entry_view`, `failed`, `from_usage`, `known_usage`, `preset_values`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// The catalogue, filtered by a query, a category and a target.
 ///
@@ -44,6 +44,18 @@ Future<EffectPreviewView> previewEffect({
   width: width,
   height: height,
 );
+
+/// The favourites and recents, pruned to what this build can apply.
+Future<EffectUsageView> effectUsage() =>
+    RustLib.instance.api.crateApiEffectLibraryEffectUsage();
+
+/// Stars or unstars one catalogue id, and returns the whole history.
+Future<EffectUsageView> toggleEffectFavourite({required String id}) =>
+    RustLib.instance.api.crateApiEffectLibraryToggleEffectFavourite(id: id);
+
+/// Records that an effect was applied, moving it to the front of the recents.
+Future<EffectUsageView> recordEffectUse({required String id}) =>
+    RustLib.instance.api.crateApiEffectLibraryRecordEffectUse(id: id);
 
 /// Every saved look, sorted by name.
 Future<List<EffectPresetView>> listEffectPresets() =>
@@ -292,6 +304,28 @@ class EffectPreviewView {
           png == other.png &&
           width == other.width &&
           height == other.height;
+}
+
+/// What a person reaches for, as the browser shows it.
+class EffectUsageView {
+  /// Starred ids, in the order they were starred.
+  final List<String> favourites;
+
+  /// Recently used ids, newest first.
+  final List<String> recent;
+
+  const EffectUsageView({required this.favourites, required this.recent});
+
+  @override
+  int get hashCode => favourites.hashCode ^ recent.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EffectUsageView &&
+          runtimeType == other.runtimeType &&
+          favourites == other.favourites &&
+          recent == other.recent;
 }
 
 /// One table as the inspector names it.

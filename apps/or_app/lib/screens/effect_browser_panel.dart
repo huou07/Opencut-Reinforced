@@ -38,6 +38,9 @@ class EffectBrowserPanel extends StatefulWidget {
     this.deletePreset,
     this.canSavePreset = false,
     this.onApplyPreset,
+    this.loadUsage,
+    this.toggleFavourite,
+    this.recordUse,
   });
 
   /// Applies one catalogue id to the selected clip.
@@ -95,6 +98,15 @@ class EffectBrowserPanel extends StatefulWidget {
   /// Applies a saved look by name.
   final Future<void> Function(String name)? onApplyPreset;
 
+  /// Where the favourites and recents come from. Defaults to the bridge.
+  final Future<rust.EffectUsageView> Function()? loadUsage;
+
+  /// Stars or unstars one catalogue id.
+  final Future<rust.EffectUsageView> Function(String id)? toggleFavourite;
+
+  /// Records that an effect was applied. Defaults to the bridge.
+  final Future<rust.EffectUsageView> Function(String id)? recordUse;
+
   @override
   State<EffectBrowserPanel> createState() => EffectBrowserPanelState();
 }
@@ -111,12 +123,15 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
   String? _presetError;
   bool _savingPreset = false;
   Timer? _debounce;
+  Set<String> _favourites = const {};
+  List<String> _recent = const [];
 
   @override
   void initState() {
     super.initState();
     unawaited(_load());
     unawaited(_loadPresets());
+    unawaited(_loadUsage());
   }
 
   Future<void> _loadPresets() async {
@@ -131,6 +146,38 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
     } catch (error) {
       if (!mounted) return;
       setState(() => _presetError = 'Saved looks could not be read: $error');
+    }
+  }
+
+  Future<void> _loadUsage() async {
+    final load = widget.loadUsage;
+    try {
+      final usage = load == null ? await rust.effectUsage() : await load();
+      if (!mounted) return;
+      setState(() {
+        _favourites = usage.favourites.toSet();
+        _recent = usage.recent;
+      });
+    } catch (_) {
+      // A history that cannot be read is an empty history, never a failed
+      // panel: the library still works without it.
+    }
+  }
+
+  /// Stars or unstars an effect, and keeps the panel in step with the store.
+  Future<void> _star(rust.EffectCatalogEntryView entry) async {
+    final toggle = widget.toggleFavourite;
+    try {
+      final usage = toggle == null
+          ? await rust.toggleEffectFavourite(id: entry.id)
+          : await toggle(entry.id);
+      if (!mounted) return;
+      setState(() {
+        _favourites = usage.favourites.toSet();
+        _recent = usage.recent;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = 'That star could not be saved: $error');
     }
   }
 
@@ -257,11 +304,94 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
       } else {
         await widget.onApply(entry.id);
       }
+      // Only after the apply succeeded: a recent that names something the clip
+      // refused would be a shortcut to a failure.
+      if (mounted && entry.target != 'transition') {
+        unawaited(_recordUse(entry.id));
+      }
     } catch (error) {
       if (mounted) setState(() => _error = 'Applying ${entry.label} failed: $error');
     } finally {
       if (mounted) setState(() => _applying = null);
     }
+  }
+
+  Future<void> _recordUse(String id) async {
+    try {
+      final record = widget.recordUse;
+      final usage = record == null
+          ? await rust.recordEffectUse(id: id)
+          : await record(id);
+      if (!mounted) return;
+      setState(() => _recent = usage.recent);
+    } catch (_) {
+      // The apply already happened; a history that cannot be written must not
+      // turn a successful edit into an error.
+    }
+  }
+
+  /// The two shortcut groups that sit above the categories.
+  ///
+  /// Favourites first, then recents, both resolved against the catalogue so an
+  /// id that no longer names an effect is simply absent rather than a dead tile.
+  List<Widget> _shortcutGroups(List<rust.EffectCatalogEntryView> all) {
+    final byId = {for (final entry in all) entry.id: entry};
+    final favourites = _favourites
+        .map((id) => byId[id])
+        .whereType<rust.EffectCatalogEntryView>()
+        .toList();
+    final recent = _recent
+        .map((id) => byId[id])
+        .whereType<rust.EffectCatalogEntryView>()
+        .where((entry) => !_favourites.contains(entry.id))
+        .toList();
+    return [
+      if (favourites.isNotEmpty) _group('FAVOURITES', favourites),
+      if (recent.isNotEmpty) _group('RECENT', recent),
+    ];
+  }
+
+  Widget _group(String title, List<rust.EffectCatalogEntryView> entries) {
+    final prefix = switch (title) {
+      'FAVOURITES' => 'effect-browser-favourite',
+      _ => 'effect-browser-recent',
+    };
+    return Column(
+    key: ValueKey('effect-browser-group-${title.toLowerCase()}'),
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Padding(
+        padding: const EdgeInsets.only(bottom: OrSpacing.x1),
+        child: Text(
+          title,
+          style: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.tinySize,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+      Wrap(
+        spacing: OrSpacing.x2,
+        runSpacing: OrSpacing.x2,
+        children: [
+          for (final entry in entries)
+            _EntryTile(
+              entry: entry,
+              swatch: _swatches[entry.id],
+              busy: _applying == entry.id,
+              enabled: widget.enabled && _applying == null,
+              starred: _favourites.contains(entry.id),
+              onToggleStar: () => unawaited(_star(entry)),
+              width: widget.compact ? 132 : 168,
+              onApply: () => unawaited(_apply(entry)),
+              keyPrefix: prefix,
+            ),
+        ],
+      ),
+      const SizedBox(height: OrSpacing.x3),
+    ],
+    );
   }
 
   @override
@@ -296,6 +426,7 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
           ),
         ),
         const SizedBox(height: OrSpacing.x2),
+        ..._shortcutGroups(_entries),
         Wrap(
           spacing: OrSpacing.x1,
           runSpacing: OrSpacing.x1,
@@ -426,6 +557,8 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
                     swatch: _swatches[entry.id],
                     busy: _applying == entry.id,
                     enabled: widget.enabled && _applying == null,
+                    starred: _favourites.contains(entry.id),
+                    onToggleStar: () => unawaited(_star(entry)),
                     width: widget.compact ? 132 : 168,
                     onApply: () => unawaited(_apply(entry)),
                   ),
@@ -465,16 +598,30 @@ class _EntryTile extends StatelessWidget {
     required this.swatch,
     required this.busy,
     required this.enabled,
+    required this.starred,
+    required this.onToggleStar,
     required this.width,
     required this.onApply,
+    this.keyPrefix = 'effect-browser',
   });
 
   final rust.EffectCatalogEntryView entry;
   final Uint8List? swatch;
   final bool busy;
   final bool enabled;
+  final bool starred;
+  final VoidCallback? onToggleStar;
   final double width;
   final VoidCallback onApply;
+
+  /// The prefix for this tile's keys.
+  ///
+  /// A shortcut tile and the same effect's tile in the catalogue are two
+  /// widgets showing one effect, and two widgets cannot share a key: the
+  /// framework would confuse them and a finder would match both. The prefix is
+  /// what makes "the tile in Favourites" addressable separately from "the tile
+  /// in Colour".
+  final String keyPrefix;
 
   @override
   Widget build(BuildContext context) {
@@ -484,7 +631,7 @@ class _EntryTile extends StatelessWidget {
         color: OrColors.surface,
         borderRadius: BorderRadius.circular(OrSpacing.x1),
         child: InkWell(
-          key: ValueKey('effect-browser-entry-${entry.id}'),
+          key: ValueKey('$keyPrefix-entry-${entry.id}'),
           borderRadius: BorderRadius.circular(OrSpacing.x1),
           onTap: enabled ? onApply : null,
           child: Tooltip(
@@ -509,11 +656,33 @@ class _EntryTile extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 4),
-                  Text(
-                    entry.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: OrColors.text, fontSize: OrType.tinySize),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          entry.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: OrColors.text,
+                            fontSize: OrType.tinySize,
+                          ),
+                        ),
+                      ),
+                      // A star is a target a person hits repeatedly, so it is a
+                      // tap area of its own rather than part of the tile — the
+                      // tile applies, the star remembers.
+                      InkResponse(
+                        key: ValueKey('$keyPrefix-star-${entry.id}'),
+                        onTap: onToggleStar,
+                        radius: 14,
+                        child: Icon(
+                          starred ? Icons.star : Icons.star_border,
+                          size: 14,
+                          color: starred ? OrColors.selection : OrColors.textMuted,
+                        ),
+                      ),
+                    ],
                   ),
                   Text(
                     busy ? 'Applying…' : entry.target == 'transition' ? 'Transition' : entry.categoryLabel,
