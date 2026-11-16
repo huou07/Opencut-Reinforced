@@ -118,3 +118,31 @@ Counts differ by host because tests are platform-scoped, not because a host ran
 fewer: the reconciliation table is in
 [the testing reference](../../reference/testing.md). Every host measured its own
 row above rather than inheriting another host's.
+
+## Re-run 2026-11-16: taken on a loaded host, recorded as such
+
+The compositing work since 2026-11-14 changed the layer path (blend modes, masks,
+chroma key, curves, wheels, lookup tables, scopes), so the table was re-taken at
+`73278d7a`. **The host was not idle**, and the numbers are therefore not comparable
+with the corrected set above:
+
+```
+load averages: 6.64 5.75 4.06     (DeepSeek 40.7%, WindowServer 39.8%)
+decode mp4  431.6 fps   render mp4  105.5 fps   full mp4   92.4 fps   3 705 546 B
+decode webm 228.8 fps   render webm  76.3 fps   full webm  13.4 fps   6 957 539 B
+decode mkv  329.5 fps   render mkv  100.5 fps   full mkv   41.1 fps 149 679 623 B
+```
+
+Two facts make this a host effect rather than a product change:
+
+- **webm and mkv output are byte-identical** to the recorded set
+  (`6 957 539` and `149 679 623` B), so the same work produced the same bytes; mp4
+  differs by 33 bytes out of 3 705 513, which is encoder-run variance rather than a
+  different path.
+- A second run minutes later, with the same load, moved mp4 full from 66.1 to 92.4
+  fps — a 40 % swing on one row with nothing rebuilt. A figure that moves 40 % under
+  identical code is a measurement of the host.
+
+**The corrected table above stands.** This re-run is recorded to say what was done
+and why it does not update the product's figures; re-taking it needs an idle host and
+the same three-run protocol the correction above used.
