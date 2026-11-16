@@ -120,8 +120,13 @@
     {
       "op": "expect",
       "selector": {
-        "key": "meter-empty"
+        "key_regex": "^meter-track-"
       }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "^Silent$",
+      "budget_ms": 15000
     },
     {
       "op": "tap",

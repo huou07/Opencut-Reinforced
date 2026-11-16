@@ -2419,6 +2419,25 @@ mod desktop {
                 .is_some_and(|wheels| !wheels.is_neutral())
     }
 
+    /// Whether a clip can put sound into the mix.
+    ///
+    /// The same rule the mixer applies when it decides to push an `AudioClip`: a
+    /// video clip whose source has an audio stream, played forwards. Kept beside
+    /// the mixer's own decision rather than restated from memory — a track metered
+    /// by a different rule than the one that mixes it would either draw a row that
+    /// can never move or mix sound with no row to show it.
+    fn clip_carries_sound(
+        clip: &or_core::TimelineClipState,
+        media_with_audio: &HashSet<MediaId>,
+    ) -> bool {
+        match &clip.content {
+            or_core::ClipContent::Media {
+                media_id, reversed, ..
+            } => !reversed && media_with_audio.contains(media_id),
+            or_core::ClipContent::Text { .. } | or_core::ClipContent::Caption { .. } => false,
+        }
+    }
+
     fn clip_covers_output(clip: &VideoClip) -> bool {
         clip.transform == Transform::IDENTITY
             && clip.crop == Crop::NONE
@@ -3355,10 +3374,21 @@ mod desktop {
                     track.state.visible() && (!has_visual_solo || track.state.solo())
                 }
             };
-            if track.kind == TrackKind::Audio {
+            // A track is metered when it can put sound into the mix, and a video
+            // track's own soundtrack counts. The mixer pushes an `AudioClip` for
+            // one, so a list of audio-kind tracks alone would mix a track whose
+            // row the panel never draws — and a project whose only sound is a
+            // video clip's own would read "No audio has played yet" while it was
+            // audible.
+            let clips = list_clips(key, &track, &mut query_request)?;
+            let carries_audio = track.kind == TrackKind::Audio
+                || clips
+                    .iter()
+                    .any(|clip| clip_carries_sound(clip, &media_with_audio));
+            if carries_audio {
                 audio_tracks.push(track.track_id);
             }
-            for clip in list_clips(key, &track, &mut query_request)? {
+            for clip in clips {
                 add_clip(
                     track.track_id,
                     (
@@ -6483,6 +6513,32 @@ mod desktop {
                 muted.audio_tracks,
                 vec![track],
                 "a muted track must keep its meter row, or a person cannot tell muted from deleted"
+            );
+        }
+
+        /// A video track's own soundtrack is metered.
+        ///
+        /// The mixer pushes an `AudioClip` for a video clip whose source has an
+        /// audio stream, so a meter list built from audio-kind tracks alone would
+        /// mix a track whose row the panel never draws — and a project whose only
+        /// sound is a video clip's own would read "No audio has played yet" while
+        /// it was audible. Found only by driving the GUI: every Rust lane passed,
+        /// because they all built audio tracks.
+        #[test]
+        fn a_video_tracks_soundtrack_is_metered() {
+            let (project, _clip) = video_with_sound_project();
+            let session = ProjectSession::open(project);
+            let program = load_program_from_session(&session, None).unwrap();
+            assert_eq!(
+                program.audio_clips.len(),
+                1,
+                "the fixture's video clip carries sound"
+            );
+            let track = session.project().timeline().tracks()[0].id();
+            assert_eq!(
+                program.audio_tracks,
+                vec![track],
+                "a video track that puts sound in the mix must have a meter row"
             );
         }
 

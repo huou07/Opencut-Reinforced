@@ -93,6 +93,28 @@ instead of dropping the row. Test `a_track_with_no_meter_still_gets_a_row` asser
 two tracks with no meters produce two rows — **proven red** against the
 `filter_map`: `a track with no meter must still be listed, or the row disappears`.
 
+## Correction 2: a video track's soundtrack had no row at all
+
+The GUI journey added this round (`scripts/ui_scenarios/muted-track-row.json`) found
+what no Rust lane had: a project whose only sound is **one video clip's own
+soundtrack** showed `No audio has played yet.` The panel was audible and empty.
+
+Cause: `audio_tracks` collected `TrackKind::Audio` only, while the mixer pushes an
+`AudioClip` for a **video** clip whose source has an audio stream. So the two rules
+disagreed — the mixer produced sound for a track the meter never listed. Every Rust
+lane passed because they all built audio tracks.
+
+Fix: `fn clip_carries_sound(clip, media_with_audio) -> bool` beside the mixer's own
+predicate — a media clip, played forwards, whose source has audio — and a track is
+listed when it is an audio track **or** one of its clips carries sound. Test
+`a_video_tracks_soundtrack_is_metered`, proven red by reducing `carries_audio` back
+to `track.kind == TrackKind::Audio`:
+`a video track that puts sound in the mix must have a meter row`.
+
+**This is the third layer of the same defect, and only the GUI found it.** Rounds 14
+and 15 fixed the list and the row; this round fixed *which tracks are candidates at
+all*. Each was invisible at the layer below it.
+
 ## Three-host gates
 
 | revision | host | Rust | failed | ignored |
