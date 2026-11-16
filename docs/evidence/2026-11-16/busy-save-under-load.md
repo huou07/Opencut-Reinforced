@@ -65,6 +65,17 @@ The first draft of this assertion was wrong by construction: `5 << attempt` star
 at `attempt = 1` gives 10, 20, 40, 80 — I had written the schedule I meant in the
 table and the shift I meant in the code. The test caught it as `left: 326ms`.
 
+## Three-host gates at `9df6a9a2`
+
+| host | Rust | failed | ignored |
+|---|---|---|---|
+| macOS | **1 217** | 0 | 34 |
+| Debian | **1 216** | 0 | 34 |
+| Windows | **1 196** | 0 | 34 |
+
+The Windows run is the one that had failed: `RESULT exit=0` at this revision, with the
+suite's full parallel load, which is the condition the old window could not cover.
+
 ## Limits
 
 - 267 ms is a judgement, not a measurement of the worst burst. Measuring that would
