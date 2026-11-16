@@ -140,6 +140,7 @@ Classification:
 | Cached vs streaming audio mixer parity | EXISTING_GOOD | fixed 2026-11-15 | |
 | Colour wheels (shadows/midtones/highlights) | EXISTING_GOOD | three zone-weighted wheels with a pointer pad, a CLI flag and a real-export measurement | `docs/evidence/2026-11-16/colour-wheels.md` |
 | Scopes (histogram, waveform, vectorscope) | EXISTING_GOOD | measured once per published frame, drawn in a Scopes tool beside the viewer; rec.601 weights and the tie rule pinned by tests | `docs/evidence/2026-11-16/scopes.md` |
+| Effect favourites and recents | EXISTING_GOOD | star and use history in `~/.or/usage`, pruned to what the catalogue can still apply; shortcuts sit above the categories | `docs/evidence/2026-11-16/effect-favourites-and-recents.md` |
 | Curve graph editor | EXISTING_GOOD | a draggable graph per channel — master, red, green and blue — that samples the engine's own interpolant, with the text form kept beside it | `docs/evidence/2026-11-16/curve-editor.md` |
 | GPU effect path | **MISSING** | — | effects are CPU RGBA rewrites |
 | Dirty-region / partial re-render | **MISSING** | — | a change re-renders the frame |
