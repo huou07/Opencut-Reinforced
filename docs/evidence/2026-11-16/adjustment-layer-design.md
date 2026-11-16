@@ -38,6 +38,37 @@ frame; it is the shape the earlier measured decisions (per-layer uniform allocat
 per-frame target texture) already rejected for being inside a rounding error only
 because their frames were small. It must be measured before being chosen.
 
+## Correction, 2026-11-16: the measurement below was taken in a debug build
+
+The first measurement reported the CPU shape at **+31.20 ms per adjustment layer per
+frame** against a 3.98 ms composite and concluded "8× a whole composite, not a
+trade-off, unusable for preview". Re-measuring in a **release** build reverses it:
+
+| Shape | Debug | Release (three runs) |
+|---|---|---|
+| a no-op grade over a standing 1080p buffer | 25.50 ms | **0.21 / 0.24 / 0.25 ms** |
+| composite of the stack | 3.59–5.27 ms | 3.57–5.57 ms |
+| CPU backdrop (readback → grade → upload → composite) | 33.5–35.2 ms | **7.04 / 7.04 / 8.04 ms** |
+| delta per adjustment layer per frame | 28–32 ms | **3.13 / 3.13 / 4.47 ms** |
+| an extra GPU compose of the same stack | 3.59–5.27 ms | 3.57–5.57 ms |
+
+The 100× gap is the grade's per-pixel arithmetic: `Vec<u8>` loops over 2 073 600
+pixels are exactly the shape a debug build does not optimise. The composite is
+unaffected because it is GPU work.
+
+**The shape decision therefore changes.** In release the CPU shape costs
+3.1–4.5 ms and the GPU shape costs 3.6–5.6 ms — the same amount, and the CPU shape
+is the one whose grading arithmetic **already exists and is already covered by
+lanes**. A GPU shader would reimplement twelve effects, four curves, three colour
+wheels and a lookup table in WGSL, and every one of them could drift from the CPU
+version in a way only an export would reveal. Same cost, more code, a new
+divergence surface: the CPU shape wins.
+
+Lesson, recorded because this is not the first time a lane printed a debug number:
+**a performance lane must state the profile it ran in, and a decision that turns on
+a millisecond must be re-taken in `--release`.** The lane in
+`crates/or_render/tests/adjustment_cost.rs` now prints its own profile.
+
 ## Step 1 is done: the two shapes, measured
 
 `crates/or_render/tests/adjustment_cost.rs` measures both shapes at 1920×1080 on
