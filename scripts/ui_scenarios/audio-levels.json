@@ -139,7 +139,15 @@
     },
     {
       "op": "pump",
-      "ms": 2500
+      "ms": 1200
+    },
+    {
+      "op": "key",
+      "chord": "space"
+    },
+    {
+      "op": "pump",
+      "ms": 600
     },
     {
       "op": "tap",
@@ -148,18 +156,18 @@
       }
     },
     {
-      "op": "pump",
-      "ms": 800
-    },
-    {
       "op": "expect",
       "selector": {
         "key": "meter-tracks"
       }
     },
     {
+      "op": "pump",
+      "ms": 900
+    },
+    {
       "op": "wait_label",
-      "label_regex": "dBFS|Silent",
+      "label_regex": "^-?[0-9]+\\.[0-9] dBFS$",
       "budget_ms": 15000
     },
     {
@@ -167,10 +175,6 @@
       "selector": {
         "key": "meter-reset"
       }
-    },
-    {
-      "op": "pump",
-      "ms": 900
     },
     {
       "op": "wait_label",

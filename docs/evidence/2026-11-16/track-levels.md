@@ -109,6 +109,15 @@ reset_meters`, the bridge method `preview_reset_meters`, `ProjectGateway::
 previewResetMeters`, and a `Reset holds` button that is **absent** rather than
 inert when there is no session to reset against.
 
+**This journey first passed vacuously.** It played the 6 s clip to the end, then
+asserted `dBFS|Silent` and tapped reset — so `Silent` matched the *finished*
+playback, and the reset proved nothing. The screenshot gave it away: the timecode
+read `00:00:06:00`. The fix is a negated control: pause mid-clip, require a real
+reading (`^-?[0-9]+\.[0-9] dBFS$`), then reset. Rerun, the reset happens at
+`00:00:02:07` with playback paused, and **deleting the reset tap makes the journey
+fail** with `no control labelled /Silent|No audio has played/ appeared within
+15000ms` while the rail still shows a level.
+
 Proven able to fail twice over: the bridge lane
 `a_meter_reset_forgets_every_hold_and_keeps_the_tracks` fails with `a reset must
 forget the clip` when `Meter::reset` forgets only the peak, and the widget test
