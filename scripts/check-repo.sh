@@ -323,6 +323,15 @@ if ! python3 scripts/test_stage_codec_licences.py; then
   fail "the codec licence stager checks failed"
 fi
 
+# Every third-party crate in the locked graph is checked against one allowlist.
+# The claim in the licensing page goes stale the moment a dependency is added, and
+# the audit is the only thing that notices; running it here means the page and the
+# graph are the same fact.
+if ! python3 scripts/licence_audit.py >/dev/null 2>&1; then
+  python3 scripts/licence_audit.py || true
+  fail "a third-party crate is outside the licence allowlist (see docs/reference/security-licensing.md)"
+fi
+
 # `--disable-asm` does not merely drop the hand-written assembly: FFmpeg's
 # configure falls back to `arch=c` and compiles every NEON/SSE path out, which
 # cost 1.59x on the WebM writer row and 1.5x on decode. The flag is now absent
