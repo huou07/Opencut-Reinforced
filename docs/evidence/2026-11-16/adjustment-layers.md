@@ -91,6 +91,14 @@ The first lane uses **exposure**, not brightness, because exposure is a multipli
 an offset would lift black, and "draws no picture of its own" would then have to be
 argued instead of measured.
 
+## Three hosts
+
+| Host | `adjustment_layer` lanes | Journey | Rust |
+|---|---|---|---|
+| macOS M5 | 2/2 PASS | PASS 27/27 | 1 220 / 0 failed / 35 ignored |
+| Debian i5-13500T | 2/2 PASS | PASS 27/27 | — |
+| Windows Core 5 120U | — | PASS 27/27 (scheduled task, interactive desktop) | — |
+
 ## Limits
 
 - The NV12 export path is refused, not implemented (above).
