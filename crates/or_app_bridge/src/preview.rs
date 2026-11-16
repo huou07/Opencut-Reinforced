@@ -1444,6 +1444,11 @@ mod desktop {
                 .map_err(|error| PreviewError::new("INVALID_PREVIEW_TIME", error.to_string()))?;
             let snapshot = RenderSnapshot::new(program.key.project_id, program.key.revision, range);
             let mut frames = Vec::new();
+            // An adjustment layer occupies time on the timeline but has no picture,
+            // so it is neither decoded nor drawn: it marks where the stack below it
+            // stops and gets graded. Keeping it in this list (rather than skipping
+            // it) is what preserves the stack order a grade's scope depends on.
+            let mut adjustments: Vec<(usize, &VideoClip)> = Vec::new();
             let mut decode_error = None;
             let has_active_video = program.video_clips.iter().any(|clip| {
                 clip.timeline_start
@@ -1633,6 +1638,15 @@ mod desktop {
                 if time < clip.timeline_start || time >= clip_end {
                     continue;
                 }
+                // An adjustment layer has no picture to decode, and the frame list
+                // is what the stack is built from — so it records its position and
+                // contributes nothing here. The tenant of that position is the
+                // boundary list, because a later stage has to know where the stack
+                // stops.
+                if clip.adjustment {
+                    adjustments.push((frames.len(), clip));
+                    continue;
+                }
                 let offset = time.checked_sub(clip.timeline_start).map_err(|error| {
                     PreviewError::new("INVALID_TIMELINE_TIME", error.to_string())
                 })?;
@@ -1819,6 +1833,31 @@ mod desktop {
                 })
                 .collect::<Result<Vec<_>, or_render::RenderError>>()
                 .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?;
+            // The stack a grade's scope depends on, in the order the timeline
+            // draws it. Inserting in reverse keeps the earlier indices valid.
+            for (index, clip) in adjustments.iter().rev() {
+                layers.insert(
+                    *index,
+                    CompositorLayer::Adjustment(or_render::AdjustmentLayer {
+                        effects: &clip.effects,
+                        bypassed: clip.bypassed,
+                        grade: or_render::GradeControls {
+                            wheels: clip.wheels.as_ref(),
+                            curves: clip.curves.as_ref().filter(|curves| !curves.is_identity()),
+                            lut: clip
+                                .lut
+                                .as_ref()
+                                .map(|(lut, amount)| (lut.as_ref(), *amount)),
+                        },
+                        opacity: clip.opacity,
+                        scale: program
+                            .canvas
+                            .map_or(or_render::RenderScale::UNITY, |canvas| {
+                                or_render::RenderScale::for_widths(width, canvas.width())
+                            }),
+                    }),
+                );
+            }
             or_render::trace::record_at("layers", trace_layers);
             or_render::trace::record_at("decode", trace_decode);
             trace_record(|trace| &trace.decode, trace_decode);
@@ -2481,6 +2520,10 @@ mod desktop {
             // this, a clip whose static values happen to be identity would skip
             // its animation in both preview and export.
             && clip.animation.is_empty()
+            // An adjustment layer draws nothing; the direct path would hand back
+            // the decoded source frame as the output, which is the opposite of
+            // what the layer means. Sixth time this class has appeared.
+            && !clip.adjustment
     }
 
     /// The clip that fills the whole canvas with no compositing work, ignoring
@@ -2651,6 +2694,7 @@ mod desktop {
                 bypassed: 0,
                 transition_in: None,
                 transition_out: None,
+                adjustment: false,
             }
         }
 
@@ -2851,6 +2895,7 @@ mod desktop {
                     bypassed: 0,
                     transition_in: None,
                     transition_out: None,
+                    adjustment: false,
                 }],
                 text_clips: Vec::new(),
                 audio_clips: Vec::new(),
@@ -2920,6 +2965,7 @@ mod desktop {
                 bypassed: 0,
                 transition_in: None,
                 transition_out: None,
+                adjustment: false,
             });
             assert!(direct_video_clip_at(&program, middle, (1920, 1080)).is_none());
             program.video_clips.pop();
@@ -3049,6 +3095,10 @@ mod desktop {
         bypassed: u32,
         transition_in: Option<TransitionReference>,
         transition_out: Option<TransitionReference>,
+        /// Set when this clip grades the picture beneath it rather than drawing
+        /// one. It still decodes nothing — an adjustment layer has no source — and
+        /// the renderer turns it into a stack boundary.
+        adjustment: bool,
     }
 
     /// Whether a layer asks the decoder for NV12 planes.
@@ -3621,6 +3671,7 @@ mod desktop {
                     bypassed: settings.bypassed,
                     transition_in: settings.transition_in,
                     transition_out: settings.transition_out,
+                    adjustment: settings.adjustment,
                 });
                 // A video clip's own audio is mixed like an audio clip's, using
                 // the settings stored on the visual clip — unless the clip plays
@@ -6414,6 +6465,7 @@ mod desktop {
                 bypassed,
                 transition_in: None,
                 transition_out: None,
+                adjustment: false,
             };
             let stack = vec![
                 EffectReference::Brightness { amount_milli: 200 },
@@ -7956,6 +8008,7 @@ mod desktop {
                     bypassed: 0,
                     transition_in: None,
                     transition_out: None,
+                    adjustment: false,
                 }],
                 text_clips: Vec::new(),
                 audio_clips: Vec::new(),
@@ -8895,6 +8948,7 @@ mod desktop {
                     bypassed: 0,
                     transition_in: None,
                     transition_out: None,
+                    adjustment: false,
                 }],
                 text_clips: if with_text {
                     vec![TextClip {

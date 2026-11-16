@@ -901,8 +901,18 @@ class ProjectTimelineVisualSettings {
     this.lutName = '',
     this.lutAmountBasisPoints = 10000,
     this.updateLut = false,
+    this.adjustment = false,
+    this.updateAdjustment = false,
     this.audio,
   });
+
+  /// Whether the clip grades what is beneath it instead of drawing a picture.
+  final bool adjustment;
+
+  /// Whether an update writes [adjustment]. False means "leave the layer kind
+  /// alone", so a panel that only moves the picture cannot turn a grade layer
+  /// back into a clip.
+  final bool updateAdjustment;
 
   static const identity = ProjectTimelineVisualSettings(
     curveMaster: '',

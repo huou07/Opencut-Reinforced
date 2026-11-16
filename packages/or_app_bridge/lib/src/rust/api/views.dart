@@ -1480,6 +1480,12 @@ class ProjectTimelineVisualSettingsView {
   final int blendKind;
   final bool updateBlend;
 
+  /// Whether the clip grades the picture beneath it instead of drawing one.
+  /// `update_adjustment` decides whether an update writes it, so a caller that
+  /// only moves the picture never switches the layer's kind.
+  final bool adjustment;
+  final bool updateAdjustment;
+
   /// `0` no mask, `1` rectangle, `2` ellipse. `update_mask_shape` decides
   /// whether an update writes the whole mask, so a caller that only moves the
   /// picture never resets it.
@@ -1624,6 +1630,8 @@ class ProjectTimelineVisualSettingsView {
     required this.opacityBasisPoints,
     required this.blendKind,
     required this.updateBlend,
+    required this.adjustment,
+    required this.updateAdjustment,
     required this.maskShapeKind,
     required this.maskCentreXBasisPoints,
     required this.maskCentreYBasisPoints,
@@ -1713,6 +1721,8 @@ class ProjectTimelineVisualSettingsView {
       opacityBasisPoints.hashCode ^
       blendKind.hashCode ^
       updateBlend.hashCode ^
+      adjustment.hashCode ^
+      updateAdjustment.hashCode ^
       maskShapeKind.hashCode ^
       maskCentreXBasisPoints.hashCode ^
       maskCentreYBasisPoints.hashCode ^
@@ -1804,6 +1814,8 @@ class ProjectTimelineVisualSettingsView {
           opacityBasisPoints == other.opacityBasisPoints &&
           blendKind == other.blendKind &&
           updateBlend == other.updateBlend &&
+          adjustment == other.adjustment &&
+          updateAdjustment == other.updateAdjustment &&
           maskShapeKind == other.maskShapeKind &&
           maskCentreXBasisPoints == other.maskCentreXBasisPoints &&
           maskCentreYBasisPoints == other.maskCentreYBasisPoints &&

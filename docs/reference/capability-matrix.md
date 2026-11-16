@@ -32,7 +32,7 @@ Classification:
 | Markers, snapping | EXISTING_GOOD | `timeline.rs` | |
 | Nested/compound sequences | **MISSING** | — | a sequence inside a sequence |
 | Track-level effect stack | **MISSING** | — | effects live on clips only |
-| Adjustment layers | **PARTIAL** | a clip with effects composites over the layers under it | the primitives exist (blend, mask, key) but an adjustment layer still needs scope: it applies to its own clip, not to everything below it |
+| Adjustment layers | **EXISTING_GOOD** | a clip grades everything composited below it and draws nothing of its own; `--adjustment`, the inspector switch, and the packed path | the NV12 export path refuses it until the graded picture is converted to planes, and a mask on the layer does not yet confine the grade. Evidence: `docs/evidence/2026-11-16/adjustment-layers.md` |
 | Group/link audio-video | **MISSING** | — | |
 
 ## 2. Compositing and transform

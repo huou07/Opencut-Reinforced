@@ -2435,6 +2435,8 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
         crop_bottom_basis_points: settings.crop.bottom_basis_points,
         opacity_basis_points: settings.opacity.basis_points,
         blend_kind: settings.blend.shader_code() as u8,
+        adjustment: settings.adjustment,
+        update_adjustment: false,
         update_blend: false,
         mask_shape_kind: settings
             .mask

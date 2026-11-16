@@ -644,6 +644,11 @@ pub struct ProjectTimelineVisualSettingsView {
     /// never resets a mode the user picked.
     pub blend_kind: u8,
     pub update_blend: bool,
+    /// Whether the clip grades the picture beneath it instead of drawing one.
+    /// `update_adjustment` decides whether an update writes it, so a caller that
+    /// only moves the picture never switches the layer's kind.
+    pub adjustment: bool,
+    pub update_adjustment: bool,
     /// `0` no mask, `1` rectangle, `2` ellipse. `update_mask_shape` decides
     /// whether an update writes the whole mask, so a caller that only moves the
     /// picture never resets it.

@@ -3107,7 +3107,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--wheel-highlights-luma",
                 ],
                 // A flag with no value: `--clear-effects` alone means yes.
-                &["--clear-effects"],
+                &["--clear-effects", "--adjustment"],
                 json,
             )?;
             let (path, attached) = media_project_path(&options, json)?;
@@ -3129,6 +3129,11 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     json,
                     "--scale cannot be combined with --scale-x or --scale-y",
                 ));
+            }
+            // A flag rather than a value: an adjustment layer is a decision, not
+            // a measurement, and `--adjustment false` would read as a third state.
+            if options.flag("--adjustment") {
+                visual.adjustment = true;
             }
             if let Some(value) = optional_i32(&options, "--x", json)? {
                 visual.transform.x_milli_canvas = value;

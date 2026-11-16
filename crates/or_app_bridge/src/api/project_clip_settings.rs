@@ -69,6 +69,9 @@ impl ProjectHostHandle {
         visual.opacity = Opacity {
             basis_points: settings.opacity_basis_points,
         };
+        if settings.update_adjustment {
+            visual.adjustment = settings.adjustment;
+        }
         if settings.update_blend {
             visual.blend = match BlendMode::from_shader_code(settings.blend_kind) {
                 Some(mode) => mode,

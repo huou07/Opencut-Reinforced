@@ -298,6 +298,11 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// Whether the next apply writes the curve set. A panel that only moved a crop
   /// must not blank a grade it never mentioned.
   bool _updateCurves = false;
+  /// Whether this clip grades what is beneath it. Reset to the clip's own value
+  /// whenever the selection changes, because it is a property of the layer and
+  /// not a control a person drags.
+  bool _adjustment = false;
+  bool _updateAdjustment = false;
 
   /// The three wheels, held as pairs of axis percentages plus a brightness in
   /// code levels. Kept apart from [_fields] because a wheel is a pad rather than
@@ -793,6 +798,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _blend = settings.blend;
     _mask = settings.mask;
     _chromaKey = settings.chromaKey;
+    _adjustment = settings.adjustment;
+    _updateAdjustment = false;
     _lutName = settings.lutName;
     _lutPercent = settings.lutAmountBasisPoints / 100;
     _updateLut = false;
@@ -981,6 +988,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       blend: _blend,
       mask: mask,
       chromaKey: chromaKey,
+      adjustment: _adjustment,
+      updateAdjustment: _updateAdjustment,
       curveMaster: _curveMaster,
       curveRed: _curveRed,
       curveGreen: _curveGreen,
@@ -2344,6 +2353,42 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     ),
   );
 
+  /// The layer kind: a clip that draws a picture, or one that grades the picture
+  /// beneath it.
+  Widget _layerKindEditor() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              'ADJUSTMENT LAYER',
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.tinySize,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Switch(
+            key: const ValueKey('inspector-adjustment'),
+            value: _adjustment,
+            onChanged: (value) => setState(() {
+              _adjustment = value;
+              _updateAdjustment = true;
+            }),
+          ),
+        ],
+      ),
+      const Text(
+        'Grades everything composited below this clip instead of drawing a '
+        'picture of its own.',
+        style: TextStyle(color: OrColors.textMuted, fontSize: OrType.tinySize),
+      ),
+      const SizedBox(height: OrSpacing.x3),
+    ],
+  );
+
   Widget _audioEditor() => ListView(
     key: const ValueKey('inspector-scroll'),
     padding: const EdgeInsets.all(OrSpacing.x2),
@@ -2757,6 +2802,11 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                 padding: const EdgeInsets.all(OrSpacing.x2),
                 children: [
                   _playbackRateEditor(),
+                  // First, because it decides what the rest of this panel means: a
+                  // transform or a crop on a layer with no picture of its own
+                  // either does nothing or does something surprising, so the kind
+                  // is answered before anything that depends on it.
+                  _layerKindEditor(),
                   Text(
                     'TRANSFORM',
                     style: TextStyle(

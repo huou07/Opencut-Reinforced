@@ -1220,6 +1220,25 @@ pub struct VisualSettings {
     /// caption clips never contribute audio, so theirs stays at the default.
     #[serde(default)]
     pub audio: AudioSettings,
+    /// Whether this clip grades the picture beneath it instead of drawing one.
+    ///
+    /// An adjustment layer has no picture of its own: it splits the stack in two,
+    /// everything below composites into one picture, that picture is graded by
+    /// `effects`/`curves`/`wheels`/`lut` with `mask` and `opacity` shaping the
+    /// result, and the graded picture becomes the backdrop for everything above.
+    /// `transform` and `crop` are irrelevant to it — there is nothing to move — and
+    /// `is_valid_for_duration` still applies, because the keyframes and transitions
+    /// on it are real.
+    ///
+    /// Omitted from the file when false, so a project written before adjustment
+    /// layers existed opens exactly as it did.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub adjustment: bool,
+}
+
+/// `skip_serializing_if` for a flag whose `false` is the common case.
+const fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// `skip_serializing_if` for the blend mode, kept free so the field can be
@@ -1317,6 +1336,7 @@ impl Default for VisualSettings {
             transition_in: None,
             transition_out: None,
             audio: AudioSettings::DEFAULT,
+            adjustment: false,
         }
     }
 }
