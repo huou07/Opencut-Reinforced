@@ -3737,9 +3737,16 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--compressor-attack-ms",
                     "--compressor-release-ms",
                     "--compressor-makeup-db",
+                    "--gain-curve",
+                    "--pan-curve",
                 ],
                 // `--clear-*` take no value: they name a stage to remove.
-                &["--clear-eq", "--clear-compressor"],
+                &[
+                    "--clear-eq",
+                    "--clear-compressor",
+                    "--clear-gain-curve",
+                    "--clear-pan-curve",
+                ],
                 json,
             )?;
             let (path, attached) = media_project_path(&options, json)?;
@@ -3843,6 +3850,34 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     compressor.makeup_gain_millidecibels = value;
                 }
                 audio.compressor = Some(compressor);
+            }
+            if options.flag("--clear-gain-curve") {
+                audio.gain_automation = None;
+            } else if let Some(raw) = options
+                .value("--gain-curve")
+                .and_then(|value| value.to_str())
+            {
+                audio.gain_automation = Some(parse_automation_curve(
+                    raw,
+                    "--gain-curve",
+                    or_core::MIN_AUDIO_GAIN_MILLIDECIBELS,
+                    or_core::MAX_AUDIO_GAIN_MILLIDECIBELS,
+                    json,
+                )?);
+            }
+            if options.flag("--clear-pan-curve") {
+                audio.pan_automation = None;
+            } else if let Some(raw) = options
+                .value("--pan-curve")
+                .and_then(|value| value.to_str())
+            {
+                audio.pan_automation = Some(parse_automation_curve(
+                    raw,
+                    "--pan-curve",
+                    -10_000,
+                    10_000,
+                    json,
+                )?);
             }
             let settings = match clip.settings.clone() {
                 ClipSettings::Audio(_) => ClipSettings::Audio(audio),
@@ -5332,6 +5367,89 @@ fn parse_curve_points(
         ));
     }
     Ok(points)
+}
+
+/// Parses `AT:VALUE` pairs into a keyframe track, in the flag's own units.
+///
+/// The time is in seconds, because that is the unit a person draws in and the unit
+/// the panel shows; the value stays in the parameter's own unit (millidecibels for
+/// gain, basis points for pan) so nothing is silently rescaled. Points are sorted
+/// and must be strictly increasing in time — a curve that doubles back has no
+/// single value at that moment, and choosing one would be inventing behaviour.
+fn parse_automation_curve(
+    raw: &str,
+    flag: &str,
+    minimum: i32,
+    maximum: i32,
+    json: bool,
+) -> Result<or_core::KeyframeTrack, CliError> {
+    let mut keyframes = Vec::new();
+    for pair in raw.split(',') {
+        let pair = pair.trim();
+        if pair.is_empty() {
+            continue;
+        }
+        let Some((at, value)) = pair.split_once(':') else {
+            return Err(CliError::usage(
+                json,
+                format!("{flag} needs seconds:value pairs, like 0:0,1.5:-6000,3:0"),
+            ));
+        };
+        let at = at.trim();
+        let (numerator, denominator) = match at.split_once('.') {
+            Some((whole, fraction)) => {
+                let scale = 10_i64.pow(u32::try_from(fraction.len()).unwrap_or(0));
+                let whole = whole.parse::<i64>().map_err(|_| {
+                    CliError::usage(json, format!("{flag} times must be seconds, like 1.5"))
+                })?;
+                let fraction = fraction.parse::<i64>().map_err(|_| {
+                    CliError::usage(json, format!("{flag} times must be seconds, like 1.5"))
+                })?;
+                (
+                    whole.saturating_mul(scale).saturating_add(fraction),
+                    u32::try_from(scale).unwrap_or(1),
+                )
+            }
+            None => (
+                at.parse::<i64>().map_err(|_| {
+                    CliError::usage(json, format!("{flag} times must be seconds, like 1.5"))
+                })?,
+                1_u32,
+            ),
+        };
+        let at = or_core::RationalTime::new(numerator, denominator).map_err(|_| {
+            CliError::usage(json, format!("{flag} has a time that is not representable"))
+        })?;
+        let value = value
+            .trim()
+            .parse::<i32>()
+            .map_err(|_| CliError::usage(json, format!("{flag} values must be integers")))?;
+        if value < minimum || value > maximum {
+            return Err(CliError::usage(
+                json,
+                format!("{flag} values must be {minimum} to {maximum}"),
+            ));
+        }
+        keyframes.push(or_core::Keyframe {
+            at,
+            value,
+            easing: or_core::KeyframeEasing::default(),
+        });
+    }
+    if keyframes.is_empty() {
+        return Err(CliError::usage(
+            json,
+            format!("{flag} needs at least one point"),
+        ));
+    }
+    keyframes.sort_by_key(|keyframe| keyframe.at);
+    if keyframes.windows(2).any(|pair| pair[0].at == pair[1].at) {
+        return Err(CliError::usage(
+            json,
+            format!("{flag} cannot have two points at the same time"),
+        ));
+    }
+    Ok(or_core::KeyframeTrack { keyframes })
 }
 
 fn effect_index(effects: &[EffectReference], kind: &str) -> Option<usize> {

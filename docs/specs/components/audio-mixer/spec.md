@@ -111,6 +111,16 @@ the block deadline, the lookup complexity and the evidence required to claim it.
   - every stage keeps its state across render blocks, so the output is invariant
     to block size: a preview at one buffer size and an export at another MUST
     produce the same samples.
+- **R8k** A clip's gain and pan MUST be automatable over its own time, and the
+  automation MUST be a change **over** the fixed fader rather than a replacement
+  for it: a curve that sits at 0 dB adds nothing, so lowering a clip still lowers
+  the whole phrase it belongs to. Automation time is an offset from the clip
+  start, so a trimmed clip's curve travels with the picture it was drawn for, and
+  it MUST be evaluated per sample rather than per mix block — a 10 ms block is 480
+  frames, and a level that steps once per block clicks on a fast move. The
+  consequence is a requirement on the implementation: the block's own offset
+  inside the clip MUST be added to the frame index. The first version omitted it
+  and restarted the curve at every block; a block-size lane caught it.
 - **R8f** A track's level MUST be measured on that track's own contribution, not
   on the mix, and the meter MUST hold rather than report the current block. A
   person balancing a voice against a bed asks "which of these two is loud", and a
@@ -274,6 +284,7 @@ the block deadline, the lookup complexity and the evidence required to claim it.
 | R3a | `crates/or_app_bridge/src/preview.rs::a_clip_placed_later_on_the_timeline_is_audible_in_the_cached_mixer` (a clip at 60 s must fill the block covering it and stay silent before it), `::the_cached_and_streaming_mixers_agree_on_a_multi_clip_timeline` (six clips walked through both mixers for a minute) | unit |
 | R3b | `crates/or_media/tests/software_decode.rs::an_audio_window_decoded_alone_matches_a_continuous_decode` (a 1600-frame window decoded alone, from a fresh decoder at each of 15 block boundaries, must match one continuous 4 s decode to within one 16-bit LSB; it drifted 1.16e-1 before the lead-in) | integration |
 | R3c | `crates/or_media/src/decoder.rs::audio_clipping_keeps_the_sample_that_straddles_the_range_start` (a range starting a third of a sample in keeps that sample), `crates/or_app_bridge/src/preview.rs::a_streamed_block_fills_its_first_frame_from_a_real_clip` (five block boundaries of a real AAC clip each mix a non-silent first frame) | unit, integration |
+| R8k | `crates/or_audio/src/lib.rs::automation_tests::a_gain_curve_moves_the_level_where_it_says` (a 0 → −6000 mdB → 0 curve over one second: unity at the start, half at the middle, unity at the end), `::a_gain_curve_multiplies_the_fader_instead_of_overriding_it` (a curve sitting at 0 dB is byte-identical to no curve at the same fader), `::a_pan_curve_moves_the_image_and_keeps_the_mono_sum` (a −10000 → +10000 pan silences the right at the start and nearly the left at the end), and `::a_curve_gives_the_same_samples_whatever_the_block_size` (**proven red** by dropping the block offset: `0.47202513 vs 0.5`) | unit |
 | R8a | `crates/or_cli/tests/semantic_cli.rs::headless_set_text_reaches_a_caption_past_the_first_page` (cue 120 of a 130-cue track is restyled) | integration |
 | R8j | `crates/or_app_bridge/src/preview.rs::an_audio_solo_silences_a_video_tracks_soundtrack` (a video clip with sound plus an audio track: before a solo one clip reaches the mix, after soloing the audio track none do and the picture is still one clip — proven red by restoring the audio-kind-only solo, `a soloed audio track must silence the video track's soundtrack; 1 clip(s) still reach the mix`) | unit |
 | R8h | `crates/or_app_bridge/src/preview.rs::a_muted_track_keeps_its_meter_row` (built through the real `load_program_from_session`: the track is listed with its clip, then muted the way the header does it — the clip leaves `audio_clips` and the track stays in `audio_tracks`; proven red by adding `&& render_track` to the push, `left: []`) and `::a_track_with_no_meter_still_gets_a_row` (two tracks with no meters must produce two rows reading silence — proven red against the `filter_map` that dropped them, `a track with no meter must still be listed, or the row disappears`) | unit |

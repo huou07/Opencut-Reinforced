@@ -3648,7 +3648,7 @@ mod desktop {
                     source_start: source_range.start(),
                     duration: clip.timeline_duration,
                     playback_rate: *playback_rate,
-                    settings: settings.audio,
+                    settings: settings.audio.clone(),
                     track_gain_millidecibels: track_mix.0,
                     track_pan_basis_points: track_mix.1,
                     track_id,
@@ -3715,7 +3715,7 @@ mod desktop {
                         source_start: source_range.start(),
                         duration: clip.timeline_duration,
                         playback_rate,
-                        settings: settings.audio,
+                        settings: settings.audio.clone(),
                         track_gain_millidecibels: track_mix.0,
                         track_pan_basis_points: track_mix.1,
                         track_id,
@@ -4697,7 +4697,7 @@ mod desktop {
         // disagree about the same clip.
         let mut stages = ClipDsp::default();
         for chunk in &mut cached.chunks {
-            stages.process(&mut chunk.samples, clip.settings);
+            stages.process(&mut chunk.samples, &clip.settings);
         }
         Ok(cached)
     }
@@ -5429,13 +5429,13 @@ mod desktop {
         // 250 ms chunk of a long track. The clone is paid once, on the first
         // chunk that clip contributes.
         if let Some(stages) = gates.get_mut(&clip.id) {
-            stages.process(samples, clip.settings);
+            stages.process(samples, &clip.settings);
             return;
         }
         gates
             .entry(clip.id.clone())
             .or_default()
-            .process(samples, clip.settings);
+            .process(samples, &clip.settings);
     }
 
     fn mix_audio_chunk(
@@ -5603,7 +5603,7 @@ mod desktop {
             }
             position_numerator += position_step;
         }
-        process_audio_clip(&mut resampled, clip_offset, clip.duration, clip.settings)
+        process_audio_clip(&mut resampled, clip_offset, clip.duration, &clip.settings)
             .map_err(|error| error.to_string())?;
         apply_track_mix(
             &mut resampled,

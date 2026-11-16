@@ -551,7 +551,7 @@ pub fn process_audio_clip(
     samples: &mut [f32],
     clip_offset: RationalTime,
     clip_duration: RationalTime,
-    settings: AudioSettings,
+    settings: &AudioSettings,
 ) -> Result<(), AudioProcessError> {
     if !samples.len().is_multiple_of(2) {
         return Err(AudioProcessError::IncompleteStereoFrame);
@@ -579,6 +579,12 @@ pub fn process_audio_clip(
     let fade_in = seconds(settings.fade_in);
     let fade_out = seconds(settings.fade_out);
 
+    // Automation is evaluated per sample, not per block: a 10 ms block at 48 kHz is
+    // 480 frames, and a level that steps once per block would audible-click on a
+    // fast move. The track carries its own easing, so the shape drawn in the panel
+    // is the shape the mixer produces.
+    let gain_automation = settings.gain_automation.as_ref();
+    let pan_automation = settings.pan_automation.as_ref();
     let (stereo_frames, _) = samples.as_chunks_mut::<2>();
     for (frame, stereo) in stereo_frames.iter_mut().enumerate() {
         let time = offset + frame as f64 / SAMPLE_RATE;
@@ -593,8 +599,24 @@ pub fn process_audio_clip(
             ((duration - time) / fade_out).clamp(0.0, 1.0) as f32
         };
         let level = gain * fade_in_gain * fade_out_gain;
-        stereo[0] *= level * left_pan;
-        stereo[1] *= level * right_pan;
+        // A fixed fader and a drawn curve multiply: the curve is a change over the
+        // fader, so lowering the clip still lowers the whole phrase.
+        let automation_level = gain_automation.map_or(1.0, |track| {
+            let millidecibels =
+                track.sample_at(frame_time(frame, clip_offset), settings.gain_millidecibels);
+            10.0_f32.powf(millidecibels as f32 / 20_000.0)
+        });
+        let (pan_left, pan_right) = pan_automation.map_or((left_pan, right_pan), |track| {
+            let basis_points = track.sample_at(
+                frame_time(frame, clip_offset),
+                i32::from(settings.pan_basis_points),
+            );
+            let pan = (basis_points as f32 / 10_000.0).clamp(-1.0, 1.0);
+            ((1.0 - pan).min(1.0), (1.0 + pan).min(1.0))
+        });
+        let level = level * automation_level;
+        stereo[0] *= level * pan_left;
+        stereo[1] *= level * pan_right;
     }
     Ok(())
 }
@@ -678,6 +700,21 @@ const GATE_CLOSE: f32 = 0.02;
 const GATE_OPEN: f32 = 0.004;
 /// Below this the reference would divide by a denormal.
 const MIN_LEVEL: f32 = 1.0e-6;
+
+/// The clip-relative time of one output frame, as the keyframe track samples it.
+///
+/// A keyframe's `at` is an offset from the clip start, so the frame index is added
+/// to the block's own offset inside the clip — not to the absolute source time,
+/// which would make a trimmed clip's curve start at the trim point. Getting this
+/// wrong restarts the curve at every block: the first version of this omitted
+/// `clip_offset` and a block-size lane caught it, `0.47202513 vs 0.5`.
+fn frame_time(frame: usize, clip_offset: RationalTime) -> RationalTime {
+    let samples = i64::try_from(frame).unwrap_or(i64::MAX);
+    RationalTime::new(samples, 48_000)
+        .ok()
+        .and_then(|advance| clip_offset.checked_add(advance).ok())
+        .unwrap_or(clip_offset)
+}
 
 fn seconds(time: RationalTime) -> f64 {
     time.numerator() as f64 / f64::from(time.denominator())
@@ -965,7 +1002,7 @@ mod tests {
             &mut samples,
             RationalTime::ZERO,
             time(4, 48_000),
-            AudioSettings {
+            &AudioSettings {
                 pan_basis_points: 10_000,
                 fade_in: time(1, 48_000),
                 fade_out: time(2, 48_000),
@@ -1083,7 +1120,7 @@ mod tests {
                 &mut [0.0; 3],
                 RationalTime::ZERO,
                 time(1, 1),
-                AudioSettings::DEFAULT,
+                &AudioSettings::DEFAULT,
             ),
             Err(AudioProcessError::IncompleteStereoFrame)
         );
@@ -1092,7 +1129,7 @@ mod tests {
                 &mut [0.0; 2],
                 RationalTime::ZERO,
                 time(1, 1),
-                AudioSettings {
+                &AudioSettings {
                     gain_millidecibels: 24_001,
                     ..AudioSettings::DEFAULT
                 },
@@ -1283,7 +1320,7 @@ pub struct Equalizer {
 
 impl Equalizer {
     /// Processes one stereo block at `settings`.
-    pub fn process(&mut self, samples: &mut [f32], settings: EqSettings) {
+    pub fn process(&mut self, samples: &mut [f32], settings: &EqSettings) {
         if !samples.len().is_multiple_of(2) {
             return;
         }
@@ -1294,7 +1331,7 @@ impl Equalizer {
             // control that lies.
             return;
         }
-        if self.applied != Some(settings) {
+        if self.applied.as_ref() != Some(settings) {
             let low = f32::from(settings.low_frequency_hz);
             let mid = f32::from(settings.mid_frequency_hz);
             let high = f32::from(settings.high_frequency_hz);
@@ -1315,7 +1352,7 @@ impl Equalizer {
                     0.7,
                 ),
             ];
-            self.applied = Some(settings);
+            self.applied = Some(*settings);
         }
         for stereo in samples.as_chunks_mut::<2>().0 {
             for (channel, sample) in stereo.iter_mut().enumerate() {
@@ -1348,11 +1385,11 @@ pub struct Compressor {
 impl Compressor {
     /// Processes one stereo block at `settings`, linking both channels to one
     /// detector so the stereo image does not shift when one side is louder.
-    pub fn process(&mut self, samples: &mut [f32], settings: CompressorSettings) {
+    pub fn process(&mut self, samples: &mut [f32], settings: &CompressorSettings) {
         if !samples.len().is_multiple_of(2) {
             return;
         }
-        if self.applied != Some(settings) {
+        if self.applied.as_ref() != Some(settings) {
             self.attack_coefficient = one_pole(
                 f32::from(settings.attack_milliseconds) / 1_000.0,
                 ENGINE_SAMPLE_RATE,
@@ -1365,7 +1402,7 @@ impl Compressor {
             // conventional width and the one that sounds like a compressor
             // rather than a limiter when the ratio is modest.
             self.knee_width_millidecibels = 6_000.0;
-            self.applied = Some(settings);
+            self.applied = Some(*settings);
             if self.envelope <= 0.0 {
                 self.envelope = 0.0;
             }
@@ -1455,7 +1492,7 @@ mod dsp_tests {
         let original = tone(440.0, 0.2);
         let mut processed = original.clone();
         let mut equalizer = Equalizer::default();
-        equalizer.process(&mut processed, EqSettings::DEFAULT);
+        equalizer.process(&mut processed, &EqSettings::DEFAULT);
         assert_eq!(processed, original, "a flat EQ must be the identity");
     }
 
@@ -1471,12 +1508,12 @@ mod dsp_tests {
         };
         let mut at_mid = tone(1_000.0, 0.5);
         let mut equalizer = Equalizer::default();
-        equalizer.process(&mut at_mid, settings);
+        equalizer.process(&mut at_mid, &settings);
         let lifted = settled_level_decibels(&at_mid, 0.1);
 
         let mut at_low = tone(100.0, 0.5);
         let mut equalizer = Equalizer::default();
-        equalizer.process(&mut at_low, settings);
+        equalizer.process(&mut at_low, &settings);
         let untouched = settled_level_decibels(&at_low, 0.1);
 
         let base = settled_level_decibels(&tone(1_000.0, 0.5), 0.1);
@@ -1509,9 +1546,9 @@ mod dsp_tests {
         };
         let base = settled_level_decibels(&tone(12_000.0, 0.5), 0.1);
         let mut up = tone(12_000.0, 0.5);
-        Equalizer::default().process(&mut up, boost);
+        Equalizer::default().process(&mut up, &boost);
         let mut down = tone(12_000.0, 0.5);
-        Equalizer::default().process(&mut down, cut);
+        Equalizer::default().process(&mut down, &cut);
         let lifted = settled_level_decibels(&up, 0.1) - base;
         let lowered = settled_level_decibels(&down, 0.1) - base;
         assert!(
@@ -1532,12 +1569,12 @@ mod dsp_tests {
         };
         let whole = tone(300.0, 0.2);
         let mut one_block = whole.clone();
-        Equalizer::default().process(&mut one_block, settings);
+        Equalizer::default().process(&mut one_block, &settings);
 
         let mut in_blocks = whole.clone();
         let mut equalizer = Equalizer::default();
         for block in in_blocks.chunks_mut(960) {
-            equalizer.process(block, settings);
+            equalizer.process(block, &settings);
         }
         let worst = one_block
             .iter()
@@ -1602,7 +1639,7 @@ mod dsp_tests {
         // so the reduction is 9 dB.
         let mut loud = square(100.0, 1.0, 1.0);
         let mut compressor = Compressor::default();
-        compressor.process(&mut loud, settings);
+        compressor.process(&mut loud, &settings);
         let reduced = settled_level_decibels(&loud, 0.2);
         assert!(
             (reduced - (-9.0)).abs() < 1.0,
@@ -1615,7 +1652,7 @@ mod dsp_tests {
         let mut quiet = square(100.0, 1.0, 0.0625);
         let before = settled_level_decibels(&quiet, 0.2);
         let mut compressor = Compressor::default();
-        compressor.process(&mut quiet, settings);
+        compressor.process(&mut quiet, &settings);
         let after = settled_level_decibels(&quiet, 0.2);
         assert!(
             (after - before).abs() < 0.5,
@@ -1636,7 +1673,7 @@ mod dsp_tests {
         };
         let mut loud = square(100.0, 1.0, 1.0);
         let mut compressor = Compressor::default();
-        compressor.process(&mut loud, settings);
+        compressor.process(&mut loud, &settings);
         let with_makeup = settled_peak_decibels(&loud, 0.2);
         assert!(
             with_makeup.abs() < 1.0,
@@ -1666,7 +1703,7 @@ mod dsp_tests {
                 .iter()
                 .fold(0.0_f32, |peak, stereo| peak.max(stereo[1].abs()));
         let mut compressor = Compressor::default();
-        compressor.process(&mut samples, settings);
+        compressor.process(&mut samples, &settings);
         let tail = &samples[samples.len() / 2..];
         let left = tail
             .iter()
@@ -1705,17 +1742,17 @@ pub struct ClipDsp {
 
 impl ClipDsp {
     /// Processes one stereo block at a clip's settings.
-    pub fn process(&mut self, samples: &mut [f32], settings: AudioSettings) {
+    pub fn process(&mut self, samples: &mut [f32], settings: &AudioSettings) {
         if settings.noise_reduction_decibels > 0 {
             self.gate
                 .process(samples, settings.noise_reduction_decibels);
         }
-        if let Some(eq) = settings.eq
+        if let Some(eq) = settings.eq.as_ref()
             && !eq.is_flat()
         {
             self.equalizer.process(samples, eq);
         }
-        if let Some(compressor) = settings.compressor {
+        if let Some(compressor) = settings.compressor.as_ref() {
             self.compressor.process(samples, compressor);
         }
     }
@@ -1785,7 +1822,7 @@ mod clip_dsp_tests {
             })
             .collect();
         let mut stages = ClipDsp::default();
-        stages.process(&mut through_chain, settings);
+        stages.process(&mut through_chain, &settings);
 
         // The same EQ with no compressor: if the chain ran the compressor first,
         // the two results would be equal to the compressed level rather than to
@@ -1803,7 +1840,7 @@ mod clip_dsp_tests {
         let mut stages = ClipDsp::default();
         stages.process(
             &mut eq_only,
-            AudioSettings {
+            &AudioSettings {
                 eq: settings.eq,
                 ..AudioSettings::DEFAULT
             },
@@ -1825,7 +1862,7 @@ mod clip_dsp_tests {
         // existed must sound exactly as it did.
         let original = square(0.2, 0.5);
         let mut processed = original.clone();
-        ClipDsp::default().process(&mut processed, AudioSettings::DEFAULT);
+        ClipDsp::default().process(&mut processed, &AudioSettings::DEFAULT);
         assert_eq!(processed, original);
     }
 
@@ -1845,12 +1882,12 @@ mod clip_dsp_tests {
         };
         let whole = square(0.4, 0.4);
         let mut one_block = whole.clone();
-        ClipDsp::default().process(&mut one_block, settings);
+        ClipDsp::default().process(&mut one_block, &settings);
 
         let mut in_blocks = whole.clone();
         let mut stages = ClipDsp::default();
         for block in in_blocks.chunks_mut(960) {
-            stages.process(block, settings);
+            stages.process(block, &settings);
         }
         let worst = one_block
             .iter()
@@ -1862,5 +1899,168 @@ mod clip_dsp_tests {
             worst < 1.0e-6,
             "block size must not change the chain's output; worst {worst}"
         );
+    }
+}
+
+#[cfg(test)]
+mod automation_tests {
+    use super::{ClipDsp, ENGINE_SAMPLE_RATE, process_audio_clip};
+    use or_core::{AudioSettings, Keyframe, KeyframeTrack, RationalTime};
+
+    fn tone(seconds: f32) -> Vec<f32> {
+        let frames = (ENGINE_SAMPLE_RATE * seconds) as usize;
+        (0..frames).flat_map(|_| [0.5_f32, 0.5]).collect()
+    }
+
+    fn track(points: &[(i64, i32)]) -> KeyframeTrack {
+        KeyframeTrack {
+            keyframes: points
+                .iter()
+                .map(|(numerator, value)| Keyframe {
+                    at: RationalTime::new(*numerator, 4).expect("time"),
+                    value: *value,
+                    easing: Default::default(),
+                })
+                .collect(),
+        }
+    }
+
+    /// A drawn gain curve is the level the samples get, sample by sample.
+    #[test]
+    fn a_gain_curve_moves_the_level_where_it_says() {
+        let mut samples = tone(1.0);
+        let mut settings = AudioSettings::DEFAULT;
+        settings.gain_millidecibels = 0;
+        // 0 dB at the clip start, -6000 mdB (half amplitude) by 0.5 s, back up.
+        settings.gain_automation = Some(track(&[(0, 0), (2, -6000), (4, 0)]));
+        process_audio_clip(
+            &mut samples,
+            RationalTime::ZERO,
+            RationalTime::new(1, 1).unwrap(),
+            &settings,
+        )
+        .expect("process");
+
+        let at = |second: f32| {
+            let index = ((ENGINE_SAMPLE_RATE * second) as usize) * 2;
+            (samples[index] * 2.0).abs()
+        };
+        // At the start and the end the curve is unity; in the middle it halves.
+        assert!(
+            (at(0.0) - 1.0).abs() < 0.02,
+            "start should be unity: {}",
+            at(0.0)
+        );
+        assert!(
+            (at(0.5) - 0.5).abs() < 0.02,
+            "the middle should be half: {}",
+            at(0.5)
+        );
+        assert!(
+            (at(0.99) - 1.0).abs() < 0.05,
+            "the end should be unity: {}",
+            at(0.99)
+        );
+    }
+
+    /// A curve multiplies the fader; it never replaces it.
+    #[test]
+    fn a_gain_curve_multiplies_the_fader_instead_of_overriding_it() {
+        let mut flat = tone(1.0);
+        let mut curve = tone(1.0);
+        let mut flat_settings = AudioSettings::DEFAULT;
+        flat_settings.gain_millidecibels = -6000;
+        let mut curve_settings = flat_settings.clone();
+        curve_settings.gain_automation = Some(track(&[(0, 0)]));
+        process_audio_clip(
+            &mut flat,
+            RationalTime::ZERO,
+            RationalTime::new(1, 1).unwrap(),
+            &flat_settings,
+        )
+        .expect("process");
+        process_audio_clip(
+            &mut curve,
+            RationalTime::ZERO,
+            RationalTime::new(1, 1).unwrap(),
+            &curve_settings,
+        )
+        .expect("process");
+        // A curve sitting at 0 dB adds nothing, so the two must match exactly.
+        for (left, right) in flat.iter().zip(&curve) {
+            assert!((left - right).abs() < 1e-6, "{left} vs {right}");
+        }
+    }
+
+    /// A pan curve pans without changing the sum of the two channels.
+    #[test]
+    fn a_pan_curve_moves_the_image_and_keeps_the_mono_sum() {
+        let mut samples = tone(1.0);
+        let mut settings = AudioSettings::DEFAULT;
+        settings.pan_automation = Some(track(&[(0, -10000), (4, 10000)]));
+        process_audio_clip(
+            &mut samples,
+            RationalTime::ZERO,
+            RationalTime::new(1, 1).unwrap(),
+            &settings,
+        )
+        .expect("process");
+        let left_at = |second: f32| {
+            let index = ((ENGINE_SAMPLE_RATE * second) as usize) * 2;
+            samples[index].abs()
+        };
+        let right_at = |second: f32| {
+            let index = ((ENGINE_SAMPLE_RATE * second) as usize) * 2 + 1;
+            samples[index].abs()
+        };
+        assert!(
+            right_at(0.0) < 1e-4,
+            "a hard left pan must silence the right at the start"
+        );
+        assert!(left_at(0.5) > 0.1, "the middle is not silent");
+        // The curve reaches +10000 at 1.0 s, and the clip's last sample is at
+        // 0.99998 s, so the left channel is near-silent rather than exactly zero.
+        assert!(
+            left_at(0.99) < 0.02,
+            "a hard right pan must nearly silence the left at the end: {}",
+            left_at(0.99)
+        );
+    }
+
+    /// Automation is evaluated per sample, so the level is invariant to block size.
+    #[test]
+    fn a_curve_gives_the_same_samples_whatever_the_block_size() {
+        let points = [(0, 0), (1, -9000), (3, 3000), (4, 0)];
+        let mut whole = tone(1.0);
+        let mut settings = AudioSettings::DEFAULT;
+        settings.gain_automation = Some(track(&points));
+        settings.pan_automation = Some(track(&[(0, 0), (2, 8000), (4, 0)]));
+        process_audio_clip(
+            &mut whole,
+            RationalTime::ZERO,
+            RationalTime::new(1, 1).unwrap(),
+            &settings,
+        )
+        .expect("process");
+        // 480-frame blocks, the size of a 10 ms mix block.
+        let mut blocked = tone(1.0);
+        let frames = blocked.len() / 2;
+        for start in (0..frames).step_by(480) {
+            let end = (start + 480).min(frames);
+            let mut block: Vec<f32> = blocked[start * 2..end * 2].to_vec();
+            let offset = RationalTime::new(i64::try_from(start).unwrap(), 48_000).unwrap();
+            process_audio_clip(
+                &mut block,
+                offset,
+                RationalTime::new(1, 1).unwrap(),
+                &settings,
+            )
+            .expect("process");
+            blocked[start * 2..end * 2].copy_from_slice(&block);
+        }
+        for (left, right) in whole.iter().zip(&blocked) {
+            assert!((left - right).abs() < 1e-5, "{left} vs {right}");
+        }
+        let _ = ClipDsp::default();
     }
 }

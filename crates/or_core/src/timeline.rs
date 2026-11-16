@@ -2011,7 +2011,7 @@ impl ClipAnimation {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AudioSettings {
     pub gain_millidecibels: i32,
@@ -2032,6 +2032,18 @@ pub struct AudioSettings {
     /// A compressor, or `None` for an uncompressed signal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compressor: Option<CompressorSettings>,
+    /// Clip gain over time, in millidecibels, or `None` for the fixed fader.
+    ///
+    /// Automation is a *change over the fader*, not a replacement for it: the
+    /// track fader and the clip's own gain still apply, so a person can lower a
+    /// whole track without flattening the shape they drew on one clip. Omitted
+    /// when absent so a project written before automation opens with the fader it
+    /// had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gain_automation: Option<KeyframeTrack>,
+    /// Clip pan over time, in basis points, or `None` for the fixed pan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pan_automation: Option<KeyframeTrack>,
 }
 
 /// A three-band EQ: low shelf, peaking mid, high shelf.
@@ -2131,9 +2143,11 @@ impl AudioSettings {
         noise_reduction_decibels: 0,
         eq: None,
         compressor: None,
+        gain_automation: None,
+        pan_automation: None,
     };
 
-    fn is_valid_for_duration(self, duration: RationalTime) -> bool {
+    fn is_valid_for_duration(&self, duration: RationalTime) -> bool {
         (MIN_AUDIO_GAIN_MILLIDECIBELS..=MAX_AUDIO_GAIN_MILLIDECIBELS)
             .contains(&self.gain_millidecibels)
             && (-10_000..=10_000).contains(&self.pan_basis_points)

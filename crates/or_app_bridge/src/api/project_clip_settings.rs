@@ -358,8 +358,8 @@ impl ProjectHostHandle {
             Err(error) => return action_error(error),
         };
         let existing_audio = match &clip.settings {
-            ClipSettings::Audio(existing) => *existing,
-            ClipSettings::Visual(existing) => existing.audio,
+            ClipSettings::Audio(existing) => existing.clone(),
+            ClipSettings::Visual(existing) => existing.audio.clone(),
         };
         let audio = AudioSettings {
             gain_millidecibels: settings.gain_millidecibels,

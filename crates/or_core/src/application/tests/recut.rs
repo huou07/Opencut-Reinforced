@@ -41,7 +41,7 @@ fn audio_settings(clip: &TimelineClip) -> AudioSettings {
     let ClipSettings::Audio(audio) = clip.settings() else {
         panic!("an audio clip carries audio settings");
     };
-    *audio
+    audio.clone()
 }
 
 /// The opacity keyframe times of one clip, in seconds from its own start.

@@ -2539,7 +2539,7 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
             .unwrap_or_else(|| rational_time_view(RationalTime::ZERO)),
         update_transition_in: false,
         update_transition_out: false,
-        audio: Some(audio_settings_view(settings.audio)),
+        audio: Some(audio_settings_view(settings.audio.clone())),
     }
 }
 
@@ -3339,7 +3339,7 @@ mod tests {
             Some(audio_settings_view(AudioSettings::DEFAULT)),
             "a visual view carries the clip's own sound",
         );
-        let audio_view = audio_settings_view(audio);
+        let audio_view = audio_settings_view(audio.clone());
         assert_eq!(audio_view.gain_millidecibels, -6_250);
         assert_eq!(audio_view.pan_basis_points, -3_750);
         assert_eq!(audio_view.fade_in, rational_time_view(audio.fade_in));
