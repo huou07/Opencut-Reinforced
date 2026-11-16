@@ -129,7 +129,10 @@ the block deadline, the lookup complexity and the evidence required to claim it.
   reading it**: they see a track clipping, lower its fader, and then need the
   number to stop describing the moment they already fixed. A reset MUST forget
   every hold while keeping the track list, and the control MUST be absent rather
-  than present and inert when there is no session to reset against.
+  than present and inert when there is no session to reset against. A test of a
+  reset MUST require a **live reading first** and MUST NOT accept silence as its
+  evidence: a clip allowed to play to its end also reads silence, so a reset
+  asserted against `Silent` alone passes without ever being used.
 - **R8e** A seek into a clip MUST prime every stage that carries state, not only
   the gate. An EQ or a compressor starting cold mid-clip clicks exactly where the
   gate would have.
