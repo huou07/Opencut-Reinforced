@@ -76,13 +76,35 @@ run what three attempts at editing assertions had not.
 
 ## Gates
 
-| Gate | Result |
-|---|---|
-| `flutter test` | **679 passed / 0 failed** (was 677 / 2) |
-| `flutter analyze` | clean |
-| `cargo build --workspace` | 0 errors |
-| `cargo fmt --all -- --check` | clean |
-| `check-repo.sh` | PASS (1 270 files) |
+| Gate | macOS | Debian | Windows |
+|---|---|---|---|
+| `flutter test` | **679 passed / 0 failed** | **674 passed / 5 skipped** | **670 passed / 9 skipped** |
+| `flutter analyze` | clean | clean | clean |
+| `cargo test --workspace` | **1 227 passed / 0 failed / 35 ignored** | — | — |
+| `cargo fmt --all -- --check` | clean | — | — |
+| `check-repo.sh` | PASS (1 270 files) | — | — |
+
+The skipped counts differ per host for the existing platform-conditional lanes
+(symlinks, the macOS `say` voice, the file picker); nothing new is skipped.
+
+**The TRANSFORM heading needed the same scroll.** The first version of this fix
+still asserted `find.text('TRANSFORM')` before scrolling, and it passed on macOS
+while failing on Debian: the fold depends on the host's font metrics, so a heading
+that is built at 1280x800 on one host is not built on another. Scrolling first and
+asserting after removes the assumption rather than recording it.
+
+## A patch that silently did not apply
+
+The first commit of this fix (`31bda664`) still contained a debug `print` and a
+hardcoded `inspectorPosition.jumpTo(300)`: the `python` replacement meant to swap
+them for `_scrollInspectorTo` did not match the file's text and reported success
+anyway, because it was written without an `assert` on the replacement count. The
+committed test therefore passed on macOS by luck and failed on Debian.
+
+Two lessons, both cheap to apply: **assert that a scripted edit changed
+something** (`assert s.count(old) == 1` before `replace`), and **run the suite on a
+second host before believing a UI lane** — a layout assumption that holds on one
+font stack is not a fact about the product.
 
 ## Incident recorded: a wrong stash was popped
 
