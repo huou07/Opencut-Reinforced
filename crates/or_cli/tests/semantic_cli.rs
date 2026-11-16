@@ -1,6 +1,6 @@
 use or_core::{
-    ApplicationRequest, ApplicationResponse, ClipId, ClipSettings, CommandEnvelope, JobId,
-    JobState, KeyframeEasing, MarkerId, MediaId, MotionMaterializeRequest,
+    ApplicationRequest, ApplicationResponse, CURRENT_PROJECT_SCHEMA_VERSION, ClipId, ClipSettings,
+    CommandEnvelope, JobId, JobState, KeyframeEasing, MarkerId, MediaId, MotionMaterializeRequest,
     MotionMaterializeResponse, ProjectDocument, ProjectFileSession, ProjectRevision,
     ProjectSession, QueryResult, RationalTime, SequenceCanvas, TrackId, TrackKind,
     TranscriptionJobView, TranscriptionProposalView, TranscriptionRequest, TranscriptionResponse,
@@ -625,7 +625,10 @@ fn headless_media_commands_import_page_remove_and_save() {
         2
     );
     let saved_bytes: Value = serde_json::from_slice(&fs::read(&project_path).unwrap()).unwrap();
-    assert_eq!(saved_bytes["schema_version"], 11);
+    assert_eq!(
+        saved_bytes["schema_version"],
+        CURRENT_PROJECT_SCHEMA_VERSION
+    );
 
     let mut first_page_args = path_args(
         &["media", "list"],
@@ -1681,7 +1684,10 @@ fn headless_timeline_cli_uses_commands_saves_the_current_schema_and_keeps_exact_
     assert_eq!(page["timeline_clip_page_v2"]["next_offset"], 1);
 
     let saved_bytes: Value = serde_json::from_slice(&fs::read(&project_path).unwrap()).unwrap();
-    assert_eq!(saved_bytes["schema_version"], 11);
+    assert_eq!(
+        saved_bytes["schema_version"],
+        CURRENT_PROJECT_SCHEMA_VERSION
+    );
     let saved = load_project_file(&project_path).unwrap();
     assert_eq!(saved.revision(), ProjectRevision::new(6));
     assert_eq!(saved.timeline().tracks()[0].clips().len(), 2);
@@ -2134,7 +2140,7 @@ fn headless_advanced_timeline_cli_uses_absolute_times_and_saves_the_current_sche
     );
     assert_eq!(
         serde_json::from_slice::<Value>(&fs::read(&project_path).unwrap()).unwrap()["schema_version"],
-        11
+        CURRENT_PROJECT_SCHEMA_VERSION
     );
 }
 
