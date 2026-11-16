@@ -80,5 +80,8 @@ is for.
 - There is no per-parade split (separate R/G/B waveforms) and no RGB parade or
   false colour. The three scopes answer the three questions the panel needs; a
   parade is the next control, not a correction.
-- The journey ran on macOS. Debian and Windows runs belong to the three-host sync
-  that follows this commit.
+- The journey ran on **macOS, Debian and Windows**. On Windows the Task Scheduler
+  had been refusing to start any task for a day (`Queued`, `Last result: 0`, no
+  log); the host recovered, and `scopes-panel.json` then reported
+  `RESULT: OR_UI=PASS` with all twenty steps, so the panel is verified in a real
+  desktop session there rather than inferred.
