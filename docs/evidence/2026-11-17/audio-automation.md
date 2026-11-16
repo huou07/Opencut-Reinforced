@@ -119,4 +119,15 @@ than a clone inside the loop.
 - The inspector has no curve editor for audio yet: the CLI writes and reads the
   curve, and the saved project round-trips it, but a person cannot draw it in the
   panel. That is a UI gap, not a mixer gap, and it is recorded in the matrix.
-- No Debian or Windows run of this slice yet.
+## Three hosts
+
+| Host | `or_audio` | `or_core` | whole workspace |
+|---|---|---|---|
+| macOS M5 | 46 passed | 571 passed | **1 227 passed / 0 failed / 35 ignored** |
+| Debian i5-13500T | 45 passed | 571 passed | — |
+| Windows Core 5 120U | — | — | **1 206 passed / 0 failed / 35 ignored**, log's first line `a4661613` |
+
+Debian reports one fewer `or_audio` test than macOS, which is an existing
+platform-conditional lane rather than a gap. The Windows log's first line was read
+before the count was accepted: an earlier round recorded a gate whose log named a
+revision the host was not on.
