@@ -3364,31 +3364,67 @@ mod desktop {
                 TrackKind::Video | TrackKind::Text | TrackKind::Caption
             ) && track.state.solo()
         });
+        // A solo groups the tracks that compete for the same output, and a video
+        // track's soundtrack competes with the audio tracks: both reach the mix.
+        // Counting only audio-kind tracks let a soloed audio track play beside a
+        // video clip's sound, so the isolation a person asked for was partial.
+        // Decided from the tracks that can carry sound, which needs each track's
+        // clips, so they are read once here and reused below.
+        let mut track_clips = Vec::with_capacity(tracks.len());
+        for track in &tracks {
+            track_clips.push(list_clips(key, track, &mut query_request)?);
+        }
+        let carries_sound: Vec<bool> = tracks
+            .iter()
+            .zip(&track_clips)
+            .map(|(track, clips)| {
+                track.kind == TrackKind::Audio
+                    || clips
+                        .iter()
+                        .any(|clip| clip_carries_sound(clip, &media_with_audio))
+            })
+            .collect();
         let has_audio_solo = tracks
             .iter()
-            .any(|track| track.kind == TrackKind::Audio && track.state.solo());
-        for track in tracks {
-            let render_track = match track.kind {
-                TrackKind::Audio => !track.state.muted() && (!has_audio_solo || track.state.solo()),
-                TrackKind::Video | TrackKind::Text | TrackKind::Caption => {
-                    track.state.visible() && (!has_visual_solo || track.state.solo())
-                }
+            .zip(&carries_sound)
+            .any(|(track, carries)| *carries && track.state.solo());
+        for (index, track) in tracks.into_iter().enumerate() {
+            let fires = match track.kind {
+                TrackKind::Audio => !track.state.muted(),
+                TrackKind::Video | TrackKind::Text | TrackKind::Caption => track.state.visible(),
             };
+            // Two solos, because a track can be heard and seen and the two
+            // questions are answered separately: the picture solo decides what is
+            // drawn, the audio solo decides what reaches the mix.
+            //
+            // A track is only subject to a solo it can answer. An audio track has
+            // no picture, so a visual solo must not hide it — writing this as
+            // `matches!(visual kinds) && (...)` made every audio track
+            // `render_track = false`, which sent it down the sound-only path and
+            // dropped it from the mix entirely.
+            let obeys_visual_solo = matches!(
+                track.kind,
+                TrackKind::Video | TrackKind::Text | TrackKind::Caption
+            );
+            let visual_solo_holds = !obeys_visual_solo || !has_visual_solo || track.state.solo();
+            let audio_solo_holds = !carries_sound[index] || !has_audio_solo || track.state.solo();
+            let render_track = fires && visual_solo_holds;
+            // Two questions, two answers. `render_track` decides whether the track
+            // contributes a picture; `render_audio` decides whether it reaches the
+            // mix. Collapsing them into one flag is what made an audio solo hide a
+            // video track's picture, and what made a muted track lose its audio
+            // while its frames still drew.
+            let render_audio = fires && audio_solo_holds;
             // A track is metered when it can put sound into the mix, and a video
             // track's own soundtrack counts. The mixer pushes an `AudioClip` for
             // one, so a list of audio-kind tracks alone would mix a track whose
             // row the panel never draws — and a project whose only sound is a
             // video clip's own would read "No audio has played yet" while it was
             // audible.
-            let clips = list_clips(key, &track, &mut query_request)?;
-            let carries_audio = track.kind == TrackKind::Audio
-                || clips
-                    .iter()
-                    .any(|clip| clip_carries_sound(clip, &media_with_audio));
-            if carries_audio {
+            if carries_sound[index] {
                 audio_tracks.push(track.track_id);
             }
-            for clip in clips {
+            for clip in std::mem::take(&mut track_clips[index]) {
                 add_clip(
                     track.track_id,
                     (
@@ -3401,6 +3437,7 @@ mod desktop {
                     &mut audio_clips,
                     track.kind,
                     render_track,
+                    render_audio,
                     clip,
                     &media_sources,
                     &media_dimensions,
@@ -3490,6 +3527,7 @@ mod desktop {
         audio_clips: &mut Vec<AudioClip>,
         track_kind: TrackKind,
         render_track: bool,
+        render_audio: bool,
         clip: TimelineClipState,
         sources: &HashMap<MediaId, MediaSourceRef>,
         media_dimensions: &HashMap<MediaId, (u32, u32)>,
@@ -3502,7 +3540,40 @@ mod desktop {
             .checked_add(clip.timeline_duration)
             .map_err(|error| PreviewError::new("INVALID_TIMELINE_TIME", error.to_string()))?;
         *content_end = Some(content_end.map_or(end, |current| current.max(end)));
+        if !render_track && !render_audio {
+            return Ok(());
+        }
         if !render_track {
+            // The picture is off but the track can still be heard: a video track
+            // with its sound unmuted still reaches the mix. Only the soundtrack
+            // matters here, and it follows the same rule as the arm below, so the
+            // reversed-clip decision lives in one place.
+            if let ClipContent::Media {
+                media_id,
+                source_range,
+                playback_rate,
+                reversed,
+                ..
+            } = &clip.content
+                && track_kind == TrackKind::Video
+                && let ClipSettings::Visual(settings) = &clip.settings
+                && !*reversed
+                && media_with_audio.contains(media_id)
+                && let Some(source) = sources.get(media_id)
+            {
+                audio_clips.push(AudioClip {
+                    id: clip.clip_id.to_string(),
+                    source: source.clone(),
+                    timeline_start: clip.timeline_start,
+                    source_start: source_range.start(),
+                    duration: clip.timeline_duration,
+                    playback_rate: *playback_rate,
+                    settings: settings.audio,
+                    track_gain_millidecibels: track_mix.0,
+                    track_pan_basis_points: track_mix.1,
+                    track_id,
+                });
+            }
             return Ok(());
         }
         match (track_kind, clip.content, clip.settings) {
@@ -3555,7 +3626,7 @@ mod desktop {
                 // (owner decision, 2026-11-15, option 3). The clip keeps its
                 // content and its audio settings, so playing forwards again
                 // restores the soundtrack untouched.
-                if !reversed && media_with_audio.contains(&media_id) {
+                if render_audio && !reversed && media_with_audio.contains(&media_id) {
                     audio_clips.push(AudioClip {
                         id: clip.clip_id.to_string(),
                         source,
@@ -6377,7 +6448,6 @@ mod desktop {
             );
         }
 
-        #[test]
         /// Two tracks under full scale can still sum over it, and only the
         /// master reading says so.
         ///
@@ -6513,6 +6583,94 @@ mod desktop {
                 muted.audio_tracks,
                 vec![track],
                 "a muted track must keep its meter row, or a person cannot tell muted from deleted"
+            );
+        }
+
+        /// An audio solo silences a video track's soundtrack too.
+        ///
+        /// Both reach the same output, so a solo that counted only
+        /// `TrackKind::Audio` left the video clip's sound playing under a soloed
+        /// voice: the isolation a person asked for was partial, and nothing on
+        /// screen said so.
+        #[test]
+        fn an_audio_solo_silences_a_video_tracks_soundtrack() {
+            let media = r#"{"id":"00000043-2222-4222-8222-222222222222","source":{"kind":"local_file","uri":"file:///fixture-solo.mp4"},"metadata":{"format_names":["mp4"],"duration":{"numerator":4,"denominator":1},"file_size_bytes":4096,"streams":[{"kind":"video","metadata":{"index":0,"codec_name":"h264","width":16,"height":16,"pixel_format":"yuv420p","average_frame_rate":{"numerator":30,"denominator":1},"duration":{"numerator":4,"denominator":1}}},{"kind":"audio","metadata":{"index":1,"codec_name":"aac","sample_rate":48000,"channels":2,"channel_layout":"stereo","duration":{"numerator":4,"denominator":1}}}]}}"#;
+            let project = decode_project(&format!(r#"{{"format":"opencut-reinforced-project","schema_version":7,"project":{{"id":"01234567-89ab-4def-8123-456789abcdff","revision":0,"name":"Solo","media":[{media}],"timeline":{{"tracks":[],"markers":[],"sequence_frame_rate":{{"numerator":30,"denominator":1}}}}}}}}"#)).unwrap();
+            let mut session = ProjectSession::open(project);
+            let video_track = or_core::TrackId::generate();
+            session
+                .execute_command(or_core::CommandEnvelope::add_timeline_track(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    video_track,
+                    TrackKind::Video,
+                ))
+                .unwrap();
+            session
+                .execute_command(or_core::CommandEnvelope::insert_timeline_clip(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    or_core::ClipId::generate(),
+                    video_track,
+                    session.project().media_items()[0].id(),
+                    RationalTime::ZERO,
+                    TimeRange::new(RationalTime::ZERO, RationalTime::new(2, 1).unwrap()).unwrap(),
+                ))
+                .unwrap();
+            let voice_track = or_core::TrackId::generate();
+            session
+                .execute_command(or_core::CommandEnvelope::add_timeline_track(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    voice_track,
+                    TrackKind::Audio,
+                ))
+                .unwrap();
+
+            // Before any solo both reach the mix.
+            let both = load_program_from_session(&session, None).unwrap();
+            assert_eq!(both.audio_clips.len(), 1, "the video soundtrack is mixed");
+
+            // Solo the voice track: the video track's own sound must go quiet.
+            let video_state = session.project().timeline().tracks()[0].state();
+            let voice_state = session.project().timeline().tracks()[1].state();
+            session
+                .execute_command(or_core::CommandEnvelope::set_timeline_track_state(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    video_track,
+                    video_state,
+                ))
+                .unwrap();
+            session
+                .execute_command(or_core::CommandEnvelope::set_timeline_track_state(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    voice_track,
+                    or_core::TrackState::new(
+                        voice_state.locked(),
+                        voice_state.visible(),
+                        false,
+                        true,
+                    ),
+                ))
+                .unwrap();
+
+            let soloed = load_program_from_session(&session, None).unwrap();
+            assert!(
+                soloed.audio_clips.is_empty(),
+                "a soloed audio track must silence the video track's soundtrack; {} clip(s) still reach the mix",
+                soloed.audio_clips.len()
+            );
+            assert_eq!(
+                soloed.video_clips.len(),
+                1,
+                "an audio solo must not hide the picture"
             );
         }
 
@@ -6732,7 +6890,7 @@ mod desktop {
                 let mut levels = std::collections::HashMap::new();
                 mix_audio_window_cached(
                     &mut block,
-                    &[clip.clone()],
+                    std::slice::from_ref(&clip),
                     &[cached],
                     RationalTime::ZERO,
                     &mut levels,
@@ -6754,6 +6912,7 @@ mod desktop {
             );
         }
 
+        #[test]
         fn a_track_fader_and_pan_change_the_mix() {
             let build = |gain_millidecibels: i32, pan_basis_points: i16| {
                 let frames = AUDIO_SAMPLE_RATE as usize;

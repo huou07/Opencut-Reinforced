@@ -187,7 +187,6 @@ fn preview_bridge_error(error: PreviewError) -> ProjectBridgeError {
 
 #[cfg(test)]
 mod scope_payload_tests {
-    use super::*;
     use crate::api::views::PreviewScopesView;
 
     /// What one snapshot's scope payload costs, so a decision about it is made
