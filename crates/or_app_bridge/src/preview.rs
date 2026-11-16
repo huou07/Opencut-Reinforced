@@ -19,6 +19,13 @@ pub(crate) struct PreviewSnapshot {
     /// Carried as a view for the same reason the scopes are: a renderer or audio
     /// type in the snapshot makes the code generator bind an opaque handle.
     pub track_levels: Vec<crate::api::views::TrackLevelView>,
+    /// The held level of the summed output every track feeds.
+    ///
+    /// Every track meter can read under full scale while the sum clips: two
+    /// tracks at -6 dBFS are each fine and their sum is over 0. Without this
+    /// reading the first evidence of that is a distorted export, which is what
+    /// shipped before it existed.
+    pub master_levels: Option<crate::api::views::TrackLevelView>,
 }
 
 #[derive(Debug)]
@@ -549,9 +556,11 @@ mod desktop {
         /// `Meter::reset` present and unreachable.
         pub fn reset_meters(&self) -> Result<PreviewSnapshot, PreviewError> {
             let meters = Arc::clone(&lock(&self.state).track_meters);
+            let master = Arc::clone(&lock(&self.state).master_meter);
             for meter in lock(&meters).values_mut() {
                 meter.reset();
             }
+            lock(&master).reset();
             Ok(self.snapshot())
         }
 
@@ -694,6 +703,7 @@ mod desktop {
                 )
             };
             let meters = Arc::clone(&lock(&self.state).track_meters);
+            let master_meter = Arc::clone(&lock(&self.state).master_meter);
             let (audio_playback, audio_error) =
                 if !start_audio || program.audio_clips.is_empty() || speed != RationalRate::ONE {
                     (None, None)
@@ -703,6 +713,7 @@ mod desktop {
                         origin,
                         self.render_resources.budgets.clone(),
                         Arc::clone(&meters),
+                        Arc::clone(&master_meter),
                     )
                 };
             let mut state = lock(&self.state);
@@ -946,6 +957,7 @@ mod desktop {
                 // has, and a person who fixed a clipped track would keep seeing
                 // the old red.
                 lock(&state.track_meters).clear();
+                lock(&state.master_meter).reset();
                 state.track_order = {
                     let mut seen = Vec::new();
                     for clip in &program.audio_clips {
@@ -1079,12 +1091,14 @@ mod desktop {
             }
             if frame.start_audio_after_registration {
                 let meters = Arc::clone(&lock(&self.state).track_meters);
+                let master_meter = Arc::clone(&lock(&self.state).master_meter);
                 let origin = lock(&self.state).transport.snapshot().position;
                 let (audio_playback, audio_error) = start_audio_playback(
                     Arc::clone(&frame.program),
                     origin,
                     self.render_resources.budgets.clone(),
                     Arc::clone(&meters),
+                    Arc::clone(&master_meter),
                 );
                 let mut state = lock(&self.state);
                 if state.transport.snapshot().playing && state.audio_playback.is_none() {
@@ -2179,6 +2193,9 @@ mod desktop {
         /// The tracks the meters should be reported for, in timeline order, so
         /// the panel can draw a row per track even before it has carried audio.
         track_order: Vec<or_core::TrackId>,
+        /// The meter for the summed output: what the device plays and what the
+        /// encoder writes, rather than what any one track contributed.
+        master_meter: Arc<std::sync::Mutex<Meter>>,
     }
 
     impl Default for SessionState {
@@ -2196,6 +2213,7 @@ mod desktop {
                 scopes: None,
                 track_meters: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
                 track_order: Vec::new(),
+                master_meter: Arc::new(std::sync::Mutex::new(Meter::new())),
             }
         }
     }
@@ -2230,6 +2248,15 @@ mod desktop {
                             })
                         })
                         .collect()
+                },
+                master_levels: {
+                    let meter = lock(&self.master_meter);
+                    Some(crate::api::views::TrackLevelView {
+                        track_id: String::new(),
+                        peak_db: meter.hold_peak_db(),
+                        rms_db: meter.hold_rms_db(),
+                        clipped_samples: meter.clipped_samples(),
+                    })
                 },
             }
         }
@@ -4554,6 +4581,11 @@ mod desktop {
         Ok(())
     }
 
+    /// Folds one block of the summed output into the master meter.
+    fn observe_master_level(master: &Arc<std::sync::Mutex<Meter>>, samples: &[f32]) {
+        lock(master).observe(samples);
+    }
+
     /// Folds one block's per-track levels into the held meters.
     ///
     /// A meter holds rather than reports: the block that clipped is over before
@@ -4698,6 +4730,7 @@ mod desktop {
             origin: RationalTime,
             budgets: RuntimeBudgets,
             meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>>,
+            master_meter: Arc<std::sync::Mutex<Meter>>,
         ) -> Result<Self, PreviewError> {
             if !*FFMPEG_LICENSE_OK.get_or_init(or_media::verify_ffmpeg_runtime) {
                 return Err(PreviewError::new(
@@ -4738,6 +4771,7 @@ mod desktop {
                         &thread_error,
                         ready_sender,
                         meters,
+                        master_meter,
                     )
                 })
                 .map_err(|error| PreviewError::new("AUDIO_WORKER_FAILED", error.to_string()))?;
@@ -4808,8 +4842,9 @@ mod desktop {
         origin: RationalTime,
         budgets: RuntimeBudgets,
         meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>>,
+        master_meter: Arc<std::sync::Mutex<Meter>>,
     ) -> (Option<AudioPlayback>, Option<String>) {
-        match AudioPlayback::start(program, origin, budgets, meters) {
+        match AudioPlayback::start(program, origin, budgets, meters, master_meter) {
             Ok(audio) => (Some(audio), None),
             Err(error) => (None, Some(error.message)),
         }
@@ -4943,6 +4978,7 @@ mod desktop {
         error: &Mutex<Option<String>>,
         ready: mpsc::SyncSender<()>,
         meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>>,
+        master_meter: Arc<std::sync::Mutex<Meter>>,
     ) {
         let Some(content_end) = content_end else {
             let _ = ready.send(());
@@ -5008,6 +5044,12 @@ mod desktop {
             ) {
                 set_audio_error(error, &message);
             }
+            // Measured BEFORE the clamp: the sum that goes over full scale is
+            // exactly what a person needs to see, and a level taken after
+            // clamping would read 0 dBFS with no way to tell a signal that
+            // touched the ceiling from one that went through it. A non-finite
+            // sample is a mixer bug; it is measured as it is and zeroed below.
+            observe_master_level(&master_meter, &samples);
             for sample in &mut samples {
                 *sample = if sample.is_finite() {
                     sample.clamp(-1.0, 1.0)
@@ -6288,6 +6330,79 @@ mod desktop {
         }
 
         #[test]
+        /// Two tracks under full scale can still sum over it, and only the
+        /// master reading says so.
+        ///
+        /// This is the defect the master meter exists for: before it, every row
+        /// read fine and the export was distorted with nothing to point at.
+        #[test]
+        fn a_master_reading_reports_a_sum_that_clips_when_every_track_is_fine() {
+            let frames = AUDIO_SAMPLE_RATE as usize;
+            let make = |id: &str, amplitude: f32| {
+                let track_id = or_core::TrackId::generate();
+                (
+                    AudioClip {
+                        id: id.to_owned(),
+                        source: MediaSourceRef::local_file("file:///tmp/or-preview-master.wav")
+                            .unwrap(),
+                        timeline_start: RationalTime::ZERO,
+                        source_start: RationalTime::ZERO,
+                        duration: RationalTime::new(1, 1).unwrap(),
+                        playback_rate: RationalRate::new(1, 1).unwrap(),
+                        settings: AudioSettings::DEFAULT,
+                        track_gain_millidecibels: 0,
+                        track_pan_basis_points: 0,
+                        track_id,
+                    },
+                    CachedAudioClip {
+                        chunks: vec![CachedAudioChunk {
+                            timestamp: RationalTime::ZERO,
+                            end: RationalTime::new(1, 1).unwrap(),
+                            samples: vec![amplitude; frames * 2],
+                        }],
+                    },
+                    track_id,
+                )
+            };
+            // Each track sits at -6 dBFS. Two of them sum to +0 dBFS with no
+            // headroom, and any third harmonic detail goes past it.
+            let (first, first_cache, first_track) = make("first", 0.5);
+            let (second, second_cache, second_track) = make("second", 0.5);
+            let mut block = vec![0.0_f32; frames * 2];
+            let mut levels = std::collections::HashMap::new();
+            mix_audio_window_cached(
+                &mut block,
+                &[first, second],
+                &[first_cache, second_cache],
+                RationalTime::ZERO,
+                &mut levels,
+            )
+            .expect("mix");
+
+            for (name, track) in [("first", first_track), ("second", second_track)] {
+                let level = levels.get(&track).copied().expect("tracked");
+                assert!(
+                    (level.peak_db - (-6.02)).abs() < 0.2,
+                    "track {name} must read -6 dBFS, got {}",
+                    level.peak_db
+                );
+                assert_eq!(
+                    level.clipped_samples, 0,
+                    "track {name} must not report clipping"
+                );
+            }
+
+            let master: Arc<std::sync::Mutex<Meter>> =
+                Arc::new(std::sync::Mutex::new(Meter::new()));
+            observe_master_level(&master, &block);
+            let held = master.lock().expect("the master");
+            assert!(
+                held.hold_peak_db() >= -0.01,
+                "the sum of two -6 dBFS tracks must reach full scale, got {}",
+                held.hold_peak_db()
+            );
+        }
+
         /// A reset must clear every track's hold, and nothing else.
         ///
         /// The panel says "since the last reset", so a reset that did nothing, or

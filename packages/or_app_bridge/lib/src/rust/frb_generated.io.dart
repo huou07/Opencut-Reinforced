@@ -138,6 +138,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SequenceCanvasView dco_decode_box_autoadd_sequence_canvas_view(dynamic raw);
 
   @protected
+  TrackLevelView dco_decode_box_autoadd_track_level_view(dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
@@ -419,6 +422,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SequenceCanvasView? dco_decode_opt_box_autoadd_sequence_canvas_view(
     dynamic raw,
   );
+
+  @protected
+  TrackLevelView? dco_decode_opt_box_autoadd_track_level_view(dynamic raw);
 
   @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
@@ -769,6 +775,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SequenceCanvasView sse_decode_box_autoadd_sequence_canvas_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TrackLevelView sse_decode_box_autoadd_track_level_view(
     SseDeserializer deserializer,
   );
 
@@ -1128,6 +1139,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SequenceCanvasView? sse_decode_opt_box_autoadd_sequence_canvas_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TrackLevelView? sse_decode_opt_box_autoadd_track_level_view(
     SseDeserializer deserializer,
   );
 
@@ -1556,6 +1572,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_sequence_canvas_view(
     SequenceCanvasView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_track_level_view(
+    TrackLevelView self,
     SseSerializer serializer,
   );
 
@@ -2009,6 +2031,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_sequence_canvas_view(
     SequenceCanvasView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_track_level_view(
+    TrackLevelView? self,
     SseSerializer serializer,
   );
 

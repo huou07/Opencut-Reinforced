@@ -2264,6 +2264,7 @@ class _EditorToolPanel extends StatelessWidget {
                 padding: const EdgeInsets.all(OrSpacing.x2),
                 child: MeterPanel(
                   levels: previewState?.trackLevels ?? const [],
+                  master: previewState?.masterLevels,
                   labels: tracks,
                   // Absent rather than inert when there is no session: a Reset
                   // button that cannot reset is the control this round exists to

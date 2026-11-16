@@ -26,12 +26,17 @@ class MeterPanel extends StatelessWidget {
   const MeterPanel({
     super.key,
     required this.levels,
+    this.master,
     this.labels = const {},
     this.compact = false,
     this.onReset,
   });
 
   final List<ProjectTrackLevel> levels;
+
+  /// The summed output, drawn apart from the tracks because it answers a
+  /// different question: not "is this track too loud" but "is the mix over".
+  final ProjectTrackLevel? master;
 
   /// Track id to the name a person sees, so a row says "A1" and not a UUID.
   final Map<String, String> labels;
@@ -86,6 +91,10 @@ class MeterPanel extends StatelessWidget {
           ),
           const SizedBox(height: OrSpacing.x1),
         ],
+        if (master != null) ...[
+          _row(master!, overrideLabel: 'Master'),
+          const Divider(height: OrSpacing.x3),
+        ],
         for (final level in levels) ...[
           _row(level),
           const SizedBox(height: OrSpacing.x2),
@@ -94,11 +103,11 @@ class MeterPanel extends StatelessWidget {
     );
   }
 
-  Widget _row(ProjectTrackLevel level) {
-    final label = labels[level.trackId] ?? level.trackId;
+  Widget _row(ProjectTrackLevel level, {String? overrideLabel}) {
+    final label = overrideLabel ?? labels[level.trackId] ?? level.trackId;
     final clipped = level.clippedSamples > 0;
     return Column(
-      key: ValueKey('meter-track-${level.trackId}'),
+      key: ValueKey('meter-track-${level.trackId.isEmpty ? 'master' : level.trackId}'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(

@@ -128,6 +128,7 @@ class ProjectPreviewState {
     this.errorMessage,
     this.scopes,
     this.trackLevels = const [],
+    this.masterLevels,
   });
 
   final ProjectRationalTime position;
@@ -151,6 +152,12 @@ class ProjectPreviewState {
   /// meter showing silence before any audio arrived could not be told from one
   /// reading a silent track.
   final List<ProjectTrackLevel> trackLevels;
+
+  /// The held level of the summed output, or null before any block played.
+  ///
+  /// Every track can read under full scale while the sum clips, so this is the
+  /// only reading that reports an overdriven mix.
+  final ProjectTrackLevel? masterLevels;
 }
 
 /// One audio track's held levels.

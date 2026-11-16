@@ -92,6 +92,25 @@ void main() {
     expect(resets, 1, reason: 'the control must reach the callback');
   });
 
+  testWidgets('the master sits apart from the tracks and can be over on its own', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        MeterPanel(
+          levels: [_level('track-a', -6.0, -9.0), _level('track-b', -6.0, -9.0)],
+          master: _level('', 0.3, -1.0),
+          labels: const {'track-a': 'A1', 'track-b': 'A2'},
+        ),
+      ),
+    );
+    // Both tracks fine, the mix over: the row a person needs is a separate one.
+    expect(find.text('Master'), findsOneWidget);
+    expect(find.byKey(const ValueKey('meter-track-master')), findsOneWidget);
+    expect(find.text('0.3 dBFS'), findsOneWidget);
+    expect(find.text('-6.0 dBFS'), findsNWidgets(2));
+  });
+
   test('the bar is a decibel scale, where a quiet track still has room', () {
     // Linear amplitude would put -30 dBFS at 3 % of the bar, which is where a
     // person needs the most resolution.

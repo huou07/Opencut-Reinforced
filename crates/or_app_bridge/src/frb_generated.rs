@@ -8227,6 +8227,19 @@ impl SseDecode for Option<crate::api::views::SequenceCanvasView> {
     }
 }
 
+impl SseDecode for Option<crate::api::views::TrackLevelView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::views::TrackLevelView>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<u32> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -8651,6 +8664,8 @@ impl SseDecode for crate::api::views::ProjectPreviewStateView {
             <Option<crate::api::views::PreviewScopesView>>::sse_decode(deserializer);
         let mut var_trackLevels =
             <Vec<crate::api::views::TrackLevelView>>::sse_decode(deserializer);
+        let mut var_masterLevels =
+            <Option<crate::api::views::TrackLevelView>>::sse_decode(deserializer);
         return crate::api::views::ProjectPreviewStateView {
             position: var_position,
             presented_time: var_presentedTime,
@@ -8665,6 +8680,7 @@ impl SseDecode for crate::api::views::ProjectPreviewStateView {
             error_message: var_errorMessage,
             scopes: var_scopes,
             track_levels: var_trackLevels,
+            master_levels: var_masterLevels,
         };
     }
 }
@@ -11680,6 +11696,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectPreviewStateVie
             self.error_message.into_into_dart().into_dart(),
             self.scopes.into_into_dart().into_dart(),
             self.track_levels.into_into_dart().into_dart(),
+            self.master_levels.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -13671,6 +13688,16 @@ impl SseEncode for Option<crate::api::views::SequenceCanvasView> {
     }
 }
 
+impl SseEncode for Option<crate::api::views::TrackLevelView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::views::TrackLevelView>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<u32> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -13978,6 +14005,7 @@ impl SseEncode for crate::api::views::ProjectPreviewStateView {
         <Option<String>>::sse_encode(self.error_message, serializer);
         <Option<crate::api::views::PreviewScopesView>>::sse_encode(self.scopes, serializer);
         <Vec<crate::api::views::TrackLevelView>>::sse_encode(self.track_levels, serializer);
+        <Option<crate::api::views::TrackLevelView>>::sse_encode(self.master_levels, serializer);
     }
 }
 

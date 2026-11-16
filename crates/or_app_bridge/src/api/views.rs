@@ -344,6 +344,12 @@ pub struct ProjectPreviewStateView {
     /// meter that showed silence before any audio arrived could not be told from
     /// a meter reading a silent track.
     pub track_levels: Vec<TrackLevelView>,
+    /// The held level of the summed output, or `None` before any block played.
+    ///
+    /// Every track can read under full scale while the sum clips; two tracks at
+    /// -6 dBFS are each fine and together they are over. This is the only reading
+    /// that says so.
+    pub master_levels: Option<TrackLevelView>,
 }
 
 /// One frame's histogram, waveform and vectorscope.

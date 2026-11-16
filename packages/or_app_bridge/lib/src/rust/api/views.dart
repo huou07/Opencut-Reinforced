@@ -757,6 +757,13 @@ class ProjectPreviewStateView {
   /// a meter reading a silent track.
   final List<TrackLevelView> trackLevels;
 
+  /// The held level of the summed output, or `None` before any block played.
+  ///
+  /// Every track can read under full scale while the sum clips; two tracks at
+  /// -6 dBFS are each fine and together they are over. This is the only reading
+  /// that says so.
+  final TrackLevelView? masterLevels;
+
   const ProjectPreviewStateView({
     required this.position,
     this.presentedTime,
@@ -771,6 +778,7 @@ class ProjectPreviewStateView {
     this.errorMessage,
     this.scopes,
     required this.trackLevels,
+    this.masterLevels,
   });
 
   @override
@@ -787,7 +795,8 @@ class ProjectPreviewStateView {
       errorCode.hashCode ^
       errorMessage.hashCode ^
       scopes.hashCode ^
-      trackLevels.hashCode;
+      trackLevels.hashCode ^
+      masterLevels.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -806,7 +815,8 @@ class ProjectPreviewStateView {
           errorCode == other.errorCode &&
           errorMessage == other.errorMessage &&
           scopes == other.scopes &&
-          trackLevels == other.trackLevels;
+          trackLevels == other.trackLevels &&
+          masterLevels == other.masterLevels;
 }
 
 class ProjectTextBackgroundView {

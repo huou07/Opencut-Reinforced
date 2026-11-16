@@ -2143,6 +2143,14 @@ class RustProjectGateway implements ProjectGateway {
               clippedSamples: level.clippedSamples,
             ),
         ],
+        masterLevels: value.masterLevels == null
+            ? null
+            : ProjectTrackLevel(
+                trackId: '',
+                peakDb: value.masterLevels!.peakDb,
+                rmsDb: value.masterLevels!.rmsDb,
+                clippedSamples: value.masterLevels!.clippedSamples,
+              ),
       );
 
   static rust.RationalTimeView _rustTime(ProjectRationalTime value) =>
