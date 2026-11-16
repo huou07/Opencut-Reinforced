@@ -31,7 +31,7 @@ Classification:
 | Speed, reverse, freeze | EXISTING_GOOD | `ClipContent::Media` | reverse now silences the clip (AC13) |
 | Markers, snapping | EXISTING_GOOD | `timeline.rs` | |
 | Nested/compound sequences | **MISSING** | — | a sequence inside a sequence |
-| Track-level effect stack | EXISTING_GOOD | `TrackState::effects`/`bypassed`, `timeline set-track-state --brightness/--contrast/--saturation/--blur-radius/--clear-effects` | a track holds non-overlapping clips, so grading the one layer it draws is grading the track — no stack boundary needed. Track effects run **after** clip effects. No panel UI yet: the CLI writes them and the renderer applies them. Evidence: `docs/evidence/2026-11-17/track-effects.md` |
+| Track-level effect stack | EXISTING_GOOD | `TrackState::effects`/`bypassed`; track header menu → `Track effects…` reusing the effect browser; `timeline set-track-state --brightness/--contrast/--saturation/--blur-radius/--clear-effects` | a track holds non-overlapping clips, so grading the one layer it draws is grading the track — no stack boundary needed. Track effects run **after** clip effects. The dialog reaches all twelve effects; the CLI flags cover four. Evidence: `docs/evidence/2026-11-17/{track-effects,track-effects-ui}.md` |
 | Adjustment layers | **EXISTING_GOOD** | a clip grades everything composited below it and draws nothing of its own; `--adjustment true|false`, the inspector switch, the packed path, and the NV12 export (eagerly, since a grade must wait for its backdrop) | a mask on the layer does not yet confine the grade, and the queued NV12 path refuses it. Evidence: `docs/evidence/2026-11-16/adjustment-layers.md`, `scripts/acceptance_adjustment.py` |
 | Group/link audio-video | **MISSING** | — | |
 
