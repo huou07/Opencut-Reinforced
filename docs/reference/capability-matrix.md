@@ -97,7 +97,7 @@ Classification:
 | Three-band EQ | EXISTING_GOOD | `or_audio::Equalizer`, `inspector-eq-toggle` | gains in the panel, frequencies and Q on the CLI |
 | Compressor | EXISTING_GOOD | `or_audio::Compressor`, `inspector-compressor-toggle` | soft knee, no sidechain |
 | Limiter, reverb, delay, chorus, pitch shift | **MISSING** | — | next audio slice |
-| Volume/pan automation curves | **MISSING** | — | fades only |
+| Volume/pan automation curves | EXISTING_GOOD | `AudioSettings.gain_automation`/`pan_automation`, `--gain-curve`/`--pan-curve`, `KeyframeTrack` with six easings | clip-scope only: a curve is a change over the fader and is evaluated per sample, measured in the delivered file (`-21.7/-27.1/-32.5/-25.9 dB` against a flat control). No panel editor yet. Evidence: `docs/evidence/2026-11-17/audio-automation.md` |
 | Loudness metering, spectrum | **MISSING** | — | |
 | Waveform display | EXISTING_GOOD | timeline clip body | |
 | Audio asset browser / SFX library | **MISSING** | — | import + media library only |
@@ -154,7 +154,7 @@ Classification:
 | 1 | Typed effect graph with scope and versioning | MISSING | every later feature writes into it; bypass already works as a per-entry bit |
 | 2 | Adjustment layers and per-pixel matte export | PARTIAL | **adjustment layers now have real scope**: a clip splits the stack, everything below composites, that picture takes the clip's grade, and the graded picture is the backdrop for everything above — in the packed path and in the NV12 export. Blend modes, masks and chroma key were already done. What remains is a mask confining the grade and an alpha channel in the delivered file. Evidence: `docs/evidence/2026-11-16/adjustment-layers.md`, `scripts/acceptance_adjustment.py` |
 | 3 | Colour grading: curves, wheels, scopes, LUT | EXISTING_GOOD | exposure/temperature/tint/vibrance/hue/vignette/sharpen/posterize, tone curves with a graph per channel, `.cube` tables, three colour wheels **and the three scopes** are done and in the workspace; a parade and false colour remain, and they are additions rather than gaps |
-| 4 | Audio graph: buses, routing, metering, reverb/delay, automation | PARTIAL | clip DSP (gate → EQ → compressor), track gain/pan, ducking and **per-track peak/RMS metering with a held clip count** are done and in the panel (the Levels tool); buses, routing, volume/pan automation and time-based effects are not |
+| 4 | Audio graph: buses, routing, metering, reverb/delay, automation | PARTIAL | clip DSP (gate → EQ → compressor), track gain/pan, ducking, **per-track and master peak/RMS metering**, and **clip gain/pan automation** are done; buses, routing, track/master automation and time-based effects are not. The automation has no panel editor yet — the CLI and the file carry it |
 | 5 | Transition library: movement, light and creative families | PARTIAL | ten kinds ship; push and glitch exist, but whip pan, light leak, film burn, morph and image-mask wipes do not |
 | 6 | Effect library UX (browser, search, categories, presets, favourites) | EXISTING_GOOD | browser, search over tags and summaries, categories, swatches drawn by the export path, saved looks, favourites and recents — all journey-tested (`effect-library.json`, `effect-preset.json`, `effect-favourites.json`) |
 | 7 | Code-to-video adapters + linked composition | PARTIAL | the mission's first pillar |
