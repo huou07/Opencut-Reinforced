@@ -7272,6 +7272,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PreviewScopesView dco_decode_box_autoadd_preview_scopes_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_preview_scopes_view(raw);
+  }
+
+  @protected
   ProjectClipAnimationView dco_decode_box_autoadd_project_clip_animation_view(
     dynamic raw,
   ) {
@@ -7751,6 +7757,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Uint32List dco_decode_list_prim_u_32_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as Uint32List;
+  }
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as Uint8List;
@@ -8155,6 +8167,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PreviewScopesView? dco_decode_opt_box_autoadd_preview_scopes_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_preview_scopes_view(raw);
+  }
+
+  @protected
   ProjectTextBackgroundView?
   dco_decode_opt_box_autoadd_project_text_background_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -8271,6 +8291,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return PreviewPreparationActionView.values[raw as int];
+  }
+
+  @protected
+  PreviewScopesView dco_decode_preview_scopes_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 14)
+      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    return PreviewScopesView(
+      luma: dco_decode_list_prim_u_32_strict(arr[0]),
+      red: dco_decode_list_prim_u_32_strict(arr[1]),
+      green: dco_decode_list_prim_u_32_strict(arr[2]),
+      blue: dco_decode_list_prim_u_32_strict(arr[3]),
+      waveform: dco_decode_list_prim_u_32_strict(arr[4]),
+      waveformColumns: dco_decode_u_32(arr[5]),
+      waveformBands: dco_decode_u_32(arr[6]),
+      vectorscope: dco_decode_list_prim_u_32_strict(arr[7]),
+      vectorscopeSize: dco_decode_u_32(arr[8]),
+      pixels: dco_decode_u_32(arr[9]),
+      peakLevel: dco_decode_u_32(arr[10]),
+      peakCount: dco_decode_u_32(arr[11]),
+      clippedLow: dco_decode_u_32(arr[12]),
+      clippedHigh: dco_decode_u_32(arr[13]),
+    );
   }
 
   @protected
@@ -8490,8 +8534,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectPreviewStateView dco_decode_project_preview_state_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 11)
-      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    if (arr.length != 12)
+      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
     return ProjectPreviewStateView(
       position: dco_decode_rational_time_view(arr[0]),
       presentedTime: dco_decode_opt_box_autoadd_rational_time_view(arr[1]),
@@ -8504,6 +8548,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       height: dco_decode_u_32(arr[8]),
       errorCode: dco_decode_opt_String(arr[9]),
       errorMessage: dco_decode_opt_String(arr[10]),
+      scopes: dco_decode_opt_box_autoadd_preview_scopes_view(arr[11]),
     );
   }
 
@@ -9274,6 +9319,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PreviewScopesView sse_decode_box_autoadd_preview_scopes_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_preview_scopes_view(deserializer));
+  }
+
+  @protected
   ProjectClipAnimationView sse_decode_box_autoadd_project_clip_animation_view(
     SseDeserializer deserializer,
   ) {
@@ -9911,6 +9964,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var len_ = sse_decode_i_32(deserializer);
+    return deserializer.buffer.getUint32List(len_);
+  }
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
@@ -10502,6 +10562,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PreviewScopesView? sse_decode_opt_box_autoadd_preview_scopes_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_preview_scopes_view(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   ProjectTextBackgroundView?
   sse_decode_opt_box_autoadd_project_text_background_view(
     SseDeserializer deserializer,
@@ -10701,6 +10774,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return PreviewPreparationActionView.values[inner];
+  }
+
+  @protected
+  PreviewScopesView sse_decode_preview_scopes_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_luma = sse_decode_list_prim_u_32_strict(deserializer);
+    var var_red = sse_decode_list_prim_u_32_strict(deserializer);
+    var var_green = sse_decode_list_prim_u_32_strict(deserializer);
+    var var_blue = sse_decode_list_prim_u_32_strict(deserializer);
+    var var_waveform = sse_decode_list_prim_u_32_strict(deserializer);
+    var var_waveformColumns = sse_decode_u_32(deserializer);
+    var var_waveformBands = sse_decode_u_32(deserializer);
+    var var_vectorscope = sse_decode_list_prim_u_32_strict(deserializer);
+    var var_vectorscopeSize = sse_decode_u_32(deserializer);
+    var var_pixels = sse_decode_u_32(deserializer);
+    var var_peakLevel = sse_decode_u_32(deserializer);
+    var var_peakCount = sse_decode_u_32(deserializer);
+    var var_clippedLow = sse_decode_u_32(deserializer);
+    var var_clippedHigh = sse_decode_u_32(deserializer);
+    return PreviewScopesView(
+      luma: var_luma,
+      red: var_red,
+      green: var_green,
+      blue: var_blue,
+      waveform: var_waveform,
+      waveformColumns: var_waveformColumns,
+      waveformBands: var_waveformBands,
+      vectorscope: var_vectorscope,
+      vectorscopeSize: var_vectorscopeSize,
+      pixels: var_pixels,
+      peakLevel: var_peakLevel,
+      peakCount: var_peakCount,
+      clippedLow: var_clippedLow,
+      clippedHigh: var_clippedHigh,
+    );
   }
 
   @protected
@@ -10994,6 +11104,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_height = sse_decode_u_32(deserializer);
     var var_errorCode = sse_decode_opt_String(deserializer);
     var var_errorMessage = sse_decode_opt_String(deserializer);
+    var var_scopes = sse_decode_opt_box_autoadd_preview_scopes_view(
+      deserializer,
+    );
     return ProjectPreviewStateView(
       position: var_position,
       presentedTime: var_presentedTime,
@@ -11006,6 +11119,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       height: var_height,
       errorCode: var_errorCode,
       errorMessage: var_errorMessage,
+      scopes: var_scopes,
     );
   }
 
@@ -12017,6 +12131,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_preview_scopes_view(
+    PreviewScopesView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_preview_scopes_view(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_project_clip_animation_view(
     ProjectClipAnimationView self,
     SseSerializer serializer,
@@ -12558,6 +12681,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_prim_u_32_strict(
+    Uint32List self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    serializer.buffer.putUint32List(self);
+  }
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -12994,6 +13127,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_preview_scopes_view(
+    PreviewScopesView? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_preview_scopes_view(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_project_text_background_view(
     ProjectTextBackgroundView? self,
     SseSerializer serializer,
@@ -13167,6 +13313,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_preview_scopes_view(
+    PreviewScopesView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_prim_u_32_strict(self.luma, serializer);
+    sse_encode_list_prim_u_32_strict(self.red, serializer);
+    sse_encode_list_prim_u_32_strict(self.green, serializer);
+    sse_encode_list_prim_u_32_strict(self.blue, serializer);
+    sse_encode_list_prim_u_32_strict(self.waveform, serializer);
+    sse_encode_u_32(self.waveformColumns, serializer);
+    sse_encode_u_32(self.waveformBands, serializer);
+    sse_encode_list_prim_u_32_strict(self.vectorscope, serializer);
+    sse_encode_u_32(self.vectorscopeSize, serializer);
+    sse_encode_u_32(self.pixels, serializer);
+    sse_encode_u_32(self.peakLevel, serializer);
+    sse_encode_u_32(self.peakCount, serializer);
+    sse_encode_u_32(self.clippedLow, serializer);
+    sse_encode_u_32(self.clippedHigh, serializer);
   }
 
   @protected
@@ -13384,6 +13552,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.height, serializer);
     sse_encode_opt_String(self.errorCode, serializer);
     sse_encode_opt_String(self.errorMessage, serializer);
+    sse_encode_opt_box_autoadd_preview_scopes_view(self.scopes, serializer);
   }
 
   @protected

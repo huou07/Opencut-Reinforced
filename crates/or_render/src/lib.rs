@@ -5956,6 +5956,7 @@ mod tests {
 }
 pub mod motion;
 mod motion_image;
+pub mod scopes;
 mod text;
 pub mod trace;
 pub use motion::{

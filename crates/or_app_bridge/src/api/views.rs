@@ -336,6 +336,65 @@ pub struct ProjectPreviewStateView {
     pub height: u32,
     pub error_code: Option<String>,
     pub error_message: Option<String>,
+    /// The scopes of the presented frame, or `None` before any frame is shown.
+    pub scopes: Option<PreviewScopesView>,
+}
+
+/// One frame's histogram, waveform and vectorscope.
+///
+/// Flat vectors rather than nested types: each is a grid of counts whose shape is
+/// stated by its own length constant, and a nested type per scope would add three
+/// generated Dart classes for three arrays.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PreviewScopesView {
+    /// 256 counts of the luma distribution.
+    pub luma: Vec<u32>,
+    pub red: Vec<u32>,
+    pub green: Vec<u32>,
+    pub blue: Vec<u32>,
+    /// `waveform_columns * waveform_bands` counts, column-major.
+    pub waveform: Vec<u32>,
+    pub waveform_columns: u32,
+    pub waveform_bands: u32,
+    /// `vectorscope_size * vectorscope_size` counts, row-major over (Cb, Cr).
+    pub vectorscope: Vec<u32>,
+    pub vectorscope_size: u32,
+    /// How many visible pixels were counted. Zero means nothing is visible.
+    pub pixels: u32,
+    /// The most populated luma level and its count, so the panel can mark the
+    /// level the picture actually sits at rather than the first bin.
+    pub peak_level: u32,
+    pub peak_count: u32,
+    /// Visible pixels at level 0 and at level 255: a count, not a flag, because
+    /// one specular highlight is not a clipped picture.
+    pub clipped_low: u32,
+    pub clipped_high: u32,
+}
+
+impl PreviewScopesView {
+    /// Not `pub`: a public function in this module becomes a bridge call, and
+    /// the code generator then binds the renderer's `Scopes` as an opaque handle
+    /// nobody can construct. This is a conversion the bridge does internally.
+    pub(crate) fn from_scopes(scopes: &or_render::scopes::Scopes) -> Self {
+        let (level, count) = scopes.luma_peak();
+        let (clipped_low, clipped_high) = scopes.clipped();
+        Self {
+            luma: scopes.luma.clone(),
+            red: scopes.red.clone(),
+            green: scopes.green.clone(),
+            blue: scopes.blue.clone(),
+            waveform: scopes.waveform.clone(),
+            waveform_columns: or_render::scopes::WAVEFORM_COLUMNS as u32,
+            waveform_bands: or_render::scopes::WAVEFORM_BANDS as u32,
+            vectorscope: scopes.vectorscope.clone(),
+            vectorscope_size: or_render::scopes::VECTORSCOPE_SIZE as u32,
+            pixels: scopes.pixels,
+            peak_level: level as u32,
+            peak_count: count,
+            clipped_low,
+            clipped_high,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

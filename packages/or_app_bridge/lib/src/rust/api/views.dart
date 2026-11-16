@@ -7,8 +7,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `failure`, `job_state_name`, `model_download_view`, `transcription_error`, `transcription_job_view`, `transcription_model_option_view`, `transcription_model_view`, `transcription_proposal_view`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `failure`, `from_scopes`, `job_state_name`, `model_download_view`, `transcription_error`, `transcription_job_view`, `transcription_model_option_view`, `transcription_model_view`, `transcription_proposal_view`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 enum CaptionFileFormatView { srt, webVtt }
 
@@ -229,6 +229,95 @@ class MediaCleanupResultView {
 enum PreviewFrameStepView { previous, next }
 
 enum PreviewPreparationActionView { seek, play, stepPrevious, stepNext, tick }
+
+/// One frame's histogram, waveform and vectorscope.
+///
+/// Flat vectors rather than nested types: each is a grid of counts whose shape is
+/// stated by its own length constant, and a nested type per scope would add three
+/// generated Dart classes for three arrays.
+class PreviewScopesView {
+  /// 256 counts of the luma distribution.
+  final Uint32List luma;
+  final Uint32List red;
+  final Uint32List green;
+  final Uint32List blue;
+
+  /// `waveform_columns * waveform_bands` counts, column-major.
+  final Uint32List waveform;
+  final int waveformColumns;
+  final int waveformBands;
+
+  /// `vectorscope_size * vectorscope_size` counts, row-major over (Cb, Cr).
+  final Uint32List vectorscope;
+  final int vectorscopeSize;
+
+  /// How many visible pixels were counted. Zero means nothing is visible.
+  final int pixels;
+
+  /// The most populated luma level and its count, so the panel can mark the
+  /// level the picture actually sits at rather than the first bin.
+  final int peakLevel;
+  final int peakCount;
+
+  /// Visible pixels at level 0 and at level 255: a count, not a flag, because
+  /// one specular highlight is not a clipped picture.
+  final int clippedLow;
+  final int clippedHigh;
+
+  const PreviewScopesView({
+    required this.luma,
+    required this.red,
+    required this.green,
+    required this.blue,
+    required this.waveform,
+    required this.waveformColumns,
+    required this.waveformBands,
+    required this.vectorscope,
+    required this.vectorscopeSize,
+    required this.pixels,
+    required this.peakLevel,
+    required this.peakCount,
+    required this.clippedLow,
+    required this.clippedHigh,
+  });
+
+  @override
+  int get hashCode =>
+      luma.hashCode ^
+      red.hashCode ^
+      green.hashCode ^
+      blue.hashCode ^
+      waveform.hashCode ^
+      waveformColumns.hashCode ^
+      waveformBands.hashCode ^
+      vectorscope.hashCode ^
+      vectorscopeSize.hashCode ^
+      pixels.hashCode ^
+      peakLevel.hashCode ^
+      peakCount.hashCode ^
+      clippedLow.hashCode ^
+      clippedHigh.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PreviewScopesView &&
+          runtimeType == other.runtimeType &&
+          luma == other.luma &&
+          red == other.red &&
+          green == other.green &&
+          blue == other.blue &&
+          waveform == other.waveform &&
+          waveformColumns == other.waveformColumns &&
+          waveformBands == other.waveformBands &&
+          vectorscope == other.vectorscope &&
+          vectorscopeSize == other.vectorscopeSize &&
+          pixels == other.pixels &&
+          peakLevel == other.peakLevel &&
+          peakCount == other.peakCount &&
+          clippedLow == other.clippedLow &&
+          clippedHigh == other.clippedHigh;
+}
 
 class ProjectActionResult {
   final bool succeeded;
@@ -660,6 +749,9 @@ class ProjectPreviewStateView {
   final String? errorCode;
   final String? errorMessage;
 
+  /// The scopes of the presented frame, or `None` before any frame is shown.
+  final PreviewScopesView? scopes;
+
   const ProjectPreviewStateView({
     required this.position,
     this.presentedTime,
@@ -672,6 +764,7 @@ class ProjectPreviewStateView {
     required this.height,
     this.errorCode,
     this.errorMessage,
+    this.scopes,
   });
 
   @override
@@ -686,7 +779,8 @@ class ProjectPreviewStateView {
       width.hashCode ^
       height.hashCode ^
       errorCode.hashCode ^
-      errorMessage.hashCode;
+      errorMessage.hashCode ^
+      scopes.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -703,7 +797,8 @@ class ProjectPreviewStateView {
           width == other.width &&
           height == other.height &&
           errorCode == other.errorCode &&
-          errorMessage == other.errorMessage;
+          errorMessage == other.errorMessage &&
+          scopes == other.scopes;
 }
 
 class ProjectTextBackgroundView {

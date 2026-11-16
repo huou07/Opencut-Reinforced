@@ -126,6 +126,7 @@ class ProjectPreviewState {
     this.contentEnd,
     this.errorCode,
     this.errorMessage,
+    this.scopes,
   });
 
   final ProjectRationalTime position;
@@ -139,6 +140,58 @@ class ProjectPreviewState {
   final int height;
   final String? errorCode;
   final String? errorMessage;
+
+  /// The scopes of the frame this state describes, or null before one is shown.
+  final ProjectPreviewScopes? scopes;
+}
+
+/// One frame's histogram, waveform and vectorscope, as the panel draws them.
+///
+/// Flat lists of counts whose shape is carried by the columns/bands/size fields,
+/// because that is what the renderer produces: a nested model would copy three
+/// grids per frame for no reader's benefit.
+class ProjectPreviewScopes {
+  const ProjectPreviewScopes({
+    required this.luma,
+    required this.red,
+    required this.green,
+    required this.blue,
+    required this.waveform,
+    required this.waveformColumns,
+    required this.waveformBands,
+    required this.vectorscope,
+    required this.vectorscopeSize,
+    required this.pixels,
+    required this.peakLevel,
+    required this.peakCount,
+    required this.clippedLow,
+    required this.clippedHigh,
+  });
+
+  final List<int> luma;
+  final List<int> red;
+  final List<int> green;
+  final List<int> blue;
+  final List<int> waveform;
+  final int waveformColumns;
+  final int waveformBands;
+  final List<int> vectorscope;
+  final int vectorscopeSize;
+  final int pixels;
+  final int peakLevel;
+  final int peakCount;
+  final int clippedLow;
+  final int clippedHigh;
+
+  /// Whether the picture has nothing visible in it, so the panel shows an empty
+  /// state rather than three flat lines that look like a measurement.
+  bool get isEmpty => pixels == 0;
+
+  /// The luma level under a waveform column, as 0..1 of the band range.
+  int bandAt(int column, int band) =>
+      waveform[column * waveformBands + band];
+
+  int cellAt(int column, int row) => vectorscope[row * vectorscopeSize + column];
 }
 
 class ProjectSequenceCanvas {

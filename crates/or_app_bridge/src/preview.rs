@@ -8,6 +8,12 @@ pub(crate) struct PreviewSnapshot {
     pub height: u32,
     pub error_code: Option<String>,
     pub error_message: Option<String>,
+    /// The scopes of the frame the snapshot describes, if one was measured.
+    ///
+    /// Carried as the view type rather than as the renderer's own struct: the
+    /// snapshot crosses the bridge, and a renderer type that leaked into it made
+    /// the code generator bind an opaque handle nobody can construct.
+    pub scopes: Option<crate::api::views::PreviewScopesView>,
 }
 
 #[derive(Debug)]
@@ -1179,6 +1185,20 @@ mod desktop {
                         return;
                     }
                     let trace_publish = or_render::trace::start();
+                    // Measured before the pixels are handed to the viewer: the
+                    // publish moves them, and a scope computed afterwards would
+                    // have nothing left to measure.
+                    // A scope is a reading of a frame that is about to be shown,
+                    // not a reason to refuse it: a frame whose pixels could not be
+                    // measured still presents, with the panel's previous reading
+                    // cleared.
+                    let measured = or_render::scopes::measure(
+                        presentation.width,
+                        presentation.height,
+                        &presentation.pixels,
+                    )
+                    .ok()
+                    .map(|scopes| crate::api::views::PreviewScopesView::from_scopes(&scopes));
                     let published = viewer_texture::publish_rgba_frame(
                         external_generation,
                         presentation.width,
@@ -1198,6 +1218,7 @@ mod desktop {
                                 state.height = presentation.height;
                                 state.error_code = presentation.error_code;
                                 state.error_message = presentation.error_message;
+                                state.scopes = measured.clone();
                             }
                         }
                         Err(or_runtime::ViewerTextureError::StaleGeneration) => {}
@@ -2102,6 +2123,14 @@ mod desktop {
         error_code: Option<String>,
         error_message: Option<String>,
         audio_error: Option<String>,
+        /// The scopes of the last published frame.
+        ///
+        /// Kept beside the frame rather than computed from it on demand: the
+        /// pixels are moved into the viewer mailbox when a frame is published, so
+        /// there is no frame left to measure afterwards. Measuring once at
+        /// publish time is also what makes the panel agree with the picture —
+        /// a scope computed later would describe whatever frame existed then.
+        scopes: Option<crate::api::views::PreviewScopesView>,
     }
 
     impl Default for SessionState {
@@ -2116,6 +2145,7 @@ mod desktop {
                 error_code: None,
                 error_message: None,
                 audio_error: None,
+                scopes: None,
             }
         }
     }
@@ -2135,6 +2165,7 @@ mod desktop {
                     .error_message
                     .clone()
                     .or_else(|| self.audio_error.clone()),
+                scopes: self.scopes.clone(),
             }
         }
     }

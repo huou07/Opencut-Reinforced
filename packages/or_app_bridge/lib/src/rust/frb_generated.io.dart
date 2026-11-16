@@ -92,6 +92,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PreviewScopesView dco_decode_box_autoadd_preview_scopes_view(dynamic raw);
+
+  @protected
   ProjectClipAnimationView dco_decode_box_autoadd_project_clip_animation_view(
     dynamic raw,
   );
@@ -260,6 +263,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Float64List dco_decode_list_prim_f_64_strict(dynamic raw);
 
   @protected
+  Uint32List dco_decode_list_prim_u_32_strict(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
@@ -374,6 +380,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PreviewScopesView? dco_decode_opt_box_autoadd_preview_scopes_view(
+    dynamic raw,
+  );
+
+  @protected
   ProjectTextBackgroundView?
   dco_decode_opt_box_autoadd_project_text_background_view(dynamic raw);
 
@@ -422,6 +433,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PreviewPreparationActionView dco_decode_preview_preparation_action_view(
     dynamic raw,
   );
+
+  @protected
+  PreviewScopesView dco_decode_preview_scopes_view(dynamic raw);
 
   @protected
   ProjectActionResult dco_decode_project_action_result(dynamic raw);
@@ -688,6 +702,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PreviewScopesView sse_decode_box_autoadd_preview_scopes_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ProjectClipAnimationView sse_decode_box_autoadd_project_clip_animation_view(
     SseDeserializer deserializer,
   );
@@ -898,6 +917,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Float64List sse_decode_list_prim_f_64_strict(SseDeserializer deserializer);
 
   @protected
+  Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer);
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
@@ -1044,6 +1066,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PreviewScopesView? sse_decode_opt_box_autoadd_preview_scopes_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ProjectTextBackgroundView?
   sse_decode_opt_box_autoadd_project_text_background_view(
     SseDeserializer deserializer,
@@ -1108,6 +1135,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PreviewPreparationActionView sse_decode_preview_preparation_action_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PreviewScopesView sse_decode_preview_scopes_view(
     SseDeserializer deserializer,
   );
 
@@ -1436,6 +1468,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_preview_scopes_view(
+    PreviewScopesView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_project_clip_animation_view(
     ProjectClipAnimationView self,
     SseSerializer serializer,
@@ -1703,6 +1741,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_prim_u_32_strict(
+    Uint32List self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -1883,6 +1927,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_preview_scopes_view(
+    PreviewScopesView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_project_text_background_view(
     ProjectTextBackgroundView? self,
     SseSerializer serializer,
@@ -1954,6 +2004,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_preview_preparation_action_view(
     PreviewPreparationActionView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_preview_scopes_view(
+    PreviewScopesView self,
     SseSerializer serializer,
   );
 

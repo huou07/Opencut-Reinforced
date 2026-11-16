@@ -163,6 +163,7 @@ fn preview_state_view(snapshot: PreviewSnapshot) -> ProjectPreviewStateView {
         height: snapshot.height,
         error_code: snapshot.error_code,
         error_message: snapshot.error_message,
+        scopes: snapshot.scopes,
     }
 }
 

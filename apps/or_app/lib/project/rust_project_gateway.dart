@@ -2111,6 +2111,24 @@ class RustProjectGateway implements ProjectGateway {
         height: value.height,
         errorCode: value.errorCode,
         errorMessage: value.errorMessage,
+        scopes: value.scopes == null
+            ? null
+            : ProjectPreviewScopes(
+                luma: value.scopes!.luma.toList(),
+                red: value.scopes!.red.toList(),
+                green: value.scopes!.green.toList(),
+                blue: value.scopes!.blue.toList(),
+                waveform: value.scopes!.waveform.toList(),
+                waveformColumns: value.scopes!.waveformColumns,
+                waveformBands: value.scopes!.waveformBands,
+                vectorscope: value.scopes!.vectorscope.toList(),
+                vectorscopeSize: value.scopes!.vectorscopeSize,
+                pixels: value.scopes!.pixels,
+                peakLevel: value.scopes!.peakLevel,
+                peakCount: value.scopes!.peakCount,
+                clippedLow: value.scopes!.clippedLow,
+                clippedHigh: value.scopes!.clippedHigh,
+              ),
       );
 
   static rust.RationalTimeView _rustTime(ProjectRationalTime value) =>

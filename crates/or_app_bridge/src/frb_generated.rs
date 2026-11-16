@@ -7321,6 +7321,18 @@ impl SseDecode for Vec<f64> {
     }
 }
 
+impl SseDecode for Vec<u32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<u32>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -7922,6 +7934,19 @@ impl SseDecode for Option<crate::api::views::MediaArtifactBytesView> {
     }
 }
 
+impl SseDecode for Option<crate::api::views::PreviewScopesView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::views::PreviewScopesView>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::views::ProjectTextBackgroundView> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -8120,6 +8145,42 @@ impl SseDecode for crate::api::views::PreviewPreparationActionView {
                 "Invalid variant for PreviewPreparationActionView: {}",
                 inner
             ),
+        };
+    }
+}
+
+impl SseDecode for crate::api::views::PreviewScopesView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_luma = <Vec<u32>>::sse_decode(deserializer);
+        let mut var_red = <Vec<u32>>::sse_decode(deserializer);
+        let mut var_green = <Vec<u32>>::sse_decode(deserializer);
+        let mut var_blue = <Vec<u32>>::sse_decode(deserializer);
+        let mut var_waveform = <Vec<u32>>::sse_decode(deserializer);
+        let mut var_waveformColumns = <u32>::sse_decode(deserializer);
+        let mut var_waveformBands = <u32>::sse_decode(deserializer);
+        let mut var_vectorscope = <Vec<u32>>::sse_decode(deserializer);
+        let mut var_vectorscopeSize = <u32>::sse_decode(deserializer);
+        let mut var_pixels = <u32>::sse_decode(deserializer);
+        let mut var_peakLevel = <u32>::sse_decode(deserializer);
+        let mut var_peakCount = <u32>::sse_decode(deserializer);
+        let mut var_clippedLow = <u32>::sse_decode(deserializer);
+        let mut var_clippedHigh = <u32>::sse_decode(deserializer);
+        return crate::api::views::PreviewScopesView {
+            luma: var_luma,
+            red: var_red,
+            green: var_green,
+            blue: var_blue,
+            waveform: var_waveform,
+            waveform_columns: var_waveformColumns,
+            waveform_bands: var_waveformBands,
+            vectorscope: var_vectorscope,
+            vectorscope_size: var_vectorscopeSize,
+            pixels: var_pixels,
+            peak_level: var_peakLevel,
+            peak_count: var_peakCount,
+            clipped_low: var_clippedLow,
+            clipped_high: var_clippedHigh,
         };
     }
 }
@@ -8408,6 +8469,8 @@ impl SseDecode for crate::api::views::ProjectPreviewStateView {
         let mut var_height = <u32>::sse_decode(deserializer);
         let mut var_errorCode = <Option<String>>::sse_decode(deserializer);
         let mut var_errorMessage = <Option<String>>::sse_decode(deserializer);
+        let mut var_scopes =
+            <Option<crate::api::views::PreviewScopesView>>::sse_decode(deserializer);
         return crate::api::views::ProjectPreviewStateView {
             position: var_position,
             presented_time: var_presentedTime,
@@ -8420,6 +8483,7 @@ impl SseDecode for crate::api::views::ProjectPreviewStateView {
             height: var_height,
             error_code: var_errorCode,
             error_message: var_errorMessage,
+            scopes: var_scopes,
         };
     }
 }
@@ -11005,6 +11069,39 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::views::PreviewPreparationActi
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::views::PreviewScopesView {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.luma.into_into_dart().into_dart(),
+            self.red.into_into_dart().into_dart(),
+            self.green.into_into_dart().into_dart(),
+            self.blue.into_into_dart().into_dart(),
+            self.waveform.into_into_dart().into_dart(),
+            self.waveform_columns.into_into_dart().into_dart(),
+            self.waveform_bands.into_into_dart().into_dart(),
+            self.vectorscope.into_into_dart().into_dart(),
+            self.vectorscope_size.into_into_dart().into_dart(),
+            self.pixels.into_into_dart().into_dart(),
+            self.peak_level.into_into_dart().into_dart(),
+            self.peak_count.into_into_dart().into_dart(),
+            self.clipped_low.into_into_dart().into_dart(),
+            self.clipped_high.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::views::PreviewScopesView
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::views::PreviewScopesView>
+    for crate::api::views::PreviewScopesView
+{
+    fn into_into_dart(self) -> crate::api::views::PreviewScopesView {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectActionResult {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -11342,6 +11439,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectPreviewStateVie
             self.height.into_into_dart().into_dart(),
             self.error_code.into_into_dart().into_dart(),
             self.error_message.into_into_dart().into_dart(),
+            self.scopes.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -12774,6 +12872,16 @@ impl SseEncode for Vec<f64> {
     }
 }
 
+impl SseEncode for Vec<u32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <u32>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -13192,6 +13300,16 @@ impl SseEncode for Option<crate::api::views::MediaArtifactBytesView> {
     }
 }
 
+impl SseEncode for Option<crate::api::views::PreviewScopesView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::views::PreviewScopesView>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::views::ProjectTextBackgroundView> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -13356,6 +13474,26 @@ impl SseEncode for crate::api::views::PreviewPreparationActionView {
             },
             serializer,
         );
+    }
+}
+
+impl SseEncode for crate::api::views::PreviewScopesView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<u32>>::sse_encode(self.luma, serializer);
+        <Vec<u32>>::sse_encode(self.red, serializer);
+        <Vec<u32>>::sse_encode(self.green, serializer);
+        <Vec<u32>>::sse_encode(self.blue, serializer);
+        <Vec<u32>>::sse_encode(self.waveform, serializer);
+        <u32>::sse_encode(self.waveform_columns, serializer);
+        <u32>::sse_encode(self.waveform_bands, serializer);
+        <Vec<u32>>::sse_encode(self.vectorscope, serializer);
+        <u32>::sse_encode(self.vectorscope_size, serializer);
+        <u32>::sse_encode(self.pixels, serializer);
+        <u32>::sse_encode(self.peak_level, serializer);
+        <u32>::sse_encode(self.peak_count, serializer);
+        <u32>::sse_encode(self.clipped_low, serializer);
+        <u32>::sse_encode(self.clipped_high, serializer);
     }
 }
 
@@ -13557,6 +13695,7 @@ impl SseEncode for crate::api::views::ProjectPreviewStateView {
         <u32>::sse_encode(self.height, serializer);
         <Option<String>>::sse_encode(self.error_code, serializer);
         <Option<String>>::sse_encode(self.error_message, serializer);
+        <Option<crate::api::views::PreviewScopesView>>::sse_encode(self.scopes, serializer);
     }
 }
 

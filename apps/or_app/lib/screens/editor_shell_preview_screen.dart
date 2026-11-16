@@ -18,6 +18,7 @@ import 'editor_panel_header.dart';
 import 'editor_timeline_dialogs.dart';
 import 'editor_guided_bar.dart';
 import 'editor_timeline_panel.dart';
+import 'scopes_panel.dart';
 import 'editor_tool_actions.dart';
 import '../motion/motion_library_controller.dart';
 import '../motion/motion_starters.dart';
@@ -417,6 +418,7 @@ const _editorTools = [
   _EditorTool('Text', Icons.text_fields_outlined),
   _EditorTool('Audio', Icons.graphic_eq_outlined),
   _EditorTool('Motion', Icons.animation_outlined),
+  _EditorTool('Scopes', Icons.insights_outlined),
 ];
 
 class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
@@ -2186,6 +2188,28 @@ class _EditorToolPanel extends StatelessWidget {
           onGenerateVoiceover: onGenerateVoiceover,
           onGenerateMusic: onGenerateMusic,
           onManageSpeechModel: onManageSpeechModel,
+        ),
+      );
+    }
+    if (selectedTool == 'Scopes') {
+      // The scopes read the frame the viewer is showing, so they live beside it
+      // rather than in a dialog: a person grades by moving a control and watching
+      // the shape change, and a scope behind a modal cannot be watched.
+      return ColoredBox(
+        color: OrColors.backgroundRaised,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            EditorPanelHeader(title: 'Scopes'),
+            const Divider(height: 1),
+            Expanded(
+              child: SingleChildScrollView(
+                key: const ValueKey('scopes-scroll'),
+                padding: const EdgeInsets.all(OrSpacing.x2),
+                child: ScopesPanel(scopes: previewState?.scopes),
+              ),
+            ),
+          ],
         ),
       );
     }
