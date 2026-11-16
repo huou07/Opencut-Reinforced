@@ -3,6 +3,7 @@ use serde::Serialize;
 mod application;
 mod audio_cleanup;
 mod cache;
+mod colour_wheels;
 mod effect_catalog;
 mod effect_preset;
 mod external_tools;
@@ -49,6 +50,9 @@ pub use cache::{
     CACHE_INDEX_SCHEMA_VERSION, CACHE_SCHEMA_VERSION, CacheArtifactKind, CacheError, CacheKey,
     CacheKeyParseError, CacheStore, CacheStoreConfig, CacheStoreConfigError, ParametersFingerprint,
     SourceFingerprint,
+};
+pub use colour_wheels::{
+    ColourWheel, ColourWheelError, ColourWheels, MAX_AXIS_BASIS_POINTS, MAX_LUMA_CODES_PER_WHEEL,
 };
 pub use effect_catalog::{
     EffectCatalogEntry, EffectCategory, EffectTarget, catalog, catalog_in, entry as catalog_entry,

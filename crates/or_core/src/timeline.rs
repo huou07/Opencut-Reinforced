@@ -1185,6 +1185,11 @@ pub struct VisualSettings {
     /// never opened the curve editor carries nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub curves: Option<ToneCurves>,
+    /// Three colour wheels: shadows, midtones and highlights. Omitted when every
+    /// wheel is neutral, so a project that never opened the grading panel carries
+    /// nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wheels: Option<crate::ColourWheels>,
     /// A colour lookup table applied to this layer. The table itself belongs to
     /// the project, because a 65-point cube is 3.3 MB of text and copying it into
     /// every clip's settings would bloat a hundred-clip project by hundreds of
@@ -1290,6 +1295,7 @@ impl VisualSettings {
             && self.audio.is_valid_for_duration(duration)
             && self.mask.is_none_or(|mask| mask.is_valid())
             && self.chroma_key.is_none_or(|key| key.is_valid())
+            && self.wheels.is_none_or(|wheels| wheels.validate().is_ok())
     }
 }
 
@@ -1303,6 +1309,7 @@ impl Default for VisualSettings {
             mask: None,
             chroma_key: None,
             curves: None,
+            wheels: None,
             lut: None,
             animation: ClipAnimation::default(),
             effects: Vec::new(),

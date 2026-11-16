@@ -1,7 +1,9 @@
 //! A lookup table on real pixels.
 
 use or_core::{Lut, LutError};
-use or_render::{RenderScale, process_visual_rgba, process_visual_rgba_fully_graded};
+use or_render::{
+    GradeControls, RenderScale, process_visual_rgba, process_visual_rgba_fully_graded,
+};
 
 const W: u32 = 4;
 const H: u32 = 4;
@@ -18,8 +20,20 @@ fn flat(value: u8) -> Vec<u8> {
 }
 
 fn graded(pixels: &[u8], lut: Option<(&Lut, u16)>) -> Vec<u8> {
-    process_visual_rgba_fully_graded(W, H, pixels, &[], 0, &[], RenderScale::UNITY, None, lut)
-        .expect("graded")
+    process_visual_rgba_fully_graded(
+        W,
+        H,
+        pixels,
+        &[],
+        0,
+        &[],
+        RenderScale::UNITY,
+        GradeControls {
+            lut,
+            ..GradeControls::default()
+        },
+    )
+    .expect("graded")
 }
 
 /// A table that halves red and leaves green and blue alone.
@@ -132,8 +146,10 @@ fn a_lut_runs_after_the_effects_so_the_grade_is_the_last_word() {
         0,
         &[],
         RenderScale::UNITY,
-        None,
-        Some((&lut, 10_000)),
+        GradeControls {
+            lut: Some((&lut, 10_000)),
+            ..GradeControls::default()
+        },
     )
     .expect("graded");
     let if_lut_came_first = {

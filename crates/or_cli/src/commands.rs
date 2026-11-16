@@ -3099,6 +3099,12 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--curve-blue",
                     "--lut",
                     "--lut-amount",
+                    "--wheel-shadows",
+                    "--wheel-midtones",
+                    "--wheel-highlights",
+                    "--wheel-shadows-luma",
+                    "--wheel-midtones-luma",
+                    "--wheel-highlights-luma",
                 ],
                 // A flag with no value: `--clear-effects` alone means yes.
                 &["--clear-effects"],
@@ -3331,6 +3337,53 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     _ => curves.blue = curve,
                 }
                 curve_given = true;
+            }
+            // A wheel is given as its two axes and its brightness, e.g.
+            // `--wheel-highlights 18:0:4` for amber eighteen percent, neutral
+            // green-magenta and four levels up. One flag per zone rather than six
+            // per zone, because a wheel is one control and splitting it would let
+            // a caller write half of one.
+            let mut wheels = visual.wheels.unwrap_or_default();
+            let mut wheels_given = false;
+            for (flag, zone) in [
+                ("--wheel-shadows", 0u8),
+                ("--wheel-midtones", 1u8),
+                ("--wheel-highlights", 2u8),
+            ] {
+                if let Some(raw) = optional_name(&options, flag, json)? {
+                    wheels_given = true;
+                    let wheel = parse_wheel(&raw, flag, json)?;
+                    match zone {
+                        0 => wheels.shadows = wheel,
+                        1 => wheels.midtones = wheel,
+                        _ => wheels.highlights = wheel,
+                    }
+                }
+            }
+            // A brightness on its own is a legal half of a wheel: a colourist
+            // often lifts a zone without pushing its hue, and refusing that would
+            // force an invented axis value.
+            for (flag, zone) in [
+                ("--wheel-shadows-luma", 0u8),
+                ("--wheel-midtones-luma", 1u8),
+                ("--wheel-highlights-luma", 2u8),
+            ] {
+                if let Some(raw) = optional_i32(&options, flag, json)? {
+                    let luma = i16::try_from(raw)
+                        .map_err(|_| CliError::usage(json, format!("{flag} is out of range")))?;
+                    wheels_given = true;
+                    match zone {
+                        0 => wheels.shadows.luma_codes = luma,
+                        1 => wheels.midtones.luma_codes = luma,
+                        _ => wheels.highlights.luma_codes = luma,
+                    }
+                }
+            }
+            if wheels_given {
+                wheels
+                    .validate()
+                    .map_err(|error| CliError::usage(json, error.message().to_owned()))?;
+                visual.wheels = (!wheels.is_neutral()).then_some(wheels);
             }
             if curve_given {
                 if curves.is_identity() {
@@ -5204,6 +5257,38 @@ fn optional_u16(options: &Options, flag: &str, json: bool) -> Result<Option<u16>
 ///
 /// The form a person types, and the form a script can emit: `"0:0,128:150,255:255"`.
 /// Spaces around the pairs are allowed because a shell will often add them.
+/// Parses a wheel as `blue_amber:green_magenta:luma`, each a percentage of full
+/// travel except the brightness, which is code levels.
+fn parse_wheel(raw: &str, flag: &str, json: bool) -> Result<or_core::ColourWheel, CliError> {
+    let parts: Vec<&str> = raw.split(':').map(str::trim).collect();
+    if parts.len() != 3 {
+        return Err(CliError::usage(
+            json,
+            format!("{flag} takes blue_amber:green_magenta:luma, for example 18:0:4"),
+        ));
+    }
+    let parse = |text: &str, name: &str| -> Result<i32, CliError> {
+        text.parse::<i32>()
+            .map_err(|_| CliError::usage(json, format!("{flag} {name} must be a whole number")))
+    };
+    let amber = parse(parts[0], "blue-to-amber")?;
+    let magenta = parse(parts[1], "green-to-magenta")?;
+    let luma = parse(parts[2], "brightness")?;
+    // The percentages are of full travel, and the engine stores basis points, so
+    // 18 means 1800. Written as a multiplication rather than a division so the
+    // rounding direction is the caller's, not the compiler's.
+    let wheel = or_core::ColourWheel {
+        blue_amber: i16::try_from(amber.saturating_mul(100))
+            .map_err(|_| CliError::usage(json, format!("{flag} blue-to-amber is out of range")))?,
+        green_magenta: i16::try_from(magenta.saturating_mul(100)).map_err(|_| {
+            CliError::usage(json, format!("{flag} green-to-magenta is out of range"))
+        })?,
+        luma_codes: i16::try_from(luma)
+            .map_err(|_| CliError::usage(json, format!("{flag} brightness is out of range")))?,
+    };
+    Ok(wheel)
+}
+
 fn parse_curve_points(
     raw: &str,
     flag: &str,

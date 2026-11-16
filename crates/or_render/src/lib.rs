@@ -7,8 +7,8 @@
 //! frame bytes remain outside the Flutter boundary.
 
 use or_core::{
-    BlendMode, ChromaKey, Crop, EffectReference, Lut, Mask, Opacity, ToneCurves, Transform,
-    TransitionKind,
+    BlendMode, ChromaKey, ColourWheels, Crop, EffectReference, Lut, Mask, Opacity, ToneCurves,
+    Transform, TransitionKind,
 };
 use or_runtime::{
     FrameAccess, FrameColorInfo, FrameDescriptor, FrameMemoryDomain, FramePixelFormat, FrameTiming,
@@ -3635,6 +3635,36 @@ fn apply_tone_curves(pixels: &mut [u8], curves: &ToneCurves) {
     }
 }
 
+/// Applies the three wheels: a zone-weighted offset, added in code values.
+///
+/// The weight comes from the pixel's own luma before the offset is applied, and
+/// the three weights sum to one, so a pixel can never receive more than one
+/// wheel's full push. This runs on straight colour rather than premultiplied,
+/// because it is an offset rather than an average: a transparent pixel holds no
+/// colour to shift, and shifting its RGB would invent colour in a place the alpha
+/// says has none.
+fn apply_colour_wheels(pixels: &mut [u8], wheels: &ColourWheels) {
+    for pixel in pixels.as_chunks_mut::<4>().0.iter_mut() {
+        if pixel[3] == 0 {
+            continue;
+        }
+        let luma = f32::from(pixel[0]) * 0.2126
+            + f32::from(pixel[1]) * 0.7152
+            + f32::from(pixel[2]) * 0.0722;
+        let offset = wheels.offset_for(luma);
+        let alpha = pixel[3];
+        for channel in 0..3 {
+            let value = f32::from(pixel[channel]) + offset[channel];
+            pixel[channel] = value.round().clamp(0.0, 255.0) as u8;
+        }
+        // Lifting colour above alpha is not a legal premultiplied pixel; the same
+        // clamp the effects, curves and table apply keeps the frame legal.
+        for channel in &mut pixel[..3] {
+            *channel = (*channel).min(alpha);
+        }
+    }
+}
+
 /// Applies a lookup table to every pixel, mixing by intensity.
 ///
 /// The table is sampled in the frame's own 8-bit values scaled to 0..1, which is
@@ -3758,17 +3788,55 @@ pub fn process_visual_rgba_graded(
         bypassed,
         transitions,
         scale,
-        curves,
-        None,
+        GradeControls {
+            curves,
+            ..GradeControls::default()
+        },
     )
 }
 
-/// The same processing with tone curves **and** a lookup table.
+/// The grade controls that run after the effect stack and before the joins.
 ///
-/// The LUT runs after the curves and before the transitions, for the same reasons
-/// the curves sit there: a LUT is a grade, so it is the last thing done to the
-/// picture rather than to the join. Its intensity mixes the table's output with
-/// the picture it received, which is how a heavy look is made usable on one shot.
+/// They travel together because their order is one contract, not three
+/// independent arguments: wheels, then curves, then the table. Passing them as a
+/// struct is what stops a caller from getting the order wrong by passing them in
+/// a different sequence, and it keeps the pipeline from growing a positional
+/// parameter for every control a colourist asks for next.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GradeControls<'a> {
+    /// Shadows, midtones and highlights. First, because a wheel is the coarse
+    /// correction a colourist makes before shaping anything.
+    pub wheels: Option<&'a ColourWheels>,
+    /// Master and per-channel curves. Second, because the shape of the transfer
+    /// function is decided after the cast is removed.
+    pub curves: Option<&'a ToneCurves>,
+    /// A lookup table and its intensity. Last, because a table is a finished
+    /// look and the thing most likely to be swapped for another.
+    pub lut: Option<(&'a Lut, u16)>,
+}
+
+impl<'a> GradeControls<'a> {
+    /// Whether running them would change any pixel.
+    ///
+    /// The renderer does not need this, but every caller that decides whether to
+    /// skip processing does, and a caller that answers by looking at only one of
+    /// the three is the defect this project has now made five times.
+    pub fn changes_the_picture(&self) -> bool {
+        self.wheels.is_some_and(|wheels| !wheels.is_neutral())
+            || self.curves.is_some_and(|curves| !curves.is_identity())
+            || self.lut.is_some_and(|(_, amount)| amount > 0)
+    }
+}
+
+/// The same processing with tone curves, wheels and a lookup table.
+///
+/// The order is wheels, then curves, then the table, then the transitions, and it
+/// is the contract. The grade runs after the effect stack because the stack's
+/// exposure and temperature are grades too and these controls are the last word;
+/// before the transitions because a transition blends two finished pictures and a
+/// grade applied to the blend would be a grade on the join rather than on either
+/// side of it. A table sits after the curves because a table is normally the
+/// finished look, and a curve after it would be shaping somebody else's grade.
 #[allow(clippy::too_many_arguments)]
 pub fn process_visual_rgba_fully_graded(
     width: u32,
@@ -3778,8 +3846,7 @@ pub fn process_visual_rgba_fully_graded(
     bypassed: u32,
     transitions: &[VisualTransition],
     scale: RenderScale,
-    curves: Option<&ToneCurves>,
-    lut: Option<(&Lut, u16)>,
+    grade: GradeControls<'_>,
 ) -> Result<Vec<u8>, RenderError> {
     let length = rgba_length(width, height)?;
     if pixels.len() != length {
@@ -4089,12 +4156,17 @@ pub fn process_visual_rgba_fully_graded(
     // temperature are grades too, and a curve is the last word on the shape; a
     // transition blends two finished pictures, so a curve applied to the blend
     // would be a curve on the join rather than on either side of it.
-    if let Some(curves) = curves
+    if let Some(wheels) = grade.wheels
+        && !wheels.is_neutral()
+    {
+        apply_colour_wheels(&mut output, wheels);
+    }
+    if let Some(curves) = grade.curves
         && !curves.is_identity()
     {
         apply_tone_curves(&mut output, curves);
     }
-    if let Some((lut, amount)) = lut
+    if let Some((lut, amount)) = grade.lut
         && amount > 0
     {
         apply_lut(&mut output, lut, amount);
