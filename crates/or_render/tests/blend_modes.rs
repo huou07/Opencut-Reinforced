@@ -6,23 +6,12 @@
 //! target, so a mode that silently falls back to Normal, or one whose backdrop
 //! is stale by a frame, fails here rather than in a user's export.
 use or_core::BlendMode;
-use or_render::{CompositorLayer, RenderDevice, RenderSize, RgbaVideoLayer};
-use std::future::Future;
-use std::task::{Context, Poll, Waker};
+use or_render::{CompositorLayer, RenderSize, RgbaVideoLayer};
+mod support;
 
 const SIZE: u32 = 8;
 
-fn block_on<F: Future>(future: F) -> F::Output {
-    let mut future = std::pin::pin!(future);
-    let waker = Waker::noop();
-    let mut context = Context::from_waker(waker);
-    loop {
-        match future.as_mut().poll(&mut context) {
-            Poll::Ready(value) => return value,
-            Poll::Pending => std::thread::park_timeout(std::time::Duration::from_millis(1)),
-        }
-    }
-}
+use support::device;
 
 /// A flat opaque layer of one colour.
 fn flat(rgba: [u8; 4], _blend: BlendMode) -> &'static [u8] {
@@ -41,16 +30,16 @@ fn layer(pixels: &'static [u8], blend: BlendMode) -> RgbaVideoLayer<'static> {
 
 /// The centre pixel of a frame holding `base` under `over`.
 fn composite(base: [u8; 4], over: [u8; 4], blend: BlendMode) -> [u8; 4] {
-    let renderer = match block_on(RenderDevice::new()) {
+    let base_pixels = flat(base, BlendMode::Normal);
+    let over_pixels = flat(over, blend);
+    let size = RenderSize::new(SIZE, SIZE).expect("a non-zero size");
+    let renderer = match device() {
         Ok(renderer) => renderer,
         Err(error) => {
             println!("BLEND UNVERIFIED no usable wgpu adapter: {error}");
             return [0, 0, 0, 0];
         }
     };
-    let base_pixels = flat(base, BlendMode::Normal);
-    let over_pixels = flat(over, blend);
-    let size = RenderSize::new(SIZE, SIZE).expect("a non-zero size");
     let frame = renderer
         .composite_layers(
             size,
@@ -187,7 +176,7 @@ fn difference_is_the_absolute_gap() {
 /// alpha, so a mode above a half-transparent layer does not fully replace it.
 #[test]
 fn a_half_opacity_layer_only_half_applies_its_mode() {
-    let renderer = match block_on(RenderDevice::new()) {
+    let renderer = match device() {
         Ok(renderer) => renderer,
         Err(error) => {
             println!("BLEND UNVERIFIED no usable wgpu adapter: {error}");
@@ -216,7 +205,7 @@ fn a_half_opacity_layer_only_half_applies_its_mode() {
 /// a cleared target, and the third still draws over the result.
 #[test]
 fn a_blended_layer_reads_the_layers_under_it_in_order() {
-    let renderer = match block_on(RenderDevice::new()) {
+    let renderer = match device() {
         Ok(renderer) => renderer,
         Err(error) => {
             println!("BLEND UNVERIFIED no usable wgpu adapter: {error}");
@@ -248,7 +237,7 @@ fn a_blended_layer_reads_the_layers_under_it_in_order() {
 /// not silently routed through the accumulation target and left stale.
 #[test]
 fn an_all_normal_stack_is_unchanged() {
-    let renderer = match block_on(RenderDevice::new()) {
+    let renderer = match device() {
         Ok(renderer) => renderer,
         Err(error) => {
             println!("BLEND UNVERIFIED no usable wgpu adapter: {error}");

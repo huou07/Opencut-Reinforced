@@ -6,23 +6,12 @@
 //! lives in a shader and a key that is plumbed but never applied looks identical
 //! in the inspector to one that works.
 use or_core::ChromaKey;
-use or_render::{CompositorLayer, RenderDevice, RenderSize, RgbaVideoLayer};
-use std::future::Future;
-use std::task::{Context, Poll, Waker};
+use or_render::{CompositorLayer, RenderSize, RgbaVideoLayer};
+mod support;
 
 const SIZE: u32 = 16;
 
-fn block_on<F: Future>(future: F) -> F::Output {
-    let mut future = std::pin::pin!(future);
-    let waker = Waker::noop();
-    let mut context = Context::from_waker(waker);
-    loop {
-        match future.as_mut().poll(&mut context) {
-            Poll::Ready(value) => return value,
-            Poll::Pending => std::thread::park_timeout(std::time::Duration::from_millis(1)),
-        }
-    }
-}
+use support::device;
 
 fn flat(rgba: [u8; 4]) -> RgbaVideoLayer<'static> {
     let mut pixels = Vec::with_capacity((SIZE * SIZE * 4) as usize);
@@ -36,7 +25,7 @@ fn flat(rgba: [u8; 4]) -> RgbaVideoLayer<'static> {
 /// Composites `over` (keyed) above an opaque blue base and reports the centre
 /// pixel. Blue underneath makes a keyed pixel obvious: it shows the base.
 fn keyed_pixel(over: [u8; 4], key: Option<ChromaKey>) -> [u8; 4] {
-    let renderer = match block_on(RenderDevice::new()) {
+    let renderer = match device() {
         Ok(renderer) => renderer,
         Err(error) => {
             println!("KEY UNVERIFIED no usable wgpu adapter: {error}");

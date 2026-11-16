@@ -7,23 +7,12 @@
 //! that silently applies nothing — or applies the whole layer away — looks the
 //! same in the inspector.
 use or_core::{Mask, MaskShape};
-use or_render::{CompositorLayer, RenderDevice, RenderSize, RgbaVideoLayer};
-use std::future::Future;
-use std::task::{Context, Poll, Waker};
+use or_render::{CompositorLayer, RenderSize, RgbaVideoLayer};
+mod support;
 
 const SIZE: u32 = 32;
 
-fn block_on<F: Future>(future: F) -> F::Output {
-    let mut future = std::pin::pin!(future);
-    let waker = Waker::noop();
-    let mut context = Context::from_waker(waker);
-    loop {
-        match future.as_mut().poll(&mut context) {
-            Poll::Ready(value) => return value,
-            Poll::Pending => std::thread::park_timeout(std::time::Duration::from_millis(1)),
-        }
-    }
-}
+use support::device;
 
 /// A flat opaque layer of one colour, held for the life of the process.
 fn flat(rgba: [u8; 4]) -> RgbaVideoLayer<'static> {
@@ -39,7 +28,7 @@ fn flat(rgba: [u8; 4]) -> RgbaVideoLayer<'static> {
 /// `(x, y)`. The base makes an unmasked pixel obviously different from a
 /// masked one: the layer is red, the base is blue.
 fn masked_pixel(mask: Mask, x: u32, y: u32) -> [u8; 4] {
-    let renderer = match block_on(RenderDevice::new()) {
+    let renderer = match device() {
         Ok(renderer) => renderer,
         Err(error) => {
             println!("MASK UNVERIFIED no usable wgpu adapter: {error}");
