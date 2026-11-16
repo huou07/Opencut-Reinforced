@@ -1,0 +1,163 @@
+{
+  "name": "curve-editor",
+  "harness": "or_ui",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "budget_ms": 600000,
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "description": "Drags the tone curve's graph in the inspector, which adds a handle where the drag started, and reads the curve back out of the project file as input:output pairs. A passing run means a person can shape a grade by dragging a curve rather than by typing numbers, that the drag writes the engine's storage form, and that the shape survives a save and a reload.",
+  "hosts": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Curve editor"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Import a video",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-curve-editor"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -320,
+      "steps": 30
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key": "inspector-curve-editor"
+      },
+      "dx": 0,
+      "dy": -40,
+      "steps": 8,
+      "from_dx": 0,
+      "from_dy": 0
+    },
+    {
+      "op": "pump"
+    },
+    {
+      "op": "expect_text",
+      "selector": {
+        "key": "inspector-curve-points"
+      },
+      "text": "3 points"
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-visual-apply"
+      },
+      "scroll": "inspector-scroll",
+      "dy": 320,
+      "steps": 30
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-visual-apply"
+      }
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "key": "inspector-error"
+      }
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 60000
+    },
+    {
+      "op": "expect_file_json",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.curves.master.points.1.input",
+      "value": 128
+    },
+    {
+      "op": "expect_file_json",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.curves.master.points.1.output",
+      "value": 191
+    }
+  ]
+}

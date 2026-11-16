@@ -13,6 +13,7 @@ import '../widgets/or_widgets.dart';
 import 'clip_animation_panel.dart';
 import 'editor_frame_rate.dart';
 import 'editor_panel_header.dart';
+import 'curve_editor.dart';
 import 'editor_timeline_dialogs.dart';
 import 'effect_browser_panel.dart';
 import 'inspector_audio_validation.dart';
@@ -2882,6 +2883,19 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                       color: OrColors.textMuted,
                       fontSize: OrType.tinySize,
                     ),
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  CurveEditor(
+                    points: parseCurvePoints(_curveMaster),
+                    enabled: !widget.busy && !_saving && !_loading && !widget.trackLocked,
+                    onChanged: (points) {
+                      final text = formatCurvePoints(points);
+                      setState(() {
+                        _curveMaster = text;
+                        _fields['curve_master']!.text = text;
+                        _updateCurves = true;
+                      });
+                    },
                   ),
                   const SizedBox(height: OrSpacing.x1),
                   _curveField('curve_master', 'Master'),
