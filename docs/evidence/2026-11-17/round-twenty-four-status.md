@@ -1,7 +1,7 @@
 # Round 24 status: the schema version now identifies a build
 
 Date: 2026-11-17
-Revision: `4a85182d`
+Revision: `925db2e8`
 
 ## What this round closed
 
@@ -60,7 +60,7 @@ design change rather than an edit.
 
 | Gate | macOS | Debian | Windows |
 |---|---|---|---|
-| `cargo test --workspace` | **1 223 passed / 0 failed / 35 ignored** | `or_core` 521 and `semantic_cli` 54, both 0 failed | relaunched at this revision; the previous run's log named `09139127` and was discarded |
+| `cargo test --workspace` | **1 223 passed / 0 failed / 35 ignored** | `or_core` 521 and `semantic_cli` 54, both 0 failed | **1 202 passed / 0 failed / 35 ignored**, log's first line `925db2e8` |
 | `flutter analyze` | clean | clean | clean |
 | `flutter test` | 675 | — | — |
 | `check-repo.sh` | PASS (1 265 files) | — | — |
@@ -69,7 +69,10 @@ design change rather than an edit.
 
 **A gate is only evidence for the commit its log names.** The first Windows run of
 this round reported `passed=1201 failed=0 ignored=35` while the host was still at
-`09139127`; its first log line said so, and the result was discarded rather than
-recorded.
+`09139127`; its first log line said so, and the result was discarded. The task was
+then found missing (`ERROR: The system cannot find the file specified`) and had to
+be recreated before the host could be measured at all — a scheduler that silently
+loses a task is not the same failure as a gate that fails, and it looks like
+silence either way.
 
 No push, PR, tag or release.
