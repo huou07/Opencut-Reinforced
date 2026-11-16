@@ -65,6 +65,16 @@ a muted track must keep its meter row, or a person cannot tell muted from delete
 
 The left side is empty, which is the old behaviour: no audible clips, no tracks.
 
+## Three-host gates at `3dbd20a1`
+
+| host | Rust | failed | ignored |
+|---|---|---|---|
+| macOS | **1 214** | 0 | 33 |
+| Debian | **1 213** | 0 | 33 |
+| Windows | **1 193** | 0 | 33 |
+
+All three trees clean at that revision.
+
 ## Limits
 
 - The row shows silence, not a "muted" label. The timeline header already draws the
