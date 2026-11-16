@@ -872,11 +872,28 @@ both at 1920×1080 on M5/Metal (median of 20 runs after 3 warm-ups, two RGBA lay
 | backdrop through the CPU (readback → grade → re-upload) | 35.18 ms | **+31.20 ms** |
 | backdrop on the GPU (a second compose) | 3.98 ms | **≈ +4 ms** |
 
-The CPU shape costs eight times a whole composite, which at 1080p/30 fps is the
-entire frame budget. **The GPU shape is chosen**, and the slice is not landed until
-the fragment shader that grades a texture exists — shipping the CPU shape would make
-every project with an adjustment layer unusable in preview, and shipping the field
-without either would be a control that does nothing.
+**Those rows were a debug build's, and the conclusion drawn from them was wrong.**
+Re-measured in release, three runs each:
+
+| measurement | debug | release |
+|---|---|---|
+| a no-op grade over a standing 1080p buffer | 25.50 ms | **0.21 / 0.24 / 0.25 ms** |
+| composite of the stack | 3.59–5.27 ms | 3.57–5.57 ms |
+| CPU backdrop | 33.5–35.2 ms | **7.04 / 7.04 / 8.04 ms** |
+| surcharge per adjustment layer per frame | 28–32 ms | **3.13 / 3.13 / 4.47 ms** |
+| an extra GPU compose of the same stack | 3.59–5.27 ms | 3.57–5.57 ms |
+
+The 100× gap is the grade: per-pixel `Vec<u8>` loops over 2 073 600 pixels are
+exactly what a debug build does not optimise, while the composite is GPU work and
+unaffected. In release the two shapes cost **the same**, so **the CPU shape is
+chosen**: its grading arithmetic already exists and is already covered by lanes,
+where a WGSL version would reimplement twelve effects, four curves, three colour
+wheels and a lookup table and could drift from the CPU one in a way only an export
+would reveal. Same cost, more code, new divergence surface.
+
+The rule this costs: **a performance decision that turns on a millisecond must be
+taken in `--release`, and the lane must print the profile it ran in.** This is the
+second time a debug number reached a decision in this mission.
 
 Recorded rather than asserted in the lane: a threshold would be a number chosen to
 fit whichever machine answered.
