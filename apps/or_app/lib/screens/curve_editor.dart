@@ -94,6 +94,7 @@ class CurveEditor extends StatefulWidget {
     super.key,
     required this.points,
     required this.onChanged,
+    this.fieldKey,
     this.width = 240,
     this.height = 160,
     this.enabled = true,
@@ -104,6 +105,12 @@ class CurveEditor extends StatefulWidget {
 
   /// Called with the new points after a drag, already sorted and clamped.
   final ValueChanged<List<ProjectCurvePoint>> onChanged;
+
+  /// Which field this graph edits, used in its keys so four graphs on one panel
+  /// are four distinguishable widgets to a person, a test and an assistive
+  /// technology — a duplicate key means the first one wins, and a journey would
+  /// drag the master curve while naming the blue one.
+  final String? fieldKey;
 
   final double width;
   final double height;
@@ -211,97 +218,98 @@ class _CurveEditorState extends State<CurveEditor> {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Listener(
-          key: const ValueKey('inspector-curve-editor'),
-          behavior: HitTestBehavior.opaque,
-          // Raw pointer events rather than a gesture: this graph lives inside the
-          // inspector's scroll view, and a vertical pan is claimed by the scroll
-          // recogniser before the curve ever sees it — the same defect the wheel
-          // pad had. A listener sees the pointer regardless of who wins the
-          // arena, so a drag inside the graph always shapes the curve.
-          onPointerDown: widget.enabled
-              ? (event) {
-                  _working = [...widget.points];
-                  final nearest = _handleNear(event.localPosition);
-                  if (nearest != null) {
-                    setState(() => _dragging = nearest);
-                    return;
-                  }
-                  // Pressing off a handle adds one there, so a person can grab
-                  // the curve anywhere rather than having to find a dot first.
-                  final added = _addHandle(event.localPosition);
-                  setState(() => _dragging = added);
-                }
-              : null,
-          onPointerMove: widget.enabled
-              ? (event) => _dragTo(event.localPosition)
-              : null,
-          // `Listener` has no per-event logging, so the working copy is created
-          // on down rather than lazily: a move before a down would drag against a
-          // list nobody is holding.
-          onPointerUp: widget.enabled ? (_) => _endGesture() : null,
-          onPointerCancel: widget.enabled ? (_) => _endGesture() : null,
-          child: CustomPaint(
-            size: Size(widget.width, widget.height),
-            painter: _CurvePainter(
-              points: _points,
-              dragging: _dragging,
-              enabled: widget.enabled,
+    return SizedBox(
+      key: ValueKey('inspector-curve-editor${widget.fieldKey == null ? '' : '-${widget.fieldKey}'}'),
+      // The whole control is as wide as the graph, not as wide as the panel.
+      // A `Column` stretches to its parent's cross-axis width, so a control that
+      // looked 240 px wide had a 304 px hit box: a press at the middle of it read
+      // as level 162 instead of 128, and a person aiming at the drawn curve would
+      // have missed it. Fixing the box is what makes the picture and the pointer
+      // agree.
+      width: widget.width,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: SizedBox(
+              width: widget.width,
+              height: widget.height,
+              child: Listener(
+                // The graph carries its own key because a gesture has to land on
+                // the graph, not on the control: the control also holds the point
+                // count and the Straighten button, so its centre is below the
+                // curve's middle and a press there would read a different level
+                // than the picture shows.
+                key: ValueKey('inspector-curve-graph${widget.fieldKey == null ? '' : '-${widget.fieldKey}'}'),
+                behavior: HitTestBehavior.opaque,
+                // Raw pointer events rather than a gesture: this graph lives
+                // inside the inspector's scroll view, and a vertical pan is
+                // claimed by the scroll recogniser before the curve ever sees it
+                // — the same defect the wheel pad had. A listener sees the
+                // pointer regardless of who wins the arena, so a drag inside the
+                // graph always shapes the curve.
+                onPointerDown: widget.enabled
+                    ? (event) {
+                        _working = [...widget.points];
+                        final nearest = _handleNear(event.localPosition);
+                        if (nearest != null) {
+                          setState(() => _dragging = nearest);
+                          return;
+                        }
+                        // Pressing off a handle adds one there, so a person can
+                        // grab the curve anywhere rather than finding a dot first.
+                        final added = _addHandle(event.localPosition);
+                        setState(() => _dragging = added);
+                      }
+                    : null,
+                onPointerMove: widget.enabled
+                    ? (event) => _dragTo(event.localPosition)
+                    : null,
+                onPointerUp: widget.enabled ? (_) => _endGesture() : null,
+                onPointerCancel: widget.enabled ? (_) => _endGesture() : null,
+                child: CustomPaint(
+                  size: Size(widget.width, widget.height),
+                  painter: _CurvePainter(
+                    points: _points,
+                    dragging: _dragging,
+                    enabled: widget.enabled,
+                  ),
+                ),
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: OrSpacing.x1),
-        Row(
-          children: [
-            Text(
-              '${_points.length} points',
-              key: const ValueKey('inspector-curve-points'),
-              style: TextStyle(
-                color: OrColors.textMuted,
-                fontSize: OrType.tinySize,
+          const SizedBox(height: OrSpacing.x1),
+          Row(
+            children: [
+              Text(
+                '${_points.length} points',
+                key: ValueKey('inspector-curve-points${widget.fieldKey == null ? '' : '-${widget.fieldKey}'}'),
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                ),
               ),
-            ),
-            const Spacer(),
-            TextButton(
-              key: const ValueKey('inspector-curve-remove'),
-              onPressed: widget.enabled && widget.points.length > 2
-                  ? () => widget.onChanged([
-                      widget.points.first,
-                      widget.points.last,
-                    ])
-                  : null,
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: OrSpacing.x1),
-                minimumSize: Size.zero,
+              const Spacer(),
+              TextButton(
+                key: ValueKey('inspector-curve-remove${widget.fieldKey == null ? '' : '-${widget.fieldKey}'}'),
+                onPressed: widget.enabled && _points.length > 2
+                    ? () => widget.onChanged([_points.first, _points.last])
+                    : null,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: OrSpacing.x1),
+                  minimumSize: Size.zero,
+                ),
+                child: const Text('Straighten'),
               ),
-              child: const Text('Straighten'),
-            ),
-          ],
-        ),
-      ],
+            ],
+          ),
+        ],
+      ),
     );
   }
-}
-
-/// The curve's arithmetic, exposed so the graph, the tests and any future caller
-/// all evaluate the one implementation.
-///
-/// Kept apart from the painter because it is not about drawing: it is the shape,
-/// and a shape that only exists inside a `paint` callback cannot be asserted on.
-abstract final class CurveEditorSampler {
-  /// The monotone cubic the engine uses, evaluated for one level.
-  ///
-  /// This mirrors `or_core::ToneCurve::sample`: Fritsch–Carlson tangents, flat at
-  /// an extremum and otherwise the mean of the neighbouring slopes capped at
-  /// three times the smaller. It is duplicated here because a paint callback
-  /// cannot call the Rust sampler per pixel; the tests below and the inspector's
-  /// journey are what keep the two honest.
-  static int sample(List<ProjectCurvePoint> points, int input) =>
-      _CurvePainter.sample(points, input);
 }
 
 /// Draws the diagonal, the sampled curve and the handles.
@@ -311,6 +319,16 @@ abstract final class CurveEditorSampler {
 /// that drew the same cubic as Bézier control points would be a second
 /// implementation of the same shape, free to drift. Sampling is what makes the
 /// graph the renderer's own curve.
+abstract final class CurveEditorSampler {
+  /// The monotone cubic the engine uses, evaluated for one level.
+  ///
+  /// This mirrors `or_core::ToneCurve::sample`; it lives in its own class because
+  /// the arithmetic is not about drawing — a shape that only exists inside a
+  /// `paint` callback cannot be asserted on.
+  static int sample(List<ProjectCurvePoint> points, int input) =>
+      _CurvePainter.sample(points, input);
+}
+
 class _CurvePainter extends CustomPainter {
   const _CurvePainter({
     required this.points,

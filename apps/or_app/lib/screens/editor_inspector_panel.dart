@@ -1690,6 +1690,53 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     );
   }
 
+  /// One curve channel: the graph above, the storage form below.
+  ///
+  /// The graph and the field are the same value in two forms, so a drag writes
+  /// the field and typing moves the graph. Keeping them apart was the defect this
+  /// panel had once already with the effect stack: a flag and its payload are two
+  /// halves of one statement.
+  Widget _curveChannel(
+    String label,
+    String text,
+    void Function(String) write,
+  ) {
+    final field = switch (label) {
+      'Master' => 'curve_master',
+      'Red' => 'curve_red',
+      'Green' => 'curve_green',
+      _ => 'curve_blue',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.tinySize,
+          ),
+        ),
+        const SizedBox(height: OrSpacing.x1),
+        CurveEditor(
+          fieldKey: field,
+          points: parseCurvePoints(text),
+          enabled: !widget.busy && !_saving && !_loading && !widget.trackLocked,
+          onChanged: (points) {
+            final written = formatCurvePoints(points);
+            setState(() {
+              write(written);
+              _fields[field]!.text = written;
+              _updateCurves = true;
+            });
+          },
+        ),
+        const SizedBox(height: OrSpacing.x1),
+        _curveField(field, label),
+      ],
+    );
+  }
+
   Widget _lutRow() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2885,26 +2932,21 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                     ),
                   ),
                   const SizedBox(height: OrSpacing.x1),
-                  CurveEditor(
-                    points: parseCurvePoints(_curveMaster),
-                    enabled: !widget.busy && !_saving && !_loading && !widget.trackLocked,
-                    onChanged: (points) {
-                      final text = formatCurvePoints(points);
-                      setState(() {
-                        _curveMaster = text;
-                        _fields['curve_master']!.text = text;
-                        _updateCurves = true;
-                      });
-                    },
+                  _curveChannel(
+                    'Master',
+                    _curveMaster,
+                    (text) => _curveMaster = text,
                   ),
                   const SizedBox(height: OrSpacing.x1),
-                  _curveField('curve_master', 'Master'),
+                  _curveChannel('Red', _curveRed, (text) => _curveRed = text),
                   const SizedBox(height: OrSpacing.x1),
-                  _curveField('curve_red', 'Red'),
+                  _curveChannel(
+                    'Green',
+                    _curveGreen,
+                    (text) => _curveGreen = text,
+                  ),
                   const SizedBox(height: OrSpacing.x1),
-                  _curveField('curve_green', 'Green'),
-                  const SizedBox(height: OrSpacing.x1),
-                  _curveField('curve_blue', 'Blue'),
+                  _curveChannel('Blue', _curveBlue, (text) => _curveBlue = text),
                   const SizedBox(height: OrSpacing.x3),
                   Text(
                     'LOOKUP TABLE',

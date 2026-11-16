@@ -34,9 +34,9 @@ skip, and the reason is host privilege, not lost assertions. Measured
 
 | Host | Discovered | Passed | Skipped | Why |
 |---|---|---|---|---|
-| macOS | 653 | 653 | 0 | — |
-| Debian | 653 | 648 | 5 | the macOS-only file picker and `say` tests |
-| Windows | 653 | 647 | 6 | those five, plus one that needs a privilege Windows withheld — Developer Mode is now present, so the symlink trio runs |
+| macOS | 660 | 660 | 0 | — |
+| Debian | 660 | 655 | 5 | the macOS-only file picker and `say` tests |
+| Windows | 660 | 654 | 6 | those five, plus one that needs a privilege Windows withheld — Developer Mode is now present, so the symlink trio runs |
 
 The five platform skips:
 
@@ -74,14 +74,15 @@ each host and diffing the sets, not by comparing totals:
 
 | Host | Tests discovered | Passed | Ignored | Source files absent |
 |---|---|---|---|---|
-| macOS | 1 190 | 1 157 | 33 | — |
-| Debian | 1 189 | 1 156 | 33 | 1 Debian-only descriptor test; 2 macOS-only socket-path tests |
-| Windows | 1 169 | 1 136 | 33 | 23 Unix-only tests, 2 Windows-only tests |
+| macOS | 1 210 | 1 177 | 33 | — |
+| Debian | 1 209 | 1 176 | 33 | 1 Debian-only descriptor test; 2 macOS-only socket-path tests |
+| Windows | 1 189 | 1 156 | 33 | 23 Unix-only tests, 2 Windows-only tests |
 
 Every host discovers 33 ignored tests, so the ignored set is identical and the
 whole difference is in what is compiled at all. (This table is re-taken at each
 revision; the counts above are the tree as of 2026-11-16, after the effect
-library, saved presets, tone curves and lookup tables added 28 tests. All three
+library, saved presets, tone curves, lookup tables, colour wheels and the curve
+graph editor added 48 tests. All three
 rows are measured at this revision.) The diff is exact and short:
 
 - **macOS only, 2 tests** — `server::tests::macos_runtime_directory_*`, which

@@ -92,7 +92,7 @@
     {
       "op": "scroll_until",
       "selector": {
-        "key": "inspector-curve-editor"
+        "key": "inspector-curve-graph-curve_master"
       },
       "scroll": "inspector-scroll",
       "dy": -320,
@@ -101,7 +101,7 @@
     {
       "op": "drag",
       "selector": {
-        "key": "inspector-curve-editor"
+        "key": "inspector-curve-graph-curve_master"
       },
       "dx": 0,
       "dy": -40,
@@ -115,7 +115,7 @@
     {
       "op": "expect_text",
       "selector": {
-        "key": "inspector-curve-points"
+        "key": "inspector-curve-points-curve_master"
       },
       "text": "3 points"
     },
