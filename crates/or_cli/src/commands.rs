@@ -404,6 +404,7 @@ pub(super) fn run(args: Vec<OsString>) -> Result<CommandOutput, CliError> {
         "captions" => run_captions(&args[1..], json)?,
         "export" => run_export(&args[1..], json)?,
         "workspace" => run_workspace(&args[1..], json)?,
+        "assets" => run_assets(&args[1..], json)?,
         "session" => return run_session(&args[1..], json),
         _ => return Err(CliError::usage(json, "unknown command")),
     };
@@ -1957,6 +1958,181 @@ fn run_lut(args: &[OsString], json: bool) -> Result<String, CliError> {
             "unknown lut action; expected list, import or remove",
         )),
     }
+}
+
+/// The asset library: what a project may pull in, and what shipping it obliges.
+fn run_assets(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let Some(action) = args.first().and_then(|value| value.to_str()) else {
+        return Err(CliError::usage(
+            json,
+            "expected assets list, get or credits",
+        ));
+    };
+    match action {
+        "list" => run_assets_list(&args[1..], json),
+        "get" => run_assets_get(&args[1..], json),
+        "credits" => run_assets_credits(&args[1..], json),
+        _ => Err(CliError::usage(
+            json,
+            "unknown assets action; expected list, get or credits",
+        )),
+    }
+}
+
+fn run_assets_list(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(args, &["--query", "--kind"], &["--commercial"], json)?;
+    let query = options
+        .value("--query")
+        .map(|value| value.to_string_lossy().into_owned());
+    let kind = match options.value("--kind") {
+        None => None,
+        Some(value) => {
+            let name = value.to_string_lossy().into_owned();
+            Some(match name.as_str() {
+                "sound_effect" | "sound" | "sfx" => or_core::AssetKind::SoundEffect,
+                "music" => or_core::AssetKind::Music,
+                "font" => or_core::AssetKind::Font,
+                "model" => or_core::AssetKind::Model,
+                "animation" => or_core::AssetKind::Animation,
+                "image" => or_core::AssetKind::Image,
+                "lut" => or_core::AssetKind::Lut,
+                "template" => or_core::AssetKind::Template,
+                _ => {
+                    return Err(CliError::usage(
+                        json,
+                        format!(
+                            "--kind must be one of {}",
+                            or_core::AssetKind::ALL
+                                .iter()
+                                .map(|kind| kind.wire_name())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                    ));
+                }
+            })
+        }
+    };
+    let search = or_core::AssetSearch {
+        query: query.clone(),
+        kind,
+        commercial_only: options.flag("--commercial"),
+    };
+    let entries = or_core::search_assets(&search);
+    if json {
+        return Ok(json_string(json!({
+            "query": query,
+            "count": entries.len(),
+            "entries": entries.iter().map(|entry| entry.view()).collect::<Vec<_>>(),
+        })));
+    }
+    if entries.is_empty() {
+        return Ok("no assets match".to_owned());
+    }
+    Ok(entries
+        .iter()
+        .map(|entry| {
+            let credit = if entry.needs_credit() { ", credit" } else { "" };
+            format!(
+                "{} [{}] {}{}",
+                entry.id,
+                entry.kind.wire_name(),
+                entry.licence.name,
+                credit
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+fn run_assets_get(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(args, &["--id"], &[], json)?;
+    let id = options
+        .value("--id")
+        .ok_or_else(|| CliError::usage(json, "expected --id ASSET_ID"))?
+        .to_string_lossy()
+        .into_owned();
+    let entry = or_core::asset_entry(&id)
+        .ok_or_else(|| CliError::usage(json, format!("no asset is named {id}")))?;
+    if json {
+        return Ok(json_string(
+            serde_json::to_value(entry.view()).expect("an asset view is serializable"),
+        ));
+    }
+    let view = entry.view();
+    Ok(format!(
+        "{} — {}\n  {}\n  licence: {}{}\n  from: {} ({})\n  {}{}",
+        view.id,
+        view.label,
+        view.summary,
+        view.licence,
+        if view.needs_credit {
+            " (credit required)"
+        } else {
+            ""
+        },
+        view.origin,
+        view.author,
+        if view.commercial_use {
+            "commercial use allowed"
+        } else {
+            "NOT for commercial use"
+        },
+        if view.share_alike {
+            "; derivatives must keep this licence"
+        } else {
+            ""
+        },
+    ))
+}
+
+/// The credits a project owes, from the asset ids it recorded.
+///
+/// This is the surface that makes the licence model worth having: a person asks
+/// what they must print, and the answer comes from the entries the project names.
+fn run_assets_credits(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(args, &["--id"], &[], json)?;
+    let ids: Vec<String> = options
+        .value("--id")
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let mut lines: Vec<&'static str> = Vec::new();
+    let mut unknown: Vec<String> = Vec::new();
+    for id in &ids {
+        match or_core::attribution_for(id) {
+            Some(line) => {
+                if !lines.contains(&line) {
+                    lines.push(line);
+                }
+            }
+            None => {
+                if or_core::asset_entry(id).is_none() {
+                    unknown.push(id.clone());
+                }
+            }
+        }
+    }
+    if !unknown.is_empty() {
+        return Err(CliError::usage(
+            json,
+            format!("no asset is named {}", unknown.join(", ")),
+        ));
+    }
+    if json {
+        return Ok(json_string(json!({
+            "count": lines.len(),
+            "credits": lines,
+        })));
+    }
+    if lines.is_empty() {
+        return Ok("no credits are owed".to_owned());
+    }
+    Ok(lines.join("\n"))
 }
 
 fn run_effects(args: &[OsString], json: bool) -> Result<String, CliError> {

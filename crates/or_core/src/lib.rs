@@ -1,6 +1,7 @@
 use serde::Serialize;
 
 mod application;
+mod asset_catalog;
 mod audio_cleanup;
 mod cache;
 mod colour_wheels;
@@ -43,6 +44,10 @@ pub use application::{
     TimelineTrimEdge, TransactionEnvelope, TransactionResult, TranscriptionFailure,
     TranscriptionJobView, TranscriptionProposalView, TranscriptionRequest, TranscriptionResponse,
     TranscriptionSegmentView, command_catalog, query_catalog,
+};
+pub use asset_catalog::{
+    ASSETS, AssetEntry, AssetKind, AssetLicence, AssetSearch, AssetSource, AssetView,
+    MAX_ASSET_ENTRIES, asset_entry, attribution_for, licences, search_assets,
 };
 pub use audio_cleanup::{
     AudioCleanupError, AudioCleanupErrorCode, AudioCleanupRequest, AudioCleanupResult,

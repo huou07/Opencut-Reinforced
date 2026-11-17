@@ -498,6 +498,9 @@ fn usage() -> &'static str {
   or workspace group --root DIR --name NAME [--tags a,b] [--json]
   or workspace add --root DIR --file PROJECT [--group NAME] [--json]
   or workspace fork --root DIR --file PROJECT --to PATH [--name NAME] [--group NAME] [--json]
+  or assets list [--query TEXT] [--kind sound_effect|music|font|model|animation|image|lut|template] [--commercial] [--json]
+  or assets get --id ASSET_ID [--json]
+  or assets credits --id ID[,ID...] [--json]
   or session serve --file PATH [--descriptor PATH] [--json]\n  or session describe --attach DESCRIPTOR [--json]\n  or session shutdown --attach DESCRIPTOR [--discard-unsaved] [--json]\n  or --help\n\nA DESCRIPTOR may be the endpoint descriptor itself or a session pointer the\napp keeps current, such as the workspace project.json; a pointer is followed\nthrough its descriptor_path so one command line survives a project switch.\nKIND is cross_dissolve, fade_through_black, fade_through_white, wipe,\nwipe_diagonal, iris_circle, barn_door, wipe_radial, push_left, glitch,\nwhip_pan, light_leak, film_burn or morph; pass\nnone to clear a transition. Export derives its container from the destination extension;\n--profile, when passed, must agree with it. Times and deltas are exact NUM/DEN rationals in seconds; N\nsuffixes in the visual, audio and playback verbs are the model's own units\n(milli-canvas, milli-degrees, basis points, millidecibels). A reversed clip\nplays SILENT: the mixer only plays a clip's audio forwards at 1x, so reversing\nflips the picture and mutes the clip. The clip keeps its audio, and setting\nreversed back to false restores it. --adjustment true makes a clip grade the
 picture beneath it instead of drawing one: everything below it composites, that
 picture takes the clip's effects, curves, wheels and lookup table, and the graded
@@ -560,6 +563,7 @@ fn is_semantic_command(value: &OsStr) -> bool {
         "lut",
         "session",
         "workspace",
+        "assets",
     ]
     .iter()
     .any(|command| is(value, command))

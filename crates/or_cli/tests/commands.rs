@@ -145,3 +145,97 @@ fn help_for_a_group_lists_its_verbs() {
         assert!(stdout.contains(verb), "`or export --help` must list {verb}");
     }
 }
+
+/// The asset library answers with its licence facts, not just a label.
+///
+/// A library that printed "MIT" and stopped would leave a person shipping a
+/// monetised video to work out the obligations themselves. The three facts that
+/// change what may be shipped are what the JSON must carry.
+#[test]
+fn the_asset_library_reports_licence_facts_a_person_can_act_on() {
+    let value = json(&["assets", "list", "--json"]);
+    let entries = value["entries"].as_array().expect("entries");
+    assert!(!entries.is_empty(), "the library must not be empty");
+    for entry in entries {
+        assert!(
+            entry["licence"]
+                .as_str()
+                .is_some_and(|name| !name.is_empty()),
+            "an entry with no licence name: {entry}"
+        );
+        assert!(
+            entry["commercial_use"].is_boolean(),
+            "commercial use must be answered, not omitted: {entry}"
+        );
+        assert!(
+            entry["needs_credit"].is_boolean(),
+            "whether a credit is owed must be answered: {entry}"
+        );
+        // An entry that requires a credit must carry the line, because the
+        // credits verb is built from it.
+        if entry["needs_credit"] == true {
+            assert!(
+                entry["attribution"]
+                    .as_str()
+                    .is_some_and(|line| !line.is_empty()),
+                "an entry that requires credit must carry the line: {entry}"
+            );
+        }
+    }
+}
+
+/// A search narrows, and a kind filter narrows by kind.
+#[test]
+fn the_asset_search_narrows_and_the_kind_filter_is_respected() {
+    let everything = json(&["assets", "list", "--json"]);
+    let narrowed = json(&["assets", "list", "--query", "whoosh", "--json"]);
+    assert!(
+        narrowed["count"].as_u64().unwrap() < everything["count"].as_u64().unwrap(),
+        "a query must narrow the library"
+    );
+    assert_eq!(narrowed["entries"][0]["id"], "or-sfx-whoosh");
+
+    let sounds = json(&["assets", "list", "--kind", "sound_effect", "--json"]);
+    for entry in sounds["entries"].as_array().expect("entries") {
+        assert_eq!(entry["kind"], "sound_effect");
+    }
+
+    let none = json(&["assets", "list", "--query", "nothing-matches", "--json"]);
+    assert_eq!(none["count"], 0, "a search that finds nothing says zero");
+}
+
+/// The credits verb answers with the lines a project must print.
+#[test]
+fn credits_are_derived_from_the_assets_a_project_names() {
+    let value = json(&[
+        "assets",
+        "credits",
+        "--id",
+        "or-sfx-tick,or-template-title-card",
+        "--json",
+    ]);
+    let credits = value["credits"].as_array().expect("credits");
+    assert_eq!(credits.len(), 2, "two assets owe two distinct lines");
+
+    // The same asset twice owes one line, not two: a project that uses the same
+    // tick in five places still prints one credit.
+    let repeated = json(&[
+        "assets",
+        "credits",
+        "--id",
+        "or-sfx-tick,or-sfx-tick",
+        "--json",
+    ]);
+    assert_eq!(
+        repeated["count"], 1,
+        "a repeated asset must not repeat its credit"
+    );
+
+    // An unknown id is a usage error, not a silent blank line in the credits.
+    let unknown = run(&["assets", "credits", "--id", "no-such-asset", "--json"]);
+    assert!(!unknown.status.success());
+    assert!(
+        String::from_utf8_lossy(&unknown.stdout).contains("no asset is named"),
+        "the refusal must name the asset"
+    );
+}
