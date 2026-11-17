@@ -2130,6 +2130,20 @@ fn run_effects_list(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "target": entry.target.wire_name(),
                     "summary": entry.summary,
                     "tags": entry.tags,
+                    // The controls this entry applies and the range each accepts,
+                    // so a caller can build a valid stack without guessing a
+                    // bound and being refused at save time.
+                    "parameters": entry.effect.map(|effect| effect
+                        .parameters()
+                        .iter()
+                        .map(|spec| json!({
+                            "name": spec.name,
+                            "label": spec.label,
+                            "min": spec.min,
+                            "max": spec.max,
+                            "unit": spec.unit,
+                        }))
+                        .collect::<Vec<_>>()),
                 }))
                 .collect::<Vec<_>>(),
         })));

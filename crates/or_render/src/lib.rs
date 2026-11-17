@@ -4033,54 +4033,11 @@ pub fn process_visual_rgba_fully_graded(
         if index < u32::BITS as usize && bypassed & (1 << index) != 0 {
             continue;
         }
-        // One place decides whether an effect can be drawn. `is_valid` is the
-        // same rule the project enforces, so a value that reached here passed it
-        // already; this stays as the renderer's own guard because the frame is
-        // built from a snapshot a data race could have replaced.
-        let valid = match *effect {
-            EffectReference::Brightness { amount_milli } => {
-                (-1_000..=1_000).contains(&amount_milli)
-            }
-            EffectReference::Contrast { amount_milli }
-            | EffectReference::Saturation { amount_milli }
-            | EffectReference::Vignette { amount_milli } => amount_milli <= 4_000,
-            EffectReference::GaussianBlur { radius_milli } => radius_milli <= 128_000,
-            EffectReference::Exposure { stops_milli } => (-4_000..=4_000).contains(&stops_milli),
-            EffectReference::Temperature { amount_milli }
-            | EffectReference::Tint { amount_milli }
-            | EffectReference::Vibrance { amount_milli } => {
-                (-1_000..=1_000).contains(&amount_milli)
-            }
-            EffectReference::HueRotate { degrees_milli } => {
-                (-360_000..=360_000).contains(&degrees_milli)
-            }
-            EffectReference::Sharpen {
-                amount_milli,
-                radius_milli,
-            } => amount_milli <= 4_000 && radius_milli <= 32_000,
-            EffectReference::Posterize { levels } => (2..=64).contains(&levels),
-            EffectReference::MotionBlur {
-                distance_milli,
-                angle_milli_degrees,
-            } => {
-                distance_milli <= or_core::MAX_MOTION_BLUR_DISTANCE_MILLI
-                    && (-360_000..=360_000).contains(&angle_milli_degrees)
-            }
-            EffectReference::SpinBlur {
-                sweep_milli_degrees,
-            } => (-180_000..=180_000).contains(&sweep_milli_degrees),
-            EffectReference::ZoomBlur {
-                amount_basis_points,
-            } => amount_basis_points <= or_core::MAX_ZOOM_BLUR_BASIS_POINTS,
-            EffectReference::Glow {
-                radius_milli,
-                amount_basis_points,
-            } => radius_milli <= 128_000 && amount_basis_points <= 10_000,
-            EffectReference::Grain {
-                amount_basis_points,
-                size_hundredths,
-            } => amount_basis_points <= 10_000 && (1..=16).contains(&size_hundredths),
-        };
+        // One place decides whether an effect can be drawn: the effect's own
+        // parameter schema. This used to be a second hand-written copy of the
+        // bounds, which could disagree with the project's rules — a frame could
+        // be rejected for a grade the project had already accepted.
+        let valid = effect.is_valid();
         if !valid {
             return Err(RenderError::InvalidVideoSettings);
         }

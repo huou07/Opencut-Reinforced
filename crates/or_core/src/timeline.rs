@@ -1101,46 +1101,231 @@ pub enum EffectReference {
     },
 }
 
+/// One control an effect exposes, and the range a project will accept for it.
+///
+/// The bounds live here and nowhere else. Before this existed the same six
+/// numbers were written out three times — once in `is_valid`, once in the
+/// renderer's own guard, once in the CLI's parser — and a control widened in one
+/// place and forgotten in another showed up as a clip the app refused to save
+/// rather than a compile error.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EffectParameterSpec {
+    /// The value's name in the effect's own wire shape.
+    pub name: &'static str,
+    /// The word a panel puts beside the slider.
+    pub label: &'static str,
+    /// The smallest value a project accepts.
+    pub min: i64,
+    /// The largest value a project accepts.
+    pub max: i64,
+    /// How the number is read, so a caller never has to guess: `milli` means
+    /// thousandths, `basis_points` means ten-thousandths, and `levels` and
+    /// `hundredths` are counts rather than fractions.
+    pub unit: &'static str,
+}
+
+impl EffectParameterSpec {
+    fn holds(self, value: i64) -> bool {
+        (self.min..=self.max).contains(&value)
+    }
+}
+
 impl EffectReference {
-    pub(crate) fn is_valid(self) -> bool {
+    /// The controls this effect exposes, in wire order.
+    ///
+    /// One entry per value the effect carries. The order is the order
+    /// `from_wire_values` reads them, so a schema and a parser cannot drift.
+    pub const fn parameters(self) -> &'static [EffectParameterSpec] {
         match self {
-            Self::Brightness { amount_milli } => (-1_000..=1_000).contains(&amount_milli),
+            Self::Brightness { .. } => &[EffectParameterSpec {
+                name: "amount_milli",
+                label: "Amount",
+                min: -1_000,
+                max: 1_000,
+                unit: "milli",
+            }],
+            Self::Contrast { .. } | Self::Saturation { .. } | Self::Vignette { .. } => {
+                &[EffectParameterSpec {
+                    name: "amount_milli",
+                    label: "Amount",
+                    min: 0,
+                    max: 4_000,
+                    unit: "milli",
+                }]
+            }
+            Self::GaussianBlur { .. } => &[EffectParameterSpec {
+                name: "radius_milli",
+                label: "Radius",
+                min: 0,
+                max: 128_000,
+                unit: "milli",
+            }],
+            Self::Exposure { .. } => &[EffectParameterSpec {
+                name: "stops_milli",
+                label: "Stops",
+                min: -4_000,
+                max: 4_000,
+                unit: "milli",
+            }],
+            Self::Temperature { .. } | Self::Tint { .. } | Self::Vibrance { .. } => {
+                &[EffectParameterSpec {
+                    name: "amount_milli",
+                    label: "Amount",
+                    min: -1_000,
+                    max: 1_000,
+                    unit: "milli",
+                }]
+            }
+            Self::HueRotate { .. } => &[EffectParameterSpec {
+                name: "degrees_milli",
+                label: "Degrees",
+                min: -360_000,
+                max: 360_000,
+                unit: "millidegrees",
+            }],
+            Self::MotionBlur { .. } => &[
+                EffectParameterSpec {
+                    name: "distance_milli",
+                    label: "Distance",
+                    min: 0,
+                    max: MAX_MOTION_BLUR_DISTANCE_MILLI as i64,
+                    unit: "milli",
+                },
+                EffectParameterSpec {
+                    name: "angle_milli_degrees",
+                    label: "Angle",
+                    min: -360_000,
+                    max: 360_000,
+                    unit: "millidegrees",
+                },
+            ],
+            Self::SpinBlur { .. } => &[EffectParameterSpec {
+                name: "sweep_milli_degrees",
+                label: "Sweep",
+                min: -180_000,
+                max: 180_000,
+                unit: "millidegrees",
+            }],
+            Self::ZoomBlur { .. } => &[EffectParameterSpec {
+                name: "amount_basis_points",
+                label: "Amount",
+                min: 0,
+                max: MAX_ZOOM_BLUR_BASIS_POINTS as i64,
+                unit: "basis_points",
+            }],
+            Self::Glow { .. } => &[
+                EffectParameterSpec {
+                    name: "radius_milli",
+                    label: "Radius",
+                    min: 0,
+                    max: 128_000,
+                    unit: "milli",
+                },
+                EffectParameterSpec {
+                    name: "amount_basis_points",
+                    label: "Amount",
+                    min: 0,
+                    max: 10_000,
+                    unit: "basis_points",
+                },
+            ],
+            Self::Grain { .. } => &[
+                EffectParameterSpec {
+                    name: "amount_basis_points",
+                    label: "Amount",
+                    min: 0,
+                    max: 10_000,
+                    unit: "basis_points",
+                },
+                EffectParameterSpec {
+                    name: "size_hundredths",
+                    label: "Size",
+                    min: 1,
+                    max: 16,
+                    unit: "hundredths",
+                },
+            ],
+            Self::Sharpen { .. } => &[
+                EffectParameterSpec {
+                    name: "amount_milli",
+                    label: "Amount",
+                    min: 0,
+                    max: 4_000,
+                    unit: "milli",
+                },
+                EffectParameterSpec {
+                    name: "radius_milli",
+                    label: "Radius",
+                    min: 0,
+                    max: 32_000,
+                    unit: "milli",
+                },
+            ],
+            Self::Posterize { .. } => &[EffectParameterSpec {
+                name: "levels",
+                label: "Levels",
+                min: 2,
+                max: 64,
+                unit: "levels",
+            }],
+        }
+    }
+
+    /// The values this effect carries, in the same order as `parameters`.
+    pub const fn parameter_values(self) -> [i64; 2] {
+        match self {
+            Self::Brightness { amount_milli } => [amount_milli as i64, 0],
             Self::Contrast { amount_milli }
             | Self::Saturation { amount_milli }
-            | Self::Vignette { amount_milli } => amount_milli <= 4_000,
-            Self::GaussianBlur { radius_milli } => radius_milli <= 128_000,
-            Self::SpinBlur {
-                sweep_milli_degrees,
-            } => (-180_000..=180_000).contains(&sweep_milli_degrees),
-            Self::ZoomBlur {
-                amount_basis_points,
-            } => amount_basis_points <= MAX_ZOOM_BLUR_BASIS_POINTS,
-            Self::Glow {
-                radius_milli,
-                amount_basis_points,
-            } => radius_milli <= 128_000 && amount_basis_points <= 10_000,
-            Self::Grain {
-                amount_basis_points,
-                size_hundredths,
-            } => amount_basis_points <= 10_000 && (1..=16).contains(&size_hundredths),
-            Self::Exposure { stops_milli } => (-4_000..=4_000).contains(&stops_milli),
+            | Self::Vignette { amount_milli } => [amount_milli as i64, 0],
+            Self::GaussianBlur { radius_milli } => [radius_milli as i64, 0],
+            Self::Exposure { stops_milli } => [stops_milli as i64, 0],
             Self::Temperature { amount_milli }
             | Self::Tint { amount_milli }
-            | Self::Vibrance { amount_milli } => (-1_000..=1_000).contains(&amount_milli),
-            Self::HueRotate { degrees_milli } => (-360_000..=360_000).contains(&degrees_milli),
+            | Self::Vibrance { amount_milli } => [amount_milli as i64, 0],
+            Self::HueRotate { degrees_milli } => [degrees_milli as i64, 0],
             Self::MotionBlur {
                 distance_milli,
                 angle_milli_degrees,
-            } => {
-                distance_milli <= MAX_MOTION_BLUR_DISTANCE_MILLI
-                    && (-360_000..=360_000).contains(&angle_milli_degrees)
-            }
+            } => [distance_milli as i64, angle_milli_degrees as i64],
+            Self::SpinBlur {
+                sweep_milli_degrees,
+            } => [sweep_milli_degrees as i64, 0],
+            Self::ZoomBlur {
+                amount_basis_points,
+            } => [amount_basis_points as i64, 0],
+            Self::Glow {
+                radius_milli,
+                amount_basis_points,
+            } => [radius_milli as i64, amount_basis_points as i64],
+            Self::Grain {
+                amount_basis_points,
+                size_hundredths,
+            } => [amount_basis_points as i64, size_hundredths as i64],
             Self::Sharpen {
                 amount_milli,
                 radius_milli,
-            } => amount_milli <= 4_000 && radius_milli <= 32_000,
-            Self::Posterize { levels } => (2..=64).contains(&levels),
+            } => [amount_milli as i64, radius_milli as i64],
+            Self::Posterize { levels } => [levels as i64, 0],
         }
+    }
+
+    /// Whether every value this effect carries is inside the range its own
+    /// schema declares.
+    ///
+    /// Public because the renderer used to keep a second, hand-written copy of
+    /// these bounds and reject a frame the project had already accepted. There is
+    /// one rule, so there is one function.
+    pub fn is_valid(self) -> bool {
+        let specs = self.parameters();
+        let values = self.parameter_values();
+        if specs.len() > values.len() {
+            return false;
+        }
+        specs
+            .iter()
+            .zip(values)
+            .all(|(spec, value)| spec.holds(value))
     }
 
     /// Whether drawing this effect with the value it carries changes anything.
@@ -3474,6 +3659,146 @@ impl Error for TimelineValidationError {}
 
 #[cfg(test)]
 mod tests {
+    /// Every effect's schema has one entry per value it carries, and every
+    /// value it can be built with is inside its own declared range.
+    ///
+    /// This is the lane that makes the schema the source of truth rather than a
+    /// fourth table that can rot: `parameters()` and `parameter_values()` are two
+    /// lists that must line up, and a future effect that forgets one of them
+    /// fails here instead of accepting a value it cannot draw.
+    #[test]
+    fn every_effect_schema_covers_every_value_it_carries() {
+        use crate::effect_catalog;
+        use std::collections::HashSet;
+
+        let mut seen = HashSet::new();
+        // Every effect the catalogue can apply, plus a signalling value per
+        // effect so a variant with no catalogue entry is still covered.
+        let mut effects: Vec<EffectReference> = effect_catalog::catalog()
+            .into_iter()
+            .filter_map(|entry| entry.effect)
+            .collect();
+        effects.extend([
+            EffectReference::Brightness { amount_milli: 0 },
+            EffectReference::Contrast { amount_milli: 0 },
+            EffectReference::Saturation { amount_milli: 0 },
+            EffectReference::Vignette { amount_milli: 0 },
+            EffectReference::GaussianBlur { radius_milli: 0 },
+            EffectReference::Exposure { stops_milli: 0 },
+            EffectReference::Temperature { amount_milli: 0 },
+            EffectReference::Tint { amount_milli: 0 },
+            EffectReference::Vibrance { amount_milli: 0 },
+            EffectReference::HueRotate { degrees_milli: 0 },
+            EffectReference::MotionBlur {
+                distance_milli: 0,
+                angle_milli_degrees: 0,
+            },
+            EffectReference::SpinBlur {
+                sweep_milli_degrees: 0,
+            },
+            EffectReference::ZoomBlur {
+                amount_basis_points: 0,
+            },
+            EffectReference::Glow {
+                radius_milli: 0,
+                amount_basis_points: 0,
+            },
+            EffectReference::Grain {
+                amount_basis_points: 0,
+                size_hundredths: 1,
+            },
+            EffectReference::Sharpen {
+                amount_milli: 0,
+                radius_milli: 0,
+            },
+            EffectReference::Posterize { levels: 2 },
+        ]);
+
+        for effect in effects {
+            // The catalogue and the explicit list overlap on purpose: the
+            // catalogue supplies authored defaults, the list makes sure a variant
+            // with no catalogue entry is still checked. Checking the shape twice
+            // is harmless; asserting uniqueness across the combined list was the
+            // mistake this lane made first.
+            seen.insert(effect.wire_name());
+            let specs = effect.parameters();
+            assert!(
+                !specs.is_empty(),
+                "{} declares no parameters, so nothing bounds it",
+                effect.wire_name()
+            );
+            assert!(
+                specs.iter().all(|spec| spec.min <= spec.max),
+                "{} has an inverted range",
+                effect.wire_name()
+            );
+            assert!(
+                effect.is_valid(),
+                "{} carries a value outside its own schema: {:?}",
+                effect.wire_name(),
+                effect.parameter_values()
+            );
+
+            // The schema names the values the wire shape actually holds, so a
+            // rename in one place cannot silently stop matching the other.
+            let wire = serde_json::to_value(effect).expect("effect serialises");
+            let value = &wire["value"];
+            for (index, spec) in specs.iter().enumerate() {
+                let carried = effect.parameter_values()[index];
+                assert_eq!(
+                    value.get(spec.name).and_then(serde_json::Value::as_i64),
+                    Some(carried),
+                    "{}'s schema names {} but its wire shape holds {:?}",
+                    effect.wire_name(),
+                    spec.name,
+                    value
+                );
+            }
+        }
+        assert_eq!(seen.len(), 17, "every effect variant is covered once");
+    }
+
+    /// A value just outside a spec's range is refused, and the value just inside
+    /// it is accepted. Both ends, because an off-by-one in a bound is invisible
+    /// from the middle of the range.
+    #[test]
+    fn an_effect_accepts_its_schema_ends_and_refuses_past_them() {
+        assert!(
+            EffectReference::Brightness {
+                amount_milli: 1_000
+            }
+            .is_valid()
+        );
+        assert!(
+            !EffectReference::Brightness {
+                amount_milli: 1_001
+            }
+            .is_valid()
+        );
+        assert!(
+            EffectReference::Grain {
+                amount_basis_points: 10_000,
+                size_hundredths: 16,
+            }
+            .is_valid()
+        );
+        assert!(
+            !EffectReference::Grain {
+                amount_basis_points: 10_000,
+                size_hundredths: 17,
+            }
+            .is_valid()
+        );
+        assert!(
+            !EffectReference::Grain {
+                amount_basis_points: 10_000,
+                size_hundredths: 0,
+            }
+            .is_valid()
+        );
+        assert!(EffectReference::Posterize { levels: 2 }.is_valid());
+        assert!(!EffectReference::Posterize { levels: 1 }.is_valid());
+    }
     use super::{AudioSettings, EffectReference, MAX_NOISE_REDUCTION_DECIBELS};
 
     /// The name/value form is how the bridge and the CLI transport an effect, so

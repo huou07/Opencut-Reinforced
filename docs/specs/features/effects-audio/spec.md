@@ -1,7 +1,7 @@
 # Specification — Visual settings, effects, colour and audio controls
 
 Status: READY
-Last reviewed: 2026-11-13
+Last reviewed: 2026-11-17
 
 Scope: per-clip visual parameters (transform, crop, opacity, animation), the
 closed effect and transition set, the colour assumptions shared by preview and
@@ -57,10 +57,26 @@ CLI without a second code path.
   (−1000–1000 milli), `Contrast`, `Saturation` and `Vignette` (≤4000 milli),
   `GaussianBlur` (≤128 000 milli radius), `Exposure` (±4000 milli-stops),
   `Temperature`, `Tint` and `Vibrance` (±1000 milli), `Sharpen` (≤4000 milli
-  amount, ≤32 000 milli radius), `Posterize` (2–64 levels) and `HueRotate`
-  (±360 000 milli-degrees), plus `CrossDissolve`, `FadeThroughBlack` and `Wipe`.
-  At most 16 effects per clip (`MAX_CLIP_EFFECTS`). An effect reference is never
-  an arbitrary shader or script.
+  amount, ≤32 000 milli radius), `Posterize` (2–64 levels), `HueRotate`
+  (±360 000 milli-degrees), `MotionBlur` (≤64 000 milli distance,
+  ±360 000 milli-degrees), `SpinBlur` (±180 000 milli-degrees), `ZoomBlur`
+  (≤6000 basis points), `Glow` (≤128 000 milli radius, ≤10 000 basis points) and
+  `Grain` (≤10 000 basis points, 1–16 hundredths coarseness), plus the ten
+  transitions from `CrossDissolve` to `Glitch`. At most 16 effects per clip
+  (`MAX_CLIP_EFFECTS`). An effect reference is never an arbitrary shader or
+  script.
+- **R3q** An effect's own bounds MUST be declared once, as data, and every
+  consumer MUST read them from there. `EffectReference::parameters` returns one
+  `EffectParameterSpec { name, label, min, max, unit }` per value the effect
+  carries, in the same order `parameter_values` returns those values;
+  `is_valid` is the check of those specs and nothing else. The renderer MUST NOT
+  keep a second copy of the bounds: a frame may not be rejected for a grade the
+  project already accepted, and it may not accept one the project would refuse.
+  The schema MUST be discoverable through `effects list --json`, so a caller can
+  build a valid stack without guessing a bound and being refused at save time.
+  The lane `every_effect_schema_covers_every_value_it_carries` cross-checks the
+  schema against each effect's actual serialised shape, so a renamed field is a
+  loud failure rather than a bound that silently stops applying.
 - **R3d** Each effect MUST do what its name says, and the arithmetic must be the
   arithmetic that name implies:
   - `Exposure` is a MULTIPLIER of 2^stops, never an offset. An offset would move
@@ -601,6 +617,7 @@ CLI without a second code path.
 | R3i | `crates/or_core/src/effect_preset.rs::a_preset_carries_the_look_and_not_the_layer` (the target carries its own placement before the apply, so the claim is not vacuous), `::a_bypass_bit_that_names_no_entry_is_refused_rather_than_trimmed`, `::a_preset_from_a_newer_build_is_unreadable_rather_than_misread`, `::a_file_that_is_not_a_preset_is_skipped_and_the_others_still_list`; `crates/or_cli/tests/semantic_cli.rs::a_saved_preset_carries_the_grade_and_never_the_framing` (proven red by making `apply_to` write the saved transform); `scripts/ui_scenarios/effect-preset.json` (saved from a graded clip, the grade wiped and the clip moved, then applied: the file holds `effects.0.kind = vignette` and `transform.x_milli_canvas = -200`) | unit, CLI, journey |
 | R3h | `crates/or_core/src/effect_catalog.rs::every_effect_the_renderer_draws_is_in_the_catalog`, `::every_transition_the_renderer_draws_is_in_the_catalog`, `::every_entry_changes_the_picture_at_its_own_default`, `::a_search_matches_tags_and_summaries_not_only_labels`; `crates/or_render/src/lib.rs::effect_preview_tests::every_catalog_entry_changes_its_own_preview`; `apps/or_app/test/widget_test.dart` "the effect library finds an effect by what it does, not only by its label"; `scripts/ui_scenarios/effect-library.json` (the saved project holds `effects.0.kind = temperature`, `amount_milli = 300`) | unit, widget, journey |
 | R3p | `crates/or_render/tests/glow_and_grain.rs` (a glow lights beside the source and not the corner; a frame below the threshold is byte-identical; a glow never darkens; zero is the identity; **the grain is the same grain every time — proven red with an atomic counter: `the grain must not change between renders`**; grain is monochrome; a coarse grain shares its value across a cell); `scripts/ui_scenarios/glow-and-grain.json` (the saved project holds `glow` with `12 000` milli-pixels and `4 500` basis points, then `grain` with a size of 3) | unit, journey |
+| R3q | `crates/or_core/src/timeline.rs::every_effect_schema_covers_every_value_it_carries` (proven red by renaming `degrees_milli` to `degrees` in the schema: "hue_rotate's schema names degrees but its wire shape holds Object {\"degrees_milli\": Number(90000)}"), `::an_effect_accepts_its_schema_ends_and_refuses_past_them`; the renderer's duplicate bounds table was deleted, so `crates/or_render/src/lib.rs` reads `EffectReference::is_valid`; `or effects list --json` carries `parameters` | unit, CLI |
 | R3o | `crates/or_render/tests/blur_variants.rs` (a spin keeps the radius and leaves the axis — the centroid's distance from the centre is within 2 px of the point's own radius, and the vertical spread is ≥ 4 rows; a zoom stays on the radius and reaches inward; the three kernels differ from each other **and** from the gaussian; zero is byte-identical; a symmetric sweep of a point on the vertical axis is left-right symmetric within 2 levels); `scripts/ui_scenarios/spin-zoom-blur.json` (the saved project holds `spin_blur` then `zoom_blur` with `30 000` milli-degrees and `2 000` basis points) | unit, journey |
 | R3e | `crates/or_render/tests/effect_golden_frames.rs::a_bypassed_effect_keeps_its_place_and_its_parameters` (a fully bypassed stack equals no stack, bypassing the middle entry differs from bypassing the last, clearing the mask restores the graded frame exactly); `crates/or_app_bridge/src/preview.rs::a_fully_bypassed_stack_draws_the_source_and_clearing_it_restores_the_grade`, `::a_bypassed_entry_is_not_a_live_effect`; `scripts/ui_scenarios/effect-bypass.json` (the saved project keeps both effects and only the mask changed) | unit, journey |
 | R4a | `crates/or_render/tests/effect_golden_frames.rs::every_transition_is_whole_at_both_ends_of_its_progress` (all ten kinds), `::a_wipe_reveals_by_distance_and_a_diagonal_reaches_a_corner_first` (linear, diagonal, iris and barn door measure different things), `::a_glitch_off_frame_is_the_same_frame_every_time`; `scripts/ui_scenarios/transition-picker.json` (a pick reaches the saved project) | unit, journey |

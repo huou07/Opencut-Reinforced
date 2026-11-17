@@ -73,7 +73,7 @@ Classification:
 | Blur variants (directional, radial, zoom) | **EXISTING_GOOD** | `MotionBlur` (streak), `SpinBlur` (arc), `ZoomBlur` (radius) in `crates/or_core/src/timeline.rs`; kernels `streak_line`/`spin_line`/`zoom_line` in `crates/or_render/src/lib.rs`; inspector fields `spin_blur_sweep`/`zoom_blur_amount`; CLI `--motion-blur-*`, `--spin-blur`, `--zoom-blur` | Three kernels because they are three questions; spec R3o; journey `spin-zoom-blur` |
 | Effect search / categories / favourites | EXISTING_GOOD | `effect_browser_panel.dart` in the inspector EFFECT LIBRARY | one row above, seen from the browsing side |
 | Effect-stack reorder, saved presets | EXISTING_GOOD | inspector stack rows, `_moveEffect`/`_removeEffect`, `or_core::EffectPreset` | reorder is **arrow buttons, not drag**: a stack row names an effect by its kind code, so a drag would have to disambiguate two rows of one kind. Copy/paste of a stack is not implemented — saving a look and applying it is the reachable form. Journey `effect-reorder-remove.json` |
-| Typed effect graph with scope + versioning | **MISSING** | — | settings are a flat struct |
+| Typed effect graph with scope + versioning | **PARTIAL** | discovery, bounds and the CLI schema are one table (`EffectReference::parameters`), and the renderer's duplicate bounds table is gone; the on-disk *settings shape* is still the live `ClipSettings`, so a field rename still has no migration path | settings are a flat struct, not a versioned mirror |
 
 ## 4. Transitions
 
@@ -156,7 +156,7 @@ Classification:
 
 | # | Item | Class today | Why first |
 |---|---|---|---|
-| 1 | Typed effect graph with scope and versioning | MISSING | every later feature writes into it; bypass already works as a per-entry bit |
+| 1 | Typed effect graph with scope and versioning | PARTIAL | every later feature writes into it; bypass already works as a per-entry bit. Bounds, discovery and the CLI schema are now one table (`EffectReference::parameters`, R3q); what remains is the versioned on-disk settings mirror |
 | 2 | Adjustment layers and per-pixel matte export | PARTIAL | **adjustment layers now have real scope**: a clip splits the stack, everything below composites, that picture takes the clip's grade, and the graded picture is the backdrop for everything above — in the packed path and in the NV12 export. Blend modes, masks and chroma key were already done. What remains is a mask confining the grade and an alpha channel in the delivered file. Evidence: `docs/evidence/2026-11-16/adjustment-layers.md`, `scripts/acceptance_adjustment.py` |
 | 3 | Colour grading: curves, wheels, scopes, LUT | EXISTING_GOOD | exposure/temperature/tint/vibrance/hue/vignette/sharpen/posterize, tone curves with a graph per channel, `.cube` tables, three colour wheels **and the three scopes** are done and in the workspace; a parade and false colour remain, and they are additions rather than gaps |
 | 4 | Audio graph: buses, routing, metering, reverb/delay, automation | PARTIAL | clip DSP (gate → EQ → compressor), track gain/pan, ducking, **per-track and master peak/RMS metering**, and **clip gain/pan automation** are done; buses, routing, track/master automation and time-based effects are not. The automation has no panel editor yet — the CLI and the file carry it |

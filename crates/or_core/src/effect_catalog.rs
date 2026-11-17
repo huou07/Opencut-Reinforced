@@ -1,6 +1,6 @@
 //! What each effect and transition is, so a person can find one by what it does.
 //!
-//! The renderer knows how to draw twelve effects and ten transitions; without a
+//! The renderer knows how to draw seventeen effects and ten transitions; without a
 //! catalogue a user meets them as a list of fields in the order the enum happens
 //! to declare. This module is that catalogue as data plus pure policy — no
 //! widget, no renderer, no process — so the app, the CLI and an agent answer the
