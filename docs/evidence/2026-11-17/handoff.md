@@ -9,8 +9,8 @@ claimed without verification**, and **the next slice**, in that order.
 | fact | value |
 |---|---|
 | branch | `main`, nothing pushed — **local only** (no push, PR, tag or release is authorised) |
-| revision | `9cbcd2be` on all three hosts as of the pause; **`2aecb8a4` on macOS now**, Debian and Windows still at `9cbcd2be` — see "Since the pause" below |
-| working tree | clean on macOS and Debian; Windows carries only its pre-existing untracked `.cargo/` |
+| revision | `9cbcd2be` at the pause; **`e4ce09c9` on all three hosts now**, synced and re-gated — see "Since the pause" below |
+| working tree | clean on all three hosts at `e4ce09c9` (Windows still carries its pre-existing untracked `.cargo/`) |
 | commits since `bd5fd2c2` | 283 |
 | version | `0.1.31` (`Cargo.toml` + `apps/or_app/pubspec.yaml`) |
 | last DMG | `dist/Opencut-Reinforced-0.1.31-arm64.dmg`, sha256 `f78c34ab998dc3c50e27615dd7d4c5ba5942ed681a0ad974db4d1695f622fa15` — **built before the loudness, glow/grain and blur rounds, so it does not contain them** |
@@ -33,11 +33,27 @@ result:` lines:
 The per-host differences are `#[cfg]` and platform skips, not lost tests; the exact
 sets are in `docs/reference/testing.md`.
 
-## Since the pause: nineteen commits, macOS only
+## Since the pause: twenty-four commits, three hosts
 
-A later session continued on macOS. Every commit below is local, on `main`, with
-the full gate green **on macOS**; Debian and Windows have not been synced or
-re-measured, so treating this list as a three-host state would be wrong.
+A later session continued the mission. Every commit below is local, on `main`, and
+all three hosts are now synced to `e4ce09c9` and re-gated there.
+
+**Re-measured at `e4ce09c9`, from each host's own `test result:` lines:**
+
+| lane | macOS | Debian | Windows |
+|---|---|---|---|
+| `cargo test --workspace` | 60 binaries, 0 failed | 60 binaries, 0 failed | 60 binaries, 0 failed (`RESULT exit=0`) |
+| `flutter test --no-pub` | **694 passed, 0 skipped** | **689 passed, 5 skipped** | **688 passed, 6 skipped** |
+| `flutter analyze --no-pub` | clean | clean | clean |
+| `cargo clippy --workspace --all-targets --locked -D warnings` | 0 errors | — | — |
+| `cargo fmt --all -- --check` | clean | — | — |
+| `scripts/check-repo.sh` | PASS (1 318 files) | PASS | — |
+| `check_doc_links.py` / `check_doc_routing.py` | PASS 333 / 282 | PASS 333 / 282 | — |
+
+The per-host Flutter differences are platform-skipped lanes, not lost tests.
+`cargo` and `flutter` both need the host's own path prefix — on Debian
+`$HOME/or-build/flutter/bin`, on Windows `C:\orb\flutter\bin` — and the repo
+gate needs `cargo` on `PATH` or its licence audit reports a bogus licence failure.
 
 | commit | what it changed | evidence |
 |---|---|---|
@@ -59,6 +75,8 @@ re-measured, so treating this list as a three-host state would be wrong.
 | `d1a56ab5` | an "Audio only" choice in the dialog, which drops the rows a stem cannot use | `wav-stem-export.md` |
 | `ab465e24` | a dialog about to write a WAV says "Export audio" | `wav-stem-export.md` |
 | `2aecb8a4` | a PNG image sequence: 18 000 numbered RGBA frames, folder publication | `png-sequence-export.md` |
+| `a7fc1b00` | a nested verb answers `--help`, which it answered with "unknown option" | `verb-help.md` |
+| `e4ce09c9` | what a workspace has open, kept apart from what it contains | `workspace-session.md` |
 
 Two rows are worth reading before anything else, because each is a gate that was
 green while a defect existed:
