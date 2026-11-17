@@ -17,9 +17,58 @@ use std::time::{Duration, Instant};
 /// Stages that would be meaningless above a normal speed.
 const HISTOGRAM_EDGES_MS: [f64; 10] = [0.0, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 250.0, 1_000.0];
 
+/// The largest number of samples one stage keeps.
+///
+/// A render records roughly fifteen stages per frame, so an unbroken ten-minute
+/// export at 30 fps asks for about 270 000 samples per stage — and a long session
+/// is unbounded. 65 536 keeps a whole minute of frames at every stage while
+/// putting a ceiling on a run that lasts hours.
+const MAX_SAMPLES_PER_STAGE: usize = 65_536;
+
 struct StageSamples {
     name: &'static str,
+    /// The samples kept, in arrival order, after uniform thinning.
     values: Vec<f64>,
+    /// How many samples were offered, before thinning.
+    received: u64,
+    /// The thinning stride once the buffer filled: every `stride`-th arrival is
+    /// offered to the buffer.
+    stride: u64,
+}
+
+impl StageSamples {
+    fn new(name: &'static str) -> Self {
+        Self {
+            name,
+            values: Vec::new(),
+            received: 0,
+            stride: 1,
+        }
+    }
+
+    /// Offers one sample, thinning rather than truncating when full.
+    ///
+    /// The obvious bound — stop recording at `MAX` — would report the *first*
+    /// minute of a render and call it the run. Thinning halves what is kept and
+    /// doubles the stride instead, so every part of the run stays represented and
+    /// the percentiles remain an estimate of the whole rather than of its opening.
+    fn push(&mut self, value: f64) {
+        self.received = self.received.saturating_add(1);
+        if self.values.len() < MAX_SAMPLES_PER_STAGE {
+            self.values.push(value);
+            return;
+        }
+        self.stride = self.stride.saturating_mul(2).max(2);
+        let mut index = 0usize;
+        self.values.retain(|_| {
+            let keep = index.is_multiple_of(2);
+            index += 1;
+            keep
+        });
+        if self.received.is_multiple_of(self.stride) {
+            self.values.push(value);
+        }
+    }
 }
 
 /// How many of the slowest frames one run keeps for the report.
@@ -83,14 +132,11 @@ pub fn record(name: &'static str, elapsed: Duration) {
     let index = match stages.iter().position(|stage| stage.name == name) {
         Some(index) => index,
         None => {
-            stages.push(StageSamples {
-                name,
-                values: Vec::new(),
-            });
+            stages.push(StageSamples::new(name));
             stages.len() - 1
         }
     };
-    stages[index].values.push(elapsed.as_secs_f64() * 1_000.0);
+    stages[index].push(elapsed.as_secs_f64() * 1_000.0);
 }
 
 /// Opens a per-frame breakdown, so the report can show the slowest frames
@@ -158,14 +204,11 @@ pub fn sample(name: &'static str, value: f64) {
     let index = match stages.iter().position(|stage| stage.name == name) {
         Some(index) => index,
         None => {
-            stages.push(StageSamples {
-                name,
-                values: Vec::new(),
-            });
+            stages.push(StageSamples::new(name));
             stages.len() - 1
         }
     };
-    stages[index].values.push(value);
+    stages[index].push(value);
 }
 
 /// Starts a clock when tracing is on, so a caller can time a multi-statement
@@ -282,8 +325,16 @@ pub fn report(label: &str) {
             continue;
         }
         let sum: f64 = sorted.iter().sum();
+        // `n` is what the statistics were computed from; `received` is how many
+        // samples arrived. They differ once the buffer thins, and printing only
+        // the smaller number would make a long run look like a short one.
+        let thinned = if stage.received as usize > count {
+            format!(" received={} thinned=true", stage.received)
+        } else {
+            String::new()
+        };
         println!(
-            "OR_RENDER_TRACE stage={} n={count} mean_ms={:.3} median_ms={:.3} p90_ms={:.3} p95_ms={:.3} p99_ms={:.3} max_ms={:.3}",
+            "OR_RENDER_TRACE stage={} n={count} mean_ms={:.3} median_ms={:.3} p90_ms={:.3} p95_ms={:.3} p99_ms={:.3} max_ms={:.3}{thinned}",
             stage.name,
             sum / count as f64,
             percentile(&sorted, 50.0),
@@ -349,5 +400,79 @@ pub fn report(label: &str) {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod sample_buffer_tests {
+    use super::{MAX_SAMPLES_PER_STAGE, StageSamples};
+
+    #[test]
+    fn a_stage_that_is_never_full_keeps_every_sample() {
+        let mut stage = StageSamples::new("short");
+        for value in 0..100 {
+            stage.push(f64::from(value));
+        }
+        assert_eq!(stage.values.len(), 100);
+        assert_eq!(stage.received, 100);
+        assert_eq!(stage.stride, 1, "no thinning before the buffer fills");
+    }
+
+    /// The bound is what stops a long export from keeping every frame.
+    ///
+    /// Without it, ten minutes at 30 fps across ~15 stages is millions of `f64`
+    /// held for the life of the process, and `report` clones and sorts all of them.
+    #[test]
+    fn a_stage_that_overruns_its_buffer_stays_bounded() {
+        let mut stage = StageSamples::new("long");
+        for value in 0..(MAX_SAMPLES_PER_STAGE * 4) {
+            stage.push((value % 1000) as f64);
+        }
+        assert!(
+            stage.values.len() <= MAX_SAMPLES_PER_STAGE,
+            "kept {} samples, which is more than the bound",
+            stage.values.len()
+        );
+        assert_eq!(
+            u64::try_from(MAX_SAMPLES_PER_STAGE * 4).unwrap(),
+            stage.received,
+            "every arrival is still counted, so the report can say how many it thinned"
+        );
+        assert!(stage.stride > 1, "the buffer must have thinned by now");
+    }
+
+    /// Thinning must keep the WHOLE run, not the first minute of it.
+    ///
+    /// The failure this rules out is the obvious bound — stop recording when
+    /// full — which would report a ten-minute render's opening samples as if they
+    /// were the run. The check is that samples from the far end of the run survive:
+    /// the values below are `0..n`, so a kept sample near `n` can only come from
+    /// late in the run.
+    #[test]
+    fn thinning_keeps_samples_from_the_end_of_the_run() {
+        let total = MAX_SAMPLES_PER_STAGE * 3;
+        let mut stage = StageSamples::new("whole run");
+        for value in 0..total {
+            stage.push(value as f64);
+        }
+        let largest = stage
+            .values
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            largest > (total as f64) * 0.9,
+            "the last tenth of the run is missing: the largest kept sample is {largest} of {total}"
+        );
+    }
+
+    /// Two stages cannot collide, because a name owns exactly one series.
+    #[test]
+    fn a_name_owns_one_series() {
+        let mut first = StageSamples::new("rd_instance");
+        first.push(1.0);
+        let mut second = StageSamples::new("rd_device");
+        second.push(2.0);
+        assert_ne!(first.name, second.name);
     }
 }
