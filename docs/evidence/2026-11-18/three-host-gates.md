@@ -1,8 +1,9 @@
 # Three hosts, one revision, measured
 
-Date: 2026-11-18. Revision: `9a44727f` on macOS, `e4ce09c9` on Debian and Windows
-(the last two differ only by this commit and its parent, which are documentation).
-Branch `main`, nothing pushed — the mission is local only.
+Date: 2026-11-18. First measured at `e4ce09c9`, re-measured at **`f3d335a6`** with
+the same result on all three hosts — the later commits there are a core module, a
+CLI verb and documentation, and the counts below were re-read on each host after
+the sync. Branch `main`, nothing pushed — the mission is local only.
 
 This page exists because "the gate is green" has been claimed from one host before,
 and the difference between hosts is exactly where a defect lives. Every number
@@ -17,9 +18,9 @@ below was read from that host's own runner output, not carried over.
 | `flutter analyze --no-pub` | clean | clean | clean |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 errors | not run | not run |
 | `cargo fmt --all -- --check` | clean | not run | not run |
-| `scripts/check-repo.sh` | PASS (1 318 files) | PASS (1 316) | not run |
-| `check_doc_links.py` | PASS 334 | PASS 333 | not run |
-| `check_doc_routing.py` | PASS 282 | PASS 281 | not run |
+| `scripts/check-repo.sh` | PASS (1 321 files) | PASS (1 319) | not run |
+| `check_doc_links.py` | PASS 336 | PASS 335 | not run |
+| `check_doc_routing.py` | PASS 285 | PASS 284 | not run |
 
 The smaller documentation counts on the other hosts are this page and the handoff
 edit that came after the sync — not missing files.
