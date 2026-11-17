@@ -2215,6 +2215,7 @@ class RustProjectGateway implements ProjectGateway {
   ) {
     final eq = settings.eq;
     final compressor = settings.compressor;
+    final echo = settings.echo;
     return rust.ProjectTimelineAudioSettingsView(
       gainCurve: settings.gainCurve,
       gainCurvePresent: settings.gainCurvePresent,
@@ -2236,6 +2237,12 @@ class RustProjectGateway implements ProjectGateway {
       eqHighFrequencyHz: eq?.highFrequencyHz ?? 8000,
       eqHighGainMillidecibels: eq?.highGainMillidecibels ?? 0,
       updateEq: settings.updateEq,
+      echoPresent: echo != null,
+      echoDelayMilliseconds: echo?.delayMilliseconds ?? 250,
+      echoFeedbackHundredths: echo?.feedbackHundredths ?? 3500,
+      echoMixHundredths: echo?.mixHundredths ?? 3000,
+      echoDampingHz: echo?.dampingHz ?? 4000,
+      updateEcho: settings.updateEcho,
       compressorPresent: compressor != null,
       compressorThresholdMillidecibels:
           compressor?.thresholdMillidecibels ?? -18000,
@@ -2278,6 +2285,14 @@ class RustProjectGateway implements ProjectGateway {
             attackMilliseconds: settings.compressorAttackMilliseconds,
             releaseMilliseconds: settings.compressorReleaseMilliseconds,
             makeupMillidecibels: settings.compressorMakeupMillidecibels,
+          )
+        : null,
+    echo: settings.echoPresent
+        ? ProjectTimelineEcho(
+            delayMilliseconds: settings.echoDelayMilliseconds,
+            feedbackHundredths: settings.echoFeedbackHundredths,
+            mixHundredths: settings.echoMixHundredths,
+            dampingHz: settings.echoDampingHz,
           )
         : null,
     gainCurvePresent: settings.gainCurvePresent,

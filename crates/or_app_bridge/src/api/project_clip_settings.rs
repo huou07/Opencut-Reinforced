@@ -3,9 +3,9 @@
 use super::project::*;
 use or_core::{
     AudioSettings, BlendMode, ChromaKey, ClipContent, ClipSettings, CommandEnvelope,
-    CompressorSettings, Crop, EqSettings, Keyframe, KeyframeEasing, KeyframeTrack, Mask, MaskShape,
-    Opacity, ProjectId, ProjectInstanceId, ProjectRevision, RationalRate, RationalTime,
-    TimelineClipState, TrackKind, Transform, VisualSettings,
+    CompressorSettings, Crop, EchoSettings, EqSettings, Keyframe, KeyframeEasing, KeyframeTrack,
+    Mask, MaskShape, Opacity, ProjectId, ProjectInstanceId, ProjectRevision, RationalRate,
+    RationalTime, TimelineClipState, TrackKind, Transform, VisualSettings,
 };
 
 impl ProjectHostHandle {
@@ -667,6 +667,18 @@ fn audio_stages(
     } else {
         existing.compressor
     };
+    let echo = if view.update_echo {
+        // An echo that mixes nothing is no echo: storing one would make every clip
+        // pay for a 192 000-frame buffer to add silence.
+        (view.echo_present && view.echo_mix_hundredths != 0).then_some(EchoSettings {
+            delay_milliseconds: view.echo_delay_milliseconds,
+            feedback_hundredths: view.echo_feedback_hundredths,
+            mix_hundredths: view.echo_mix_hundredths,
+            damping_hz: view.echo_damping_hz,
+        })
+    } else {
+        existing.echo
+    };
     let gain_automation = if view.update_gain_curve {
         parse_automation_text(&view.gain_curve, view.gain_curve_present)
     } else {
@@ -680,6 +692,7 @@ fn audio_stages(
     AudioSettings {
         eq,
         compressor,
+        echo,
         gain_automation,
         pan_automation,
         ..existing

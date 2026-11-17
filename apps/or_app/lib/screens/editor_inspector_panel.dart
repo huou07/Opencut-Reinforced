@@ -285,6 +285,9 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// field it does.
   ProjectTimelineEq? _eq;
   ProjectTimelineCompressor? _compressor;
+  ProjectTimelineEcho? _echo;
+  final Map<String, TextEditingController> _echoFields = {};
+  final Set<String> _echoEditing = {};
   List<AutomationPoint> _gainCurve = const [];
   List<AutomationPoint> _panCurve = const [];
   final Map<String, TextEditingController> _eqFields = {};
@@ -872,6 +875,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   void _writeAudioSettings(ProjectTimelineAudioSettings settings) {
     _eq = settings.eq;
     _compressor = settings.compressor;
+    _echo = settings.echo;
     _gainCurve = parseAutomationPoints(settings.gainCurve);
     _panCurve = parseAutomationPoints(settings.panCurve);
     _audioFields['gain_db']!.text = (settings.gainMilliDecibels / 1000)
@@ -1251,6 +1255,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     reduction: _audioFields['noise_reduction_db']!.text,
     eq: _eq,
     compressor: _compressor,
+    echo: _echo,
     gainCurve: formatAutomationPoints(_gainCurve),
     panCurve: formatAutomationPoints(_panCurve),
   );
@@ -2490,6 +2495,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _eqSection(),
     const SizedBox(height: OrSpacing.x3),
     _compressorSection(),
+    _echoSection(),
     const SizedBox(height: OrSpacing.x3),
     ..._automationSections(),
   ];
@@ -2726,6 +2732,129 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         final parsed = double.tryParse(text);
         if (parsed == null || parsed < minimum || parsed > maximum) return;
         setState(() => _compressor = update(parsed));
+      },
+    );
+  }
+
+  /// The echo's controls, and the honest statement that it cannot be undone.
+  ///
+  /// A delay line is the one audio stage whose effect is audible **after** the
+  /// sound that caused it, so a person who adds one in the middle of a clip hears
+  /// repeats over material that has already passed. That is what an echo is, but
+  /// it is worth saying rather than surprising.
+  Widget _echoSection() {
+    final echo = _echo;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'ECHO',
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            ActionChip(
+              key: const ValueKey('inspector-echo-toggle'),
+              label: Text(
+                echo == null ? 'Off' : 'On',
+                style: TextStyle(
+                  color: OrColors.textSecondary,
+                  fontSize: OrType.tinySize,
+                ),
+              ),
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              backgroundColor: OrColors.backgroundRaised,
+              side: const BorderSide(color: OrColors.border),
+              onPressed: () => setState(
+                () => _echo = echo == null ? const ProjectTimelineEcho() : null,
+              ),
+            ),
+          ],
+        ),
+        if (echo != null) ...[
+          const SizedBox(height: OrSpacing.x1),
+          Text(
+            'Repeat after ${echo.delayMilliseconds} ms, '
+            '${(echo.mixHundredths / 100).toStringAsFixed(0)} % wet',
+            key: const ValueKey('inspector-echo-summary'),
+            style: TextStyle(
+              color: OrColors.textSecondary,
+              fontSize: OrType.tinySize,
+            ),
+          ),
+          const SizedBox(height: OrSpacing.x1),
+          _echoField(
+            'echo_delay_ms',
+            'Delay (ms)',
+            echo.delayMilliseconds.toDouble(),
+            1,
+            2000,
+            (value) => echo.copyWith(delayMilliseconds: value.round()),
+          ),
+          const SizedBox(height: OrSpacing.x1),
+          _echoField(
+            'echo_feedback',
+            'Feedback (%)',
+            echo.feedbackHundredths / 100,
+            0,
+            95,
+            (value) => echo.copyWith(feedbackHundredths: (value * 100).round()),
+          ),
+          const SizedBox(height: OrSpacing.x1),
+          _echoField(
+            'echo_mix',
+            'Mix (%)',
+            echo.mixHundredths / 100,
+            0,
+            100,
+            (value) => echo.copyWith(mixHundredths: (value * 100).round()),
+          ),
+          const SizedBox(height: OrSpacing.x1),
+          _echoField(
+            'echo_damping',
+            'Damping (Hz)',
+            echo.dampingHz.toDouble(),
+            200,
+            20000,
+            (value) => echo.copyWith(dampingHz: value.round()),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _echoField(
+    String key,
+    String label,
+    double value,
+    double minimum,
+    double maximum,
+    ProjectTimelineEcho Function(double) update,
+  ) {
+    final controller = _echoFields.putIfAbsent(key, () => TextEditingController());
+    if (!_echoEditing.contains(key)) {
+      controller.text = value.toStringAsFixed(value >= 10 ? 0 : 1);
+    }
+    return TextField(
+      key: ValueKey('inspector-$key'),
+      controller: controller,
+      decoration: InputDecoration(labelText: label, isDense: true),
+      keyboardType: const TextInputType.numberWithOptions(
+        signed: false,
+        decimal: true,
+      ),
+      onChanged: (text) {
+        _echoEditing.add(key);
+        final parsed = double.tryParse(text);
+        if (parsed == null || parsed < minimum || parsed > maximum) return;
+        setState(() => _echo = update(parsed));
       },
     );
   }

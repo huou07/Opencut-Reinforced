@@ -964,6 +964,14 @@ class ProjectTimelineAudioSettingsView {
   final int compressorMakeupMillidecibels;
   final bool updateCompressor;
 
+  /// Whether the clip carries an echo.
+  final bool echoPresent;
+  final int echoDelayMilliseconds;
+  final int echoFeedbackHundredths;
+  final int echoMixHundredths;
+  final int echoDampingHz;
+  final bool updateEcho;
+
   /// Whether the clip's gain follows a curve. The pairs below carry defaults,
   /// so reading them without this flag cannot tell "no curve" from one point.
   final bool gainCurvePresent;
@@ -1002,6 +1010,12 @@ class ProjectTimelineAudioSettingsView {
     required this.compressorReleaseMilliseconds,
     required this.compressorMakeupMillidecibels,
     required this.updateCompressor,
+    required this.echoPresent,
+    required this.echoDelayMilliseconds,
+    required this.echoFeedbackHundredths,
+    required this.echoMixHundredths,
+    required this.echoDampingHz,
+    required this.updateEcho,
     required this.gainCurvePresent,
     required this.gainCurve,
     required this.updateGainCurve,
@@ -1033,6 +1047,12 @@ class ProjectTimelineAudioSettingsView {
       compressorReleaseMilliseconds.hashCode ^
       compressorMakeupMillidecibels.hashCode ^
       updateCompressor.hashCode ^
+      echoPresent.hashCode ^
+      echoDelayMilliseconds.hashCode ^
+      echoFeedbackHundredths.hashCode ^
+      echoMixHundredths.hashCode ^
+      echoDampingHz.hashCode ^
+      updateEcho.hashCode ^
       gainCurvePresent.hashCode ^
       gainCurve.hashCode ^
       updateGainCurve.hashCode ^
@@ -1069,6 +1089,12 @@ class ProjectTimelineAudioSettingsView {
           compressorMakeupMillidecibels ==
               other.compressorMakeupMillidecibels &&
           updateCompressor == other.updateCompressor &&
+          echoPresent == other.echoPresent &&
+          echoDelayMilliseconds == other.echoDelayMilliseconds &&
+          echoFeedbackHundredths == other.echoFeedbackHundredths &&
+          echoMixHundredths == other.echoMixHundredths &&
+          echoDampingHz == other.echoDampingHz &&
+          updateEcho == other.updateEcho &&
           gainCurvePresent == other.gainCurvePresent &&
           gainCurve == other.gainCurve &&
           updateGainCurve == other.updateGainCurve &&

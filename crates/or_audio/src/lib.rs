@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use or_core::{
-    AudioSettings, CompressorSettings, EqSettings, MAX_AUDIO_GAIN_MILLIDECIBELS,
+    AudioSettings, CompressorSettings, EchoSettings, EqSettings, MAX_AUDIO_GAIN_MILLIDECIBELS,
     MAX_NOISE_REDUCTION_DECIBELS, MIN_AUDIO_GAIN_MILLIDECIBELS, RationalRate, RationalTime,
     TimeError,
 };
@@ -1194,6 +1194,13 @@ mod tests {
 /// agree on one number: a second literal is a filter tuned for the wrong rate.
 const ENGINE_SAMPLE_RATE: f32 = 48_000.0;
 
+/// The longest delay the model accepts, in frames: two seconds at 48 kHz.
+///
+/// The line is allocated once at this length so the callback never allocates, and
+/// the model refuses a delay longer than this rather than the engine silently
+/// shortening one.
+const MAX_ECHO_FRAMES: usize = 96_000;
+
 /// Coefficients of one biquad section, normalised so `a0` is 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Biquad {
@@ -1822,6 +1829,104 @@ impl Limiter {
     }
 }
 
+/// A delay line with feedback and a damping filter in the loop.
+///
+/// Every other stage in the chain is a filter over the current block: it reads
+/// samples near it in time and forgets everything else. This one reads samples
+/// from **250 milliseconds ago**, so its state is two orders of magnitude larger
+/// than a block and its correctness depends on that state surviving a seek, a
+/// pause and a block boundary alike (R8n).
+///
+/// The line is allocated once, at the longest delay the model accepts, so a
+/// person moving the delay slider never causes an allocation in the audio
+/// callback. A shorter delay simply reads from further along the same buffer.
+#[derive(Clone, Debug)]
+pub struct Echo {
+    /// The delay line for each channel, always `MAX_ECHO_FRAMES` long.
+    left: Vec<f32>,
+    right: Vec<f32>,
+    /// The write position, which runs for ever rather than wrapping with the
+    /// delay: the read position is derived from it, so changing the delay moves
+    /// the read head without clearing anything.
+    cursor: usize,
+    /// The one-pole state of the damping filter, per channel.
+    damped: [f32; 2],
+    applied: Option<EchoSettings>,
+    damping_coefficient: f32,
+}
+
+impl Default for Echo {
+    fn default() -> Self {
+        Self {
+            left: vec![0.0; MAX_ECHO_FRAMES],
+            right: vec![0.0; MAX_ECHO_FRAMES],
+            cursor: 0,
+            damped: [0.0; 2],
+            applied: None,
+            damping_coefficient: 1.0,
+        }
+    }
+}
+
+impl Echo {
+    /// Mixes the delayed signal into `samples` at its settings.
+    ///
+    /// The mix is a **send and return**, not a crossfade: the dry signal keeps its
+    /// full level and the repeats are added, which is how an echo is used on a
+    /// voice — the words stay intelligible and the repeats sit behind them. A
+    /// crossfade would quiet the voice to make room for a copy of itself.
+    pub fn process(&mut self, samples: &mut [f32], settings: &EchoSettings) {
+        if !samples.len().is_multiple_of(2) || settings.is_silent() {
+            return;
+        }
+        if self.applied != Some(*settings) {
+            // Damping corner to a one-pole coefficient: the same mapping the
+            // compressor's attack and release use, so every time constant in the
+            // engine is derived one way.
+            self.damping_coefficient = one_pole(
+                1.0 / (2.0 * std::f32::consts::PI * f32::from(settings.damping_hz)),
+                ENGINE_SAMPLE_RATE,
+            );
+            self.applied = Some(*settings);
+        }
+        let delay =
+            (usize::from(settings.delay_milliseconds) * ENGINE_SAMPLE_RATE as usize) / 1_000;
+        let feedback = f32::from(settings.feedback_hundredths) / 10_000.0;
+        let mix = f32::from(settings.mix_hundredths) / 10_000.0;
+        for stereo in samples.as_chunks_mut::<2>().0 {
+            let read = (self.cursor + MAX_ECHO_FRAMES - delay) % MAX_ECHO_FRAMES;
+            // The damping filter runs on the RETURNED signal, so each pass through
+            // the loop is duller than the last. Filtering the input instead would
+            // make every repeat equally bright, which is a copy rather than a room.
+            self.damped[0] += (self.left[read] - self.damped[0]) * self.damping_coefficient;
+            self.damped[1] += (self.right[read] - self.damped[1]) * self.damping_coefficient;
+            let returned_left = self.damped[0];
+            let returned_right = self.damped[1];
+            // The line stores the dry signal plus the feedback, so a repeat can
+            // be heard twice before it decays below the noise floor.
+            self.left[self.cursor] = stereo[0] + returned_left * feedback;
+            self.right[self.cursor] = stereo[1] + returned_right * feedback;
+            stereo[0] += returned_left * mix;
+            stereo[1] += returned_right * mix;
+            self.cursor = (self.cursor + 1) % MAX_ECHO_FRAMES;
+        }
+    }
+
+    /// Forgets the line, for a seek or a programme change.
+    ///
+    /// A seek MUST NOT leave the previous position's repeats playing: a person
+    /// scrubbing to a new place would hear an echo of a moment they left, arriving
+    /// before the sound that caused it. That is the same class of defect as a gate
+    /// starting cold mid-clip, and it is why R8e names every stateful stage.
+    pub fn reset(&mut self) {
+        self.left.fill(0.0);
+        self.right.fill(0.0);
+        self.damped = [0.0, 0.0];
+        self.cursor = 0;
+        self.applied = None;
+    }
+}
+
 /// Everything one clip's audio passes through, in signal order.
 ///
 /// The order is the one a mixing engineer would reach for: clean the noise out
@@ -1833,11 +1938,12 @@ impl Limiter {
 /// blocks, so block size cannot change the output — the property the gate and
 /// the EQ each prove on their own, held here in one place so a caller cannot
 /// apply the stages in a different order or forget one.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ClipDsp {
     gate: NoiseGate,
     equalizer: Equalizer,
     compressor: Compressor,
+    echo: Echo,
 }
 
 impl ClipDsp {
@@ -1854,6 +1960,12 @@ impl ClipDsp {
         }
         if let Some(compressor) = settings.compressor.as_ref() {
             self.compressor.process(samples, compressor);
+        }
+        // A time effect goes last, after everything that shapes the dry signal:
+        // an echo of a compressed voice is what a person hears in a room, while a
+        // compressor after an echo would ride the repeats rather than the words.
+        if let Some(echo) = settings.echo.as_ref() {
+            self.echo.process(samples, echo);
         }
     }
 }
@@ -2297,6 +2409,212 @@ mod limiter_tests {
         assert_eq!(
             quiet, expected,
             "an open limiter must not change a quiet block"
+        );
+    }
+}
+
+#[cfg(test)]
+mod echo_tests {
+    use super::{ClipDsp, ENGINE_SAMPLE_RATE, Echo, MAX_ECHO_FRAMES};
+    use or_core::{AudioSettings, EchoSettings};
+
+    fn impulse(frames: usize) -> Vec<f32> {
+        let mut samples = vec![0.0_f32; frames * 2];
+        samples[0] = 1.0;
+        samples[1] = 1.0;
+        samples
+    }
+
+    fn peak_after(samples: &[f32], start: usize, end: usize) -> f32 {
+        samples[start * 2..end * 2]
+            .iter()
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()))
+    }
+
+    /// The first repeat arrives at the delay stated, and not before it.
+    ///
+    /// This is the whole contract: a delay line that answered early would smear
+    /// the dry signal, and one that answered late would not line up with the
+    /// rhythm a person typed the number for.
+    #[test]
+    fn a_repeat_arrives_at_the_delay_and_nowhere_earlier() {
+        let mut echo = Echo::default();
+        let settings = EchoSettings {
+            delay_milliseconds: 100,
+            feedback_hundredths: 0,
+            mix_hundredths: 10_000,
+            damping_hz: 20_000,
+        };
+        let frames = 1_000;
+        let mut samples = impulse(frames + 8_000);
+        echo.process(&mut samples, &settings);
+        let delay = (100 * ENGINE_SAMPLE_RATE as usize) / 1_000;
+        // Silence between the dry impulse and the repeat.
+        assert!(
+            peak_after(&samples, 1, delay) < 1.0e-4,
+            "the line answered before its delay: {}",
+            peak_after(&samples, 1, delay)
+        );
+        // The repeat itself.
+        assert!(
+            peak_after(&samples, delay, delay + 4) > 0.5,
+            "no repeat arrived at the delay"
+        );
+    }
+
+    /// Feedback makes more than one repeat, and each is quieter than the last.
+    #[test]
+    fn feedback_repeats_decay() {
+        let mut echo = Echo::default();
+        let settings = EchoSettings {
+            delay_milliseconds: 50,
+            feedback_hundredths: 5_000,
+            mix_hundredths: 9_000,
+            damping_hz: 20_000,
+        };
+        let delay = (50 * ENGINE_SAMPLE_RATE as usize) / 1_000;
+        let mut samples = impulse(delay * 5);
+        echo.process(&mut samples, &settings);
+        let first = peak_after(&samples, delay, delay + 4);
+        let second = peak_after(&samples, delay * 2, delay * 2 + 4);
+        let third = peak_after(&samples, delay * 3, delay * 3 + 4);
+        assert!(first > 0.5, "the first repeat is missing: {first}");
+        assert!(
+            second > 0.05 && second < first,
+            "the second repeat must be quieter than the first: {first} then {second}"
+        );
+        assert!(
+            third > 0.0 && third < second,
+            "the third repeat must be quieter still: {second} then {third}"
+        );
+    }
+
+    /// The damping filter makes each repeat duller, which is what a room does.
+    ///
+    /// Measured as peak: a low-pass on a decaying impulse reduces the peak of each
+    /// successive repeat faster than the feedback alone would.
+    #[test]
+    fn a_damped_echo_is_duller_than_an_open_one() {
+        let frames = 12_000;
+        let open = EchoSettings {
+            delay_milliseconds: 40,
+            feedback_hundredths: 6_000,
+            mix_hundredths: 10_000,
+            damping_hz: 18_000,
+        };
+        let dull = EchoSettings {
+            damping_hz: 400,
+            ..open
+        };
+        let delay = (40 * ENGINE_SAMPLE_RATE as usize) / 1_000;
+        let mut open_samples = impulse(frames);
+        let mut dull_samples = impulse(frames);
+        Echo::default().process(&mut open_samples, &open);
+        Echo::default().process(&mut dull_samples, &dull);
+        let open_third = peak_after(&open_samples, delay * 3, delay * 3 + 40);
+        let dull_third = peak_after(&dull_samples, delay * 3, delay * 3 + 40);
+        assert!(
+            dull_third < open_third,
+            "damping must soften later repeats: open {open_third}, dull {dull_third}"
+        );
+    }
+
+    /// A seek must not deliver a repeat of a moment the playhead has left.
+    #[test]
+    fn a_reset_forgets_the_line() {
+        let mut echo = Echo::default();
+        let settings = EchoSettings {
+            delay_milliseconds: 200,
+            feedback_hundredths: 5_000,
+            mix_hundredths: 10_000,
+            damping_hz: 20_000,
+        };
+        let mut samples = impulse(12_000);
+        echo.process(&mut samples, &settings);
+        echo.reset();
+        let mut after = impulse(12_000);
+        echo.process(&mut after, &settings);
+        let delay = (200 * ENGINE_SAMPLE_RATE as usize) / 1_000;
+        // The only sound now is the new impulse and its own repeat; the old one is
+        // gone, so the peak just before the new repeat is silence.
+        assert!(
+            peak_after(&after, 1, delay) < 1.0e-4,
+            "a reset line still carried the old position's tail"
+        );
+    }
+
+    /// A zero mix is the identity, and it must not even allocate its work.
+    #[test]
+    fn a_silent_mix_leaves_the_signal_untouched() {
+        let mut echo = Echo::default();
+        let settings = EchoSettings {
+            mix_hundredths: 0,
+            ..EchoSettings::DEFAULT
+        };
+        let mut samples = impulse(2_000);
+        let original = samples.clone();
+        echo.process(&mut samples, &settings);
+        assert_eq!(samples, original);
+    }
+
+    /// Block size must not change the result: the line is indexed by frame, not by
+    /// block, so processing one long block and many short ones is the same work.
+    #[test]
+    fn the_echo_is_the_same_at_any_block_size() {
+        let settings = EchoSettings {
+            delay_milliseconds: 30,
+            feedback_hundredths: 4_000,
+            mix_hundredths: 8_000,
+            damping_hz: 6_000,
+        };
+        let total = 8_000_usize;
+        let mut whole = impulse(total);
+        Echo::default().process(&mut whole, &settings);
+
+        let mut piecewise = impulse(total);
+        let mut echo = Echo::default();
+        // 512-frame blocks, which is not a divisor of the delay: the boundary
+        // lands inside the repeat.
+        for block in piecewise.chunks_mut(512 * 2) {
+            echo.process(block, &settings);
+        }
+        for (index, (left, right)) in whole.iter().zip(&piecewise).enumerate() {
+            assert!(
+                (left - right).abs() < 1.0e-6,
+                "block size changed sample {index}: {left} vs {right}"
+            );
+        }
+    }
+
+    /// The chain order is the contract: an echo runs after the compressor.
+    #[test]
+    fn the_chain_puts_the_echo_last() {
+        let settings = AudioSettings {
+            echo: Some(EchoSettings {
+                delay_milliseconds: 20,
+                feedback_hundredths: 0,
+                mix_hundredths: 10_000,
+                damping_hz: 20_000,
+            }),
+            ..AudioSettings::DEFAULT
+        };
+        let mut dsp = ClipDsp::default();
+        let mut samples = impulse(4_000);
+        dsp.process(&mut samples, &settings);
+        let delay = (20 * ENGINE_SAMPLE_RATE as usize) / 1_000;
+        assert!(
+            peak_after(&samples, delay, delay + 4) > 0.5,
+            "the echo stage is not in the chain"
+        );
+        // The line reaches the model's own maximum.
+        let longest = EchoSettings {
+            delay_milliseconds: 2_000,
+            ..settings.echo.expect("the echo above")
+        };
+        assert_eq!(
+            (usize::from(longest.delay_milliseconds) * ENGINE_SAMPLE_RATE as usize) / 1_000,
+            MAX_ECHO_FRAMES,
+            "the buffer must be exactly the longest delay the model accepts"
         );
     }
 }

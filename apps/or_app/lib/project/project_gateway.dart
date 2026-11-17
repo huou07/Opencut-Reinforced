@@ -1536,8 +1536,10 @@ class ProjectTimelineAudioSettings {
     required this.noiseReductionDecibels,
     this.eq,
     this.compressor,
+    this.echo,
     this.updateEq = false,
     this.updateCompressor = false,
+    this.updateEcho = false,
     this.gainCurvePresent = false,
     this.gainCurve = '',
     this.updateGainCurve = false,
@@ -1572,6 +1574,10 @@ class ProjectTimelineAudioSettings {
   /// Whether an update writes the EQ. A command that moves a fader leaves it.
   final bool updateEq;
   final bool updateCompressor;
+  /// A delay line with feedback, or null for a dry signal.
+  final ProjectTimelineEcho? echo;
+  /// Whether this write states the echo, so a fader move cannot clear it.
+  final bool updateEcho;
 
   /// Whether the clip's gain follows a curve, and its `seconds:millidecibels`
   /// text. Kept as text because that is what a person reads and edits; the engine
@@ -1595,6 +1601,8 @@ class ProjectTimelineAudioSettings {
     bool clearEq = false,
     ProjectTimelineCompressor? compressor,
     bool clearCompressor = false,
+    ProjectTimelineEcho? echo,
+    bool clearEcho = false,
     bool? gainCurvePresent,
     String? gainCurve,
     bool clearGainCurve = false,
@@ -1612,6 +1620,8 @@ class ProjectTimelineAudioSettings {
     updateEq: updateEq || eq != null || clearEq,
     compressor: clearCompressor ? null : (compressor ?? this.compressor),
     updateCompressor: updateCompressor || compressor != null || clearCompressor,
+    echo: clearEcho ? null : (echo ?? this.echo),
+    updateEcho: updateEcho || echo != null || clearEcho,
     gainCurvePresent: clearGainCurve ? false : (gainCurvePresent ?? this.gainCurvePresent),
     gainCurve: clearGainCurve ? '' : (gainCurve ?? this.gainCurve),
     updateGainCurve: updateGainCurve || gainCurve != null || clearGainCurve,
@@ -1670,6 +1680,36 @@ class ProjectTimelineEq {
 }
 
 /// A peak compressor with a soft knee.
+/// A delay line with feedback, as the inspector shows it.
+class ProjectTimelineEcho {
+  const ProjectTimelineEcho({
+    this.delayMilliseconds = 250,
+    this.feedbackHundredths = 3500,
+    this.mixHundredths = 3000,
+    this.dampingHz = 4000,
+  });
+
+  final int delayMilliseconds;
+  final int feedbackHundredths;
+  final int mixHundredths;
+  final int dampingHz;
+
+  /// True when the echo would add nothing, which is when it is stored as absent.
+  bool get isSilent => mixHundredths == 0;
+
+  ProjectTimelineEcho copyWith({
+    int? delayMilliseconds,
+    int? feedbackHundredths,
+    int? mixHundredths,
+    int? dampingHz,
+  }) => ProjectTimelineEcho(
+    delayMilliseconds: delayMilliseconds ?? this.delayMilliseconds,
+    feedbackHundredths: feedbackHundredths ?? this.feedbackHundredths,
+    mixHundredths: mixHundredths ?? this.mixHundredths,
+    dampingHz: dampingHz ?? this.dampingHz,
+  );
+}
+
 class ProjectTimelineCompressor {
   const ProjectTimelineCompressor({
     this.thresholdMillidecibels = -18000,

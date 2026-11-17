@@ -150,6 +150,14 @@ mod desktop {
     /// memory, so the residual difference is the gate forgetting, not the two
     /// paths disagreeing.
     const GATE_PRIME_SECONDS: i64 = 20;
+
+    /// The longest delay the model accepts, in whole seconds.
+    ///
+    /// A seek has to replay this much of the clip's source to rebuild a delayed
+    /// stage: the repeats a playhead lands between were produced by audio up to
+    /// this far back. Priming with less would start the line with silence where a
+    /// listener expects the tail of a word, which is a click with a nicer name.
+    pub(super) const ECHO_PRIME_SECONDS: i64 = 2;
     const AUDIO_DECODE_QUEUE_CAPACITY: usize = 256;
     /// How many rendered frames may wait for the writer during an export. Two is
     /// enough to keep the GPU and the encoder busy at once without holding a long
@@ -5199,6 +5207,17 @@ mod desktop {
     /// covering at most [`GATE_PRIME_SECONDS`] of its source, and only for a
     /// clip that asks for noise reduction. The samples are discarded: only the
     /// gate's memory of them is wanted.
+    /// Whether a clip's audio settings give any stage state worth replaying.
+    ///
+    /// One predicate rather than a condition written inline, so the priming loop
+    /// and its lane cannot disagree about which stages count.
+    pub(super) fn settings_need_priming(settings: &or_core::AudioSettings) -> bool {
+        settings.noise_reduction_decibels > 0
+            || settings.eq.is_some_and(|eq| !eq.is_flat())
+            || settings.compressor.is_some()
+            || settings.echo.is_some()
+    }
+
     fn prime_clip_dsp(
         clips: &[AudioClip],
         key: ProgramKey,
@@ -5215,10 +5234,11 @@ mod desktop {
             // Any stage with state has to be primed from the clip's own earlier
             // audio, not just the gate: a seek into an EQ'd or compressed clip
             // would otherwise start with cold filters and click.
-            let has_state = clip.settings.noise_reduction_decibels > 0
-                || clip.settings.eq.is_some_and(|eq| !eq.is_flat())
-                || clip.settings.compressor.is_some();
-            if !has_state {
+            // A delayed stage needs the longest warm-up of all: the repeats a
+            // seek lands between were produced by audio up to two seconds earlier,
+            // so a cold line starts with silence where a listener expects the tail
+            // of a word.
+            if !settings_need_priming(&clip.settings) {
                 continue;
             }
             let Ok(offset) = origin.checked_sub(clip.timeline_start) else {
@@ -5230,7 +5250,14 @@ mod desktop {
             if !offset.is_positive() || offset >= clip.duration {
                 continue;
             }
-            let Ok(limit) = RationalTime::new(GATE_PRIME_SECONDS, 1) else {
+            // The window is the longest any stage needs: a delay line wants its
+            // own length, and a gate's decay is far shorter.
+            let needs = if clip.settings.echo.is_some() {
+                GATE_PRIME_SECONDS.max(ECHO_PRIME_SECONDS)
+            } else {
+                GATE_PRIME_SECONDS
+            };
+            let Ok(limit) = RationalTime::new(needs, 1) else {
                 continue;
             };
             let primed = offset.min(limit);
@@ -10112,4 +10139,47 @@ mod master_bus_tests {
             );
         }
     }
+}
+
+#[cfg(test)]
+mod echo_seek_tests {
+    use or_core::{AudioSettings, EchoSettings};
+
+    /// A seek into a clip carrying a delay line must prime the line, not only the
+    /// filters.
+    ///
+    /// The observable difference is small but real: after a seek a cold line adds
+    /// silence where a listener expects the tail of a word. This lane pins the
+    /// predicate that decides whether the priming loop runs at all, because a
+    /// stage missing from it is a stage that starts empty at every seek.
+    #[test]
+    fn a_clip_with_an_echo_is_primed_on_a_seek() {
+        let plain = AudioSettings::DEFAULT;
+        assert!(!settings_need_priming(&plain));
+        let echoed = AudioSettings {
+            echo: Some(EchoSettings::DEFAULT),
+            ..AudioSettings::DEFAULT
+        };
+        assert!(
+            settings_need_priming(&echoed),
+            "a delayed stage must be primed from the clip's own history"
+        );
+    }
+
+    /// The warm-up window must cover the longest delay the model accepts.
+    #[test]
+    fn the_priming_window_covers_the_longest_delay() {
+        let longest = EchoSettings {
+            delay_milliseconds: 2_000,
+            ..EchoSettings::DEFAULT
+        };
+        let needed_milliseconds = i64::from(longest.delay_milliseconds);
+        assert!(
+            super::desktop::ECHO_PRIME_SECONDS * 1_000 >= needed_milliseconds,
+            "the window is {} s but the longest delay is {needed_milliseconds} ms",
+            super::desktop::ECHO_PRIME_SECONDS
+        );
+    }
+
+    use super::desktop::settings_need_priming;
 }

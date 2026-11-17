@@ -2173,6 +2173,13 @@ pub struct AudioSettings {
     /// A compressor, or `None` for an uncompressed signal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compressor: Option<CompressorSettings>,
+    /// A delay line with feedback, or `None` for a dry signal.
+    ///
+    /// The only stage whose state spans seconds rather than a block, so it is
+    /// also the only one whose seek and block-boundary behaviour is worth its own
+    /// invariant (R8n).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub echo: Option<EchoSettings>,
     /// Clip gain over time, in millidecibels, or `None` for the fixed fader.
     ///
     /// Automation is a *change over the fader*, not a replacement for it: the
@@ -2275,6 +2282,55 @@ impl CompressorSettings {
     }
 }
 
+/// A delay line with feedback and a low-pass in the loop.
+///
+/// The one audio stage whose state is measured in **seconds** rather than in one
+/// block: a 300 ms echo outlives every block the engine hands it, so the line
+/// belongs to the clip and must survive from one call to the next. That is also
+/// what makes it the stage where a seek and a block boundary are most likely to
+/// be wrong, which is why it ships with its own invariants rather than as another
+/// filter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EchoSettings {
+    /// How long after the source the first repeat arrives.
+    pub delay_milliseconds: u16,
+    /// How much of each repeat returns to the line, in hundredths of a percent.
+    pub feedback_hundredths: u16,
+    /// How much of the delayed signal is mixed in, in hundredths of a percent.
+    pub mix_hundredths: u16,
+    /// The corner of the low-pass in the feedback loop, in hertz.
+    ///
+    /// Real rooms absorb high frequencies faster than low ones, so a repeat that
+    /// keeps its full bandwidth sounds like a copy rather than like a room. The
+    /// filter is inside the loop, so each repeat is duller than the one before.
+    pub damping_hz: u16,
+}
+
+impl EchoSettings {
+    pub const DEFAULT: Self = Self {
+        delay_milliseconds: 250,
+        feedback_hundredths: 3_500,
+        mix_hundredths: 3_000,
+        damping_hz: 4_000,
+    };
+
+    /// True when this echo would be the identity, which is when it is omitted.
+    pub const fn is_silent(&self) -> bool {
+        self.mix_hundredths == 0
+    }
+
+    fn is_valid(&self) -> bool {
+        // A delay shorter than a millisecond is a comb filter, and a feedback of
+        // 100 % is a loop that never decays. Both are refused rather than
+        // clamped: a runaway echo is not a setting, it is a full-scale drone.
+        (1..=2_000).contains(&self.delay_milliseconds)
+            && self.feedback_hundredths <= 9_500
+            && self.mix_hundredths <= 10_000
+            && (200..=20_000).contains(&self.damping_hz)
+    }
+}
+
 impl AudioSettings {
     pub const DEFAULT: Self = Self {
         gain_millidecibels: 0,
@@ -2284,6 +2340,7 @@ impl AudioSettings {
         noise_reduction_decibels: 0,
         eq: None,
         compressor: None,
+        echo: None,
         gain_automation: None,
         pan_automation: None,
     };
@@ -2301,6 +2358,7 @@ impl AudioSettings {
             && self
                 .compressor
                 .is_none_or(|compressor| compressor.is_valid())
+            && self.echo.is_none_or(|echo| echo.is_valid())
     }
 
     /// These audio settings as a piece `duration` long keeps them.

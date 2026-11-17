@@ -8832,6 +8832,12 @@ impl SseDecode for crate::api::views::ProjectTimelineAudioSettingsView {
         let mut var_compressorReleaseMilliseconds = <u16>::sse_decode(deserializer);
         let mut var_compressorMakeupMillidecibels = <i16>::sse_decode(deserializer);
         let mut var_updateCompressor = <bool>::sse_decode(deserializer);
+        let mut var_echoPresent = <bool>::sse_decode(deserializer);
+        let mut var_echoDelayMilliseconds = <u16>::sse_decode(deserializer);
+        let mut var_echoFeedbackHundredths = <u16>::sse_decode(deserializer);
+        let mut var_echoMixHundredths = <u16>::sse_decode(deserializer);
+        let mut var_echoDampingHz = <u16>::sse_decode(deserializer);
+        let mut var_updateEcho = <bool>::sse_decode(deserializer);
         let mut var_gainCurvePresent = <bool>::sse_decode(deserializer);
         let mut var_gainCurve = <String>::sse_decode(deserializer);
         let mut var_updateGainCurve = <bool>::sse_decode(deserializer);
@@ -8860,6 +8866,12 @@ impl SseDecode for crate::api::views::ProjectTimelineAudioSettingsView {
             compressor_release_milliseconds: var_compressorReleaseMilliseconds,
             compressor_makeup_millidecibels: var_compressorMakeupMillidecibels,
             update_compressor: var_updateCompressor,
+            echo_present: var_echoPresent,
+            echo_delay_milliseconds: var_echoDelayMilliseconds,
+            echo_feedback_hundredths: var_echoFeedbackHundredths,
+            echo_mix_hundredths: var_echoMixHundredths,
+            echo_damping_hz: var_echoDampingHz,
+            update_echo: var_updateEcho,
             gain_curve_present: var_gainCurvePresent,
             gain_curve: var_gainCurve,
             update_gain_curve: var_updateGainCurve,
@@ -11923,6 +11935,12 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineAudioSe
                 .into_into_dart()
                 .into_dart(),
             self.update_compressor.into_into_dart().into_dart(),
+            self.echo_present.into_into_dart().into_dart(),
+            self.echo_delay_milliseconds.into_into_dart().into_dart(),
+            self.echo_feedback_hundredths.into_into_dart().into_dart(),
+            self.echo_mix_hundredths.into_into_dart().into_dart(),
+            self.echo_damping_hz.into_into_dart().into_dart(),
+            self.update_echo.into_into_dart().into_dart(),
             self.gain_curve_present.into_into_dart().into_dart(),
             self.gain_curve.into_into_dart().into_dart(),
             self.update_gain_curve.into_into_dart().into_dart(),
@@ -14190,6 +14208,12 @@ impl SseEncode for crate::api::views::ProjectTimelineAudioSettingsView {
         <u16>::sse_encode(self.compressor_release_milliseconds, serializer);
         <i16>::sse_encode(self.compressor_makeup_millidecibels, serializer);
         <bool>::sse_encode(self.update_compressor, serializer);
+        <bool>::sse_encode(self.echo_present, serializer);
+        <u16>::sse_encode(self.echo_delay_milliseconds, serializer);
+        <u16>::sse_encode(self.echo_feedback_hundredths, serializer);
+        <u16>::sse_encode(self.echo_mix_hundredths, serializer);
+        <u16>::sse_encode(self.echo_damping_hz, serializer);
+        <bool>::sse_encode(self.update_echo, serializer);
         <bool>::sse_encode(self.gain_curve_present, serializer);
         <String>::sse_encode(self.gain_curve, serializer);
         <bool>::sse_encode(self.update_gain_curve, serializer);

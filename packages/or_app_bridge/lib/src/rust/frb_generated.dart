@@ -8858,8 +8858,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_project_timeline_audio_settings_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 27)
-      throw Exception('unexpected arr length: expect 27 but see ${arr.length}');
+    if (arr.length != 33)
+      throw Exception('unexpected arr length: expect 33 but see ${arr.length}');
     return ProjectTimelineAudioSettingsView(
       gainMillidecibels: dco_decode_i_32(arr[0]),
       panBasisPoints: dco_decode_i_16(arr[1]),
@@ -8882,12 +8882,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       compressorReleaseMilliseconds: dco_decode_u_16(arr[18]),
       compressorMakeupMillidecibels: dco_decode_i_16(arr[19]),
       updateCompressor: dco_decode_bool(arr[20]),
-      gainCurvePresent: dco_decode_bool(arr[21]),
-      gainCurve: dco_decode_String(arr[22]),
-      updateGainCurve: dco_decode_bool(arr[23]),
-      panCurvePresent: dco_decode_bool(arr[24]),
-      panCurve: dco_decode_String(arr[25]),
-      updatePanCurve: dco_decode_bool(arr[26]),
+      echoPresent: dco_decode_bool(arr[21]),
+      echoDelayMilliseconds: dco_decode_u_16(arr[22]),
+      echoFeedbackHundredths: dco_decode_u_16(arr[23]),
+      echoMixHundredths: dco_decode_u_16(arr[24]),
+      echoDampingHz: dco_decode_u_16(arr[25]),
+      updateEcho: dco_decode_bool(arr[26]),
+      gainCurvePresent: dco_decode_bool(arr[27]),
+      gainCurve: dco_decode_String(arr[28]),
+      updateGainCurve: dco_decode_bool(arr[29]),
+      panCurvePresent: dco_decode_bool(arr[30]),
+      panCurve: dco_decode_String(arr[31]),
+      updatePanCurve: dco_decode_bool(arr[32]),
     );
   }
 
@@ -11539,6 +11545,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_compressorReleaseMilliseconds = sse_decode_u_16(deserializer);
     var var_compressorMakeupMillidecibels = sse_decode_i_16(deserializer);
     var var_updateCompressor = sse_decode_bool(deserializer);
+    var var_echoPresent = sse_decode_bool(deserializer);
+    var var_echoDelayMilliseconds = sse_decode_u_16(deserializer);
+    var var_echoFeedbackHundredths = sse_decode_u_16(deserializer);
+    var var_echoMixHundredths = sse_decode_u_16(deserializer);
+    var var_echoDampingHz = sse_decode_u_16(deserializer);
+    var var_updateEcho = sse_decode_bool(deserializer);
     var var_gainCurvePresent = sse_decode_bool(deserializer);
     var var_gainCurve = sse_decode_String(deserializer);
     var var_updateGainCurve = sse_decode_bool(deserializer);
@@ -11567,6 +11579,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       compressorReleaseMilliseconds: var_compressorReleaseMilliseconds,
       compressorMakeupMillidecibels: var_compressorMakeupMillidecibels,
       updateCompressor: var_updateCompressor,
+      echoPresent: var_echoPresent,
+      echoDelayMilliseconds: var_echoDelayMilliseconds,
+      echoFeedbackHundredths: var_echoFeedbackHundredths,
+      echoMixHundredths: var_echoMixHundredths,
+      echoDampingHz: var_echoDampingHz,
+      updateEcho: var_updateEcho,
       gainCurvePresent: var_gainCurvePresent,
       gainCurve: var_gainCurve,
       updateGainCurve: var_updateGainCurve,
@@ -14045,6 +14063,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_16(self.compressorReleaseMilliseconds, serializer);
     sse_encode_i_16(self.compressorMakeupMillidecibels, serializer);
     sse_encode_bool(self.updateCompressor, serializer);
+    sse_encode_bool(self.echoPresent, serializer);
+    sse_encode_u_16(self.echoDelayMilliseconds, serializer);
+    sse_encode_u_16(self.echoFeedbackHundredths, serializer);
+    sse_encode_u_16(self.echoMixHundredths, serializer);
+    sse_encode_u_16(self.echoDampingHz, serializer);
+    sse_encode_bool(self.updateEcho, serializer);
     sse_encode_bool(self.gainCurvePresent, serializer);
     sse_encode_String(self.gainCurve, serializer);
     sse_encode_bool(self.updateGainCurve, serializer);

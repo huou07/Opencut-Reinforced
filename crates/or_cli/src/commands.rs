@@ -1,11 +1,11 @@
 use or_core::{
     ApplicationRequest, ApplicationResponse, BlendMode, CaptionFileFormat, ClipAnimation,
     ClipContent, ClipId, ClipSettings, CommandEnvelope, CommandResult, CompressorSettings,
-    EffectReference, EqSettings, ExportProfile, ExportQuality, ExportRequest, ExportResponse,
-    FontIdentity, ImportedCaption, JobId, JobSnapshot, JobState, Keyframe, KeyframeEasing,
-    KeyframeTrack, MAX_TIMELINE_CLIP_PAGE_SIZE, MAX_TIMELINE_MARKER_PAGE_SIZE, MarkerId, Mask,
-    MaskShape, MediaId, MediaItem, MotionMaterializeRequest, Opacity, OperationError,
-    ProjectFileMediaImportError, ProjectFileMediaRelinkError, ProjectFileSession,
+    EchoSettings, EffectReference, EqSettings, ExportProfile, ExportQuality, ExportRequest,
+    ExportResponse, FontIdentity, ImportedCaption, JobId, JobSnapshot, JobState, Keyframe,
+    KeyframeEasing, KeyframeTrack, MAX_TIMELINE_CLIP_PAGE_SIZE, MAX_TIMELINE_MARKER_PAGE_SIZE,
+    MarkerId, Mask, MaskShape, MediaId, MediaItem, MotionMaterializeRequest, Opacity,
+    OperationError, ProjectFileMediaImportError, ProjectFileMediaRelinkError, ProjectFileSession,
     ProjectFileSessionError, QueryEnvelope, QueryResult, RationalRate, RationalTime,
     RecoveryApplyOutcome, RecoveryConflictReason, RecoveryInspection, SequenceCanvas,
     TextAlignment, TextBackground, TextColor, TextFormatting, TextVerticalAnchor, TextWeight,
@@ -3850,6 +3850,10 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--compressor-attack-ms",
                     "--compressor-release-ms",
                     "--compressor-makeup-db",
+                    "--echo-delay-ms",
+                    "--echo-feedback",
+                    "--echo-mix",
+                    "--echo-damping-hz",
                     "--gain-curve",
                     "--pan-curve",
                 ],
@@ -3857,6 +3861,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 &[
                     "--clear-eq",
                     "--clear-compressor",
+                    "--clear-echo",
                     "--clear-gain-curve",
                     "--clear-pan-curve",
                 ],
@@ -3963,6 +3968,30 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     compressor.makeup_gain_millidecibels = value;
                 }
                 audio.compressor = Some(compressor);
+            }
+            if options.flag("--clear-echo") {
+                audio.echo = None;
+            } else if options.value("--echo-delay-ms").is_some()
+                || options.value("--echo-feedback").is_some()
+                || options.value("--echo-mix").is_some()
+                || options.value("--echo-damping-hz").is_some()
+            {
+                let mut echo = audio.echo.unwrap_or(EchoSettings::DEFAULT);
+                if let Some(value) = optional_u16(&options, "--echo-delay-ms", json)? {
+                    echo.delay_milliseconds = value;
+                }
+                if let Some(value) = optional_u16(&options, "--echo-feedback", json)? {
+                    echo.feedback_hundredths = value;
+                }
+                if let Some(value) = optional_u16(&options, "--echo-mix", json)? {
+                    echo.mix_hundredths = value;
+                }
+                if let Some(value) = optional_u16(&options, "--echo-damping-hz", json)? {
+                    echo.damping_hz = value;
+                }
+                // An echo that mixes nothing is no echo: storing one would make
+                // every clip pay for a two-second buffer to add silence.
+                audio.echo = if echo.is_silent() { None } else { Some(echo) };
             }
             if options.flag("--clear-gain-curve") {
                 audio.gain_automation = None;

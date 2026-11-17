@@ -32,6 +32,7 @@ ProjectTimelineAudioSettings? audioSettingsFromTexts({
   required String reduction,
   ProjectTimelineEq? eq,
   ProjectTimelineCompressor? compressor,
+  ProjectTimelineEcho? echo,
   String gainCurve = '',
   String panCurve = '',
 }) {
@@ -71,9 +72,11 @@ ProjectTimelineAudioSettings? audioSettingsFromTexts({
     noiseReductionDecibels: reductionValue,
     eq: eq,
     compressor: compressor,
+    echo: echo,
     // The panel is the caller that owns these stages, so it says so: a stage it
     // no longer shows must be removed rather than left behind invisible.
     updateEq: true,
     updateCompressor: true,
+    updateEcho: true,
   );
 }

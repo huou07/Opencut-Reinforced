@@ -813,6 +813,13 @@ pub struct ProjectTimelineAudioSettingsView {
     pub compressor_release_milliseconds: u16,
     pub compressor_makeup_millidecibels: i16,
     pub update_compressor: bool,
+    /// Whether the clip carries an echo.
+    pub echo_present: bool,
+    pub echo_delay_milliseconds: u16,
+    pub echo_feedback_hundredths: u16,
+    pub echo_mix_hundredths: u16,
+    pub echo_damping_hz: u16,
+    pub update_echo: bool,
     /// Whether the clip's gain follows a curve. The pairs below carry defaults,
     /// so reading them without this flag cannot tell "no curve" from one point.
     pub gain_curve_present: bool,

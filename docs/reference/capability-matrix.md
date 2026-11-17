@@ -98,7 +98,8 @@ Classification:
 | Buses and routing | **MISSING** | — | A named bus with its own effects that tracks feed; the master is not one, because a bus can be several |
 | Three-band EQ | EXISTING_GOOD | `or_audio::Equalizer`, `inspector-eq-toggle` | gains in the panel, frequencies and Q on the CLI |
 | Compressor | EXISTING_GOOD | `or_audio::Compressor`, `inspector-compressor-toggle` | soft knee, no sidechain |
-| Limiter, reverb, delay, chorus, pitch shift | **MISSING** | — | next audio slice |
+| Echo / delay | **EXISTING_GOOD** | `crates/or_core/src/timeline.rs` `EchoSettings`, `crates/or_audio/src/lib.rs` `Echo`, inspector `inspector-echo-toggle`, CLI `--echo-*` | One tap with feedback and damping inside the loop; send-and-return. Spec R8n. |
+| Reverb, chorus, pitch shift | **MISSING** | — | A reverb is many diffused taps, not one; chorus and pitch are different pitch-domain work |
 | Volume/pan automation curves | EXISTING_GOOD | `AudioSettings.gain_automation`/`pan_automation`, `--gain-curve`/`--pan-curve`, `KeyframeTrack` with six easings | clip-scope only: a curve is a change over the fader and is evaluated per sample, measured in the delivered file (`-21.7/-27.1/-32.5/-25.9 dB` against a flat control). No panel editor yet. Evidence: `docs/evidence/2026-11-17/audio-automation.md` |
 | Loudness metering, spectrum | **MISSING** | — | |
 | Waveform display | EXISTING_GOOD | timeline clip body | |
