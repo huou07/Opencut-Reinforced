@@ -129,6 +129,7 @@ class ProjectPreviewState {
     this.scopes,
     this.trackLevels = const [],
     this.masterLevels,
+    this.loudness,
   });
 
   final ProjectRationalTime position;
@@ -158,6 +159,47 @@ class ProjectPreviewState {
   /// Every track can read under full scale while the sum clips, so this is the
   /// only reading that reports an overdriven mix.
   final ProjectTrackLevel? masterLevels;
+
+  /// The programme's integrated loudness, or null before anything passed the gate.
+  ///
+  /// Separate from a track level because it answers a different question: a track
+  /// row says how loud a moment is, and this says how loud the **file** is once
+  /// everything has been summed and gated.
+  final ProjectLoudness? loudness;
+}
+
+/// The programme's integrated loudness, measured the way a delivery spec means it.
+class ProjectLoudness {
+  const ProjectLoudness({
+    required this.integratedLufs,
+    this.broadcastDistanceLu,
+    this.streamingDistanceLu,
+    required this.peakDbfs,
+    required this.measuredBlocks,
+  });
+
+  /// Integrated loudness in LUFS, or null when nothing passed the gate.
+  final double? integratedLufs;
+
+  /// How far the programme sits from the broadcast target, positive when louder.
+  final double? broadcastDistanceLu;
+
+  /// The same distance from the streaming target.
+  final double? streamingDistanceLu;
+
+  /// The loudest sample, in dBFS.
+  ///
+  /// Not dBTP: an inter-sample peak needs the signal oversampled, and this
+  /// reading is the decoded samples. The difference is about 3 dB on the test
+  /// fixture, which is why the panel says "sample peak" rather than implying a
+  /// delivery-spec measurement.
+  final double peakDbfs;
+
+  /// How many 400 ms gating blocks passed.
+  final int measuredBlocks;
+
+  /// Whether a delivery spec's answer exists at all.
+  bool get isMeasured => integratedLufs != null;
 }
 
 /// One audio track's held levels.

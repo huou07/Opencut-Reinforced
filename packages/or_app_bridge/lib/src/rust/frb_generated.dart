@@ -7467,6 +7467,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  double dco_decode_box_autoadd_f_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as double;
+  }
+
+  @protected
   double dco_decode_box_autoadd_f_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as double;
@@ -7476,6 +7482,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   int dco_decode_box_autoadd_i_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
+  }
+
+  @protected
+  LoudnessView dco_decode_box_autoadd_loudness_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_loudness_view(raw);
   }
 
   @protected
@@ -8096,6 +8108,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  LoudnessView dco_decode_loudness_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return LoudnessView(
+      integratedLufs: dco_decode_opt_box_autoadd_f_32(arr[0]),
+      broadcastDistanceLu: dco_decode_opt_box_autoadd_f_32(arr[1]),
+      streamingDistanceLu: dco_decode_opt_box_autoadd_f_32(arr[2]),
+      peakDbfs: dco_decode_f_32(arr[3]),
+      measuredBlocks: dco_decode_u_32(arr[4]),
+    );
+  }
+
+  @protected
   MediaArtifactBytesView dco_decode_media_artifact_bytes_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -8384,6 +8411,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  double? dco_decode_opt_box_autoadd_f_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_f_32(raw);
+  }
+
+  @protected
   double? dco_decode_opt_box_autoadd_f_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_f_64(raw);
@@ -8393,6 +8426,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   int? dco_decode_opt_box_autoadd_i_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_i_32(raw);
+  }
+
+  @protected
+  LoudnessView? dco_decode_opt_box_autoadd_loudness_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_loudness_view(raw);
   }
 
   @protected
@@ -8779,8 +8818,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectPreviewStateView dco_decode_project_preview_state_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 14)
-      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    if (arr.length != 15)
+      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
     return ProjectPreviewStateView(
       position: dco_decode_rational_time_view(arr[0]),
       presentedTime: dco_decode_opt_box_autoadd_rational_time_view(arr[1]),
@@ -8796,6 +8835,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       scopes: dco_decode_opt_box_autoadd_preview_scopes_view(arr[11]),
       trackLevels: dco_decode_list_track_level_view(arr[12]),
       masterLevels: dco_decode_opt_box_autoadd_track_level_view(arr[13]),
+      loudness: dco_decode_opt_box_autoadd_loudness_view(arr[14]),
     );
   }
 
@@ -9593,6 +9633,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  double sse_decode_box_autoadd_f_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_f_32(deserializer));
+  }
+
+  @protected
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_f_64(deserializer));
@@ -9602,6 +9648,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   int sse_decode_box_autoadd_i_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_i_32(deserializer));
+  }
+
+  @protected
+  LoudnessView sse_decode_box_autoadd_loudness_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_loudness_view(deserializer));
   }
 
   @protected
@@ -10446,6 +10500,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  LoudnessView sse_decode_loudness_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_integratedLufs = sse_decode_opt_box_autoadd_f_32(deserializer);
+    var var_broadcastDistanceLu = sse_decode_opt_box_autoadd_f_32(deserializer);
+    var var_streamingDistanceLu = sse_decode_opt_box_autoadd_f_32(deserializer);
+    var var_peakDbfs = sse_decode_f_32(deserializer);
+    var var_measuredBlocks = sse_decode_u_32(deserializer);
+    return LoudnessView(
+      integratedLufs: var_integratedLufs,
+      broadcastDistanceLu: var_broadcastDistanceLu,
+      streamingDistanceLu: var_streamingDistanceLu,
+      peakDbfs: var_peakDbfs,
+      measuredBlocks: var_measuredBlocks,
+    );
+  }
+
+  @protected
   MediaArtifactBytesView sse_decode_media_artifact_bytes_view(
     SseDeserializer deserializer,
   ) {
@@ -10851,6 +10922,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  double? sse_decode_opt_box_autoadd_f_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_f_32(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -10867,6 +10949,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_i_32(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  LoudnessView? sse_decode_opt_box_autoadd_loudness_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_loudness_view(deserializer));
     } else {
       return null;
     }
@@ -11448,6 +11543,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_masterLevels = sse_decode_opt_box_autoadd_track_level_view(
       deserializer,
     );
+    var var_loudness = sse_decode_opt_box_autoadd_loudness_view(deserializer);
     return ProjectPreviewStateView(
       position: var_position,
       presentedTime: var_presentedTime,
@@ -11463,6 +11559,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       scopes: var_scopes,
       trackLevels: var_trackLevels,
       masterLevels: var_masterLevels,
+      loudness: var_loudness,
     );
   }
 
@@ -12532,6 +12629,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_f_32(double self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_f_32(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_f_64(self, serializer);
@@ -12541,6 +12644,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_box_autoadd_i_32(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_loudness_view(
+    LoudnessView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_loudness_view(self, serializer);
   }
 
   @protected
@@ -13274,6 +13386,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_loudness_view(LoudnessView self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_f_32(self.integratedLufs, serializer);
+    sse_encode_opt_box_autoadd_f_32(self.broadcastDistanceLu, serializer);
+    sse_encode_opt_box_autoadd_f_32(self.streamingDistanceLu, serializer);
+    sse_encode_f_32(self.peakDbfs, serializer);
+    sse_encode_u_32(self.measuredBlocks, serializer);
+  }
+
+  @protected
   void sse_encode_media_artifact_bytes_view(
     MediaArtifactBytesView self,
     SseSerializer serializer,
@@ -13547,6 +13669,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_f_32(double? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_f_32(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -13563,6 +13695,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_i_32(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_loudness_view(
+    LoudnessView? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_loudness_view(self, serializer);
     }
   }
 
@@ -14021,6 +14166,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_preview_scopes_view(self.scopes, serializer);
     sse_encode_list_track_level_view(self.trackLevels, serializer);
     sse_encode_opt_box_autoadd_track_level_view(self.masterLevels, serializer);
+    sse_encode_opt_box_autoadd_loudness_view(self.loudness, serializer);
   }
 
   @protected

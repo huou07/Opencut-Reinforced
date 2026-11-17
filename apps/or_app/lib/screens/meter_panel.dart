@@ -33,6 +33,7 @@ class MeterPanel extends StatelessWidget {
     this.masterGainMillidecibels = 0,
     this.masterCeilingMillidecibels,
     this.onSetMaster,
+    this.loudness,
   });
 
   final List<ProjectTrackLevel> levels;
@@ -61,6 +62,9 @@ class MeterPanel extends StatelessWidget {
   final Future<void> Function({required int gain, required int? ceiling})?
   onSetMaster;
 
+  /// The programme's integrated loudness, or null before anything passed the gate.
+  final ProjectLoudness? loudness;
+
   static const double _floorDb = -60.0;
 
   /// Where a level sits between the floor and full scale, as 0..1.
@@ -76,7 +80,12 @@ class MeterPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (levels.isEmpty) {
+    // The empty state used to return before anything else, which would have made
+    // the loudness readout disappear exactly when it is most wanted: a programme
+    // measured but with no per-track row yet. A programme-level reading does not
+    // depend on a track row existing, so the early return now only covers the
+    // case where there is nothing at all to say.
+    if (levels.isEmpty && master == null && loudness == null) {
       return Padding(
         key: const ValueKey('meter-empty'),
         padding: const EdgeInsets.symmetric(vertical: OrSpacing.x4),
@@ -105,6 +114,10 @@ class MeterPanel extends StatelessWidget {
           ),
           const SizedBox(height: OrSpacing.x1),
         ],
+        // The loudness readout is programme-wide, so it does not depend on a
+        // master row existing: a measured programme with no live master reading
+        // is still a programme with an integrated loudness.
+        if (loudness != null) _loudnessRow(loudness!),
         if (master != null) ...[
           _row(master!, overrideLabel: 'Master'),
           // The master's own two controls live beside its meter, because the
@@ -118,6 +131,61 @@ class MeterPanel extends StatelessWidget {
           const SizedBox(height: OrSpacing.x2),
         ],
       ],
+    );
+  }
+
+  /// The programme's integrated loudness, said the way a delivery spec asks.
+  ///
+  /// A peak meter cannot answer this: a programme that peaks at -6 dBFS can be ten
+  /// decibels quieter than one that peaks at -10, because loudness follows gated
+  /// energy rather than the loudest sample. The distance from each target is shown
+  /// signed, so "−4.2 LU from broadcast" reads as a job to do rather than as a
+  /// number to interpret.
+  Widget _loudnessRow(ProjectLoudness loudness) {
+    final integrated = loudness.integratedLufs;
+    if (integrated == null) {
+      return Padding(
+        key: const ValueKey('meter-loudness-empty'),
+        padding: const EdgeInsets.only(bottom: OrSpacing.x1),
+        child: Text(
+          'Loudness: nothing above the gate yet',
+          style: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.tinySize,
+          ),
+        ),
+      );
+    }
+    String distance(double? value) => value == null
+        ? '—'
+        : '${value >= 0 ? '+' : ''}${value.toStringAsFixed(1)} LU';
+    return Padding(
+      key: const ValueKey('meter-loudness'),
+      padding: const EdgeInsets.only(bottom: OrSpacing.x1),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${integrated.toStringAsFixed(1)} LUFS integrated',
+            key: const ValueKey('meter-loudness-value'),
+            style: TextStyle(
+              color: OrColors.text,
+              fontSize: OrType.tinySize,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          Text(
+            'Broadcast ${distance(loudness.broadcastDistanceLu)} · '
+            'Streaming ${distance(loudness.streamingDistanceLu)} · '
+            'sample peak ${loudness.peakDbfs.toStringAsFixed(1)} dBFS',
+            key: const ValueKey('meter-loudness-distance'),
+            style: TextStyle(
+              color: OrColors.textMuted,
+              fontSize: OrType.tinySize,
+            ),
+          ),
+        ],
+      ),
     );
   }
 

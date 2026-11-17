@@ -81,10 +81,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_box_autoadd_bool(dynamic raw);
 
   @protected
+  double dco_decode_box_autoadd_f_32(dynamic raw);
+
+  @protected
   double dco_decode_box_autoadd_f_64(dynamic raw);
 
   @protected
   int dco_decode_box_autoadd_i_32(dynamic raw);
+
+  @protected
+  LoudnessView dco_decode_box_autoadd_loudness_view(dynamic raw);
 
   @protected
   MediaArtifactBytesView dco_decode_box_autoadd_media_artifact_bytes_view(
@@ -320,6 +326,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TrackLevelView> dco_decode_list_track_level_view(dynamic raw);
 
   @protected
+  LoudnessView dco_decode_loudness_view(dynamic raw);
+
+  @protected
   MediaArtifactBytesView dco_decode_media_artifact_bytes_view(dynamic raw);
 
   @protected
@@ -378,10 +387,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
 
   @protected
+  double? dco_decode_opt_box_autoadd_f_32(dynamic raw);
+
+  @protected
   double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
 
   @protected
   int? dco_decode_opt_box_autoadd_i_32(dynamic raw);
+
+  @protected
+  LoudnessView? dco_decode_opt_box_autoadd_loudness_view(dynamic raw);
 
   @protected
   MediaArtifactBytesView? dco_decode_opt_box_autoadd_media_artifact_bytes_view(
@@ -706,10 +721,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  double sse_decode_box_autoadd_f_32(SseDeserializer deserializer);
+
+  @protected
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
   int sse_decode_box_autoadd_i_32(SseDeserializer deserializer);
+
+  @protected
+  LoudnessView sse_decode_box_autoadd_loudness_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   MediaArtifactBytesView sse_decode_box_autoadd_media_artifact_bytes_view(
@@ -1001,6 +1024,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  LoudnessView sse_decode_loudness_view(SseDeserializer deserializer);
+
+  @protected
   MediaArtifactBytesView sse_decode_media_artifact_bytes_view(
     SseDeserializer deserializer,
   );
@@ -1083,10 +1109,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  double? sse_decode_opt_box_autoadd_f_32(SseDeserializer deserializer);
+
+  @protected
   double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
   int? sse_decode_opt_box_autoadd_i_32(SseDeserializer deserializer);
+
+  @protected
+  LoudnessView? sse_decode_opt_box_autoadd_loudness_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   MediaArtifactBytesView? sse_decode_opt_box_autoadd_media_artifact_bytes_view(
@@ -1492,10 +1526,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_f_32(double self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_i_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_loudness_view(
+    LoudnessView self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_media_artifact_bytes_view(
@@ -1867,6 +1910,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_loudness_view(LoudnessView self, SseSerializer serializer);
+
+  @protected
   void sse_encode_media_artifact_bytes_view(
     MediaArtifactBytesView self,
     SseSerializer serializer,
@@ -1969,10 +2015,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_f_32(double? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_i_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_loudness_view(
+    LoudnessView? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_media_artifact_bytes_view(

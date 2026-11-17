@@ -169,6 +169,20 @@ the block deadline, the lookup complexity and the evidence required to claim it.
   a distorted export, which is what shipped before this requirement. A level taken
   after clamping would read exactly 0 dBFS and could not distinguish a signal that
   touched the ceiling from one that went through it.
+- **R8o** The mixer MUST report the programme's **integrated loudness**, gated the
+  way a delivery spec gates it, separately from any peak reading.
+  - Loudness is a K-weighted power average over 400 ms blocks, integrated over the
+    whole programme — not a peak, and not a per-block number wearing the same name.
+  - Two gates are required and neither substitutes for the other: an **absolute**
+    gate at −70 LUFS so silence is not averaged in, and a **relative** gate at 10 LU
+    below the ungated mean so a loud scene is not averaged away by quiet ones.
+  - A partial block at the end is **discarded**, not scaled up.
+  - The reading MUST be taken on the samples the device is about to play, before
+    the output clamp.
+  - A peak measured on the decoded samples MUST be called a **sample peak**. An
+    inter-sample ("true") peak requires oversampling; reporting one without it
+    understates the level by about 3 dB, which is exactly where a delivery limit
+    lives.
 - **R8n** A delayed stage MUST keep its line across blocks, and a seek MUST
   replay enough of the clip to refill it. Every filter before it reads its
   neighbours; a delay reads samples from up to two seconds ago, so its state is
@@ -322,6 +336,7 @@ the block deadline, the lookup complexity and the evidence required to claim it.
 | R8a | `crates/or_cli/tests/semantic_cli.rs::headless_set_text_reaches_a_caption_past_the_first_page` (cue 120 of a 130-cue track is restyled) | integration |
 | R8j | `crates/or_app_bridge/src/preview.rs::an_audio_solo_silences_a_video_tracks_soundtrack` (a video clip with sound plus an audio track: before a solo one clip reaches the mix, after soloing the audio track none do and the picture is still one clip — proven red by restoring the audio-kind-only solo, `a soloed audio track must silence the video track's soundtrack; 1 clip(s) still reach the mix`) | unit |
 | R8h | `crates/or_app_bridge/src/preview.rs::a_muted_track_keeps_its_meter_row` (built through the real `load_program_from_session`: the track is listed with its clip, then muted the way the header does it — the clip leaves `audio_clips` and the track stays in `audio_tracks`; proven red by adding `&& render_track` to the push, `left: []`) and `::a_track_with_no_meter_still_gets_a_row` (two tracks with no meters must produce two rows reading silence — proven red against the `filter_map` that dropped them, `a track with no meter must still be listed, or the row disappears`) | unit |
+| R8o | `crates/or_audio/src/meter.rs::loudness_tests` (a 1 kHz sine at −20 dBFS reads near −20 LUFS; halving the amplitude moves loudness by ~6 LU; silence has no integrated value; **an 8 s quiet tail does not pull the programme down — proven red by deleting the relative gate: `an 8 s quiet tail moved the integrated loudness by 6.9879155 LU`**; a programme below the absolute gate is not measured; the sample peak is reported independently of the gate; a reset forgets the programme; the distance from a target is signed; the −0.691 offset) and `apps/or_app/test/meter_master_test.dart` (the readout states its value and both distances — proven red by returning `'—'` for every distance; a programme with nothing above the gate says so); `scripts/ui_scenarios/loudness-readout.json` | unit, widget, journey |
 | R8n | `crates/or_audio/src/lib.rs::echo_tests` (a repeat arrives at the delay and nowhere earlier — proven red by reading one frame behind the cursor: `the line answered before its delay: 0.92705095`; feedback repeats decay; damping softens later repeats; a reset forgets the line; a silent mix is the identity; the same at any block size; the chain puts the echo last and the buffer is exactly the longest delay); `crates/or_app_bridge/src/preview.rs::echo_seek_tests` (a clip with an echo is primed on a seek — proven red by dropping the echo from the predicate: `a delayed stage must be primed from the clip's own history` — and the priming window covers the longest delay) | unit |
 | R8m | `crates/or_audio/src/lib.rs::limiter_tests` (six lanes: the first sample of a peak is already under the ceiling — proven red by deciding the gain from the previous sample, which left `a sample left the limiter at 0.9 above the ceiling 0.5011872`; a quiet passage is untouched; the reduction holds then recovers; a zero ceiling catches what the converter would truncate; the reduction is linked across channels; a reset opens it again); `crates/or_app_bridge/src/preview.rs::master_bus_tests` (the gain scales the sum, unity is the identity, a ceiling holds a sum that reaches full scale — proven red by deleting the limiter call: `a sample left at 1.6 above the ceiling 0.70794576` — and the gain runs before the ceiling); `apps/or_app/test/meter_master_test.dart` (the master states its gain and ceiling as values, a ceiling chip writes the ceiling it names and leaves the gain alone — proven red by ignoring the argument, and the controls are absent with no session) | unit, widget |
 | R8g | `crates/or_app_bridge/src/preview.rs::a_master_reading_reports_a_sum_that_clips_when_every_track_is_fine` (two tracks at 0.5 amplitude must each read -6.02 dBFS with zero clipped samples while the master reaches full scale — proven red by measuring half the sum: `the sum of two -6 dBFS tracks must reach full scale, got -6.0206003`); `apps/or_app/test/meter_panel_test.dart` "the master sits apart from the tracks and can be over on its own" | unit, widget |

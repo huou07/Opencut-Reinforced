@@ -354,6 +354,8 @@ pub struct ProjectPreviewStateView {
     /// -6 dBFS are each fine and together they are over. This is the only reading
     /// that says so.
     pub master_levels: Option<TrackLevelView>,
+    /// The programme's integrated loudness, or `None` before any audio.
+    pub loudness: Option<LoudnessView>,
 }
 
 /// One frame's histogram, waveform and vectorscope.
@@ -372,6 +374,24 @@ pub struct TrackLevelView {
     pub peak_db: f32,
     pub rms_db: f32,
     pub clipped_samples: u32,
+}
+
+/// The programme's integrated loudness, measured the way a delivery spec means it.
+///
+/// Separate from [`TrackLevelView`] because it answers a different question: a
+/// track row says how loud a moment is, and this says how loud the **file** is
+/// once everything has been summed and gated.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LoudnessView {
+    /// Integrated loudness in LUFS, or `None` when nothing passed the gate.
+    pub integrated_lufs: Option<f32>,
+    /// The distance from the broadcast target, positive when the programme is
+    /// louder than it. `None` when nothing was measured.
+    pub broadcast_distance_lu: Option<f32>,
+    /// The same distance from the streaming target.
+    pub streaming_distance_lu: Option<f32>,
+    pub peak_dbfs: f32,
+    pub measured_blocks: u32,
 }
 
 /// Flat vectors rather than nested types: each is a grid of counts whose shape is

@@ -7721,6 +7721,24 @@ impl SseDecode for Vec<crate::api::views::TrackLevelView> {
     }
 }
 
+impl SseDecode for crate::api::views::LoudnessView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_integratedLufs = <Option<f32>>::sse_decode(deserializer);
+        let mut var_broadcastDistanceLu = <Option<f32>>::sse_decode(deserializer);
+        let mut var_streamingDistanceLu = <Option<f32>>::sse_decode(deserializer);
+        let mut var_peakDbfs = <f32>::sse_decode(deserializer);
+        let mut var_measuredBlocks = <u32>::sse_decode(deserializer);
+        return crate::api::views::LoudnessView {
+            integrated_lufs: var_integratedLufs,
+            broadcast_distance_lu: var_broadcastDistanceLu,
+            streaming_distance_lu: var_streamingDistanceLu,
+            peak_dbfs: var_peakDbfs,
+            measured_blocks: var_measuredBlocks,
+        };
+    }
+}
+
 impl SseDecode for crate::api::views::MediaArtifactBytesView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -8139,6 +8157,17 @@ impl SseDecode for Option<bool> {
     }
 }
 
+impl SseDecode for Option<f32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<f32>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<f64> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -8155,6 +8184,17 @@ impl SseDecode for Option<i32> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<i32>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::views::LoudnessView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::views::LoudnessView>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -8728,6 +8768,7 @@ impl SseDecode for crate::api::views::ProjectPreviewStateView {
             <Vec<crate::api::views::TrackLevelView>>::sse_decode(deserializer);
         let mut var_masterLevels =
             <Option<crate::api::views::TrackLevelView>>::sse_decode(deserializer);
+        let mut var_loudness = <Option<crate::api::views::LoudnessView>>::sse_decode(deserializer);
         return crate::api::views::ProjectPreviewStateView {
             position: var_position,
             presented_time: var_presentedTime,
@@ -8743,6 +8784,7 @@ impl SseDecode for crate::api::views::ProjectPreviewStateView {
             scopes: var_scopes,
             track_levels: var_trackLevels,
             master_levels: var_masterLevels,
+            loudness: var_loudness,
         };
     }
 }
@@ -10942,6 +10984,30 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::HealthStatus> for crate::api:
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::views::LoudnessView {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.integrated_lufs.into_into_dart().into_dart(),
+            self.broadcast_distance_lu.into_into_dart().into_dart(),
+            self.streaming_distance_lu.into_into_dart().into_dart(),
+            self.peak_dbfs.into_into_dart().into_dart(),
+            self.measured_blocks.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::views::LoudnessView
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::views::LoudnessView>
+    for crate::api::views::LoudnessView
+{
+    fn into_into_dart(self) -> crate::api::views::LoudnessView {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::views::MediaArtifactBytesView {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -11828,6 +11894,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectPreviewStateVie
             self.scopes.into_into_dart().into_dart(),
             self.track_levels.into_into_dart().into_dart(),
             self.master_levels.into_into_dart().into_dart(),
+            self.loudness.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -13460,6 +13527,17 @@ impl SseEncode for Vec<crate::api::views::TrackLevelView> {
     }
 }
 
+impl SseEncode for crate::api::views::LoudnessView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<f32>>::sse_encode(self.integrated_lufs, serializer);
+        <Option<f32>>::sse_encode(self.broadcast_distance_lu, serializer);
+        <Option<f32>>::sse_encode(self.streaming_distance_lu, serializer);
+        <f32>::sse_encode(self.peak_dbfs, serializer);
+        <u32>::sse_encode(self.measured_blocks, serializer);
+    }
+}
+
 impl SseEncode for crate::api::views::MediaArtifactBytesView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -13738,6 +13816,16 @@ impl SseEncode for Option<bool> {
     }
 }
 
+impl SseEncode for Option<f32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <f32>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<f64> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -13754,6 +13842,16 @@ impl SseEncode for Option<i32> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <i32>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::views::LoudnessView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::views::LoudnessView>::sse_encode(value, serializer);
         }
     }
 }
@@ -14176,6 +14274,7 @@ impl SseEncode for crate::api::views::ProjectPreviewStateView {
         <Option<crate::api::views::PreviewScopesView>>::sse_encode(self.scopes, serializer);
         <Vec<crate::api::views::TrackLevelView>>::sse_encode(self.track_levels, serializer);
         <Option<crate::api::views::TrackLevelView>>::sse_encode(self.master_levels, serializer);
+        <Option<crate::api::views::LoudnessView>>::sse_encode(self.loudness, serializer);
     }
 }
 

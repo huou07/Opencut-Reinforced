@@ -19,6 +19,8 @@
 /// −120 dBFS is below the noise floor of any 16-bit delivery and well below
 /// audibility, so it reads as "nothing" while still being a number a bar can
 /// scale against.
+use crate::{Biquad, BiquadState, ENGINE_SAMPLE_RATE};
+
 pub const SILENCE_DB: f32 = -120.0;
 
 /// The loudest level a sample can carry, in decibels relative to full scale.
@@ -306,5 +308,409 @@ mod tests {
         let levels = measure(&[1.5_f32, -1.5]);
         assert!(levels.peak_db > FULL_SCALE_DB);
         assert_eq!(levels.clipped_samples, 2);
+    }
+}
+
+/// The reference level integrated loudness is reported against.
+///
+/// −23 LUFS is EBU R128's target for broadcast; −14 LUFS is where most streaming
+/// services normalise to. Two targets rather than one because a delivery spec is a
+/// choice the person makes, and the panel says which one it is measuring against
+/// instead of implying that "loud" is a single number.
+pub const BROADCAST_TARGET_LUFS: f32 = -23.0;
+
+/// The streaming target, for a delivery that will be normalised by a platform.
+pub const STREAMING_TARGET_LUFS: f32 = -14.0;
+
+/// The absolute gate below which nothing counts toward integrated loudness.
+///
+/// EBU R128 / ITU-R BS.1770 put it at −70 LUFS: a block quieter than that is
+/// silence with a number attached, and including it would drag the integrated
+/// loudness down by however long the programme spends in silence — which is a
+/// property of the edit, not of the mix.
+pub const ABSOLUTE_GATE_LUFS: f32 = -70.0;
+
+/// The block length loudness is measured in, in milliseconds.
+///
+/// 400 ms is BS.1770's gating block. A shorter window follows speech too closely
+/// and a longer one cannot see a transient.
+pub const LOUDNESS_BLOCK_MILLISECONDS: u32 = 400;
+
+/// Integrated loudness and true peak, measured the way a delivery spec means them.
+///
+/// Three things separate this from [`Levels`], and each is the reason it exists:
+///
+/// - **Loudness is a weighted power average, not a peak.** A programme that reads
+///   −6 dBFS peak can be 10 dB quieter than one that peaks at −10, because loudness
+///   follows energy and the ear weights it by frequency.
+/// - **It is gated.** Blocks below the absolute gate, and then blocks far below the
+///   ungated average, are excluded; otherwise a minute of silence at the end of a
+///   film would report a quiet film.
+/// - **It is integrated over the whole programme**, not per block: the number a
+///   delivery spec asks for is one number for the file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Loudness {
+    /// Integrated loudness in LUFS, or `None` when nothing passed the gate.
+    pub integrated_lufs: Option<f32>,
+    /// The largest **sample** peak, in dBFS.
+    ///
+    /// Not dBTP. An inter-sample ("true") peak needs the signal oversampled —
+    /// typically 4× with a polyphase filter — and this meter reads the decoded
+    /// samples as they arrive. Measured on the test fixture on 2026-11-17 the two
+    /// differ by 3.0 dB (-20.58 dBFS by sample, -17.57 dBTP by `ffmpeg ebur128`),
+    /// which is exactly the margin a delivery spec cares about, so the field is
+    /// named for what it measures rather than for what a spec asks for.
+    pub peak_dbfs: f32,
+    /// How many gating blocks passed the absolute gate.
+    pub measured_blocks: u32,
+}
+
+impl Default for Loudness {
+    fn default() -> Self {
+        Self {
+            integrated_lufs: None,
+            peak_dbfs: SILENCE_DB,
+            measured_blocks: 0,
+        }
+    }
+}
+
+impl Loudness {
+    /// How far this programme sits from a target, in decibels.
+    ///
+    /// Positive means louder than the target, so a mixer moves it **down** by this
+    /// much. `None` when nothing was measured: a programme with no audible content
+    /// has no distance from a loudness target.
+    pub fn distance_from(&self, target: f32) -> Option<f32> {
+        self.integrated_lufs.map(|value| value - target)
+    }
+}
+
+/// The K-weighting filter BS.1770 specifies, as two biquads in series.
+///
+/// A high shelf and a high-pass: the shelf models the head's own gain at
+/// mid-to-high frequencies and the high-pass removes what a listener cannot hear
+/// but a meter would otherwise count. The coefficients are for 48 kHz, which is
+/// the engine's own rate; a different rate would need its own, and pretending
+/// otherwise would make the number wrong in a way nothing on screen shows.
+#[derive(Clone, Copy, Debug)]
+struct KWeighting {
+    shelf: Biquad,
+    high_pass: Biquad,
+}
+
+impl KWeighting {
+    /// The published 48 kHz coefficients.
+    fn at_48k() -> Self {
+        // Stage 1: a high shelf at ~1.5 kHz, +4 dB.
+        let shelf = Biquad {
+            b0: 1.535_124_9,
+            b1: -2.691_696_2,
+            b2: 1.198_392_9,
+            a1: -1.690_659_3,
+            a2: 0.732_480_8,
+        };
+        // Stage 2: a high-pass at ~38 Hz.
+        let high_pass = Biquad {
+            b0: 1.0,
+            b1: -2.0,
+            b2: 1.0,
+            a1: -1.990_047_1,
+            a2: 0.990_072_8,
+        };
+        Self { shelf, high_pass }
+    }
+}
+
+/// Accumulates gating blocks and reports integrated loudness.
+///
+/// One instance per programme: the numbers are integrated over everything it has
+/// been given, so a per-block answer would be a different measurement wearing the
+/// same name.
+#[derive(Clone, Debug)]
+pub struct LoudnessMeter {
+    weighting: KWeighting,
+    /// The filter state for the left and right channels of each stage.
+    left: [BiquadState; 2],
+    right: [BiquadState; 2],
+    /// The sum of squared weighted samples in the block being accumulated.
+    block_energy: f64,
+    /// How many frames the current block holds.
+    block_frames: u32,
+    /// The frames one block spans at the engine's rate.
+    block_target: u32,
+    /// The mean square of every block that passed the absolute gate.
+    gated_energies: Vec<f64>,
+    /// The largest absolute sample seen, for the true-peak report.
+    peak: f32,
+}
+
+impl Default for LoudnessMeter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LoudnessMeter {
+    /// A meter that has heard nothing.
+    pub fn new() -> Self {
+        let frames = (u64::from(LOUDNESS_BLOCK_MILLISECONDS) * ENGINE_SAMPLE_RATE as u64) / 1_000;
+        Self {
+            weighting: KWeighting::at_48k(),
+            left: [BiquadState::default(); 2],
+            right: [BiquadState::default(); 2],
+            block_energy: 0.0,
+            block_frames: 0,
+            block_target: u32::try_from(frames).unwrap_or(u32::MAX),
+            gated_energies: Vec::new(),
+            peak: 0.0,
+        }
+    }
+
+    /// Feeds one stereo block.
+    ///
+    /// The samples are weighted, squared and accumulated; a block closes when it
+    /// holds [`LOUDNESS_BLOCK_MILLISECONDS`] of audio, and only then does it count.
+    /// A partial block at the end of a programme is discarded rather than scaled
+    /// up: a short block's mean square is a different measurement, and stretching
+    /// it would report the last few milliseconds as if they were 400.
+    pub fn observe(&mut self, samples: &[f32]) {
+        for frame in samples.as_chunks::<2>().0 {
+            let left = self.left[0].process(self.weighting.shelf, frame[0]);
+            let left = self.left[1].process(self.weighting.high_pass, left);
+            let right = self.right[0].process(self.weighting.shelf, frame[1]);
+            let right = self.right[1].process(self.weighting.high_pass, right);
+            self.block_energy +=
+                f64::from(left) * f64::from(left) + f64::from(right) * f64::from(right);
+            self.block_frames += 1;
+            if self.block_frames >= self.block_target {
+                self.close_block();
+            }
+            for sample in frame {
+                let magnitude = sample.abs();
+                if magnitude > self.peak {
+                    self.peak = magnitude;
+                }
+            }
+        }
+    }
+
+    fn close_block(&mut self) {
+        let frames = f64::from(self.block_frames.max(1));
+        // Mean square per channel, summed: BS.1770's channel summation, with two
+        // channels at equal weight.
+        let energy = (self.block_energy / frames) as f32;
+        let loudness = energy_to_lufs(energy);
+        if loudness > ABSOLUTE_GATE_LUFS {
+            self.gated_energies.push(f64::from(energy));
+        }
+        self.block_energy = 0.0;
+        self.block_frames = 0;
+    }
+
+    /// The integrated loudness of everything fed so far.
+    pub fn report(&self) -> Loudness {
+        let mut gated = self.gated_energies.clone();
+        if gated.is_empty() {
+            return Loudness {
+                integrated_lufs: None,
+                peak_dbfs: amplitude_to_db(self.peak),
+                measured_blocks: 0,
+            };
+        }
+        // The relative gate: blocks more than 10 dB below the ungated mean do not
+        // count either. Without it a programme with one loud scene and nine quiet
+        // ones reports the quiet ones as if the loud scene were not there.
+        let ungated_mean = gated.iter().sum::<f64>() / gated.len() as f64;
+        let relative_gate = f64::from(energy_to_lufs(ungated_mean as f32) - 10.0);
+        let threshold = f64::from(ABSOLUTE_GATE_LUFS).max(relative_gate);
+        let keep: Vec<f64> = gated
+            .iter()
+            .copied()
+            .filter(|energy| f64::from(energy_to_lufs(*energy as f32)) > threshold)
+            .collect();
+        if keep.is_empty() {
+            // Everything was below the relative gate, which cannot happen for a
+            // non-empty set mathematically, but a NaN in the input could produce
+            // it and a NaN on screen is worse than a missing number.
+            return Loudness {
+                integrated_lufs: None,
+                peak_dbfs: amplitude_to_db(self.peak),
+                measured_blocks: 0,
+            };
+        }
+        gated.clear();
+        let mean = keep.iter().sum::<f64>() / keep.len() as f64;
+        Loudness {
+            integrated_lufs: Some(energy_to_lufs(mean as f32)),
+            peak_dbfs: amplitude_to_db(self.peak),
+            measured_blocks: u32::try_from(keep.len()).unwrap_or(u32::MAX),
+        }
+    }
+
+    /// Forgets everything, for a new programme.
+    pub fn reset(&mut self) {
+        *self = Self::new();
+    }
+}
+
+/// Converts a mean square to LUFS.
+///
+/// The −0.691 offset is BS.1770's: it puts a 1 kHz sine at −20 dBFS on the
+/// −20 LUFS line, which is what makes the scale comparable to a delivery spec.
+pub fn energy_to_lufs(mean_square: f32) -> f32 {
+    if !mean_square.is_finite() || mean_square <= 0.0 {
+        return SILENCE_DB;
+    }
+    -0.691 + 10.0 * mean_square.log10()
+}
+
+#[cfg(test)]
+mod loudness_tests {
+    use super::{
+        ABSOLUTE_GATE_LUFS, BROADCAST_TARGET_LUFS, ENGINE_SAMPLE_RATE, LoudnessMeter,
+        energy_to_lufs,
+    };
+
+    /// A stereo sine at a stated amplitude.
+    fn sine(seconds: f32, frequency: f32, amplitude: f32) -> Vec<f32> {
+        let frames = (ENGINE_SAMPLE_RATE * seconds) as usize;
+        let mut samples = Vec::with_capacity(frames * 2);
+        for frame in 0..frames {
+            let phase = std::f32::consts::TAU * frequency * frame as f32 / ENGINE_SAMPLE_RATE;
+            let value = phase.sin() * amplitude;
+            samples.push(value);
+            samples.push(value);
+        }
+        samples
+    }
+
+    fn loudness_of(samples: &[f32]) -> f32 {
+        let mut meter = LoudnessMeter::new();
+        meter.observe(samples);
+        meter
+            .report()
+            .integrated_lufs
+            .expect("a sine above the gate must be measured")
+    }
+
+    /// A full-scale sine is a known number, which pins the scale.
+    ///
+    /// BS.1770 makes a 1 kHz sine at −20 dBFS read −20 LUFS **after** K-weighting,
+    /// and the weighting lifts 1 kHz by about 0 dB, so the same tone at −20 dBFS of
+    /// amplitude should land near −20 LUFS. The tolerance is a decibel because the
+    /// shelf is not exactly unity at 1 kHz.
+    #[test]
+    fn a_twentieth_amplitude_sine_reads_near_minus_twenty_lufs() {
+        let measured = loudness_of(&sine(2.0, 1_000.0, 0.1));
+        assert!(
+            (measured - (-20.0)).abs() < 1.0,
+            "a 1 kHz sine at -20 dBFS must read near -20 LUFS, got {measured}"
+        );
+    }
+
+    /// Halving the amplitude is about six decibels, on the loudness scale too.
+    #[test]
+    fn halving_the_amplitude_is_about_six_lufs() {
+        let loud = loudness_of(&sine(2.0, 1_000.0, 0.4));
+        let quiet = loudness_of(&sine(2.0, 1_000.0, 0.2));
+        let difference = loud - quiet;
+        assert!(
+            (difference - 6.0).abs() < 0.5,
+            "halving the amplitude must move loudness by about 6 LU, moved {difference}"
+        );
+    }
+
+    /// Silence is not measured at all, rather than measured as very quiet.
+    #[test]
+    fn silence_has_no_integrated_loudness() {
+        let mut meter = LoudnessMeter::new();
+        meter.observe(&vec![0.0; 4_000]);
+        let report = meter.report();
+        assert_eq!(report.integrated_lufs, None);
+        assert_eq!(report.measured_blocks, 0);
+    }
+
+    /// A quiet passage at the end must not drag the programme down.
+    ///
+    /// This is the whole point of the relative gate: a loud scene followed by a
+    /// long quiet tail should report the loud scene, not the average of the two.
+    #[test]
+    fn a_quiet_tail_does_not_pull_the_programme_down() {
+        let mut combined = sine(2.0, 1_000.0, 0.4);
+        combined.extend(sine(8.0, 1_000.0, 0.004));
+        let with_tail = loudness_of(&combined);
+        let loud_alone = loudness_of(&sine(2.0, 1_000.0, 0.4));
+        assert!(
+            (with_tail - loud_alone).abs() < 3.0,
+            "an 8 s quiet tail moved the integrated loudness by {} LU",
+            (with_tail - loud_alone).abs()
+        );
+    }
+
+    /// Nothing below the absolute gate counts.
+    #[test]
+    fn a_programme_below_the_absolute_gate_is_not_measured() {
+        // -90 dBFS is far below -70 LUFS.
+        let mut meter = LoudnessMeter::new();
+        meter.observe(&sine(2.0, 1_000.0, 0.000_03));
+        assert!(
+            (ABSOLUTE_GATE_LUFS - (-70.0)).abs() < f32::EPSILON,
+            "the gate constant must be the published one, got {ABSOLUTE_GATE_LUFS}"
+        );
+        assert_eq!(meter.report().integrated_lufs, None);
+    }
+
+    /// The true peak is the loudest sample, reported even when loudness is gated.
+    #[test]
+    fn the_sample_peak_is_reported_independently_of_the_gate() {
+        let mut meter = LoudnessMeter::new();
+        meter.observe(&sine(1.0, 1_000.0, 0.5));
+        let report = meter.report();
+        assert!(
+            (report.peak_dbfs - amplitude_db(0.5)).abs() < 0.1,
+            "the sample peak must describe the loudest sample, got {}",
+            report.peak_dbfs
+        );
+    }
+
+    fn amplitude_db(amplitude: f32) -> f32 {
+        20.0 * amplitude.log10()
+    }
+
+    /// A reset forgets the programme.
+    #[test]
+    fn a_reset_forgets_the_programme() {
+        let mut meter = LoudnessMeter::new();
+        meter.observe(&sine(2.0, 1_000.0, 0.4));
+        assert!(meter.report().integrated_lufs.is_some());
+        meter.reset();
+        assert_eq!(meter.report().integrated_lufs, None);
+    }
+
+    /// The distance from a target is signed the way a mixer thinks.
+    #[test]
+    fn the_distance_from_a_target_says_which_way_to_move() {
+        let mut meter = LoudnessMeter::new();
+        // Louder than the broadcast target, so the distance is positive and the
+        // fader moves down.
+        meter.observe(&sine(2.0, 1_000.0, 0.4));
+        let report = meter.report();
+        let distance = report
+            .distance_from(BROADCAST_TARGET_LUFS)
+            .expect("a measured programme has a distance");
+        assert!(
+            distance > 0.0,
+            "a programme above the target must report a positive distance, got {distance}"
+        );
+    }
+
+    /// Energy maps to LUFS with the published offset.
+    #[test]
+    fn the_scale_matches_the_published_offset() {
+        // A mean square of 1.0 is full-scale energy: -0.691 + 0 = -0.691 LUFS.
+        assert!((energy_to_lufs(1.0) - (-0.691)).abs() < 0.001);
+        // And silence maps to the floor rather than to negative infinity.
+        assert_eq!(energy_to_lufs(0.0), super::SILENCE_DB);
     }
 }

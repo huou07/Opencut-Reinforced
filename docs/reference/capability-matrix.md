@@ -101,7 +101,9 @@ Classification:
 | Echo / delay | **EXISTING_GOOD** | `crates/or_core/src/timeline.rs` `EchoSettings`, `crates/or_audio/src/lib.rs` `Echo`, inspector `inspector-echo-toggle`, CLI `--echo-*` | One tap with feedback and damping inside the loop; send-and-return. Spec R8n. |
 | Reverb, chorus, pitch shift | **MISSING** | — | A reverb is many diffused taps, not one; chorus and pitch are different pitch-domain work |
 | Volume/pan automation curves | EXISTING_GOOD | `AudioSettings.gain_automation`/`pan_automation`, `--gain-curve`/`--pan-curve`, `KeyframeTrack` with six easings | clip-scope only: a curve is a change over the fader and is evaluated per sample, measured in the delivered file (`-21.7/-27.1/-32.5/-25.9 dB` against a flat control). No panel editor yet. Evidence: `docs/evidence/2026-11-17/audio-automation.md` |
-| Loudness metering, spectrum | **MISSING** | — | |
+| Integrated loudness (LUFS) | **EXISTING_GOOD** | `LoudnessMeter` in `crates/or_audio/src/meter.rs`; `LoudnessView` on the preview state; the readout in `meter_panel.dart` | BS.1770 K-weighting, 400 ms gated blocks, absolute + relative gates; verified against `ffmpeg ebur128` (−21.8 LUFS both). Spec R8o. |
+| True-peak metering (dBTP) | **MISSING** | — | Needs ~4× oversampling with a polyphase filter; the panel reports the **sample** peak and says so, because the two differ by 3.0 dB on the fixture |
+| Spectrum analyser | **MISSING** | — | Needs an FFT and a panel; the loudness half of the old row is done |
 | Waveform display | EXISTING_GOOD | timeline clip body | |
 | Audio asset browser / SFX library | **MISSING** | — | import + media library only |
 

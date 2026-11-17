@@ -2217,6 +2217,15 @@ class RustProjectGateway implements ProjectGateway {
               clippedSamples: level.clippedSamples,
             ),
         ],
+        loudness: value.loudness == null
+            ? null
+            : ProjectLoudness(
+                integratedLufs: value.loudness!.integratedLufs,
+                broadcastDistanceLu: value.loudness!.broadcastDistanceLu,
+                streamingDistanceLu: value.loudness!.streamingDistanceLu,
+                peakDbfs: value.loudness!.peakDbfs,
+                measuredBlocks: value.loudness!.measuredBlocks,
+              ),
         masterLevels: value.masterLevels == null
             ? null
             : ProjectTrackLevel(

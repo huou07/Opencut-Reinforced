@@ -175,6 +175,7 @@ fn preview_state_view(snapshot: PreviewSnapshot) -> ProjectPreviewStateView {
         scopes: snapshot.scopes,
         track_levels: snapshot.track_levels,
         master_levels: snapshot.master_levels,
+        loudness: snapshot.loudness,
     }
 }
 
@@ -242,6 +243,7 @@ mod snapshot_cost_tests {
             }),
             track_levels: Vec::new(),
             master_levels: None,
+            loudness: None,
         }
     }
 

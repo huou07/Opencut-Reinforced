@@ -26,6 +26,12 @@ pub(crate) struct PreviewSnapshot {
     /// reading the first evidence of that is a distorted export, which is what
     /// shipped before it existed.
     pub master_levels: Option<crate::api::views::TrackLevelView>,
+    /// The programme's integrated loudness, or `None` before anything passed the
+    /// gate.
+    ///
+    /// A view for the same reason the levels are: the audio crate's own type in
+    /// the snapshot makes the generator bind an opaque handle.
+    pub loudness: Option<crate::api::views::LoudnessView>,
 }
 
 #[derive(Debug)]
@@ -569,6 +575,7 @@ mod desktop {
                 meter.reset();
             }
             lock(&master).reset();
+            lock(&Arc::clone(&lock(&self.state).loudness_meter)).reset();
             Ok(self.snapshot())
         }
 
@@ -712,6 +719,7 @@ mod desktop {
             };
             let meters = Arc::clone(&lock(&self.state).track_meters);
             let master_meter = Arc::clone(&lock(&self.state).master_meter);
+            let loudness_meter = Arc::clone(&lock(&self.state).loudness_meter);
             let (audio_playback, audio_error) =
                 if !start_audio || program.audio_clips.is_empty() || speed != RationalRate::ONE {
                     (None, None)
@@ -722,6 +730,7 @@ mod desktop {
                         self.render_resources.budgets.clone(),
                         Arc::clone(&meters),
                         Arc::clone(&master_meter),
+                        Arc::clone(&loudness_meter),
                     )
                 };
             let mut state = lock(&self.state);
@@ -1095,6 +1104,7 @@ mod desktop {
             if frame.start_audio_after_registration {
                 let meters = Arc::clone(&lock(&self.state).track_meters);
                 let master_meter = Arc::clone(&lock(&self.state).master_meter);
+                let loudness_meter = Arc::clone(&lock(&self.state).loudness_meter);
                 let origin = lock(&self.state).transport.snapshot().position;
                 let (audio_playback, audio_error) = start_audio_playback(
                     Arc::clone(&frame.program),
@@ -1102,6 +1112,7 @@ mod desktop {
                     self.render_resources.budgets.clone(),
                     Arc::clone(&meters),
                     Arc::clone(&master_meter),
+                    Arc::clone(&loudness_meter),
                 );
                 let mut state = lock(&self.state);
                 if state.transport.snapshot().playing && state.audio_playback.is_none() {
@@ -2284,6 +2295,9 @@ mod desktop {
         /// The meter for the summed output: what the device plays and what the
         /// encoder writes, rather than what any one track contributed.
         master_meter: Arc<std::sync::Mutex<Meter>>,
+        /// Integrated loudness for the programme: one reading for the file, not
+        /// one per block, because that is what a delivery spec asks for.
+        loudness_meter: Arc<std::sync::Mutex<or_audio::LoudnessMeter>>,
     }
 
     impl Default for SessionState {
@@ -2302,6 +2316,7 @@ mod desktop {
                 track_meters: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
                 track_order: Vec::new(),
                 master_meter: Arc::new(std::sync::Mutex::new(Meter::new())),
+                loudness_meter: Arc::new(std::sync::Mutex::new(or_audio::LoudnessMeter::new())),
             }
         }
     }
@@ -2352,6 +2367,20 @@ mod desktop {
                         rms_db: meter.hold_rms_db(),
                         clipped_samples: meter.clipped_samples(),
                     })
+                },
+                loudness: {
+                    let report = lock(&self.loudness_meter).report();
+                    report
+                        .integrated_lufs
+                        .map(|integrated| crate::api::views::LoudnessView {
+                            integrated_lufs: Some(integrated),
+                            broadcast_distance_lu: report
+                                .distance_from(or_audio::BROADCAST_TARGET_LUFS),
+                            streaming_distance_lu: report
+                                .distance_from(or_audio::STREAMING_TARGET_LUFS),
+                            peak_dbfs: report.peak_dbfs,
+                            measured_blocks: report.measured_blocks,
+                        })
                 },
             }
         }
@@ -5073,6 +5102,7 @@ mod desktop {
             budgets: RuntimeBudgets,
             meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>>,
             master_meter: Arc<std::sync::Mutex<Meter>>,
+            loudness_meter: Arc<std::sync::Mutex<or_audio::LoudnessMeter>>,
         ) -> Result<Self, PreviewError> {
             if !*FFMPEG_LICENSE_OK.get_or_init(or_media::verify_ffmpeg_runtime) {
                 return Err(PreviewError::new(
@@ -5115,6 +5145,7 @@ mod desktop {
                         ready_sender,
                         meters,
                         master_meter,
+                        loudness_meter,
                         master,
                     )
                 })
@@ -5187,8 +5218,16 @@ mod desktop {
         budgets: RuntimeBudgets,
         meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>>,
         master_meter: Arc<std::sync::Mutex<Meter>>,
+        loudness_meter: Arc<std::sync::Mutex<or_audio::LoudnessMeter>>,
     ) -> (Option<AudioPlayback>, Option<String>) {
-        match AudioPlayback::start(program, origin, budgets, meters, master_meter) {
+        match AudioPlayback::start(
+            program,
+            origin,
+            budgets,
+            meters,
+            master_meter,
+            loudness_meter,
+        ) {
             Ok(audio) => (Some(audio), None),
             Err(error) => (None, Some(error.message)),
         }
@@ -5342,6 +5381,7 @@ mod desktop {
         ready: mpsc::SyncSender<()>,
         meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>>,
         master_meter: Arc<std::sync::Mutex<Meter>>,
+        loudness_meter: Arc<std::sync::Mutex<or_audio::LoudnessMeter>>,
         master: or_core::MasterBus,
     ) {
         let Some(content_end) = content_end else {
@@ -5420,6 +5460,13 @@ mod desktop {
             // report a peak the loudest sample no longer carries.
             apply_master_bus(&mut samples, &master, &mut limiter);
             observe_master_level(&master_meter, &samples);
+            // Loudness is measured on the same samples the device is about to
+            // play, before the clamp: a limiter that worked is still a programme
+            // that is as loud as it is, and the clamp would hide an over.
+            loudness_meter
+                .lock()
+                .expect("the loudness meter")
+                .observe(&samples);
             for sample in &mut samples {
                 *sample = if sample.is_finite() {
                     sample.clamp(-1.0, 1.0)

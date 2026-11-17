@@ -9,7 +9,7 @@ import 'effect_library.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `failure`, `from_scopes`, `job_state_name`, `model_download_view`, `transcription_error`, `transcription_job_view`, `transcription_model_option_view`, `transcription_model_view`, `transcription_proposal_view`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 enum CaptionFileFormatView { srt, webVtt }
 
@@ -62,6 +62,52 @@ class ExportCapabilityView {
 }
 
 enum FontIdentityView { bundledInter, beVietnamPro }
+
+/// The programme's integrated loudness, measured the way a delivery spec means it.
+///
+/// Separate from [`TrackLevelView`] because it answers a different question: a
+/// track row says how loud a moment is, and this says how loud the **file** is
+/// once everything has been summed and gated.
+class LoudnessView {
+  /// Integrated loudness in LUFS, or `None` when nothing passed the gate.
+  final double? integratedLufs;
+
+  /// The distance from the broadcast target, positive when the programme is
+  /// louder than it. `None` when nothing was measured.
+  final double? broadcastDistanceLu;
+
+  /// The same distance from the streaming target.
+  final double? streamingDistanceLu;
+  final double peakDbfs;
+  final int measuredBlocks;
+
+  const LoudnessView({
+    this.integratedLufs,
+    this.broadcastDistanceLu,
+    this.streamingDistanceLu,
+    required this.peakDbfs,
+    required this.measuredBlocks,
+  });
+
+  @override
+  int get hashCode =>
+      integratedLufs.hashCode ^
+      broadcastDistanceLu.hashCode ^
+      streamingDistanceLu.hashCode ^
+      peakDbfs.hashCode ^
+      measuredBlocks.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LoudnessView &&
+          runtimeType == other.runtimeType &&
+          integratedLufs == other.integratedLufs &&
+          broadcastDistanceLu == other.broadcastDistanceLu &&
+          streamingDistanceLu == other.streamingDistanceLu &&
+          peakDbfs == other.peakDbfs &&
+          measuredBlocks == other.measuredBlocks;
+}
 
 class MediaArtifactBytesView {
   final Uint8List bytes;
@@ -765,6 +811,9 @@ class ProjectPreviewStateView {
   /// that says so.
   final TrackLevelView? masterLevels;
 
+  /// The programme's integrated loudness, or `None` before any audio.
+  final LoudnessView? loudness;
+
   const ProjectPreviewStateView({
     required this.position,
     this.presentedTime,
@@ -780,6 +829,7 @@ class ProjectPreviewStateView {
     this.scopes,
     required this.trackLevels,
     this.masterLevels,
+    this.loudness,
   });
 
   @override
@@ -797,7 +847,8 @@ class ProjectPreviewStateView {
       errorMessage.hashCode ^
       scopes.hashCode ^
       trackLevels.hashCode ^
-      masterLevels.hashCode;
+      masterLevels.hashCode ^
+      loudness.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -817,7 +868,8 @@ class ProjectPreviewStateView {
           errorMessage == other.errorMessage &&
           scopes == other.scopes &&
           trackLevels == other.trackLevels &&
-          masterLevels == other.masterLevels;
+          masterLevels == other.masterLevels &&
+          loudness == other.loudness;
 }
 
 class ProjectTextBackgroundView {

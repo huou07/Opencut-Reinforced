@@ -742,7 +742,9 @@ impl Error for AudioProcessError {}
 mod meter;
 
 pub use meter::{
-    FULL_SCALE_DB, Levels, Meter, SILENCE_DB, amplitude_to_db, measure as measure_levels,
+    ABSOLUTE_GATE_LUFS, BROADCAST_TARGET_LUFS, FULL_SCALE_DB, LOUDNESS_BLOCK_MILLISECONDS, Levels,
+    Loudness, LoudnessMeter, Meter, SILENCE_DB, STREAMING_TARGET_LUFS, amplitude_to_db,
+    energy_to_lufs, measure as measure_levels,
 };
 
 #[cfg(any(

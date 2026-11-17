@@ -2353,6 +2353,7 @@ class _EditorToolPanel extends StatelessWidget {
                 child: MeterPanel(
                   levels: previewState?.trackLevels ?? const [],
                   master: previewState?.masterLevels,
+                  loudness: previewState?.loudness,
                   masterGainMillidecibels: masterGainMillidecibels ?? 0,
                   masterCeilingMillidecibels: masterCeilingMillidecibels,
                   onSetMaster: onSetMaster,

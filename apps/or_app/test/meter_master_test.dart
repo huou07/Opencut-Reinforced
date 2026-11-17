@@ -7,6 +7,7 @@ import 'package:or_app/screens/meter_panel.dart';
 /// the summed mix reaches full scale, so something beside it has to be able to
 /// hold the mix under a ceiling.
 void main() {
+  group('loudness readout', loudnessReadoutTests);
   const clipping = ProjectTrackLevel(
     trackId: '',
     peakDb: 0.0,
@@ -91,5 +92,77 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('meter-master-controls')), findsNothing);
+  });
+}
+
+/// The loudness readout: a number a delivery spec asks for, not a peak.
+void loudnessReadoutTests() {
+  const measured = ProjectLoudness(
+    integratedLufs: -18.4,
+    broadcastDistanceLu: 4.6,
+    streamingDistanceLu: -4.4,
+    peakDbfs: -1.2,
+    measuredBlocks: 21,
+  );
+
+  testWidgets('the loudness readout states its number and both distances', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: MeterPanel(
+            levels: [],
+            loudness: measured,
+            master: ProjectTrackLevel(
+              trackId: '',
+              peakDb: -1.2,
+              rmsDb: -14.0,
+              clippedSamples: 0,
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(
+      find.byKey(const ValueKey('meter-loudness-value')),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('meter-loudness-value'))).data,
+      '${measured.integratedLufs!.toStringAsFixed(1)} LUFS integrated',
+    );
+    final distance = tester
+        .widget<Text>(find.byKey(const ValueKey('meter-loudness-distance')))
+        .data!;
+    // Both targets, signed, and the true peak: a mixer reads "how far and which
+    // way", so a bare number would be a number to interpret rather than a job.
+    expect(distance, contains('+4.6 LU'));
+    expect(distance, contains('-4.4 LU'));
+    // "sample peak", not dBTP: the field says which measurement it is, because
+    // an inter-sample peak needs oversampling this meter does not do.
+    expect(distance, contains('sample peak -1.2 dBFS'));
+  });
+
+  testWidgets('a programme with nothing above the gate says so', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: MeterPanel(
+            levels: [],
+            loudness: ProjectLoudness(
+              integratedLufs: null,
+              peakDbfs: -120.0,
+              measuredBlocks: 0,
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(
+      find.byKey(const ValueKey('meter-loudness-empty')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('meter-loudness-value')), findsNothing);
   });
 }
