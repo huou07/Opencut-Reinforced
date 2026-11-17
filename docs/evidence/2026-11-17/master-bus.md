@@ -104,9 +104,9 @@ The panel lanes live in `apps/or_app/test/meter_master_test.dart`:
 
 | gate | result |
 |---|---|
-| `cargo test --workspace` (macOS) | **1 245 passed / 0 failed / 35 ignored** |
-| `or_audio limiter_tests` | 6 passed |
-| `or_app_bridge master_bus_tests` | 4 passed |
+| `cargo test --workspace` — macOS **1 245 / 0 / 35**, Windows **1 224 / 0 / 35** (`RESULT exit=0`, log's first line `9adc85a0`) | three hosts |
+| `or_audio limiter_tests` | 6 passed on macOS and Debian |
+| `or_app_bridge master_bus_tests` | 4 passed on macOS and Debian |
 | `flutter test` | **682 / 682** |
 | `flutter analyze --no-pub` | clean |
 | `cargo fmt --all -- --check`, `clippy -D warnings` | clean |
