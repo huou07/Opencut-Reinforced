@@ -102,6 +102,29 @@ impl McpProcess {
         response
     }
 
+    /// Runs one `or` verb through the `run_cli` tool and decodes its JSON.
+    ///
+    /// This is the whole agent surface for an edit: the MCP server deliberately
+    /// keeps no per-verb tools, so a test that still called `insert_text` would
+    /// be asserting against a tool the product no longer has.
+    fn cli(&mut self, args: Value) -> Value {
+        let text = self
+            .call("run_cli", json!({"args": args}))
+            .expect("the CLI verb should succeed");
+        serde_json::from_str(&text).expect("the CLI verb returns JSON")
+    }
+
+    /// Runs one `or` verb expected to be refused; `Err` carries the refusal.
+    ///
+    /// `Ok(())` means the verb succeeded, which is the failure this helper exists
+    /// to make visible to the caller.
+    fn cli_error(&mut self, args: Value) -> Result<(), String> {
+        match self.call("run_cli", json!({"args": args})) {
+            Ok(text) => panic!("the verb should have been refused, returned: {text}"),
+            Err(message) => Err(message),
+        }
+    }
+
     fn call(&mut self, name: &str, arguments: Value) -> Result<String, String> {
         let response = self.request("tools/call", json!({"name": name, "arguments": arguments}));
         let result = &response["result"];
@@ -160,36 +183,20 @@ fn mcp_lists_tools_and_edits_the_live_project() {
     );
 
     let tools = mcp.request("tools/list", json!({}));
-    let names: Vec<&str> = tools["result"]["tools"]
+    let mut names: Vec<&str> = tools["result"]["tools"]
         .as_array()
         .expect("tools array")
         .iter()
         .filter_map(|tool| tool["name"].as_str())
         .collect();
-    assert!(names.contains(&"timeline_overview"));
-    assert!(names.contains(&"insert_text"));
-    assert!(names.contains(&"motion_insert_scene"));
-    assert!(names.contains(&"motion_asset_list"));
-    assert!(names.contains(&"motion_asset_insert"));
-    assert!(names.contains(&"motion_asset_save"));
-    assert!(names.contains(&"captions_transcribe"));
-    for name in [
-        "run_cli",
-        "media_get",
-        "set_canvas",
-        "set_clip_visual",
-        "set_clip_audio",
-        "set_clip_playback",
-        "add_keyframe",
-        "clear_animation",
-        "move_clips",
-        "captions_export",
-        "export_start",
-        "export_status",
-        "export_cancel",
-    ] {
-        assert!(names.contains(&name), "missing tool {name}");
-    }
+    names.sort_unstable();
+    // The surface is the CLI plus three readers that the CLI cannot express in
+    // one call. A per-verb tool here would be a second description of a verb that
+    // already exists, and the two descriptions drift.
+    assert_eq!(
+        names,
+        vec!["project_status", "run_cli", "timeline_overview"]
+    );
     for tool in tools["result"]["tools"].as_array().unwrap() {
         assert_eq!(tool["inputSchema"]["type"], "object", "{}", tool["name"]);
     }
@@ -203,27 +210,33 @@ fn mcp_lists_tools_and_edits_the_live_project() {
         directory.project_path().display().to_string()
     );
 
-    let added: Value =
-        serde_json::from_str(&mcp.call("add_track", json!({"kind": "text"})).unwrap()).unwrap();
+    // Every edit runs through `run_cli`, because that is the whole surface now:
+    // the CLI is the one description of a verb, and MCP is the transport.
+    let added = mcp.cli(json!(["timeline", "add-track", "--kind", "text"]));
     let track_id = added["track_id"].as_str().expect("track id").to_owned();
 
-    let inserted: Value = serde_json::from_str(
-        &mcp.call(
-            "insert_text",
-            json!({
-                "track_id": track_id,
-                "text": "Hello from the assistant",
-                "at": "1.5",
-                "duration": "2",
-            }),
-        )
-        .expect("insert text"),
-    )
-    .unwrap();
+    let inserted = mcp.cli(json!([
+        "timeline",
+        "insert-text",
+        "--track",
+        track_id,
+        "--text",
+        "Hello from the assistant",
+        "--at",
+        "3/2",
+        "--duration",
+        "2/1",
+    ]));
     let animated_clip = inserted["clip_id"].as_str().expect("clip id").to_owned();
 
-    mcp.call("add_marker", json!({"at": "2", "label": "AI marker"}))
-        .expect("add marker");
+    mcp.cli(json!([
+        "timeline",
+        "add-marker",
+        "--at",
+        "2/1",
+        "--label",
+        "AI marker"
+    ]));
 
     // The escape hatch reaches any verb, including ones without a first-class tool.
     let settings: Value = serde_json::from_str(
@@ -233,8 +246,14 @@ fn mcp_lists_tools_and_edits_the_live_project() {
     .unwrap();
     assert!(settings["timeline_sequence_settings"].is_object());
 
-    mcp.call("set_canvas", json!({"width": 1920, "height": 1080}))
-        .expect("set canvas");
+    mcp.cli(json!([
+        "timeline",
+        "set-canvas",
+        "--width",
+        "1920",
+        "--height",
+        "1080"
+    ]));
     let settings: Value = serde_json::from_str(
         &mcp.call("run_cli", json!({"args": ["timeline", "settings"]}))
             .expect("run timeline settings"),
@@ -246,47 +265,59 @@ fn mcp_lists_tools_and_edits_the_live_project() {
     );
 
     // Keyframes are a first-class tool so an agent can animate, not only place clips.
-    let keyframe: Value = serde_json::from_str(
-        &mcp.call(
-            "add_keyframe",
-            json!({
-                "clip_id": animated_clip,
-                "channel": "opacity",
-                "at": "0/1",
-                "value": 0,
-                "easing": "ease_out",
-            }),
-        )
-        .expect("add keyframe"),
-    )
-    .unwrap();
+    let keyframe = mcp.cli(json!([
+        "timeline",
+        "add-keyframe",
+        "--clip",
+        animated_clip,
+        "--channel",
+        "opacity",
+        "--at",
+        "0/1",
+        "--value",
+        "0",
+        "--easing",
+        "ease_out",
+    ]));
     assert_eq!(keyframe["clip_id"], animated_clip);
-    mcp.call(
-        "add_keyframe",
-        json!({
-            "clip_id": animated_clip,
-            "channel": "opacity",
-            "at": "1/1",
-            "value": 10000,
-        }),
-    )
-    .expect("second keyframe");
-    mcp.call("clear_animation", json!({"clip_id": animated_clip}))
-        .expect("clear animation");
+    mcp.cli(json!([
+        "timeline",
+        "add-keyframe",
+        "--clip",
+        animated_clip,
+        "--channel",
+        "opacity",
+        "--at",
+        "1/1",
+        "--value",
+        "10000",
+    ]));
+    mcp.cli(json!([
+        "timeline",
+        "clear-animation",
+        "--clip",
+        animated_clip
+    ]));
 
     let error = mcp
-        .call(
-            "captions_export",
-            json!({"path": "/tmp/or-captions-test.vtt"}),
-        )
+        .cli_error(json!([
+            "captions",
+            "export",
+            "--format",
+            "vtt",
+            "--out",
+            "/tmp/or-captions-test.vtt",
+        ]))
         .unwrap_err();
     assert!(error.contains("CAPTION_TRACK_EMPTY"), "{error}");
 
     let error = mcp
-        .call(
-            "export_start",
-            json!({"destination": "/tmp/or-export-test.mp4"}),
-        )
+        .cli_error(json!([
+            "export",
+            "start",
+            "--destination",
+            "/tmp/or-export-test.mp4",
+        ]))
         .unwrap_err();
     assert!(error.contains("EXPORT_RUNTIME_UNAVAILABLE"), "{error}");
     let dirty_status: Value =
@@ -295,7 +326,7 @@ fn mcp_lists_tools_and_edits_the_live_project() {
         dirty_status["dirty"], true,
         "an unsaved edit is visible in the status"
     );
-    mcp.call("save", json!({})).expect("save project");
+    mcp.cli(json!(["project", "save"]));
     let saved_status: Value =
         serde_json::from_str(&mcp.call("project_status", json!({})).unwrap()).unwrap();
     assert_eq!(
@@ -385,17 +416,21 @@ fn mcp_lists_motion_assets_and_refuses_an_unknown_insert() {
         }),
     );
 
-    let listed: Value =
-        serde_json::from_str(&mcp.call("motion_asset_list", json!({})).unwrap()).unwrap();
-    assert_eq!(listed["total"], 1);
+    let listed = mcp.cli(json!(["motion", "asset", "list"]));
+    // The CLI names the count `count`; the MCP wrapper used to rename it `total`.
+    // One surface means one shape, so the test reads what the verb actually says.
+    assert_eq!(listed["count"], 1);
     assert_eq!(listed["entries"][0]["name"], "Explainer title");
     assert_eq!(listed["entries"][0]["category"], "text");
 
     let error = mcp
-        .call(
-            "motion_asset_insert",
-            json!({"asset_id": "0b9d2f6e-5c1a-4f3b-9d8e-7a6b5c4d3e2f"}),
-        )
+        .cli_error(json!([
+            "motion",
+            "asset",
+            "insert",
+            "--asset-id",
+            "0b9d2f6e-5c1a-4f3b-9d8e-7a6b5c4d3e2f",
+        ]))
         .unwrap_err();
     assert!(error.contains("MOTION_LIBRARY_NOT_FOUND"), "{error}");
 
@@ -424,14 +459,15 @@ fn mcp_lists_motion_assets_and_refuses_an_unknown_insert() {
         .unwrap(),
     )
     .unwrap();
-    let saved: Value = serde_json::from_str(
-        &mcp.call(
-            "motion_asset_save",
-            json!({"scene_path": scene_path.display().to_string(), "category": "text"}),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let saved = mcp.cli(json!([
+        "motion",
+        "asset",
+        "save",
+        "--file",
+        scene_path.display().to_string(),
+        "--category",
+        "text",
+    ]));
     assert_eq!(saved["motion_asset"]["category"], "text");
     assert_eq!(saved["motion_asset"]["name"], "Authored title");
     assert!(
@@ -439,9 +475,8 @@ fn mcp_lists_motion_assets_and_refuses_an_unknown_insert() {
             .as_str()
             .is_some_and(|preview| preview.starts_with("previews/"))
     );
-    let listed: Value =
-        serde_json::from_str(&mcp.call("motion_asset_list", json!({})).unwrap()).unwrap();
-    assert_eq!(listed["total"], 2);
+    let listed = mcp.cli(json!(["motion", "asset", "list"]));
+    assert_eq!(listed["count"], 2);
 
     drop(host);
 }
@@ -528,14 +563,12 @@ fn mcp_captions_transcribe_returns_a_proposal_without_changing_the_project() {
         }),
     );
 
-    let transcript: Value = serde_json::from_str(
-        &mcp.call(
-            "captions_transcribe",
-            json!({"media_id": "22222222-2222-4222-8222-222222222222"}),
-        )
-        .expect("transcribe"),
-    )
-    .unwrap();
+    let transcript = mcp.cli(json!([
+        "captions",
+        "transcribe",
+        "--media",
+        "22222222-2222-4222-8222-222222222222",
+    ]));
     assert_eq!(transcript["transcription"]["language"], "vi");
     assert_eq!(
         transcript["transcription"]["segments"][0]["text"],
@@ -568,20 +601,24 @@ fn mcp_records_and_reads_a_companion_result() {
     );
 
     let output = directory.0.join("companion-shot.mp4");
-    let written: Value = serde_json::from_str(
-        &mcp.call(
-            "tools_provenance_write",
-            json!({
-                "tool": "ffmpeg",
-                "output": output.display().to_string(),
-                "version": "9.0.1",
-                "manifest": "shot.filtergraph",
-                "command": ["ffmpeg", "-i", "in.mov", output.display().to_string()],
-            }),
-        )
-        .expect("record the result"),
-    )
-    .unwrap();
+    let written = mcp.cli(json!([
+        "tools",
+        "provenance",
+        "write",
+        "--tool",
+        "ffmpeg",
+        "--output",
+        output.display().to_string(),
+        "--version",
+        "9.0.1",
+        "--manifest",
+        "shot.filtergraph",
+        "--",
+        "ffmpeg",
+        "-i",
+        "in.mov",
+        output.display().to_string(),
+    ]));
     let sidecar = PathBuf::from(format!("{}.orprovenance.json", output.display()));
     assert_eq!(
         written["file"].as_str(),
@@ -589,14 +626,13 @@ fn mcp_records_and_reads_a_companion_result() {
     );
     assert_eq!(written["record"]["schema"], "or.tool-provenance/1");
 
-    let read: Value = serde_json::from_str(
-        &mcp.call(
-            "tools_provenance_read",
-            json!({"file": sidecar.display().to_string()}),
-        )
-        .expect("read the record back"),
-    )
-    .unwrap();
+    let read = mcp.cli(json!([
+        "tools",
+        "provenance",
+        "read",
+        "--file",
+        sidecar.display().to_string(),
+    ]));
     assert_eq!(read["tool_name"], "FFmpeg");
     assert_eq!(read["tool_version"], "9.0.1");
     assert_eq!(read["source_manifest"], "shot.filtergraph");

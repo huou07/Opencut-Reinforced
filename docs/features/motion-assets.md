@@ -207,9 +207,11 @@ to, and the assistant session pointer (`<application support>/assistant/
 session-pointer.json`) that `or mcp` reads. Every asset verb therefore resolves the
 same folder from `--attach`, and `--library PATH` overrides it for one call.
 
-The MCP tools (`motion_asset_list`, `motion_asset_insert`, `motion_asset_save`,
-`motion_insert_scene`) remain as the fallback when a CLI verb is unavailable.
-The workspace guide and persona route to the CLI first.
+The asset verbs are the surface: `or motion asset list|validate|save|instantiate|
+import|remove|insert`, plus `or motion publish` for the scene-to-clip path. There
+is no separate MCP tool for any of them. `or motion asset save --file` accepts an
+authored scene as well as an asset document, so the "save this scene I just wrote"
+step needs no second surface at all.
 
 ## Bounds
 

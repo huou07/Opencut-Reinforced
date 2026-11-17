@@ -61,8 +61,8 @@ Files under `work/` are not project state until imported. Pass absolute paths to
   tools see the media. It may have no `project.json` or `tools/or`.
 - **Choose a folder** — a path the user picks; it gets no runtime files.
 
-A workspace without `project.json` or `tools/or` cannot attach the CLI. Use the
-`mcp__or__*` tools for project work and tell the user that switching to **Agent
+A workspace without `project.json` or `tools/or` cannot attach the CLI. Reach the
+project through `mcp__or__run_cli` and tell the user that switching to **Agent
 workspace** in the assistant settings restores the CLI. This is a known gap, not
 a broken install.
 

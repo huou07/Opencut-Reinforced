@@ -1046,42 +1046,7 @@ fn run_motion_publish(args: &[OsString], json: bool) -> Result<String, CliError>
     if let Some(root) = &library_root {
         let library = or_motion::MotionLibrary::open(root)
             .map_err(|error| CliError::motion_library(error, json))?;
-        let asset_id = or_motion::new_motion_asset_id();
-        let preview = (|| {
-            let frame = or_motion::evaluate_scene(&scene, RationalTime::ZERO).ok()?;
-            let canvas = or_render::rasterize_motion_frame(&frame).ok()?;
-            let png =
-                or_render::encode_png(canvas.width(), canvas.height(), canvas.pixels()).ok()?;
-            library.write_preview(&asset_id, &png).ok()
-        })();
-        let classification = or_motion::classify_motion_asset(
-            &name,
-            &[],
-            or_motion::MotionAssetKind::Scene,
-            category,
-        );
-        let document = or_motion::MotionAssetDocument {
-            format: or_motion::MOTION_ASSET_FORMAT.to_owned(),
-            schema_version: or_motion::MOTION_ASSET_SCHEMA_VERSION,
-            asset_id,
-            name: name.clone(),
-            category: classification.category,
-            category_source: classification.source,
-            tags: Vec::new(),
-            kind: or_motion::MotionAssetKind::Scene,
-            canvas: scene.canvas,
-            duration: scene.duration,
-            parameters: Vec::new(),
-            scene: Some(or_motion::MotionAssetPayload {
-                assets: Vec::new(),
-                nodes: scene.nodes.clone(),
-                animations: scene.animations.clone(),
-                camera: scene.camera.clone(),
-            }),
-            preset: None,
-            image: None,
-            preview,
-        };
+        let document = scene_asset_document(&scene, name.clone(), category, &library);
         saved_asset = Some(
             library
                 .save(&document, category)
@@ -2294,19 +2259,118 @@ fn run_motion_asset_validate(args: &[OsString], json: bool) -> Result<String, Cl
     }
 }
 
+/// Wraps an authored scene as a library asset document.
+///
+/// One builder rather than two: `motion publish` and `motion asset save` both
+/// turn a scene into a library entry, and a second copy of these fourteen fields
+/// is how the two paths drift into storing different metadata for the same scene.
+/// The preview is optional because a library may be read-only or full; an entry
+/// without one is still insertable.
+fn scene_asset_document(
+    scene: &or_motion::MotionScene,
+    name: String,
+    category: Option<or_motion::MotionAssetCategory>,
+    library: &or_motion::MotionLibrary,
+) -> or_motion::MotionAssetDocument {
+    let asset_id = or_motion::new_motion_asset_id();
+    let preview = (|| {
+        let frame = or_motion::evaluate_scene(scene, RationalTime::ZERO).ok()?;
+        let canvas = or_render::rasterize_motion_frame(&frame).ok()?;
+        let png = or_render::encode_png(canvas.width(), canvas.height(), canvas.pixels()).ok()?;
+        library.write_preview(&asset_id, &png).ok()
+    })();
+    let classification =
+        or_motion::classify_motion_asset(&name, &[], or_motion::MotionAssetKind::Scene, category);
+    or_motion::MotionAssetDocument {
+        format: or_motion::MOTION_ASSET_FORMAT.to_owned(),
+        schema_version: or_motion::MOTION_ASSET_SCHEMA_VERSION,
+        asset_id,
+        name,
+        category: classification.category,
+        category_source: classification.source,
+        tags: Vec::new(),
+        kind: or_motion::MotionAssetKind::Scene,
+        canvas: scene.canvas,
+        duration: scene.duration,
+        parameters: Vec::new(),
+        scene: Some(or_motion::MotionAssetPayload {
+            assets: Vec::new(),
+            nodes: scene.nodes.clone(),
+            animations: scene.animations.clone(),
+            camera: scene.camera.clone(),
+        }),
+        preset: None,
+        image: None,
+        preview,
+    }
+}
+
+/// Saves a motion asset into the library.
+///
+/// `--file` takes either an asset document or an authored scene. Both belong in
+/// the library and both are what a caller actually has: a scene is the thing a
+/// person writes, and requiring them to hand-build the asset envelope around it
+/// was a corner of this verb that only the MCP server could reach — so an agent
+/// with a scene had to use a tool that no longer exists.
 fn run_motion_asset_save(args: &[OsString], json: bool) -> Result<String, CliError> {
     let options = Options::parse(
         args,
-        &["--library", "--attach", "--file", "--category"],
+        &["--library", "--attach", "--file", "--category", "--name"],
         &[],
         json,
     )?;
-    let asset = read_motion_asset(&options, json)?;
+    let path = required_path(&options, "--file", json)?;
+    let bytes = std::fs::read(&path)
+        .map_err(|error| CliError::usage(json, format!("the file could not be read: {error}")))?;
+    // The library is opened first: a scene is turned into an asset document by
+    // writing its preview through it, so the handle is needed either way.
+    let library = open_motion_library(&options, json)?;
+    let asset = match or_motion::parse_motion_asset(&bytes) {
+        Ok(asset) => asset,
+        Err(asset_error) => {
+            // Not an asset document. It may be a scene, which is the other thing
+            // a person hands this verb. A scene that does not parse either is
+            // reported as the asset error, because that is what `--file` was
+            // documented to take.
+            let scene = or_motion::parse_motion_scene(&bytes)
+                .map_err(|_| CliError::motion_asset(asset_error, json))?;
+            let mut validation = or_motion::validate_scene(&scene);
+            crate::renderable::with_unrenderable_text(&scene, &mut validation);
+            if !validation.ok {
+                return Err(CliError::usage(
+                    json,
+                    format!(
+                        "the scene does not validate: {}",
+                        validation
+                            .errors
+                            .iter()
+                            .map(|error| error.code.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                ));
+            }
+            if !scene.assets.is_empty() {
+                return Err(CliError::usage(
+                    json,
+                    "a scene with image assets is saved from the app; this verb accepts vector scenes",
+                ));
+            }
+            let name = options
+                .value("--name")
+                .map(|value| value.to_string_lossy().into_owned())
+                .unwrap_or_else(|| scene.name.clone());
+            let category = match options.value("--category") {
+                Some(value) => Some(parse_motion_category(value, json)?),
+                None => None,
+            };
+            scene_asset_document(&scene, name, category, &library)
+        }
+    };
     let category = match options.value("--category") {
         Some(value) => Some(parse_motion_category(value, json)?),
         None => None,
     };
-    let library = open_motion_library(&options, json)?;
     let entry = library
         .save(&asset, category)
         .map_err(|error| CliError::motion_library(error, json))?;

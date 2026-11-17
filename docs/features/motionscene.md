@@ -117,8 +117,7 @@ timeline-referenced materialised asset is not cache-only.
   `materialize` and `publish`; `materialize` and `publish` need a live app
   because the CLI ships no FFmpeg libraries. `publish` also saves the scene to
   the motion library, imports the render and inserts the clip, so the agent's
-  default path is the CLI. `or mcp` still exposes `motion_insert_scene` as the
-  fallback.
+  default path is the CLI.
 - Four starter compositions ship inside the app bundle. Opening one copies its
   document into the motion library root and opens it through the ordinary
   `motion_scene_read` path, so a starter is editable, saveable and renderable

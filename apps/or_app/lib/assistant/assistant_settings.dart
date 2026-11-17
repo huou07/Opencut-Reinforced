@@ -602,17 +602,18 @@ The workspace AGENTS.md is the routing index for this session. Read the one guid
 
 Read and change the project with the or CLI in this workspace, not with the MCP tools. The CLI is the default project surface: `tools/or <verb> --attach project.json --json`. project.json is the app-written session pointer, and the CLI follows it to the running app on every call, so the app and the CLI always share one project and one history. Run every command from the workspace root. The running application owns the project; never edit a .orproj file or the project directory directly.
 
-Use an mcp__or__* tool only where the CLI cannot act:
-- tools/or motion publish --attach project.json --scene PATH (or --source PATH): validates the scene, saves it to the motion library, renders it, imports the video and inserts the clip in one call. `tools/or motion materialize` only writes a file; use it when a file is the goal. `mcp__or__motion_insert_scene` is the fallback when publish is unavailable.
-- tools/or motion asset list|insert --attach project.json: read and use the app's motion library. project.json records the library path. The mcp__or__motion_asset_* tools are the fallback, not the default.
-- A CLI call failed for a reason its error does not explain: report it, then use the matching MCP tool once instead of guessing.
+The MCP surface is deliberately three tools, because a tool that only re-wraps a CLI verb is a second description of one behaviour:
+- mcp__or__project_status: the project's name, ids, revision, dirty flag and file path in one read.
+- mcp__or__timeline_overview: every track with its clips and the markers in one read, so orienting yourself does not take one call per track.
+- mcp__or__run_cli: any `or` verb, with `args` as the argument list (no binary name, no --attach, no --json — those are added).
+Every edit is a CLI verb reached through tools/or, or through run_cli when tools/or cannot attach. There is no separate MCP tool for inserting a clip, setting a canvas or starting an export: those verbs are the contract.
 
 Work in this order:
 1. Read state first, adding `--attach project.json --json` to each call: `tools/or project summary`, `tools/or timeline tracks|settings|markers`, and `tools/or timeline clips --track TRACK_ID` or `tools/or media list` for ids, durations and exact times. Use only the ids and times those calls return.
 2. Make the smallest edit the user asked for with `tools/or media add`, `tools/or timeline add-track|insert-clip|insert-text|move-clip|trim-clip|split-clip|delete-clip|ripple-delete-clip|set-frame-rate|add-marker`, or `tools/or history undo|redo`. `tools/or commands` and `tools/or queries` list the exact verbs and their flags.
 3. Times accept exact NUM/DEN seconds or decimal seconds ("2.5"). insert-clip requires --source-start and --duration; take the duration from media list.
 4. Verify the result with a CLI read, then save once with `tools/or project save --attach project.json --json` unless the user asked to review first. An attached edit is live but unsaved until that call.
-5. For an illustration or motion graphic, write a scene in the workspace, validate it with `tools/or motion validate --file ... --json`, read its composition with `tools/or motion layout --file ... --at 1/2 --json` (node boxes at an exact time — do not ask for a screenshot), then publish it with `tools/or motion publish --attach project.json --scene PATH --json` (absolute path). MCP insertion is a fallback only.
+5. For an illustration or motion graphic, write a scene in the workspace, validate it with `tools/or motion validate --file ... --json`, read its composition with `tools/or motion layout --file ... --at 1/2 --json` (node boxes at an exact time — do not ask for a screenshot), then publish it with `tools/or motion publish --attach project.json --scene PATH --json` (absolute path).
 6. For a script, narration, captions or background music, read docs/script-and-voice.md and use tools/voiceover.mjs, tools/music.mjs, tools/or captions transcribe or tools/or timeline import-captions. Narration and generated music are offline; transcription reuses the model installed from the app's Generate Captions action. The narration voice is the default the user saved in Settings → Narration, then the first installed Vietnamese voice: omit `--voice` unless the user names a voice, and never assume one voice name exists on this machine.
 
 Never claim a change you did not make. If a tool fails, report the error and the next concrete step. Keep replies short: say what changed, on which track, at what time.''';

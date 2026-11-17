@@ -24,7 +24,9 @@ would reject.
 | Transcription of existing audio | `tools/or captions transcribe` |
 | Read scene composition | `tools/or motion layout --file --at` |
 | Offline narration, music, scaffold | `tools/voiceover.mjs`, `tools/music.mjs`, `tools/motion-scaffold.mjs` |
-| A verb the CLI does not have | `mcp__or__*`, then report which surface ran |
+| The whole timeline in one read | `mcp__or__timeline_overview` (pages each track for you) |
+| Project state **and** dirty flag in one read | `mcp__or__project_status` |
+| Any verb when `tools/or` cannot attach | `mcp__or__run_cli` |
 
 `tools/or commands` and `tools/or queries` print the exact surface; trust them
 over a remembered verb list.
@@ -46,23 +48,23 @@ Reads and file-only renders can run together. Project mutations are serial becau
 each one advances the project revision; two concurrent mutations race and one is
 refused. Run renders in parallel, then import and insert sequentially.
 
-## MCP fallback
+## MCP: three tools, not a second CLI
 
-The MCP server mirrors the CLI: first-class tools for the common edits and motion
-work, plus `run_cli`, which runs any `or` verb with the same attach and JSON
-flags. Prefer `tools/or` while it works — one process instead of a tool
-round-trip — and use `mcp__or__*` only when one of these is true:
+The MCP server has exactly three tools, and none of them duplicates a verb:
 
-- `tools/or` is missing or cannot attach because the workspace has no
-  `project.json`.
-- The verb is absent from `tools/or commands` (older app build); `run_cli` still
-  reaches it if the app accepts it.
-- The CLI returns an error the guides do not explain, and an MCP tool names the
-  exact operation.
+| Tool | What the CLI cannot do in one call |
+|---|---|
+| `mcp__or__project_status` | project summary **and** the live dirty flag together |
+| `mcp__or__timeline_overview` | every track with its clips, plus markers, in one read |
+| `mcp__or__run_cli` | reach any `or` verb when `tools/or` cannot attach |
 
-Do not use MCP for an operation the CLI already performs. When a fallback runs,
-say which surface produced the change; the project history should not be a
-mystery.
+There is no MCP tool for inserting a clip, setting the canvas or starting an
+export, because those are CLI verbs and a second description of a verb drifts
+from the first. Prefer `tools/or` while it works — one process instead of a tool
+round-trip — and reach for the MCP readers when you want one call instead of
+many, or when the workspace has no `project.json` to attach through.
+
+When a call runs over MCP, say so: the project history should not be a mystery.
 
 ## Failures
 

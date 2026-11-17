@@ -50,8 +50,8 @@ Workspace guide: `docs/motion-scenes.md`. The app's motion library is recorded i
   `instantiate --id --output`, `import --source PNG`, `remove --id`, and
   `insert --asset-id ID [--values JSON]` (insert also renders through the app).
   `--library PATH` overrides the folder for one call. Do not copy or edit library
-  files yourself. Use the `mcp__or__motion_*` tools only if the CLI call fails and
-  its error does not explain why.
+  files yourself. If the CLI call fails and its error does not explain why, run
+  the same verb through `mcp__or__run_cli` and report which surface ran.
 
 ## Report
 

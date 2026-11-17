@@ -73,38 +73,30 @@ the app is installed. The workspace wrapper matches the host: a POSIX `tools/or`
 shell script or a `tools/or.cmd` batch file, both invoking the same CLI.
 
 The harness still receives one MCP server named `or`; its tools appear to the
-model as `mcp__or__<tool>` and attach over the same local IPC. It mirrors the CLI
-surface: first-class tools for the common edits plus `run_cli`, which runs any
-`or` verb with the same attach and JSON flags, so no operation is left without a
-fallback:
+model as `mcp__or__<tool>` and attach over the same local IPC. It has **three
+tools**, and the rule for what is allowed to be one of them is that the CLI
+cannot do the same thing in one call:
 
-| CLI verb (`tools/or ...`) | MCP fallback | Effect |
-|---|---|---|
-| `project summary` + `session describe` | `project_status` | project name, ids, revision, dirty state and the project file (the file comes from the pointer) |
-| `timeline tracks`, `timeline settings`, `timeline clips`, `timeline markers` | `timeline_overview` | frame rate, tracks with clips, markers (clips page by track) |
-| `media list` | `media_list` | media ids, sources, duration metadata (paged) |
-| `project save` | `save` | explicit project save |
-| `history undo`, `history redo` | `undo`, `redo` | canonical history |
-| `media add` | `add_media` | import a local file into the media library |
-| `timeline add-track` | `add_track` | add a video/audio/text/caption track |
-| `timeline insert-clip` | `insert_clip` | place media at an exact time; the CLI requires the source range and duration |
-| `timeline insert-text`, `timeline insert-caption` | `insert_text` | add a text or caption clip |
-| `timeline move-clip`, `trim-clip`, `split-clip`, `delete-clip`, `ripple-delete-clip` | `move_clip`, `trim_clip`, `split_clip`, `delete_clip` | ordinary timeline edits; delete can ripple |
-| `timeline set-frame-rate`, `timeline add-marker` | `set_frame_rate`, `add_marker` | sequence and marker edits |
-| `captions transcribe` | `captions_transcribe` | local multilingual transcript proposal; review before applying |
-| `timeline import-captions` | — | apply a reviewed SRT/WebVTT file as a new caption track |
-| `timeline set-clip-visual`, `set-clip-audio`, `set-clip-playback` | `set_clip_visual`, `set_clip_audio`, `set_clip_playback` | transform, crop, opacity, effects, transitions, gain, pan, fades, speed, reverse, freeze |
-| `timeline add-keyframe`, `timeline clear-animation` | `add_keyframe`, `clear_animation` | animate transform and opacity channels with exact offsets and easings; re-adding an offset replaces it |
-| `timeline set-canvas`, `timeline move-clips` | `set_canvas`, `move_clips` | sequence shape and one-command group moves |
-| `media get` | `media_get` | one media item by id with its probe metadata |
-| `captions export` | `captions_export` | write every caption clip as SRT or WebVTT |
-| `export start`, `export status`, `export cancel` | `export_start`, `export_status`, `export_cancel` | render the sequence and poll or stop the job |
-| any `or` verb | `run_cli` | complete coverage: runs the CLI with the same attach and JSON flags |
-| `timeline duck-clip` | `duck_music` | lower a music clip under a voice track as one undoable command |
-| `motion publish` | `motion_insert_scene` | validate a scene, save it to the library, render it, import it and insert it in one call |
-| `motion asset list` | `motion_asset_list` | page the reusable motion library with ids, categories and durations |
-| `motion asset insert` | `motion_asset_insert` | instantiate a library asset with parameter values, render it, import it and insert it |
-| `motion asset save` | `motion_asset_save` | save an authored scene file as a classified library asset with a preview |
+| MCP tool | What it is for |
+|---|---|
+| `project_status` | `project summary` merged with `session describe`, so the name, ids, revision, dirty flag and project file arrive together |
+| `timeline_overview` | `timeline tracks` with each track's clips resolved, plus `timeline settings` and `timeline markers`, in one read that pages per track |
+| `run_cli` | any `or` verb, with `args` as the argument list; attach and JSON flags are added |
+
+Every other operation is a CLI verb and only a CLI verb. There is deliberately no
+`insert_clip`, `set_canvas` or `export_start` tool: each was a second description
+of a verb that already existed, kept two argument shapes in step by hand, and
+carried no capability the verb lacked. The count went from thirty-nine tools to
+three for that reason, and the surface an agent reads (`tools/or commands`,
+`or --help`) is the same surface the app uses, so a verb cannot exist in one
+description and not the other.
+
+`run_cli` refuses to pass `--attach` or `--json`, because it adds both: a caller
+that supplied its own could attach somewhere else than the session it is talking
+to. The server attaches through the *pointer* when it was started with
+`--pointer`, not through the descriptor inside it, because the CLI reads
+app-level facts — the motion library, the project path — from the pointer, and a
+verb that needs one of those fails without it.
 
 Times accept exact `NUM/DEN` seconds or decimal seconds. Neither surface can
 write project files directly, read arbitrary paths through IPC, or run shell
@@ -112,7 +104,7 @@ commands through the IPC boundary.
 
 ## MotionScene from chat
 
-`motion_insert_scene` is the code-to-video path. The agent writes or chooses a
+`motion publish` is the code-to-video path. The agent writes or chooses a
 source file in the workspace, the app materialises it with the deterministic
 MotionScene renderer and its own FFmpeg encoder, then the same call imports the
 video and inserts an ordinary, editable clip. No provider or network call
@@ -122,7 +114,7 @@ split, move, export, and save/reopen. The workspace Motion guide documents
 scene scaffold, so an agent checks a scene with the CLI before paying for a full
 materialisation. `or motion publish` performs the whole path (library save,
 render, import, insert) through ordinary validated commands; `materialize` only
-writes a file, and the MCP insertion tool is its fallback.
+writes a file.
 
 ## Script, narration, captions and music from chat
 
@@ -204,11 +196,9 @@ them. Android has no assistant: the desktop process boundary is explicit.
 - The agent can call `undo`, but there is no grouped "revert this turn".
 - No in-panel model catalog editing; it reflects the harness configuration.
 - Provider credential setup stays in DeepSeek Harness, not in OR.
-- The MCP server mirrors the CLI through first-class tools plus `run_cli`, but it
-  is still a second process per call and only works while the app session is
-  running. Prefer `tools/or` when it can attach; verbs without a first-class tool
-  (slip/roll/slide, track state, marker move/rename/delete, clean-up) go through
-  `run_cli`.
+- The MCP server is two merged reads plus `run_cli`, not a second CLI, and it is
+  still a process per call that only works while the app session is running.
+  Prefer `tools/or` when it can attach.
 - Narration quality is the installed system `say` voice, a configured cloud
   provider, or a local speech server. The voice is selectable and previewable in
   Settings → Narration; ElevenLabs and Azure keys are stored in the keychain, and

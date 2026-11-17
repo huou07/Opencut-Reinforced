@@ -134,6 +134,14 @@ Classification:
 | Plugin system (OpenFX/LV2/CLAP/VST3) | **MISSING** | — | |
 | Asset provenance + licence metadata | PARTIAL | media provenance exists | not enforced for presets/assets |
 
+## 7a. Agent surface (CLI and MCP)
+
+| Capability | Class | Where | Notes |
+|---|---|---|---|
+| Project, timeline, media, effect, export reads and mutations over the CLI | **EXISTING_GOOD** | `crates/or_cli/src/commands.rs`, `crates/or_cli/src/main.rs` | one verb per operation with `--json`, `commands`/`queries` catalogues, `--attach` through a pointer or descriptor |
+| MCP server for external agents | **EXISTING_GOOD** | `crates/or_cli/src/mcp.rs` | **three tools**: `project_status`, `timeline_overview`, `run_cli`. Every other tool was a wrapper around exactly one CLI verb and was removed |
+| MCP/CLI capability matrix | **EXISTING_GOOD** | `docs/features/assistant.md` § "three tools"; `docs/evidence/2026-11-17/mcp-dedup.md` | the rule, every removed tool with the verb that replaces it, and the two capabilities that survive because the CLI cannot express them |
+
 ## 8. Preview, export, performance
 
 | Capability | Class | Where | Notes |
@@ -164,6 +172,7 @@ Classification:
 | 6 | Effect library UX (browser, search, categories, presets, favourites) | EXISTING_GOOD | browser, search over tags and summaries, categories, swatches drawn by the export path, saved looks, favourites and recents — all journey-tested (`effect-library.json`, `effect-preset.json`, `effect-favourites.json`) |
 | 7 | Code-to-video adapters + linked composition | PARTIAL | the mission's first pillar |
 | 8 | Asset library with licences | MISSING | needed before shipping content |
+| 9 | Multi-project workspace: tabs, groups, branches, scheduler | PARTIAL | the durable level exists (`crates/or_core/src/workspace.rs`: a versioned relative-path manifest whose branches record parent + revision, with `or workspace inspect`/`scan`); open tabs, group navigation, the resource scheduler and the GUI are not built |
 
 ## What is deliberately not claimed
 

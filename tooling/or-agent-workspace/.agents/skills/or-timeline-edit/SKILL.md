@@ -42,8 +42,8 @@ Workspace guide: `docs/timeline-editing.md`.
   `set-canvas` sets the output shape; odd or extreme sizes are refused.
 - Styling text or captions is `set-text` (font, size, colour, anchor, offset,
   background). Do not fake a setting with a trim, split or duplicate.
-- When this workspace has no `project.json` to attach through, use the matching
-  `mcp__or__*` tool and say so.
+- When this workspace has no `project.json` to attach through, run the same verb
+  through `mcp__or__run_cli` and say so.
 - A refused edit is information: re-read, retry once with valid values, then
   report.
 

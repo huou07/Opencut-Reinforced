@@ -123,7 +123,7 @@ void main() {
             id: 'tool-1',
             kind: AssistantEntryKind.tool,
             title: 'Trimming the selected clip',
-            toolName: 'mcp__or__trim_clip',
+            toolName: 'mcp__or__run_cli',
             state: AssistantToolState.done,
             detail: '{"edge":"end","at":"4"}',
           ),
@@ -139,7 +139,7 @@ void main() {
 
     expect(find.text('Trim this clip.'), findsOneWidget);
     expect(find.text('Trimming the selected clip'), findsOneWidget);
-    expect(find.text('trim_clip'), findsOneWidget);
+    expect(find.text('run_cli'), findsOneWidget);
     expect(find.textContaining('Trimmed the clip to 4 s'), findsOneWidget);
   });
   testWidgets('a tool image renders as a thumbnail with a Finder link', (
