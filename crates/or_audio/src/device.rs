@@ -515,15 +515,21 @@ mod tests {
     unsafe impl GlobalAlloc for CountingAllocator {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             note_allocation();
+            // SAFETY: `layout` is the caller's, unchanged, and this forwards
+            // straight to the system allocator's own contract.
             unsafe { System.alloc(layout) }
         }
 
         unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+            // SAFETY: `pointer`/`layout` are the caller's, unchanged, and this
+            // forwards straight to the system allocator's own contract.
             unsafe { System.dealloc(pointer, layout) }
         }
 
         unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
             note_allocation();
+            // SAFETY: `pointer`/`layout`/`size` are the caller's, unchanged, and
+            // this forwards straight to the system allocator's own contract.
             unsafe { System.realloc(pointer, layout, size) }
         }
     }

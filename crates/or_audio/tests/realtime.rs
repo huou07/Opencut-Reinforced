@@ -13,6 +13,9 @@ static ALLOCATION_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 // This integration-test binary has one test, so tracked allocations belong to
 // the callback invocation rather than concurrent test cases.
+// SAFETY: every method forwards to `System` unchanged; the only addition is a
+// thread-local counter increment, which cannot observe the returned pointer and is
+// skipped if the thread's local storage is being destroyed.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if COUNT_ALLOCATIONS.load(Ordering::Relaxed) {

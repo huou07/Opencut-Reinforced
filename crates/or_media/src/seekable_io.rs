@@ -91,6 +91,9 @@ unsafe extern "C" fn read_packet(opaque: *mut c_void, buffer: *mut u8, bytes: i3
     // buffer FFmpeg allocated for this read, the null and non-positive cases
     // were refused above, and the slice does not outlive the call.
     let cursor = unsafe { &mut *opaque.cast::<Cursor>() };
+    // SAFETY: `buffer` and `bytes` are the writable region FFmpeg allocated for
+    // this read, the null and non-positive cases were refused above, and the
+    // slice does not outlive the call.
     let output = unsafe { std::slice::from_raw_parts_mut(buffer, bytes as usize) };
     cursor.read(output)
 }

@@ -158,6 +158,8 @@ impl HardwareFrames {
     /// SAFETY: `context` must be an encoder context that has not been opened
     /// yet, and the pool must outlive it.
     unsafe fn attach(&self, context: *mut ffmpeg::sys::AVCodecContext) {
+        // SAFETY: the caller guarantees `context` is the opened VAAPI encoder this
+        // pool belongs to, which is the invariant `attach`'s own doc states.
         unsafe {
             (*context).pix_fmt = format::Pixel::VAAPI.into();
             (*context).hw_frames_ctx = ffmpeg::sys::av_buffer_ref(self.frames);
@@ -173,6 +175,8 @@ impl HardwareFrames {
         context: *mut ffmpeg::sys::AVCodecContext,
         software: *const ffmpeg::sys::AVFrame,
     ) -> Result<(), ExportEncodeError> {
+        // SAFETY: the caller guarantees both pointers are live, `context` owns this
+        // pool, and `hardware` is allocated here and freed on every path below.
         unsafe {
             let hardware = ffmpeg::sys::av_frame_alloc();
             if hardware.is_null() {

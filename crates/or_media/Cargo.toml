@@ -25,3 +25,6 @@ resvg = { version = "0.49.0", default-features = false, features = ["text"] }
 
 [dev-dependencies]
 png = "=0.17.16"
+
+[lints]
+workspace = true

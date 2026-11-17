@@ -36,3 +36,10 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
 # The materialisation test builds its scene through the real code-to-scene path and
 # serialises it, rather than hand-writing JSON that can drift from the schema.
 serde_json = "1.0.151"
+
+# This crate cannot write `[lints] workspace = true` because it already sets
+# `unexpected_cfgs` below, and Cargo refuses to combine the two. The clippy rules
+# the workspace declares are therefore restated here — with a comment, because a
+# silent divergence is exactly what a restated list invites.
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
