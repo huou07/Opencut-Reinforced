@@ -941,6 +941,10 @@ class ProjectTimelineVisualSettings {
     this.motionBlurAngleMilliDegrees = 0,
     this.spinBlurSweepMilliDegrees = 0,
     this.zoomBlurAmountBasisPoints = 0,
+    this.glowRadiusMilli = 0,
+    this.glowAmountBasisPoints = 0,
+    this.grainAmountBasisPoints = 0,
+    this.grainSizeHundredths = 2,
     this.transitionIn = ProjectTimelineTransition.none,
     this.transitionInDuration,
     this.transitionOut = ProjectTimelineTransition.none,
@@ -1132,6 +1136,14 @@ class ProjectTimelineVisualSettings {
   final int spinBlurSweepMilliDegrees;
   /// How far a zoom blur reaches toward the centre, in basis points.
   final int zoomBlurAmountBasisPoints;
+  /// How far a glow spreads, in milli-pixels of the composition.
+  final int glowRadiusMilli;
+  /// How much of the glow is added back, in basis points.
+  final int glowAmountBasisPoints;
+  /// How strong the film grain is, in basis points of full scale.
+  final int grainAmountBasisPoints;
+  /// How coarse the grain is, in hundredths of the seed step.
+  final int grainSizeHundredths;
 
   /// The clip's own sound, present on a video clip that carries audio. A
   /// visual update that leaves this null does not rewrite the clip's sound.
@@ -1412,6 +1424,8 @@ enum ProjectTimelineEffectKind {
   motionBlur,
   spinBlur,
   zoomBlur,
+  glow,
+  grain,
 }
 
 /// How a keyframe hands its value to the next one.

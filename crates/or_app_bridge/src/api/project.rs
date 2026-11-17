@@ -2434,6 +2434,10 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
     let mut motion_blur_angle_milli_degrees = 0;
     let mut spin_blur_sweep_milli_degrees = 0;
     let mut zoom_blur_amount_basis_points = 0;
+    let mut glow_radius_milli = 0;
+    let mut glow_amount_basis_points = 0;
+    let mut grain_amount_basis_points = 0;
+    let mut grain_size_hundredths = 8;
     for effect in &settings.effects {
         match *effect {
             EffectReference::Brightness { amount_milli } => {
@@ -2479,6 +2483,20 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
             EffectReference::ZoomBlur {
                 amount_basis_points,
             } => zoom_blur_amount_basis_points = amount_basis_points,
+            EffectReference::Glow {
+                radius_milli,
+                amount_basis_points,
+            } => {
+                glow_radius_milli = radius_milli;
+                glow_amount_basis_points = amount_basis_points;
+            }
+            EffectReference::Grain {
+                amount_basis_points,
+                size_hundredths,
+            } => {
+                grain_amount_basis_points = amount_basis_points;
+                grain_size_hundredths = size_hundredths;
+            }
         }
     }
     ProjectTimelineVisualSettingsView {
@@ -2572,6 +2590,12 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
         update_spin_blur: false,
         zoom_blur_amount_basis_points,
         update_zoom_blur: false,
+        glow_radius_milli,
+        glow_amount_basis_points,
+        update_glow: false,
+        grain_amount_basis_points,
+        grain_size_hundredths,
+        update_grain: false,
         motion_blur_angle_milli_degrees,
         effect_stack: settings
             .effects
@@ -2739,7 +2763,7 @@ pub(crate) fn effect_entries_view(
 /// `effect_kind_code` and `effect_from_view` must agree about it: this constant,
 /// the match arms and the append loop above are one table in three places, and a
 /// kind that appears in one but not the others is a control that writes nothing.
-const LAST_EFFECT_KIND: u8 = 15;
+const LAST_EFFECT_KIND: u8 = 17;
 
 /// The stable code for an effect kind, used by the bridge to decide which one a
 /// caller is updating. Never renumber: a saved view carries these.
@@ -2760,6 +2784,8 @@ fn effect_kind_code(effect: EffectReference) -> u8 {
         EffectReference::MotionBlur { .. } => 13,
         EffectReference::SpinBlur { .. } => 14,
         EffectReference::ZoomBlur { .. } => 15,
+        EffectReference::Glow { .. } => 16,
+        EffectReference::Grain { .. } => 17,
     }
 }
 
@@ -2780,6 +2806,8 @@ fn effect_kind_modified(settings: &ProjectTimelineVisualSettingsView, kind: u8) 
         13 => settings.update_motion_blur,
         14 => settings.update_spin_blur,
         15 => settings.update_zoom_blur,
+        16 => settings.update_glow,
+        17 => settings.update_grain,
         _ => false,
     }
 }
@@ -2837,6 +2865,16 @@ fn effect_from_view(
         }),
         15 if settings.zoom_blur_amount_basis_points != 0 => Some(EffectReference::ZoomBlur {
             amount_basis_points: settings.zoom_blur_amount_basis_points,
+        }),
+        16 if settings.glow_radius_milli != 0 && settings.glow_amount_basis_points != 0 => {
+            Some(EffectReference::Glow {
+                radius_milli: settings.glow_radius_milli,
+                amount_basis_points: settings.glow_amount_basis_points,
+            })
+        }
+        17 if settings.grain_amount_basis_points != 0 => Some(EffectReference::Grain {
+            amount_basis_points: settings.grain_amount_basis_points,
+            size_hundredths: settings.grain_size_hundredths,
         }),
         _ => None,
     }
@@ -4333,6 +4371,14 @@ mod effect_kind_table_tests {
             },
             EffectReference::ZoomBlur {
                 amount_basis_points: 1,
+            },
+            EffectReference::Glow {
+                radius_milli: 1,
+                amount_basis_points: 1,
+            },
+            EffectReference::Grain {
+                amount_basis_points: 1,
+                size_hundredths: 1,
             },
         ]
         .iter()

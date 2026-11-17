@@ -9074,8 +9074,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_project_timeline_visual_settings_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 94)
-      throw Exception('unexpected arr length: expect 94 but see ${arr.length}');
+    if (arr.length != 100)
+      throw Exception(
+        'unexpected arr length: expect 100 but see ${arr.length}',
+      );
     return ProjectTimelineVisualSettingsView(
       xMilliCanvas: dco_decode_i_32(arr[0]),
       yMilliCanvas: dco_decode_i_32(arr[1]),
@@ -9146,32 +9148,38 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       updateSpinBlur: dco_decode_bool(arr[66]),
       zoomBlurAmountBasisPoints: dco_decode_u_16(arr[67]),
       updateZoomBlur: dco_decode_bool(arr[68]),
-      motionBlurAngleMilliDegrees: dco_decode_i_32(arr[69]),
-      effectStack: dco_decode_list_prim_u_8_strict(arr[70]),
-      updateEffectStack: dco_decode_bool(arr[71]),
-      effectBypassedMask: dco_decode_u_32(arr[72]),
-      updateEffectBypass: dco_decode_bool(arr[73]),
-      updateBrightness: dco_decode_bool(arr[74]),
-      updateContrast: dco_decode_bool(arr[75]),
-      updateSaturation: dco_decode_bool(arr[76]),
-      updateGaussianBlur: dco_decode_bool(arr[77]),
-      updateExposure: dco_decode_bool(arr[78]),
-      updateTemperature: dco_decode_bool(arr[79]),
-      updateTint: dco_decode_bool(arr[80]),
-      updateVibrance: dco_decode_bool(arr[81]),
-      updateVignette: dco_decode_bool(arr[82]),
-      updateSharpen: dco_decode_bool(arr[83]),
-      updatePosterize: dco_decode_bool(arr[84]),
-      updateHueRotate: dco_decode_bool(arr[85]),
-      updateMotionBlur: dco_decode_bool(arr[86]),
-      transitionInKind: dco_decode_u_8(arr[87]),
-      transitionInDuration: dco_decode_rational_time_view(arr[88]),
-      transitionOutKind: dco_decode_u_8(arr[89]),
-      transitionOutDuration: dco_decode_rational_time_view(arr[90]),
-      updateTransitionIn: dco_decode_bool(arr[91]),
-      updateTransitionOut: dco_decode_bool(arr[92]),
+      glowRadiusMilli: dco_decode_u_32(arr[69]),
+      glowAmountBasisPoints: dco_decode_u_16(arr[70]),
+      updateGlow: dco_decode_bool(arr[71]),
+      grainAmountBasisPoints: dco_decode_u_16(arr[72]),
+      grainSizeHundredths: dco_decode_u_8(arr[73]),
+      updateGrain: dco_decode_bool(arr[74]),
+      motionBlurAngleMilliDegrees: dco_decode_i_32(arr[75]),
+      effectStack: dco_decode_list_prim_u_8_strict(arr[76]),
+      updateEffectStack: dco_decode_bool(arr[77]),
+      effectBypassedMask: dco_decode_u_32(arr[78]),
+      updateEffectBypass: dco_decode_bool(arr[79]),
+      updateBrightness: dco_decode_bool(arr[80]),
+      updateContrast: dco_decode_bool(arr[81]),
+      updateSaturation: dco_decode_bool(arr[82]),
+      updateGaussianBlur: dco_decode_bool(arr[83]),
+      updateExposure: dco_decode_bool(arr[84]),
+      updateTemperature: dco_decode_bool(arr[85]),
+      updateTint: dco_decode_bool(arr[86]),
+      updateVibrance: dco_decode_bool(arr[87]),
+      updateVignette: dco_decode_bool(arr[88]),
+      updateSharpen: dco_decode_bool(arr[89]),
+      updatePosterize: dco_decode_bool(arr[90]),
+      updateHueRotate: dco_decode_bool(arr[91]),
+      updateMotionBlur: dco_decode_bool(arr[92]),
+      transitionInKind: dco_decode_u_8(arr[93]),
+      transitionInDuration: dco_decode_rational_time_view(arr[94]),
+      transitionOutKind: dco_decode_u_8(arr[95]),
+      transitionOutDuration: dco_decode_rational_time_view(arr[96]),
+      updateTransitionIn: dco_decode_bool(arr[97]),
+      updateTransitionOut: dco_decode_bool(arr[98]),
       audio: dco_decode_opt_box_autoadd_project_timeline_audio_settings_view(
-        arr[93],
+        arr[99],
       ),
     );
   }
@@ -11908,6 +11916,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_updateSpinBlur = sse_decode_bool(deserializer);
     var var_zoomBlurAmountBasisPoints = sse_decode_u_16(deserializer);
     var var_updateZoomBlur = sse_decode_bool(deserializer);
+    var var_glowRadiusMilli = sse_decode_u_32(deserializer);
+    var var_glowAmountBasisPoints = sse_decode_u_16(deserializer);
+    var var_updateGlow = sse_decode_bool(deserializer);
+    var var_grainAmountBasisPoints = sse_decode_u_16(deserializer);
+    var var_grainSizeHundredths = sse_decode_u_8(deserializer);
+    var var_updateGrain = sse_decode_bool(deserializer);
     var var_motionBlurAngleMilliDegrees = sse_decode_i_32(deserializer);
     var var_effectStack = sse_decode_list_prim_u_8_strict(deserializer);
     var var_updateEffectStack = sse_decode_bool(deserializer);
@@ -12006,6 +12020,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       updateSpinBlur: var_updateSpinBlur,
       zoomBlurAmountBasisPoints: var_zoomBlurAmountBasisPoints,
       updateZoomBlur: var_updateZoomBlur,
+      glowRadiusMilli: var_glowRadiusMilli,
+      glowAmountBasisPoints: var_glowAmountBasisPoints,
+      updateGlow: var_updateGlow,
+      grainAmountBasisPoints: var_grainAmountBasisPoints,
+      grainSizeHundredths: var_grainSizeHundredths,
+      updateGrain: var_updateGrain,
       motionBlurAngleMilliDegrees: var_motionBlurAngleMilliDegrees,
       effectStack: var_effectStack,
       updateEffectStack: var_updateEffectStack,
@@ -14317,6 +14337,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.updateSpinBlur, serializer);
     sse_encode_u_16(self.zoomBlurAmountBasisPoints, serializer);
     sse_encode_bool(self.updateZoomBlur, serializer);
+    sse_encode_u_32(self.glowRadiusMilli, serializer);
+    sse_encode_u_16(self.glowAmountBasisPoints, serializer);
+    sse_encode_bool(self.updateGlow, serializer);
+    sse_encode_u_16(self.grainAmountBasisPoints, serializer);
+    sse_encode_u_8(self.grainSizeHundredths, serializer);
+    sse_encode_bool(self.updateGrain, serializer);
     sse_encode_i_32(self.motionBlurAngleMilliDegrees, serializer);
     sse_encode_list_prim_u_8_strict(self.effectStack, serializer);
     sse_encode_bool(self.updateEffectStack, serializer);

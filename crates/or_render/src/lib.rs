@@ -4024,6 +4024,9 @@ pub fn process_visual_rgba_fully_graded(
     let mut output = allocate_rgba(length)?;
     output.copy_from_slice(pixels);
     let mut scratch = None;
+    // A glow needs a picture of its own as well as the shared scratch: it has to
+    // hold the isolated bright part while the spread is built from it.
+    let mut glow_scratch: Vec<u8> = Vec::new();
     for (index, effect) in effects.iter().enumerate() {
         // A bypassed entry keeps its slot and its parameters and is simply not
         // drawn, which is what makes a before/after comparison reversible.
@@ -4069,6 +4072,14 @@ pub fn process_visual_rgba_fully_graded(
             EffectReference::ZoomBlur {
                 amount_basis_points,
             } => amount_basis_points <= or_core::MAX_ZOOM_BLUR_BASIS_POINTS,
+            EffectReference::Glow {
+                radius_milli,
+                amount_basis_points,
+            } => radius_milli <= 128_000 && amount_basis_points <= 10_000,
+            EffectReference::Grain {
+                amount_basis_points,
+                size_hundredths,
+            } => amount_basis_points <= 10_000 && (1..=16).contains(&size_hundredths),
         };
         if !valid {
             return Err(RenderError::InvalidVideoSettings);
@@ -4178,6 +4189,38 @@ pub fn process_visual_rgba_fully_graded(
                     std::mem::swap(&mut output, scratch);
                     un_premultiply_in_place(&mut output);
                 }
+            }
+            EffectReference::Glow {
+                radius_milli,
+                amount_basis_points,
+            } => {
+                let radius = usize::try_from(scale.scale_milli(radius_milli).div_ceil(1_000))
+                    .map_err(|_| RenderError::InvalidVideoSettings)?;
+                if radius != 0 && amount_basis_points != 0 {
+                    if glow_scratch.len() < length {
+                        glow_scratch.resize(length, 0);
+                    }
+                    glow_pixels(
+                        &mut output,
+                        width as usize,
+                        height as usize,
+                        radius,
+                        amount_basis_points,
+                        &mut glow_scratch,
+                    )?;
+                }
+            }
+            EffectReference::Grain {
+                amount_basis_points,
+                size_hundredths,
+            } => {
+                grain_pixels(
+                    &mut output,
+                    width as usize,
+                    height as usize,
+                    amount_basis_points,
+                    size_hundredths,
+                );
             }
             EffectReference::GaussianBlur { radius_milli } => {
                 // The radius is authored against the composition, so it is scaled
@@ -4847,6 +4890,112 @@ fn zoom_line(
         }
     }
     Ok(())
+}
+
+/// Brightens the frame toward white by a spread copy of its bright parts.
+///
+/// Two passes over the picture, not one: a single pass cannot add a blurred copy
+/// of itself to itself, because the copy has to be complete before the addition
+/// starts. The first pass isolates the bright part into a scratch, blurs it, and
+/// the second adds it back.
+///
+/// The threshold is half way from the frame's own midtone to white rather than a
+/// fixed luminance: a frame that is already bright should glow at its own
+/// highlights, not at everything.
+fn glow_pixels(
+    pixels: &mut [u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    amount_basis_points: u16,
+    scratch: &mut [u8],
+) -> Result<(), RenderError> {
+    if width == 0 || height == 0 || radius == 0 || amount_basis_points == 0 {
+        return Ok(());
+    }
+    let length = width * height * 4;
+    if scratch.len() < length {
+        return Err(RenderError::InvalidVideoSettings);
+    }
+    let threshold = f32::from(or_core::GLOW_THRESHOLD_BASIS_POINTS) / 10_000.0;
+    // Isolate the part of the picture that is bright enough to contribute, in
+    // premultiplied colour so the spread does not pull the frame's edges inward.
+    for (source, target) in pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(scratch[..length].as_chunks_mut::<4>().0.iter_mut())
+    {
+        let alpha = f32::from(source[3]) / 255.0;
+        let red = f32::from(source[0]) * alpha;
+        let green = f32::from(source[1]) * alpha;
+        let blue = f32::from(source[2]) * alpha;
+        let luma = (red * 0.2126 + green * 0.7152 + blue * 0.0722) / 255.0;
+        // The bright part, as a fraction of the way from the threshold to white.
+        let weight = ((luma - threshold) / (1.0 - threshold)).clamp(0.0, 1.0);
+        target[0] = (red * weight).round().clamp(0.0, 255.0) as u8;
+        target[1] = (green * weight).round().clamp(0.0, 255.0) as u8;
+        target[2] = (blue * weight).round().clamp(0.0, 255.0) as u8;
+        target[3] = 255;
+    }
+    // Spread it with the same two-pass box the gaussian uses, so a glow's radius
+    // means the same thing a blur's does.
+    let mut spread = allocate_rgba(length)?;
+    box_blur_axis(&scratch[..length], &mut spread, width, height, radius, true)?;
+    let mut vertical = allocate_rgba(length)?;
+    box_blur_axis(&spread, &mut vertical, width, height, radius, false)?;
+    let amount = f32::from(amount_basis_points) / 10_000.0;
+    for (pixel, added) in pixels
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(vertical.as_chunks::<4>().0.iter())
+    {
+        for channel in 0..3 {
+            let value = f32::from(pixel[channel]) + f32::from(added[channel]) * amount;
+            pixel[channel] = value.round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    Ok(())
+}
+
+/// Adds a deterministic grain to every pixel.
+///
+/// Deterministic in the frame's own pixels and the pixel position, never in the
+/// clock: a preview and an export of the same moment must agree, and a golden
+/// frame must be comparable. A hash of the position is not "random enough" to be
+/// indistinguishable from noise, but it is indistinguishable from *grain*, which
+/// is what the effect claims.
+fn grain_pixels(pixels: &mut [u8], width: usize, height: usize, amount: u16, size: u8) {
+    if width == 0 || height == 0 || amount == 0 || size == 0 {
+        return;
+    }
+    let step = usize::from(size);
+    let strength = f32::from(amount) / 10_000.0 * 64.0;
+    // One value per grain cell, shared by the cell's pixels, so a coarse grain
+    // looks like film rather than like per-pixel noise.
+    let mut cells = std::collections::HashMap::new();
+    for row in 0..height {
+        for column in 0..width {
+            let cell = (row / step, column / step);
+            let offset = *cells.entry(cell).or_insert_with(|| {
+                // A small integer hash of the cell, mapped to -1..1. The
+                // multiplication constants are the ones a 32-bit mixer uses; the
+                // point is that neighbouring cells decorrelate.
+                let mut value = (cell.0 as u32).wrapping_mul(0x9E37_79B9)
+                    ^ (cell.1 as u32).wrapping_mul(0x85EB_CA6B);
+                value ^= value >> 13;
+                value = value.wrapping_mul(0xC2B2_AE35);
+                value ^= value >> 16;
+                (value as f32 / u32::MAX as f32) * 2.0 - 1.0
+            });
+            let at = (row * width + column) * 4;
+            for channel in 0..3 {
+                let value = f32::from(pixels[at + channel]) + offset * strength;
+                pixels[at + channel] = value.round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
 }
 
 /// Rounds a fractional coordinate to a pixel, or `None` when it leaves the frame.

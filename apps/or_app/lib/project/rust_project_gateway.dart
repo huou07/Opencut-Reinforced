@@ -557,6 +557,10 @@ class RustProjectGateway implements ProjectGateway {
         motionBlurAngleMilliDegrees: settings.motionBlurAngleMilliDegrees,
         spinBlurSweepMilliDegrees: settings.spinBlurSweepMilliDegrees,
         zoomBlurAmountBasisPoints: settings.zoomBlurAmountBasisPoints,
+        glowRadiusMilli: settings.glowRadiusMilli,
+        glowAmountBasisPoints: settings.glowAmountBasisPoints,
+        grainAmountBasisPoints: settings.grainAmountBasisPoints,
+        grainSizeHundredths: settings.grainSizeHundredths,
         bypassedEffects: settings.effectBypassedMask,
         effectStack: Uint8List.fromList(settings.effectStack),
         updateEffectStack: settings.updateEffectStack,
@@ -671,6 +675,16 @@ class RustProjectGateway implements ProjectGateway {
         zoomBlurAmountBasisPoints: settings.zoomBlurAmountBasisPoints,
         updateZoomBlur: settings.modifiedEffects.contains(
           ProjectTimelineEffectKind.zoomBlur,
+        ),
+        glowRadiusMilli: settings.glowRadiusMilli,
+        glowAmountBasisPoints: settings.glowAmountBasisPoints,
+        updateGlow: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.glow,
+        ),
+        grainAmountBasisPoints: settings.grainAmountBasisPoints,
+        grainSizeHundredths: settings.grainSizeHundredths,
+        updateGrain: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.grain,
         ),
         updateExposure: settings.modifiedEffects.contains(
           ProjectTimelineEffectKind.exposure,

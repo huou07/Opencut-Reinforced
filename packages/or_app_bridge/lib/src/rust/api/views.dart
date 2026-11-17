@@ -1680,6 +1680,16 @@ class ProjectTimelineVisualSettingsView {
   final int zoomBlurAmountBasisPoints;
   final bool updateZoomBlur;
 
+  /// Whether bright areas are lifted into a glow, and how far and how much.
+  final int glowRadiusMilli;
+  final int glowAmountBasisPoints;
+  final bool updateGlow;
+
+  /// Whether the frame carries film grain, and how strong and how coarse.
+  final int grainAmountBasisPoints;
+  final int grainSizeHundredths;
+  final bool updateGrain;
+
   /// Which way the streak runs, in milli-degrees clockwise from the right.
   final int motionBlurAngleMilliDegrees;
 
@@ -1795,6 +1805,12 @@ class ProjectTimelineVisualSettingsView {
     required this.updateSpinBlur,
     required this.zoomBlurAmountBasisPoints,
     required this.updateZoomBlur,
+    required this.glowRadiusMilli,
+    required this.glowAmountBasisPoints,
+    required this.updateGlow,
+    required this.grainAmountBasisPoints,
+    required this.grainSizeHundredths,
+    required this.updateGrain,
     required this.motionBlurAngleMilliDegrees,
     required this.effectStack,
     required this.updateEffectStack,
@@ -1893,6 +1909,12 @@ class ProjectTimelineVisualSettingsView {
       updateSpinBlur.hashCode ^
       zoomBlurAmountBasisPoints.hashCode ^
       updateZoomBlur.hashCode ^
+      glowRadiusMilli.hashCode ^
+      glowAmountBasisPoints.hashCode ^
+      updateGlow.hashCode ^
+      grainAmountBasisPoints.hashCode ^
+      grainSizeHundredths.hashCode ^
+      updateGrain.hashCode ^
       motionBlurAngleMilliDegrees.hashCode ^
       effectStack.hashCode ^
       updateEffectStack.hashCode ^
@@ -1993,6 +2015,12 @@ class ProjectTimelineVisualSettingsView {
           updateSpinBlur == other.updateSpinBlur &&
           zoomBlurAmountBasisPoints == other.zoomBlurAmountBasisPoints &&
           updateZoomBlur == other.updateZoomBlur &&
+          glowRadiusMilli == other.glowRadiusMilli &&
+          glowAmountBasisPoints == other.glowAmountBasisPoints &&
+          updateGlow == other.updateGlow &&
+          grainAmountBasisPoints == other.grainAmountBasisPoints &&
+          grainSizeHundredths == other.grainSizeHundredths &&
+          updateGrain == other.updateGrain &&
           motionBlurAngleMilliDegrees == other.motionBlurAngleMilliDegrees &&
           effectStack == other.effectStack &&
           updateEffectStack == other.updateEffectStack &&

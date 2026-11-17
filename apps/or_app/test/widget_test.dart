@@ -3781,11 +3781,21 @@ void main() {
         find.byKey(const ValueKey('inspector-visual-contrast')),
         '125',
       );
-      await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('inspector-visual-transition_in_kind')),
-        200,
-        scrollable: inspectorScrollable,
+      // Four more rows sit above the transition now, so a fixed 200-pixel step no
+      // longer reaches it: the helper walks the scroll position until the widget
+      // exists instead of guessing a distance.
+      await _scrollInspectorTo(
+        tester,
+        inspectorScrollable,
+        const ValueKey('inspector-visual-transition_in_kind'),
       );
+      // Built is not the same as reachable: the row exists but sits under the
+      // pinned commit bar, where a tap lands on the bar. This moves it clear
+      // without assuming a distance.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('inspector-visual-transition_in_kind')),
+      );
+      await tester.pump();
       await tester.tap(
         find.byKey(const ValueKey('inspector-visual-transition_in_kind')),
       );

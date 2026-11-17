@@ -334,6 +334,26 @@ fn effect_entries() -> Vec<EffectCatalogEntry> {
             "Smears the picture along its radii, the blur a dolly or a crash zoom leaves.",
             &["zoom", "blur", "dolly", "radial", "crash", "push"],
         ),
+        entry_for_effect(
+            EffectReference::Glow {
+                radius_milli: 12_000,
+                amount_basis_points: 5_000,
+            },
+            "Glow",
+            EffectCategory::Stylize,
+            "Lifts the frame's bright areas into a soft halo, the bloom a bright window leaves.",
+            &["glow", "bloom", "halo", "light", "soft", "dreamy"],
+        ),
+        entry_for_effect(
+            EffectReference::Grain {
+                amount_basis_points: 3_000,
+                size_hundredths: 2,
+            },
+            "Film grain",
+            EffectCategory::Detail,
+            "Adds a fine grain that is the same in preview and export, for a film texture.",
+            &["grain", "noise", "film", "texture", "analogue", "dirt"],
+        ),
     ]
 }
 
@@ -438,6 +458,14 @@ mod tests {
             },
             EffectReference::ZoomBlur {
                 amount_basis_points: 1,
+            },
+            EffectReference::Glow {
+                radius_milli: 1,
+                amount_basis_points: 1,
+            },
+            EffectReference::Grain {
+                amount_basis_points: 1,
+                size_hundredths: 1,
             },
             EffectReference::MotionBlur {
                 distance_milli: 1,

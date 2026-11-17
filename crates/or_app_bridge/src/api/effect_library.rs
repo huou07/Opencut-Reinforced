@@ -166,6 +166,22 @@ fn entry_view(entry: EffectCatalogEntry) -> EffectCatalogEntryView {
         Some(or_core::EffectReference::ZoomBlur {
             amount_basis_points,
         }) => (Some(i32::from(amount_basis_points)), None, None),
+        Some(or_core::EffectReference::Glow {
+            radius_milli,
+            amount_basis_points,
+        }) => (
+            Some(i32::from(amount_basis_points)),
+            Some(radius_milli),
+            None,
+        ),
+        Some(or_core::EffectReference::Grain {
+            amount_basis_points,
+            size_hundredths,
+        }) => (
+            Some(i32::from(amount_basis_points)),
+            Some(u32::from(size_hundredths)),
+            None,
+        ),
         Some(or_core::EffectReference::GaussianBlur { radius_milli }) => {
             (None, Some(radius_milli), None)
         }
@@ -399,6 +415,22 @@ pub(crate) fn effect_values(
         or_core::EffectReference::ZoomBlur {
             amount_basis_points,
         } => (Some(i32::from(amount_basis_points)), None, None),
+        or_core::EffectReference::Glow {
+            radius_milli,
+            amount_basis_points,
+        } => (
+            Some(i32::from(amount_basis_points)),
+            Some(radius_milli),
+            None,
+        ),
+        or_core::EffectReference::Grain {
+            amount_basis_points,
+            size_hundredths,
+        } => (
+            Some(i32::from(amount_basis_points)),
+            Some(u32::from(size_hundredths)),
+            None,
+        ),
         or_core::EffectReference::MotionBlur {
             distance_milli,
             angle_milli_degrees,

@@ -751,6 +751,14 @@ pub struct ProjectTimelineVisualSettingsView {
     /// Whether the picture is smeared along its radii, and how far, in basis points.
     pub zoom_blur_amount_basis_points: u16,
     pub update_zoom_blur: bool,
+    /// Whether bright areas are lifted into a glow, and how far and how much.
+    pub glow_radius_milli: u32,
+    pub glow_amount_basis_points: u16,
+    pub update_glow: bool,
+    /// Whether the frame carries film grain, and how strong and how coarse.
+    pub grain_amount_basis_points: u16,
+    pub grain_size_hundredths: u8,
+    pub update_grain: bool,
     /// Which way the streak runs, in milli-degrees clockwise from the right.
     pub motion_blur_angle_milli_degrees: i32,
     /// The clip's effect stack in evaluation order, as `effect_kind_code` values.

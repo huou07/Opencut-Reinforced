@@ -133,6 +133,10 @@ int? _pixelsToMilliPixels(String text) {
   'motion_blur_angle' => (-360, 360),
   'spin_blur_sweep' => (-180, 180),
   'zoom_blur_amount' => (0, 60),
+  'glow_radius' => (0, 64),
+  'glow_amount' => (0, 100),
+  'grain_amount' => (0, 100),
+  'grain_size' => (1, 16),
   _ => (-1000, 1000),
 };
 
@@ -598,6 +602,12 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         _setFieldText('posterize_levels', '${levels ?? 8}');
       case 'hue_rotate':
         _setFieldText('hue_rotate', _plainNumber((amountMilli ?? 0) / 1000));
+      case 'glow':
+        _setFieldText('glow_amount', _percentText(amountMilli));
+        _setFieldText('glow_radius', _plainNumber((radiusMilli ?? 0) / 1000));
+      case 'grain':
+        _setFieldText('grain_amount', _percentText(amountMilli));
+        _setFieldText('grain_size', '${radiusMilli ?? 2}');
       case 'spin_blur':
         _setFieldText('spin_blur_sweep', _plainNumber((amountMilli ?? 0) / 1000));
       case 'zoom_blur':
@@ -642,6 +652,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     'motion_blur' => ProjectTimelineEffectKind.motionBlur,
     'spin_blur' => ProjectTimelineEffectKind.spinBlur,
     'zoom_blur' => ProjectTimelineEffectKind.zoomBlur,
+    'glow' => ProjectTimelineEffectKind.glow,
+    'grain' => ProjectTimelineEffectKind.grain,
     _ => null,
   };
 
@@ -828,6 +840,14 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _fields['zoom_blur_amount']!.text = _basisPercentLabel(
       settings.zoomBlurAmountBasisPoints,
     );
+    _fields['glow_radius']!.text = _pixelsLabel(settings.glowRadiusMilli);
+    _fields['glow_amount']!.text = _basisPercentLabel(
+      settings.glowAmountBasisPoints,
+    );
+    _fields['grain_amount']!.text = _basisPercentLabel(
+      settings.grainAmountBasisPoints,
+    );
+    _fields['grain_size']!.text = '${settings.grainSizeHundredths}';
     final mask = settings.mask;
     if (mask != null) {
       _fields['mask_centre_x']!.text = _basisPercentLabel(
@@ -997,6 +1017,12 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         _degreesToMilliDegrees(_fields['spin_blur_sweep']!.text) ?? 0;
     // The field is a percentage of the model's own bound, which is the unit the
     // catalogue uses for every other "amount" here.
+    final glowRadius = _boundedPixelsToMilli(_fields['glow_radius']!.text, 64);
+    final glowAmount =
+        _basisPercentToBasisPoints(_fields['glow_amount']!.text) ?? 0;
+    final grainAmount =
+        _basisPercentToBasisPoints(_fields['grain_amount']!.text) ?? 0;
+    final grainSize = int.tryParse(_fields['grain_size']!.text.trim());
     final zoomBlurAmount = _basisPercentToBasisPoints(
       _fields['zoom_blur_amount']!.text,
     )?.clamp(0, _maxZoomBlurBasisPoints);
@@ -1110,6 +1136,10 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       motionBlurAngleMilliDegrees: motionBlurAngle,
       spinBlurSweepMilliDegrees: spinBlurSweep,
       zoomBlurAmountBasisPoints: zoomBlurAmount ?? 0,
+      glowRadiusMilli: glowRadius ?? 0,
+      glowAmountBasisPoints: glowAmount,
+      grainAmountBasisPoints: grainAmount,
+      grainSizeHundredths: (grainSize ?? 2).clamp(1, 16),
       transitionIn: ProjectTimelineTransition.values[transitionInKind],
       transitionInDuration: transitionInDuration,
       transitionOut: ProjectTimelineTransition.values[transitionOutKind],
@@ -1927,6 +1957,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
             ProjectTimelineEffectKind.motionBlur,
           'spin_blur_sweep' => ProjectTimelineEffectKind.spinBlur,
           'zoom_blur_amount' => ProjectTimelineEffectKind.zoomBlur,
+          'glow_radius' || 'glow_amount' => ProjectTimelineEffectKind.glow,
+          'grain_amount' || 'grain_size' => ProjectTimelineEffectKind.grain,
           _ => null,
         };
         if (effect != null) _modifiedEffects.add(effect);
@@ -3515,6 +3547,24 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   ),
                   const SizedBox(height: OrSpacing.x1),
                   _pair(
+                    'glow_radius',
+                    'Glow radius (px)',
+                    false,
+                    'glow_amount',
+                    'Glow amount (%)',
+                    false,
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  _pair(
+                    'grain_amount',
+                    'Grain (%)',
+                    false,
+                    'grain_size',
+                    'Grain size',
+                    false,
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  _pair(
                     'sharpen_amount',
                     'Sharpen (%)',
                     false,
@@ -3708,6 +3758,10 @@ const _visualFieldKeys = [
   'motion_blur_angle',
   'spin_blur_sweep',
   'zoom_blur_amount',
+  'glow_radius',
+  'glow_amount',
+  'grain_amount',
+  'grain_size',
   'transition_in_kind',
   'transition_out_kind',
   'mask_centre_x',

@@ -3172,6 +3172,10 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--motion-blur-distance",
                     "--motion-blur-angle",
                     "--spin-blur",
+                    "--glow-radius",
+                    "--glow-amount",
+                    "--grain-amount",
+                    "--grain-size",
                     "--zoom-blur",
                     "--bypass",
                     "--transition-in",
@@ -3384,6 +3388,30 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     EffectReference::MotionBlur {
                         distance_milli: distance,
                         angle_milli_degrees: angle,
+                    },
+                );
+            }
+            let glow_radius = optional_u32(&options, "--glow-radius", json)?;
+            let glow_amount = optional_u16(&options, "--glow-amount", json)?;
+            if glow_radius.is_some() || glow_amount.is_some() {
+                upsert_effect(
+                    &mut visual.effects,
+                    &mut visual.bypassed,
+                    EffectReference::Glow {
+                        radius_milli: glow_radius.unwrap_or(12_000),
+                        amount_basis_points: glow_amount.unwrap_or(5_000),
+                    },
+                );
+            }
+            let grain_amount = optional_u16(&options, "--grain-amount", json)?;
+            let grain_size = optional_u8(&options, "--grain-size", json)?;
+            if grain_amount.is_some() || grain_size.is_some() {
+                upsert_effect(
+                    &mut visual.effects,
+                    &mut visual.bypassed,
+                    EffectReference::Grain {
+                        amount_basis_points: grain_amount.unwrap_or(3_000),
+                        size_hundredths: grain_size.unwrap_or(2),
                     },
                 );
             }
@@ -5780,6 +5808,14 @@ fn upsert_effect(effects: &mut Vec<EffectReference>, bypassed: &mut u32, effect:
         } => sweep_milli_degrees == 0,
         EffectReference::ZoomBlur {
             amount_basis_points,
+        } => amount_basis_points == 0,
+        EffectReference::Glow {
+            radius_milli,
+            amount_basis_points,
+        } => radius_milli == 0 || amount_basis_points == 0,
+        EffectReference::Grain {
+            amount_basis_points,
+            ..
         } => amount_basis_points == 0,
     };
     let kind = std::mem::discriminant(&effect);

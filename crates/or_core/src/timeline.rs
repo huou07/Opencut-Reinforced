@@ -27,6 +27,15 @@ pub const MAX_CLIP_EFFECTS: usize = 16;
 /// directional blur entry is for.
 pub const MAX_MOTION_BLUR_DISTANCE_MILLI: u32 = 64_000;
 
+/// Where a glow decides a pixel is bright enough to contribute.
+///
+/// Halfway from the frame's midtone to white. It is a constant rather than a
+/// control because a glow whose threshold can be moved down far enough stops being
+/// a glow: everything is bright, the whole frame hazes, and the control that made
+/// it so is the one thing a person cannot reason about afterwards. The two knobs
+/// that do the work are the radius and the amount.
+pub const GLOW_THRESHOLD_BASIS_POINTS: u16 = 5_000;
+
 /// How far a zoom blur may sample, in basis points of the distance to the centre.
 ///
 /// 6 000 is 60 % of the way in: enough that a crash zoom reads as one, and short
@@ -1054,6 +1063,31 @@ pub enum EffectReference {
         /// because a fuller sweep would average most of the frame into itself.
         sweep_milli_degrees: i32,
     },
+    /// Lifts bright areas and spreads them into the surrounding picture.
+    ///
+    /// Not a blur: a blur redistributes what is there, while a glow **adds** the
+    /// bright part back on top of itself, once directly and once spread. That is
+    /// why it needs a threshold — without one, every mid-grey is bright enough to
+    /// haze the frame — and why its amount is separate from its radius.
+    Glow {
+        /// How far the glow spreads, in milli-pixels of the composition.
+        radius_milli: u32,
+        /// How much of the spread picture is added back, in basis points.
+        amount_basis_points: u16,
+    },
+    /// Adds a deterministic film grain.
+    ///
+    /// Deterministic on purpose: the same frame number and the same clip give the
+    /// same grain on every machine and in every run, so a preview and an export of
+    /// the same moment agree. A random grain per render would make the two
+    /// disagree by construction and would make a golden-frame comparison
+    /// meaningless.
+    Grain {
+        /// How strong the grain is, in basis points of full scale.
+        amount_basis_points: u16,
+        /// How coarse the grain is: the seed step between neighbouring pixels.
+        size_hundredths: u8,
+    },
     /// Smears the picture along the radius from the frame centre outwards.
     ///
     /// The kernel a dolly or a crash zoom leaves. Zooming *in* and zooming *out*
@@ -1081,6 +1115,14 @@ impl EffectReference {
             Self::ZoomBlur {
                 amount_basis_points,
             } => amount_basis_points <= MAX_ZOOM_BLUR_BASIS_POINTS,
+            Self::Glow {
+                radius_milli,
+                amount_basis_points,
+            } => radius_milli <= 128_000 && amount_basis_points <= 10_000,
+            Self::Grain {
+                amount_basis_points,
+                size_hundredths,
+            } => amount_basis_points <= 10_000 && (1..=16).contains(&size_hundredths),
             Self::Exposure { stops_milli } => (-4_000..=4_000).contains(&stops_milli),
             Self::Temperature { amount_milli }
             | Self::Tint { amount_milli }
@@ -1125,6 +1167,17 @@ impl EffectReference {
             } => sweep_milli_degrees != 0,
             Self::ZoomBlur {
                 amount_basis_points,
+            } => amount_basis_points != 0,
+            // A glow with no radius or no amount adds nothing, and a grain with no
+            // amount is invisible: an entry that applies nothing is a button that
+            // does nothing.
+            Self::Glow {
+                radius_milli,
+                amount_basis_points,
+            } => radius_milli != 0 && amount_basis_points != 0,
+            Self::Grain {
+                amount_basis_points,
+                ..
             } => amount_basis_points != 0,
             Self::Sharpen {
                 amount_milli,
@@ -1198,6 +1251,14 @@ impl EffectReference {
             "zoom_blur" => Self::ZoomBlur {
                 amount_basis_points: u16::try_from(amount_milli?).ok()?,
             },
+            "glow" => Self::Glow {
+                radius_milli: radius_milli?,
+                amount_basis_points: u16::try_from(amount_milli?).ok()?,
+            },
+            "grain" => Self::Grain {
+                amount_basis_points: u16::try_from(amount_milli?).ok()?,
+                size_hundredths: u8::try_from(radius_milli?).ok()?,
+            },
             _ => return None,
         })
     }
@@ -1219,6 +1280,8 @@ impl EffectReference {
             Self::MotionBlur { .. } => "motion_blur",
             Self::SpinBlur { .. } => "spin_blur",
             Self::ZoomBlur { .. } => "zoom_blur",
+            Self::Glow { .. } => "glow",
+            Self::Grain { .. } => "grain",
         }
     }
 }
@@ -3484,6 +3547,22 @@ mod tests {
                 EffectReference::ZoomBlur {
                     amount_basis_points,
                 } => (Some(i32::from(amount_basis_points)), None, None),
+                EffectReference::Glow {
+                    radius_milli,
+                    amount_basis_points,
+                } => (
+                    Some(i32::from(amount_basis_points)),
+                    Some(radius_milli),
+                    None,
+                ),
+                EffectReference::Grain {
+                    amount_basis_points,
+                    size_hundredths,
+                } => (
+                    Some(i32::from(amount_basis_points)),
+                    Some(u32::from(size_hundredths)),
+                    None,
+                ),
                 EffectReference::Contrast { amount_milli }
                 | EffectReference::Saturation { amount_milli }
                 | EffectReference::Vignette { amount_milli } => {
