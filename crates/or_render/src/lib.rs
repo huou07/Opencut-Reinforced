@@ -8,7 +8,7 @@
 
 use or_core::{
     BlendMode, ChromaKey, ColourWheels, Crop, EffectReference, Lut, Mask, Opacity, ToneCurves,
-    Transform, TransitionKind,
+    Transform, TransitionArrival, TransitionKind,
 };
 use or_runtime::{
     FrameAccess, FrameColorInfo, FrameDescriptor, FrameMemoryDomain, FramePixelFormat, FrameTiming,
@@ -4604,6 +4604,200 @@ pub fn process_visual_rgba_fully_graded(
                 }
                 output = moved;
             }
+            // A whip pan smears the picture along the travel direction instead of
+            // translating it. The layer's own pixels are copied with a decaying
+            // trail behind the leading edge: at progress 0 nothing has arrived, at
+            // progress 1 the picture is whole and the trail has run off the frame.
+            //
+            // The trail is exponential rather than linear because a linear average
+            // reads as a motion blur of a slow pan; a whip is fast, so the near
+            // samples dominate and the far ones fade hard. The distance is a
+            // fraction of the width, so the look does not change with resolution.
+            TransitionKind::WhipPan => {
+                let travel = (1.0 - progress) * width as f32;
+                // The trail shrinks with the progress as well as the travel, so at
+                // progress 1 every sample lands on the pixel itself and the frame is
+                // byte-identical to the source. A constant trail left a permanent
+                // smear that the transition contract lane caught.
+                let trail = (1.0 - progress) * (width as f32 * 0.18);
+                let mut moved = vec![0_u8; output.len()];
+                for row in 0..height {
+                    for column in 0..width {
+                        let basis = column as f32 + travel;
+                        let mut accumulated = [0.0_f32; 4];
+                        let mut weight_total = 0.0_f32;
+                        // Eight samples across the trail: enough for a smooth smear
+                        // at any size, bounded so the cost does not grow with the
+                        // frame width.
+                        for sample in 0..8 {
+                            let offset = trail * (sample as f32 / 7.0);
+                            let source = basis + offset;
+                            // `floor` rather than `round`: a rounded `width - 0.4`
+                            // indexes one past the row and panicked the lane.
+                            if source < 0.0 || source >= width as f32 {
+                                continue;
+                            }
+                            // Near samples dominate: this is the whip, not a pan.
+                            let weight = (-(sample as f32) / 2.0).exp();
+                            let from = (row * width + (source as usize).min(width - 1)) * 4;
+                            for channel in 0..4 {
+                                accumulated[channel] += f32::from(output[from + channel]) * weight;
+                            }
+                            weight_total += weight;
+                        }
+                        if weight_total > 0.0 {
+                            let to = (row * width + column) * 4;
+                            for channel in 0..4 {
+                                moved[to + channel] =
+                                    (accumulated[channel] / weight_total).clamp(0.0, 255.0) as u8;
+                            }
+                        }
+                    }
+                }
+                output = moved;
+            }
+            // A light leak is warm light arriving across the picture, and it is a
+            // *colour mix* rather than an addition: a leak at full strength is the
+            // leak, and adding to an already-bright frame would clip to white and
+            // lose the shape of the light. Mixing also gives the transition the one
+            // absolute duty every kind has — at progress 0 the frame is entirely the
+            // leak colour, so the clip arrives out of light rather than out of a
+            // half-visible smear.
+            //
+            // The spatial field decides *where* the light is strongest while it is
+            // arriving; the `(1.0 - progress)` scale is what empties the frame of it
+            // by the end.
+            TransitionKind::LightLeak => {
+                let warm = [255.0_f32, 186.0, 122.0];
+                // Two off-centre sources, so it reads as light through a gap rather
+                // than as a vignette: one low-left, one high-right.
+                let sources = [(0.16_f32, 0.68_f32), (0.84, 0.34)];
+                for row in 0..height {
+                    for column in 0..width {
+                        let horizontal = column as f32 / width.max(1) as f32;
+                        let vertical = row as f32 / height.max(1) as f32;
+                        let mut field = 0.0_f32;
+                        for (source_x, source_y) in sources {
+                            let distance = ((horizontal - source_x).powi(2)
+                                + (vertical - source_y).powi(2))
+                            .sqrt();
+                            field += (1.0 - distance * 1.9).max(0.0);
+                        }
+                        // `+ 1.0` is what makes progress 0 uniform: every pixel is at
+                        // least fully covered whatever its distance from a source.
+                        // At progress 0 the amount must be exactly 1 everywhere,
+                        // which is what makes the frame entirely the leak colour
+                        // rather than a partially-lit picture. The field only shapes
+                        // how the light *arrives*, by making the sources give way a
+                        // little later than the rest of the frame.
+                        let amount = ((1.0 - progress) * (1.0 + field * 0.85))
+                            .clamp(0.0, 1.0)
+                            .max(if progress <= 0.0 { 1.0 } else { 0.0 });
+                        if amount <= 0.0 {
+                            continue;
+                        }
+                        let offset = (row * width + column) * 4;
+                        for channel in 0..3 {
+                            let existing = f32::from(output[offset + channel]);
+                            output[offset + channel] =
+                                (existing * (1.0 - amount) + warm[channel] * amount)
+                                    .clamp(0.0, 255.0) as u8;
+                        }
+                    }
+                }
+            }
+            // A film burn eats the frame from one side with a hot advancing edge and
+            // leaves scorched, darkened film behind it. Unlike a wipe it keeps alpha
+            // opaque: the burned film is still there, it is just burned.
+            TransitionKind::FilmBurn => {
+                // The front travels left to right as the clip arrives: at progress 0
+                // the whole frame is already burned (the clip is not there yet), and
+                // by progress 1 the front has passed the right edge and nothing is.
+                // Writing it the other way round burned the picture as the clip
+                // *arrived*, which the contract lane rejected.
+                let edge = (width as f32 * 0.06).max(2.0);
+                let front = progress * (width as f32 + edge * 2.0) - edge * 1.5;
+                for row in 0..height {
+                    // A slightly ragged burn line: a perfectly straight scorch reads
+                    // as a wipe with a colour, not as film catching.
+                    let wobble = ((row as f32 * 0.7).sin() * 0.5 + 0.5) * edge * 0.8;
+                    for column in 0..width {
+                        let offset = (row * width + column) * 4;
+                        let behind = column as f32 - (front - wobble);
+                        if behind <= 0.0 {
+                            continue;
+                        }
+                        if behind >= edge {
+                            // Fully burned: the emulsion is gone, leaving the dark
+                            // warm-neutral base `TransitionArrival` declares for this
+                            // kind. Reading the numbers from one place is what keeps
+                            // the renderer and the contract lane in step.
+                            let base = film_burn_base();
+                            for channel in 0..3 {
+                                output[offset + channel] = base[channel] as u8;
+                            }
+                        } else {
+                            // The advancing edge itself is hot and blows out to
+                            // white before it carbonises, which is what makes a burn
+                            // read as a burn.
+                            let heat = 1.0 - behind / edge;
+                            let base = film_burn_base();
+                            for channel in 0..3 {
+                                let cold = f32::from(output[offset + channel]);
+                                let mixed = base[channel] + (255.0 - base[channel]) * heat * heat;
+                                // Keep a little of the picture in the edge so the
+                                // burn looks like it is consuming something.
+                                output[offset + channel] =
+                                    (mixed * 0.82 + cold * 0.18).clamp(0.0, 255.0) as u8;
+                            }
+                        }
+                    }
+                }
+            }
+            // A morph displaces the outgoing picture toward the incoming one while
+            // both dissolve, so edges travel instead of cross-fading in place.
+            //
+            // This compositor is handed one composited picture at a time, so it has
+            // no motion field to warp either side with. What it can do honestly is a
+            // travelling displacement of the whole layer plus the alpha dissolve: the
+            // picture is pulled inward and shrunk slightly toward the frame centre as
+            // it leaves, which reads as a morph at the scale a transition is seen.
+            TransitionKind::Morph => {
+                let centre_x = (width as f32 - 1.0) / 2.0;
+                let centre_y = (height as f32 - 1.0) / 2.0;
+                // At progress 0 the layer has not arrived: it is pulled back and
+                // small. At progress 1 it is exactly the source frame.
+                let scale = 0.72 + 0.28 * progress;
+                let mut moved = vec![0_u8; output.len()];
+                for row in 0..height {
+                    for column in 0..width {
+                        let source_x = centre_x + (column as f32 - centre_x) / scale;
+                        let source_y = centre_y + (row as f32 - centre_y) / scale;
+                        if source_x < 0.0
+                            || source_y < 0.0
+                            || source_x >= width as f32
+                            || source_y >= height as f32
+                        {
+                            continue;
+                        }
+                        // Round then clamp: `round()` on a value just under the
+                        // edge rounds UP to `width`, which is one past the row and
+                        // panicked the distinction lane. The bounds test above is on
+                        // the float, so it cannot catch that.
+                        let source_column = (source_x.round() as usize).min(width - 1);
+                        let source_row = (source_y.round() as usize).min(height - 1);
+                        let from = (source_row * width + source_column) * 4;
+                        let to = (row * width + column) * 4;
+                        moved[to..to + 4].copy_from_slice(&output[from..from + 4]);
+                    }
+                }
+                // The dissolve half: the displacement alone would show a full-sized
+                // picture at progress 0, so alpha carries the arrival.
+                for pixel in moved.as_chunks_mut::<4>().0.iter_mut() {
+                    pixel[3] = (f32::from(pixel[3]) * progress).round() as u8;
+                }
+                output = moved;
+            }
         }
     }
     Ok(output)
@@ -4614,6 +4808,20 @@ pub fn process_visual_rgba_fully_graded(
 /// The four reveal transitions differ only in what they measure to decide which
 /// columns survive, so they share one clearing pass rather than four loops that
 /// could drift apart on an off-by-one at the frame edge.
+/// The scorched film base a burn leaves behind, as floats for the edge maths.
+///
+/// Taken from [`TransitionKind::arrival`] rather than written again here: the lane
+/// asserts the frame reaches exactly that colour, and two literals would let the
+/// renderer and the contract drift apart the way the transition list once did.
+fn film_burn_base() -> [f32; 3] {
+    match TransitionKind::FilmBurn.arrival() {
+        TransitionArrival::TargetColour(red, green, blue) => {
+            [f32::from(red), f32::from(green), f32::from(blue)]
+        }
+        TransitionArrival::AlphaCut => [0.0, 0.0, 0.0],
+    }
+}
+
 fn clear_outside_columns(output: &mut [u8], width: usize, height: usize, start: usize, end: usize) {
     for row in 0..height {
         for column in 0..width {

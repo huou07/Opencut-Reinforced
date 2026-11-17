@@ -3711,6 +3711,10 @@ String _transitionWireName(ProjectTimelineTransition transition) =>
       ProjectTimelineTransition.wipeRadial => 'wipe_radial',
       ProjectTimelineTransition.pushLeft => 'push_left',
       ProjectTimelineTransition.glitch => 'glitch',
+      ProjectTimelineTransition.whipPan => 'whip_pan',
+      ProjectTimelineTransition.lightLeak => 'light_leak',
+      ProjectTimelineTransition.filmBurn => 'film_burn',
+      ProjectTimelineTransition.morph => 'morph',
     };
 
 String _transitionPresetKey(ProjectTimelineTransition transition) =>

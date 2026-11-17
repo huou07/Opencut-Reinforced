@@ -79,7 +79,7 @@ Classification:
 
 | Capability | Class | Where | Notes |
 |---|---|---|---|
-| Ten transitions: cross dissolve, three fades, wipe, diagonal wipe, radial wipe, iris, barn door, push, glitch | EXISTING_GOOD | `TransitionKind::ALL`, inspector TRANSITIONS row | one list feeds CLI, bridge and picker; both-ends and determinism lanes |
+| Fourteen transitions: cross dissolve, three fades, wipe, diagonal wipe, radial wipe, iris, barn door, push, glitch, whip pan, light leak, film burn, morph | EXISTING_GOOD | `TransitionKind::ALL`, inspector TRANSITIONS row | one list feeds CLI, bridge and picker; each kind declares its arrival (`TransitionArrival`) so the renderer and the contract lane read one place; both-ends, determinism and "no two kinds render the same picture" lanes; evidence `docs/evidence/2026-11-17/creative-transitions.md` |
 | Duration per transition | EXISTING_GOOD | `TransitionReference` | |
 | Direction, easing per transition | PARTIAL | — | the kind names the direction (PushLeft); there is no separate field |
 | Transition preview in a picker | PARTIAL | chips with names | no animated preview in the picker |

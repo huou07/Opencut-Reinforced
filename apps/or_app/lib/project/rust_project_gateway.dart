@@ -2346,6 +2346,10 @@ class RustProjectGateway implements ProjectGateway {
         8 => ProjectTimelineTransition.wipeRadial,
         9 => ProjectTimelineTransition.pushLeft,
         10 => ProjectTimelineTransition.glitch,
+        11 => ProjectTimelineTransition.whipPan,
+        12 => ProjectTimelineTransition.lightLeak,
+        13 => ProjectTimelineTransition.filmBurn,
+        14 => ProjectTimelineTransition.morph,
         _ => ProjectTimelineTransition.none,
       };
 
@@ -2362,6 +2366,10 @@ class RustProjectGateway implements ProjectGateway {
         ProjectTimelineTransition.wipeRadial => 8,
         ProjectTimelineTransition.pushLeft => 9,
         ProjectTimelineTransition.glitch => 10,
+        ProjectTimelineTransition.whipPan => 11,
+        ProjectTimelineTransition.lightLeak => 12,
+        ProjectTimelineTransition.filmBurn => 13,
+        ProjectTimelineTransition.morph => 14,
       };
 
   static ProjectTimelineTrackKind _projectTimelineKind(

@@ -299,16 +299,30 @@ CLI without a second code path.
   transition that cannot fit is rejected by validation.
 - **R4a** The transition set is closed, typed and reachable: `CrossDissolve`,
   `FadeThroughBlack`, `FadeThroughWhite`, `Wipe`, `WipeDiagonal`, `IrisCircle`,
-  `BarnDoor`, `WipeRadial`, `PushLeft` and `Glitch`. Every kind MUST satisfy both
-  ends of its own progress: at 10 000 basis points the picture is byte-identical
-  to the source frame, and at 0 it is either absent (the reveals and the cross
-  dissolve cut alpha) or entirely its target colour with alpha intact (the two
-  colour fades). A reveal that stops one step short leaves a permanent stripe at
-  the frame edge; a fade mixed the other way round is a fade-in.
-  - Each kind MUST measure what its name claims, so ten names are not one
-    transition under ten labels: a linear wipe ignores the row, a diagonal wipe
-    reaches the near corner first, an iris opens from the centre out to the
-    corner, a barn door parts in the middle, a radial wipe sweeps by angle.
+  `BarnDoor`, `WipeRadial`, `PushLeft`, `Glitch`, `WhipPan`, `LightLeak`,
+  `FilmBurn` and `Morph`. Every kind MUST satisfy both ends of its own progress:
+  at 10 000 basis points the picture is byte-identical to the source frame, and
+  at 0 it is entirely what that kind DECLARES through
+  `TransitionKind::arrival` — either an alpha cut (nothing of the layer is
+  visible) or a target colour with alpha intact. A reveal that stops one step
+  short leaves a permanent stripe at the frame edge; a fade mixed the other way
+  round is a fade-in.
+  - The declaration is the contract, in one place. The renderer and the test
+    both read `arrival()`; the earlier version of the test carried its own list
+    of "which kinds fade through a colour", which had to be extended by hand for
+    every new kind and was exactly the kind of duplicated table that drifts.
+  - Each kind MUST measure what its name claims, so fourteen names are not one
+    transition under fourteen labels: a linear wipe ignores the row, a diagonal
+    wipe reaches the near corner first, an iris opens from the centre out to the
+    corner, a barn door parts in the middle, a radial wipe sweeps by angle, a
+    whip pan smears along its travel direction rather than translating, a light
+    leak adds warm light from two off-centre sources, a film burn destroys the
+    frame from one side leaving scorch, and a morph displaces the picture inward
+    while it dissolves.
+  - `Morph` is named for what it does and no more: it is a travelling
+    displacement plus a dissolve, **not** an optical-flow morph, because the
+    renderer is handed one composited picture at a time and has no motion field
+    to warp with. Calling it an optical-flow morph would overclaim.
   - `Glitch` MUST be deterministic in the progress: the same progress draws the
     same bytes, because a random displacement would make preview and export
     disagree on every frame.

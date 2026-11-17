@@ -224,11 +224,22 @@ mod tests {
     #[test]
     fn filters_narrow_and_unknown_filters_do_not_fail() {
         let warm = list_effects("warm".to_owned(), None, None);
-        assert_eq!(warm.len(), 1);
-        assert_eq!(warm[0].id, "temperature");
+        // `warm` is a word more than one entry can honestly carry — a temperature
+        // control and a warm light leak both answer to it — so this lane asserts
+        // that the search finds the temperature entry rather than that it finds
+        // *only* it. Pinning the count made adding a tag to a different entry look
+        // like a search regression.
+        let temperature = warm
+            .iter()
+            .find(|entry| entry.id == "temperature")
+            .unwrap_or_else(|| panic!("warm must find temperature, got {warm:?}"));
         // The value travels with the entry, so applying it writes a real amount
         // instead of depending on the app duplicating the default.
-        assert_eq!(warm[0].amount_milli, Some(300));
+        assert_eq!(temperature.amount_milli, Some(300));
+        assert!(
+            warm.len() < list_effects(String::new(), None, None).len(),
+            "a query must narrow the list"
+        );
 
         let colour = list_effects(String::new(), Some("colour".to_owned()), None);
         assert!(colour.iter().all(|entry| entry.category == "colour"));

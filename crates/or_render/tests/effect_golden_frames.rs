@@ -27,7 +27,7 @@
 //! reader to know what "correct" looks like, while a byte array can be checked
 //! against the formula in the spec by hand.
 
-use or_core::{EffectReference, TransitionKind};
+use or_core::{EffectReference, TransitionArrival, TransitionKind};
 use or_render::{
     Nv12Planes, RenderDevice, RenderScale, RenderSize, RgbaVideoLayer, VisualTransition,
     process_visual_rgba, process_visual_rgba_bypassed, process_visual_rgba_scaled,
@@ -768,11 +768,9 @@ fn every_transition_is_whole_at_both_ends_of_its_progress() {
     // A cross dissolve removes the layer by alpha; a fade through a colour
     // removes it by driving the colour to that value with alpha intact. They are
     // both "fades" to a person and two different mechanisms to a compositor, so
-    // the test states which mechanism each kind promises.
-    let through_colour = [
-        TransitionKind::FadeThroughBlack,
-        TransitionKind::FadeThroughWhite,
-    ];
+    // each kind DECLARES which it promises (`TransitionKind::arrival`) instead of
+    // the lane carrying its own list — that list had to be extended by hand for
+    // every new kind, which is how the two could disagree.
     for kind in TransitionKind::ALL {
         let hidden = process_visual_rgba(
             width,
@@ -817,38 +815,30 @@ fn every_transition_is_whole_at_both_ends_of_its_progress() {
             .iter()
             .filter(|pixel| pixel[3] == 0)
             .count();
-        if kind == TransitionKind::CrossDissolve {
-            assert_eq!(
-                blank,
-                (width * height) as usize,
-                "a cross dissolve removes the layer by alpha at progress 0"
-            );
-        } else if through_colour.contains(&kind) {
-            assert_eq!(
-                blank, 0,
-                "{kind:?} is a colour fade and must keep alpha opaque"
-            );
-            let target = if matches!(kind, TransitionKind::FadeThroughWhite) {
-                255
-            } else {
-                0
-            };
-            let wrong = hidden
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .filter(|pixel| pixel[..3] != [target, target, target])
-                .count();
-            assert_eq!(
-                wrong, 0,
-                "{kind:?} must reach its target colour at progress 0"
-            );
-        } else {
-            assert_eq!(
-                blank,
-                (width * height) as usize,
-                "{kind:?} must cut the whole frame at progress 0, not {blank} pixels"
-            );
+        match kind.arrival() {
+            TransitionArrival::AlphaCut => {
+                assert_eq!(
+                    blank,
+                    (width * height) as usize,
+                    "{kind:?} declares an alpha cut at progress 0, not {blank} pixels"
+                );
+            }
+            TransitionArrival::TargetColour(red, green, blue) => {
+                assert_eq!(
+                    blank, 0,
+                    "{kind:?} declares a colour arrival and must keep alpha opaque"
+                );
+                let wrong = hidden
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|pixel| pixel[..3] != [red, green, blue])
+                    .count();
+                assert_eq!(
+                    wrong, 0,
+                    "{kind:?} must reach its declared colour at progress 0"
+                );
+            }
         }
     }
 }
@@ -931,6 +921,136 @@ fn a_glitch_off_frame_is_the_same_frame_every_time() {
         .expect("a glitch")
     };
     assert_eq!(draw(), draw(), "a deterministic glitch must repeat exactly");
+}
+
+#[test]
+fn the_four_creative_transitions_do_not_render_the_same_picture() {
+    // Four new kinds are only four kinds if they differ. This is the lesson from
+    // the four bounds tables: a list of names is not a set of behaviours, and the
+    // cheap way to pass a "we have fourteen transitions" claim is for four of them
+    // to be the same loop under four names.
+    //
+    // Each pair is compared on a gradient frame at mid progress, because a flat
+    // frame makes a spatial effect invisible: a displacement of a constant colour
+    // is that same constant colour.
+    let width = 24;
+    let height = 24;
+    let frame: Vec<u8> = (0..(width * height))
+        .flat_map(|index| {
+            let x = (index % width) as u8;
+            let y = (index / width) as u8;
+            [x.wrapping_mul(9), y.wrapping_mul(9), 90, 255]
+        })
+        .collect();
+    let drawn: Vec<(&str, Vec<u8>)> = [
+        TransitionKind::WhipPan,
+        TransitionKind::LightLeak,
+        TransitionKind::FilmBurn,
+        TransitionKind::Morph,
+    ]
+    .into_iter()
+    .map(|kind| {
+        let pixels = process_visual_rgba(
+            width,
+            height,
+            &frame,
+            &[],
+            &[VisualTransition {
+                kind,
+                visibility_basis_points: 5_000,
+                entering: true,
+            }],
+        )
+        .expect("a creative transition");
+        (kind.wire_name(), pixels)
+    })
+    .collect();
+
+    for (index, (name, pixels)) in drawn.iter().enumerate() {
+        for (other_name, other_pixels) in drawn.iter().skip(index + 1) {
+            assert_ne!(
+                pixels, other_pixels,
+                "{name} and {other_name} render the same picture at mid progress"
+            );
+        }
+        // And each must actually change the picture, or "differs from the others"
+        // would be satisfied by four frames that all pass the source through.
+        assert_ne!(
+            pixels, &frame,
+            "{name} left the picture untouched at mid progress"
+        );
+    }
+}
+
+#[test]
+fn a_whip_pan_smears_along_the_travel_direction_and_a_morph_moves_the_edges() {
+    // The distinguishing property, not just "unlike the others": a whip is a
+    // horizontal smear, so a row of the result must vary smoothly rather than
+    // step; a morph displaces radially, so a point near the edge moves toward the
+    // centre instead of staying put.
+    let width: usize = 32;
+    let height: usize = 32;
+    // Vertical stripes: a horizontal smear blurs them into each other, while
+    // anything that leaves the picture alone keeps them crisp.
+    let frame: Vec<u8> = (0..(width * height))
+        .flat_map(|index| {
+            let x = (index % width) as u8;
+            if x.is_multiple_of(8) {
+                [250, 250, 250, 255]
+            } else {
+                [10, 10, 10, 255]
+            }
+        })
+        .collect();
+    let whip = process_visual_rgba(
+        width as u32,
+        height as u32,
+        &frame,
+        &[],
+        &[VisualTransition {
+            kind: TransitionKind::WhipPan,
+            visibility_basis_points: 5_000,
+            entering: true,
+        }],
+    )
+    .expect("a whip pan");
+
+    // Count how many distinct luminance values appear on the middle row. Crisp
+    // stripes give two values; a smear gives many in between.
+    let row: Vec<u8> = (0..width)
+        .map(|column| whip[((height / 2) * width + column) * 4])
+        .collect();
+    let mut distinct: Vec<u8> = row.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    assert!(
+        distinct.len() > 4,
+        "a whip pan should smear the stripes into intermediate values, saw {distinct:?}"
+    );
+
+    // A morph pulls the picture inward: the outermost column must lose coverage
+    // that the centre keeps.
+    let morph = process_visual_rgba(
+        width as u32,
+        height as u32,
+        &frame,
+        &[],
+        &[VisualTransition {
+            kind: TransitionKind::Morph,
+            visibility_basis_points: 5_000,
+            entering: true,
+        }],
+    )
+    .expect("a morph");
+    let coverage = |pixels: &[u8], column: usize| {
+        (0..height)
+            .filter(|row| pixels[(row * width + column) * 4 + 3] > 0)
+            .count()
+    };
+    assert!(
+        coverage(&morph, 0) < coverage(&morph, width / 2),
+        "a morph should pull the edges inward, leaving the centre covered"
+    );
 }
 
 #[test]

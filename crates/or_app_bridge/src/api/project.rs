@@ -2895,6 +2895,10 @@ fn transition_kind_code(transition: Option<TransitionReference>) -> u8 {
         Some(TransitionKind::WipeRadial) => 8,
         Some(TransitionKind::PushLeft) => 9,
         Some(TransitionKind::Glitch) => 10,
+        Some(TransitionKind::WhipPan) => 11,
+        Some(TransitionKind::LightLeak) => 12,
+        Some(TransitionKind::FilmBurn) => 13,
+        Some(TransitionKind::Morph) => 14,
     }
 }
 
@@ -2916,6 +2920,10 @@ pub(crate) fn transition_from_view(
         8 => TransitionKind::WipeRadial,
         9 => TransitionKind::PushLeft,
         10 => TransitionKind::Glitch,
+        11 => TransitionKind::WhipPan,
+        12 => TransitionKind::LightLeak,
+        13 => TransitionKind::FilmBurn,
+        14 => TransitionKind::Morph,
         _ => {
             return Err(ProjectBridgeError {
                 code: "INVALID_TRANSITION_KIND".to_owned(),

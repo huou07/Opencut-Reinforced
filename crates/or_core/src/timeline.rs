@@ -1495,9 +1495,80 @@ pub enum TransitionKind {
     /// A horizontal row-displacement glitch, deterministic in the progress so
     /// preview and export draw the same frame.
     Glitch,
+    /// A fast horizontal smear with a travelling blur: the picture whips past
+    /// rather than being pushed or revealed.
+    ///
+    /// Unlike [`Self::PushLeft`] the layer's pixels are not merely translated —
+    /// they are *smeared* along the travel direction, falling off exponentially
+    /// behind the leading edge, which is what distinguishes a whip pan from a
+    /// push. The smear length is a fraction of the frame so the transition looks
+    /// the same at any resolution.
+    WhipPan,
+    /// Warm light leaks in from the frame edges, additive on top of the picture.
+    ///
+    /// The leak advances with progress, so it arrives rather than simply being
+    /// present; its colour is warm and its falloff is radial from two off-centre
+    /// sources so it reads as light through a gap rather than a vignette.
+    LightLeak,
+    /// A film burn: the frame is eaten by a bright, scorched edge advancing from
+    /// one side, leaving dark scorch behind it.
+    ///
+    /// This is a *destroying* reveal, unlike a wipe which hides by alpha: the
+    /// burned region keeps its alpha and goes to a hot then dead colour, which is
+    /// why it reads as film rather than as a mask.
+    FilmBurn,
+    /// A morph in the sense this compositor can honestly deliver: the outgoing
+    /// picture is displaced toward the incoming one while both dissolve, so edges
+    /// travel instead of cross-fading in place.
+    ///
+    /// It is **not** an optical-flow morph — that needs the two frames' motion
+    /// fields, and the renderer is handed one composited picture at a time. The
+    /// doc comment says so because calling this "morph" without the qualifier
+    /// would overclaim what the picture does.
+    Morph,
+}
+
+/// How a transition looks at the instant it begins, which is a duty every kind has.
+///
+/// Declared beside the kinds rather than in the renderer and again in a test: the
+/// previous version of the contract lane carried its own two-arm list of which kinds
+/// fade through a colour, and adding a kind meant remembering to extend it — the
+/// exact duplication that let four bounds tables disagree. A kind now states its own
+/// arrival, and the renderer and the lane both read it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TransitionArrival {
+    /// At progress 0 nothing of the layer is visible: alpha reaches zero.
+    AlphaCut,
+    /// At progress 0 the frame is entirely this colour with alpha opaque.
+    TargetColour(u8, u8, u8),
 }
 
 impl TransitionKind {
+    /// What this kind looks like at the instant it begins.
+    pub const fn arrival(self) -> TransitionArrival {
+        match self {
+            Self::CrossDissolve
+            | Self::Wipe
+            | Self::WipeDiagonal
+            | Self::IrisCircle
+            | Self::BarnDoor
+            | Self::WipeRadial
+            | Self::PushLeft
+            | Self::Glitch
+            | Self::WhipPan
+            | Self::Morph => TransitionArrival::AlphaCut,
+            Self::FadeThroughBlack => TransitionArrival::TargetColour(0, 0, 0),
+            Self::FadeThroughWhite => TransitionArrival::TargetColour(255, 255, 255),
+            // The leak arrives as light, so the empty state is the leak's own warm
+            // colour rather than transparency — a clip that opened out of a
+            // transparent hole would read as a fade, not as light.
+            Self::LightLeak => TransitionArrival::TargetColour(255, 186, 122),
+            // A burn is complete at the start, so the empty state is scorched film
+            // base, not black: the emulsion is gone but the material is not.
+            Self::FilmBurn => TransitionArrival::TargetColour(26, 18, 14),
+        }
+    }
+
     /// The kind's stable wire name, which is also what the CLI and MCP accept.
     pub const fn wire_name(self) -> &'static str {
         match self {
@@ -1511,6 +1582,10 @@ impl TransitionKind {
             Self::WipeRadial => "wipe_radial",
             Self::PushLeft => "push_left",
             Self::Glitch => "glitch",
+            Self::WhipPan => "whip_pan",
+            Self::LightLeak => "light_leak",
+            Self::FilmBurn => "film_burn",
+            Self::Morph => "morph",
         }
     }
 
@@ -1528,6 +1603,10 @@ impl TransitionKind {
             "wipe_radial" | "wipe-radial" | "radial" | "clock" => Some(Self::WipeRadial),
             "push_left" | "push-left" | "push" => Some(Self::PushLeft),
             "glitch" => Some(Self::Glitch),
+            "whip_pan" | "whip-pan" | "whip" => Some(Self::WhipPan),
+            "light_leak" | "light-leak" | "leak" => Some(Self::LightLeak),
+            "film_burn" | "film-burn" | "burn" => Some(Self::FilmBurn),
+            "morph" | "displace" => Some(Self::Morph),
             _ => None,
         }
     }
@@ -1545,10 +1624,14 @@ impl TransitionKind {
             Self::WipeRadial => "Radial wipe",
             Self::PushLeft => "Push left",
             Self::Glitch => "Glitch",
+            Self::WhipPan => "Whip pan",
+            Self::LightLeak => "Light leak",
+            Self::FilmBurn => "Film burn",
+            Self::Morph => "Morph",
         }
     }
 
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 14] = [
         Self::CrossDissolve,
         Self::FadeThroughBlack,
         Self::FadeThroughWhite,
@@ -1559,6 +1642,10 @@ impl TransitionKind {
         Self::WipeRadial,
         Self::PushLeft,
         Self::Glitch,
+        Self::WhipPan,
+        Self::LightLeak,
+        Self::FilmBurn,
+        Self::Morph,
     ];
 }
 

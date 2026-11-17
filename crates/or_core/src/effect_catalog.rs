@@ -419,6 +419,30 @@ fn transition_entries() -> Vec<EffectCatalogEntry> {
             "Row displacement offset by the progress, deterministic so preview and export draw the same frame.",
             &["glitch", "digital", "rgb", "displace", "broken", "tech"],
         ),
+        entry_for_transition(
+            TransitionKind::WhipPan,
+            "Whip pan",
+            "The picture smears past along one direction, as if the camera snapped to the next subject.",
+            &["whip", "pan", "fast", "smear", "snap", "swish"],
+        ),
+        entry_for_transition(
+            TransitionKind::LightLeak,
+            "Light leak",
+            "Warm light spills across the frame from two off-centre sources, the way a loose film door does.",
+            &["leak", "light", "warm", "flare", "film", "analogue"],
+        ),
+        entry_for_transition(
+            TransitionKind::FilmBurn,
+            "Film burn",
+            "A hot edge eats the frame and leaves scorched film behind it, as an old projector would.",
+            &["burn", "film", "scorch", "projector", "analogue", "old"],
+        ),
+        entry_for_transition(
+            TransitionKind::Morph,
+            "Morph",
+            "The outgoing picture is displaced inward and dissolves, so edges travel rather than cross-fading in place.",
+            &["morph", "displace", "warp", "transform", "flow"],
+        ),
     ]
 }
 

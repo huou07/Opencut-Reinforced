@@ -1428,6 +1428,10 @@ enum ProjectTimelineTransition {
   wipeRadial,
   pushLeft,
   glitch,
+  whipPan,
+  lightLeak,
+  filmBurn,
+  morph,
 }
 
 extension ProjectTimelineTransitionPresentation on ProjectTimelineTransition {
@@ -1447,6 +1451,10 @@ extension ProjectTimelineTransitionPresentation on ProjectTimelineTransition {
     ProjectTimelineTransition.wipeRadial => 'Radial wipe',
     ProjectTimelineTransition.pushLeft => 'Push left',
     ProjectTimelineTransition.glitch => 'Glitch',
+    ProjectTimelineTransition.whipPan => 'Whip pan',
+    ProjectTimelineTransition.lightLeak => 'Light leak',
+    ProjectTimelineTransition.filmBurn => 'Film burn',
+    ProjectTimelineTransition.morph => 'Morph',
   };
 }
 
