@@ -4488,7 +4488,10 @@ class _AppShellState extends State<AppShell> {
             );
 
             return AlertDialog(
-              title: const Text('Export video'),
+              // The title names what will be produced. It said "Export video"
+              // when a stem was a new choice, which reads as a promise the
+              // dialog is about to break.
+              title: Text(selected.writesVideo ? 'Export video' : 'Export audio'),
               content: SizedBox(
                 width: OrDialogSizes.width(context, 420),
                 child: SingleChildScrollView(

@@ -8547,11 +8547,15 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('export-project')));
     await tester.pumpAndSettle();
 
+    expect(find.text('Export video'), findsOneWidget);
     await tester.tap(
       find.byKey(const ValueKey('export-intent-audio')),
       warnIfMissed: false,
     );
     await tester.pumpAndSettle();
+    // The title follows the choice: a dialog titled "Export video" that is about
+    // to write a WAV reads as a promise it is breaking.
+    expect(find.text('Export audio'), findsOneWidget);
     // A stem renders no picture, so the summary states the format rather than a
     // resolution it will never render.
     expect(
