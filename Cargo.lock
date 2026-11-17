@@ -1978,6 +1978,7 @@ dependencies = [
  "ffmpeg-the-third",
  "or_core",
  "or_runtime",
+ "png 0.17.16",
  "resvg",
  "serde_json",
 ]

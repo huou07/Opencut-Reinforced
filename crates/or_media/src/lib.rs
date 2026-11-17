@@ -4,6 +4,7 @@ mod encoder;
 mod probe;
 #[cfg(unix)]
 mod seekable_io;
+pub mod sequence_export;
 mod snapshot_queue;
 pub mod svg;
 
@@ -22,6 +23,7 @@ pub use encoder::{
     SoftwareExportProfile, check_export_destination, describe_export_capability,
     probe_h264_encoders,
 };
+pub use sequence_export::PngSequenceExportWriter;
 pub use snapshot_queue::{SnapshotItem, SnapshotQueue, SnapshotQueueSendError};
 
 pub use probe::probe_media_path;

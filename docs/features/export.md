@@ -62,6 +62,24 @@ that will not happen — and replaces them with the format the file will carry.
 `ExportProfile.writesVideo` is the single answer both the dialog and the summary
 read, so a new profile cannot be half-handled.
 
+### Image sequence
+
+`ExportProfile::PngSequence` writes a **folder** of numbered lossless RGBA PNGs
+(`frame_000001.png` onward) and carries no audio. The destination is a directory,
+so the validation rule is different: an absolute path that is not an existing file,
+rather than a required suffix on a file name. Publication is a directory rename —
+frames are written to a staging folder beside the destination and the folder is
+moved once — so a cancelled export leaves nothing that looks like a finished
+sequence.
+
+The renderer is asked for packed RGBA rather than the NV12 planes a hardware
+encoder takes, because a sequence that reached for NV12 would silently drop the
+alpha channel it exists for. Measured on the 10:00 reference project: 18 000 frames
+in 72.2 s, 3.4 GB, `ffprobe` reporting `pix_fmt=rgba`.
+
+Selected by `--destination DIR.png` or `--profile png` (aliases `png_sequence`,
+`sequence`). The Export dialog does not offer a sequence yet.
+
 ### Small canvases and the Media Foundation floor
 
 Every candidate is probed at 64x64, which is enough to tell "this machine can

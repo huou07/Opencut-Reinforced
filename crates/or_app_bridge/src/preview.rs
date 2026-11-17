@@ -352,18 +352,34 @@ mod desktop {
                         ExportProfile::WebmVp9Opus => ("webm", "WebM"),
                         ExportProfile::Mp4H264Aac => ("mp4", "MP4"),
                         ExportProfile::WavPcmS16le => ("wav", "WAV"),
+                        ExportProfile::PngSequence => ("png", "PNG sequence"),
                     };
-                    if !destination.is_absolute()
-                        || !destination
-                            .extension()
-                            .and_then(std::ffi::OsStr::to_str)
-                            .is_some_and(|actual| actual.eq_ignore_ascii_case(extension))
-                    {
+                    // A sequence writes a FOLDER, so the extension rule that
+                    // keeps a file profile from producing `movie.mp4` full of
+                    // Matroska would be wrong here: a folder needs no suffix.
+                    // What matters instead is that the path is absolute and is
+                    // not already a file.
+                    let destination_is_acceptable = if profile.writes_directory() {
+                        destination.is_absolute() && !destination.is_file()
+                    } else {
+                        destination.is_absolute()
+                            && destination
+                                .extension()
+                                .and_then(std::ffi::OsStr::to_str)
+                                .is_some_and(|actual| actual.eq_ignore_ascii_case(extension))
+                    };
+                    if !destination_is_acceptable {
                         return ExportResponse::failure(
                             "INVALID_EXPORT_DESTINATION",
-                            format!(
-                                "choose an absolute {format_name} destination with a .{extension} extension"
-                            ),
+                            if profile.writes_directory() {
+                                format!(
+                                    "choose an absolute folder for the {format_name}; the frames are written inside it"
+                                )
+                            } else {
+                                format!(
+                                    "choose an absolute {format_name} destination with a .{extension} extension"
+                                )
+                            },
                         );
                     }
                     if !*FFMPEG_LICENSE_OK.get_or_init(or_media::verify_ffmpeg_runtime) {
@@ -4318,14 +4334,33 @@ mod desktop {
                 cancellation,
             );
         }
+        // A sequence writes PNG files directly and carries no audio track at
+        // all, so it takes its own writer for the same reason a stem does: the
+        // video writer would have to keep an encoder, a scaler and an audio
+        // stream alive to produce none of the output.
+        if profile == ExportProfile::PngSequence {
+            return export_png_sequence(
+                &program,
+                destination,
+                output_size,
+                frame_count,
+                frame_rate,
+                &render_resources,
+                first_frame,
+                job,
+                cancellation,
+            );
+        }
         let media_profile = match profile {
             ExportProfile::MatroskaFfv1PcmS16le => {
                 or_media::FfmpegExportProfile::MatroskaFfv1PcmS16le
             }
             ExportProfile::WebmVp9Opus => or_media::FfmpegExportProfile::WebmVp9Opus,
             ExportProfile::Mp4H264Aac => or_media::FfmpegExportProfile::Mp4H264Aac,
-            // Handled above; a stem never reaches the video writer.
-            ExportProfile::WavPcmS16le => unreachable!("a stem takes the audio-only path"),
+            // Handled above: a stem and a sequence never reach the video writer.
+            ExportProfile::WavPcmS16le | ExportProfile::PngSequence => {
+                unreachable!("the stem and the sequence take their own paths")
+            }
         };
         let mut writer = or_media::FfmpegExportWriter::create_with_options(
             destination,
@@ -5015,6 +5050,69 @@ mod desktop {
     /// Mixes and writes the audio samples the video frames up to `audio_until`
     /// need. The gate map outlives the call: it is the export's, not this
     /// block's, so a hiss tail is not re-opened every time the cursor crosses a
+    /// Writes a folder of numbered PNG frames.
+    ///
+    /// Simpler than the video loops in one respect and stricter in another. There
+    /// is no audio and no encoder, so no render-ahead channel is needed and each
+    /// frame is written as it is composited. But the frames must be **lossless
+    /// RGBA**, which means asking the renderer for packed pixels rather than the
+    /// NV12 planes a hardware encoder would take — a sequence that reached for
+    /// NV12 would silently lose its alpha, which is the one thing it exists for.
+    #[allow(clippy::too_many_arguments)]
+    fn export_png_sequence(
+        program: &PreviewProgram,
+        destination: std::path::PathBuf,
+        output_size: (u32, u32),
+        frame_count: u64,
+        frame_rate: RationalRate,
+        render_resources: &RenderResources,
+        first_frame: u64,
+        job: &JobContext,
+        cancellation: &CancellationToken,
+    ) -> Result<(), String> {
+        let mut writer =
+            or_media::PngSequenceExportWriter::create(&destination, output_size.0, output_size.1)
+                .map_err(|error| error.to_string())?;
+        job.report_detail(format!(
+            "Writing {} PNG frames at {}x{} into {}.",
+            frame_count,
+            output_size.0,
+            output_size.1,
+            destination.display()
+        ));
+        job.report_progress(0, frame_count);
+        for frame_index in 0..frame_count {
+            if job.is_cancelled() || cancellation.is_cancelled() {
+                // Not finishing drops the staging folder, so a cancelled export
+                // leaves nothing where a person would look for a sequence.
+                return Err("export was cancelled".to_owned());
+            }
+            let time = frame_rate
+                .frame_time(first_frame.saturating_add(frame_index))
+                .map_err(|error| error.to_string())?;
+            let frame = render_resources
+                .render_with_size(
+                    program,
+                    time,
+                    Some(output_size),
+                    None,
+                    true,
+                    RenderOutput::Packed,
+                    cancellation,
+                )
+                .map_err(|error| error.to_string())?;
+            let frame = frame
+                .into_export_frame()
+                .map_err(|error| error.to_string())?;
+            writer
+                .write_video_frame(&frame.pixels, frame.width, frame.height, frame_index)
+                .map_err(|error| error.to_string())?;
+            job.report_progress(frame_index + 1, frame_count);
+        }
+        writer.finish().map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
     /// Writes one audio-only export: the mix, and nothing else.
     ///
     /// Split out of `export_program` because the shape is different in a way that
@@ -9160,6 +9258,7 @@ mod desktop {
                     "webm" => ExportProfile::WebmVp9Opus,
                     "mkv" => ExportProfile::MatroskaFfv1PcmS16le,
                     "wav" => ExportProfile::WavPcmS16le,
+                    "png" => ExportProfile::PngSequence,
                     _ => ExportProfile::Mp4H264Aac,
                 };
                 let destination = std::env::temp_dir()
@@ -9175,7 +9274,7 @@ mod desktop {
                     }
                     ExportProfile::WebmVp9Opus => Some(or_media::FfmpegExportProfile::WebmVp9Opus),
                     ExportProfile::Mp4H264Aac => Some(or_media::FfmpegExportProfile::Mp4H264Aac),
-                    ExportProfile::WavPcmS16le => None,
+                    ExportProfile::WavPcmS16le | ExportProfile::PngSequence => None,
                 }) else {
                     return;
                 };
@@ -9508,6 +9607,7 @@ mod desktop {
                 Ok("webm") => ExportProfile::WebmVp9Opus,
                 Ok("mkv") => ExportProfile::MatroskaFfv1PcmS16le,
                 Ok("wav") => ExportProfile::WavPcmS16le,
+                Ok("png") => ExportProfile::PngSequence,
                 _ => ExportProfile::Mp4H264Aac,
             };
             let quality = match std::env::var("OR_PROJECT_BENCH_QUALITY").as_deref() {

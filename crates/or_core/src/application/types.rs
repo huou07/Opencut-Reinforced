@@ -2487,6 +2487,12 @@ pub enum ExportProfile {
     /// so an audio-only export costs the mix and one PCM pass — exporting a
     /// ten-minute timeline's audio does not composite 18 000 pictures.
     WavPcmS16le,
+    /// A folder of numbered lossless RGBA PNG frames, one per rendered frame.
+    ///
+    /// The destination is a **directory**, not a file, and the frames are what a
+    /// compositor, a grade or a matte pass takes as input: lossless, and with
+    /// alpha intact.
+    PngSequence,
 }
 
 impl ExportProfile {
@@ -2499,6 +2505,20 @@ impl ExportProfile {
         !matches!(self, Self::WavPcmS16le)
     }
 
+    /// Whether this profile writes a folder of files rather than one file.
+    ///
+    /// A directory destination is a different publication contract — the atomic
+    /// step is a folder rename, not a file rename — so a caller that assumes one
+    /// path would publish a half-sequence.
+    pub const fn writes_directory(self) -> bool {
+        matches!(self, Self::PngSequence)
+    }
+
+    /// Whether this profile carries the timeline's audio.
+    pub const fn carries_audio(self) -> bool {
+        !matches!(self, Self::PngSequence)
+    }
+
     /// The file extension this profile produces.
     pub const fn extension(self) -> &'static str {
         match self {
@@ -2506,6 +2526,7 @@ impl ExportProfile {
             Self::WebmVp9Opus => "webm",
             Self::Mp4H264Aac => "mp4",
             Self::WavPcmS16le => "wav",
+            Self::PngSequence => "png",
         }
     }
 }

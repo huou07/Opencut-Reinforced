@@ -6483,10 +6483,13 @@ fn run_export_start(args: &[OsString], json: bool) -> Result<String, CliError> {
         Some("webm") => ExportProfile::WebmVp9Opus,
         Some("mkv") => ExportProfile::MatroskaFfv1PcmS16le,
         Some("wav") => ExportProfile::WavPcmS16le,
+        // A sequence writes a folder, so it is selected by a suffix on the
+        // FOLDER name rather than living inside the file-extension table.
+        Some("png") => ExportProfile::PngSequence,
         _ => {
             return Err(CliError::usage(
                 json,
-                "--destination must end in .mp4, .webm, .mkv, or .wav; the extension selects the profile",
+                "--destination must end in .mp4, .webm, .mkv, or .wav, or be a folder ending in .png for a sequence; the extension selects the profile",
             ));
         }
     };
@@ -6780,9 +6783,10 @@ fn parse_export_profile(value: &OsStr, json: bool) -> Result<ExportProfile, CliE
         "webm" | "webm_vp9_opus" => Ok(ExportProfile::WebmVp9Opus),
         "ffv1" | "matroska_ffv1_pcm_s16le" => Ok(ExportProfile::MatroskaFfv1PcmS16le),
         "wav" | "wav_pcm_s16le" | "audio" => Ok(ExportProfile::WavPcmS16le),
+        "png" | "png_sequence" | "sequence" => Ok(ExportProfile::PngSequence),
         _ => Err(CliError::usage(
             json,
-            "--profile must be mp4, webm, ffv1, or wav",
+            "--profile must be mp4, webm, ffv1, wav, or png",
         )),
     }
 }
