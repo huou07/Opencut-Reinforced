@@ -1916,6 +1916,10 @@ mod desktop {
                                 .map(|(lut, amount)| (lut.as_ref(), *amount)),
                         },
                         opacity: clip.opacity,
+                        // An adjustment layer's mask says where the grade applies.
+                        // It used to be dropped here, so a masked grade covered the
+                        // whole frame.
+                        mask: clip.mask,
                         scale: program
                             .canvas
                             .map_or(or_render::RenderScale::UNITY, |canvas| {

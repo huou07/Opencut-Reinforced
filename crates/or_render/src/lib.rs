@@ -3548,6 +3548,13 @@ pub struct AdjustmentLayer<'a> {
     pub grade: GradeControls<'a>,
     /// How much of the graded picture replaces the ungraded one.
     pub opacity: Opacity,
+    /// What part of the frame receives the grade.
+    ///
+    /// An adjustment layer has no source, so a mask here cannot behave like a
+    /// clip's mask — hiding the layer's own pixels, of which it has none. It says
+    /// where the grade applies instead, which is what a person drawing a shape on
+    /// a grade means and what every colour tool's power window does.
+    pub mask: Option<Mask>,
     /// The scale a pixel-space effect is measured against, so a blur on an
     /// adjustment layer is the same blur at any canvas size.
     pub scale: RenderScale,
@@ -5290,23 +5297,92 @@ fn grade_adjustment(
         adjustment.grade,
     )?;
     let amount = u32::from(adjustment.opacity.basis_points);
-    if amount >= 10_000 {
-        return Ok(graded);
-    }
     let mut mixed = composed.to_vec();
-    for (target, source) in mixed
+    let mut masked = false;
+    for (index, (target, source)) in mixed
         .as_chunks_mut::<4>()
         .0
         .iter_mut()
         .zip(graded.as_chunks::<4>().0)
+        .enumerate()
     {
+        // A mask confines the grade to part of the frame. Without this, an
+        // adjustment layer with a mask graded the WHOLE picture and the mask only
+        // decided where the graded pixels were drawn — which for an adjustment
+        // layer is everywhere, because it has no source of its own.
+        let coverage = match adjustment.mask.filter(|mask| !mask.is_identity()) {
+            Some(mask) => {
+                masked = true;
+                let width = usize::try_from(size.width()).unwrap_or(0).max(1);
+                let x = u32::try_from(index % width).unwrap_or(0);
+                let y = u32::try_from(index / width).unwrap_or(0);
+                // The pixel's centre, so a shape edge lands between pixels the way
+                // it does on the GPU rather than on their corners.
+                let uv_x = (x as f32 + 0.5) / width as f32;
+                let uv_y = (y as f32 + 0.5) / size.height().max(1) as f32;
+                mask_coverage_cpu(&mask, uv_x, uv_y)
+            }
+            None => 10_000,
+        };
+        let effective = amount * coverage / 10_000;
+        if effective == 0 {
+            continue;
+        }
         for channel in 0..4 {
             let base = u32::from(target[channel]);
             let top = u32::from(source[channel]);
-            target[channel] = ((base * (10_000 - amount) + top * amount) / 10_000) as u8;
+            target[channel] = ((base * (10_000 - effective) + top * effective) / 10_000) as u8;
         }
     }
+    let _ = masked;
     Ok(mixed)
+}
+
+/// How much of one pixel a mask lets through, in basis points.
+///
+/// A CPU mirror of the shader's `mask_coverage`, and it has to stay one: an
+/// adjustment layer grades host-side pixels while a clip's mask is evaluated on the
+/// GPU, so the same authored shape reaches two different implementations. The
+/// arithmetic is deliberately the same shape as the shader's — rotate into the
+/// shape's own axes, normalise by the half size so one ramp serves a rectangle and
+/// an ellipse, then feather inward from the edge — so a person drawing a shape gets
+/// the same window on a grade and on a clip.
+///
+/// `uv` runs 0..1 across the whole frame, which for an adjustment layer is what
+/// "where the grade applies" means.
+fn mask_coverage_cpu(mask: &Mask, uv_x: f32, uv_y: f32) -> u32 {
+    let centre = (
+        f32::from(mask.centre_x_basis_points) / 10_000.0,
+        f32::from(mask.centre_y_basis_points) / 10_000.0,
+    );
+    let half = (
+        (f32::from(mask.width_basis_points) / 10_000.0 * 0.5).max(0.000_001),
+        (f32::from(mask.height_basis_points) / 10_000.0 * 0.5).max(0.000_001),
+    );
+    let (mut dx, mut dy) = (uv_x - centre.0, uv_y - centre.1);
+    if mask.rotation_milli_degrees != 0 {
+        let angle = (mask.rotation_milli_degrees as f32 / 1_000.0).to_radians();
+        let (sin, cos) = angle.sin_cos();
+        let rotated_x = cos * dx + sin * dy;
+        let rotated_y = -sin * dx + cos * dy;
+        dx = rotated_x;
+        dy = rotated_y;
+    }
+    let inside = match mask.shape {
+        or_core::MaskShape::Ellipse => ((dx / half.0).powi(2) + (dy / half.1).powi(2)).sqrt(),
+        or_core::MaskShape::Rectangle => (dx / half.0).abs().max((dy / half.1).abs()),
+    };
+    let feather = (f32::from(mask.feather_basis_points) / 10_000.0).clamp(0.0, 0.999);
+    // `smoothstep(1 - feather, 1, inside)` inverted, as the shader writes it.
+    let t = ((inside - (1.0 - feather)) / feather.max(f32::EPSILON)).clamp(0.0, 1.0);
+    let smooth = t * t * (3.0 - 2.0 * t);
+    let mut coverage = 1.0 - smooth;
+    if mask.inverted {
+        coverage = 1.0 - coverage;
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let basis = (coverage.clamp(0.0, 1.0) * 10_000.0) as u32;
+    basis
 }
 
 fn un_premultiply_in_place(pixels: &mut [u8]) {

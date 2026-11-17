@@ -7,7 +7,7 @@
 
 mod support;
 
-use or_core::{Crop, EffectReference, Opacity, Transform};
+use or_core::{Crop, EffectReference, Mask, Opacity, Transform};
 use or_render::{
     AdjustmentLayer, CompositorLayer, GradeControls, RenderDevice, RenderScale, RenderSize,
     RgbaVideoLayer,
@@ -53,6 +53,9 @@ fn brightest(renderer: &RenderDevice, size: RenderSize, layers: &[CompositorLaye
 /// Exposure rather than brightness because it is a multiplier: a grade that
 /// offsets every channel would lift black, and "an adjustment layer draws no
 /// picture of its own" would then have to be argued instead of measured.
+/// One stop of exposure, shared by the lanes that need a grade.
+static EFFECTS_ONE_STOP: [EffectReference; 1] = [EffectReference::Exposure { stops_milli: 1_000 }];
+
 fn exposure(stops_milli: i16) -> AdjustmentLayer<'static> {
     static EFFECTS: [EffectReference; 1] = [EffectReference::Exposure { stops_milli: 1_000 }];
     let _ = stops_milli;
@@ -61,6 +64,7 @@ fn exposure(stops_milli: i16) -> AdjustmentLayer<'static> {
         bypassed: 0,
         grade: GradeControls::default(),
         opacity: Opacity::OPAQUE,
+        mask: None,
         scale: RenderScale::UNITY,
     }
 }
@@ -219,4 +223,77 @@ fn an_adjustment_layer_is_the_same_picture_in_both_output_layouts() {
         "the NV12 path must carry the grade too: {ungraded_luma} -> {graded_luma}"
     );
     assert_eq!(ungraded_luma, 50, "an ungraded 40 is 50 in limited range");
+}
+
+/// A mask confines the grade to where the shape is.
+///
+/// The defect this holds down was real: `AdjustmentLayer` carried no mask at all,
+/// so `preview.rs` dropped a masked grade's mask and the grade covered the whole
+/// frame. An adjustment layer has no source picture, so its mask cannot behave like
+/// a clip's — hiding pixels that do not exist — it has to say where the grade
+/// applies.
+#[test]
+fn a_masked_adjustment_layer_grades_only_inside_its_shape() {
+    let renderer = match support::device() {
+        Ok(renderer) => renderer,
+        Err(error) => {
+            println!("adjustment_layer: no usable wgpu adapter: {error}");
+            return;
+        }
+    };
+    let base = solid(128);
+    // A rectangle covering the LEFT half of the frame.
+    let mask = Mask {
+        centre_x_basis_points: 2_500,
+        centre_y_basis_points: 5_000,
+        width_basis_points: 5_000,
+        height_basis_points: 10_000,
+        ..Mask::default()
+    };
+    let layers_for = |mask: Option<Mask>| {
+        vec![
+            layer(&base),
+            CompositorLayer::Adjustment(AdjustmentLayer {
+                effects: &EFFECTS_ONE_STOP,
+                bypassed: 0,
+                grade: GradeControls::default(),
+                opacity: Opacity::OPAQUE,
+                mask,
+                scale: RenderScale::UNITY,
+            }),
+        ]
+    };
+    let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
+    let read = |mask: Option<Mask>| {
+        renderer
+            .composite_layers(size, &layers_for(mask))
+            .expect("composite")
+            .pixels()
+            .to_vec()
+    };
+    let unmasked = read(None);
+    let masked = read(Some(mask));
+    let red = |pixels: &[u8], x: u32, y: u32| -> u8 { pixels[((y * WIDTH + x) * 4) as usize] };
+
+    let inside_masked = red(&masked, WIDTH / 4, HEIGHT / 2);
+    let inside_unmasked = red(&unmasked, WIDTH / 4, HEIGHT / 2);
+    assert_eq!(
+        inside_masked, inside_unmasked,
+        "inside the mask the grade must apply exactly as it does without one"
+    );
+    assert!(
+        inside_masked > 128,
+        "the grade must brighten the grey inside the mask, got {inside_masked}"
+    );
+
+    let outside_masked = red(&masked, WIDTH - 2, HEIGHT / 2);
+    assert_eq!(
+        outside_masked, 128,
+        "outside the mask the frame must be exactly what it was, got {outside_masked}"
+    );
+    let outside_unmasked = red(&unmasked, WIDTH - 2, HEIGHT / 2);
+    assert!(
+        outside_unmasked > 128,
+        "without a mask the grade must reach the whole frame, got {outside_unmasked}"
+    );
 }
