@@ -16,7 +16,7 @@ below was read from that host's own runner output, not carried over.
 | `cargo test --workspace` | 60 binaries, **0 failed** | 60 binaries, **0 failed** | 60 binaries, **0 failed** (`RESULT exit=0`) |
 | `flutter test --no-pub` | **709 passed, 0 skipped** | **704 passed, 5 skipped** | **703 passed, 6 skipped** |
 | `flutter analyze --no-pub` | clean | clean | clean |
-| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 errors | not run | not run |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 errors | 0 errors | not run |
 | `cargo fmt --all -- --check` | clean | not run | not run |
 | `scripts/check-repo.sh` | PASS (1 321 files) | PASS (1 319) | not run |
 | `check_doc_links.py` | PASS 336 | PASS 335 | not run |
@@ -81,6 +81,6 @@ Neither was visible on macOS, and both were mine:
   (`wav-stem-export.md`, `png-sequence-export.md`) and the encode ladder all come
   from the M5. The Debian and Windows hosts carry the documented budgets from
   earlier rounds, which this round did not re-measure.
-- **Windows `check-repo.sh` was not run.** Its shell is `cmd.exe` and the gate is a
+- **Windows `check-repo.sh` and `clippy` were not run.** Its shell is `cmd.exe` and the gate is a
   bash script; the Linux and macOS runs plus the Rust and Flutter suites on Windows
   are what that host contributes here.
