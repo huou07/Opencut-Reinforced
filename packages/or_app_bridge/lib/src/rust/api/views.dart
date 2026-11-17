@@ -1782,6 +1782,11 @@ class ProjectTimelineVisualSettingsView {
   final int grainSizeHundredths;
   final bool updateGrain;
 
+  /// Whether the shadows are lifted and the highlights rolled, and how far each.
+  final int shadowLiftBasisPoints;
+  final int highlightRecoverBasisPoints;
+  final bool updateShadowHighlight;
+
   /// Which way the streak runs, in milli-degrees clockwise from the right.
   final int motionBlurAngleMilliDegrees;
 
@@ -1903,6 +1908,9 @@ class ProjectTimelineVisualSettingsView {
     required this.grainAmountBasisPoints,
     required this.grainSizeHundredths,
     required this.updateGrain,
+    required this.shadowLiftBasisPoints,
+    required this.highlightRecoverBasisPoints,
+    required this.updateShadowHighlight,
     required this.motionBlurAngleMilliDegrees,
     required this.effectStack,
     required this.updateEffectStack,
@@ -2007,6 +2015,9 @@ class ProjectTimelineVisualSettingsView {
       grainAmountBasisPoints.hashCode ^
       grainSizeHundredths.hashCode ^
       updateGrain.hashCode ^
+      shadowLiftBasisPoints.hashCode ^
+      highlightRecoverBasisPoints.hashCode ^
+      updateShadowHighlight.hashCode ^
       motionBlurAngleMilliDegrees.hashCode ^
       effectStack.hashCode ^
       updateEffectStack.hashCode ^
@@ -2113,6 +2124,9 @@ class ProjectTimelineVisualSettingsView {
           grainAmountBasisPoints == other.grainAmountBasisPoints &&
           grainSizeHundredths == other.grainSizeHundredths &&
           updateGrain == other.updateGrain &&
+          shadowLiftBasisPoints == other.shadowLiftBasisPoints &&
+          highlightRecoverBasisPoints == other.highlightRecoverBasisPoints &&
+          updateShadowHighlight == other.updateShadowHighlight &&
           motionBlurAngleMilliDegrees == other.motionBlurAngleMilliDegrees &&
           effectStack == other.effectStack &&
           updateEffectStack == other.updateEffectStack &&

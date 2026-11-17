@@ -9238,6 +9238,9 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
         let mut var_grainAmountBasisPoints = <u16>::sse_decode(deserializer);
         let mut var_grainSizeHundredths = <u8>::sse_decode(deserializer);
         let mut var_updateGrain = <bool>::sse_decode(deserializer);
+        let mut var_shadowLiftBasisPoints = <u16>::sse_decode(deserializer);
+        let mut var_highlightRecoverBasisPoints = <u16>::sse_decode(deserializer);
+        let mut var_updateShadowHighlight = <bool>::sse_decode(deserializer);
         let mut var_motionBlurAngleMilliDegrees = <i32>::sse_decode(deserializer);
         let mut var_effectStack = <Vec<u8>>::sse_decode(deserializer);
         let mut var_updateEffectStack = <bool>::sse_decode(deserializer);
@@ -9342,6 +9345,9 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
             grain_amount_basis_points: var_grainAmountBasisPoints,
             grain_size_hundredths: var_grainSizeHundredths,
             update_grain: var_updateGrain,
+            shadow_lift_basis_points: var_shadowLiftBasisPoints,
+            highlight_recover_basis_points: var_highlightRecoverBasisPoints,
+            update_shadow_highlight: var_updateShadowHighlight,
             motion_blur_angle_milli_degrees: var_motionBlurAngleMilliDegrees,
             effect_stack: var_effectStack,
             update_effect_stack: var_updateEffectStack,
@@ -12408,6 +12414,11 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineVisualS
             self.grain_amount_basis_points.into_into_dart().into_dart(),
             self.grain_size_hundredths.into_into_dart().into_dart(),
             self.update_grain.into_into_dart().into_dart(),
+            self.shadow_lift_basis_points.into_into_dart().into_dart(),
+            self.highlight_recover_basis_points
+                .into_into_dart()
+                .into_dart(),
+            self.update_shadow_highlight.into_into_dart().into_dart(),
             self.motion_blur_angle_milli_degrees
                 .into_into_dart()
                 .into_dart(),
@@ -14596,6 +14607,9 @@ impl SseEncode for crate::api::views::ProjectTimelineVisualSettingsView {
         <u16>::sse_encode(self.grain_amount_basis_points, serializer);
         <u8>::sse_encode(self.grain_size_hundredths, serializer);
         <bool>::sse_encode(self.update_grain, serializer);
+        <u16>::sse_encode(self.shadow_lift_basis_points, serializer);
+        <u16>::sse_encode(self.highlight_recover_basis_points, serializer);
+        <bool>::sse_encode(self.update_shadow_highlight, serializer);
         <i32>::sse_encode(self.motion_blur_angle_milli_degrees, serializer);
         <Vec<u8>>::sse_encode(self.effect_stack, serializer);
         <bool>::sse_encode(self.update_effect_stack, serializer);

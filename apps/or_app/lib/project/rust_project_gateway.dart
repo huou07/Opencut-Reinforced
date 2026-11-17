@@ -561,6 +561,8 @@ class RustProjectGateway implements ProjectGateway {
         glowAmountBasisPoints: settings.glowAmountBasisPoints,
         grainAmountBasisPoints: settings.grainAmountBasisPoints,
         grainSizeHundredths: settings.grainSizeHundredths,
+        shadowLiftBasisPoints: settings.shadowLiftBasisPoints,
+        highlightRecoverBasisPoints: settings.highlightRecoverBasisPoints,
         bypassedEffects: settings.effectBypassedMask,
         effectStack: Uint8List.fromList(settings.effectStack),
         updateEffectStack: settings.updateEffectStack,
@@ -685,6 +687,11 @@ class RustProjectGateway implements ProjectGateway {
         grainSizeHundredths: settings.grainSizeHundredths,
         updateGrain: settings.modifiedEffects.contains(
           ProjectTimelineEffectKind.grain,
+        ),
+        shadowLiftBasisPoints: settings.shadowLiftBasisPoints,
+        highlightRecoverBasisPoints: settings.highlightRecoverBasisPoints,
+        updateShadowHighlight: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.shadowHighlight,
         ),
         updateExposure: settings.modifiedEffects.contains(
           ProjectTimelineEffectKind.exposure,

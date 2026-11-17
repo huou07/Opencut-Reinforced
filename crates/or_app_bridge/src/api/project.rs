@@ -2438,6 +2438,8 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
     let mut glow_amount_basis_points = 0;
     let mut grain_amount_basis_points = 0;
     let mut grain_size_hundredths = 8;
+    let mut shadow_lift_basis_points = 0;
+    let mut highlight_recover_basis_points = 0;
     for effect in &settings.effects {
         match *effect {
             EffectReference::Brightness { amount_milli } => {
@@ -2496,6 +2498,13 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
             } => {
                 grain_amount_basis_points = amount_basis_points;
                 grain_size_hundredths = size_hundredths;
+            }
+            EffectReference::ShadowHighlight {
+                lift_basis_points,
+                recover_basis_points,
+            } => {
+                shadow_lift_basis_points = lift_basis_points;
+                highlight_recover_basis_points = recover_basis_points;
             }
         }
     }
@@ -2596,6 +2605,9 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
         grain_amount_basis_points,
         grain_size_hundredths,
         update_grain: false,
+        shadow_lift_basis_points,
+        highlight_recover_basis_points,
+        update_shadow_highlight: false,
         motion_blur_angle_milli_degrees,
         effect_stack: settings
             .effects
@@ -2786,6 +2798,7 @@ fn effect_kind_code(effect: EffectReference) -> u8 {
         EffectReference::ZoomBlur { .. } => 15,
         EffectReference::Glow { .. } => 16,
         EffectReference::Grain { .. } => 17,
+        EffectReference::ShadowHighlight { .. } => 18,
     }
 }
 
@@ -2876,6 +2889,14 @@ fn effect_from_view(
             amount_basis_points: settings.grain_amount_basis_points,
             size_hundredths: settings.grain_size_hundredths,
         }),
+        18 if settings.shadow_lift_basis_points != 0
+            || settings.highlight_recover_basis_points != 0 =>
+        {
+            Some(EffectReference::ShadowHighlight {
+                lift_basis_points: settings.shadow_lift_basis_points,
+                recover_basis_points: settings.highlight_recover_basis_points,
+            })
+        }
         _ => None,
     }
 }

@@ -166,6 +166,16 @@ fn entry_view(entry: EffectCatalogEntry) -> EffectCatalogEntryView {
         Some(or_core::EffectReference::ZoomBlur {
             amount_basis_points,
         }) => (Some(i32::from(amount_basis_points)), None, None),
+        // The pair reads back through `from_wire_values` as (amount, radius), the
+        // same two slots every other two-value effect uses.
+        Some(or_core::EffectReference::ShadowHighlight {
+            lift_basis_points,
+            recover_basis_points,
+        }) => (
+            Some(i32::from(lift_basis_points)),
+            Some(u32::from(recover_basis_points)),
+            None,
+        ),
         Some(or_core::EffectReference::Glow {
             radius_milli,
             amount_basis_points,
@@ -426,6 +436,14 @@ pub(crate) fn effect_values(
         or_core::EffectReference::ZoomBlur {
             amount_basis_points,
         } => (Some(i32::from(amount_basis_points)), None, None),
+        or_core::EffectReference::ShadowHighlight {
+            lift_basis_points,
+            recover_basis_points,
+        } => (
+            Some(i32::from(lift_basis_points)),
+            Some(u32::from(recover_basis_points)),
+            None,
+        ),
         or_core::EffectReference::Glow {
             radius_milli,
             amount_basis_points,

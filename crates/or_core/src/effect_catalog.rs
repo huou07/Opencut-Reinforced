@@ -354,6 +354,27 @@ fn effect_entries() -> Vec<EffectCatalogEntry> {
             "Adds a fine grain that is the same in preview and export, for a film texture.",
             &["grain", "noise", "film", "texture", "analogue", "dirt"],
         ),
+        entry_for_effect(
+            EffectReference::ShadowHighlight {
+                lift_basis_points: 4_000,
+                recover_basis_points: 3_000,
+            },
+            "Shadow and highlight",
+            EffectCategory::Colour,
+            "Lifts detail out of the shadows and rolls off clipped highlights, rather than raising the whole exposure.",
+            &[
+                "shadow",
+                "shadows",
+                "highlight",
+                "highlights",
+                "recover",
+                "lift",
+                "tone",
+                "lowlight",
+                "dark",
+                "exposure",
+            ],
+        ),
     ]
 }
 
@@ -490,6 +511,10 @@ mod tests {
             EffectReference::Grain {
                 amount_basis_points: 1,
                 size_hundredths: 1,
+            },
+            EffectReference::ShadowHighlight {
+                lift_basis_points: 1,
+                recover_basis_points: 1,
             },
             EffectReference::MotionBlur {
                 distance_milli: 1,

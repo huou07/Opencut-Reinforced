@@ -994,6 +994,8 @@ class ProjectTimelineVisualSettings {
     this.glowAmountBasisPoints = 0,
     this.grainAmountBasisPoints = 0,
     this.grainSizeHundredths = 2,
+    this.shadowLiftBasisPoints = 0,
+    this.highlightRecoverBasisPoints = 0,
     this.transitionIn = ProjectTimelineTransition.none,
     this.transitionInDuration,
     this.transitionOut = ProjectTimelineTransition.none,
@@ -1193,6 +1195,10 @@ class ProjectTimelineVisualSettings {
   final int grainAmountBasisPoints;
   /// How coarse the grain is, in hundredths of the seed step.
   final int grainSizeHundredths;
+  /// How far the shadows are lifted, in basis points of a gamma change.
+  final int shadowLiftBasisPoints;
+  /// How far the highlights are rolled off, in basis points of full recovery.
+  final int highlightRecoverBasisPoints;
 
   /// The clip's own sound, present on a video clip that carries audio. A
   /// visual update that leaves this null does not rewrite the clip's sound.
@@ -1483,6 +1489,7 @@ enum ProjectTimelineEffectKind {
   zoomBlur,
   glow,
   grain,
+  shadowHighlight,
 }
 
 /// How a keyframe hands its value to the next one.

@@ -788,6 +788,10 @@ pub struct ProjectTimelineVisualSettingsView {
     pub grain_amount_basis_points: u16,
     pub grain_size_hundredths: u8,
     pub update_grain: bool,
+    /// Whether the shadows are lifted and the highlights rolled, and how far each.
+    pub shadow_lift_basis_points: u16,
+    pub highlight_recover_basis_points: u16,
+    pub update_shadow_highlight: bool,
     /// Which way the streak runs, in milli-degrees clockwise from the right.
     pub motion_blur_angle_milli_degrees: i32,
     /// The clip's effect stack in evaluation order, as `effect_kind_code` values.

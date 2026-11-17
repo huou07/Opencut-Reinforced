@@ -3301,6 +3301,8 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--grain-amount",
                     "--grain-size",
                     "--zoom-blur",
+                    "--shadow-lift",
+                    "--highlight-recover",
                     "--bypass",
                     "--transition-in",
                     "--transition-out",
@@ -3583,6 +3585,29 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     EffectReference::Sharpen {
                         amount_milli: sharpen_amount.unwrap_or(amount_milli),
                         radius_milli: sharpen_radius.unwrap_or(radius_milli),
+                    },
+                );
+            }
+            // Shadow lift and highlight recovery are one curve with two numbers,
+            // so either flag writes the effect and takes the other from what the
+            // clip already has — the same rule sharpening follows.
+            let shadow_lift = optional_u16(&options, "--shadow-lift", json)?;
+            let highlight_recover = optional_u16(&options, "--highlight-recover", json)?;
+            if shadow_lift.is_some() || highlight_recover.is_some() {
+                let existing = visual.effects.iter().find_map(|effect| match *effect {
+                    EffectReference::ShadowHighlight {
+                        lift_basis_points,
+                        recover_basis_points,
+                    } => Some((lift_basis_points, recover_basis_points)),
+                    _ => None,
+                });
+                let (lift_basis_points, recover_basis_points) = existing.unwrap_or((0, 0));
+                upsert_effect(
+                    &mut visual.effects,
+                    &mut visual.bypassed,
+                    EffectReference::ShadowHighlight {
+                        lift_basis_points: shadow_lift.unwrap_or(lift_basis_points),
+                        recover_basis_points: highlight_recover.unwrap_or(recover_basis_points),
                     },
                 );
             }
@@ -5965,6 +5990,12 @@ fn upsert_effect(effects: &mut Vec<EffectReference>, bypassed: &mut u32, effect:
             amount_basis_points,
             ..
         } => amount_basis_points == 0,
+        // Both amounts at zero is a curve that maps every value to itself, so the
+        // entry would be a button that does nothing.
+        EffectReference::ShadowHighlight {
+            lift_basis_points,
+            recover_basis_points,
+        } => lift_basis_points == 0 && recover_basis_points == 0,
     };
     let kind = std::mem::discriminant(&effect);
     let existing = effects

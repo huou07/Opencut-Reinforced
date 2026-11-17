@@ -137,6 +137,8 @@ int? _pixelsToMilliPixels(String text) {
   'glow_amount' => (0, 100),
   'grain_amount' => (0, 100),
   'grain_size' => (1, 16),
+  'shadow_lift' => (0, 100),
+  'highlight_recover' => (0, 100),
   _ => (-1000, 1000),
 };
 
@@ -613,6 +615,11 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       case 'grain':
         _setFieldText('grain_amount', _percentText(amountMilli));
         _setFieldText('grain_size', '${radiusMilli ?? 2}');
+      case 'shadow_highlight':
+        // The two slots the catalogue reports are the lift and the recovery, in
+        // that order, which is how `from_wire_values` reads them back.
+        _setFieldText('shadow_lift', _percentText(amountMilli));
+        _setFieldText('highlight_recover', _percentText(radiusMilli));
       case 'spin_blur':
         _setFieldText('spin_blur_sweep', _plainNumber((amountMilli ?? 0) / 1000));
       case 'zoom_blur':
@@ -659,6 +666,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     'zoom_blur' => ProjectTimelineEffectKind.zoomBlur,
     'glow' => ProjectTimelineEffectKind.glow,
     'grain' => ProjectTimelineEffectKind.grain,
+    'shadow_highlight' => ProjectTimelineEffectKind.shadowHighlight,
     _ => null,
   };
 
@@ -853,6 +861,12 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       settings.grainAmountBasisPoints,
     );
     _fields['grain_size']!.text = '${settings.grainSizeHundredths}';
+    _fields['shadow_lift']!.text = _basisPercentLabel(
+      settings.shadowLiftBasisPoints,
+    );
+    _fields['highlight_recover']!.text = _basisPercentLabel(
+      settings.highlightRecoverBasisPoints,
+    );
     final mask = settings.mask;
     if (mask != null) {
       _fields['mask_centre_x']!.text = _basisPercentLabel(
@@ -1029,6 +1043,10 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     final grainAmount =
         _basisPercentToBasisPoints(_fields['grain_amount']!.text) ?? 0;
     final grainSize = int.tryParse(_fields['grain_size']!.text.trim());
+    final shadowLift =
+        _basisPercentToBasisPoints(_fields['shadow_lift']!.text) ?? 0;
+    final highlightRecover =
+        _basisPercentToBasisPoints(_fields['highlight_recover']!.text) ?? 0;
     final zoomBlurAmount = _basisPercentToBasisPoints(
       _fields['zoom_blur_amount']!.text,
     )?.clamp(0, _maxZoomBlurBasisPoints);
@@ -1146,6 +1164,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       glowAmountBasisPoints: glowAmount,
       grainAmountBasisPoints: grainAmount,
       grainSizeHundredths: (grainSize ?? 2).clamp(1, 16),
+      shadowLiftBasisPoints: shadowLift,
+      highlightRecoverBasisPoints: highlightRecover,
       transitionIn: ProjectTimelineTransition.values[transitionInKind],
       transitionInDuration: transitionInDuration,
       transitionOut: ProjectTimelineTransition.values[transitionOutKind],
@@ -1966,6 +1986,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
           'zoom_blur_amount' => ProjectTimelineEffectKind.zoomBlur,
           'glow_radius' || 'glow_amount' => ProjectTimelineEffectKind.glow,
           'grain_amount' || 'grain_size' => ProjectTimelineEffectKind.grain,
+          'shadow_lift' || 'highlight_recover' =>
+            ProjectTimelineEffectKind.shadowHighlight,
           _ => null,
         };
         if (effect != null) _modifiedEffects.add(effect);
@@ -3701,6 +3723,15 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                     false,
                     'grain_size',
                     'Grain size',
+                    false,
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  _pair(
+                    'shadow_lift',
+                    'Lift shadows (%)',
+                    false,
+                    'highlight_recover',
+                    'Recover highlights (%)',
                     false,
                   ),
                   const SizedBox(height: OrSpacing.x1),

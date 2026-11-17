@@ -1099,6 +1099,35 @@ pub enum EffectReference {
         /// whole frame onto a point, so the bound is well below that.
         amount_basis_points: u16,
     },
+    /// Lifts crushed shadows and rolls off clipped highlights.
+    ///
+    /// This is **not** exposure and not contrast, and the difference is the point
+    /// of having it:
+    ///
+    /// - Exposure scales every channel by the same factor, so it lifts a
+    ///   correctly-exposed picture and clips the rest.
+    /// - Contrast pushes everything away from the midpoint, so it buries shadows
+    ///   further the moment it opens highlights.
+    /// - This reads each channel's own code value and maps it through a curve
+    ///   that is steep near black, unity in the middle and shallow near white:
+    ///   detail that was recorded in the dark comes up, and a highlight that is
+    ///   nearly clipped is rolled rather than cut off.
+    ///
+    /// The lift is a **gamma** on the low end rather than an offset, because an
+    /// offset on a dark picture turns it grey — it raises the black point and
+    /// leaves every shadow flat. A gamma raises the midtones-in-the-shadows while
+    /// keeping black at black, which is what makes detail appear rather than haze.
+    /// The recovery compresses the top end toward 255 without crossing it, so a
+    /// clipped highlight stays the same colour while a nearly-clipped one regains
+    /// its gradient.
+    ShadowHighlight {
+        /// How far to lift the shadows, in basis points of a 1.0 exponent change:
+        /// 0 does nothing, 10 000 turns the low end into a square root.
+        lift_basis_points: u16,
+        /// How far to roll off the highlights, in basis points of full recovery:
+        /// 0 does nothing, 10 000 compresses the top end so nothing clips.
+        recover_basis_points: u16,
+    },
 }
 
 /// One control an effect exposes, and the range a project will accept for it.
@@ -1213,6 +1242,22 @@ impl EffectReference {
                 max: MAX_ZOOM_BLUR_BASIS_POINTS as i64,
                 unit: "basis_points",
             }],
+            Self::ShadowHighlight { .. } => &[
+                EffectParameterSpec {
+                    name: "lift_basis_points",
+                    label: "Lift shadows",
+                    min: 0,
+                    max: 10_000,
+                    unit: "basis_points",
+                },
+                EffectParameterSpec {
+                    name: "recover_basis_points",
+                    label: "Recover highlights",
+                    min: 0,
+                    max: 10_000,
+                    unit: "basis_points",
+                },
+            ],
             Self::Glow { .. } => &[
                 EffectParameterSpec {
                     name: "radius_milli",
@@ -1307,6 +1352,10 @@ impl EffectReference {
                 radius_milli,
             } => [amount_milli as i64, radius_milli as i64],
             Self::Posterize { levels } => [levels as i64, 0],
+            Self::ShadowHighlight {
+                lift_basis_points,
+                recover_basis_points,
+            } => [lift_basis_points as i64, recover_basis_points as i64],
         }
     }
 
@@ -1369,6 +1418,11 @@ impl EffectReference {
                 radius_milli,
             } => amount_milli != 0 && radius_milli != 0,
             Self::Posterize { levels } => levels < 64,
+            // Both amounts at zero is a curve that maps every value to itself.
+            Self::ShadowHighlight {
+                lift_basis_points,
+                recover_basis_points,
+            } => lift_basis_points != 0 || recover_basis_points != 0,
         }
     }
 
@@ -1444,6 +1498,10 @@ impl EffectReference {
                 amount_basis_points: u16::try_from(amount_milli?).ok()?,
                 size_hundredths: u8::try_from(radius_milli?).ok()?,
             },
+            "shadow_highlight" => Self::ShadowHighlight {
+                lift_basis_points: u16::try_from(amount_milli?).ok()?,
+                recover_basis_points: u16::try_from(radius_milli?).ok()?,
+            },
             _ => return None,
         })
     }
@@ -1467,6 +1525,7 @@ impl EffectReference {
             Self::ZoomBlur { .. } => "zoom_blur",
             Self::Glow { .. } => "glow",
             Self::Grain { .. } => "grain",
+            Self::ShadowHighlight { .. } => "shadow_highlight",
         }
     }
 }
@@ -3907,7 +3966,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(seen.len(), 17, "every effect variant is covered once");
+        assert_eq!(seen.len(), 18, "every effect variant is covered once");
     }
 
     /// A value just outside a spec's range is refused, and the value just inside
@@ -3991,6 +4050,10 @@ mod tests {
                 distance_milli: 12_000,
                 angle_milli_degrees: 45_000,
             },
+            EffectReference::ShadowHighlight {
+                lift_basis_points: 4_000,
+                recover_basis_points: 3_000,
+            },
         ];
         for effect in samples {
             let (amount, radius, levels) = match effect {
@@ -4038,6 +4101,14 @@ mod tests {
                 } => (
                     Some(i32::from(amount_basis_points)),
                     Some(u32::from(size_hundredths)),
+                    None,
+                ),
+                EffectReference::ShadowHighlight {
+                    lift_basis_points,
+                    recover_basis_points,
+                } => (
+                    Some(i32::from(lift_basis_points)),
+                    Some(u32::from(recover_basis_points)),
                     None,
                 ),
                 EffectReference::Contrast { amount_milli }

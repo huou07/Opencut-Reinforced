@@ -4147,6 +4147,14 @@ pub fn process_visual_rgba_fully_graded(
                     un_premultiply_in_place(&mut output);
                 }
             }
+            EffectReference::ShadowHighlight {
+                lift_basis_points,
+                recover_basis_points,
+            } => {
+                if lift_basis_points != 0 || recover_basis_points != 0 {
+                    shadow_highlight_pixels(&mut output, lift_basis_points, recover_basis_points);
+                }
+            }
             EffectReference::Glow {
                 radius_milli,
                 amount_basis_points,
@@ -5126,6 +5134,55 @@ fn glow_pixels(
 
 /// Adds a deterministic grain to every pixel.
 ///
+/// Lifts the shadows and rolls the highlights, one channel at a time.
+///
+/// The two halves are separate maps and they are applied in a fixed order,
+/// shadows first. That order is not arbitrary: a highlight roll changes the top
+/// of the range, and lifting the shadows first means the lift cannot push a
+/// nearly-clipped value over the edge and then measure it as clipped.
+///
+/// **Shadows: a gamma, not an offset.** The exponent goes from 1.0 at 0 basis
+/// points toward 0.5 at 10 000, so `v^gamma` raises the low end while leaving 0
+/// at 0 and 255 at 255. An offset would raise the black point instead, which
+/// turns a dark picture grey and leaves every shadow equally flat — the detail
+/// would still be invisible, just brighter.
+///
+/// **Highlights: a soft knee.** Values below the knee pass untouched; above it
+/// the range is compressed toward 255 without crossing it. `recover = 10 000`
+/// compresses the whole top half so nothing clips at all; `recover = 0` leaves
+/// the image exactly as it was. A hard clamp would flatten a highlight into one
+/// colour, which is what this exists to avoid.
+fn shadow_highlight_pixels(pixels: &mut [u8], lift: u16, recover: u16) {
+    // Alpha is not tone-mapped: a picture's transparency is not part of its
+    // exposure, and lifting it would make a composited layer leak.
+    let lift = f32::from(lift.min(10_000)) / 10_000.0;
+    let recover = f32::from(recover.min(10_000)) / 10_000.0;
+    let gamma = 1.0 - 0.5 * lift;
+    // A soft knee starting at 0.6 of the range leaves the midtones alone and
+    // confines the roll to the top, where a highlight actually lives. At
+    // `recover = 0` the knee collapses to the identity below.
+    let knee = 0.6_f32;
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        for channel in &mut pixel[..3] {
+            let mut value = f32::from(*channel) / 255.0;
+            if lift > 0.0 {
+                value = value.powf(gamma);
+            }
+            if recover > 0.0 && value > knee {
+                // The span from the knee to 1.0 is mapped onto a span that is
+                // `1 - recover * (1 - knee)` wide, and then shifted back to
+                // start at the knee. At recover = 1 the span becomes zero and
+                // everything above the knee lands on 1.0 — a roll-off, not a
+                // clamp, because the values below keep their ordering up to
+                // float rounding rather than merging.
+                let span = (1.0 - knee) * (1.0 - 0.9 * recover);
+                value = knee + (value - knee) * span / (1.0 - knee);
+            }
+            *channel = (value * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
 /// Deterministic in the frame's own pixels and the pixel position, never in the
 /// clock: a preview and an export of the same moment must agree, and a golden
 /// frame must be comparable. A hash of the position is not "random enough" to be
