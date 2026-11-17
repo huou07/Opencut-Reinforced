@@ -14,7 +14,7 @@ below was read from that host's own runner output, not carried over.
 | lane | macOS (M5) | Debian (i5-13500T) | Windows (Core 5 120U) |
 |---|---|---|---|
 | `cargo test --workspace` | 60 binaries, **0 failed** | 60 binaries, **0 failed** | 60 binaries, **0 failed** (`RESULT exit=0`) |
-| `flutter test --no-pub` | **694 passed, 0 skipped** | **689 passed, 5 skipped** | **688 passed, 6 skipped** |
+| `flutter test --no-pub` | **709 passed, 0 skipped** | **704 passed, 5 skipped** | **703 passed, 6 skipped** |
 | `flutter analyze --no-pub` | clean | clean | clean |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 errors | not run | not run |
 | `cargo fmt --all -- --check` | clean | not run | not run |
@@ -25,9 +25,10 @@ below was read from that host's own runner output, not carried over.
 The smaller documentation counts on the other hosts are this page and the handoff
 edit that came after the sync — not missing files.
 
-The Flutter difference is the honest one: **9 lanes skip on Debian and Windows**
-that run on macOS, all `Platform.isMacOS`/`isWindows`/`isLinux` branches. They are
-not lost tests and the count is stable across the last three rounds.
+At `7be2ea5e` the Flutter counts are **709 macOS / 704 Debian (5 skipped) / 703
+Windows (6 skipped)** — the same 6-versus-5 skip difference, and the difference is
+the honest one: those lanes are `Platform.isMacOS`/`isWindows`/`isLinux` branches.
+They are not lost tests, and the gap is stable across the last four rounds.
 
 ## Two failures that were not defects
 
