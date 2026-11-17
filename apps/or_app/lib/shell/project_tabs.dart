@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 
 import '../project/project_gateway.dart';
@@ -45,7 +43,20 @@ class ProjectTab {
   /// What this tab is currently doing, when it is doing something visible.
   final String? activity;
 
-  String get title => name ?? path.split(Platform.pathSeparator).last;
+  /// The tab's label: the project's name once known, else the file's name.
+  ///
+  /// The fallback splits on **both** separators rather than on
+  /// `Platform.pathSeparator`. A path can arrive with either: the Rust session
+  /// file stores what the picker gave it, and a project opened on one platform and
+  /// copied to another keeps its own shape. Splitting on the local separator alone
+  /// meant that on Windows a `/`-separated path was never split at all, so the tab
+  /// showed the whole path — caught by this lane failing on the Windows host only.
+  String get title {
+    final known = name;
+    if (known != null && known.isNotEmpty) return known;
+    final cut = path.lastIndexOf(RegExp(r'[/\\]'));
+    return cut < 0 ? path : path.substring(cut + 1);
+  }
 
   ProjectTab copyWith({
     String? name,

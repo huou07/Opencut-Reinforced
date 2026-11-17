@@ -104,12 +104,34 @@ void main() {
     expect(updated.activeId, tabs.activeId);
   });
 
-  test('a tab with no name falls back to its file name', () {
-    const unnamed = ProjectTab(
-      id: 'x',
-      path: '/projects/some episode.orproj',
-      session: _FakeSession('x'),
-    );
-    expect(unnamed.title, 'some episode.orproj');
-  });
+  test(
+    'a tab with no name falls back to its file name, on either separator',
+    () {
+      // Both shapes appear in practice: a path is whatever the picker produced, and
+      // a project copied between hosts keeps its own separators. Splitting on
+      // `Platform.pathSeparator` alone showed the whole path on Windows for a
+      // `/`-separated one, which is how this lane came to exist.
+      const posix = ProjectTab(
+        id: 'x',
+        path: '/projects/some episode.orproj',
+        session: _FakeSession('x'),
+      );
+      expect(posix.title, 'some episode.orproj');
+
+      const windows = ProjectTab(
+        id: 'y',
+        path: r'C:\Users\hp\projects\another project.orproj',
+        session: _FakeSession('y'),
+      );
+      expect(windows.title, 'another project.orproj');
+
+      // A drive root is a legal path with no separator to split at.
+      const root = ProjectTab(
+        id: 'z',
+        path: 'plain.orproj',
+        session: _FakeSession('z'),
+      );
+      expect(root.title, 'plain.orproj');
+    },
+  );
 }

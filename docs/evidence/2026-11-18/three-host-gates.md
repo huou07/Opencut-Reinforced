@@ -65,6 +65,11 @@ Neither was visible on macOS, and both were mine:
    `#[cfg(unix)]` with the reason written in the source, rather than replaced by a
    `.bat` fake that would test a path the product never takes.
 
+3. **A tab title split on the platform's own separator** — `ed0c8955`'s follow-up.
+   `ProjectTab.title` used `Platform.pathSeparator`, so on Windows a
+   `/`-separated project path was never split and an unnamed tab showed the whole
+   path. `flutter test` on macOS passed; the Windows run failed on that one lane.
+
 ## What is still not verified on all three hosts
 
 - **No GUI journey ran** in this round on any host. Every UI claim in this range is

@@ -90,3 +90,22 @@ dirty`, and it asserts the opposite three ways: no discard prompt, `gateway.open
 
 Gates: `flutter analyze --no-pub` clean; `flutter test --no-pub` **709 passed**
 (15 new); `cargo` gates unaffected by this round's Dart-only change.
+
+## The bug the Windows host found in the tab title
+
+`ProjectTab.title` split the path on `Platform.pathSeparator`. That is correct on
+the host that wrote it and wrong everywhere else: a path can arrive with **either**
+separator — the Rust session file stores what the picker gave it, and a project
+copied between hosts keeps its own shape. On Windows a `/`-separated path was never
+split at all, so a tab whose project had no name yet showed the *whole path* as its
+label.
+
+`flutter test` on macOS passed; the Windows run failed on
+`a tab with no name falls back to its file name` alone. The fix splits on a
+character class (`[/\\]`), needs no `dart:io` import, and the lane now covers three
+shapes: a POSIX path, a Windows path, and a bare file name with no separator at all.
+Proven red by narrowing the class back to `\\` only:
+`Expected: 'some episode.orproj', Actual: '/projects/some episode.orproj'`.
+
+This is the third defect in this mission that only a non-macOS host could see, and
+the second that was a path-separator assumption.
