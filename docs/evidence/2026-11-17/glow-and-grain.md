@@ -108,12 +108,12 @@ it is for.
 | `flutter analyze --no-pub` | clean |
 | `cargo fmt --all -- --check`, `clippy -D warnings` | clean (one `&mut Vec` → `&mut [u8]` from clippy) |
 | `scripts/check-repo.sh` | PASS (1 286 tracked files) |
-| journey `glow-and-grain` | **PASS macOS, Debian**; Windows launched in the interactive session |
+| journey `glow-and-grain` | **PASS macOS, Debian and Windows** (32 steps; the Windows run in the interactive desktop session, `exit=0`) |
 
 ## Limits
 
-- **The Windows journey result is recorded in the round that follows**, not claimed
-  here: it was launched and the round ended before its log was read.
+- **The Windows journey passed** in the interactive session; an earlier SSH attempt
+  would have been session 0, which is why `schtasks` is the only route recorded here.
 - **No export measurement.** The lanes measure pixels through
   `process_visual_rgba`, which is the function an export calls, but no delivered
   file was decoded for this round. The claim is "these kernels produce these pixels
