@@ -139,7 +139,7 @@ Classification:
 
 | Capability | Class | Where | Notes |
 |---|---|---|---|
-| Project, timeline, media, effect, export reads and mutations over the CLI | **EXISTING_GOOD** | `crates/or_cli/src/commands.rs`, `crates/or_cli/src/main.rs` | one verb per operation with `--json`, `commands`/`queries` catalogues, `--attach` through a pointer or descriptor |
+| Project, timeline, media, effect, export reads and mutations over the CLI | **EXISTING_GOOD** | `crates/or_cli/src/commands.rs`, `crates/or_cli/src/main.rs` | one verb per operation with `--json`, `commands`/`queries` catalogues, `--attach` through a pointer or descriptor. A nested verb answers `--help` with its own usage line, selected from the one static block by whole-word prefix (`help_lines_for`), and a verb the CLI does not have exits 2 rather than printing every other verb (`docs/evidence/2026-11-17/verb-help.md`) |
 | MCP server for external agents | **EXISTING_GOOD** | `crates/or_cli/src/mcp.rs` | **three tools**: `project_status`, `timeline_overview`, `run_cli`. Every other tool was a wrapper around exactly one CLI verb and was removed |
 | MCP/CLI capability matrix | **EXISTING_GOOD** | `docs/features/assistant.md` § "three tools"; `docs/evidence/2026-11-17/mcp-dedup.md` | the rule, every removed tool with the verb that replaces it, and the two capabilities that survive because the CLI cannot express them |
 

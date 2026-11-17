@@ -18,6 +18,35 @@ fn main() -> ExitCode {
             }
         };
     }
+    // A bare `--help` is the whole CLI's help and is handled by `run_bootstrap`.
+    // This block is only for a verb path, so the empty path must fall through
+    // rather than answer "no help for `or `".
+    if args.len() > 1
+        && args
+            .iter()
+            .any(|argument| is(argument, "--help") || is(argument, "-h"))
+    {
+        let path: Vec<String> = args
+            .iter()
+            .filter(|argument| !is(argument, "--help") && !is(argument, "-h"))
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect();
+        return match help_lines_for(&path) {
+            Some(answer) => {
+                println!("{answer}");
+                ExitCode::SUCCESS
+            }
+            None => {
+                // A verb with no usage line is a verb the CLI does not have, and
+                // saying so is more useful than printing the whole block.
+                eprintln!(
+                    "no help for `or {}`\n\nRun `or --help` for every verb.",
+                    path.join(" ")
+                );
+                ExitCode::from(2)
+            }
+        };
+    }
     if args
         .first()
         .is_some_and(|argument| is_semantic_command(argument))
@@ -474,6 +503,45 @@ picture beneath it instead of drawing one: everything below it composites, that
 picture takes the clip's effects, curves, wheels and lookup table, and the graded
 picture becomes the backdrop for everything above; --adjustment false turns it
 back into a layer with its own picture."
+}
+
+/// The usage lines that describe one verb path, for `--help` on a nested verb.
+///
+/// The whole CLI's usage is one static block; asking for help on a verb means
+/// selecting the lines that start with that verb's path. Doing it by prefix keeps
+/// the help and the block in one place, so a verb whose line is edited cannot be
+/// documented twice — and a verb with no line returns `None`, which the caller
+/// reports as "no help" rather than printing the whole block as if it answered.
+///
+/// Matching is by **whole word**, not by raw prefix: `timeline set-clip-audio`
+/// must not answer for `timeline set-clip-audios`, and `export` must not swallow
+/// `export start`'s line when the person asked about a verb that does not exist.
+fn help_lines_for(path: &[String]) -> Option<String> {
+    if path.is_empty() {
+        return None;
+    }
+    let wanted = format!("or {}", path.join(" "));
+    let lines: Vec<&str> = usage()
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim_start();
+            let Some(rest) = trimmed.strip_prefix(&wanted) else {
+                return false;
+            };
+            // The next character decides whether this line is the verb itself, a
+            // longer verb that shares the prefix, or a flag description.
+            rest.starts_with(' ')
+                || rest.starts_with('|')
+                || rest.starts_with('>')
+                || rest.is_empty()
+        })
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let mut answer = lines.join("\n");
+    answer.push_str("\n\nRun `or --help` for every verb.");
+    Some(answer)
 }
 
 fn is_semantic_command(value: &OsStr) -> bool {

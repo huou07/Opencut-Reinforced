@@ -91,6 +91,12 @@ three for that reason, and the surface an agent reads (`tools/or commands`,
 `or --help`) is the same surface the app uses, so a verb cannot exist in one
 description and not the other.
 
+A nested verb answers `--help` with its own usage line —
+`or timeline insert-clip --help` prints that verb's flags, not the whole block.
+The line is selected from the same static usage block by whole-word prefix, so
+there is no second table to keep in step, and a verb the CLI does not have says
+`no help for `or …`` and exits 2 rather than dumping every other verb.
+
 `run_cli` refuses to pass `--attach` or `--json`, because it adds both: a caller
 that supplied its own could attach somewhere else than the session it is talking
 to. The server attaches through the *pointer* when it was started with

@@ -62,3 +62,86 @@ fn help_and_invalid_input_have_expected_exit_behavior() {
     assert!(!invalid_option.status.success());
     assert!(!String::from_utf8_lossy(&invalid_option.stderr).contains("panicked"));
 }
+
+/// A nested verb answers `--help` with its own usage line.
+///
+/// The mission asks for help on every nested verb, and this was missing: a verb
+/// path with `--help` was parsed as an option by whatever verb it belonged to and
+/// answered `unknown option: --help`. The line comes from the same static block
+/// `or --help` prints, so a verb cannot be documented twice.
+#[test]
+fn a_nested_verb_answers_help_with_its_own_line() {
+    for (path, expected) in [
+        (
+            vec!["timeline", "insert-clip", "--help"],
+            "or timeline insert-clip --project",
+        ),
+        (
+            vec!["workspace", "group", "--help"],
+            "or workspace group --root",
+        ),
+        (
+            vec!["export", "start", "--help"],
+            "or export start --attach",
+        ),
+        (vec!["timeline", "set-clip-audio", "--help"], "--hum-hz"),
+        (vec!["media", "add", "--help"], "or media add --project"),
+    ] {
+        let output = run(&path);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "{path:?} was refused: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            stdout.contains(expected),
+            "{path:?} must describe itself, got:\n{stdout}"
+        );
+        // The point of a verb-scoped help is that it is scoped: the answer must
+        // not be the whole CLI block.
+        //
+        // The sentinel must be a line that appears LITERALLY in the block. Two
+        // earlier drafts were vacuous for this reason: "or recovery apply" and
+        // "or motion validate" both appear nowhere, because the block writes
+        // them as "or recovery <status|apply|discard>" and
+        // "or motion <validate|inspect>". `or media clean-audio` is spelled out.
+        assert!(
+            !stdout.contains("or media clean-audio"),
+            "{path:?} printed the whole usage block instead of its own verbs"
+        );
+    }
+}
+
+/// A verb that does not exist says so instead of printing the whole block.
+#[test]
+fn help_for_a_verb_the_cli_does_not_have_is_refused() {
+    let output = run(&["timeline", "frobnicate", "--help"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("no help for `or timeline frobnicate`"),
+        "the refusal must name the path: {stderr}"
+    );
+    assert!(
+        !stderr.contains("or media clean-audio"),
+        "a missing verb must not print every other verb"
+    );
+}
+
+/// A group's help lists every verb under it, because that is what a person
+/// asking about `or export --help` wants.
+#[test]
+fn help_for_a_group_lists_its_verbs() {
+    let output = run(&["export", "--help"]);
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for verb in [
+        "or export formats",
+        "or export start",
+        "or export status",
+        "or export cancel",
+    ] {
+        assert!(stdout.contains(verb), "`or export --help` must list {verb}");
+    }
+}
