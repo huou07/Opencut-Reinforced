@@ -4399,32 +4399,48 @@ class _AppShellState extends State<AppShell> {
                       }),
                     ),
                 ],
-                const ExportDialogSection('Resolution'),
-                DropdownButtonFormField<int?>(
-                  key: const ValueKey('export-resolution'),
-                  initialValue: shortSide,
-                  hint: const Text('Match project'),
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    border: OutlineInputBorder(),
+                // A stem renders no frames, so resolution and the encoder row
+                // below would be describing work that will not happen. They are
+                // replaced by the one fact the file will carry.
+                if (!selected.writesVideo) ...[
+                  const ExportDialogSection('Audio'),
+                  Text(
+                    '48 kHz stereo, 16-bit PCM. No picture is rendered, so this '
+                    'finishes far sooner than a video export of the same timeline.',
+                    key: const ValueKey('export-stem-note'),
+                    style: const TextStyle(
+                      color: OrColors.textSecondary,
+                      fontSize: OrType.metadataSize,
+                    ),
                   ),
-                  items: [
-                    for (final option in exportResolutions)
-                      DropdownMenuItem<int?>(
-                        key: ValueKey(
-                          'export-resolution-${option.$1 ?? 'project'}',
+                ] else ...[
+                  const ExportDialogSection('Resolution'),
+                  DropdownButtonFormField<int?>(
+                    key: const ValueKey('export-resolution'),
+                    initialValue: shortSide,
+                    hint: const Text('Match project'),
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      for (final option in exportResolutions)
+                        DropdownMenuItem<int?>(
+                          key: ValueKey(
+                            'export-resolution-${option.$1 ?? 'project'}',
+                          ),
+                          value: option.$1,
+                          child: Text(option.$2),
                         ),
-                        value: option.$1,
-                        child: Text(option.$2),
-                      ),
-                  ],
-                  onChanged: (value) => setDialogState(() {
-                    shortSide = value;
-                    intent = null;
-                  }),
-                ),
-                if (performance != null) ...[
+                    ],
+                    onChanged: (value) => setDialogState(() {
+                      shortSide = value;
+                      intent = null;
+                    }),
+                  ),
+                ],
+                if (performance != null && selected.writesVideo) ...[
                   const ExportDialogSection('Encoder'),
                   Text(
                     _exportEncoderLine(settings, planFor('automatic')),
@@ -6721,7 +6737,7 @@ void _journeyTrace(String message) {
 /// It is a shortcut over one model, not a second set of options: every value it
 /// produces is one the advanced rows can also produce, and editing an advanced
 /// row simply clears the intent.
-enum _ExportIntent { share, smaller, best, lossless }
+enum _ExportIntent { share, smaller, best, lossless, audio }
 
 extension on _ExportIntent {
   String title(ExportProfile platformDefault) => switch (this) {
@@ -6729,6 +6745,7 @@ extension on _ExportIntent {
     _ExportIntent.smaller => 'Smaller file',
     _ExportIntent.best => 'Highest quality',
     _ExportIntent.lossless => 'Keep every pixel',
+    _ExportIntent.audio => 'Audio only',
   };
 
   /// The copy names the real container and the limitation a beginner will hit,
@@ -6744,6 +6761,7 @@ extension on _ExportIntent {
       'MP4 at the project resolution. Largest widely playable file.',
     _ExportIntent.lossless =>
       'Matroska with lossless video. Very large; for archiving or re-editing.',
+    _ExportIntent.audio => 'A WAV of the mix, 48 kHz stereo. No picture is rendered, so it takes a fraction of the time.',
   };
 }
 
@@ -6768,6 +6786,13 @@ extension on _ExportIntent {
   ),
   _ExportIntent.lossless => (
     profile: ExportProfile.matroskaFfv1PcmS16le,
+    quality: ExportQuality.quality,
+    shortSide: null,
+  ),
+  // A stem has no picture, so no resolution applies and the quality ladder is
+  // not offered; the profile itself carries the whole choice.
+  _ExportIntent.audio => (
+    profile: ExportProfile.wavPcmS16le,
     quality: ExportQuality.quality,
     shortSide: null,
   ),
@@ -6798,6 +6823,12 @@ String _exportSummary(
   ExportQuality quality,
   int? shortSide,
 ) {
+  // A stem states the one thing it is: asking for a resolution it will not
+  // render, or calling a fixed PCM format "lossless", would be describing work
+  // that does not happen.
+  if (!profile.writesVideo) {
+    return '${profile.label} · 48 kHz stereo · no picture rendered';
+  }
   final size = shortSide == null ? 'project resolution' : '${shortSide}p';
   final rate = profile.hasQualityChoice
       ? (quality == ExportQuality.quality

@@ -48,7 +48,11 @@ void main() {
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('export-capability-mkv')), findsOneWidget);
-    expect(find.text('Ready'), findsNWidgets(3));
+    // Four rows: MP4, WebM, Matroska and the audio-only WAV. The stem needs
+    // only a PCM encoder, which every packaged build carries, so it is Ready
+    // on a host where a video profile might not be.
+    expect(find.byKey(const ValueKey('export-capability-wav')), findsOneWidget);
+    expect(find.text('Ready'), findsNWidgets(4));
     expect(
       find.byKey(const ValueKey('export-capability-summary')),
       findsOneWidget,
@@ -70,7 +74,8 @@ void main() {
     );
 
     expect(find.text('Unavailable'), findsOneWidget);
-    expect(find.text('Ready'), findsNWidgets(2));
+    // WebM, Matroska and WAV: only MP4 is missing on this build.
+    expect(find.text('Ready'), findsNWidgets(3));
     expect(
       find.byKey(const ValueKey('export-capability-caveat')),
       findsOneWidget,

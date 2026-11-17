@@ -23,6 +23,14 @@ enum ExportProfile {
     label: 'Matroska lossless',
     description:
         'Lossless video and uncompressed audio. Files are much larger.',
+  ),
+  wavPcmS16le(
+    wireName: 'wav_pcm_s16le',
+    extension: 'wav',
+    mimeType: 'audio/wav',
+    label: 'WAV audio',
+    description:
+        'The sound on its own: 48 kHz stereo, no picture rendered at all.',
   );
 
   const ExportProfile({
@@ -40,7 +48,15 @@ enum ExportProfile {
   final String description;
 
   /// Whether the profile has a rate control the quality preference can trade.
-  bool get hasQualityChoice => this != ExportProfile.matroskaFfv1PcmS16le;
+  bool get hasQualityChoice =>
+      this != ExportProfile.matroskaFfv1PcmS16le &&
+      this != ExportProfile.wavPcmS16le;
+
+  /// Whether this profile writes a picture.
+  ///
+  /// A stem renders no frames, so a dialog that asks for a resolution and a
+  /// frame rate is asking about work this profile will not do.
+  bool get writesVideo => this != ExportProfile.wavPcmS16le;
 
   /// Every profile is offered on every desktop platform.
   ///
@@ -50,6 +66,13 @@ enum ExportProfile {
   /// Windows), so hiding the format would remove a feature the product can
   /// deliver.
   static List<ExportProfile> get available => values;
+
+  /// The profiles a person picks from: everything the build can write.
+  ///
+  /// WAV is always offered because the packaged FFmpeg always carries
+  /// `pcm_s16le` — there is no hardware dependency and no rate control, so it
+  /// has nothing that can fail to open.
+  static List<ExportProfile> get offered => values;
 
   /// The profile a new export starts on.
   ///

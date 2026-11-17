@@ -8516,12 +8516,52 @@ void main() {
 
     expect(find.byKey(const ValueKey('export-resolution')), findsOneWidget);
     expect(find.text('Matroska lossless'), findsOneWidget);
+    // The format list grew with the audio-only profile, so the tile is below
+    // the fold. Scrolling to it first is what a person does; tapping an
+    // off-screen tile logs a "would not hit test" warning and does nothing.
+    await tester.ensureVisible(find.text('Matroska lossless'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Matroska lossless'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Continue'));
     await tester.pump();
     await tester.pump();
     expect(picker.lastExportProfile, ExportProfile.matroskaFfv1PcmS16le);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the audio-only choice exports a stem and asks nothing it will '
+      'not render', (tester) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/stem.orproj'
+      ..exportPath = '/tmp/stem.wav';
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      editorSettingsStore: _editorSettings(simpleMode: true),
+    );
+    await _createProject(tester, 'Stem');
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey('export-intent-audio')),
+      warnIfMissed: false,
+    );
+    await tester.pumpAndSettle();
+    // A stem renders no picture, so the summary states the format rather than a
+    // resolution it will never render.
+    expect(
+      find.text('WAV audio · 48 kHz stereo · no picture rendered'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Continue'));
+    await tester.pump();
+    await tester.pump();
+    expect(picker.lastExportProfile, ExportProfile.wavPcmS16le);
     expect(tester.takeException(), isNull);
   });
 

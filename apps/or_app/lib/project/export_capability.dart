@@ -49,6 +49,10 @@ class ExportCapability {
     ExportProfile.mp4H264Aac => mp4Available,
     ExportProfile.webmVp9Opus => webmAvailable,
     ExportProfile.matroskaFfv1PcmS16le => losslessAvailable,
+    // A stem needs one PCM encoder, which every packaged build carries. There
+    // is no hardware path and no rate control, so nothing here can fail to
+    // open on a host where a video export would.
+    ExportProfile.wavPcmS16le => true,
   };
 
   /// True when the build has no lossy delivery format and only lossless works.
@@ -104,6 +108,7 @@ class ExportCapability {
   static ExportProfile _profileFromWire(String wire) => switch (wire) {
     'webm_vp9_opus' => ExportProfile.webmVp9Opus,
     'matroska_ffv1_pcm_s16le' => ExportProfile.matroskaFfv1PcmS16le,
+    'wav_pcm_s16le' => ExportProfile.wavPcmS16le,
     _ => ExportProfile.mp4H264Aac,
   };
 }

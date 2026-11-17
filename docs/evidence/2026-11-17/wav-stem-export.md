@@ -89,5 +89,8 @@ been asserting on a field that is empty by design.
 - **No other audio formats.** FLAC and MP3 encoders are not in this FFmpeg build
   (`or export formats` reports what is), so offering them would be offering an
   export that fails at the encoder.
-- **No stem-duration UI.** The dialog still asks for a resolution, which a stem
-  ignores. That is a UI gap, recorded rather than hidden.
+- **The dialog's simple mode is where it lives.** A stem is the fifth "What is
+  this for?" choice and hides the resolution and encoder rows; advanced mode
+  lists it among the formats with the same behaviour. It was not in either before
+  the follow-up commit, and the check is `ExportProfile.writesVideo` on both
+  sides rather than a second condition that could disagree.

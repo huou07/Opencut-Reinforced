@@ -55,7 +55,12 @@ audio inside a video. `ExportProfile::writes_video()` and `extension()` exist so
 caller asks rather than matching on variants.
 
 Selected by extension (`--destination x.wav`) or by name (`--profile wav`, aliases
-`wav_pcm_s16le` and `audio`). The Export dialog does not offer it yet.
+`wav_pcm_s16le` and `audio`), or from the Export dialog's **Audio only** choice.
+The dialog drops the resolution and encoder rows for a stem — it renders no
+frames, so a resolution dropdown and an encoder line would be describing work
+that will not happen — and replaces them with the format the file will carry.
+`ExportProfile.writesVideo` is the single answer both the dialog and the summary
+read, so a new profile cannot be half-handled.
 
 ### Small canvases and the Media Foundation floor
 
