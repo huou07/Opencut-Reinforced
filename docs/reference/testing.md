@@ -1,6 +1,6 @@
 # Test Inventory and Strategy
 
-Last reviewed: 2026-11-16
+Last reviewed: 2026-11-17
 
 Scope: which layer proves which contract, and where the existing suites live.
 Phase-by-phase historical coverage records are in `docs/archive/legacy/TESTING.md`.
@@ -28,15 +28,15 @@ Phase-by-phase historical coverage records are in `docs/archive/legacy/TESTING.m
 
 ## Why the Flutter count differs per host
 
-All three hosts discover the same 675 tests. What differs is how many of them
+All three hosts discover the same 685 tests. What differs is how many of them
 skip, and the reason is host privilege, not lost assertions. Measured
 2026-11-15 by running the lane on each host and reading its own skip lines:
 
 | Host | Discovered | Passed | Skipped | Why |
 |---|---|---|---|---|
-| macOS | 675 | 675 | 0 | — |
-| Debian | 675 | 670 | 5 | the macOS-only file picker and `say` tests |
-| Windows | 675 | 669 | 6 | those five, plus one that needs a privilege Windows withheld — Developer Mode is now present, so the symlink trio runs |
+| macOS | 685 | 685 | 0 | — |
+| Debian | 685 | 680 | 5 | the macOS-only file picker and `say` tests |
+| Windows | 685 | 679 | 6 | those five, plus one that needs a privilege Windows withheld — Developer Mode is now present, so the symlink trio runs |
 
 The five platform skips:
 
@@ -74,9 +74,13 @@ each host and diffing the sets, not by comparing totals:
 
 | Host | Tests discovered | Passed | Ignored | Source files absent |
 |---|---|---|---|---|
-| macOS | 1 255 | 1 220 | 35 | — |
-| Debian | 1 254 | 1 219 | 35 | 1 Debian-only descriptor test; 2 macOS-only socket-path tests |
-| Windows | 1 234 | 1 199 | 35 | 23 Unix-only tests, 2 Windows-only tests |
+| macOS | 1 310 | 1 275 | 35 | — |
+| Debian | 1 309 | 1 274 | 35 | 1 Debian-only descriptor test; 2 macOS-only socket-path tests |
+| Windows | 1 289 | 1 254 | 35 | 23 Unix-only tests, 2 Windows-only tests |
+
+Measured at `02840f67` on all three hosts by reading each run's own `test result:`
+lines (not by trusting one host's total), after the loudness round added 9 lanes and
+the glow/grain round added 7.
 
 Every host discovers 33 ignored tests, so the ignored set is identical and the
 whole difference is in what is compiled at all. (This table is re-taken at each
