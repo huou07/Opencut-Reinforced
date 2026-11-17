@@ -425,6 +425,12 @@ fn run_project(args: &[OsString], json: bool) -> Result<String, CliError> {
             let name = required_name(&options, "--name", json)?;
             headless_create(&path, name, json)
         }
+        "audit" => {
+            let options = Options::parse(&args[1..], &["--file", "--baseline"], &[], json)?;
+            let path = required_path(&options, "--file", json)?;
+            let baseline = options.value("--baseline").map(PathBuf::from);
+            headless_audit(&path, baseline.as_deref(), json)
+        }
         "summary" => {
             let options = Options::parse(&args[1..], &["--file", "--attach"], &[], json)?;
             let (path, attached) = project_path(&options, json)?;
@@ -8123,6 +8129,71 @@ fn headless_create(path: &Path, name: String, json: bool) -> Result<String, CliE
     }
     ProjectFileSession::create_new(path, name).map_err(|error| CliError::file(error, json))?;
     headless_summary(path, json)
+}
+
+/// What this project would render, and whether that moved.
+///
+/// The snapshot resolves every field the file omits against this build's
+/// defaults, which is the one thing a project file cannot answer: two builds can
+/// read the same bytes and produce different pixels because a default moved. With
+/// `--baseline` it reports which clips differ, so an upgrade can be told in clip
+/// ids rather than "the output looks different".
+fn headless_audit(path: &Path, baseline: Option<&Path>, json: bool) -> Result<String, CliError> {
+    let session = ProjectFileSession::open(path).map_err(|error| CliError::file(error, json))?;
+    let snapshot = or_core::RenderSnapshot::of(session.session().project());
+
+    let differences = match baseline {
+        None => None,
+        Some(baseline) => {
+            let text =
+                std::fs::read_to_string(baseline).map_err(|error| CliError::io(error, json))?;
+            let previous: or_core::RenderSnapshot =
+                serde_json::from_str(&text).map_err(|error| {
+                    CliError::usage(json, format!("--baseline could not be read: {error}"))
+                })?;
+            Some(snapshot.differences(&previous))
+        }
+    };
+
+    if json {
+        let mut payload = serde_json::to_value(&snapshot)
+            .map_err(|error| CliError::usage(json, error.to_string()))?;
+        if let Some(differences) = &differences {
+            payload["baseline"] = json!({
+                "clips": differences.len(),
+                "differences": differences,
+            });
+        }
+        return Ok(json_string(payload));
+    }
+
+    let mut lines = vec![format!(
+        "{} clip(s) resolve to {}",
+        snapshot.clips.len(),
+        snapshot.digest
+    )];
+    match &differences {
+        None => lines.push(
+            "pass --baseline SNAPSHOT.json to see whether an upgrade changed any of them"
+                .to_owned(),
+        ),
+        Some(differences) if differences.is_empty() => {
+            lines.push("this build would render the same settings as the baseline".to_owned());
+        }
+        Some(differences) => {
+            lines.push(format!(
+                "{} clip(s) would render differently:",
+                differences.len()
+            ));
+            for difference in differences {
+                lines.push(format!(
+                    "  {} ({}) at track {} clip {}",
+                    difference.clip_id, difference.kind, difference.track, difference.clip
+                ));
+            }
+        }
+    }
+    Ok(lines.join("\n"))
 }
 
 fn headless_summary(path: &Path, json: bool) -> Result<String, CliError> {

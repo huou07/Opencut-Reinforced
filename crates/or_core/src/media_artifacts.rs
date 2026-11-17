@@ -2150,8 +2150,15 @@ fn main() {
         let malformed_path = directory.media("malformed-proxy path with spaces-媒体.mkv", b"bad");
         directory.output("proxy-output", b"\x1a\x45\xdf\xa3valid synthetic proxy");
         directory.output("proxy-malformed-output", b"not a Matroska container");
+        // Five seconds, not one, and the reason is a real flake this lane caused in
+        // a full-workspace run: the growing stub writes 4 KiB *after* it is spawned
+        // and while the timeout clock is already running, so on a loaded machine
+        // the process could still be starting when the one-second budget expired —
+        // and the lane reported GenerationTimeout for a run that should have
+        // reported OutputTooLarge. Both cases are still separated by what the stub
+        // does (one writes and sleeps, one only sleeps), not by how fast it starts.
         let limits = GenerationLimits {
-            proxy_timeout_override: Some(Duration::from_secs(1)),
+            proxy_timeout_override: Some(Duration::from_secs(5)),
             ..TEST_LIMITS
         };
         let service = service(&directory, limits, 4, 8, 8, 1024 * 1024, 128);

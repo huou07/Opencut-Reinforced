@@ -239,3 +239,242 @@ fn credits_are_derived_from_the_assets_a_project_names() {
         "the refusal must name the asset"
     );
 }
+
+/// A scratch directory for the audit lanes.
+struct AuditScratch(std::path::PathBuf);
+
+impl AuditScratch {
+    fn new(label: &str) -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "or-audit-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&path).expect("scratch directory");
+        Self(path)
+    }
+}
+
+impl Drop for AuditScratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A one-second 48 kHz stereo WAV, written by hand so the lane needs no fixture.
+fn write_audit_wav(path: &std::path::Path, seconds: u32) {
+    let rate = 48_000u32;
+    let frames = rate * seconds;
+    let data_bytes = frames * 4;
+    let mut bytes = Vec::with_capacity(44 + data_bytes as usize);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&rate.to_le_bytes());
+    bytes.extend_from_slice(&(rate * 4).to_le_bytes());
+    bytes.extend_from_slice(&4u16.to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_bytes.to_le_bytes());
+    for frame in 0..frames {
+        let value = ((frame as f32 / rate as f32) * 440.0 * std::f32::consts::TAU)
+            .sin()
+            .mul_add(0.2, 0.0);
+        let sample = (value * f32::from(i16::MAX)) as i16;
+        bytes.extend_from_slice(&sample.to_le_bytes());
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    std::fs::write(path, bytes).expect("write wav");
+}
+
+/// The audit resolves the fields a project file leaves out.
+///
+/// This is the one question a project file cannot answer: two builds read the same
+/// bytes and a moved default changes the picture. The digest is over the
+/// *effective* settings, so it moves when the meaning of "nothing here" moves.
+#[test]
+fn the_project_audit_reports_a_digest_per_clip_and_for_the_whole_project() {
+    let directory = AuditScratch::new("digest");
+    let project = directory.0.join("audit.orproj");
+    json(&[
+        "project",
+        "create",
+        "--file",
+        project.to_str().unwrap(),
+        "--name",
+        "Audit fixture",
+        "--json",
+    ]);
+    let value = json(&[
+        "project",
+        "audit",
+        "--file",
+        project.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["project"], value["project"].as_str().unwrap());
+    assert_eq!(
+        value["digest"].as_str().map(str::len),
+        Some(64),
+        "the project digest is a SHA-256"
+    );
+    // A freshly created project has no clips, so the list is empty and the digest
+    // is still a digest — an empty project is a legitimate thing to audit.
+    assert_eq!(value["clips"].as_array().map(Vec::len), Some(0));
+    assert!(value.get("baseline").is_none(), "no baseline was given");
+}
+
+/// Comparing against itself reports no differences; comparing after an edit names
+/// the clip.
+///
+/// The second half is the point: "the output looks different" is not actionable,
+/// while "clip e9d5… at track 0 clip 0" is.
+#[test]
+fn the_audit_names_the_clip_that_would_render_differently() {
+    let directory = AuditScratch::new("edit");
+    let project = directory.0.join("audit-edit.orproj");
+    json(&[
+        "project",
+        "create",
+        "--file",
+        project.to_str().unwrap(),
+        "--name",
+        "Audit edit fixture",
+        "--json",
+    ]);
+    // A track and a clip, so there is something whose settings can move.
+    let media = directory.0.join("tone.wav");
+    write_audit_wav(&media, 1);
+    let added = json(&[
+        "media",
+        "add",
+        "--project",
+        project.to_str().unwrap(),
+        "--source",
+        media.to_str().unwrap(),
+        "--json",
+    ]);
+    let media_id = added["command"]["change_set"]["changes"][0]["item"]["id"]
+        .as_str()
+        .expect("the media item's id")
+        .to_owned();
+    let track = json(&[
+        "timeline",
+        "add-track",
+        "--project",
+        project.to_str().unwrap(),
+        "--kind",
+        "audio",
+        "--json",
+    ]);
+    let track_id = track["track_id"].as_str().unwrap().to_owned();
+    let clip = json(&[
+        "timeline",
+        "insert-clip",
+        "--project",
+        project.to_str().unwrap(),
+        "--track",
+        &track_id,
+        "--media",
+        &media_id,
+        "--at",
+        "0/1",
+        "--source-start",
+        "0/1",
+        "--duration",
+        "1/1",
+        "--json",
+    ]);
+    let clip_id = clip["clip"]["item"]["id"]
+        .as_str()
+        .or_else(|| clip["clip_id"].as_str())
+        .expect("the inserted clip's id")
+        .to_owned();
+
+    // A clip's own settings arrive at the digest, not only the project total.
+    // Without this, a snapshot that hashed the clip's raw file form would pass
+    // every other assertion here — the file form of this clip is exactly what it
+    // renders today — and would silently stop resolving anything.
+    let first_audit = json(&[
+        "project",
+        "audit",
+        "--file",
+        project.to_str().unwrap(),
+        "--json",
+    ]);
+    let clip_entry = first_audit["clips"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["clip_id"] == clip_id.as_str())
+        .expect("the inserted clip must appear in the snapshot");
+    assert_eq!(
+        clip_entry["digest"].as_str().map(str::len),
+        Some(64),
+        "each clip carries its own digest"
+    );
+
+    let baseline_path = directory.0.join("baseline.json");
+    let baseline = run(&[
+        "project",
+        "audit",
+        "--file",
+        project.to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(baseline.status.success());
+    std::fs::write(&baseline_path, &baseline.stdout).unwrap();
+
+    // Same project, same build: no differences.
+    let unchanged = json(&[
+        "project",
+        "audit",
+        "--file",
+        project.to_str().unwrap(),
+        "--baseline",
+        baseline_path.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        unchanged["baseline"]["clips"], 0,
+        "a project compared against itself must report no differences"
+    );
+
+    // Change one clip's settings and ask again.
+    let changed = run(&[
+        "timeline",
+        "set-clip-audio",
+        "--project",
+        project.to_str().unwrap(),
+        "--clip",
+        &clip_id,
+        "--noise-reduction-db",
+        "12",
+        "--json",
+    ]);
+    assert!(
+        changed.status.success(),
+        "the edit must apply: {}",
+        String::from_utf8_lossy(&changed.stdout)
+    );
+    let after = json(&[
+        "project",
+        "audit",
+        "--file",
+        project.to_str().unwrap(),
+        "--baseline",
+        baseline_path.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(after["baseline"]["clips"], 1);
+    let differences = after["baseline"]["differences"].as_array().unwrap();
+    assert_eq!(differences[0]["clip_id"], clip_id.as_str());
+    assert_eq!(differences[0]["kind"], "settings");
+}

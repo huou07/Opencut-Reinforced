@@ -23,6 +23,7 @@ mod project_document;
 mod project_file_session;
 mod project_recovery;
 mod project_storage;
+mod render_snapshot;
 mod subtitle_io;
 mod time;
 mod timeline;
@@ -142,6 +143,9 @@ pub use project_recovery::{
 pub use project_storage::{
     MAX_PROJECT_FILE_BYTES, ProjectStorageError, TempFileOperation, load_project_file,
     replace_published_file, save_project_file_atomic,
+};
+pub use render_snapshot::{
+    ClipSnapshot, RENDER_SNAPSHOT_SCHEMA_VERSION, RenderSnapshot, SnapshotDifference,
 };
 pub use subtitle_io::{
     CaptionExportError, CaptionFileFormat, CaptionImportError, CaptionImportPlan, ImportedCaption,
