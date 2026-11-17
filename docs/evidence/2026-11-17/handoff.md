@@ -9,7 +9,7 @@ claimed without verification**, and **the next slice**, in that order.
 | fact | value |
 |---|---|
 | branch | `main`, nothing pushed — **local only** (no push, PR, tag or release is authorised) |
-| revision | `9cbcd2be` at the pause; **`e4ce09c9` on all three hosts now**, synced and re-gated — see "Since the pause" below |
+| revision | `9cbcd2be` at the pause; **`c42dce15` on all three hosts now**, synced and re-gated — see "Since the pause" below |
 | working tree | clean on all three hosts at `e4ce09c9` (Windows still carries its pre-existing untracked `.cargo/`) |
 | commits since `bd5fd2c2` | 283 |
 | version | `0.1.31` (`Cargo.toml` + `apps/or_app/pubspec.yaml`) |
@@ -33,22 +33,22 @@ result:` lines:
 The per-host differences are `#[cfg]` and platform skips, not lost tests; the exact
 sets are in `docs/reference/testing.md`.
 
-## Since the pause: twenty-four commits, three hosts
+## Since the pause: thirty-three commits, three hosts
 
 A later session continued the mission. Every commit below is local, on `main`, and
 all three hosts are now synced to `e4ce09c9` and re-gated there.
 
-**Re-measured at `e4ce09c9`, from each host's own `test result:` lines:**
+**Re-measured at `c42dce15`, from each host's own `test result:` lines:**
 
 | lane | macOS | Debian | Windows |
 |---|---|---|---|
 | `cargo test --workspace` | 60 binaries, 0 failed | 60 binaries, 0 failed | 60 binaries, 0 failed (`RESULT exit=0`) |
-| `flutter test --no-pub` | **694 passed, 0 skipped** | **689 passed, 5 skipped** | **688 passed, 6 skipped** |
+| `flutter test --no-pub` | **709 passed, 0 skipped** | **704 passed, 5 skipped** | **703 passed, 6 skipped** |
 | `flutter analyze --no-pub` | clean | clean | clean |
 | `cargo clippy --workspace --all-targets --locked -D warnings` | 0 errors | — | — |
 | `cargo fmt --all -- --check` | clean | — | — |
-| `scripts/check-repo.sh` | PASS (1 318 files) | PASS | — |
-| `check_doc_links.py` / `check_doc_routing.py` | PASS 333 / 282 | PASS 333 / 282 | — |
+| `scripts/check-repo.sh` | PASS (1 328 files) | PASS | — |
+| `check_doc_links.py` / `check_doc_routing.py` | PASS 338 / 286 | PASS 338 / 286 | — |
 
 The per-host Flutter differences are platform-skipped lanes, not lost tests.
 `cargo` and `flutter` both need the host's own path prefix — on Debian
