@@ -229,70 +229,69 @@ void main() {
     },
   );
 
-  testWidgets(
-    'a narrow top bar still states whether the project is saved',
-    (tester) async {
-      // The bar hides the word below 1100 px and kept only a coloured dot, so
-      // at a 1024 px window the single most important workspace fact — is my
-      // work on disk — was carried by a hue and by nothing a screen reader
-      // could announce. Measured 2026-11-14 on the real app: the save control
-      // read as a bare icon and the state as a grey or amber dot.
-      _setViewport(tester, const Size(1024, 700));
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Column(
-              children: [
-                AppTopBar(
-                  title: 'Narrow workspace',
-                  compact: false,
-                  projectDirty: false,
-                  onOpenCommandPalette: () {},
-                  onHome: () {},
-                  onExport: () {},
-                  onSaveProject: () {},
-                ),
-                const Expanded(child: SizedBox()),
-              ],
-            ),
+  testWidgets('a narrow top bar still states whether the project is saved', (
+    tester,
+  ) async {
+    // The bar hides the word below 1100 px and kept only a coloured dot, so
+    // at a 1024 px window the single most important workspace fact — is my
+    // work on disk — was carried by a hue and by nothing a screen reader
+    // could announce. Measured 2026-11-14 on the real app: the save control
+    // read as a bare icon and the state as a grey or amber dot.
+    _setViewport(tester, const Size(1024, 700));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              AppTopBar(
+                title: 'Narrow workspace',
+                compact: false,
+                projectDirty: false,
+                onOpenCommandPalette: () {},
+                onHome: () {},
+                onExport: () {},
+                onSaveProject: () {},
+              ),
+              const Expanded(child: SizedBox()),
+            ],
           ),
         ),
-      );
+      ),
+    );
 
-      expect(find.text('Saved'), findsNothing);
-      expect(
-        tester.getSemantics(find.byKey(const ValueKey('project-save-dot'))).label,
-        'Saved',
-      );
+    expect(find.text('Saved'), findsNothing);
+    expect(
+      tester.getSemantics(find.byKey(const ValueKey('project-save-dot'))).label,
+      'Saved',
+    );
 
-      // A dirty project says the other word, through the same surface.
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Column(
-              children: [
-                AppTopBar(
-                  title: 'Narrow workspace',
-                  compact: false,
-                  projectDirty: true,
-                  onOpenCommandPalette: () {},
-                  onHome: () {},
-                  onExport: () {},
-                  onSaveProject: () {},
-                ),
-                const Expanded(child: SizedBox()),
-              ],
-            ),
+    // A dirty project says the other word, through the same surface.
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              AppTopBar(
+                title: 'Narrow workspace',
+                compact: false,
+                projectDirty: true,
+                onOpenCommandPalette: () {},
+                onHome: () {},
+                onExport: () {},
+                onSaveProject: () {},
+              ),
+              const Expanded(child: SizedBox()),
+            ],
           ),
         ),
-      );
-      expect(
-        tester.getSemantics(find.byKey(const ValueKey('project-save-dot'))).label,
-        'Unsaved',
-      );
-      expect(tester.takeException(), isNull);
-    },
-  );
+      ),
+    );
+    expect(
+      tester.getSemantics(find.byKey(const ValueKey('project-save-dot'))).label,
+      'Unsaved',
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   test('Focused Monochrome tokens and responsive policy are centralized', () {
     expect(OrColors.background.toARGB32(), 0xFF090909);
@@ -1284,9 +1283,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('editor-tool-motion')));
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey('motion-library-import-scene')),
-    );
+    await tester.tap(find.byKey(const ValueKey('motion-library-import-scene')));
     await tester.pumpAndSettle();
 
     expect(
@@ -1305,7 +1302,8 @@ void main() {
     expect(
       picker.mediaOpenCalls,
       0,
-      reason: 'a scene is not media; the multi-select media panel is the wrong '
+      reason:
+          'a scene is not media; the multi-select media panel is the wrong '
           'dialog for a control that promises one scene file',
     );
   });
@@ -1326,9 +1324,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('editor-tool-motion')));
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey('motion-library-import-scene')),
-    );
+    await tester.tap(find.byKey(const ValueKey('motion-library-import-scene')));
     await tester.pumpAndSettle();
 
     expect(
@@ -3006,8 +3002,7 @@ void main() {
       await _mount(
         tester,
         gateway: gateway,
-        picker: _FakeProjectPicker()
-          ..savePath = '/tmp/paged-clip.orproj',
+        picker: _FakeProjectPicker()..savePath = '/tmp/paged-clip.orproj',
       );
       await _createProject(tester, 'Paged clip');
       await tester.pumpAndSettle();
@@ -3061,10 +3056,7 @@ void main() {
       isTrue,
       reason: node.toStringDeep(),
     );
-    for (final label in [
-      'Trim start of mo1.wav',
-      'Trim end of mo1.wav',
-    ]) {
+    for (final label in ['Trim start of mo1.wav', 'Trim end of mo1.wav']) {
       final trim = tester.getSemantics(find.bySemanticsLabel(label));
       expect(
         trim.getSemanticsData().hasAction(ui.SemanticsAction.tap),
@@ -3295,9 +3287,7 @@ void main() {
       );
       expect(
         tester
-            .widget<TextField>(
-              find.byKey(const ValueKey('inspector-visual-x')),
-            )
+            .widget<TextField>(find.byKey(const ValueKey('inspector-visual-x')))
             .controller!
             .text,
         '0',
@@ -3312,9 +3302,7 @@ void main() {
       );
       expect(
         tester
-            .widget<TextField>(
-              find.byKey(const ValueKey('inspector-visual-x')),
-            )
+            .widget<TextField>(find.byKey(const ValueKey('inspector-visual-x')))
             .controller!
             .text,
         '.',
@@ -3339,7 +3327,10 @@ void main() {
       // that the person just pressed.
       final bar = find.byKey(const ValueKey('inspector-commit-bar'));
       expect(
-        find.descendant(of: bar, matching: find.byKey(const ValueKey('inspector-error'))),
+        find.descendant(
+          of: bar,
+          matching: find.byKey(const ValueKey('inspector-error')),
+        ),
         findsOneWidget,
         reason: 'the message must sit in the commit bar, not in the scroll',
       );
@@ -3529,341 +3520,329 @@ void main() {
     },
   );
 
-  testWidgets(
-    'the effect library remembers what a person stars and used',
-    (tester) async {
-      _setViewport(tester, const Size(900, 700));
-      final applied = <String>[];
-      final catalogue = <rust.EffectCatalogEntryView>[
-        const rust.EffectCatalogEntryView(
-          id: 'temperature',
-          label: 'Temperature',
-          category: 'colour',
-          categoryLabel: 'Colour',
-          target: 'clip',
-          summary: 'White balance along blue-to-amber.',
-          tags: ['warm'],
-          amountMilli: 300,
-        ),
-        const rust.EffectCatalogEntryView(
-          id: 'contrast',
-          label: 'Contrast',
-          category: 'colour',
-          categoryLabel: 'Colour',
-          target: 'clip',
-          summary: 'Pushes values away from mid grey.',
-          tags: ['punch'],
-          amountMilli: 200,
-        ),
-      ];
-      var favourites = <String>[];
-      var recent = <String>[];
+  testWidgets('the effect library remembers what a person stars and used', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(900, 700));
+    final applied = <String>[];
+    final catalogue = <rust.EffectCatalogEntryView>[
+      const rust.EffectCatalogEntryView(
+        id: 'temperature',
+        label: 'Temperature',
+        category: 'colour',
+        categoryLabel: 'Colour',
+        target: 'clip',
+        summary: 'White balance along blue-to-amber.',
+        tags: ['warm'],
+        amountMilli: 300,
+      ),
+      const rust.EffectCatalogEntryView(
+        id: 'contrast',
+        label: 'Contrast',
+        category: 'colour',
+        categoryLabel: 'Colour',
+        target: 'clip',
+        summary: 'Pushes values away from mid grey.',
+        tags: ['punch'],
+        amountMilli: 200,
+      ),
+    ];
+    var favourites = <String>[];
+    var recent = <String>[];
 
-      Future<rust.EffectUsageView> usage() async =>
-          rust.EffectUsageView(favourites: favourites, recent: recent);
+    Future<rust.EffectUsageView> usage() async =>
+        rust.EffectUsageView(favourites: favourites, recent: recent);
 
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: EffectBrowserPanel(
-              loadEntries: ({required query, category}) async => catalogue,
-              loadSwatch: ({required id, required width, required height}) async =>
-                  rust.EffectPreviewView(
-                    ok: false,
-                    code: 'EFFECT_PREVIEW_FAILED',
-                    message: 'the test draws no pictures',
-                    png: Uint8List(0),
-                    width: width,
-                    height: height,
-                  ),
-              loadPresets: () async => const <rust.EffectPresetView>[],
-              loadUsage: usage,
-              // The store's own rules, applied in the test: starring appends,
-              // unstarring removes, a use moves to the front.
-              toggleFavourite: (id) async {
-                if (favourites.contains(id)) {
-                  favourites = favourites.where((entry) => entry != id).toList();
-                } else {
-                  favourites = [...favourites, id];
-                }
-                return usage();
-              },
-              recordUse: (id) async {
-                recent = [id, ...recent.where((entry) => entry != id)];
-                return usage();
-              },
-              onApply: (id) async => applied.add(id),
-              onApplyTransition: (id) async => applied.add(id),
-            ),
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: EffectBrowserPanel(
+            loadEntries: ({required query, category}) async => catalogue,
+            loadSwatch:
+                ({required id, required width, required height}) async =>
+                    rust.EffectPreviewView(
+                      ok: false,
+                      code: 'EFFECT_PREVIEW_FAILED',
+                      message: 'the test draws no pictures',
+                      png: Uint8List(0),
+                      width: width,
+                      height: height,
+                    ),
+            loadPresets: () async => const <rust.EffectPresetView>[],
+            loadUsage: usage,
+            // The store's own rules, applied in the test: starring appends,
+            // unstarring removes, a use moves to the front.
+            toggleFavourite: (id) async {
+              if (favourites.contains(id)) {
+                favourites = favourites.where((entry) => entry != id).toList();
+              } else {
+                favourites = [...favourites, id];
+              }
+              return usage();
+            },
+            recordUse: (id) async {
+              recent = [id, ...recent.where((entry) => entry != id)];
+              return usage();
+            },
+            onApply: (id) async => applied.add(id),
+            onApplyTransition: (id) async => applied.add(id),
           ),
         ),
-      );
-      await tester.pumpAndSettle();
+      ),
+    );
+    await tester.pumpAndSettle();
 
-      // Nothing starred and nothing used yet: no shortcut group, because an
-      // empty heading is a heading that teaches nothing.
-      expect(
-        find.byKey(const ValueKey('effect-browser-group-favourites')),
-        findsNothing,
-      );
+    // Nothing starred and nothing used yet: no shortcut group, because an
+    // empty heading is a heading that teaches nothing.
+    expect(
+      find.byKey(const ValueKey('effect-browser-group-favourites')),
+      findsNothing,
+    );
 
-      await tester.tap(
-        find.byKey(const ValueKey('effect-browser-star-contrast')),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('effect-browser-group-favourites')),
-        findsOneWidget,
-        reason: 'starring an effect must add it to the shortcuts',
-      );
+    await tester.tap(
+      find.byKey(const ValueKey('effect-browser-star-contrast')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('effect-browser-group-favourites')),
+      findsOneWidget,
+      reason: 'starring an effect must add it to the shortcuts',
+    );
 
-      // A second tap unstars it, so a star is a toggle rather than a one-way
-      // door into a list nobody can prune.
-      await tester.tap(
-        find.byKey(const ValueKey('effect-browser-star-contrast')),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('effect-browser-group-favourites')),
-        findsNothing,
-      );
+    // A second tap unstars it, so a star is a toggle rather than a one-way
+    // door into a list nobody can prune.
+    await tester.tap(
+      find.byKey(const ValueKey('effect-browser-star-contrast')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('effect-browser-group-favourites')),
+      findsNothing,
+    );
 
-      // Applying records a use, and the recent group appears after it.
-      final temperature = find.byKey(
-        const ValueKey('effect-browser-entry-temperature'),
-      );
-      await tester.ensureVisible(temperature);
-      await tester.pumpAndSettle();
-      await tester.tap(temperature);
-      await tester.pumpAndSettle();
-      expect(applied, ['temperature']);
-      expect(recent, ['temperature']);
-      expect(
-        find.byKey(const ValueKey('effect-browser-group-recent')),
-        findsOneWidget,
-        reason: 'an applied effect must be reachable again without a search',
-      );
-      expect(tester.takeException(), isNull);
-    },
-  );
+    // Applying records a use, and the recent group appears after it.
+    final temperature = find.byKey(
+      const ValueKey('effect-browser-entry-temperature'),
+    );
+    await tester.ensureVisible(temperature);
+    await tester.pumpAndSettle();
+    await tester.tap(temperature);
+    await tester.pumpAndSettle();
+    expect(applied, ['temperature']);
+    expect(recent, ['temperature']);
+    expect(
+      find.byKey(const ValueKey('effect-browser-group-recent')),
+      findsOneWidget,
+      reason: 'an applied effect must be reachable again without a search',
+    );
+    expect(tester.takeException(), isNull);
+  });
 
-  testWidgets(
-    'timeline selection supports Ctrl+D and zoom stays presentation-only',
-    (tester) async {
-      _setViewport(tester, const Size(1280, 800));
-      final clip = ProjectTimelineClip(
-        clipId: 'keyboard-clip',
-        mediaId: 'keyboard-media',
-        timelineStart: ProjectRationalTime(BigInt.zero, 1),
-        sourceStart: ProjectRationalTime(BigInt.zero, 1),
-        timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
-      );
-      final gateway = _FakeProjectGateway()
-        ..initialTimelineTracks = const [
-          ProjectTimelineTrack(
-            trackId: 'keyboard-track',
-            kind: ProjectTimelineTrackKind.video,
-            clipCount: 1,
-          ),
-        ]
-        ..initialTimelineClips = {
-          'keyboard-track': [clip],
-        };
-      final picker = _FakeProjectPicker()
-        ..savePath = '/tmp/timeline-keyboard.orproj';
-      await _mount(tester, gateway: gateway, picker: picker);
-      await _createProject(tester, 'Timeline keyboard');
-
-      final revision = gateway.lastSession!.view.revision;
-      await tester.tap(find.byKey(const ValueKey('timeline-zoom-in')));
-      await tester.pumpAndSettle();
-      expect(find.text('125%'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('timeline-fit-zoom')));
-      await tester.pumpAndSettle();
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('timeline-zoom-label')),
-          matching: find.text('Fit'),
+  testWidgets('timeline selection supports Ctrl+D and zoom stays presentation-only', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final clip = ProjectTimelineClip(
+      clipId: 'keyboard-clip',
+      mediaId: 'keyboard-media',
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'keyboard-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
         ),
-        findsOneWidget,
-      );
-      expect(gateway.lastSession!.view.revision, revision);
+      ]
+      ..initialTimelineClips = {
+        'keyboard-track': [clip],
+      };
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/timeline-keyboard.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Timeline keyboard');
 
-      await tester.tap(
-        find.byKey(const ValueKey('timeline-clip-keyboard-clip')),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('timeline-selection-duplicate')),
-        findsOneWidget,
-      );
-      // The inspector may be showing its empty state: adding a track clears the
-      // clip selection, so the panel the rest of this test types into exists only
-      // after the clip is selected again.
-      await tester.tap(
-        find.byKey(const ValueKey('timeline-clip-keyboard-clip')),
-      );
-      await tester.pumpAndSettle();
-      final inspectorScrollable = find
-          .descendant(
-            of: find.byKey(const ValueKey('inspector-scroll')),
-            matching: find.byType(Scrollable),
-          )
-          .first;
-      // The panel builds rows lazily. At 1280x800 the inspector is 339 px tall
-      // against 6 400 px of content, so neither the TRANSFORM heading nor the
-      // field under it has been built at offset zero — and the exact fold depends
-      // on the host's font metrics, which is why this must scroll rather than
-      // assume a position. `scrollUntilVisible` cannot start without a target, so
-      // the scroll happens by position until the row is real.
-      await _scrollInspectorTo(
-        tester,
-        inspectorScrollable,
-        const ValueKey('inspector-visual-x'),
-      );
-      expect(find.text('TRANSFORM'), findsOneWidget);
-      // The field collapsed to 23 px once and the floating label sat on top of
-      // the value. A full-height input keeps the label on the notch.
-      expect(
-        tester.getSize(find.byKey(const ValueKey('inspector-visual-x'))).height,
-        greaterThanOrEqualTo(40),
-      );
-      // The zone has one control row. Creation, caption import and caption
-      // export live in its `+` menu, so the row never grows past the window.
-      final createMenu = find.byKey(const ValueKey('timeline-create-menu'));
-      expect(createMenu, findsOneWidget);
-      await tester.tap(createMenu);
-      await tester.pumpAndSettle();
-      expect(find.text('Add video track'), findsOneWidget);
-      expect(find.text('Export captions (SRT)…'), findsOneWidget);
-      await tester.tap(find.text('Add video track'));
-      await tester.pumpAndSettle();
-      expect(find.text('Ctrl+K'), findsOneWidget);
-      // Adding a track clears the clip selection, so the inspector is showing its
-      // empty state and no clip field exists. Selecting the clip again is what a
-      // person does, and it is the only way the rest of this test has a panel.
-      await tester.tap(
-        find.byKey(const ValueKey('timeline-clip-keyboard-clip')),
-      );
-      await tester.pumpAndSettle();
-      final inspectorAgain = find
-          .descendant(
-            of: find.byKey(const ValueKey('inspector-scroll')),
-            matching: find.byType(Scrollable),
-          )
-          .first;
-      await _scrollInspectorTo(
-        tester,
-        inspectorAgain,
-        const ValueKey('inspector-visual-x'),
-      );
-      await tester.enterText(
-        find.byKey(const ValueKey('inspector-visual-x')),
-        '25',
-      );
-      // Full-height fields push the effects section below the fold; a lazy
-      // ListView does not build a field that was never scrolled into view.
-      await _scrollInspectorTo(
-        tester,
-        inspectorAgain,
-        const ValueKey('inspector-visual-brightness'),
-      );
-      await tester.enterText(
-        find.byKey(const ValueKey('inspector-visual-brightness')),
-        '25',
-      );
-      await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('inspector-visual-contrast')),
-        200,
-        scrollable: inspectorScrollable,
-      );
-      await tester.enterText(
-        find.byKey(const ValueKey('inspector-visual-contrast')),
-        '125',
-      );
-      // Four more rows sit above the transition now, so a fixed 200-pixel step no
-      // longer reaches it: the helper walks the scroll position until the widget
-      // exists instead of guessing a distance.
-      await _scrollInspectorTo(
-        tester,
-        inspectorScrollable,
-        const ValueKey('inspector-visual-transition_in_kind'),
-      );
-      // Built is not the same as reachable: the row exists but sits under the
-      // pinned commit bar, where a tap lands on the bar. This moves it clear
-      // without assuming a distance.
-      await tester.ensureVisible(
-        find.byKey(const ValueKey('inspector-visual-transition_in_kind')),
-      );
-      await tester.pump();
-      await tester.tap(
-        find.byKey(const ValueKey('inspector-visual-transition_in_kind')),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Cross dissolve').last);
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const ValueKey('inspector-visual-transition_in_duration')),
-        '1/2',
-      );
-      await tester.tap(find.byKey(const ValueKey('inspector-visual-apply')));
-      await tester.pumpAndSettle();
-      expect(gateway.updateVisualSettingsCalls, 1);
-      expect(gateway.lastVisualSettings?.xMilliCanvas, 250);
-      expect(gateway.lastVisualSettings?.brightnessAmountMilli, 250);
-      expect(gateway.lastVisualSettings?.contrastAmountMilli, 1250);
-      expect(
-        gateway.lastVisualSettings?.transitionIn,
-        ProjectTimelineTransition.crossDissolve,
-      );
-      expect(
-        gateway.lastVisualSettings?.transitionInDuration?.canonical,
-        '1/2',
-      );
-      await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('inspector-visual-reset')),
-        200,
-        scrollable: inspectorScrollable,
-      );
-      await tester.tap(find.byKey(const ValueKey('inspector-visual-reset')));
-      await tester.pumpAndSettle();
-      expect(gateway.updateVisualSettingsCalls, 2);
-      expect(gateway.lastVisualSettings?.xMilliCanvas, 0);
-      expect(gateway.lastVisualSettings?.scaleXMilli, 1000);
-      expect(gateway.lastVisualSettings?.opacityBasisPoints, 10000);
-      expect(gateway.lastVisualSettings?.brightnessAmountMilli, 0);
-      expect(
-        gateway.lastVisualSettings?.transitionIn,
-        ProjectTimelineTransition.none,
-      );
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyD);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyD);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-      await tester.pumpAndSettle();
-      expect(gateway.insertTimelineClipCalls, 1);
-      expect(gateway.lastInsertTrackId, 'keyboard-track');
+    final revision = gateway.lastSession!.view.revision;
+    await tester.tap(find.byKey(const ValueKey('timeline-zoom-in')));
+    await tester.pumpAndSettle();
+    expect(find.text('125%'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('timeline-fit-zoom')));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('timeline-zoom-label')),
+        matching: find.text('Fit'),
+      ),
+      findsOneWidget,
+    );
+    expect(gateway.lastSession!.view.revision, revision);
 
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('timeline-selection-duplicate')),
-        findsNothing,
-      );
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-keyboard-clip')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('timeline-selection-duplicate')),
+      findsOneWidget,
+    );
+    // The inspector may be showing its empty state: adding a track clears the
+    // clip selection, so the panel the rest of this test types into exists only
+    // after the clip is selected again.
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-keyboard-clip')));
+    await tester.pumpAndSettle();
+    final inspectorScrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    // The panel builds rows lazily. At 1280x800 the inspector is 339 px tall
+    // against 6 400 px of content, so neither the TRANSFORM heading nor the
+    // field under it has been built at offset zero — and the exact fold depends
+    // on the host's font metrics, which is why this must scroll rather than
+    // assume a position. `scrollUntilVisible` cannot start without a target, so
+    // the scroll happens by position until the row is real.
+    await _scrollInspectorTo(
+      tester,
+      inspectorScrollable,
+      const ValueKey('inspector-visual-x'),
+    );
+    expect(find.text('TRANSFORM'), findsOneWidget);
+    // The field collapsed to 23 px once and the floating label sat on top of
+    // the value. A full-height input keeps the label on the notch.
+    expect(
+      tester.getSize(find.byKey(const ValueKey('inspector-visual-x'))).height,
+      greaterThanOrEqualTo(40),
+    );
+    // The zone has one control row. Creation, caption import and caption
+    // export live in its `+` menu, so the row never grows past the window.
+    final createMenu = find.byKey(const ValueKey('timeline-create-menu'));
+    expect(createMenu, findsOneWidget);
+    await tester.tap(createMenu);
+    await tester.pumpAndSettle();
+    expect(find.text('Add video track'), findsOneWidget);
+    expect(find.text('Export captions (SRT)…'), findsOneWidget);
+    await tester.tap(find.text('Add video track'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ctrl+K'), findsOneWidget);
+    // Adding a track clears the clip selection, so the inspector is showing its
+    // empty state and no clip field exists. Selecting the clip again is what a
+    // person does, and it is the only way the rest of this test has a panel.
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-keyboard-clip')));
+    await tester.pumpAndSettle();
+    final inspectorAgain = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await _scrollInspectorTo(
+      tester,
+      inspectorAgain,
+      const ValueKey('inspector-visual-x'),
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('inspector-visual-x')),
+      '25',
+    );
+    // Full-height fields push the effects section below the fold; a lazy
+    // ListView does not build a field that was never scrolled into view.
+    await _scrollInspectorTo(
+      tester,
+      inspectorAgain,
+      const ValueKey('inspector-visual-brightness'),
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('inspector-visual-brightness')),
+      '25',
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('inspector-visual-contrast')),
+      200,
+      scrollable: inspectorScrollable,
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('inspector-visual-contrast')),
+      '125',
+    );
+    // Four more rows sit above the transition now, so a fixed 200-pixel step no
+    // longer reaches it: the helper walks the scroll position until the widget
+    // exists instead of guessing a distance.
+    await _scrollInspectorTo(
+      tester,
+      inspectorScrollable,
+      const ValueKey('inspector-visual-transition_in_kind'),
+    );
+    // Built is not the same as reachable: the row exists but sits under the
+    // pinned commit bar, where a tap lands on the bar. This moves it clear
+    // without assuming a distance.
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('inspector-visual-transition_in_kind')),
+    );
+    await tester.pump();
+    await tester.tap(
+      find.byKey(const ValueKey('inspector-visual-transition_in_kind')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cross dissolve').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('inspector-visual-transition_in_duration')),
+      '1/2',
+    );
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-apply')));
+    await tester.pumpAndSettle();
+    expect(gateway.updateVisualSettingsCalls, 1);
+    expect(gateway.lastVisualSettings?.xMilliCanvas, 250);
+    expect(gateway.lastVisualSettings?.brightnessAmountMilli, 250);
+    expect(gateway.lastVisualSettings?.contrastAmountMilli, 1250);
+    expect(
+      gateway.lastVisualSettings?.transitionIn,
+      ProjectTimelineTransition.crossDissolve,
+    );
+    expect(gateway.lastVisualSettings?.transitionInDuration?.canonical, '1/2');
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('inspector-visual-reset')),
+      200,
+      scrollable: inspectorScrollable,
+    );
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-reset')));
+    await tester.pumpAndSettle();
+    expect(gateway.updateVisualSettingsCalls, 2);
+    expect(gateway.lastVisualSettings?.xMilliCanvas, 0);
+    expect(gateway.lastVisualSettings?.scaleXMilli, 1000);
+    expect(gateway.lastVisualSettings?.opacityBasisPoints, 10000);
+    expect(gateway.lastVisualSettings?.brightnessAmountMilli, 0);
+    expect(
+      gateway.lastVisualSettings?.transitionIn,
+      ProjectTimelineTransition.none,
+    );
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyD);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyD);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(gateway.insertTimelineClipCalls, 1);
+    expect(gateway.lastInsertTrackId, 'keyboard-track');
 
-      await tester.tap(
-        find.byKey(const ValueKey('timeline-clip-keyboard-clip')),
-      );
-      await tester.pumpAndSettle();
-      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
-      await tester.pumpAndSettle();
-      expect(find.text('Delete clip?'), findsOneWidget);
-      await tester.tap(find.text('Cancel').last);
-      await tester.pumpAndSettle();
-      expect(gateway.deleteTimelineClipCalls, 0);
-      expect(tester.takeException(), isNull);
-    },
-  );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('timeline-selection-duplicate')),
+      findsNothing,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-keyboard-clip')));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
+    expect(find.text('Delete clip?'), findsOneWidget);
+    await tester.tap(find.text('Cancel').last);
+    await tester.pumpAndSettle();
+    expect(gateway.deleteTimelineClipCalls, 0);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'dragging one of several selected clips moves the whole selection once',
@@ -4643,7 +4622,7 @@ void main() {
   });
 
   testWidgets(
-    'dirty project switch can cancel or save before opening another',
+    'opening another project adds a tab and leaves the current one dirty',
     (tester) async {
       _setViewport(tester, const Size(1440, 900));
       final gateway = _FakeProjectGateway();
@@ -4655,28 +4634,41 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('or-brand-home')));
       await tester.pumpAndSettle();
 
+      // Opening a second project no longer asks to discard the first. A workspace
+      // holds several projects; the one in front keeps its session, its playhead
+      // and its unsaved changes, and the new one arrives as another tab.
       await tester.tap(find.byKey(const ValueKey('home-open-project')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Discard closes the project'), findsOneWidget);
-      await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
-      expect(gateway.openCalls, 0);
-      expect(gateway.closeCalls, 0);
-      expect(gateway.lastSession!.closed, isFalse);
-
-      await tester.tap(find.byKey(const ValueKey('home-open-project')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
-      await tester.pumpAndSettle();
-      expect(gateway.saveCalls, 1);
-      expect(gateway.closeCalls, 1);
-      expect(gateway.lastCloseDiscard, isFalse);
+      expect(
+        find.textContaining('Discard closes the project'),
+        findsNothing,
+        reason: 'a second project must not demand the first one be discarded',
+      );
       expect(gateway.openCalls, 1);
+      expect(
+        gateway.closeCalls,
+        0,
+        reason: 'opening a tab must not close the project that was open',
+      );
       expect(
         tester
             .widget<Text>(find.byKey(const ValueKey('workspace-project-name')))
             .data,
         'Opened Project',
+      );
+
+      // Both projects are open, and the strip is the way back to the first. Tab
+      // ids are the opened paths, which is what the shell knows before a summary
+      // arrives.
+      expect(
+        find.byKey(const ValueKey('project-tab-/tmp/switch.orproj')),
+        findsOneWidget,
+        reason: 'the first project keeps its tab',
+      );
+      expect(
+        find.byKey(const ValueKey('project-tab-/tmp/next.orproj')),
+        findsOneWidget,
+        reason: 'the second project arrived as a tab of its own',
       );
     },
   );
@@ -4926,50 +4918,56 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a locked track replaces the inspector body rather than dimming it', (tester) async {
-    // The two automation editors read a field that was never assigned, so an
-    // earlier draft of this test claimed they stayed live on a locked track. They
-    // do not: the panel swaps its whole body for one sentence, so no editor exists
-    // to be enabled. That is the product's answer and the test asserts it instead
-    // of the behaviour that was assumed.
-    _setViewport(tester, const Size(1440, 900));
-    final clip = ProjectTimelineClip(
-      clipId: 'locked-clip',
-      timelineStart: ProjectRationalTime(BigInt.zero, 1),
-      sourceStart: ProjectRationalTime(BigInt.zero, 1),
-      timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
-    );
-    final gateway = _FakeProjectGateway()
-      ..initialTimelineTracks = const [
-        ProjectTimelineTrack(
-          trackId: 'locked-track',
-          kind: ProjectTimelineTrackKind.video,
-          clipCount: 1,
-          state: ProjectTimelineTrackState(
-            locked: true,
-            visible: true,
-            muted: false,
-            solo: false,
+  testWidgets(
+    'a locked track replaces the inspector body rather than dimming it',
+    (tester) async {
+      // The two automation editors read a field that was never assigned, so an
+      // earlier draft of this test claimed they stayed live on a locked track. They
+      // do not: the panel swaps its whole body for one sentence, so no editor exists
+      // to be enabled. That is the product's answer and the test asserts it instead
+      // of the behaviour that was assumed.
+      _setViewport(tester, const Size(1440, 900));
+      final clip = ProjectTimelineClip(
+        clipId: 'locked-clip',
+        timelineStart: ProjectRationalTime(BigInt.zero, 1),
+        sourceStart: ProjectRationalTime(BigInt.zero, 1),
+        timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
+      );
+      final gateway = _FakeProjectGateway()
+        ..initialTimelineTracks = const [
+          ProjectTimelineTrack(
+            trackId: 'locked-track',
+            kind: ProjectTimelineTrackKind.video,
+            clipCount: 1,
+            state: ProjectTimelineTrackState(
+              locked: true,
+              visible: true,
+              muted: false,
+              solo: false,
+            ),
           ),
-        ),
-      ]
-      ..initialTimelineClips = {
-        'locked-track': [clip],
-      };
-    final picker = _FakeProjectPicker()..savePath = '/tmp/locked.orproj';
-    await _mount(tester, gateway: gateway, picker: picker);
-    await _createProject(tester, 'Locked review');
-    await tester.tap(find.byKey(const ValueKey('timeline-clip-locked-clip')));
-    await tester.pumpAndSettle();
+        ]
+        ..initialTimelineClips = {
+          'locked-track': [clip],
+        };
+      final picker = _FakeProjectPicker()..savePath = '/tmp/locked.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Locked review');
+      await tester.tap(find.byKey(const ValueKey('timeline-clip-locked-clip')));
+      await tester.pumpAndSettle();
 
-    expect(
-      find.text('Unlock the selected track to edit clip settings.'),
-      findsOneWidget,
-    );
-    expect(find.byType(AutomationEditor), findsNothing);
-    expect(find.byKey(const ValueKey('inspector-visual-apply')), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
+      expect(
+        find.text('Unlock the selected track to edit clip settings.'),
+        findsOneWidget,
+      );
+      expect(find.byType(AutomationEditor), findsNothing);
+      expect(
+        find.byKey(const ValueKey('inspector-visual-apply')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('the inspector offers reversing a media clip', (tester) async {
     _setViewport(tester, const Size(1440, 900));
@@ -5032,7 +5030,9 @@ void main() {
     final picker = _FakeProjectPicker()..savePath = '/tmp/reverse-audio.orproj';
     await _mount(tester, gateway: gateway, picker: picker);
     await _createProject(tester, 'Reverse with sound');
-    await tester.tap(find.byKey(const ValueKey('timeline-clip-reverse-audio-clip')));
+    await tester.tap(
+      find.byKey(const ValueKey('timeline-clip-reverse-audio-clip')),
+    );
     await tester.pumpAndSettle();
 
     // The label names the consequence before anything is applied.
@@ -5060,7 +5060,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(gateway.reversedCalls, 0);
     expect(
-      tester.widget<Switch>(find.byKey(const ValueKey('inspector-clip-reversed'))).value,
+      tester
+          .widget<Switch>(find.byKey(const ValueKey('inspector-clip-reversed')))
+          .value,
       isFalse,
       reason: 'a cancelled reverse must leave the switch off',
     );
@@ -5117,7 +5119,10 @@ void main() {
     await tester.tap(toggle);
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('timeline-confirm-reverse')), findsNothing);
+    expect(
+      find.byKey(const ValueKey('timeline-confirm-reverse')),
+      findsNothing,
+    );
     expect(gateway.reversedCalls, 1);
     expect(
       gateway.lastReversed,
@@ -5146,7 +5151,8 @@ void main() {
       ..initialTimelineClips = {
         'reverse-silent-track': [clip],
       };
-    final picker = _FakeProjectPicker()..savePath = '/tmp/reverse-silent.orproj';
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/reverse-silent.orproj';
     await _mount(tester, gateway: gateway, picker: picker);
     await _createProject(tester, 'Reverse silent');
     await tester.tap(
@@ -5161,99 +5167,101 @@ void main() {
     await tester.pumpAndSettle();
 
     // Nothing to disclose, so the command applies straight away.
-    expect(find.byKey(const ValueKey('timeline-confirm-reverse')), findsNothing);
+    expect(
+      find.byKey(const ValueKey('timeline-confirm-reverse')),
+      findsNothing,
+    );
     expect(gateway.reversedCalls, 1);
     expect(gateway.lastReversed, isTrue);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-    'effect and transition presets fill the inspector before applying',
-    (tester) async {
-      _setViewport(tester, const Size(1440, 900));
-      final clip = ProjectTimelineClip(
-        clipId: 'preset-clip',
-        playbackRate: const ProjectRationalRate(1, 1),
-        timelineStart: ProjectRationalTime(BigInt.zero, 1),
-        sourceStart: ProjectRationalTime(BigInt.zero, 1),
-        timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
-      );
-      final gateway = _FakeProjectGateway()
-        ..initialTimelineTracks = const [
-          ProjectTimelineTrack(
-            trackId: 'preset-track',
-            kind: ProjectTimelineTrackKind.video,
-            clipCount: 1,
-          ),
-        ]
-        ..initialTimelineClips = {
-          'preset-track': [clip],
-        };
-      final picker = _FakeProjectPicker()
-        ..savePath = '/tmp/inspector-presets.orproj';
-      await _mount(tester, gateway: gateway, picker: picker);
-      await _createProject(tester, 'Inspector presets');
+  testWidgets('effect and transition presets fill the inspector before applying', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    final clip = ProjectTimelineClip(
+      clipId: 'preset-clip',
+      playbackRate: const ProjectRationalRate(1, 1),
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'preset-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'preset-track': [clip],
+      };
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/inspector-presets.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Inspector presets');
 
-      await tester.tap(find.byKey(const ValueKey('timeline-clip-preset-clip')));
-      await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-preset-clip')));
+    await tester.pumpAndSettle();
 
-      final inspectorScrollable = find
-          .descendant(
-            of: find.byKey(const ValueKey('inspector-scroll')),
-            matching: find.byType(Scrollable),
+    final inspectorScrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+
+    // A preset is a starting point, not a silent command: it fills the field
+    // and the owner still presses Apply.
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('effect-preset-bright')),
+      200,
+      scrollable: inspectorScrollable,
+    );
+    await tester.tap(find.byKey(const ValueKey('effect-preset-bright')));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<EditableText>(
+            find.descendant(
+              of: find.byKey(const ValueKey('inspector-visual-brightness')),
+              matching: find.byType(EditableText),
+            ),
           )
-          .first;
+          .controller
+          .text,
+      '10',
+    );
 
-      // A preset is a starting point, not a silent command: it fills the field
-      // and the owner still presses Apply.
-      await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('effect-preset-bright')),
-        200,
-        scrollable: inspectorScrollable,
-      );
-      await tester.tap(find.byKey(const ValueKey('effect-preset-bright')));
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<EditableText>(
-              find.descendant(
-                of: find.byKey(const ValueKey('inspector-visual-brightness')),
-                matching: find.byType(EditableText),
-              ),
-            )
-            .controller
-            .text,
-        '10',
-      );
+    // Scroll the picker into view by name: the inspector's list grew (colour,
+    // mask, key and audio sections), so a fixed number of 200 px steps no
+    // longer reaches it, and a tap on a row that is built but off-screen lands
+    // on nothing.
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('transition-preset-wipe')),
+      200,
+      scrollable: inspectorScrollable,
+      maxScrolls: 80,
+    );
+    // The scroll view has to settle before a tap: `scrollUntilVisible` stops as
+    // soon as the widget is built, which on a long inspector can leave it past
+    // the viewport's edge where the tap lands on the list instead of the chip.
+    final chip = find.byKey(const ValueKey('transition-preset-wipe'));
+    await tester.ensureVisible(chip);
+    await tester.pumpAndSettle();
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
 
-      // Scroll the picker into view by name: the inspector's list grew (colour,
-      // mask, key and audio sections), so a fixed number of 200 px steps no
-      // longer reaches it, and a tap on a row that is built but off-screen lands
-      // on nothing.
-      await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('transition-preset-wipe')),
-        200,
-        scrollable: inspectorScrollable,
-        maxScrolls: 80,
-      );
-      // The scroll view has to settle before a tap: `scrollUntilVisible` stops as
-      // soon as the widget is built, which on a long inspector can leave it past
-      // the viewport's edge where the tap lands on the list instead of the chip.
-      final chip = find.byKey(const ValueKey('transition-preset-wipe'));
-      await tester.ensureVisible(chip);
-      await tester.pumpAndSettle();
-      await tester.tap(chip);
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const ValueKey('inspector-visual-apply')));
-      await tester.pumpAndSettle();
-      final written = gateway.lastVisualSettings;
-      // 10 % is 100 milli-percent; the inspector labels percent, the model stores milli.
-      expect(written?.brightnessAmountMilli, 100);
-      expect(written?.transitionIn, ProjectTimelineTransition.wipe);
-      expect(written?.transitionInDuration?.canonical, '1/2');
-    },
-  );
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-apply')));
+    await tester.pumpAndSettle();
+    final written = gateway.lastVisualSettings;
+    // 10 % is 100 milli-percent; the inspector labels percent, the model stores milli.
+    expect(written?.brightnessAmountMilli, 100);
+    expect(written?.transitionIn, ProjectTimelineTransition.wipe);
+    expect(written?.transitionInDuration?.canonical, '1/2');
+  });
 
   testWidgets('selected clip speed is adjustable from the timeline toolbar', (
     tester,
@@ -6691,7 +6699,6 @@ void main() {
       );
     }
   });
-
 
   testWidgets('short compact viewer does not overflow once frames exist', (
     tester,
@@ -9856,7 +9863,9 @@ class _FakeProjectGateway implements ProjectGateway {
   }
 
   @override
-  Future<ProjectPreviewState> previewResetMeters(ProjectSessionHandle session) async {
+  Future<ProjectPreviewState> previewResetMeters(
+    ProjectSessionHandle session,
+  ) async {
     previewResetMeterCalls++;
     return _copyPreview();
   }

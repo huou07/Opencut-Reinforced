@@ -51,6 +51,8 @@ import '../screens/settings_screen.dart';
 import '../assistant/assistant_controller.dart';
 import '../widgets/or_widgets.dart';
 import 'app_navigation.dart';
+import 'project_tab_strip.dart';
+import 'project_tabs.dart';
 import 'platform_menus.dart';
 import 'or_shortcuts.dart';
 import 'app_top_bar.dart';
@@ -296,6 +298,15 @@ class _AppShellState extends State<AppShell> {
       widget.templatePreviews ?? MotionTemplatePreviews();
   ProjectSessionHandle? _activeSession;
   ProjectReadModel? _activeProject;
+
+  /// The open projects, in the order the person arranged them.
+  ///
+  /// The shell used to hold exactly one session, so opening a second project
+  /// replaced the first and nothing could answer "is *this* one unsaved". The tab
+  /// list is the model that answers it; `_activeSession` remains the editor's own
+  /// handle and always mirrors the active tab, so the 100-odd places that read it
+  /// keep working without each of them learning about tabs.
+  ProjectTabs _tabs = ProjectTabs.empty;
   String? _activeProjectPath;
   List<RecentProject> _recentProjects = const [];
   bool _recentProjectsLoaded = false;
@@ -775,6 +786,20 @@ class _AppShellState extends State<AppShell> {
                     bottom: false,
                     child: Column(
                       children: [
+                        // Above the title row, not below it: the strip is the
+                        // workspace, and putting it inside the editor body would
+                        // make it disappear the moment a person visits media or
+                        // export — which is exactly when they are switching
+                        // between projects.
+                        if (_tabs.tabs.length > 1)
+                          ProjectTabStrip(
+                            tabs: _tabs,
+                            onActivate: _activateTab,
+                            onClose: _closeTab,
+                            onMove: (id, to) => setState(() {
+                              _tabs = _tabs.move(id, to);
+                            }),
+                          ),
                         AppTopBar(
                           title: title,
                           compact: compact,
@@ -2652,16 +2677,12 @@ class _AppShellState extends State<AppShell> {
       }
       final recovery = await _prepareRecovery(path);
       if (!recovery.proceed || !mounted) return;
-      var resolvedRecovery = recovery;
-      if (!await _leaveCurrentProject(
-            beforeClose: () async {
-              resolvedRecovery = await _resolveRecovery(path, recovery);
-              return resolvedRecovery.proceed;
-            },
-          ) ||
-          !mounted) {
-        return;
-      }
+      var resolvedRecovery = await _resolveRecovery(path, recovery);
+      if (!resolvedRecovery.proceed || !mounted) return;
+      // Opening a project ADDS a tab; it does not close the one in front. That is
+      // the difference between a workspace and a single-document window, and it is
+      // why the current project is left alone here — its session, playhead and
+      // unsaved changes stay exactly as they were.
       final session = await widget.projectGateway.openProject(path);
       await _startProject(session, path, notice: resolvedRecovery.notice);
     } on ProjectGatewayException catch (error) {
@@ -2886,36 +2907,18 @@ class _AppShellState extends State<AppShell> {
     String? notice,
   }) async {
     final refreshGeneration = ++_mediaRefreshGeneration;
-    _eventSubscription = widget.projectGateway
-        .watch(session)
-        .listen(
-          (event) {
-            _eventQueue = _eventQueue
-                .then((_) => _handleProjectEvent(session, event))
-                .catchError((Object _) {});
-          },
-          onError: (Object _) {
-            if (mounted && identical(session, _activeSession)) {
-              _showUnavailable(
-                'Live project updates are unavailable. Refresh the project to continue.',
-              );
-            }
-          },
-        );
-    _mediaArtifactSubscription = widget.projectGateway
-        .watchMediaArtifacts(session)
-        .listen(
-          (event) => _handleMediaArtifactEvent(session, event),
-          onError: (Object _) {},
-        );
-    _lastEventSequence = BigInt.zero;
-    _lastMediaArtifactSequence = BigInt.zero;
+    // Cancels the previous project's streams first. A second subscription without
+    // the cancel would leave the old project's events arriving while the new one
+    // is in front, and every handler here guards on `identical(session,
+    // _activeSession)` precisely so that cannot corrupt the timeline.
+    _subscribeTo(session);
     _timelineRefreshGeneration++;
     _mediaPreviewQueue.reset();
     _mediaArtifactMailbox.reset();
     _motionInsertLog.clear();
     setState(() {
       _activeSession = session;
+      _tabs = _tabs.open(ProjectTab(id: path, path: path, session: session));
       _activeProject = null;
       _mediaPage = null;
       _mediaPreviews.clear();
@@ -2941,7 +2944,12 @@ class _AppShellState extends State<AppShell> {
           refreshGeneration != _mediaRefreshGeneration) {
         return;
       }
-      setState(() => _activeProject = view);
+      setState(() {
+        _activeProject = view;
+        // The tab keeps its own copy of the name and the dirty flag so the strip
+        // can answer "which project is unsaved" without asking every session.
+        _tabs = _tabs.update(path, (tab) => tab.copyWith(name: view.name));
+      });
       // The recents write is local bookkeeping; awaiting it here made the first
       // media and timeline fetch wait for a disk round trip.
       await Future.wait([
@@ -4491,7 +4499,9 @@ class _AppShellState extends State<AppShell> {
               // The title names what will be produced. It said "Export video"
               // when a stem was a new choice, which reads as a promise the
               // dialog is about to break.
-              title: Text(selected.writesVideo ? 'Export video' : 'Export audio'),
+              title: Text(
+                selected.writesVideo ? 'Export video' : 'Export audio',
+              ),
               content: SizedBox(
                 width: OrDialogSizes.width(context, 420),
                 child: SingleChildScrollView(
@@ -6392,8 +6402,144 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  /// Brings one tab to the front, opening its project if it is not the active one.
+  ///
+  /// Switching tabs is an **open**, not a swap: the previous tab stays open with
+  /// its own session, so the editor's playhead, selection and unsaved changes for
+  /// it are not discarded by looking at another project.
+  /// Points the shell's two event streams at one session.
+  ///
+  /// The shell holds one subscription pair, so switching tabs has to move them.
+  /// A switch that did not would leave the previous project's events feeding this
+  /// one's timeline — the exact cross-tab corruption the mission warns about.
+  void _subscribeTo(ProjectSessionHandle session) {
+    unawaited(_eventSubscription?.cancel());
+    unawaited(_mediaArtifactSubscription?.cancel());
+    _eventSubscription = widget.projectGateway
+        .watch(session)
+        .listen(
+          (event) {
+            _eventQueue = _eventQueue
+                .then((_) => _handleProjectEvent(session, event))
+                .catchError((Object _) {});
+          },
+          onError: (Object _) {
+            if (mounted && identical(session, _activeSession)) {
+              _showUnavailable(
+                'Live project updates are unavailable. Refresh the project to continue.',
+              );
+            }
+          },
+        );
+    _mediaArtifactSubscription = widget.projectGateway
+        .watchMediaArtifacts(session)
+        .listen(
+          (event) => _handleMediaArtifactEvent(session, event),
+          onError: (Object _) {},
+        );
+    _lastEventSequence = BigInt.zero;
+    _lastMediaArtifactSequence = BigInt.zero;
+  }
+
+  Future<void> _activateTab(String id) async {
+    final tab = _tabs.tabFor(id);
+    if (tab == null || identical(tab.session, _activeSession)) {
+      setState(() => _tabs = _tabs.activate(id));
+      return;
+    }
+    // The tab's session is already open, so this is a faster path than
+    // `_startProject`: no file is read and no recovery prompt is offered for a
+    // project that is already live.
+    setState(() {
+      _activeSession = tab.session;
+      _activeProject = null;
+      _activeProjectPath = tab.path;
+      _tabs = _tabs.activate(id);
+      _destination = AppDestination.editorPreview;
+    });
+    _subscribeTo(tab.session);
+    await _refreshAfterTabSwitch(tab.session);
+  }
+
+  /// Closes one tab, asking about its own unsaved changes rather than the active
+  /// project's.
+  Future<void> _closeTab(String id) async {
+    final tab = _tabs.tabFor(id);
+    if (tab == null) return;
+    if (identical(tab.session, _activeSession)) {
+      await _closeProject();
+      return;
+    }
+    // A background tab is not the editor's project, so it is closed through the
+    // gateway directly. Its unsaved state is reported rather than silently
+    // dropped, because closing a tab a person cannot see is the case where work
+    // disappears with no visible cause.
+    if (tab.dirty) {
+      final choice = await _askDirtyProjectChoice();
+      if (choice == null || choice == _LeaveChoice.cancel) return;
+      if (choice == _LeaveChoice.save) {
+        final result = await widget.projectGateway.save(tab.session);
+        if (!result.succeeded) {
+          _showUnavailable(result.message);
+          return;
+        }
+      }
+    }
+    await widget.projectGateway.close(
+      tab.session,
+      discardUnsaved: true,
+      discardRecoveryCheckpoint: true,
+    );
+    if (!mounted) return;
+    setState(() => _tabs = _tabs.close(id));
+  }
+
+  /// Reloads the per-project state the editor keeps in the shell after a switch.
+  ///
+  /// The timeline, media page and previews all belong to the session that was in
+  /// front; leaving them alone after a switch would show one project's clips over
+  /// another project's file.
+  Future<void> _refreshAfterTabSwitch(ProjectSessionHandle session) async {
+    final refreshGeneration = ++_mediaRefreshGeneration;
+    _timelineTracks = null;
+    _timelineClipPages.clear();
+    _timelineMarkerPage = null;
+    _timelineLoading = true;
+    _timelineLoadError = null;
+    _mediaPage = null;
+    _mediaPreviews.clear();
+    _mediaPreviewUpdates.value = const {};
+    setState(() {
+      _activeSession = session;
+    });
+    try {
+      final view = await widget.projectGateway.summary(session);
+      if (!mounted ||
+          !identical(session, _activeSession) ||
+          refreshGeneration != _mediaRefreshGeneration) {
+        return;
+      }
+      setState(() {
+        _activeProject = view;
+        _tabs = _tabs.update(
+          _activeProjectPath ?? view.name,
+          (tab) => tab.copyWith(name: view.name),
+        );
+      });
+    } on Object {
+      if (!mounted || !identical(session, _activeSession)) return;
+      _showUnavailable('The project could not be read after switching tabs.');
+    }
+  }
+
   void _clearActiveProject(ProjectSessionHandle session) {
     if (!identical(session, _activeSession)) return;
+    for (final tab in _tabs.tabs) {
+      if (identical(tab.session, session)) {
+        _tabs = _tabs.close(tab.id);
+        break;
+      }
+    }
     _mediaRefreshGeneration++;
     _export.detach();
     unawaited(_eventSubscription?.cancel());
