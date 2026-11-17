@@ -3937,6 +3937,8 @@ const _visualFieldKeys = [
   'glow_amount',
   'grain_amount',
   'grain_size',
+  'shadow_lift',
+  'highlight_recover',
   'transition_in_kind',
   'transition_out_kind',
   'mask_centre_x',

@@ -97,3 +97,34 @@ the evidence:
 - **No highlight *data* recovery.** A clipped channel is gone; this rolls off what
   is nearly clipped. Recovering true clipped highlights needs more than 8 bits from
   the source, which the decode path does not carry.
+
+## The panel crashed, and the analyzer said it was fine
+
+The inspector's numeric controls are a `Map<String, TextEditingController>` of
+about 45 entries, and each read is `_fields['name']!`. A key added to the widget
+tree without a matching entry in `_visualFieldKeys` therefore compiles, analyzes
+clean, and throws `Null check operator used on a null value` on **every build of
+the panel**. That is exactly what this slice did at first: `flutter analyze` said
+"No issues found!", and 28 widget lanes failed at once with the panel throwing
+during build.
+
+The fix was two lines in `_visualFieldKeys`. The lasting fix is a lane that cannot
+be that quiet: `apps/or_app/test/inspector_field_registry_test.dart` parses
+`editor_inspector_panel.dart`, collects every key read through `_fields[...]`, and
+requires it to appear in one of the three `const _...FieldKeys` lists. Proven red
+by deleting the two keys again — it names them:
+
+```
+these keys are read through `_fields[...]!` but are not in any key list, so
+the panel throws a null-check error on build: {shadow_lift, highlight_recover}
+```
+
+A second assertion in the same file requires every entry in the numeric-range map
+to name a declared field, so the two registries cannot drift apart in the other
+direction either.
+
+This is the third lane in the mission that exists because a green gate hid a real
+defect (the other two: the durable-mirror lanes that could not fail on a rename,
+and the fairness lane whose first draft passed with fairness disabled). The
+pattern is the same each time — the check was on the wrong side of the thing that
+varies.
