@@ -45,7 +45,7 @@ all three hosts are now synced to `e4ce09c9` and re-gated there.
 | `cargo test --workspace` | 60 binaries, 0 failed | 60 binaries, 0 failed | 60 binaries, 0 failed (`RESULT exit=0`) |
 | `flutter test --no-pub` | **709 passed, 0 skipped** | **704 passed, 5 skipped** | **703 passed, 6 skipped** |
 | `flutter analyze --no-pub` | clean | clean | clean |
-| `cargo clippy --workspace --all-targets --locked -D warnings` | 0 errors | — | — |
+| `cargo clippy --workspace --all-targets --locked -D warnings` | 0 errors | 0 errors | not run |
 | `cargo fmt --all -- --check` | clean | — | — |
 | `scripts/check-repo.sh` | PASS (1 328 files) | PASS | — |
 | `check_doc_links.py` / `check_doc_routing.py` | PASS 338 / 286 | PASS 338 / 286 | — |
