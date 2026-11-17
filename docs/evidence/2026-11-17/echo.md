@@ -118,7 +118,8 @@ lane cannot disagree about which stages count:
   this claims.
 - **The inspector section has no journey.** The fields are reachable and were
   exercised by hand, but no `scripts/ui_scenarios` entry drives them yet; the
-  widget-level coverage is the same absence the master bus has.
+  widget-level coverage is the same absence the master bus has. That is a gap in
+  evidence, not a claim of parity.
 - **The two-second window is a cost on every seek** into a clip with an echo: one
   bounded decode of at most two seconds. It is paid only for clips that ask for the
   stage, and only on a seek, but it is not free and is recorded here rather than
@@ -128,9 +129,9 @@ lane cannot disagree about which stages count:
 
 | gate | result |
 |---|---|
-| `cargo test --workspace` (macOS) | **1 254 passed / 0 failed / 35 ignored** |
-| `or_audio` | 58 passed (7 echo lanes) |
-| `or_app_bridge --lib` | 143 passed (2 seek lanes) |
+| `cargo test --workspace` — macOS **1 254 / 0 / 35**, Windows **1 233 / 0 / 35** (`RESULT exit=0`, log's first line `a67d398c`) | three hosts |
+| `or_audio` | 58 passed (7 echo lanes) on macOS and Debian |
+| `or_app_bridge --lib` | 143 passed (2 seek lanes) on macOS and Debian |
 | `flutter test` | **682 / 682** |
 | `flutter analyze --no-pub` | clean |
 | `cargo fmt --all -- --check`, `clippy -D warnings` | clean |
