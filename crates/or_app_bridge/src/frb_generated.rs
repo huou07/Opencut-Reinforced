@@ -9174,6 +9174,10 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
         let mut var_posterizeLevels = <u8>::sse_decode(deserializer);
         let mut var_hueRotateDegreesMilli = <i32>::sse_decode(deserializer);
         let mut var_motionBlurDistanceMilli = <u32>::sse_decode(deserializer);
+        let mut var_spinBlurSweepMilliDegrees = <i32>::sse_decode(deserializer);
+        let mut var_updateSpinBlur = <bool>::sse_decode(deserializer);
+        let mut var_zoomBlurAmountBasisPoints = <u16>::sse_decode(deserializer);
+        let mut var_updateZoomBlur = <bool>::sse_decode(deserializer);
         let mut var_motionBlurAngleMilliDegrees = <i32>::sse_decode(deserializer);
         let mut var_effectStack = <Vec<u8>>::sse_decode(deserializer);
         let mut var_updateEffectStack = <bool>::sse_decode(deserializer);
@@ -9268,6 +9272,10 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
             posterize_levels: var_posterizeLevels,
             hue_rotate_degrees_milli: var_hueRotateDegreesMilli,
             motion_blur_distance_milli: var_motionBlurDistanceMilli,
+            spin_blur_sweep_milli_degrees: var_spinBlurSweepMilliDegrees,
+            update_spin_blur: var_updateSpinBlur,
+            zoom_blur_amount_basis_points: var_zoomBlurAmountBasisPoints,
+            update_zoom_blur: var_updateZoomBlur,
             motion_blur_angle_milli_degrees: var_motionBlurAngleMilliDegrees,
             effect_stack: var_effectStack,
             update_effect_stack: var_updateEffectStack,
@@ -12289,6 +12297,14 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineVisualS
             self.posterize_levels.into_into_dart().into_dart(),
             self.hue_rotate_degrees_milli.into_into_dart().into_dart(),
             self.motion_blur_distance_milli.into_into_dart().into_dart(),
+            self.spin_blur_sweep_milli_degrees
+                .into_into_dart()
+                .into_dart(),
+            self.update_spin_blur.into_into_dart().into_dart(),
+            self.zoom_blur_amount_basis_points
+                .into_into_dart()
+                .into_dart(),
+            self.update_zoom_blur.into_into_dart().into_dart(),
             self.motion_blur_angle_milli_degrees
                 .into_into_dart()
                 .into_dart(),
@@ -14429,6 +14445,10 @@ impl SseEncode for crate::api::views::ProjectTimelineVisualSettingsView {
         <u8>::sse_encode(self.posterize_levels, serializer);
         <i32>::sse_encode(self.hue_rotate_degrees_milli, serializer);
         <u32>::sse_encode(self.motion_blur_distance_milli, serializer);
+        <i32>::sse_encode(self.spin_blur_sweep_milli_degrees, serializer);
+        <bool>::sse_encode(self.update_spin_blur, serializer);
+        <u16>::sse_encode(self.zoom_blur_amount_basis_points, serializer);
+        <bool>::sse_encode(self.update_zoom_blur, serializer);
         <i32>::sse_encode(self.motion_blur_angle_milli_degrees, serializer);
         <Vec<u8>>::sse_encode(self.effect_stack, serializer);
         <bool>::sse_encode(self.update_effect_stack, serializer);

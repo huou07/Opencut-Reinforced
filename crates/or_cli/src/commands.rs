@@ -3171,6 +3171,8 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--hue-rotate",
                     "--motion-blur-distance",
                     "--motion-blur-angle",
+                    "--spin-blur",
+                    "--zoom-blur",
                     "--bypass",
                     "--transition-in",
                     "--transition-out",
@@ -3382,6 +3384,24 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     EffectReference::MotionBlur {
                         distance_milli: distance,
                         angle_milli_degrees: angle,
+                    },
+                );
+            }
+            if let Some(value) = optional_i32(&options, "--spin-blur", json)? {
+                upsert_effect(
+                    &mut visual.effects,
+                    &mut visual.bypassed,
+                    EffectReference::SpinBlur {
+                        sweep_milli_degrees: value,
+                    },
+                );
+            }
+            if let Some(value) = optional_u16(&options, "--zoom-blur", json)? {
+                upsert_effect(
+                    &mut visual.effects,
+                    &mut visual.bypassed,
+                    EffectReference::ZoomBlur {
+                        amount_basis_points: value,
                     },
                 );
             }
@@ -5755,6 +5775,12 @@ fn upsert_effect(effects: &mut Vec<EffectReference>, bypassed: &mut u32, effect:
         } => amount_milli == 0 || radius_milli == 0,
         EffectReference::Posterize { levels } => levels >= 64,
         EffectReference::MotionBlur { distance_milli, .. } => distance_milli == 0,
+        EffectReference::SpinBlur {
+            sweep_milli_degrees,
+        } => sweep_milli_degrees == 0,
+        EffectReference::ZoomBlur {
+            amount_basis_points,
+        } => amount_basis_points == 0,
     };
     let kind = std::mem::discriminant(&effect);
     let existing = effects

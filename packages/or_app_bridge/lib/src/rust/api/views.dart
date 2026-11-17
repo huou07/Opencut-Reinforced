@@ -1672,6 +1672,14 @@ class ProjectTimelineVisualSettingsView {
   /// How far a motion-blur streak reaches, in milli-pixels of the composition.
   final int motionBlurDistanceMilli;
 
+  /// Whether the picture is smeared along an arc, and how far, in milli-degrees.
+  final int spinBlurSweepMilliDegrees;
+  final bool updateSpinBlur;
+
+  /// Whether the picture is smeared along its radii, and how far, in basis points.
+  final int zoomBlurAmountBasisPoints;
+  final bool updateZoomBlur;
+
   /// Which way the streak runs, in milli-degrees clockwise from the right.
   final int motionBlurAngleMilliDegrees;
 
@@ -1783,6 +1791,10 @@ class ProjectTimelineVisualSettingsView {
     required this.posterizeLevels,
     required this.hueRotateDegreesMilli,
     required this.motionBlurDistanceMilli,
+    required this.spinBlurSweepMilliDegrees,
+    required this.updateSpinBlur,
+    required this.zoomBlurAmountBasisPoints,
+    required this.updateZoomBlur,
     required this.motionBlurAngleMilliDegrees,
     required this.effectStack,
     required this.updateEffectStack,
@@ -1877,6 +1889,10 @@ class ProjectTimelineVisualSettingsView {
       posterizeLevels.hashCode ^
       hueRotateDegreesMilli.hashCode ^
       motionBlurDistanceMilli.hashCode ^
+      spinBlurSweepMilliDegrees.hashCode ^
+      updateSpinBlur.hashCode ^
+      zoomBlurAmountBasisPoints.hashCode ^
+      updateZoomBlur.hashCode ^
       motionBlurAngleMilliDegrees.hashCode ^
       effectStack.hashCode ^
       updateEffectStack.hashCode ^
@@ -1973,6 +1989,10 @@ class ProjectTimelineVisualSettingsView {
           posterizeLevels == other.posterizeLevels &&
           hueRotateDegreesMilli == other.hueRotateDegreesMilli &&
           motionBlurDistanceMilli == other.motionBlurDistanceMilli &&
+          spinBlurSweepMilliDegrees == other.spinBlurSweepMilliDegrees &&
+          updateSpinBlur == other.updateSpinBlur &&
+          zoomBlurAmountBasisPoints == other.zoomBlurAmountBasisPoints &&
+          updateZoomBlur == other.updateZoomBlur &&
           motionBlurAngleMilliDegrees == other.motionBlurAngleMilliDegrees &&
           effectStack == other.effectStack &&
           updateEffectStack == other.updateEffectStack &&

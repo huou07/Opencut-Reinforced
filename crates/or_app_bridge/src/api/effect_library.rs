@@ -157,6 +157,15 @@ fn entry_view(entry: EffectCatalogEntry) -> EffectCatalogEntryView {
             Some(u32::try_from(angle_milli_degrees).unwrap_or(0)),
             None,
         ),
+        // The spin's sweep and the zoom's reach are both one number, and each
+        // lands in the amount slot because that is the slot
+        // `from_wire_values` reads it back from.
+        Some(or_core::EffectReference::SpinBlur {
+            sweep_milli_degrees,
+        }) => (Some(sweep_milli_degrees), None, None),
+        Some(or_core::EffectReference::ZoomBlur {
+            amount_basis_points,
+        }) => (Some(i32::from(amount_basis_points)), None, None),
         Some(or_core::EffectReference::GaussianBlur { radius_milli }) => {
             (None, Some(radius_milli), None)
         }
@@ -384,6 +393,12 @@ pub(crate) fn effect_values(
             (Some(i32::from(amount_milli)), None, None)
         }
         or_core::EffectReference::HueRotate { degrees_milli } => (Some(degrees_milli), None, None),
+        or_core::EffectReference::SpinBlur {
+            sweep_milli_degrees,
+        } => (Some(sweep_milli_degrees), None, None),
+        or_core::EffectReference::ZoomBlur {
+            amount_basis_points,
+        } => (Some(i32::from(amount_basis_points)), None, None),
         or_core::EffectReference::MotionBlur {
             distance_milli,
             angle_milli_degrees,

@@ -22,6 +22,7 @@ import 'package:or_app/project/export_profile.dart';
 import 'package:or_app/project/project_file_picker.dart';
 import 'package:or_app/project/project_gateway.dart';
 import 'package:or_app/screens/clip_animation_panel.dart';
+import 'package:or_app/screens/automation_editor.dart';
 import 'package:or_app/screens/effect_browser_panel.dart';
 import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 import 'package:or_app/screens/editor_media_library.dart';
@@ -4912,6 +4913,51 @@ void main() {
 
     expect(gateway.frozenCalls, 1);
     expect(gateway.lastFrozen, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a locked track replaces the inspector body rather than dimming it', (tester) async {
+    // The two automation editors read a field that was never assigned, so an
+    // earlier draft of this test claimed they stayed live on a locked track. They
+    // do not: the panel swaps its whole body for one sentence, so no editor exists
+    // to be enabled. That is the product's answer and the test asserts it instead
+    // of the behaviour that was assumed.
+    _setViewport(tester, const Size(1440, 900));
+    final clip = ProjectTimelineClip(
+      clipId: 'locked-clip',
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'locked-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+          state: ProjectTimelineTrackState(
+            locked: true,
+            visible: true,
+            muted: false,
+            solo: false,
+          ),
+        ),
+      ]
+      ..initialTimelineClips = {
+        'locked-track': [clip],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/locked.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Locked review');
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-locked-clip')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Unlock the selected track to edit clip settings.'),
+      findsOneWidget,
+    );
+    expect(find.byType(AutomationEditor), findsNothing);
+    expect(find.byKey(const ValueKey('inspector-visual-apply')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

@@ -70,7 +70,7 @@ Classification:
 | LUT 1D/3D, `.cube` | **EXISTING_GOOD** | or_core `Lut`/`LutLibrary`, renderer `apply_lut`, CLI `or lut`, inspector LOOKUP TABLE | 1D ramps and trilinear 3D cubes, stored in `<project>.or-luts/` and referenced by name; domain 0..1 only; order effects → curves → table → transitions; journey `lut-look.json` |
 | Glow/bloom, film grain | **MISSING** | — | |
 | Stylize (glitch, pixelate, edge, sketch, VHS) | **MISSING** | — | posterize only |
-| Blur variants (directional, radial, zoom) | **MISSING** | — | only isotropic gaussian |
+| Blur variants (directional, radial, zoom) | **EXISTING_GOOD** | `MotionBlur` (streak), `SpinBlur` (arc), `ZoomBlur` (radius) in `crates/or_core/src/timeline.rs`; kernels `streak_line`/`spin_line`/`zoom_line` in `crates/or_render/src/lib.rs`; inspector fields `spin_blur_sweep`/`zoom_blur_amount`; CLI `--motion-blur-*`, `--spin-blur`, `--zoom-blur` | Three kernels because they are three questions; spec R3o; journey `spin-zoom-blur` |
 | Effect search / categories / favourites | EXISTING_GOOD | `effect_browser_panel.dart` in the inspector EFFECT LIBRARY | one row above, seen from the browsing side |
 | Effect-stack reorder, saved presets | EXISTING_GOOD | inspector stack rows, `_moveEffect`/`_removeEffect`, `or_core::EffectPreset` | reorder is **arrow buttons, not drag**: a stack row names an effect by its kind code, so a drag would have to disambiguate two rows of one kind. Copy/paste of a stack is not implemented — saving a look and applying it is the reachable form. Journey `effect-reorder-remove.json` |
 | Typed effect graph with scope + versioning | **MISSING** | — | settings are a flat struct |

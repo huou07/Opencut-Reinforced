@@ -316,6 +316,24 @@ fn effect_entries() -> Vec<EffectCatalogEntry> {
             "Streaks the picture along one direction, the smear a fast subject leaves in a single frame.",
             &["motion", "blur", "streak", "smear", "speed", "fast"],
         ),
+        entry_for_effect(
+            EffectReference::SpinBlur {
+                sweep_milli_degrees: 40_000,
+            },
+            "Spin blur",
+            EffectCategory::Transform,
+            "Smears the picture along an arc around the centre, the blur a rotating camera leaves.",
+            &["spin", "blur", "rotate", "rotation", "arc", "whirl"],
+        ),
+        entry_for_effect(
+            EffectReference::ZoomBlur {
+                amount_basis_points: 3_000,
+            },
+            "Zoom blur",
+            EffectCategory::Transform,
+            "Smears the picture along its radii, the blur a dolly or a crash zoom leaves.",
+            &["zoom", "blur", "dolly", "radial", "crash", "push"],
+        ),
     ]
 }
 
@@ -415,6 +433,12 @@ mod tests {
             },
             EffectReference::Posterize { levels: 8 },
             EffectReference::HueRotate { degrees_milli: 1 },
+            EffectReference::SpinBlur {
+                sweep_milli_degrees: 1,
+            },
+            EffectReference::ZoomBlur {
+                amount_basis_points: 1,
+            },
             EffectReference::MotionBlur {
                 distance_milli: 1,
                 angle_milli_degrees: 1,

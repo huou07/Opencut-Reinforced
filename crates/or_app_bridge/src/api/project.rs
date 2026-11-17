@@ -2432,6 +2432,8 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
     let mut hue_rotate_degrees_milli = 0;
     let mut motion_blur_distance_milli = 0;
     let mut motion_blur_angle_milli_degrees = 0;
+    let mut spin_blur_sweep_milli_degrees = 0;
+    let mut zoom_blur_amount_basis_points = 0;
     for effect in &settings.effects {
         match *effect {
             EffectReference::Brightness { amount_milli } => {
@@ -2471,6 +2473,12 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
                 motion_blur_distance_milli = distance_milli;
                 motion_blur_angle_milli_degrees = angle_milli_degrees;
             }
+            EffectReference::SpinBlur {
+                sweep_milli_degrees,
+            } => spin_blur_sweep_milli_degrees = sweep_milli_degrees,
+            EffectReference::ZoomBlur {
+                amount_basis_points,
+            } => zoom_blur_amount_basis_points = amount_basis_points,
         }
     }
     ProjectTimelineVisualSettingsView {
@@ -2560,6 +2568,10 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
         posterize_levels,
         hue_rotate_degrees_milli,
         motion_blur_distance_milli,
+        spin_blur_sweep_milli_degrees,
+        update_spin_blur: false,
+        zoom_blur_amount_basis_points,
+        update_zoom_blur: false,
         motion_blur_angle_milli_degrees,
         effect_stack: settings
             .effects
@@ -2727,7 +2739,7 @@ pub(crate) fn effect_entries_view(
 /// `effect_kind_code` and `effect_from_view` must agree about it: this constant,
 /// the match arms and the append loop above are one table in three places, and a
 /// kind that appears in one but not the others is a control that writes nothing.
-const LAST_EFFECT_KIND: u8 = 13;
+const LAST_EFFECT_KIND: u8 = 15;
 
 /// The stable code for an effect kind, used by the bridge to decide which one a
 /// caller is updating. Never renumber: a saved view carries these.
@@ -2746,6 +2758,8 @@ fn effect_kind_code(effect: EffectReference) -> u8 {
         EffectReference::Posterize { .. } => 11,
         EffectReference::HueRotate { .. } => 12,
         EffectReference::MotionBlur { .. } => 13,
+        EffectReference::SpinBlur { .. } => 14,
+        EffectReference::ZoomBlur { .. } => 15,
     }
 }
 
@@ -2764,6 +2778,8 @@ fn effect_kind_modified(settings: &ProjectTimelineVisualSettingsView, kind: u8) 
         11 => settings.update_posterize,
         12 => settings.update_hue_rotate,
         13 => settings.update_motion_blur,
+        14 => settings.update_spin_blur,
+        15 => settings.update_zoom_blur,
         _ => false,
     }
 }
@@ -2815,6 +2831,12 @@ fn effect_from_view(
         13 if settings.motion_blur_distance_milli != 0 => Some(EffectReference::MotionBlur {
             distance_milli: settings.motion_blur_distance_milli,
             angle_milli_degrees: settings.motion_blur_angle_milli_degrees,
+        }),
+        14 if settings.spin_blur_sweep_milli_degrees != 0 => Some(EffectReference::SpinBlur {
+            sweep_milli_degrees: settings.spin_blur_sweep_milli_degrees,
+        }),
+        15 if settings.zoom_blur_amount_basis_points != 0 => Some(EffectReference::ZoomBlur {
+            amount_basis_points: settings.zoom_blur_amount_basis_points,
         }),
         _ => None,
     }
@@ -4305,6 +4327,12 @@ mod effect_kind_table_tests {
             EffectReference::MotionBlur {
                 distance_milli: 1,
                 angle_milli_degrees: 1,
+            },
+            EffectReference::SpinBlur {
+                sweep_milli_degrees: 1,
+            },
+            EffectReference::ZoomBlur {
+                amount_basis_points: 1,
             },
         ]
         .iter()

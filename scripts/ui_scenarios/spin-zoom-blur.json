@@ -1,0 +1,44 @@
+{
+  "name": "spin-zoom-blur",
+  "harness": "or_ui",
+  "description": "Applies the spin and zoom blurs from the inspector and proves both reached the project with the values they were given. A passing run means the two shaped kernels are reachable without the CLI and that the fields map onto the model's own units rather than onto a guess.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "budget_ms": 600000,
+  "steps": [
+    {"op": "tap", "selector": {"key": "nav-projects"}},
+    {"op": "tap", "selector": {"key": "projects-new-project"}},
+    {"op": "enter_text", "selector": {"key": "new-project-name"}, "value": "Shaped blur"},
+    {"op": "tap", "selector": {"key": "confirm-new-project"}},
+    {"op": "wait_label", "label_regex": "Import a video", "budget_ms": 20000},
+    {"op": "picker", "next": "media"},
+    {"op": "tap", "selector": {"key": "timeline-empty-import-media"}},
+    {"op": "wait_label", "label_regex": "long720", "budget_ms": 30000},
+    {"op": "tap", "selector": {"key_regex": "^media-add-timeline-.*$"}},
+    {"op": "wait_label", "label_regex": "Insert", "budget_ms": 15000},
+    {"op": "tap", "selector": {"key": "timeline-confirm-insert"}},
+    {"op": "wait_label", "label_regex": "1 clip", "budget_ms": 30000},
+    {"op": "tap", "selector": {"key_regex": "^timeline-clip-[0-9a-f-]+$"}},
+    {"op": "pump", "ms": 800},
+    {"op": "scroll_until", "selector": {"key": "inspector-visual-spin_blur_sweep"}, "scroll": "inspector-scroll", "dy": -320, "steps": 24},
+    {"op": "enter_text", "selector": {"key": "inspector-visual-spin_blur_sweep"}, "value": "30"},
+    {"op": "scroll_until", "selector": {"key": "inspector-visual-zoom_blur_amount"}, "scroll": "inspector-scroll", "dy": -160, "steps": 12},
+    {"op": "enter_text", "selector": {"key": "inspector-visual-zoom_blur_amount"}, "value": "20"},
+    {"op": "shot", "name": "shaped-blur-fields"},
+    {"op": "scroll_until", "selector": {"key": "inspector-visual-apply"}, "dy": 300, "steps": 16},
+    {"op": "tap", "selector": {"key": "inspector-visual-apply"}},
+    {"op": "pump", "ms": 1500},
+    {"op": "expect_absent", "selector": {"key": "inspector-error"}},
+    {"op": "key", "chord": "cmd+s"},
+    {"op": "wait_label", "label_regex": "Saved", "budget_ms": 30000},
+    {"op": "expect_file_json", "name_regex": "\\.orproj$", "path": "project.timeline.tracks.0.clips.0.settings.value.effects.0.kind", "value": "spin_blur"},
+    {"op": "expect_file_json", "name_regex": "\\.orproj$", "path": "project.timeline.tracks.0.clips.0.settings.value.effects.0.value.sweep_milli_degrees", "value": 30000},
+    {"op": "expect_file_json", "name_regex": "\\.orproj$", "path": "project.timeline.tracks.0.clips.0.settings.value.effects.1.kind", "value": "zoom_blur"},
+    {"op": "expect_file_json", "name_regex": "\\.orproj$", "path": "project.timeline.tracks.0.clips.0.settings.value.effects.1.value.amount_basis_points", "value": 2000}
+  ]
+}

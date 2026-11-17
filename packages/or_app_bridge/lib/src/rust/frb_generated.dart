@@ -9074,8 +9074,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_project_timeline_visual_settings_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 90)
-      throw Exception('unexpected arr length: expect 90 but see ${arr.length}');
+    if (arr.length != 94)
+      throw Exception('unexpected arr length: expect 94 but see ${arr.length}');
     return ProjectTimelineVisualSettingsView(
       xMilliCanvas: dco_decode_i_32(arr[0]),
       yMilliCanvas: dco_decode_i_32(arr[1]),
@@ -9142,32 +9142,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       posterizeLevels: dco_decode_u_8(arr[62]),
       hueRotateDegreesMilli: dco_decode_i_32(arr[63]),
       motionBlurDistanceMilli: dco_decode_u_32(arr[64]),
-      motionBlurAngleMilliDegrees: dco_decode_i_32(arr[65]),
-      effectStack: dco_decode_list_prim_u_8_strict(arr[66]),
-      updateEffectStack: dco_decode_bool(arr[67]),
-      effectBypassedMask: dco_decode_u_32(arr[68]),
-      updateEffectBypass: dco_decode_bool(arr[69]),
-      updateBrightness: dco_decode_bool(arr[70]),
-      updateContrast: dco_decode_bool(arr[71]),
-      updateSaturation: dco_decode_bool(arr[72]),
-      updateGaussianBlur: dco_decode_bool(arr[73]),
-      updateExposure: dco_decode_bool(arr[74]),
-      updateTemperature: dco_decode_bool(arr[75]),
-      updateTint: dco_decode_bool(arr[76]),
-      updateVibrance: dco_decode_bool(arr[77]),
-      updateVignette: dco_decode_bool(arr[78]),
-      updateSharpen: dco_decode_bool(arr[79]),
-      updatePosterize: dco_decode_bool(arr[80]),
-      updateHueRotate: dco_decode_bool(arr[81]),
-      updateMotionBlur: dco_decode_bool(arr[82]),
-      transitionInKind: dco_decode_u_8(arr[83]),
-      transitionInDuration: dco_decode_rational_time_view(arr[84]),
-      transitionOutKind: dco_decode_u_8(arr[85]),
-      transitionOutDuration: dco_decode_rational_time_view(arr[86]),
-      updateTransitionIn: dco_decode_bool(arr[87]),
-      updateTransitionOut: dco_decode_bool(arr[88]),
+      spinBlurSweepMilliDegrees: dco_decode_i_32(arr[65]),
+      updateSpinBlur: dco_decode_bool(arr[66]),
+      zoomBlurAmountBasisPoints: dco_decode_u_16(arr[67]),
+      updateZoomBlur: dco_decode_bool(arr[68]),
+      motionBlurAngleMilliDegrees: dco_decode_i_32(arr[69]),
+      effectStack: dco_decode_list_prim_u_8_strict(arr[70]),
+      updateEffectStack: dco_decode_bool(arr[71]),
+      effectBypassedMask: dco_decode_u_32(arr[72]),
+      updateEffectBypass: dco_decode_bool(arr[73]),
+      updateBrightness: dco_decode_bool(arr[74]),
+      updateContrast: dco_decode_bool(arr[75]),
+      updateSaturation: dco_decode_bool(arr[76]),
+      updateGaussianBlur: dco_decode_bool(arr[77]),
+      updateExposure: dco_decode_bool(arr[78]),
+      updateTemperature: dco_decode_bool(arr[79]),
+      updateTint: dco_decode_bool(arr[80]),
+      updateVibrance: dco_decode_bool(arr[81]),
+      updateVignette: dco_decode_bool(arr[82]),
+      updateSharpen: dco_decode_bool(arr[83]),
+      updatePosterize: dco_decode_bool(arr[84]),
+      updateHueRotate: dco_decode_bool(arr[85]),
+      updateMotionBlur: dco_decode_bool(arr[86]),
+      transitionInKind: dco_decode_u_8(arr[87]),
+      transitionInDuration: dco_decode_rational_time_view(arr[88]),
+      transitionOutKind: dco_decode_u_8(arr[89]),
+      transitionOutDuration: dco_decode_rational_time_view(arr[90]),
+      updateTransitionIn: dco_decode_bool(arr[91]),
+      updateTransitionOut: dco_decode_bool(arr[92]),
       audio: dco_decode_opt_box_autoadd_project_timeline_audio_settings_view(
-        arr[89],
+        arr[93],
       ),
     );
   }
@@ -11900,6 +11904,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_posterizeLevels = sse_decode_u_8(deserializer);
     var var_hueRotateDegreesMilli = sse_decode_i_32(deserializer);
     var var_motionBlurDistanceMilli = sse_decode_u_32(deserializer);
+    var var_spinBlurSweepMilliDegrees = sse_decode_i_32(deserializer);
+    var var_updateSpinBlur = sse_decode_bool(deserializer);
+    var var_zoomBlurAmountBasisPoints = sse_decode_u_16(deserializer);
+    var var_updateZoomBlur = sse_decode_bool(deserializer);
     var var_motionBlurAngleMilliDegrees = sse_decode_i_32(deserializer);
     var var_effectStack = sse_decode_list_prim_u_8_strict(deserializer);
     var var_updateEffectStack = sse_decode_bool(deserializer);
@@ -11994,6 +12002,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       posterizeLevels: var_posterizeLevels,
       hueRotateDegreesMilli: var_hueRotateDegreesMilli,
       motionBlurDistanceMilli: var_motionBlurDistanceMilli,
+      spinBlurSweepMilliDegrees: var_spinBlurSweepMilliDegrees,
+      updateSpinBlur: var_updateSpinBlur,
+      zoomBlurAmountBasisPoints: var_zoomBlurAmountBasisPoints,
+      updateZoomBlur: var_updateZoomBlur,
       motionBlurAngleMilliDegrees: var_motionBlurAngleMilliDegrees,
       effectStack: var_effectStack,
       updateEffectStack: var_updateEffectStack,
@@ -14301,6 +14313,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_8(self.posterizeLevels, serializer);
     sse_encode_i_32(self.hueRotateDegreesMilli, serializer);
     sse_encode_u_32(self.motionBlurDistanceMilli, serializer);
+    sse_encode_i_32(self.spinBlurSweepMilliDegrees, serializer);
+    sse_encode_bool(self.updateSpinBlur, serializer);
+    sse_encode_u_16(self.zoomBlurAmountBasisPoints, serializer);
+    sse_encode_bool(self.updateZoomBlur, serializer);
     sse_encode_i_32(self.motionBlurAngleMilliDegrees, serializer);
     sse_encode_list_prim_u_8_strict(self.effectStack, serializer);
     sse_encode_bool(self.updateEffectStack, serializer);

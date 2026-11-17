@@ -27,6 +27,12 @@ pub const MAX_CLIP_EFFECTS: usize = 16;
 /// directional blur entry is for.
 pub const MAX_MOTION_BLUR_DISTANCE_MILLI: u32 = 64_000;
 
+/// How far a zoom blur may sample, in basis points of the distance to the centre.
+///
+/// 6 000 is 60 % of the way in: enough that a crash zoom reads as one, and short
+/// of the 10 000 at which every pixel would be averaged with the frame's centre.
+pub const MAX_ZOOM_BLUR_BASIS_POINTS: u16 = 6_000;
+
 /// Most keyframes one channel may hold. Six channels per clip keep a project
 /// file predictable; a longer animation belongs in a MotionScene.
 pub const MAX_KEYFRAMES_PER_CHANNEL: usize = 64;
@@ -1037,6 +1043,28 @@ pub enum EffectReference {
         /// allowed so a sweep can carry on past 360°.
         angle_milli_degrees: i32,
     },
+    /// Smears the picture along a circle around the frame centre.
+    ///
+    /// The kernel a rotating camera or a spinning subject leaves: every pixel is
+    /// the average of its own arc. It is **not** the same as a directional streak,
+    /// because the direction changes with the angle from the centre, and it is not
+    /// a zoom, because a radius stays a radius.
+    SpinBlur {
+        /// How far the arc sweeps, in milli-degrees. Bounded to a half turn
+        /// because a fuller sweep would average most of the frame into itself.
+        sweep_milli_degrees: i32,
+    },
+    /// Smears the picture along the radius from the frame centre outwards.
+    ///
+    /// The kernel a dolly or a crash zoom leaves. Zooming *in* and zooming *out*
+    /// smear the same set of radii, so one amount describes both and a caller does
+    /// not have to know which way the camera moved to get the look.
+    ZoomBlur {
+        /// How far inward each sample is drawn, in basis points of the distance to
+        /// the centre. 10 000 would reach the centre itself, which averages the
+        /// whole frame onto a point, so the bound is well below that.
+        amount_basis_points: u16,
+    },
 }
 
 impl EffectReference {
@@ -1047,6 +1075,12 @@ impl EffectReference {
             | Self::Saturation { amount_milli }
             | Self::Vignette { amount_milli } => amount_milli <= 4_000,
             Self::GaussianBlur { radius_milli } => radius_milli <= 128_000,
+            Self::SpinBlur {
+                sweep_milli_degrees,
+            } => (-180_000..=180_000).contains(&sweep_milli_degrees),
+            Self::ZoomBlur {
+                amount_basis_points,
+            } => amount_basis_points <= MAX_ZOOM_BLUR_BASIS_POINTS,
             Self::Exposure { stops_milli } => (-4_000..=4_000).contains(&stops_milli),
             Self::Temperature { amount_milli }
             | Self::Tint { amount_milli }
@@ -1086,6 +1120,12 @@ impl EffectReference {
             // A zero-distance streak draws the source unchanged, whatever its
             // angle: an entry that applies nothing is a button that does nothing.
             Self::MotionBlur { distance_milli, .. } => distance_milli != 0,
+            Self::SpinBlur {
+                sweep_milli_degrees,
+            } => sweep_milli_degrees != 0,
+            Self::ZoomBlur {
+                amount_basis_points,
+            } => amount_basis_points != 0,
             Self::Sharpen {
                 amount_milli,
                 radius_milli,
@@ -1152,6 +1192,12 @@ impl EffectReference {
                 distance_milli: u32::try_from(amount_milli?).ok()?,
                 angle_milli_degrees: radius_milli.and_then(|r| i32::try_from(r).ok())?,
             },
+            "spin_blur" => Self::SpinBlur {
+                sweep_milli_degrees: amount_milli?,
+            },
+            "zoom_blur" => Self::ZoomBlur {
+                amount_basis_points: u16::try_from(amount_milli?).ok()?,
+            },
             _ => return None,
         })
     }
@@ -1171,6 +1217,8 @@ impl EffectReference {
             Self::Posterize { .. } => "posterize",
             Self::HueRotate { .. } => "hue_rotate",
             Self::MotionBlur { .. } => "motion_blur",
+            Self::SpinBlur { .. } => "spin_blur",
+            Self::ZoomBlur { .. } => "zoom_blur",
         }
     }
 }
@@ -3430,6 +3478,12 @@ mod tests {
                 | EffectReference::Vibrance { amount_milli } => {
                     (Some(i32::from(amount_milli)), None, None)
                 }
+                EffectReference::SpinBlur {
+                    sweep_milli_degrees,
+                } => (Some(sweep_milli_degrees), None, None),
+                EffectReference::ZoomBlur {
+                    amount_basis_points,
+                } => (Some(i32::from(amount_basis_points)), None, None),
                 EffectReference::Contrast { amount_milli }
                 | EffectReference::Saturation { amount_milli }
                 | EffectReference::Vignette { amount_milli } => {

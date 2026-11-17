@@ -4063,6 +4063,12 @@ pub fn process_visual_rgba_fully_graded(
                 distance_milli <= or_core::MAX_MOTION_BLUR_DISTANCE_MILLI
                     && (-360_000..=360_000).contains(&angle_milli_degrees)
             }
+            EffectReference::SpinBlur {
+                sweep_milli_degrees,
+            } => (-180_000..=180_000).contains(&sweep_milli_degrees),
+            EffectReference::ZoomBlur {
+                amount_basis_points,
+            } => amount_basis_points <= or_core::MAX_ZOOM_BLUR_BASIS_POINTS,
         };
         if !valid {
             return Err(RenderError::InvalidVideoSettings);
@@ -4125,6 +4131,49 @@ pub fn process_visual_rgba_fully_graded(
                         height as usize,
                         streak,
                         angle_milli_degrees,
+                    )?;
+                    std::mem::swap(&mut output, scratch);
+                    un_premultiply_in_place(&mut output);
+                }
+            }
+            EffectReference::SpinBlur {
+                sweep_milli_degrees,
+            } => {
+                if sweep_milli_degrees != 0 {
+                    if scratch.is_none() {
+                        scratch = Some(allocate_rgba(length)?);
+                    }
+                    let scratch = scratch.as_mut().expect("spin scratch was initialized");
+                    // Premultiplied for the same reason the streak is: an average
+                    // over straight-alpha colour pulls every transparent neighbour
+                    // in and darkens the smear.
+                    premultiply_in_place(&mut output);
+                    spin_line(
+                        &output,
+                        scratch,
+                        width as usize,
+                        height as usize,
+                        sweep_milli_degrees,
+                    )?;
+                    std::mem::swap(&mut output, scratch);
+                    un_premultiply_in_place(&mut output);
+                }
+            }
+            EffectReference::ZoomBlur {
+                amount_basis_points,
+            } => {
+                if amount_basis_points != 0 {
+                    if scratch.is_none() {
+                        scratch = Some(allocate_rgba(length)?);
+                    }
+                    let scratch = scratch.as_mut().expect("zoom scratch was initialized");
+                    premultiply_in_place(&mut output);
+                    zoom_line(
+                        &output,
+                        scratch,
+                        width as usize,
+                        height as usize,
+                        amount_basis_points,
                     )?;
                     std::mem::swap(&mut output, scratch);
                     un_premultiply_in_place(&mut output);
@@ -4632,6 +4681,147 @@ fn streak_line(
                 let y = row as f32 + step_y * offset;
                 // Nearest neighbour: a streak is a blur, so the extra softness of
                 // a bilinear tap would only blur it twice and cost four reads.
+                let Some(x) = clamp_coordinate(x, width) else {
+                    continue;
+                };
+                let Some(y) = clamp_coordinate(y, height) else {
+                    continue;
+                };
+                let at = (y * width + x) * 4;
+                red += u32::from(source[at]);
+                green += u32::from(source[at + 1]);
+                blue += u32::from(source[at + 2]);
+                alpha += u32::from(source[at + 3]);
+                taken += 1;
+            }
+            let at = (row * width + column) * 4;
+            if taken == 0 {
+                destination[at..at + 4].copy_from_slice(&source[at..at + 4]);
+                continue;
+            }
+            destination[at] = (red / taken) as u8;
+            destination[at + 1] = (green / taken) as u8;
+            destination[at + 2] = (blue / taken) as u8;
+            destination[at + 3] = (alpha / taken) as u8;
+        }
+    }
+    Ok(())
+}
+
+/// Averages each pixel along an arc around the frame centre.
+///
+/// The kernel a spin leaves, and the reason a spin cannot be a directional
+/// streak: the smear direction at a pixel is tangent to that pixel's own radius,
+/// so no single angle describes the frame. Samples are taken at equal angles
+/// rather than equal arc lengths, which makes the inner samples denser — that is
+/// what the geometry does, not an artefact to correct.
+fn spin_line(
+    source: &[u8],
+    destination: &mut [u8],
+    width: usize,
+    height: usize,
+    sweep_milli_degrees: i32,
+) -> Result<(), RenderError> {
+    if width == 0 || height == 0 {
+        return Ok(());
+    }
+    let centre_x = (width as f32 - 1.0) * 0.5;
+    let centre_y = (height as f32 - 1.0) * 0.5;
+    let sweep = (sweep_milli_degrees as f32) * std::f32::consts::PI / 180_000.0;
+    // One sample per degree of sweep, bounded so a half turn stays a bounded
+    // amount of work rather than 180 individual taps per pixel.
+    let samples = (sweep.abs() * 180.0 / std::f32::consts::PI)
+        .ceil()
+        .clamp(1.0, 64.0);
+    let samples = samples as usize;
+    for row in 0..height {
+        for column in 0..width {
+            let dx = column as f32 - centre_x;
+            let dy = row as f32 - centre_y;
+            let mut red = 0_u32;
+            let mut green = 0_u32;
+            let mut blue = 0_u32;
+            let mut alpha = 0_u32;
+            let mut taken = 0_u32;
+            for index in 0..samples {
+                let fraction = if samples == 1 {
+                    0.0
+                } else {
+                    index as f32 / (samples - 1) as f32
+                };
+                // Centred: the arc reaches equally both ways from the pixel, the
+                // same argument the directional streak uses.
+                let angle = (fraction - 0.5) * sweep;
+                let (sin, cos) = angle.sin_cos();
+                // A plain rotation about the centre. The surface is y-down, so a
+                // positive angle turns clockwise on screen, which is the same
+                // convention the streak's angle follows.
+                let x = centre_x + dx * cos - dy * sin;
+                let y = centre_y + dx * sin + dy * cos;
+                let Some(x) = clamp_coordinate(x, width) else {
+                    continue;
+                };
+                let Some(y) = clamp_coordinate(y, height) else {
+                    continue;
+                };
+                let at = (y * width + x) * 4;
+                red += u32::from(source[at]);
+                green += u32::from(source[at + 1]);
+                blue += u32::from(source[at + 2]);
+                alpha += u32::from(source[at + 3]);
+                taken += 1;
+            }
+            let at = (row * width + column) * 4;
+            if taken == 0 {
+                destination[at..at + 4].copy_from_slice(&source[at..at + 4]);
+                continue;
+            }
+            destination[at] = (red / taken) as u8;
+            destination[at + 1] = (green / taken) as u8;
+            destination[at + 2] = (blue / taken) as u8;
+            destination[at + 3] = (alpha / taken) as u8;
+        }
+    }
+    Ok(())
+}
+
+/// Averages each pixel along the radius it sits on, toward the frame centre.
+///
+/// The kernel a dolly leaves. Zoom in and zoom out smear the same radii, which is
+/// why one amount describes both.
+fn zoom_line(
+    source: &[u8],
+    destination: &mut [u8],
+    width: usize,
+    height: usize,
+    amount_basis_points: u16,
+) -> Result<(), RenderError> {
+    if width == 0 || height == 0 || amount_basis_points == 0 {
+        return Ok(());
+    }
+    let centre_x = (width as f32 - 1.0) * 0.5;
+    let centre_y = (height as f32 - 1.0) * 0.5;
+    let reach = f32::from(amount_basis_points) / 10_000.0;
+    // Enough samples that a long radius does not band, and few enough that the
+    // cost stays proportional to the effect rather than to the frame size.
+    let samples = 16_usize;
+    for row in 0..height {
+        for column in 0..width {
+            let dx = column as f32 - centre_x;
+            let dy = row as f32 - centre_y;
+            let mut red = 0_u32;
+            let mut green = 0_u32;
+            let mut blue = 0_u32;
+            let mut alpha = 0_u32;
+            let mut taken = 0_u32;
+            for index in 0..samples {
+                let fraction = index as f32 / (samples - 1) as f32;
+                // Centred on the pixel, reaching `reach` of the way toward the
+                // centre and the same distance outward: a dolly blurs both sides of
+                // the plane of focus, not one.
+                let scale = 1.0 - reach * (fraction - 0.5);
+                let x = centre_x + dx * scale;
+                let y = centre_y + dy * scale;
                 let Some(x) = clamp_coordinate(x, width) else {
                     continue;
                 };

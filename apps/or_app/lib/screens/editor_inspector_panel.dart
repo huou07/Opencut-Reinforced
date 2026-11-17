@@ -81,6 +81,12 @@ int? _degreesToMilliDegrees(String text) {
 
 /// Reads a pixel count and refuses it past `limit` rather than clamping: a
 /// silently shortened streak is a picture nobody asked for.
+/// The model's own bound on a zoom blur's reach, in basis points.
+///
+/// Repeated here rather than imported because the app talks to the bridge, not to
+/// the core crate; the value is pinned by the lane that refuses 6 001.
+const int _maxZoomBlurBasisPoints = 6000;
+
 int? _boundedPixelsToMilli(String text, int limit) {
   final value = _finiteNumber(text);
   if (value == null || value < 0) return null;
@@ -125,6 +131,8 @@ int? _pixelsToMilliPixels(String text) {
   'hue_rotate' => (-360, 360),
   'motion_blur_distance' => (0, 64),
   'motion_blur_angle' => (-360, 360),
+  'spin_blur_sweep' => (-180, 180),
+  'zoom_blur_amount' => (0, 60),
   _ => (-1000, 1000),
 };
 
@@ -236,7 +244,17 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   };
   bool _loading = false;
   bool _saving = false;
-  bool _busy = false;
+  /// Whether the panel is in the middle of something, and an edit would race it.
+  ///
+  /// A getter rather than a field. It used to be a field whose only assignments
+  /// were its initialiser, so the two automation editors it gated were **always**
+  /// enabled while the panel was saving or loading. A locked track does not depend
+  /// on it — the panel replaces its whole body with "Unlock the selected track to
+  /// edit clip settings", so no editor is built at all — which is why the claim
+  /// this comment first made was wrong and is corrected here rather than left to
+  /// mislead the next reader. The Apply button has always been gated by the same
+  /// condition, so both surfaces now agree by construction.
+  bool get _busy => _saving || _loading || widget.busy;
   String? _error;
   int _loadGeneration = 0;
   final Set<ProjectTimelineEffectKind> _modifiedEffects = {};
@@ -580,6 +598,10 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         _setFieldText('posterize_levels', '${levels ?? 8}');
       case 'hue_rotate':
         _setFieldText('hue_rotate', _plainNumber((amountMilli ?? 0) / 1000));
+      case 'spin_blur':
+        _setFieldText('spin_blur_sweep', _plainNumber((amountMilli ?? 0) / 1000));
+      case 'zoom_blur':
+        _setFieldText('zoom_blur_amount', _percentText(amountMilli));
       case 'motion_blur':
         // The catalogue carries the distance in milli-pixels and the angle in
         // milli-degrees; the fields are pixels and degrees.
@@ -618,6 +640,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     'posterize' => ProjectTimelineEffectKind.posterize,
     'hue_rotate' => ProjectTimelineEffectKind.hueRotate,
     'motion_blur' => ProjectTimelineEffectKind.motionBlur,
+    'spin_blur' => ProjectTimelineEffectKind.spinBlur,
+    'zoom_blur' => ProjectTimelineEffectKind.zoomBlur,
     _ => null,
   };
 
@@ -798,6 +822,12 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _fields['motion_blur_angle']!.text = _degreesLabel(
       settings.motionBlurAngleMilliDegrees,
     );
+    _fields['spin_blur_sweep']!.text = _degreesLabel(
+      settings.spinBlurSweepMilliDegrees,
+    );
+    _fields['zoom_blur_amount']!.text = _basisPercentLabel(
+      settings.zoomBlurAmountBasisPoints,
+    );
     final mask = settings.mask;
     if (mask != null) {
       _fields['mask_centre_x']!.text = _basisPercentLabel(
@@ -963,6 +993,13 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     );
     final motionBlurAngle =
         _degreesToMilliDegrees(_fields['motion_blur_angle']!.text) ?? 0;
+    final spinBlurSweep =
+        _degreesToMilliDegrees(_fields['spin_blur_sweep']!.text) ?? 0;
+    // The field is a percentage of the model's own bound, which is the unit the
+    // catalogue uses for every other "amount" here.
+    final zoomBlurAmount = _basisPercentToBasisPoints(
+      _fields['zoom_blur_amount']!.text,
+    )?.clamp(0, _maxZoomBlurBasisPoints);
     final transitionInKind = int.tryParse(_fields['transition_in_kind']!.text);
     final transitionOutKind = int.tryParse(
       _fields['transition_out_kind']!.text,
@@ -1071,6 +1108,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       hueRotateDegreesMilli: hueRotate,
       motionBlurDistanceMilli: motionBlurDistance ?? 0,
       motionBlurAngleMilliDegrees: motionBlurAngle,
+      spinBlurSweepMilliDegrees: spinBlurSweep,
+      zoomBlurAmountBasisPoints: zoomBlurAmount ?? 0,
       transitionIn: ProjectTimelineTransition.values[transitionInKind],
       transitionInDuration: transitionInDuration,
       transitionOut: ProjectTimelineTransition.values[transitionOutKind],
@@ -1886,6 +1925,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
           'hue_rotate' => ProjectTimelineEffectKind.hueRotate,
           'motion_blur_distance' || 'motion_blur_angle' =>
             ProjectTimelineEffectKind.motionBlur,
+          'spin_blur_sweep' => ProjectTimelineEffectKind.spinBlur,
+          'zoom_blur_amount' => ProjectTimelineEffectKind.zoomBlur,
           _ => null,
         };
         if (effect != null) _modifiedEffects.add(effect);
@@ -3465,6 +3506,15 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   ),
                   const SizedBox(height: OrSpacing.x1),
                   _pair(
+                    'spin_blur_sweep',
+                    'Spin blur (°)',
+                    true,
+                    'zoom_blur_amount',
+                    'Zoom blur (%)',
+                    false,
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  _pair(
                     'sharpen_amount',
                     'Sharpen (%)',
                     false,
@@ -3656,6 +3706,8 @@ const _visualFieldKeys = [
   'hue_rotate',
   'motion_blur_distance',
   'motion_blur_angle',
+  'spin_blur_sweep',
+  'zoom_blur_amount',
   'transition_in_kind',
   'transition_out_kind',
   'mask_centre_x',

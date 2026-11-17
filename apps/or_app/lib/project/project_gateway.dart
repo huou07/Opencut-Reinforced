@@ -939,6 +939,8 @@ class ProjectTimelineVisualSettings {
     this.hueRotateDegreesMilli = 0,
     this.motionBlurDistanceMilli = 0,
     this.motionBlurAngleMilliDegrees = 0,
+    this.spinBlurSweepMilliDegrees = 0,
+    this.zoomBlurAmountBasisPoints = 0,
     this.transitionIn = ProjectTimelineTransition.none,
     this.transitionInDuration,
     this.transitionOut = ProjectTimelineTransition.none,
@@ -1126,6 +1128,10 @@ class ProjectTimelineVisualSettings {
   final int motionBlurDistanceMilli;
   /// Which way the streak runs, in milli-degrees clockwise from the right.
   final int motionBlurAngleMilliDegrees;
+  /// How far a spin blur sweeps its arc, in milli-degrees.
+  final int spinBlurSweepMilliDegrees;
+  /// How far a zoom blur reaches toward the centre, in basis points.
+  final int zoomBlurAmountBasisPoints;
 
   /// The clip's own sound, present on a video clip that carries audio. A
   /// visual update that leaves this null does not rewrite the clip's sound.
@@ -1404,6 +1410,8 @@ enum ProjectTimelineEffectKind {
   posterize,
   hueRotate,
   motionBlur,
+  spinBlur,
+  zoomBlur,
 }
 
 /// How a keyframe hands its value to the next one.
