@@ -105,6 +105,33 @@ impl CliError {
         )
     }
 
+    /// A workspace manifest that could not be read, validated or written.
+    fn workspace(error: or_core::WorkspaceError, json: bool) -> Self {
+        let code = match &error {
+            or_core::WorkspaceError::UnsupportedSchemaVersion(_) => "UNSUPPORTED_SCHEMA",
+            or_core::WorkspaceError::InvalidManifest
+            | or_core::WorkspaceError::WrongFormatMarker => "INVALID_MANIFEST",
+            or_core::WorkspaceError::DuplicateEntry(_) => "DUPLICATE_ENTRY",
+            or_core::WorkspaceError::InvalidName(_) => "INVALID_NAME",
+            or_core::WorkspaceError::UnsafePath(_) => "UNSAFE_PATH",
+            or_core::WorkspaceError::TooMany(_) => "TOO_MANY",
+            or_core::WorkspaceError::ManifestTooLarge { .. } => "MANIFEST_TOO_LARGE",
+            or_core::WorkspaceError::SerializationFailure => "SERIALIZATION_FAILURE",
+            or_core::WorkspaceError::Io(_) => "IO_ERROR",
+        };
+        Self::new(4, json, "workspace", code, error.to_string())
+    }
+
+    /// An operating-system failure that is not a project file failure.
+    fn io(error: std::io::Error, json: bool) -> Self {
+        Self::new(4, json, "workspace", "IO_ERROR", error.to_string())
+    }
+
+    /// A project file that could not be read or written outside a session.
+    fn storage(error: or_core::ProjectStorageError, json: bool) -> Self {
+        Self::new(4, json, "project_file", "STORAGE_ERROR", error.to_string())
+    }
+
     /// A code artifact that could not become a scene.
     fn code_scene(error: or_motion::CodeSceneError, json: bool) -> Self {
         Self::new(
@@ -7356,10 +7383,272 @@ fn run_workspace(args: &[OsString], json: bool) -> Result<String, CliError> {
                     .join("\n"))
             }
         }
+        "group" => run_workspace_group(&args[1..], json),
+        "add" => run_workspace_add(&args[1..], json),
+        "fork" => run_workspace_fork(&args[1..], json),
         _ => Err(CliError::usage(
             json,
-            "unknown workspace action; expected inspect or scan",
+            "unknown workspace action; expected inspect, scan, group, add or fork",
         )),
+    }
+}
+
+/// `or workspace group --root DIR --name NAME [--tags a,b]`
+///
+/// Creates the group's folder as well as its manifest entry. A group whose folder
+/// did not exist would be a manifest record that `scan` immediately reports as
+/// missing, so the two are created together or not at all.
+fn run_workspace_group(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(args, &["--root", "--name", "--tags"], &[], json)?;
+    let root = required_path(&options, "--root", json)?;
+    let name = required_name(&options, "--name", json)?;
+    let tags: Vec<String> = options
+        .optional_text("--tags")
+        .map(|value| {
+            value
+                .split(',')
+                .map(str::trim)
+                .filter(|tag| !tag.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut workspace = or_core::load_workspace(&root)
+        .map_err(|error| CliError::usage(json, format!("workspace could not be read: {error}")))?;
+    if workspace
+        .groups
+        .iter()
+        .any(|group| group.name.eq_ignore_ascii_case(&name))
+    {
+        return Err(CliError::usage(
+            json,
+            format!("a group called {name} already exists"),
+        ));
+    }
+    // The folder name is derived from the group name but is not the name: a name
+    // may hold spaces and punctuation a path should not, and the two are allowed
+    // to differ so a person can rename a group without moving its files.
+    let path = format!("groups/{}", slug(&name));
+    workspace
+        .add_group(or_core::WorkspaceGroup {
+            id: or_core::GroupId::generate(),
+            name: name.clone(),
+            path: path.clone(),
+            tags,
+        })
+        .map_err(|error| CliError::usage(json, format!("group was refused: {error}")))?;
+    std::fs::create_dir_all(root.join(&path)).map_err(|error| CliError::io(error, json))?;
+    or_core::save_workspace(&root, &workspace).map_err(|error| CliError::workspace(error, json))?;
+    Ok(if json {
+        json_string(json!({
+            "created": "group",
+            "name": name,
+            "path": path,
+            "group_count": workspace.groups.len(),
+        }))
+    } else {
+        format!("Group {name} created at {path}")
+    })
+}
+
+/// `or workspace add --root DIR --file PROJECT --group NAME`
+///
+/// The project file must already decode, because a manifest entry for a file that
+/// does not is an entry `scan` reports as unreadable on the next command. The path
+/// is stored relative to the manifest, which is what makes the workspace movable.
+fn run_workspace_add(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(args, &["--root", "--file", "--group"], &[], json)?;
+    let root = required_path(&options, "--root", json)?;
+    let project_path = required_path(&options, "--file", json)?;
+    let group_name = options.optional_text("--group").map(str::to_owned);
+    let mut workspace = or_core::load_workspace(&root)
+        .map_err(|error| CliError::usage(json, format!("workspace could not be read: {error}")))?;
+    let group = match group_name {
+        Some(name) => Some(
+            workspace
+                .groups
+                .iter()
+                .find(|group| group.name.eq_ignore_ascii_case(&name))
+                .map(|group| group.id)
+                .ok_or_else(|| CliError::usage(json, format!("no group called {name}")))?,
+        ),
+        None => None,
+    };
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|error| CliError::io(error, json))?;
+    let canonical_project = project_path
+        .canonicalize()
+        .map_err(|error| CliError::io(error, json))?;
+    let relative = canonical_project
+        .strip_prefix(&canonical_root)
+        .map_err(|_| {
+            CliError::usage(
+                json,
+                format!(
+                    "{} is not inside the workspace root {}",
+                    canonical_project.display(),
+                    canonical_root.display()
+                ),
+            )
+        })?;
+    let relative = relative
+        .to_str()
+        .ok_or_else(|| CliError::usage(json, "project path is not valid UTF-8".to_owned()))?
+        .replace('\\', "/");
+    // Read the file before recording it: an identity copied from a manifest that
+    // has gone stale is how a workspace ends up naming the wrong project.
+    let document = or_core::load_project_file(&canonical_project)
+        .map_err(|error| CliError::storage(error, json))?;
+    workspace
+        .add_project(or_core::WorkspaceProject {
+            id: document.id(),
+            path: relative.clone(),
+            group,
+            forked_from: None,
+        })
+        .map_err(|error| CliError::usage(json, format!("project was refused: {error}")))?;
+    or_core::save_workspace(&root, &workspace).map_err(|error| CliError::workspace(error, json))?;
+    Ok(if json {
+        json_string(json!({
+            "added": "project",
+            "project_id": document.id().to_string(),
+            "path": relative,
+            "group": group.map(|group| group.to_string()),
+            "project_count": workspace.projects.len(),
+        }))
+    } else {
+        format!("Project {} added as {relative}", document.id())
+    })
+}
+
+/// `or workspace fork --root DIR --file PROJECT --to PATH [--name NAME]`
+///
+/// Writes a new project file whose content is the source's and whose identity is
+/// its own, then records it in the manifest with the revision it parted from.
+/// Nothing about the parent changes: a branch that moved its parent would be a
+/// rename, not a fork.
+fn run_workspace_fork(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(
+        args,
+        &["--root", "--file", "--to", "--name", "--group"],
+        &[],
+        json,
+    )?;
+    let root = required_path(&options, "--root", json)?;
+    let source_path = required_path(&options, "--file", json)?;
+    let destination = required_path(&options, "--to", json)?;
+    let name = options.optional_text("--name").map(str::to_owned);
+    let group_name = options.optional_text("--group").map(str::to_owned);
+    let mut workspace = or_core::load_workspace(&root)
+        .map_err(|error| CliError::usage(json, format!("workspace could not be read: {error}")))?;
+    let parent =
+        or_core::load_project_file(&source_path).map_err(|error| CliError::storage(error, json))?;
+    let revision = parent.revision();
+    let branch_name = name.unwrap_or_else(|| format!("{} copy", parent.name()));
+    let branch = parent.forked_as(branch_name);
+    // Refuse a destination that already exists rather than replacing it: the file
+    // there may be a branch somebody is working in, and a fork is an additive
+    // operation.
+    if destination.exists() {
+        return Err(CliError::usage(
+            json,
+            format!(
+                "{} already exists; a fork does not overwrite",
+                destination.display()
+            ),
+        ));
+    }
+    // A fork lands where the workspace layout puts a project, which is a folder
+    // that does not exist yet; the storage primitive writes files, not layouts.
+    if let Some(parent) = destination.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|error| CliError::io(error, json))?;
+    }
+    or_core::save_project_file_atomic(&destination, &branch)
+        .map_err(|error| CliError::storage(error, json))?;
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|error| CliError::io(error, json))?;
+    let canonical_destination = destination
+        .canonicalize()
+        .map_err(|error| CliError::io(error, json))?;
+    let relative = canonical_destination
+        .strip_prefix(&canonical_root)
+        .map_err(|_| {
+            CliError::usage(
+                json,
+                format!(
+                    "{} is not inside the workspace root {}",
+                    canonical_destination.display(),
+                    canonical_root.display()
+                ),
+            )
+        })?
+        .to_str()
+        .ok_or_else(|| CliError::usage(json, "fork path is not valid UTF-8".to_owned()))?
+        .replace('\\', "/");
+    let group = match group_name {
+        Some(name) => Some(
+            workspace
+                .groups
+                .iter()
+                .find(|group| group.name.eq_ignore_ascii_case(&name))
+                .map(|group| group.id)
+                .ok_or_else(|| CliError::usage(json, format!("no group called {name}")))?,
+        ),
+        None => None,
+    };
+    workspace
+        .add_project(or_core::WorkspaceProject {
+            id: branch.id(),
+            path: relative.clone(),
+            group,
+            forked_from: Some(or_core::ProjectBranchOrigin {
+                parent: parent.id(),
+                revision,
+            }),
+        })
+        .map_err(|error| CliError::usage(json, format!("fork was refused: {error}")))?;
+    or_core::save_workspace(&root, &workspace).map_err(|error| CliError::workspace(error, json))?;
+    Ok(if json {
+        json_string(json!({
+            "forked": "project",
+            "project_id": branch.id().to_string(),
+            "parent": parent.id().to_string(),
+            "parent_revision": revision.value(),
+            "path": relative,
+            "name": branch.name(),
+        }))
+    } else {
+        format!(
+            "Forked {} into {} at {relative} (parent revision {})",
+            parent.id(),
+            branch.id(),
+            revision.value()
+        )
+    })
+}
+
+/// A folder-safe form of a group name.
+fn slug(name: &str) -> String {
+    let mut slug = String::with_capacity(name.len());
+    let mut last_dash = true;
+    for character in name.chars() {
+        if character.is_ascii_alphanumeric() {
+            slug.push(character.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash {
+            slug.push('-');
+            last_dash = true;
+        }
+    }
+    let trimmed = slug.trim_matches('-').to_owned();
+    if trimmed.is_empty() {
+        "group".to_owned()
+    } else {
+        trimmed
     }
 }
 
@@ -7446,6 +7735,16 @@ fn run_session(args: &[OsString], json: bool) -> Result<CommandOutput, CliError>
 /// with the ordinary timeline verbs, so a script composes commands instead of
 /// learning a second creation syntax.
 fn headless_create(path: &Path, name: String, json: bool) -> Result<String, CliError> {
+    // The documented workspace layout files a project at
+    // `groups/<group>/projects/<name>/project.orproj`, so creating a project asks
+    // for directories that do not exist yet. The storage primitive deliberately
+    // refuses a missing parent — it is a file writer, not a folder layout — so the
+    // convenience belongs here, at the layer that knows the layout.
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|error| CliError::io(error, json))?;
+    }
     ProjectFileSession::create_new(path, name).map_err(|error| CliError::file(error, json))?;
     headless_summary(path, json)
 }
@@ -8022,6 +8321,11 @@ impl Options {
 
     fn optional_path(&self, flag: &str) -> Option<PathBuf> {
         self.values.get(flag).map(PathBuf::from)
+    }
+
+    /// A textual flag value, for options whose value is a name rather than a path.
+    fn optional_text(&self, flag: &str) -> Option<&str> {
+        self.values.get(flag).and_then(|value| value.to_str())
     }
 
     fn has_flag(&self, flag: &str) -> bool {

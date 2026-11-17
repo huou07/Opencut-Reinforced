@@ -5112,3 +5112,200 @@ fn a_tone_curve_is_stored_as_the_shape_that_was_drawn() {
         "the refusal must say the shape it wanted: {message}"
     );
 }
+
+/// A group, its projects and a content branch, as one workflow.
+///
+/// The workspace manifest could already *hold* groups and lineage; nothing could
+/// create them. This walks the whole way a person makes a series: a group, a master
+/// inside it, two branches of that master (a vertical cut and an episode), and then
+/// checks the four promises the design makes — the branches are independent files
+/// with their own identities, the master is untouched by forking, the workspace
+/// survives being moved, and an edit in a branch does not reach the master.
+#[test]
+fn a_group_holds_a_master_and_two_branches_that_stay_independent() {
+    let directory = TestDirectory::new();
+    let root = &directory.0;
+    fs::write(
+        root.join("workspace.json"),
+        r#"{"format":"opencut-reinforced-workspace","schema_version":1,"workspace":{"id":"3f9a2b1c-4d5e-4f6a-8b7c-9d0e1f2a3b4c","name":"Series A","groups":[],"projects":[]}}"#,
+    )
+    .unwrap();
+
+    let (group, _) = json_success(path_args(
+        &[
+            "workspace",
+            "group",
+            "--name",
+            "Geometry Series",
+            "--tags",
+            "series,math",
+        ],
+        "--root",
+        root,
+        &["--json"],
+    ));
+    assert_eq!(group["created"], "group");
+    assert_eq!(group["path"], "groups/geometry-series");
+    assert!(
+        root.join("groups/geometry-series").is_dir(),
+        "a group whose folder was not created is one `scan` reports as missing"
+    );
+
+    let master = root.join("groups/geometry-series/projects/master/project.orproj");
+    let (master_project, _) = json_success(path_args(
+        &["project", "create", "--name", "Master 16:9"],
+        "--file",
+        &master,
+        &["--json"],
+    ));
+    let master_id = master_project["project_id"].as_str().unwrap().to_owned();
+
+    // `--json` must be final, so the root is placed before it rather than after.
+    let add_args = paths_args(
+        &["workspace", "add", "--group", "Geometry Series"],
+        &[("--file", &master), ("--root", root)],
+        &["--json"],
+    );
+    let (added, _) = json_success(add_args);
+    assert_eq!(added["added"], "project");
+    assert_eq!(
+        added["path"], "groups/geometry-series/projects/master/project.orproj",
+        "the manifest stores a path relative to itself, which is what makes it movable"
+    );
+
+    let portrait = root.join("groups/geometry-series/projects/portrait/project.orproj");
+    let episode = root.join("groups/geometry-series/projects/episode-01/project.orproj");
+    for (destination, name) in [(&portrait, "Master 9:16"), (&episode, "Episode 01")] {
+        let fork_args = paths_args(
+            &[
+                "workspace",
+                "fork",
+                "--group",
+                "Geometry Series",
+                "--name",
+                name,
+            ],
+            &[("--file", &master), ("--to", destination), ("--root", root)],
+            &["--json"],
+        );
+        let (fork, _) = json_success(fork_args);
+        assert_eq!(fork["parent"], master_id);
+        assert_eq!(fork["parent_revision"], 0);
+        assert_ne!(
+            fork["project_id"].as_str().unwrap(),
+            master_id,
+            "a branch must not wear the parent's identity"
+        );
+        assert!(destination.is_file(), "the branch file must exist");
+    }
+
+    let (inspect, _) = json_success(path_args(
+        &["workspace", "inspect"],
+        "--root",
+        root,
+        &["--json"],
+    ));
+    assert_eq!(inspect["project_count"], 3);
+    assert_eq!(inspect["groups"][0]["projects"], 3);
+    let branches: Vec<_> = inspect["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|project| !project["forked_from"].is_null())
+        .collect();
+    assert_eq!(
+        branches.len(),
+        2,
+        "both branches record where they came from"
+    );
+
+    // The scan is the audit: it re-reads the files and compares recorded identity.
+    let (scan, _) = json_success(path_args(
+        &["workspace", "scan"],
+        "--root",
+        root,
+        &["--json"],
+    ));
+    assert_eq!(
+        scan["finding_count"], 0,
+        "the manifest and the folder must agree, got {}",
+        scan["findings"]
+    );
+
+    // A branch edits its own file only. This is the promise that separates a
+    // content branch from a shared document, so it is asserted rather than assumed.
+    let rename = path_args(
+        &["project", "rename", "--name", "Portrait short"],
+        "--file",
+        &portrait,
+        &["--json"],
+    );
+    json_success(rename);
+    let (portrait_now, _) = json_success(path_args(
+        &["project", "summary"],
+        "--file",
+        &portrait,
+        &["--json"],
+    ));
+    let (master_now, _) = json_success(path_args(
+        &["project", "summary"],
+        "--file",
+        &master,
+        &["--json"],
+    ));
+    assert_eq!(portrait_now["name"], "Portrait short");
+    assert_eq!(
+        master_now["name"], "Master 16:9",
+        "editing a branch must not reach the master"
+    );
+    assert_eq!(master_now["project_revision"], 0);
+
+    // A fork never overwrites: the file there may be somebody's work.
+    let again = paths_args(
+        &["workspace", "fork", "--name", "Again"],
+        &[("--file", &master), ("--to", &portrait), ("--root", root)],
+        &["--json"],
+    );
+    assert_cli_error(again, 2, "already exists");
+
+    // The whole workspace is movable, because every path is relative.
+    let moved = root.join("moved");
+    fs::create_dir_all(&moved).unwrap();
+    for entry in fs::read_dir(root).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name() == "moved" {
+            continue;
+        }
+        let target = moved.join(entry.file_name());
+        if entry.path().is_dir() {
+            fs::create_dir_all(&target).unwrap();
+            copy_tree(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+    let (moved_scan, _) = json_success(path_args(
+        &["workspace", "scan"],
+        "--root",
+        &moved,
+        &["--json"],
+    ));
+    assert_eq!(
+        moved_scan["finding_count"], 0,
+        "a moved workspace must still find its projects, got {}",
+        moved_scan["findings"]
+    );
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            fs::create_dir_all(&target).unwrap();
+            copy_tree(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}

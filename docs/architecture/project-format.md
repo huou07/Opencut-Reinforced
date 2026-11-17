@@ -167,3 +167,31 @@ The manifest is written atomically through a temporary sibling
 (`save_workspace`), because it is the list of every project: a half-written one
 loses the workspace's memory of what it holds even when every project file is
 intact.
+
+Three CLI verbs make the structure, and each does the two things a manifest entry
+needs — the folder and the record — rather than only the record:
+
+```text
+or workspace group --root DIR --name NAME [--tags a,b]
+or workspace add   --root DIR --file PROJECT [--group NAME]
+or workspace fork  --root DIR --file PROJECT --to PATH [--name NAME] [--group NAME]
+```
+
+`group` derives the folder from the name (`Geometry Series` →
+`groups/geometry-series`) but stores the two separately, so renaming a group does
+not move its files. `add` reads the project file before recording it: an identity
+copied from a stale manifest is how a workspace ends up naming the wrong project,
+and `scan` would then report a disagreement it created itself. `fork` writes the
+branch with `save_project_file_atomic` and records `forked_from`, and it refuses a
+destination that already exists — the file there may be a branch somebody is
+working in, and a fork is an additive operation.
+
+**A fork is a new identity, not a copied file.** `ProjectDocument::forked_as`
+takes a fresh `ProjectId` and the initial revision while keeping the name it is
+given, the media library and the whole timeline. Two files sharing one identity
+would be a workspace with two projects claiming to be the same project, which the
+manifest refuses and which every revision check would then answer about the wrong
+file; a lane proves the refusal by copying the parent file over the destination
+and watching `scan` report both branches as an identity mismatch. The lineage
+lives in the manifest rather than in the project file, because a project has to
+stay openable on its own with no workspace around it.

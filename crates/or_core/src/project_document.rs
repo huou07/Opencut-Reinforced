@@ -60,6 +60,34 @@ impl ProjectDocument {
         &self.timeline
     }
 
+    /// A copy of this project under a new identity, for a content branch.
+    ///
+    /// The copy keeps the name it is given, the media library and the whole
+    /// timeline — a branch that dropped its content would not be a branch of
+    /// anything — and takes a **fresh** `ProjectId` and the initial revision.
+    ///
+    /// The fresh identity is the load-bearing part. Two files sharing one
+    /// `ProjectId` would be a workspace with two projects claiming to be the same
+    /// project: the manifest refuses that, and every runtime check that compares a
+    /// command's project id to the session's would be answering a question about
+    /// the wrong file. A fork is a new project that remembers where it came from,
+    /// and the memory lives in the workspace manifest's `forked_from`, not here —
+    /// because a project file has to stay openable on its own, with no workspace
+    /// around it.
+    ///
+    /// Revision starts at the initial value for the same reason: the branch's
+    /// history is its own, and a revision number carried over from the parent
+    /// would make an optimistic-concurrency check accept a stale edit.
+    pub fn forked_as(&self, name: impl Into<String>) -> Self {
+        Self {
+            id: ProjectId::generate(),
+            revision: ProjectRevision::INITIAL,
+            name: name.into(),
+            media: self.media.clone(),
+            timeline: self.timeline.clone(),
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn set_timeline_for_test(&mut self, timeline: ProjectTimeline) {
         self.timeline = timeline;
@@ -3544,6 +3572,53 @@ mod tests {
     /// copy. Both sides are serialised and the resulting JSON compared as a value,
     /// so it holds no matter which order either struct declares its fields — only a
     /// *different set of names or values* fails it. Renaming a live field, adding one
+    /// A fork keeps the content and takes a new identity.
+    ///
+    /// Both halves matter. A fork that dropped its timeline would be a new
+    /// project rather than a branch of this one, and a fork that kept the identity
+    /// would be a second file claiming to be the same project — which the
+    /// workspace manifest refuses, and which every revision check would then
+    /// answer about the wrong file.
+    #[test]
+    fn a_fork_keeps_the_content_and_takes_a_new_identity() {
+        let mut original = ProjectDocument::new("Master 16:9");
+        original.timeline.insert_track_for_command(
+            0,
+            TimelineTrack::empty_for_command(TrackId::generate(), TrackKind::Video)
+                .with_state_for_command(TrackState::default()),
+        );
+        let original_id = original.id();
+        let original_revision = original.revision();
+
+        let branch = original.forked_as("Master 9:16");
+
+        assert_ne!(
+            branch.id(),
+            original_id,
+            "a branch must not wear the parent's identity"
+        );
+        assert_eq!(branch.name(), "Master 9:16");
+        assert_eq!(
+            branch.revision(),
+            ProjectRevision::INITIAL,
+            "a branch's history starts with the branch, not with the parent's count"
+        );
+        assert_eq!(
+            branch.timeline().tracks().len(),
+            1,
+            "a branch of a project must carry that project's content"
+        );
+        assert_eq!(
+            branch.timeline(),
+            original.timeline(),
+            "the content must be identical, not merely present"
+        );
+        assert_eq!(
+            original.revision(),
+            original_revision,
+            "forking must not move the parent's revision"
+        );
+    }
     /// without adding it to the mirror, or changing a `skip_serializing_if` on either
     /// side turns this red.
     #[test]
