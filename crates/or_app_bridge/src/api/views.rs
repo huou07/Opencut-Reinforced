@@ -876,6 +876,15 @@ pub struct ProjectTimelineAudioSettingsView {
     /// `seconds:basis_points` pairs.
     pub pan_curve: String,
     pub update_pan_curve: bool,
+    /// Whether the clip carries voice enhancement. The three fields below carry
+    /// defaults, so reading them without this flag cannot tell "no enhancement"
+    /// from "hum removal engaged at 0 Hz".
+    pub voice_enhance_present: bool,
+    /// The mains frequency the recording picked up: 0, 50 or 60.
+    pub hum_hz: u16,
+    pub de_ess_hundredths: u8,
+    pub de_reverb_hundredths: u8,
+    pub update_voice_enhance: bool,
 }
 
 #[derive(Clone, Debug)]

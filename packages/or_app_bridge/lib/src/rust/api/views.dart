@@ -1054,6 +1054,17 @@ class ProjectTimelineAudioSettingsView {
   final String panCurve;
   final bool updatePanCurve;
 
+  /// Whether the clip carries voice enhancement. The three fields below carry
+  /// defaults, so reading them without this flag cannot tell "no enhancement"
+  /// from "hum removal engaged at 0 Hz".
+  final bool voiceEnhancePresent;
+
+  /// The mains frequency the recording picked up: 0, 50 or 60.
+  final int humHz;
+  final int deEssHundredths;
+  final int deReverbHundredths;
+  final bool updateVoiceEnhance;
+
   const ProjectTimelineAudioSettingsView({
     required this.gainMillidecibels,
     required this.panBasisPoints,
@@ -1088,6 +1099,11 @@ class ProjectTimelineAudioSettingsView {
     required this.panCurvePresent,
     required this.panCurve,
     required this.updatePanCurve,
+    required this.voiceEnhancePresent,
+    required this.humHz,
+    required this.deEssHundredths,
+    required this.deReverbHundredths,
+    required this.updateVoiceEnhance,
   });
 
   @override
@@ -1124,7 +1140,12 @@ class ProjectTimelineAudioSettingsView {
       updateGainCurve.hashCode ^
       panCurvePresent.hashCode ^
       panCurve.hashCode ^
-      updatePanCurve.hashCode;
+      updatePanCurve.hashCode ^
+      voiceEnhancePresent.hashCode ^
+      humHz.hashCode ^
+      deEssHundredths.hashCode ^
+      deReverbHundredths.hashCode ^
+      updateVoiceEnhance.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1166,7 +1187,12 @@ class ProjectTimelineAudioSettingsView {
           updateGainCurve == other.updateGainCurve &&
           panCurvePresent == other.panCurvePresent &&
           panCurve == other.panCurve &&
-          updatePanCurve == other.updatePanCurve;
+          updatePanCurve == other.updatePanCurve &&
+          voiceEnhancePresent == other.voiceEnhancePresent &&
+          humHz == other.humHz &&
+          deEssHundredths == other.deEssHundredths &&
+          deReverbHundredths == other.deReverbHundredths &&
+          updateVoiceEnhance == other.updateVoiceEnhance;
 }
 
 class ProjectTimelineClipPageView {

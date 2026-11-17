@@ -2968,6 +2968,20 @@ pub(crate) fn audio_settings_view(settings: AudioSettings) -> ProjectTimelineAud
             .mix_hundredths,
         echo_damping_hz: settings.echo.unwrap_or(EchoSettings::DEFAULT).damping_hz,
         update_echo: false,
+        voice_enhance_present: settings.voice_enhance.is_some(),
+        hum_hz: settings
+            .voice_enhance
+            .unwrap_or(or_core::VoiceEnhanceSettings::NONE)
+            .hum_hz,
+        de_ess_hundredths: settings
+            .voice_enhance
+            .unwrap_or(or_core::VoiceEnhanceSettings::NONE)
+            .de_ess_hundredths,
+        de_reverb_hundredths: settings
+            .voice_enhance
+            .unwrap_or(or_core::VoiceEnhanceSettings::NONE)
+            .de_reverb_hundredths,
+        update_voice_enhance: false,
         compressor_present: settings.compressor.is_some(),
         compressor_threshold_millidecibels: compressor.threshold_millidecibels,
         compressor_ratio_hundredths: compressor.ratio_hundredths,
@@ -3562,6 +3576,35 @@ mod tests {
         assert_eq!(audio_view.fade_in, rational_time_view(audio.fade_in));
         assert_eq!(audio_view.fade_out, rational_time_view(audio.fade_out));
         assert_eq!(audio_view.noise_reduction_decibels, 12);
+    }
+
+    /// A voice enhancement must reach the dialog as an engaged stage with its
+    /// three values, and its absence must reach it as absent.
+    ///
+    /// The presence flag is the load-bearing part: the three values carry
+    /// defaults, so a dialog reading them without the flag could not tell "no
+    /// enhancement" from "hum removal engaged at 0 Hz".
+    #[test]
+    fn a_voice_enhancement_reaches_the_dialog_as_engaged_or_absent() {
+        let off = audio_settings_view(AudioSettings::DEFAULT);
+        assert!(!off.voice_enhance_present);
+        assert_eq!(off.hum_hz, 0);
+
+        let engaged = audio_settings_view(AudioSettings {
+            voice_enhance: Some(or_core::VoiceEnhanceSettings {
+                hum_hz: 60,
+                de_ess_hundredths: 75,
+                de_reverb_hundredths: 30,
+            }),
+            ..AudioSettings::DEFAULT
+        });
+        assert!(engaged.voice_enhance_present);
+        assert_eq!(engaged.hum_hz, 60);
+        assert_eq!(engaged.de_ess_hundredths, 75);
+        assert_eq!(engaged.de_reverb_hundredths, 30);
+        // A read never claims a write: the dialog must say `update_voice_enhance`
+        // itself or a save would rewrite a stage the person did not touch.
+        assert!(!engaged.update_voice_enhance);
     }
 
     #[test]

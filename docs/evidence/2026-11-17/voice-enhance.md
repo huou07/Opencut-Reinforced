@@ -81,6 +81,7 @@ no lane, because it is read as coverage.
 | File | `voice_enhance` in the durable mirror, no schema bump (an older build omits an unknown optional field rather than refusing the file) |
 | CLI | `or timeline set-clip-audio --hum-hz 50 --de-ess 60 --de-reverb 40`, `--clear-voice-enhance` |
 | Preview vs export | both drive the same `ClipDsp`; `settings_need_priming` gained the stage so a seek re-warms it rather than starting a closed de-esser |
+| Inspector UI | a `VOICE ENHANCE` section above the EQ in the clip audio panel, `inspector-voice-enhance-toggle` / `inspector-hum-hz` / `inspector-de-ess` / `inspector-de-reverb`. Switching it on sets 50 Hz + 40% de-ess and no de-reverb, because a first tap should sound like an improvement rather than a robot |
 
 ## Proven by hand
 
@@ -95,7 +96,9 @@ the `.orproj`; `--clear-voice-enhance` removed the key entirely; a partial reapp
 |---|---|
 | `or_audio --lib` | **78 passed** (6 voice lanes) |
 | `or_core --lib` | 541 passed (2 mirror lanes, now on an exhaustive fixture) |
-| `or_app_bridge --lib` | 130 passed, 13 ignored |
+| `or_app_bridge --lib` | 131 passed (the view lane asserts engaged-or-absent and that a read never claims a write), 13 ignored |
+| `flutter test` | 691 passed (4 new voice lanes) |
+| `flutter analyze` | No issues found |
 | doc links | PASS (327 files) |
 
 ## Limits
@@ -107,6 +110,6 @@ the `.orproj`; `--clear-voice-enhance` removed the key entirely; a partial reapp
 - **De-click, speech clarity and loudness normalisation are not built.** The
   integrated-loudness meter exists; a normalise *action* that applies a gain from
   it does not.
-- **No A/B panel.** The settings are reachable from the CLI and persist in the
-  project; the inspector exposes the existing audio controls, not these three, and a
-  before/after preview widget is not built.
+- **No A/B panel.** The three controls are in the inspector, but a before/after
+  listener switch, an offline-render comparison and a batch-across-clips action are
+  not built. Enhancement is per clip.

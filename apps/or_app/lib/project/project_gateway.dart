@@ -1625,6 +1625,7 @@ class ProjectTimelineAudioSettings {
     this.panCurvePresent = false,
     this.panCurve = '',
     this.updatePanCurve = false,
+    this.voiceEnhance,
   });
 
   static final identity = ProjectTimelineAudioSettings(
@@ -1670,6 +1671,14 @@ class ProjectTimelineAudioSettings {
   final String panCurve;
   final bool updatePanCurve;
 
+  /// Hum removal, de-essing and de-reverb, or null for none of them.
+  ///
+  /// Unlike the EQ, compressor and echo there is no separate `update` flag: those
+  /// three carry their own `present` bit inside the view because their fields
+  /// exist on the wire, while a voice setting is one optional value, so stating
+  /// it IS the write. Clearing it is `copyWith(clearVoiceEnhance: true)`.
+  final ProjectTimelineVoiceEnhance? voiceEnhance;
+
   ProjectTimelineAudioSettings copyWith({
     int? gainMilliDecibels,
     int? panBasisPoints,
@@ -1688,6 +1697,8 @@ class ProjectTimelineAudioSettings {
     bool? panCurvePresent,
     String? panCurve,
     bool clearPanCurve = false,
+    ProjectTimelineVoiceEnhance? voiceEnhance,
+    bool clearVoiceEnhance = false,
   }) => ProjectTimelineAudioSettings(
     gainMilliDecibels: gainMilliDecibels ?? this.gainMilliDecibels,
     panBasisPoints: panBasisPoints ?? this.panBasisPoints,
@@ -1786,6 +1797,55 @@ class ProjectTimelineEcho {
     feedbackHundredths: feedbackHundredths ?? this.feedbackHundredths,
     mixHundredths: mixHundredths ?? this.mixHundredths,
     dampingHz: dampingHz ?? this.dampingHz,
+  );
+}
+
+/// Hum removal, de-essing and de-reverb as one optional setting.
+///
+/// Shipped DSP rather than a learned model: the three stages are deterministic,
+/// offline and need no download. `humHz` is the exception to the otherwise
+/// amount-based controls, because only the recordist knows which mains frequency
+/// the recording picked up.
+class ProjectTimelineVoiceEnhance {
+  const ProjectTimelineVoiceEnhance({
+    this.humHz = 0,
+    this.deEssHundredths = 0,
+    this.deReverbHundredths = 0,
+  });
+
+  /// The mains frequency to notch, 0/50/60 Hz. Anything else is refused by the
+  /// engine, so the panel offers three choices rather than a text field.
+  final int humHz;
+  final int deEssHundredths;
+  final int deReverbHundredths;
+
+  /// True when every stage is off, which is stored as no enhancement at all.
+  bool get isNone =>
+      humHz == 0 && deEssHundredths == 0 && deReverbHundredths == 0;
+
+  /// A one-line statement for the panel and for a tooltip.
+  String get summary {
+    final parts = <String>[];
+    if (humHz != 0) {
+      parts.add('hum $humHz Hz');
+    }
+    if (deEssHundredths != 0) {
+      parts.add('de-ess $deEssHundredths%');
+    }
+    if (deReverbHundredths != 0) {
+      parts.add('de-reverb $deReverbHundredths%');
+    }
+    return parts.isEmpty ? 'off' : parts.join(' · ');
+  }
+
+  ProjectTimelineVoiceEnhance copyWith({
+    int? humHz,
+    int? deEssHundredths,
+    int? deReverbHundredths,
+  }) => ProjectTimelineVoiceEnhance(
+    humHz: humHz ?? this.humHz,
+    deEssHundredths: deEssHundredths ?? this.deEssHundredths,
+    deReverbHundredths: deReverbHundredths ?? this.deReverbHundredths,
   );
 }
 

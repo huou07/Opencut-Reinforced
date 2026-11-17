@@ -8888,6 +8888,11 @@ impl SseDecode for crate::api::views::ProjectTimelineAudioSettingsView {
         let mut var_panCurvePresent = <bool>::sse_decode(deserializer);
         let mut var_panCurve = <String>::sse_decode(deserializer);
         let mut var_updatePanCurve = <bool>::sse_decode(deserializer);
+        let mut var_voiceEnhancePresent = <bool>::sse_decode(deserializer);
+        let mut var_humHz = <u16>::sse_decode(deserializer);
+        let mut var_deEssHundredths = <u8>::sse_decode(deserializer);
+        let mut var_deReverbHundredths = <u8>::sse_decode(deserializer);
+        let mut var_updateVoiceEnhance = <bool>::sse_decode(deserializer);
         return crate::api::views::ProjectTimelineAudioSettingsView {
             gain_millidecibels: var_gainMillidecibels,
             pan_basis_points: var_panBasisPoints,
@@ -8922,6 +8927,11 @@ impl SseDecode for crate::api::views::ProjectTimelineAudioSettingsView {
             pan_curve_present: var_panCurvePresent,
             pan_curve: var_panCurve,
             update_pan_curve: var_updatePanCurve,
+            voice_enhance_present: var_voiceEnhancePresent,
+            hum_hz: var_humHz,
+            de_ess_hundredths: var_deEssHundredths,
+            de_reverb_hundredths: var_deReverbHundredths,
+            update_voice_enhance: var_updateVoiceEnhance,
         };
     }
 }
@@ -12037,6 +12047,11 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineAudioSe
             self.pan_curve_present.into_into_dart().into_dart(),
             self.pan_curve.into_into_dart().into_dart(),
             self.update_pan_curve.into_into_dart().into_dart(),
+            self.voice_enhance_present.into_into_dart().into_dart(),
+            self.hum_hz.into_into_dart().into_dart(),
+            self.de_ess_hundredths.into_into_dart().into_dart(),
+            self.de_reverb_hundredths.into_into_dart().into_dart(),
+            self.update_voice_enhance.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -14357,6 +14372,11 @@ impl SseEncode for crate::api::views::ProjectTimelineAudioSettingsView {
         <bool>::sse_encode(self.pan_curve_present, serializer);
         <String>::sse_encode(self.pan_curve, serializer);
         <bool>::sse_encode(self.update_pan_curve, serializer);
+        <bool>::sse_encode(self.voice_enhance_present, serializer);
+        <u16>::sse_encode(self.hum_hz, serializer);
+        <u8>::sse_encode(self.de_ess_hundredths, serializer);
+        <u8>::sse_encode(self.de_reverb_hundredths, serializer);
+        <bool>::sse_encode(self.update_voice_enhance, serializer);
     }
 }
 

@@ -308,6 +308,11 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   ProjectTimelineEq? _eq;
   ProjectTimelineCompressor? _compressor;
   ProjectTimelineEcho? _echo;
+  /// The clip's voice enhancement, or null for none. Nullable rather than
+  /// defaulted for the same reason the echo is: "off" and "on at 0%" are
+  /// different states on disk, and storing an all-zero stage would make every
+  /// clip pay for four notches that change nothing.
+  ProjectTimelineVoiceEnhance? _voiceEnhance;
   final Map<String, TextEditingController> _echoFields = {};
   final Set<String> _echoEditing = {};
   List<AutomationPoint> _gainCurve = const [];
@@ -926,6 +931,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _eq = settings.eq;
     _compressor = settings.compressor;
     _echo = settings.echo;
+    _voiceEnhance = settings.voiceEnhance;
     _gainCurve = parseAutomationPoints(settings.gainCurve);
     _panCurve = parseAutomationPoints(settings.panCurve);
     _audioFields['gain_db']!.text = (settings.gainMilliDecibels / 1000)
@@ -1325,6 +1331,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     eq: _eq,
     compressor: _compressor,
     echo: _echo,
+    voiceEnhance: _voiceEnhance,
     gainCurve: formatAutomationPoints(_gainCurve),
     panCurve: formatAutomationPoints(_panCurve),
   );
@@ -2565,6 +2572,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     const SizedBox(height: OrSpacing.x2),
     _noiseReductionPresets(),
     const SizedBox(height: OrSpacing.x3),
+    _voiceEnhanceSection(),
+    const SizedBox(height: OrSpacing.x3),
     _eqSection(),
     const SizedBox(height: OrSpacing.x3),
     _compressorSection(),
@@ -2613,6 +2622,137 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
 
   /// The three-band EQ. Off by default, and one tap turns it on with sensible
   /// bands rather than an empty filter the person has to fill in.
+  /// Voice enhancement: the three stages a dialogue recording needs and an EQ
+  /// cannot give it.
+  ///
+  /// Off by default and one tap turns it on at a setting chosen to be safe on a
+  /// voice: hum removal at 50 Hz (the commonest mains frequency outside North
+  /// America), gentle de-essing and no de-reverb. The point of the defaults is
+  /// that a person who taps once and listens hears an improvement rather than a
+  /// robot, and can then move each control.
+  Widget _voiceEnhanceSection() {
+    final voice = _voiceEnhance;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'VOICE ENHANCE',
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            ActionChip(
+              key: const ValueKey('inspector-voice-enhance-toggle'),
+              label: Text(
+                voice == null ? 'Off' : 'On',
+                style: TextStyle(
+                  color: OrColors.textSecondary,
+                  fontSize: OrType.tinySize,
+                ),
+              ),
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              backgroundColor: OrColors.backgroundRaised,
+              side: const BorderSide(color: OrColors.border),
+              onPressed: () => setState(
+                () => _voiceEnhance = voice == null
+                    ? const ProjectTimelineVoiceEnhance(
+                        humHz: 50,
+                        deEssHundredths: 40,
+                      )
+                    : null,
+              ),
+            ),
+          ],
+        ),
+        if (voice != null) ...[
+          const SizedBox(height: OrSpacing.x1),
+          // A three-way choice rather than a number field: 50 and 60 Hz are the
+          // only mains frequencies in the world, and a mistyped notch either
+          // does nothing or sits audibly in the middle of the voice.
+          SegmentedButton<int>(
+            key: const ValueKey('inspector-hum-hz'),
+            segments: const [
+              ButtonSegment(value: 0, label: Text('No hum')),
+              ButtonSegment(value: 50, label: Text('50 Hz')),
+              ButtonSegment(value: 60, label: Text('60 Hz')),
+            ],
+            selected: {voice.humHz},
+            showSelectedIcon: false,
+            onSelectionChanged: (selection) => setState(
+              () => _voiceEnhance = voice.copyWith(humHz: selection.first),
+            ),
+          ),
+          const SizedBox(height: OrSpacing.x2),
+          _voiceEnhanceSlider(
+            'de_ess',
+            'De-ess',
+            voice.deEssHundredths,
+            (value) =>
+                setState(() => _voiceEnhance = voice.copyWith(
+                      deEssHundredths: value,
+                    )),
+          ),
+          _voiceEnhanceSlider(
+            'de_reverb',
+            'De-reverb',
+            voice.deReverbHundredths,
+            (value) =>
+                setState(() => _voiceEnhance = voice.copyWith(
+                      deReverbHundredths: value,
+                    )),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _voiceEnhanceSlider(
+    String key,
+    String label,
+    int hundredths,
+    ValueChanged<int> onChanged,
+  ) => Row(
+    children: [
+      SizedBox(
+        width: 84,
+        child: Text(
+          label,
+          style: TextStyle(
+            color: OrColors.textSecondary,
+            fontSize: OrType.tinySize,
+          ),
+        ),
+      ),
+      Expanded(
+        child: Slider(
+          key: ValueKey('inspector-$key'),
+          value: hundredths.toDouble(),
+          max: 100,
+          divisions: 20,
+          onChanged: _busy ? null : (value) => onChanged(value.round()),
+        ),
+      ),
+      SizedBox(
+        width: 40,
+        child: Text(
+          '$hundredths%',
+          textAlign: TextAlign.right,
+          style: TextStyle(
+            color: OrColors.textSecondary,
+            fontSize: OrType.tinySize,
+          ),
+        ),
+      ),
+    ],
+  );
+
   Widget _eqSection() {
     final eq = _eq;
     return Column(

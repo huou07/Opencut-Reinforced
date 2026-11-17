@@ -2285,6 +2285,13 @@ class RustProjectGateway implements ProjectGateway {
       compressorReleaseMilliseconds: compressor?.releaseMilliseconds ?? 200,
       compressorMakeupMillidecibels: compressor?.makeupMillidecibels ?? 0,
       updateCompressor: settings.updateCompressor,
+      // Stating a voice setting IS the write (see ProjectTimelineVoiceEnhance),
+      // so this follows whatever the model holds rather than a flag of its own.
+      voiceEnhancePresent: settings.voiceEnhance != null,
+      humHz: settings.voiceEnhance?.humHz ?? 0,
+      deEssHundredths: settings.voiceEnhance?.deEssHundredths ?? 0,
+      deReverbHundredths: settings.voiceEnhance?.deReverbHundredths ?? 0,
+      updateVoiceEnhance: true,
     );
   }
 
@@ -2333,6 +2340,13 @@ class RustProjectGateway implements ProjectGateway {
     gainCurve: settings.gainCurve,
     panCurvePresent: settings.panCurvePresent,
     panCurve: settings.panCurve,
+    voiceEnhance: settings.voiceEnhancePresent
+        ? ProjectTimelineVoiceEnhance(
+            humHz: settings.humHz,
+            deEssHundredths: settings.deEssHundredths,
+            deReverbHundredths: settings.deReverbHundredths,
+          )
+        : null,
   );
 
   static ProjectTimelineTransition _projectTransition(int value) =>

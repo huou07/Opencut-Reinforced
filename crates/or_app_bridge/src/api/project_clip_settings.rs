@@ -689,12 +689,25 @@ fn audio_stages(
     } else {
         existing.pan_automation
     };
+    let voice_enhance = if view.update_voice_enhance {
+        // Engaged but doing nothing is no enhancement: storing one would make a
+        // clip pay for four notches and two detectors that change no sample.
+        let candidate = or_core::VoiceEnhanceSettings {
+            hum_hz: view.hum_hz,
+            de_ess_hundredths: view.de_ess_hundredths,
+            de_reverb_hundredths: view.de_reverb_hundredths,
+        };
+        (view.voice_enhance_present && !candidate.is_none()).then_some(candidate)
+    } else {
+        existing.voice_enhance
+    };
     AudioSettings {
         eq,
         compressor,
         echo,
         gain_automation,
         pan_automation,
+        voice_enhance,
         ..existing
     }
 }
