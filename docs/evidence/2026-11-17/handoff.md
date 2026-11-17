@@ -52,6 +52,12 @@ reading first because it corrected a claim:
   ebur128` read **−17.57 dBTP** — a **3.0 dB** gap, exactly where a delivery
   true-peak limit lives. The field is now `peak_dbfs` and the panel says
   `sample peak`.
+  **That gap was misdiagnosed (corrected 2026-11-17).** The fixture's audio track
+  is mono and OR's decoder resamples every source to stereo, where FFmpeg applies
+  a 3.01 dB pan law; on its own mono track the fixture's inter-sample margin is
+  **+0.03 dB**. The rename was right — a sample peak must not be called dBTP — but
+  the size of the gap was an upmix, not a true peak. A real dBTP meter now exists
+  and agrees with `ffmpeg ebur128` to 0.01 dB: `docs/evidence/2026-11-17/true-peak.md`.
 
 ## What is claimed without a journey
 

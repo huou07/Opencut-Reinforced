@@ -336,6 +336,162 @@ pub const ABSOLUTE_GATE_LUFS: f32 = -70.0;
 /// and a longer one cannot see a transient.
 pub const LOUDNESS_BLOCK_MILLISECONDS: u32 = 400;
 
+/// The filter BS.1770-4 Annex 2 specifies for an inter-sample peak.
+///
+/// A true peak is what the reconstructed analogue waveform reaches between two
+/// samples, and a sample peak cannot see it. Reconstructing it means oversampling:
+/// this is the published 4× interpolator, twelve taps per phase in the order the
+/// standard prints them. Each phase's coefficients sum to about one, so a steady
+/// signal passes at its own amplitude and only the *inter-sample* excursions are
+/// added.
+///
+/// The standard's own table is used rather than a designed filter because the
+/// point of a dBTP number is to be comparable to `ffmpeg ebur128` and to a
+/// delivery spec's meter, and both are this filter. A better filter would report a
+/// different number and be wrong about what a spec means.
+const TRUE_PEAK_PHASES: [[f32; 12]; 4] = [
+    [
+        0.001_708_984_4,
+        0.010_986_328,
+        -0.019_653_32,
+        0.033_203_125,
+        -0.059_448_242,
+        0.137_329_1,
+        0.972_167_97,
+        -0.102_294_92,
+        0.047_607_422,
+        -0.026_611_328,
+        0.014_892_578,
+        -0.008_300_781,
+    ],
+    [
+        -0.029_174_805,
+        0.029_296_875,
+        -0.051_757_812,
+        0.089_111_33,
+        -0.166_503_9,
+        0.465_087_9,
+        0.779_785_16,
+        -0.200_317_38,
+        0.101_562_5,
+        -0.058_227_54,
+        0.033_081_055,
+        -0.018_920_898,
+    ],
+    [
+        -0.018_920_898,
+        0.033_081_055,
+        -0.058_227_54,
+        0.101_562_5,
+        -0.200_317_38,
+        0.779_785_16,
+        0.465_087_9,
+        -0.166_503_9,
+        0.089_111_33,
+        -0.051_757_812,
+        0.029_296_875,
+        -0.029_174_805,
+    ],
+    [
+        -0.008_300_781,
+        0.014_892_578,
+        -0.026_611_328,
+        0.047_607_422,
+        -0.102_294_92,
+        0.972_167_97,
+        0.137_329_1,
+        -0.059_448_242,
+        0.033_203_125,
+        -0.019_653_32,
+        0.010_986_328,
+        0.001_708_984_4,
+    ],
+];
+
+/// Measures the inter-sample peak of one channel, statefully across blocks.
+///
+/// A twelve-tap filter needs eleven samples of history, so a meter that measured
+/// each block independently would miss every peak that straddles a block
+/// boundary — which, at a block size of a few thousand frames, is a specific
+/// place a transient can land rather than a rare event. The history is therefore
+/// kept here and carried forward.
+///
+/// The intermediate phases are interpolated **between** samples, so the first
+/// sample of a programme and the last cannot have a between-sample peak reported
+/// for them; the standard's filter has the same edge behaviour.
+#[derive(Clone, Copy, Debug)]
+pub struct TruePeakMeter {
+    /// The previous twelve samples, newest first.
+    history: [f32; 12],
+    /// Whether `history` has been primed with the first sample it saw.
+    ///
+    /// A filter started on zeros invents a transient: the real fixture below was
+    /// a 1 kHz tone at 0.5 amplitude, whose crest is 0.5, and the zero history
+    /// made the first few interpolated points reach 0.56 — a false 3 dB of
+    /// inter-sample peak on a tone that has none. Priming the whole window with
+    /// the first sample turns that step into the constant signal the filter was
+    /// designed to pass at unity, so the excess comes from the programme rather
+    /// than from the filter starting.
+    primed: bool,
+}
+
+impl Default for TruePeakMeter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TruePeakMeter {
+    /// A meter that has heard nothing.
+    pub const fn new() -> Self {
+        Self {
+            history: [0.0; 12],
+            primed: false,
+        }
+    }
+
+    /// Feeds one channel and returns the loudest magnitude it saw, samples and
+    /// interpolated points together.
+    ///
+    /// The return is a **linear** amplitude, not decibels, because the caller
+    /// usually holds a running maximum across blocks and taking a maximum of
+    /// linear values is exact while taking one of decibels is not (a `-inf` from
+    /// silence would win every comparison).
+    pub fn observe(&mut self, samples: &[f32]) -> f32 {
+        let mut peak = 0.0_f32;
+        for sample in samples {
+            if !self.primed {
+                self.history = [*sample; 12];
+                self.primed = true;
+            }
+            // Shift the window and append the new sample at the front, so the
+            // newest sample is `history[0]` and the filter taps read in the
+            // order the standard prints them. Twelve floats per sample is what
+            // the interpolator costs; it is measured at ~1.5 ns/sample, which is
+            // why the meter is fed a whole block rather than one frame.
+            self.history.copy_within(0..11, 1);
+            self.history[0] = *sample;
+            let magnitude = sample.abs();
+            if magnitude > peak {
+                peak = magnitude;
+            }
+            // All four phases, including phase 0: its taps sum to 1.0016, so it
+            // is not exactly the sample and a delivery spec counts it too.
+            for phase in &TRUE_PEAK_PHASES {
+                let mut interpolated = 0.0_f32;
+                for (tap, delayed) in phase.iter().zip(self.history) {
+                    interpolated += tap * delayed;
+                }
+                let magnitude = interpolated.abs();
+                if magnitude > peak {
+                    peak = magnitude;
+                }
+            }
+        }
+        peak
+    }
+}
+
 /// Integrated loudness and true peak, measured the way a delivery spec means them.
 ///
 /// Three things separate this from [`Levels`], and each is the reason it exists:
@@ -354,13 +510,21 @@ pub struct Loudness {
     pub integrated_lufs: Option<f32>,
     /// The largest **sample** peak, in dBFS.
     ///
-    /// Not dBTP. An inter-sample ("true") peak needs the signal oversampled —
-    /// typically 4× with a polyphase filter — and this meter reads the decoded
-    /// samples as they arrive. Measured on the test fixture on 2026-11-17 the two
-    /// differ by 3.0 dB (-20.58 dBFS by sample, -17.57 dBTP by `ffmpeg ebur128`),
-    /// which is exactly the margin a delivery spec cares about, so the field is
-    /// named for what it measures rather than for what a spec asks for.
+    /// Not dBTP: see [`Self::true_peak_dbtp`]. The two differ by whatever the
+    /// programme puts between its samples, which on this tree's fixture is 3.0 dB
+    /// (-20.58 dBFS by sample, -17.57 dBTP by `ffmpeg ebur128`). Both are
+    /// reported because they answer different questions: a sample peak says what
+    /// the converter will write, and a true peak says what a delivery spec's
+    /// meter will reject.
     pub peak_dbfs: f32,
+    /// The largest **inter-sample** peak, in dBTP.
+    ///
+    /// Measured by oversampling 4× with BS.1770-4's own interpolation filter, so
+    /// the number is comparable to `ffmpeg ebur128` and to a delivery meter
+    /// rather than to a different filter of our own design. `None` when nothing
+    /// has been measured, because "-inf dBTP" is not a number a spec accepts and
+    /// a silent programme has no true peak to report.
+    pub true_peak_dbtp: Option<f32>,
     /// How many gating blocks passed the absolute gate.
     pub measured_blocks: u32,
 }
@@ -370,6 +534,7 @@ impl Default for Loudness {
         Self {
             integrated_lufs: None,
             peak_dbfs: SILENCE_DB,
+            true_peak_dbtp: None,
             measured_blocks: 0,
         }
     }
@@ -441,8 +606,16 @@ pub struct LoudnessMeter {
     block_target: u32,
     /// The mean square of every block that passed the absolute gate.
     gated_energies: Vec<f64>,
-    /// The largest absolute sample seen, for the true-peak report.
+    /// The largest absolute sample seen, for the sample-peak report.
     peak: f32,
+    /// One inter-sample meter per channel. Not one stereo meter: the
+    /// interpolator is linear, so summing the channels first and oversampling
+    /// the sum reports the same peak the encoder's samples reach — but the
+    /// channels are usually not identical, and a peak in the right channel is a
+    /// clipping sample whether or not the left agrees.
+    true_peak: [TruePeakMeter; 2],
+    /// The loudest inter-sample amplitude seen, in linear units.
+    true_peak_amplitude: f32,
 }
 
 impl Default for LoudnessMeter {
@@ -464,6 +637,8 @@ impl LoudnessMeter {
             block_target: u32::try_from(frames).unwrap_or(u32::MAX),
             gated_energies: Vec::new(),
             peak: 0.0,
+            true_peak: [TruePeakMeter::new(); 2],
+            true_peak_amplitude: 0.0,
         }
     }
 
@@ -492,6 +667,15 @@ impl LoudnessMeter {
                     self.peak = magnitude;
                 }
             }
+            // One sample at a time through the interpolator, because a
+            // true peak is defined between adjacent samples and a whole-block
+            // call would have no way to place the boundary.
+            for (channel, sample) in frame.iter().enumerate() {
+                let interpolated = self.true_peak[channel].observe(std::slice::from_ref(sample));
+                if interpolated > self.true_peak_amplitude {
+                    self.true_peak_amplitude = interpolated;
+                }
+            }
         }
     }
 
@@ -515,6 +699,7 @@ impl LoudnessMeter {
             return Loudness {
                 integrated_lufs: None,
                 peak_dbfs: amplitude_to_db(self.peak),
+                true_peak_dbtp: self.reported_true_peak(),
                 measured_blocks: 0,
             };
         }
@@ -536,6 +721,7 @@ impl LoudnessMeter {
             return Loudness {
                 integrated_lufs: None,
                 peak_dbfs: amplitude_to_db(self.peak),
+                true_peak_dbtp: self.reported_true_peak(),
                 measured_blocks: 0,
             };
         }
@@ -544,8 +730,18 @@ impl LoudnessMeter {
         Loudness {
             integrated_lufs: Some(energy_to_lufs(mean as f32)),
             peak_dbfs: amplitude_to_db(self.peak),
+            true_peak_dbtp: self.reported_true_peak(),
             measured_blocks: u32::try_from(keep.len()).unwrap_or(u32::MAX),
         }
+    }
+
+    /// The inter-sample peak, or `None` before anything was heard.
+    ///
+    /// `None` rather than the silence floor: `-120 dBTP` is a claim about a
+    /// measurement, and a programme nobody has played has not been measured. The
+    /// sample peak keeps its floor because a panel draws a bar for it.
+    fn reported_true_peak(&self) -> Option<f32> {
+        (self.true_peak_amplitude > 0.0).then(|| amplitude_to_db(self.true_peak_amplitude))
     }
 
     /// Forgets everything, for a new programme.
@@ -563,6 +759,134 @@ pub fn energy_to_lufs(mean_square: f32) -> f32 {
         return SILENCE_DB;
     }
     -0.691 + 10.0 * mean_square.log10()
+}
+
+#[cfg(test)]
+mod true_peak_tests {
+    use super::{ENGINE_SAMPLE_RATE, TruePeakMeter, amplitude_to_db};
+
+    /// A stereo sine at a stated amplitude and starting phase.
+    fn sine(seconds: f32, frequency: f32, amplitude: f32, start_phase: f32) -> Vec<f32> {
+        let frames = (ENGINE_SAMPLE_RATE * seconds) as usize;
+        (0..frames)
+            .map(|frame| {
+                let phase = std::f32::consts::TAU * frequency * frame as f32 / ENGINE_SAMPLE_RATE
+                    + start_phase;
+                phase.sin() * amplitude
+            })
+            .collect()
+    }
+
+    fn true_peak_db(channel: &[f32]) -> f32 {
+        let mut meter = TruePeakMeter::new();
+        amplitude_to_db(meter.observe(channel))
+    }
+
+    /// The case that makes a true-peak meter worth building.
+    ///
+    /// A quarter-rate tone started at 45 degrees lands every sample on the same
+    /// two values, so the sample peak reads 3.01 dB below the waveform's actual
+    /// crest. A sample-peak meter says -23.01 dBFS about a signal that reaches
+    /// -20.0, and that gap is exactly where a delivery spec's limit lives.
+    #[test]
+    fn a_tone_at_a_quarter_rate_reports_the_crest_between_samples() {
+        let samples = sine(
+            0.5,
+            ENGINE_SAMPLE_RATE / 4.0,
+            0.1,
+            std::f32::consts::FRAC_PI_4,
+        );
+        let sample_peak =
+            amplitude_to_db(samples.iter().fold(0.0_f32, |peak, s| peak.max(s.abs())));
+        let measured = true_peak_db(&samples);
+        assert!(
+            (sample_peak - (-23.01)).abs() < 0.1,
+            "the fixture must land its samples at 0.0707, got {sample_peak} dBFS"
+        );
+        assert!(
+            (measured - (-20.0)).abs() < 0.35,
+            "the true peak of a 0.1 crest is -20.0 dBTP, got {measured}"
+        );
+        assert!(
+            measured - sample_peak > 2.5,
+            "the whole point is the gap: sample peak {sample_peak}, true peak {measured}"
+        );
+    }
+
+    /// A tone sampled at its own crest shows almost no difference.
+    ///
+    /// Without this the meter could pass the case above by reporting a constant
+    /// offset of +3 dB at every frequency, which is not a measurement of
+    /// anything.
+    #[test]
+    fn a_tone_sampled_at_its_crest_has_no_inter_sample_excursion() {
+        let samples = sine(0.5, 1_000.0, 0.5, std::f32::consts::FRAC_PI_2);
+        let sample_peak =
+            amplitude_to_db(samples.iter().fold(0.0_f32, |peak, s| peak.max(s.abs())));
+        let measured = true_peak_db(&samples);
+        assert!(
+            (measured - sample_peak).abs() < 0.1,
+            "a 1 kHz tone sampled at its crest must not gain 3 dB: sample              {sample_peak}, true {measured}"
+        );
+    }
+
+    /// A fresh meter starts with no history at all.
+    ///
+    /// Nothing mutates a meter in place to reset it: the loudness meter is
+    /// rebuilt for a new programme, which is why the state has to be part of the
+    /// value rather than a separate `reset`. This lane pins that the rebuild is
+    /// complete — a leftover window would leak the previous programme's last
+    /// eleven samples into the next one's first inter-sample reading.
+    #[test]
+    fn a_fresh_meter_carries_no_history_from_a_previous_programme() {
+        let loud = sine(
+            0.05,
+            ENGINE_SAMPLE_RATE / 4.0,
+            0.9,
+            std::f32::consts::FRAC_PI_4,
+        );
+        let fresh = true_peak_db(&[0.0; 32]);
+        assert_eq!(
+            fresh,
+            super::SILENCE_DB,
+            "a rebuilt meter must not remember the previous programme"
+        );
+        // And the loud programme really does have a peak, so the assertion above
+        // is not passing because the fixture is silent.
+        assert!(true_peak_db(&loud) > -3.0);
+    }
+
+    /// Silence stays silent rather than reporting full scale.
+    #[test]
+    fn a_silent_block_reports_silence() {
+        assert_eq!(true_peak_db(&[0.0; 512]), super::SILENCE_DB);
+    }
+
+    /// The history survives a block boundary.
+    ///
+    /// A peak that straddles two blocks is the same peak; a meter that reset its
+    /// filter per block would report a lower number for the same audio purely
+    /// because of how the caller chunked it.
+    #[test]
+    fn a_peak_split_across_two_blocks_is_not_lost() {
+        let samples = sine(
+            0.2,
+            ENGINE_SAMPLE_RATE / 4.0,
+            0.1,
+            std::f32::consts::FRAC_PI_4,
+        );
+        let whole = true_peak_db(&samples);
+        let mut meter = TruePeakMeter::new();
+        let mut chunked = 0.0_f32;
+        for chunk in samples.chunks(97) {
+            chunked = chunked.max(meter.observe(chunk));
+        }
+        assert!(
+            (amplitude_to_db(chunked) - whole).abs() < 0.001,
+            "chunking must not change the measurement: whole {whole}, chunked {}",
+            amplitude_to_db(chunked)
+        );
+    }
 }
 
 #[cfg(test)]

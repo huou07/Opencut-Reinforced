@@ -68,9 +68,15 @@ samples. The field is now `peak_dbfs`, the panel says `sample peak`, the doc com
 records the 3 dB measurement, and the lane asserts the sample reading rather than
 claiming a true-peak one.
 
-**A true-peak meter is still not built.** It needs the signal oversampled roughly 4×
-with a polyphase filter; that is a named open item, not something this round
-pretends to have.
+**A true-peak meter was not built by this round.** It needs the signal oversampled
+roughly 4× with a polyphase filter; that was a named open item.
+
+> **Corrected 2026-11-17.** The 3.0 dB in the table above is **not** an
+> inter-sample peak. The fixture's audio track is mono and OR's decoder resamples
+> it to stereo, where FFmpeg applies a 3.01 dB pan law; measured on its own mono
+> track the fixture's inter-sample margin is **+0.03 dB**. The true-peak meter
+> was built afterwards and agrees with `ffmpeg ebur128` to 0.01 dB; see
+> `docs/evidence/2026-11-17/true-peak.md`.
 
 ## Verified against an independent implementation
 

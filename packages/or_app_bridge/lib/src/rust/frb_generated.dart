@@ -8111,14 +8111,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   LoudnessView dco_decode_loudness_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return LoudnessView(
       integratedLufs: dco_decode_opt_box_autoadd_f_32(arr[0]),
       broadcastDistanceLu: dco_decode_opt_box_autoadd_f_32(arr[1]),
       streamingDistanceLu: dco_decode_opt_box_autoadd_f_32(arr[2]),
       peakDbfs: dco_decode_f_32(arr[3]),
-      measuredBlocks: dco_decode_u_32(arr[4]),
+      truePeakDbtp: dco_decode_opt_box_autoadd_f_32(arr[4]),
+      measuredBlocks: dco_decode_u_32(arr[5]),
     );
   }
 
@@ -10506,12 +10507,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_broadcastDistanceLu = sse_decode_opt_box_autoadd_f_32(deserializer);
     var var_streamingDistanceLu = sse_decode_opt_box_autoadd_f_32(deserializer);
     var var_peakDbfs = sse_decode_f_32(deserializer);
+    var var_truePeakDbtp = sse_decode_opt_box_autoadd_f_32(deserializer);
     var var_measuredBlocks = sse_decode_u_32(deserializer);
     return LoudnessView(
       integratedLufs: var_integratedLufs,
       broadcastDistanceLu: var_broadcastDistanceLu,
       streamingDistanceLu: var_streamingDistanceLu,
       peakDbfs: var_peakDbfs,
+      truePeakDbtp: var_truePeakDbtp,
       measuredBlocks: var_measuredBlocks,
     );
   }
@@ -13392,6 +13395,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_f_32(self.broadcastDistanceLu, serializer);
     sse_encode_opt_box_autoadd_f_32(self.streamingDistanceLu, serializer);
     sse_encode_f_32(self.peakDbfs, serializer);
+    sse_encode_opt_box_autoadd_f_32(self.truePeakDbtp, serializer);
     sse_encode_u_32(self.measuredBlocks, serializer);
   }
 

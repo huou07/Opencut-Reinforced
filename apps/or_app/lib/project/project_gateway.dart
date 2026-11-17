@@ -175,6 +175,7 @@ class ProjectLoudness {
     this.broadcastDistanceLu,
     this.streamingDistanceLu,
     required this.peakDbfs,
+    this.truePeakDbtp,
     required this.measuredBlocks,
   });
 
@@ -189,11 +190,17 @@ class ProjectLoudness {
 
   /// The loudest sample, in dBFS.
   ///
-  /// Not dBTP: an inter-sample peak needs the signal oversampled, and this
-  /// reading is the decoded samples. The difference is about 3 dB on the test
-  /// fixture, which is why the panel says "sample peak" rather than implying a
-  /// delivery-spec measurement.
+  /// Not dBTP: see [truePeakDbtp]. A sample peak says what the converter writes;
+  /// a true peak says what a delivery spec's meter will reject.
   final double peakDbfs;
+
+  /// The loudest **inter-sample** peak, in dBTP, or null before anything played.
+  ///
+  /// Measured by oversampling 4x with BS.1770-4's own interpolation filter, so
+  /// the number is comparable to `ffmpeg ebur128` rather than to a filter of our
+  /// own design. A file can pass a sample-peak limit and still clip between its
+  /// samples, which is why a delivery spec asks for this one.
+  final double? truePeakDbtp;
 
   /// How many 400 ms gating blocks passed.
   final int measuredBlocks;

@@ -2379,6 +2379,7 @@ mod desktop {
                             streaming_distance_lu: report
                                 .distance_from(or_audio::STREAMING_TARGET_LUFS),
                             peak_dbfs: report.peak_dbfs,
+                            true_peak_dbtp: report.true_peak_dbtp,
                             measured_blocks: report.measured_blocks,
                         })
                 },

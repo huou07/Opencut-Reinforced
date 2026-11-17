@@ -8,6 +8,7 @@ import 'package:or_app/screens/meter_panel.dart';
 /// hold the mix under a ceiling.
 void main() {
   group('loudness readout', loudnessReadoutTests);
+  group('true peak statement', truePeakWordsTests);
   const clipping = ProjectTrackLevel(
     trackId: '',
     peakDb: 0.0,
@@ -102,6 +103,7 @@ void loudnessReadoutTests() {
     broadcastDistanceLu: 4.6,
     streamingDistanceLu: -4.4,
     peakDbfs: -1.2,
+    truePeakDbtp: -0.8,
     measuredBlocks: 21,
   );
 
@@ -139,8 +141,9 @@ void loudnessReadoutTests() {
     // way", so a bare number would be a number to interpret rather than a job.
     expect(distance, contains('+4.6 LU'));
     expect(distance, contains('-4.4 LU'));
-    // "sample peak", not dBTP: the field says which measurement it is, because
-    // an inter-sample peak needs oversampling this meter does not do.
+    // Both peaks, because a delivery spec asks about the second one: a file can
+    // pass a sample-peak limit and still clip between its samples.
+    expect(distance, contains('true peak -0.8 dBTP'));
     expect(distance, contains('sample peak -1.2 dBFS'));
   });
 
@@ -164,5 +167,37 @@ void loudnessReadoutTests() {
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('meter-loudness-value')), findsNothing);
+  });
+}
+
+/// The peak statement, before and after an inter-sample measurement exists.
+void truePeakWordsTests() {
+  test('a programme with no inter-sample measurement states only the sample peak', () {
+    const loudness = ProjectLoudness(
+      integratedLufs: -18.4,
+      peakDbfs: -1.2,
+      measuredBlocks: 21,
+    );
+    expect(
+      MeterPanel.peakWords(loudness),
+      'sample peak -1.2 dBFS',
+      reason: 'an unmeasured true peak must be omitted, not shown as -120',
+    );
+  });
+
+  test('a measured programme states both peaks, the spec one first', () {
+    const loudness = ProjectLoudness(
+      integratedLufs: -18.4,
+      peakDbfs: -1.2,
+      truePeakDbtp: 0.4,
+      measuredBlocks: 21,
+    );
+    final words = MeterPanel.peakWords(loudness);
+    expect(words, 'true peak 0.4 dBTP · sample peak -1.2 dBFS');
+    expect(
+      words.indexOf('true peak'),
+      lessThan(words.indexOf('sample peak')),
+      reason: 'a delivery spec asks about the true peak, so it comes first',
+    );
   });
 }

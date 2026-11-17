@@ -7728,12 +7728,14 @@ impl SseDecode for crate::api::views::LoudnessView {
         let mut var_broadcastDistanceLu = <Option<f32>>::sse_decode(deserializer);
         let mut var_streamingDistanceLu = <Option<f32>>::sse_decode(deserializer);
         let mut var_peakDbfs = <f32>::sse_decode(deserializer);
+        let mut var_truePeakDbtp = <Option<f32>>::sse_decode(deserializer);
         let mut var_measuredBlocks = <u32>::sse_decode(deserializer);
         return crate::api::views::LoudnessView {
             integrated_lufs: var_integratedLufs,
             broadcast_distance_lu: var_broadcastDistanceLu,
             streaming_distance_lu: var_streamingDistanceLu,
             peak_dbfs: var_peakDbfs,
+            true_peak_dbtp: var_truePeakDbtp,
             measured_blocks: var_measuredBlocks,
         };
     }
@@ -10991,6 +10993,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::LoudnessView {
             self.broadcast_distance_lu.into_into_dart().into_dart(),
             self.streaming_distance_lu.into_into_dart().into_dart(),
             self.peak_dbfs.into_into_dart().into_dart(),
+            self.true_peak_dbtp.into_into_dart().into_dart(),
             self.measured_blocks.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -13534,6 +13537,7 @@ impl SseEncode for crate::api::views::LoudnessView {
         <Option<f32>>::sse_encode(self.broadcast_distance_lu, serializer);
         <Option<f32>>::sse_encode(self.streaming_distance_lu, serializer);
         <f32>::sse_encode(self.peak_dbfs, serializer);
+        <Option<f32>>::sse_encode(self.true_peak_dbtp, serializer);
         <u32>::sse_encode(self.measured_blocks, serializer);
     }
 }

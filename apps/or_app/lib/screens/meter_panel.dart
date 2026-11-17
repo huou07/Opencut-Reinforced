@@ -134,6 +134,25 @@ class MeterPanel extends StatelessWidget {
     );
   }
 
+  /// How the programme's peak is stated.
+  ///
+  /// Two numbers, because they answer different questions and a delivery spec
+  /// asks for the second: a **sample** peak is what the converter will write,
+  /// and a **true** peak is what a meter will reject, and a file can pass the
+  /// first while failing the second. Before the inter-sample measurement existed
+  /// this line said "sample peak" and nothing else, which told the truth about
+  /// what was measured and left the spec's number out entirely.
+  ///
+  /// The true peak is omitted rather than shown as zero when it has not been
+  /// measured: a programme nobody has played has no inter-sample peak, and
+  /// "-120 dBTP" would be a claim about a measurement that did not happen.
+  static String peakWords(ProjectLoudness loudness) {
+    final sample = 'sample peak ${loudness.peakDbfs.toStringAsFixed(1)} dBFS';
+    final truePeak = loudness.truePeakDbtp;
+    if (truePeak == null) return sample;
+    return 'true peak ${truePeak.toStringAsFixed(1)} dBTP · $sample';
+  }
+
   /// The programme's integrated loudness, said the way a delivery spec asks.
   ///
   /// A peak meter cannot answer this: a programme that peaks at -6 dBFS can be ten
@@ -177,7 +196,7 @@ class MeterPanel extends StatelessWidget {
           Text(
             'Broadcast ${distance(loudness.broadcastDistanceLu)} · '
             'Streaming ${distance(loudness.streamingDistanceLu)} · '
-            'sample peak ${loudness.peakDbfs.toStringAsFixed(1)} dBFS',
+            '${peakWords(loudness)}',
             key: const ValueKey('meter-loudness-distance'),
             style: TextStyle(
               color: OrColors.textMuted,

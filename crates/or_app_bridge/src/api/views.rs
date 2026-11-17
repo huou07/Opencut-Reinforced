@@ -390,7 +390,16 @@ pub struct LoudnessView {
     pub broadcast_distance_lu: Option<f32>,
     /// The same distance from the streaming target.
     pub streaming_distance_lu: Option<f32>,
+    /// The largest **sample** peak, in dBFS.
     pub peak_dbfs: f32,
+    /// The largest **inter-sample** peak, in dBTP, or `None` before anything was
+    /// heard.
+    ///
+    /// A delivery spec asks about this number, not the one above: a file can
+    /// pass a sample-peak limit and still clip between its samples. Measured by
+    /// oversampling 4x with BS.1770-4's own interpolation filter, so it is
+    /// comparable to `ffmpeg ebur128` rather than to a filter of our own design.
+    pub true_peak_dbtp: Option<f32>,
     pub measured_blocks: u32,
 }
 
