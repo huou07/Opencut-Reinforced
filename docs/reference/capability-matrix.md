@@ -1,7 +1,7 @@
 # Capability matrix — what OR can actually do today
 
-Last reviewed: 2026-11-16
-Revision audited: `7183651c`, refreshed after the 2026-11-15 vertical slices (`b52d1ef9`)
+Last reviewed: 2026-11-17
+Revision audited: `ba34dc36`, refreshed after the MotionScene render-profile round
 
 This page is the honest inventory the production mission asks for. Every row was
 classified from **three** sources, not one: the Rust model and its validation, the
@@ -113,7 +113,7 @@ Classification:
 |---|---|---|---|
 | Text and caption clips, rich formatting | EXISTING_GOOD | `TextFormatting` | font, size, weight, align, colour, background |
 | Caption import/export (SRT/VTT), transcription | EXISTING_GOOD | CLI + app | |
-| MotionScene: typed scene JSON → raster | EXISTING_GOOD | `or_render::motion` | ink bounds, glyph coverage |
+| MotionScene: typed scene JSON → raster | EXISTING_GOOD | `or_render::motion` | ink bounds, glyph coverage. **CPU only, by design and by history: no adapter is opened and no GPU path ever existed.** Measured at `ba34dc36`+ on the M5: `rasterize` p50 **29.1 ms/frame** over 32 authored scenes (was 209.0 ms before this round), `evaluate` p50 0.054 ms, and end to end through the materialiser **10.4 ms/frame / 95.8 fps** on a 566-frame scene. A GPU rasteriser is not claimed. Evidence: `docs/evidence/2026-11-17/motion-render-profile.md` |
 | Motion library (save/instantiate assets) | EXISTING_GOOD | `api::motion_library` | |
 | Motion presets (title animations) | EXISTING_GOOD | `ClipAnimation` presets | |
 | Code-to-video: HTML/CSS/JS/Three/Manim/D3/… | **PARTIAL** | companion tools (ffmpeg, node, lottie, gltf) | no engine adapters, no linked composition |

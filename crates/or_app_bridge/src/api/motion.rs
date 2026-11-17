@@ -524,6 +524,70 @@ mod tests {
         let _ = std::fs::remove_file(&output);
     }
 
+    /// The row the mission's opening report is measured against: a real authored
+    /// scene, materialised end to end through the client the product calls — the
+    /// same worker pool, the same software encoder, the same file.
+    ///
+    /// It exists because "about eight minutes for a ten-minute video" is a report
+    /// about *this* path and cannot be checked against a rasteriser microbenchmark
+    /// alone: the pool, the encoder and the writer are part of the wall time. The
+    /// row prints the per-frame cost and the projected wall time for a
+    /// forty-minute-long explainer, both derived from the frames it actually
+    /// wrote rather than from a model.
+    #[test]
+    #[ignore = "measures throughput; run with the lane's helper and --release"]
+    fn measures_authored_scene_materialisation() {
+        let path = match std::env::var("OR_MOTION_MATERIALISE_SCENE") {
+            Ok(path) => PathBuf::from(path),
+            Err(_) => {
+                println!("OR_MOTION_MATERIALISE skipped: OR_MOTION_MATERIALISE_SCENE is unset");
+                return;
+            }
+        };
+        let rate_numerator: u32 = std::env::var("OR_MOTION_MATERIALISE_RATE")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(30);
+        let width: u32 = std::env::var("OR_MOTION_MATERIALISE_WIDTH")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(1920);
+        let height: u32 = std::env::var("OR_MOTION_MATERIALISE_HEIGHT")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(1080);
+        let output =
+            std::env::temp_dir().join(format!("or-motion-authored-{}.mkv", std::process::id()));
+        let _ = std::fs::remove_file(&output);
+        let started = std::time::Instant::now();
+        let view = materialize_motion_scene(
+            path.display().to_string(),
+            output.display().to_string(),
+            rate_numerator,
+            1,
+            width,
+            height,
+        );
+        let elapsed = started.elapsed().as_secs_f64();
+        assert!(view.succeeded, "{}: {}", view.code, view.message);
+        // A ten-minute video at thirty frames per second, as a wall time derived
+        // from this run's own per-frame cost.
+        let per_frame = elapsed / view.frame_count.max(1) as f64;
+        println!(
+            "OR_MOTION_MATERIALISE scene={} frames={} seconds={elapsed:.3} ms_per_frame={:.3} \
+             fps={:.1} projected_10min_s={:.1} bytes={} canvas={}x{}",
+            path.display(),
+            view.frame_count,
+            per_frame * 1_000.0,
+            view.frame_count as f64 / elapsed.max(f64::EPSILON),
+            per_frame * 18_000.0,
+            view.bytes_written,
+            view.width,
+            view.height,
+        );
+        let _ = std::fs::remove_file(&output);
+    }
+
     #[test]
     #[ignore = "encodes with the codec-enabled FFmpeg profile; run with the lane's helper"]
     fn materialises_a_scene_into_a_video_through_the_software_encoder() {

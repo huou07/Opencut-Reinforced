@@ -301,11 +301,49 @@ ROWS = {
         # 105 ms on an Apple M5. The 450 ms ceiling is that host class's own baseline
         # with headroom, not a loosened default — Debian still enforces 250 ms.
         "threshold_p95_ms_by_host": {"Windows": 450.0},
-        "baseline": {"date": "2026-10-20", "p50_ms": 59.4, "p95_ms": 60.1},
+        # The 2026-10-20 row of 59.4 ms stopped describing this lane on 2026-11-15,
+        # when `ce5de262` gave the scene audit per-node ink and routed the ordinary
+        # render through it: every blended pixel then cloned a `String` and walked a
+        # `BTreeMap`, and this row quietly became 204.4 ms — 3.4x its own baseline,
+        # under a 250 ms ceiling that hid it. `ba34dc36`+ removed that cost (the
+        # ordinary path no longer asks for ink at all), which is why the row is
+        # 52.6 ms today and why the baseline is re-recorded here rather than
+        # loosened: a baseline is what the code did, and this is what it does.
+        "baseline": {"date": "2026-11-17", "p50_ms": 52.6, "p95_ms": 53.1},
         "baseline_by_host": {
             "Windows": {"date": "2026-11-06", "p50_ms": 270.0, "p95_ms": 317.0}
         },
     },
+
+    # The release-mode row that sees the product path rather than a synthetic
+    # forty-node frame: the real authored scenes, the real rasteriser, one sample
+    # per frame. It exists because the row above cannot see a regression of the
+    # size it just had (204.4 ms against a 250 ms ceiling) and because a debug
+    # build's numbers are its own shape. Deliberately generous: eight scenes of
+    # twenty-four samples each is under a minute on the fastest host and a few
+    # minutes on the slowest, and its purpose is a red signal on a 2x move, not a
+    # micro-budget.
+    "motion-scene-profile": {
+        "description": (
+            "rasterise authored MotionScene frames in release mode and report the "
+            "per-frame p50; the product path, not a synthetic scene"
+        ),
+        "threshold_p50_ms": 60.0,
+        "baseline": {"date": "2026-11-17", "p50_ms": 27.6, "p95_ms": 29.1},
+        "settle": (
+            "cargo test -p or_render --release --test motion_scene_profile "
+            "--no-run --locked && python3 scripts/bench_quality.py"
+        ),
+    },
+    # THE 250 ms CEILING ABOVE IS 4.7x TODAY'S 52.6 ms, which is exactly the
+    # headroom that let a 3.4x regression pass this gate for two days. It is not
+    # tightened here because tightening a per-host budget without measuring every
+    # host is how a gate starts failing on a machine nobody is looking at: the
+    # Debian and Windows rows in this file are budgets, not fresh measurements, and
+    # this round only ran the macOS host. The tighter signal is the release-mode
+    # `motion-scene-profile` lane (29.1 ms/frame over 32 real scenes); tightening
+    # this row is a named follow-up, not a silent default.
+
     "render-frame-time": {
         "description": "640x360 offscreen or_render frame plus readback (Vulkan, UHD 770)",
         "threshold_p95_ms": 16.7,
@@ -329,6 +367,7 @@ EXPORT_TEST = "writer_publishes_webm_with_vp9_and_opus_streams"
 EXPORT_FRAMES = 10
 COMMAND_LATENCY_TEST = "command_latency_on_a_two_hundred_clip_project"
 MOTION_RASTER_TEST = "motion_raster_time"
+MOTION_SCENE_PROFILE_TEST = "motion_scene_profile"
 RENDER_TEST = "offscreen_frame_time_is_measurable_on_this_host"
 PRIORITY_TEST = "playback_critical_frame_time_survives_a_saturated_job_pool"
 
@@ -446,6 +485,29 @@ def build_cli_if_missing() -> Path:
                            "cargo reported success but target/debug/or still does not exist",
                            ROWS["cli-cold-start"]["settle"])
     return binary
+
+
+def find_release_test_binary(prefix: str, row_id: str, settle: str) -> Path:
+    """Return the newest prebuilt **release** test binary for one lane.
+
+    A row that measures throughput has to be a release build, and
+    `find_test_binary` deliberately looks only in `target/debug`. Finding the debug
+    binary and printing its numbers as a release row is how a 15x gap gets
+    attributed to the code: this row measured 427 ms of debug work the first time
+    it ran, against a 27.6 ms baseline.
+    """
+    executable_suffix = ".exe" if os.name == "nt" else ""
+    candidates = [
+        Path(path)
+        for path in glob.glob(str(ROOT / "target" / "release" / "deps" / f"{prefix}-*"))
+        if not path.endswith(".d")
+        and path.endswith(executable_suffix or path)
+        and Path(path).is_file()
+        and os.access(path, os.X_OK)
+    ]
+    if not candidates:
+        raise Unmeasurable(row_id, f"no prebuilt release {prefix} test binary", settle)
+    return max(candidates, key=lambda path: path.stat().st_mtime)
 
 
 def find_test_binary(prefix: str, row_id: str, settle: str) -> Path:
@@ -646,6 +708,29 @@ def motion_rasterize_row() -> RowResult:
     })
 
 
+def motion_scene_profile_row() -> RowResult:
+    settle = ROWS["motion-scene-profile"]["settle"]
+    binary = find_release_test_binary("motion_scene_profile", "motion-scene-profile", settle)
+    payload = bench_json(binary, MOTION_SCENE_PROFILE_TEST, "motion-scene-profile", settle,
+                         timeout=1_800)
+    row = ROWS["motion-scene-profile"]
+    limit = budget(float(row_threshold(row, "threshold_p50_ms")))
+    p50 = float(payload["rasterize_p50_ms"])
+    verdict = "PASS" if p50 <= limit else "FAIL"
+    baseline = row["baseline"]
+    detail = (f"rasterize p50 {p50:.3f} ms over {payload['sampled_frames']} frames of "
+              f"{payload['scenes']} authored scene(s) in a {payload['build']} build "
+              f"(budget p50 {limit:.1f} ms; baseline {baseline['p50_ms']:.3f} ms on "
+              f"{baseline['date']}); evaluate p50 {payload['evaluate_p50_ms']:.3f} ms")
+    return RowResult("motion-scene-profile", verdict, detail, {
+        "rasterize_p50_ms": p50,
+        "evaluate_p50_ms": payload["evaluate_p50_ms"],
+        "scenes": payload["scenes"],
+        "sampled_frames": payload["sampled_frames"],
+        "threshold_p50_ms": limit,
+    })
+
+
 def queue_priority_row() -> RowResult:
     settle = ("cargo test -p or_render --test queue_priority --no-run --locked && "
               "python3 scripts/bench_quality.py")
@@ -745,6 +830,8 @@ def main(argv: list[str] | None = None) -> int:
                                      reason=error.reason))
     if selected("motion-rasterize-frame"):
         results.append(run_row("motion-rasterize-frame", motion_rasterize_row))
+    if selected("motion-scene-profile"):
+        results.append(run_row("motion-scene-profile", motion_scene_profile_row))
     if selected("render-frame-time"):
         results.append(run_row("render-frame-time", render_frame_time_row))
     if selected("queue-priority"):
