@@ -5309,3 +5309,106 @@ fn copy_tree(from: &Path, to: &Path) {
         }
     }
 }
+
+/// `or export formats` must ask the FFmpeg the product would spawn, and must
+/// report its answer rather than a table written from memory.
+///
+/// The test points `OR_FFMPEG_PATH` at a shell script that answers with a known
+/// listing, because the point is not what this machine's FFmpeg carries — it is
+/// that the verb reports what it was TOLD by the helper. A hard-coded capability
+/// table would pass a check against the real build on a developer machine and lie
+/// on a host whose package is narrower, which is exactly the failure the mission
+/// warns about.
+#[test]
+fn export_formats_reports_what_the_ffmpeg_helper_actually_says() {
+    let directory = TestDirectory::new();
+    let helper = directory.0.join("fake-ffmpeg");
+    // A minimal POSIX script: `-muxers` and `-encoders` must each print their own
+    // table, which is also how the shipped build behaves.
+    let script = "\
+#!/bin/sh
+case \"$2\" in
+  -muxers)
+    printf 'Formats:\\n D.. = Demuxing supported\\n .E. = Muxing supported\\n ..d = Is a device\\n ---\\n  E  matroska        Matroska\\n  E  wav             WAV\\n'
+    ;;
+  -encoders)
+    printf 'Encoders:\\n V..... = Video\\n A..... = Audio\\n ------\\n V....D ffv1              FFmpeg codec #1\\n A....D pcm_s16le         PCM\\n'
+    ;;
+esac
+";
+    fs::write(&helper, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = fs::metadata(&helper).unwrap().permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&helper, permissions).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_or"))
+        .env("OR_FFMPEG_PATH", &helper)
+        .args(["export", "formats", "--json"])
+        .output()
+        .expect("run or export formats");
+    assert!(
+        output.status.success(),
+        "export formats refused: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("json");
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(
+        report["muxers"],
+        serde_json::json!(["matroska", "wav"]),
+        "the verb must report the helper's own container list"
+    );
+    assert_eq!(
+        report["video_encoders"],
+        serde_json::json!(["ffv1"]),
+        "a helper with one video encoder must report one"
+    );
+    assert_eq!(report["audio_encoders"], serde_json::json!(["pcm_s16le"]));
+    // The three shipped profiles are named even when this helper cannot serve
+    // them: a caller asking "can I export WebM" needs "no, missing libvpx-vp9"
+    // rather than silence.
+    let profiles = report["profiles"].as_array().expect("profiles");
+    assert_eq!(profiles.len(), 3);
+    let lossless = profiles
+        .iter()
+        .find(|row| row["profile"] == "matroska_ffv1_pcm_s16le")
+        .expect("lossless row");
+    assert_eq!(lossless["available"], true, "ffv1 + pcm_s16le are present");
+    let webm = profiles
+        .iter()
+        .find(|row| row["profile"] == "webm_vp9_opus")
+        .expect("webm row");
+    assert_eq!(webm["available"], false);
+    assert!(
+        webm["missing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|name| name == "libvpx-vp9"),
+        "an unavailable profile must name what it is missing: {webm}"
+    );
+}
+
+/// A helper that cannot be run is a reported failure with its own code, not a
+/// capability table full of `false`.
+#[test]
+fn export_formats_reports_a_missing_helper_as_its_own_failure() {
+    let directory = TestDirectory::new();
+    let missing = directory.0.join("no-such-ffmpeg");
+    let output = Command::new(env!("CARGO_BIN_EXE_or"))
+        .env("OR_FFMPEG_PATH", &missing)
+        .args(["export", "formats", "--json"])
+        .output()
+        .expect("run or export formats");
+    assert!(!output.status.success());
+    let error: Value = serde_json::from_slice(&output.stdout).expect("json error");
+    let error = &error["error"];
+    assert_eq!(error["category"], "ffmpeg_build");
+    assert_eq!(
+        error["code"], "CLEANUP_BACKEND_UNAVAILABLE",
+        "a missing helper must not be reported as a codec gap"
+    );
+}

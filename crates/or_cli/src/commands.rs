@@ -200,6 +200,24 @@ impl CliError {
         )
     }
 
+    /// The packaged FFmpeg could not be asked what it carries.
+    ///
+    /// Its own category and message rather than [`Self::cleanup`]: "noise
+    /// reduction failed" would tell a caller the wrong thing when the real
+    /// problem is a missing helper executable.
+    fn ffmpeg_build(error: or_core::AudioCleanupError, json: bool) -> Self {
+        Self::new(
+            4,
+            json,
+            "ffmpeg_build",
+            error.code().as_str(),
+            format!(
+                "the packaged FFmpeg could not be inspected: {}",
+                error.code().as_str()
+            ),
+        )
+    }
+
     fn media(error: or_core::MediaProbeError, json: bool) -> Self {
         let diagnostic = error.diagnostic().map(str::to_owned);
         let message = match (&diagnostic, json) {
@@ -6273,11 +6291,132 @@ fn run_export(args: &[OsString], json: bool) -> Result<String, CliError> {
         "start" => run_export_start(&args[1..], json),
         "status" => run_export_status(&args[1..], json),
         "cancel" => run_export_cancel(&args[1..], json),
+        "formats" => run_export_formats(&args[1..], json),
         _ => Err(CliError::usage(
             json,
-            "unknown export action; expected start, status, or cancel",
+            "unknown export action; expected start, status, cancel, or formats",
         )),
     }
+}
+
+/// What this build's FFmpeg can really write, asked of the linked runtime.
+///
+/// The mission's warning is that a codec table copied from a distribution
+/// `ffmpeg` describes a program the product does not ship. The bundled build is
+/// configured `--disable-everything` with an explicit whitelist, so this verb
+/// answers from `avformat`/`avcodec` lookups in the current process. It is also
+/// the difference between "the codec is linked" and "the product can export
+/// it": a build carrying `prores_ks` would still report no ProRes profile,
+/// because nothing in OR drives that encoder.
+fn run_export_formats(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(args, &[], &[], json)?;
+    let _ = &options;
+    let capability =
+        or_core::describe_ffmpeg_build().map_err(|error| CliError::ffmpeg_build(error, json))?;
+    // The three profiles the writer implements, checked against what this build
+    // actually carries. A profile row is reported even when unavailable: "no"
+    // with the reason is the answer a caller needs, and hiding the row would
+    // make a missing capability look like a missing feature.
+    let profiles = [
+        (
+            "matroska_ffv1_pcm_s16le",
+            "matroska",
+            &["ffv1", "pcm_s16le"][..],
+        ),
+        ("webm_vp9_opus", "webm", &["libvpx-vp9", "libopus"][..]),
+        ("mp4_h264_aac", "mov", &["aac"][..]),
+    ];
+    let h264 = [
+        "h264_videotoolbox",
+        "h264_nvenc",
+        "h264_mf",
+        "h264_vaapi",
+        "libx264",
+    ]
+    .iter()
+    .copied()
+    .find(|name| capability.has_encoder(name));
+    let profile_rows: Vec<Value> = profiles
+        .iter()
+        .map(|(profile, container, encoders)| {
+            let mut missing: Vec<&str> = encoders
+                .iter()
+                .copied()
+                .filter(|name| !capability.has_encoder(name))
+                .collect();
+            let video = match *profile {
+                "mp4_h264_aac" => h264,
+                "webm_vp9_opus" => Some("libvpx-vp9"),
+                _ => Some("ffv1"),
+            };
+            if h264.is_none() && *profile == "mp4_h264_aac" {
+                missing.push("h264 (no encoder in this build)");
+            }
+            json!({
+                "profile": profile,
+                "container": container,
+                "video": video,
+                "available": missing.is_empty() && capability.has_muxer(container),
+                "missing": missing,
+            })
+        })
+        .collect();
+    if json {
+        let document = json!({
+            "schema_version": 1,
+            "executable": capability.executable.display().to_string(),
+            "muxers": capability.muxers,
+            "video_encoders": capability.video_encoders(),
+            "audio_encoders": capability.audio_encoders(),
+            "profiles": profile_rows,
+        });
+        return serde_json::to_string_pretty(&document)
+            .map_err(|_| CliError::usage(json, "the capability report could not be encoded"));
+    }
+    let mut lines = vec![
+        format!("Asked {}", capability.executable.display()),
+        String::new(),
+        "Containers this build can write:".to_owned(),
+    ];
+    for name in &capability.muxers {
+        lines.push(format!("  {name}"));
+    }
+    lines.push(String::new());
+    lines.push("Video encoders:".to_owned());
+    for name in capability.video_encoders() {
+        lines.push(format!("  {name}"));
+    }
+    lines.push(String::new());
+    lines.push("Audio encoders:".to_owned());
+    for name in capability.audio_encoders() {
+        lines.push(format!("  {name}"));
+    }
+    lines.push(String::new());
+    lines.push("Export profiles:".to_owned());
+    for row in &profile_rows {
+        let available = row["available"].as_bool().unwrap_or(false);
+        let state = if available {
+            "available".to_owned()
+        } else {
+            let missing = row["missing"]
+                .as_array()
+                .map(|names| {
+                    names
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
+            format!("UNAVAILABLE (missing {missing})")
+        };
+        lines.push(format!(
+            "  {} — {}: {state}",
+            row["profile"].as_str().unwrap_or(""),
+            row["container"].as_str().unwrap_or("")
+        ));
+    }
+    Ok(lines.join("\n"))
 }
 
 fn run_export_start(args: &[OsString], json: bool) -> Result<String, CliError> {

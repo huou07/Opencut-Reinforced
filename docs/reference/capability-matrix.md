@@ -148,7 +148,7 @@ Classification:
 |---|---|---|---|
 | Preview/export parity lanes | EXISTING_GOOD | `or_render/tests/preview_export_parity.rs` | PSNR ≥30 dB |
 | Acceptance projects A–E with measured claims | EXISTING_GOOD | `scripts/acceptance_{compositing,cinematic,audio,code_video,full_production}.sh` | each claim proven able to fail; A/B/C/E on macOS + Debian, D on macOS (+ Debian's scene path) |
-| Export: MP4/H.264, WebM/VP9, MKV/FFV1+PCM | EXISTING_GOOD | `or_media::encoder` | hardware H.264 where present |
+| Export: MP4/H.264, WebM/VP9, MKV/FFV1+PCM | **EXISTING_GOOD** | `or_media::encoder`; `or export formats` reports what the packaged build really carries | hardware H.264 where present. Image-sequence and audio-only profiles are NOT built: `png`, `pcm_s16le`, `image2` and `wav` are all in the shipped build, so they need a second writer rather than a new enum arm. Evidence: `docs/evidence/2026-11-17/export-runtime-audit.md` |
 | Export cancel/finalize/publish receipt | EXISTING_GOOD | fixed 2026-11-14 | |
 | Cached vs streaming audio mixer parity | EXISTING_GOOD | fixed 2026-11-15 | |
 | Colour wheels (shadows/midtones/highlights) | EXISTING_GOOD | three zone-weighted wheels with a pointer pad, a CLI flag and a real-export measurement | `docs/evidence/2026-11-16/colour-wheels.md` |

@@ -443,6 +443,178 @@ pub fn measure_noise_floor_db(
     Ok(floor)
 }
 
+/// One line of a build report: what the packaged FFmpeg says it can write.
+///
+/// The mission asks for an audit of the runtime OR **ships**, not of whatever
+/// `ffmpeg` a developer has on `PATH`. The packaged build is configured
+/// `--disable-everything` with an explicit whitelist, so a table copied from a
+/// distribution build describes a different program. The `or` binary deliberately
+/// links no FFmpeg at all (it spawns the helper), so the only honest way to ask
+/// is to spawn the same helper every other media path spawns and read what it
+/// prints.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FfmpegBuildCapabilities {
+    /// Path of the helper that was asked.
+    pub executable: PathBuf,
+    /// Muxer names this build reports as `E` (writable), sorted.
+    pub muxers: Vec<String>,
+    /// Encoder names this build reports, sorted. Includes both audio and video;
+    /// [`Self::video_encoders`] and [`Self::audio_encoders`] split them.
+    pub encoders: Vec<String>,
+}
+
+impl FfmpegBuildCapabilities {
+    /// Video encoder names, recognised by the `V` in FFmpeg's own listing.
+    pub fn video_encoders(&self) -> Vec<&str> {
+        self.encoders
+            .iter()
+            .map(String::as_str)
+            .filter(|name| VIDEO_ENCODER_NAMES.contains(name))
+            .collect()
+    }
+
+    /// Audio encoder names, recognised the same way.
+    pub fn audio_encoders(&self) -> Vec<&str> {
+        self.encoders
+            .iter()
+            .map(String::as_str)
+            .filter(|name| AUDIO_ENCODER_NAMES.contains(name))
+            .collect()
+    }
+
+    /// Whether this build carries a writer for the named container.
+    pub fn has_muxer(&self, name: &str) -> bool {
+        self.muxers.iter().any(|muxer| muxer == name)
+    }
+
+    /// Whether this build carries the named encoder.
+    pub fn has_encoder(&self, name: &str) -> bool {
+        self.encoders.iter().any(|encoder| encoder == name)
+    }
+}
+
+/// Encoder names the export dialog can offer, by media kind.
+///
+/// These are *candidate* names to classify an FFmpeg listing with, not a claim
+/// that they exist. An FFmpeg listing prints a `V` or `A` column that says the
+/// same thing, but parsing that column couples this code to the exact column
+/// positions of a help table; matching known names is stable across builds and
+/// lets the caller report "carried but not selected" separately from "absent".
+const VIDEO_ENCODER_NAMES: &[&str] = &[
+    "ffv1",
+    "h264_videotoolbox",
+    "h264_nvenc",
+    "h264_mf",
+    "h264_vaapi",
+    "libx264",
+    "libvpx-vp9",
+    "libsvtav1",
+    "libaom-av1",
+    "prores_ks",
+    "png",
+    "tiff",
+    "mpeg4",
+    "h263",
+];
+const AUDIO_ENCODER_NAMES: &[&str] = &[
+    "aac",
+    "libopus",
+    "pcm_s16le",
+    "pcm_s24le",
+    "flac",
+    "libmp3lame",
+    "mp3",
+];
+
+/// Audits the packaged FFmpeg build by asking it.
+///
+/// **Two spawns, not one.** These are not flags FFmpeg accumulates: each listing
+/// option prints its table and exits when it is reached, so `-muxers -encoders`
+/// in one command prints the container table and stops — measured on the shipped
+/// 8.1.3 build, which answered with `Formats:` and nothing else. Asking twice is
+/// the only way to see both.
+///
+/// A build that cannot be resolved or that exits non-zero is an error rather than
+/// an empty capability set, because "no muxers" and "no helper" have different
+/// fixes.
+pub fn describe_ffmpeg_build() -> Result<FfmpegBuildCapabilities, AudioCleanupError> {
+    let executable = crate::media_helpers::ffmpeg_executable();
+    let muxers = parse_helper_listing(&ask_helper(&executable, "-muxers")?, "Formats:");
+    let encoders = parse_helper_listing(&ask_helper(&executable, "-encoders")?, "Encoders:");
+    Ok(FfmpegBuildCapabilities {
+        executable,
+        muxers,
+        encoders,
+    })
+}
+
+/// Runs one listing option and returns its table, or a stable failure code.
+fn ask_helper(executable: &Path, listing: &str) -> Result<String, AudioCleanupError> {
+    let output = Command::new(executable)
+        .args(["-hide_banner", listing])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|_| AudioCleanupError::new(AudioCleanupErrorCode::BackendUnavailable))?;
+    if !output.status.success() {
+        return Err(AudioCleanupError::new(
+            AudioCleanupErrorCode::BackendUnavailable,
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Reads the names out of one FFmpeg `-muxers` or `-encoders` table.
+///
+/// FFmpeg prints a banner, a heading, and then indented rows of the form
+/// ` E  name   description` or ` V....D name  description`. The name is the
+/// token after the flags column. A heading with no rows is an empty capability
+/// list, which is exactly what a `--disable-everything` build with an empty
+/// whitelist would report.
+fn parse_helper_listing(text: &str, heading: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut inside = false;
+    for line in text.lines() {
+        if line.trim() == heading {
+            inside = true;
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        // A blank line or a new heading ends the table. FFmpeg's headings sit at
+        // column zero and every row is indented, so a line with no leading space
+        // is the next section — which is why `-muxers -encoders` in one spawn
+        // does not report the encoder table as more containers.
+        if line.trim().is_empty() || !line.starts_with(' ') {
+            break;
+        }
+        let mut fields = line.split_whitespace();
+        let Some(flags) = fields.next() else {
+            continue;
+        };
+        // Entries that cannot be written carry a leading `D`, not a space; the
+        // flags column is always the first field and is never the name.
+        if !flags.starts_with('E') && !flags.starts_with('V') && !flags.starts_with('A') {
+            continue;
+        }
+        let Some(name) = fields.next() else {
+            continue;
+        };
+        // The table opens with a legend of its own flag letters (` V..... = Video`,
+        // ` .E = Muxing supported`) and a `------` rule. Those lines satisfy the
+        // flags test above, so they are skipped by their second field being `=`
+        // or a run of dashes rather than by position — a build that adds a legend
+        // row must not become a build with an encoder called `=`.
+        if name == "=" || name.starts_with('-') || name.starts_with('=') {
+            continue;
+        }
+        names.push(name.to_owned());
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// Measures a file's own noise floor at the default percentile.
 pub fn measure_noise_floor(source: &Path) -> Result<i32, AudioCleanupError> {
     measure_noise_floor_db(source, NOISE_FLOOR_PERCENTILE)
@@ -657,5 +829,97 @@ mod tests {
             },
         }
         assert_eq!(error.code(), AudioCleanupErrorCode::BackendUnavailable);
+    }
+}
+
+#[cfg(test)]
+mod build_capability_tests {
+    use super::parse_helper_listing;
+
+    /// A listing with the shipped build's shape: a flags column, then the name,
+    /// then a description that may contain anything.
+    const SHIPPED: &str = "\
+Formats:
+ D.. = Demuxing supported
+ .E. = Muxing supported
+ ..d = Is a device
+ ---
+  E  image2          image2 sequence
+  E  matroska        Matroska
+  E  mp4             MP4 (MPEG-4 Part 14)
+   D  avi             AVI (Audio Video Interleaved)
+Encoders:
+ V..... = Video
+ A..... = Audio
+ ------
+ V.S..D ffv1              FFmpeg video codec #1
+ V....D h264_videotoolbox VideoToolbox H.264 Encoder (codec h264)
+ A....D aac               AAC (Advanced Audio Coding)
+ A....D pcm_s16le         PCM signed 16-bit little-endian
+";
+
+    #[test]
+    fn only_writable_containers_are_reported() {
+        let muxers = parse_helper_listing(SHIPPED, "Formats:");
+        assert_eq!(muxers, vec!["image2", "matroska", "mp4"]);
+        // A demux-only container must not appear: the audit answers "what can
+        // this build write", and an `.E` column is the difference.
+        assert!(!muxers.contains(&"avi".to_owned()));
+    }
+
+    #[test]
+    fn encoder_names_are_read_past_the_flags_column() {
+        let encoders = parse_helper_listing(SHIPPED, "Encoders:");
+        assert_eq!(
+            encoders,
+            vec!["aac", "ffv1", "h264_videotoolbox", "pcm_s16le"]
+        );
+    }
+
+    /// A heading that never appears yields nothing rather than the whole file,
+    /// which is what stops a renamed heading from silently reporting every word
+    /// in the banner as an encoder.
+    #[test]
+    fn a_missing_heading_reports_nothing() {
+        assert!(parse_helper_listing(SHIPPED, "Codecs:").is_empty());
+    }
+
+    /// The table ends at the first blank line, so a section after it is not
+    /// swallowed into the previous list.
+    #[test]
+    fn a_blank_line_ends_the_table() {
+        let text = "Encoders:\n A....D aac  AAC\n\nEncoders:\n A....D libopus  Opus\n";
+        assert_eq!(parse_helper_listing(text, "Encoders:"), vec!["aac"]);
+    }
+
+    /// The classifier splits a real listing into video and audio by known names,
+    /// and an unknown name is reported by neither even though it was listed.
+    #[test]
+    fn encoders_are_split_into_video_and_audio_by_name() {
+        use super::FfmpegBuildCapabilities;
+        use std::path::PathBuf;
+        let capabilities = FfmpegBuildCapabilities {
+            executable: PathBuf::from("ffmpeg"),
+            muxers: vec!["matroska".to_owned()],
+            encoders: vec![
+                "aac".to_owned(),
+                "ffv1".to_owned(),
+                "libopus".to_owned(),
+                "pcm_s16le".to_owned(),
+                "some_new_encoder".to_owned(),
+            ],
+        };
+        assert_eq!(capabilities.video_encoders(), vec!["ffv1"]);
+        assert_eq!(
+            capabilities.audio_encoders(),
+            vec!["aac", "libopus", "pcm_s16le"]
+        );
+        assert!(capabilities.has_muxer("matroska"));
+        assert!(!capabilities.has_muxer("webm"));
+        assert!(capabilities.has_encoder("ffv1"));
+        assert!(!capabilities.has_encoder("prores_ks"));
+        // Listed but unclassified: neither kind claims it.
+        assert!(!capabilities.video_encoders().contains(&"some_new_encoder"));
+        assert!(!capabilities.audio_encoders().contains(&"some_new_encoder"));
     }
 }
