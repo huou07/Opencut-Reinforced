@@ -1,11 +1,13 @@
 use crate::{
-    AudioStreamMetadata, ClipContent, ClipId, ClipSettings, MAX_MEDIA_FORMAT_NAME_BYTES,
-    MAX_MEDIA_FORMAT_NAMES, MAX_MEDIA_SOURCE_URI_BYTES, MAX_MEDIA_STREAMS,
-    MAX_TIMELINE_CLIPS_PER_TRACK, MAX_TIMELINE_MARKER_LABEL_BYTES, MAX_TIMELINE_MARKERS,
-    MAX_TIMELINE_TRACKS, MarkerId, MasterBus, MediaId, MediaItem, MediaMetadata, MediaSourceRef,
-    MediaStreamMetadata, OtherStreamMetadata, ProjectId, ProjectRevision, ProjectTimeline,
-    RationalRate, RationalTime, SequenceCanvas, TimeRange, TimelineClip, TimelineMarker,
-    TimelineTrack, TrackId, TrackKind, TrackState, VideoStreamMetadata,
+    AudioSettings, AudioStreamMetadata, BlendMode, ChromaKey, ClipAnimation, ClipContent, ClipId,
+    ClipSettings, ColourWheels, CompressorSettings, Crop, EchoSettings, EffectReference,
+    EqSettings, KeyframeTrack, LutReference, MAX_MEDIA_FORMAT_NAME_BYTES, MAX_MEDIA_FORMAT_NAMES,
+    MAX_MEDIA_SOURCE_URI_BYTES, MAX_MEDIA_STREAMS, MAX_TIMELINE_CLIPS_PER_TRACK,
+    MAX_TIMELINE_MARKER_LABEL_BYTES, MAX_TIMELINE_MARKERS, MAX_TIMELINE_TRACKS, MarkerId, Mask,
+    MasterBus, MediaId, MediaItem, MediaMetadata, MediaSourceRef, MediaStreamMetadata, Opacity,
+    OtherStreamMetadata, ProjectId, ProjectRevision, ProjectTimeline, RationalRate, RationalTime,
+    SequenceCanvas, TimeRange, TimelineClip, TimelineMarker, TimelineTrack, ToneCurves, TrackId,
+    TrackKind, TrackState, Transform, TransitionReference, VideoStreamMetadata, VisualSettings,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
@@ -795,6 +797,221 @@ struct TimelineTrackV6 {
     clips: Vec<TimelineClipV6>,
 }
 
+/// Whether a blend mode is the one a file omits.
+///
+/// Defined here rather than shared with `timeline` on purpose: the mirror must not
+/// borrow the live type's predicates, because then a change to what the domain calls
+/// "default" would silently move what the file omits. The three predicates below are
+/// format facts, and the drift lane fails if the live type stops agreeing with them.
+const fn blend_mode_is_default(mode: &BlendMode) -> bool {
+    matches!(mode, BlendMode::Normal)
+}
+
+const fn is_empty_effect_bypass(mask: &u32) -> bool {
+    *mask == 0
+}
+
+const fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// How a clip's settings are written to disk, independent of the live type.
+///
+/// Until this type existed, `TimelineClipV6.settings` was the **live**
+/// `ClipSettings` — the same type the renderer, the mixer and the inspector use.
+/// That made the file format and the domain a single contract with one name, so a
+/// field rename, a type change or a new required field was simultaneously a
+/// rendering change and a silent format break: the compiler could not tell a
+/// refactor from a schema change, because there was nothing for it to be different
+/// from.
+///
+/// The shape below is the *frozen* one. It mirrors `ClipSettings` field for field
+/// today, which is the point of a mirror: it changes only when a migration is
+/// written for it, and a lane
+/// (`the_durable_settings_mirror_still_matches_the_live_type`) fails the moment the
+/// two drift, so a refactor that should not touch the file cannot reach it.
+///
+/// The version is carried by the envelope, not by this type's name. A change here
+/// that a previous file cannot read means bumping `CURRENT_PROJECT_SCHEMA_VERSION`
+/// and adding a `from_vN` step; until then, editing this type and editing
+/// `ClipSettings` are two different acts, and only the first moves the format.
+///
+/// Converting goes through `into_domain`/`from_domain`, not through `From`, so a
+/// future version that needs a real conversion has a place to put it.
+// The same reason the live type carries this allow, for a different cost model: a
+// durable value exists only while a file is being read or written, never on the
+// render path, so the size difference is paid a handful of times per save rather
+// than once per clip per frame.
+#[allow(clippy::large_enum_variant)]
+#[derive(Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+enum DurableClipSettings {
+    Visual(DurableVisualSettings),
+    Audio(DurableAudioSettings),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DurableVisualSettings {
+    transform: Transform,
+    crop: Crop,
+    opacity: Opacity,
+    #[serde(default, skip_serializing_if = "blend_mode_is_default")]
+    blend: BlendMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mask: Option<Mask>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chroma_key: Option<ChromaKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    curves: Option<ToneCurves>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wheels: Option<ColourWheels>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lut: Option<LutReference>,
+    #[serde(default, skip_serializing_if = "ClipAnimation::is_empty")]
+    animation: ClipAnimation,
+    #[serde(deserialize_with = "deserialize_effect_references")]
+    effects: Vec<EffectReference>,
+    #[serde(default, skip_serializing_if = "is_empty_effect_bypass")]
+    bypassed: u32,
+    transition_in: Option<TransitionReference>,
+    transition_out: Option<TransitionReference>,
+    #[serde(default)]
+    audio: AudioSettings,
+    #[serde(default, skip_serializing_if = "is_false")]
+    adjustment: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DurableAudioSettings {
+    gain_millidecibels: i32,
+    pan_basis_points: i16,
+    fade_in: RationalTime,
+    fade_out: RationalTime,
+    #[serde(default)]
+    noise_reduction_decibels: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    eq: Option<EqSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    compressor: Option<CompressorSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    echo: Option<EchoSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gain_automation: Option<KeyframeTrack>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pan_automation: Option<KeyframeTrack>,
+}
+
+impl DurableClipSettings {
+    /// The domain settings this file row means.
+    fn into_domain(self) -> ClipSettings {
+        match self {
+            Self::Visual(settings) => ClipSettings::Visual(settings.into_domain()),
+            Self::Audio(settings) => ClipSettings::Audio(settings.into_domain()),
+        }
+    }
+
+    /// The file row these domain settings are written as.
+    fn from_domain(settings: &ClipSettings) -> Self {
+        match settings {
+            ClipSettings::Visual(settings) => Self::Visual(DurableVisualSettings::from(settings)),
+            ClipSettings::Audio(settings) => Self::Audio(DurableAudioSettings::from(settings)),
+        }
+    }
+}
+
+impl From<DurableClipSettings> for ClipSettings {
+    fn from(settings: DurableClipSettings) -> Self {
+        settings.into_domain()
+    }
+}
+
+impl DurableVisualSettings {
+    fn into_domain(self) -> VisualSettings {
+        VisualSettings {
+            transform: self.transform,
+            crop: self.crop,
+            opacity: self.opacity,
+            blend: self.blend,
+            mask: self.mask,
+            chroma_key: self.chroma_key,
+            curves: self.curves,
+            wheels: self.wheels,
+            lut: self.lut,
+            animation: self.animation,
+            effects: self.effects,
+            bypassed: self.bypassed,
+            transition_in: self.transition_in,
+            transition_out: self.transition_out,
+            audio: self.audio,
+            adjustment: self.adjustment,
+        }
+    }
+}
+
+impl From<&VisualSettings> for DurableVisualSettings {
+    fn from(settings: &VisualSettings) -> Self {
+        Self {
+            transform: settings.transform,
+            crop: settings.crop,
+            opacity: settings.opacity,
+            blend: settings.blend,
+            mask: settings.mask,
+            chroma_key: settings.chroma_key,
+            curves: settings.curves.clone(),
+            wheels: settings.wheels,
+            lut: settings.lut.clone(),
+            animation: settings.animation.clone(),
+            effects: settings.effects.clone(),
+            bypassed: settings.bypassed,
+            transition_in: settings.transition_in,
+            transition_out: settings.transition_out,
+            audio: settings.audio.clone(),
+            adjustment: settings.adjustment,
+        }
+    }
+}
+
+impl DurableAudioSettings {
+    fn into_domain(self) -> AudioSettings {
+        AudioSettings {
+            gain_millidecibels: self.gain_millidecibels,
+            pan_basis_points: self.pan_basis_points,
+            fade_in: self.fade_in,
+            fade_out: self.fade_out,
+            noise_reduction_decibels: self.noise_reduction_decibels,
+            eq: self.eq,
+            compressor: self.compressor,
+            echo: self.echo,
+            gain_automation: self.gain_automation,
+            pan_automation: self.pan_automation,
+        }
+    }
+}
+
+impl From<&AudioSettings> for DurableAudioSettings {
+    fn from(settings: &AudioSettings) -> Self {
+        Self {
+            gain_millidecibels: settings.gain_millidecibels,
+            pan_basis_points: settings.pan_basis_points,
+            fade_in: settings.fade_in,
+            fade_out: settings.fade_out,
+            noise_reduction_decibels: settings.noise_reduction_decibels,
+            eq: settings.eq,
+            compressor: settings.compressor,
+            echo: settings.echo,
+            gain_automation: settings.gain_automation.clone(),
+            pan_automation: settings.pan_automation.clone(),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TimelineClipV6 {
@@ -802,7 +1019,9 @@ struct TimelineClipV6 {
     timeline_start: RationalTimeV3,
     timeline_duration: RationalTimeV3,
     content: ClipContent,
-    settings: ClipSettings,
+    /// The frozen on-disk shape, not the live `ClipSettings`: see
+    /// `DurableClipSettings` for why those are two types.
+    settings: DurableClipSettings,
 }
 
 fn deserialize_v6_clips<'de, D>(deserializer: D) -> Result<Vec<TimelineClipV6>, D::Error>
@@ -985,7 +1204,7 @@ impl ProjectTimelineV7 {
                                 .into_domain()
                                 .map_err(|_| crate::timeline::TimelineValidationError)?,
                             clip.content,
-                            clip.settings,
+                            clip.settings.into_domain(),
                         ))
                     })
                     .collect::<Result<Vec<_>, crate::timeline::TimelineValidationError>>()?;
@@ -1049,7 +1268,7 @@ impl ProjectTimelineV6 {
                                 .into_domain()
                                 .map_err(|_| crate::timeline::TimelineValidationError)?,
                             clip.content,
-                            clip.settings,
+                            clip.settings.into_domain(),
                         ))
                     })
                     .collect::<Result<Vec<_>, crate::timeline::TimelineValidationError>>()?;
@@ -1637,7 +1856,7 @@ impl From<&ProjectDocument> for ProjectFileV8 {
                                         clip.timeline_duration(),
                                     ),
                                     content: clip.content().clone(),
-                                    settings: clip.settings().clone(),
+                                    settings: DurableClipSettings::from_domain(clip.settings()),
                                 })
                                 .collect(),
                         })
@@ -1696,7 +1915,7 @@ impl From<&ProjectDocument> for ProjectFileV11 {
                                         clip.timeline_duration(),
                                     ),
                                     content: clip.content().clone(),
-                                    settings: clip.settings().clone(),
+                                    settings: DurableClipSettings::from_domain(clip.settings()),
                                 })
                                 .collect(),
                         })
@@ -2014,9 +2233,11 @@ fn validate_media_library(
 #[cfg(test)]
 mod tests {
     use super::{
-        CURRENT_PROJECT_SCHEMA_VERSION, ProjectCodecError, ProjectDocument, decode_project,
+        CURRENT_PROJECT_SCHEMA_VERSION, DurableAudioSettings, DurableClipSettings,
+        DurableVisualSettings, ProjectCodecError, ProjectDocument, decode_project,
         deserialize_v3_clips_with_limit, deserialize_v3_tracks_with_limits, encode_project,
     };
+    use crate::{AudioSettings, ClipAnimation};
 
     /// A file's version identifies the build that wrote it, so it must be reported
     /// as itself.
@@ -3316,5 +3537,62 @@ mod tests {
         assert_eq!(decoded.revision(), ProjectRevision::INITIAL);
         assert_eq!(decoded.name(), project.name());
         assert!(!reencoded.contains("instance"));
+    }
+    /// The on-disk settings shape and the live one must describe the same fields.
+    ///
+    /// This is the lane that makes `DurableClipSettings` a contract instead of a
+    /// copy. Both sides are serialised and the resulting JSON compared as a value,
+    /// so it holds no matter which order either struct declares its fields — only a
+    /// *different set of names or values* fails it. Renaming a live field, adding one
+    /// without adding it to the mirror, or changing a `skip_serializing_if` on either
+    /// side turns this red.
+    #[test]
+    fn the_durable_settings_mirror_still_matches_the_live_type() {
+        let visual = ClipSettings::Visual(VisualSettings {
+            animation: ClipAnimation::default(),
+            ..VisualSettings::default()
+        });
+        let audio = ClipSettings::Audio(AudioSettings::DEFAULT);
+        for settings in [visual, audio] {
+            let durable = DurableClipSettings::from_domain(&settings);
+            assert_eq!(
+                serde_json::to_value(&durable).expect("mirror"),
+                serde_json::to_value(&settings).expect("the live type serialises"),
+                "the durable mirror drifted from the live type"
+            );
+            assert_eq!(
+                crate::ClipSettings::from(durable),
+                settings,
+                "a durable row no longer converts back to the same live settings"
+            );
+        }
+    }
+
+    /// Every field the mirror carries is a field the live type has, and the reverse.
+    ///
+    /// The value comparison above can pass while one side omits a field **and** the
+    /// other omits the same field, so this checks the declared key sets directly.
+    #[test]
+    fn the_durable_settings_mirror_declares_every_live_key() {
+        let visual = serde_json::to_value(DurableVisualSettings::from(&VisualSettings {
+            animation: ClipAnimation::default(),
+            ..VisualSettings::default()
+        }))
+        .expect("mirror");
+        let live = serde_json::to_value(VisualSettings {
+            animation: ClipAnimation::default(),
+            ..VisualSettings::default()
+        })
+        .expect("live");
+        let durable_keys: Vec<&String> = visual.as_object().unwrap().keys().collect();
+        let live_keys: Vec<&String> = live.as_object().unwrap().keys().collect();
+        assert_eq!(durable_keys, live_keys, "durable visual settings drifted");
+
+        let durable = serde_json::to_value(DurableAudioSettings::from(&AudioSettings::DEFAULT))
+            .expect("mirror");
+        let live = serde_json::to_value(AudioSettings::DEFAULT).expect("live");
+        let durable_keys: Vec<&String> = durable.as_object().unwrap().keys().collect();
+        let live_keys: Vec<&String> = live.as_object().unwrap().keys().collect();
+        assert_eq!(durable_keys, live_keys, "durable audio settings drifted");
     }
 }

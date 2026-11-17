@@ -77,9 +77,20 @@ commit that changes it.
 | 9 | Optional sequence canvas (`width`/`height`) beside the sequence frame rate, so preview and export share one composition shape |
 | 10 | Optional `noise_reduction_decibels` on a clip's audio settings; absent means 0, so every version 9 file opens unchanged |
 | 11 | Optional `audio` block on a clip's visual settings, so a video clip's own soundtrack carries gain, pan, fades and noise reduction; absent means defaults, so every version 9 and 10 file opens unchanged |
+| 12 | `blend`, `mask`, `chroma_key`, `curves`, `wheels`, `lut` and `adjustment` on a clip's visual settings. Payload is version 11's — every added field is optional — and the number moved because `deny_unknown_fields` means an older build would otherwise report the file as damaged |
 
 The codec and migration tests are the authority; if this table and those tests
 disagree, the tests are right.
+
+**A type change is not a version change.** Version 12's clip `settings` were typed
+as the live `ClipSettings`; they are now written through `DurableClipSettings`, a
+frozen mirror of it. The bytes are identical — that is what makes it safe to ship
+under the same version number — and
+`crates/or_core/tests/project_settings_roundtrip.rs` proves it against every real
+project on the host, not just a fixture. From here on, editing `DurableClipSettings`
+*is* editing the format and needs a version and a migration; editing `ClipSettings`
+is a domain change that the mirror's drift lane will refuse until somebody decides
+which of the two they meant.
 
 ## Invariants a reader must preserve
 
