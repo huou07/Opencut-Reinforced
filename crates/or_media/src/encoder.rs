@@ -386,6 +386,17 @@ static STAGING_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 #[derive(Debug)]
 pub struct ExportEncodeError(String);
 
+impl ExportEncodeError {
+    /// Builds one from a message, for modules beside this one.
+    ///
+    /// The field is private so a message cannot be swapped after the fact; a
+    /// sibling module that writes a different container still needs to report a
+    /// failure, and this is the narrowest door that lets it.
+    pub(crate) fn from_message(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
 impl std::fmt::Display for ExportEncodeError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(&self.0)
@@ -1830,7 +1841,7 @@ impl Drop for FfmpegSoftwareExportWriter {
 /// while a playable file exists, and a caller that cleans up on failure may
 /// delete it. The directory sync is a crash-survival property, so it is
 /// reported separately and the publish stands.
-fn publish_completed_export(
+pub(crate) fn publish_completed_export(
     staging_file: &Path,
     destination: &Path,
 ) -> Result<(), ExportEncodeError> {
@@ -1876,7 +1887,7 @@ fn stream_time_base(
         .ok_or_else(|| ExportEncodeError("FFmpeg output stream disappeared".to_owned()))
 }
 
-fn create_staging_directory(destination: &Path) -> Result<PathBuf, ExportEncodeError> {
+pub(crate) fn create_staging_directory(destination: &Path) -> Result<PathBuf, ExportEncodeError> {
     let parent = destination
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -1905,18 +1916,18 @@ fn create_staging_directory(destination: &Path) -> Result<PathBuf, ExportEncodeE
     ))
 }
 
-struct StagingDirectoryGuard {
+pub(crate) struct StagingDirectoryGuard {
     directory: Option<PathBuf>,
 }
 
 impl StagingDirectoryGuard {
-    fn new(directory: PathBuf) -> Self {
+    pub(crate) fn new(directory: PathBuf) -> Self {
         Self {
             directory: Some(directory),
         }
     }
 
-    fn keep(&mut self) {
+    pub(crate) fn keep(&mut self) {
         self.directory = None;
     }
 }

@@ -2481,6 +2481,33 @@ pub enum ExportProfile {
     WebmVp9Opus,
     /// Broadly compatible MP4 output using H.264 video and AAC audio.
     Mp4H264Aac,
+    /// Audio only: one WAV of uncompressed 48 kHz stereo 16-bit PCM.
+    ///
+    /// A stem, not a video with its picture dropped. Nothing renders a frame,
+    /// so an audio-only export costs the mix and one PCM pass — exporting a
+    /// ten-minute timeline's audio does not composite 18 000 pictures.
+    WavPcmS16le,
+}
+
+impl ExportProfile {
+    /// Whether this profile writes a picture.
+    ///
+    /// Asked instead of matching on the variants at each call site: a caller
+    /// that renders frames for a stem wastes minutes and produces an output
+    /// whose size nobody asked for.
+    pub const fn writes_video(self) -> bool {
+        !matches!(self, Self::WavPcmS16le)
+    }
+
+    /// The file extension this profile produces.
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::MatroskaFfv1PcmS16le => "mkv",
+            Self::WebmVp9Opus => "webm",
+            Self::Mp4H264Aac => "mp4",
+            Self::WavPcmS16le => "wav",
+        }
+    }
 }
 
 /// What a lossy export may spend on quality.

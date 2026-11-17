@@ -6482,10 +6482,11 @@ fn run_export_start(args: &[OsString], json: bool) -> Result<String, CliError> {
         Some("mp4") => ExportProfile::Mp4H264Aac,
         Some("webm") => ExportProfile::WebmVp9Opus,
         Some("mkv") => ExportProfile::MatroskaFfv1PcmS16le,
+        Some("wav") => ExportProfile::WavPcmS16le,
         _ => {
             return Err(CliError::usage(
                 json,
-                "--destination must end in .mp4, .webm, or .mkv; the extension selects the profile",
+                "--destination must end in .mp4, .webm, .mkv, or .wav; the extension selects the profile",
             ));
         }
     };
@@ -6778,9 +6779,10 @@ fn parse_export_profile(value: &OsStr, json: bool) -> Result<ExportProfile, CliE
         "mp4" | "mp4_h264_aac" => Ok(ExportProfile::Mp4H264Aac),
         "webm" | "webm_vp9_opus" => Ok(ExportProfile::WebmVp9Opus),
         "ffv1" | "matroska_ffv1_pcm_s16le" => Ok(ExportProfile::MatroskaFfv1PcmS16le),
+        "wav" | "wav_pcm_s16le" | "audio" => Ok(ExportProfile::WavPcmS16le),
         _ => Err(CliError::usage(
             json,
-            "--profile must be mp4, webm, or ffv1",
+            "--profile must be mp4, webm, ffv1, or wav",
         )),
     }
 }

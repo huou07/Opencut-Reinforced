@@ -351,6 +351,7 @@ mod desktop {
                         ExportProfile::MatroskaFfv1PcmS16le => ("mkv", "Matroska"),
                         ExportProfile::WebmVp9Opus => ("webm", "WebM"),
                         ExportProfile::Mp4H264Aac => ("mp4", "MP4"),
+                        ExportProfile::WavPcmS16le => ("wav", "WAV"),
                     };
                     if !destination.is_absolute()
                         || !destination
@@ -4303,12 +4304,28 @@ mod desktop {
             )?)
         };
         or_render::trace::record_at("setup_audio_cache", trace_audio_cache);
+        // A stem renders no picture, so it takes its own writer rather than
+        // driving a video writer with the frames switched off.
+        if profile == ExportProfile::WavPcmS16le {
+            return export_audio_stem(
+                &program,
+                destination,
+                audio_cache.as_deref(),
+                &render_resources,
+                total_audio_frames,
+                exported_audio_frames,
+                job,
+                cancellation,
+            );
+        }
         let media_profile = match profile {
             ExportProfile::MatroskaFfv1PcmS16le => {
                 or_media::FfmpegExportProfile::MatroskaFfv1PcmS16le
             }
             ExportProfile::WebmVp9Opus => or_media::FfmpegExportProfile::WebmVp9Opus,
             ExportProfile::Mp4H264Aac => or_media::FfmpegExportProfile::Mp4H264Aac,
+            // Handled above; a stem never reaches the video writer.
+            ExportProfile::WavPcmS16le => unreachable!("a stem takes the audio-only path"),
         };
         let mut writer = or_media::FfmpegExportWriter::create_with_options(
             destination,
@@ -4998,6 +5015,56 @@ mod desktop {
     /// Mixes and writes the audio samples the video frames up to `audio_until`
     /// need. The gate map outlives the call: it is the export's, not this
     /// block's, so a hiss tail is not re-opened every time the cursor crosses a
+    /// Writes one audio-only export: the mix, and nothing else.
+    ///
+    /// Split out of `export_program` because the shape is different in a way that
+    /// matters: there is no render thread, no frame channel and no video writer
+    /// to satisfy, so a branch inside the frame loop would have to keep all three
+    /// alive and idle. The mixer is the same one, called through the same helper,
+    /// so a stem cannot drift from the audio inside a video export.
+    #[allow(clippy::too_many_arguments)]
+    fn export_audio_stem(
+        program: &PreviewProgram,
+        destination: std::path::PathBuf,
+        audio_cache: Option<&[CachedAudioClip]>,
+        render_resources: &RenderResources,
+        total_audio_frames: u64,
+        exported_audio_frames: u64,
+        job: &JobContext,
+        cancellation: &CancellationToken,
+    ) -> Result<(), String> {
+        let mut writer = or_media::WavPcmExportWriter::create(&destination)
+            .map_err(|error| error.to_string())?;
+        job.report_detail(format!(
+            "Writing {} ({}).",
+            or_media::STEM_FORMAT_DESCRIPTION,
+            destination.display()
+        ));
+        let mut audio_cursor = 0_u64;
+        let mut noise_gates: HashMap<String, ClipDsp> = HashMap::new();
+        // One step, because there is one thing to do. Reporting a frame count
+        // here would show an export at 0 % for its whole life and then jump.
+        job.report_progress(0, 1);
+        write_export_audio_until(
+            program,
+            audio_cache,
+            &render_resources.budgets,
+            &mut noise_gates,
+            &mut audio_cursor,
+            exported_audio_frames.min(total_audio_frames),
+            job,
+            cancellation,
+            &mut |pcm, _offset| {
+                writer
+                    .write_audio_frames(pcm)
+                    .map_err(|error| error.to_string())
+            },
+        )?;
+        writer.finish().map_err(|error| error.to_string())?;
+        job.report_progress(1, 1);
+        Ok(())
+    }
+
     /// block boundary.
     #[allow(clippy::too_many_arguments)]
     fn write_export_audio_until(
@@ -9089,27 +9156,28 @@ mod desktop {
                 // This branch opens no fixture and builds no program, so it also
                 // builds its own destination: an encode row must be measurable
                 // on a host that has no benchmark media at all.
-                let extension = match profile.as_str() {
-                    "webm" => "webm",
-                    "mkv" => "mkv",
-                    _ => "mp4",
-                };
-                let destination = std::env::temp_dir()
-                    .join("or-export-bench")
-                    .join(format!("encode-row.{extension}"));
-                std::fs::create_dir_all(destination.parent().expect("parent")).expect("scratch");
-                let _ = std::fs::remove_file(&destination);
                 let export_profile = match profile.as_str() {
                     "webm" => ExportProfile::WebmVp9Opus,
                     "mkv" => ExportProfile::MatroskaFfv1PcmS16le,
+                    "wav" => ExportProfile::WavPcmS16le,
                     _ => ExportProfile::Mp4H264Aac,
                 };
-                let media_profile = match export_profile {
+                let destination = std::env::temp_dir()
+                    .join("or-export-bench")
+                    .join(format!("encode-row.{}", export_profile.extension()));
+                std::fs::create_dir_all(destination.parent().expect("parent")).expect("scratch");
+                let _ = std::fs::remove_file(&destination);
+                // The stem has no video encoder to measure, so this row would be
+                // measuring nothing; it is not an encode-ladder profile.
+                let Some(media_profile) = (match export_profile {
                     ExportProfile::MatroskaFfv1PcmS16le => {
-                        or_media::FfmpegExportProfile::MatroskaFfv1PcmS16le
+                        Some(or_media::FfmpegExportProfile::MatroskaFfv1PcmS16le)
                     }
-                    ExportProfile::WebmVp9Opus => or_media::FfmpegExportProfile::WebmVp9Opus,
-                    ExportProfile::Mp4H264Aac => or_media::FfmpegExportProfile::Mp4H264Aac,
+                    ExportProfile::WebmVp9Opus => Some(or_media::FfmpegExportProfile::WebmVp9Opus),
+                    ExportProfile::Mp4H264Aac => Some(or_media::FfmpegExportProfile::Mp4H264Aac),
+                    ExportProfile::WavPcmS16le => None,
+                }) else {
+                    return;
                 };
                 let mut writer = or_media::FfmpegExportWriter::create_with_profile_and_quality(
                     &destination,
@@ -9439,17 +9507,14 @@ mod desktop {
             let profile = match std::env::var("OR_PROJECT_BENCH_PROFILE").as_deref() {
                 Ok("webm") => ExportProfile::WebmVp9Opus,
                 Ok("mkv") => ExportProfile::MatroskaFfv1PcmS16le,
+                Ok("wav") => ExportProfile::WavPcmS16le,
                 _ => ExportProfile::Mp4H264Aac,
             };
             let quality = match std::env::var("OR_PROJECT_BENCH_QUALITY").as_deref() {
                 Ok("speed") => ExportQuality::Speed,
                 _ => ExportQuality::Quality,
             };
-            let extension = match profile {
-                ExportProfile::WebmVp9Opus => "webm",
-                ExportProfile::MatroskaFfv1PcmS16le => "mkv",
-                ExportProfile::Mp4H264Aac => "mp4",
-            };
+            let extension = profile.extension();
             let directory = std::env::temp_dir().join("or-export-bench");
             std::fs::create_dir_all(&directory).expect("scratch directory");
             if std::env::var("OR_PROJECT_BENCH_MODE").as_deref() == Ok("audio") {

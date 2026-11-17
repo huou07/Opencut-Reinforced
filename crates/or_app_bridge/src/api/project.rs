@@ -1246,12 +1246,13 @@ impl ProjectHostHandle {
                 "mkv" => Some(or_core::ExportProfile::MatroskaFfv1PcmS16le),
                 "webm" => Some(or_core::ExportProfile::WebmVp9Opus),
                 "mp4" => Some(or_core::ExportProfile::Mp4H264Aac),
+                "wav" => Some(or_core::ExportProfile::WavPcmS16le),
                 _ => None,
             });
         let Some(profile) = profile else {
             return export_job_view(ExportResponse::failure(
                 "INVALID_EXPORT_PROFILE",
-                "choose a destination ending in .mp4, .mkv, or .webm",
+                "choose a destination ending in .mp4, .mkv, .webm, or .wav",
             ));
         };
         // The writer stages beside the destination, so a folder that refuses a

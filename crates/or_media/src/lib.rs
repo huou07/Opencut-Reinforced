@@ -1,3 +1,4 @@
+pub mod audio_export;
 mod decoder;
 mod encoder;
 mod probe;
@@ -6,6 +7,9 @@ mod seekable_io;
 mod snapshot_queue;
 pub mod svg;
 
+pub use audio_export::{
+    STEM_FORMAT_DESCRIPTION, STEM_SAMPLE_RATE, WavPcmExportWriter, stem_export_available,
+};
 #[cfg(unix)]
 pub use decoder::SeekableMediaIoCapability;
 pub use decoder::{

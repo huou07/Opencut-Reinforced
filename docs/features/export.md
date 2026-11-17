@@ -40,6 +40,23 @@ lists MP4/WebM/lossless as Ready or Unavailable with the encoder name. A build
 whose only working encoder is FFV1 says so rather than offering an MP4 export
 that would fail.
 
+### Audio-only export
+
+`ExportProfile::WavPcmS16le` writes one 48 kHz stereo 16-bit PCM WAV and renders
+no picture at all. It is a **stem**, not a video file with the frames dropped:
+`export_program` returns through `export_audio_stem` before it opens any video
+writer, so exporting a ten-minute timeline's audio costs the mix and one PCM
+pass. Measured on a 10:00 project with 234 audio clips: 1.035 s against 66.215 s
+for the same timeline as MP4, with `ffprobe` reporting `duration=600.000000`.
+
+The mixer is the video export's own `write_export_audio_until` helper, so the
+limiter, the noise gates and the per-clip DSP cannot drift between a stem and the
+audio inside a video. `ExportProfile::writes_video()` and `extension()` exist so a
+caller asks rather than matching on variants.
+
+Selected by extension (`--destination x.wav`) or by name (`--profile wav`, aliases
+`wav_pcm_s16le` and `audio`). The Export dialog does not offer it yet.
+
 ### Small canvases and the Media Foundation floor
 
 Every candidate is probed at 64x64, which is enough to tell "this machine can
