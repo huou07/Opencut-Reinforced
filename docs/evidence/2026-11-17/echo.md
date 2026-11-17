@@ -116,10 +116,11 @@ lane cannot disagree about which stages count:
   as a family and this closes the echo/delay part of it.
 - **No stereo width control** and no ping-pong. Both are additions, not gaps in what
   this claims.
-- **The inspector section has no journey.** The fields are reachable and were
-  exercised by hand, but no `scripts/ui_scenarios` entry drives them yet; the
-  widget-level coverage is the same absence the master bus has. That is a gap in
-  evidence, not a claim of parity.
+- **The inspector section now has a journey** — `scripts/ui_scenarios/echo-clip.json`,
+  PASS on all three hosts and proven able to fail; see
+  `docs/evidence/2026-11-17/audio-control-journeys.md`. It proves the stage reaches the
+  project; the section above proves it changes the exported samples, and the two are
+  separate claims.
 - **The two-second window is a cost on every seek** into a clip with an echo: one
   bounded decode of at most two seconds. It is paid only for clips that ask for the
   stage, and only on a seek, but it is not free and is recorded here rather than

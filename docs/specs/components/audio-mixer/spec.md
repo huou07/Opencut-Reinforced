@@ -181,6 +181,8 @@ the block deadline, the lookup complexity and the evidence required to claim it.
   words intelligible. The damping filter sits **inside** the feedback loop, so each
   repeat is duller than the one before; filtering the input instead would make
   every repeat equally bright, which is a copy rather than a room.
+  `scripts/ui_scenarios/echo-clip.json` drives the inspector section and asserts the
+  saved project, so the stage is reachable without the CLI.
   The line is allocated once, at the model's maximum, so moving the delay control
   never allocates in the audio callback. A delay shorter than a millisecond is a
   comb filter and a feedback of 100 % never decays; both are refused rather than
