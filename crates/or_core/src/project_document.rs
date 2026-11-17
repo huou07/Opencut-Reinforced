@@ -8,6 +8,7 @@ use crate::{
     OtherStreamMetadata, ProjectId, ProjectRevision, ProjectTimeline, RationalRate, RationalTime,
     SequenceCanvas, TimeRange, TimelineClip, TimelineMarker, TimelineTrack, ToneCurves, TrackId,
     TrackKind, TrackState, Transform, TransitionReference, VideoStreamMetadata, VisualSettings,
+    VoiceEnhanceSettings,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
@@ -934,6 +935,8 @@ struct DurableAudioSettings {
     gain_automation: Option<KeyframeTrack>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pan_automation: Option<KeyframeTrack>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    voice_enhance: Option<VoiceEnhanceSettings>,
 }
 
 impl DurableClipSettings {
@@ -1019,6 +1022,7 @@ impl DurableAudioSettings {
             echo: self.echo,
             gain_automation: self.gain_automation,
             pan_automation: self.pan_automation,
+            voice_enhance: self.voice_enhance,
         }
     }
 }
@@ -1036,6 +1040,7 @@ impl From<&AudioSettings> for DurableAudioSettings {
             echo: settings.echo,
             gain_automation: settings.gain_automation.clone(),
             pan_automation: settings.pan_automation.clone(),
+            voice_enhance: settings.voice_enhance,
         }
     }
 }
@@ -2265,7 +2270,10 @@ mod tests {
         DurableVisualSettings, ProjectCodecError, ProjectDocument, decode_project,
         deserialize_v3_clips_with_limit, deserialize_v3_tracks_with_limits, encode_project,
     };
-    use crate::{AudioSettings, ClipAnimation};
+    use crate::{
+        AudioSettings, BlendMode, ChromaKey, ClipAnimation, CompressorSettings, EchoSettings,
+        EqSettings, LutReference, Mask, ToneCurves, VoiceEnhanceSettings,
+    };
 
     /// A file's version identifies the build that wrote it, so it must be reported
     /// as itself.
@@ -3619,15 +3627,63 @@ mod tests {
             "forking must not move the parent's revision"
         );
     }
-    /// without adding it to the mirror, or changing a `skip_serializing_if` on either
-    /// side turns this red.
+    /// Live settings with **every** optional field populated.
+    ///
+    /// The drift lanes need this: a comparison of default values compares two
+    /// objects that both omit everything optional, so a rename or a dropped field
+    /// on the mirror side is invisible. This helper is the fixture that makes the
+    /// lanes able to fail at all, and it must stay exhaustive as fields are added.
+    fn every_visual_field_set() -> VisualSettings {
+        VisualSettings {
+            animation: ClipAnimation::default(),
+            blend: BlendMode::Multiply,
+            mask: Some(Mask::default()),
+            chroma_key: Some(ChromaKey::default()),
+            curves: Some(ToneCurves::default()),
+            wheels: Some(crate::ColourWheels::default()),
+            lut: Some(LutReference {
+                name: "fixture.cube".to_owned(),
+                amount_basis_points: LutReference::FULL,
+            }),
+            effects: Vec::new(),
+            bypassed: 0,
+            transition_in: None,
+            transition_out: None,
+            audio: AudioSettings::DEFAULT,
+            adjustment: true,
+            ..VisualSettings::default()
+        }
+    }
+
+    /// Live audio settings with every optional stage engaged.
+    fn every_audio_field_set() -> AudioSettings {
+        AudioSettings {
+            noise_reduction_decibels: 12,
+            eq: Some(EqSettings::DEFAULT),
+            compressor: Some(CompressorSettings::DEFAULT),
+            echo: Some(EchoSettings::DEFAULT),
+            voice_enhance: Some(VoiceEnhanceSettings {
+                hum_hz: 50,
+                de_ess_hundredths: 40,
+                de_reverb_hundredths: 30,
+            }),
+            ..AudioSettings::DEFAULT
+        }
+    }
+
+    /// Every key either side declares is a key the other declares.
+    ///
+    /// Adding a field to the live type without adding it to the mirror, or
+    /// changing a `skip_serializing_if` on either side, turns this red.
     #[test]
     fn the_durable_settings_mirror_still_matches_the_live_type() {
-        let visual = ClipSettings::Visual(VisualSettings {
-            animation: ClipAnimation::default(),
-            ..VisualSettings::default()
-        });
-        let audio = ClipSettings::Audio(AudioSettings::DEFAULT);
+        // Eagerly populated, not left at its defaults. The lane this replaces used
+        // `..VisualSettings::default()` and `AudioSettings::DEFAULT`, and every
+        // optional field was therefore `None` on both sides — so renaming one in
+        // the mirror changed nothing the comparison could see. Proven on
+        // 2026-11-17: `#[serde(rename = "voice_enhance_v2")]` left this lane green.
+        let visual = ClipSettings::Visual(every_visual_field_set());
+        let audio = ClipSettings::Audio(every_audio_field_set());
         for settings in [visual, audio] {
             let durable = DurableClipSettings::from_domain(&settings);
             assert_eq!(
@@ -3649,23 +3705,16 @@ mod tests {
     /// other omits the same field, so this checks the declared key sets directly.
     #[test]
     fn the_durable_settings_mirror_declares_every_live_key() {
-        let visual = serde_json::to_value(DurableVisualSettings::from(&VisualSettings {
-            animation: ClipAnimation::default(),
-            ..VisualSettings::default()
-        }))
-        .expect("mirror");
-        let live = serde_json::to_value(VisualSettings {
-            animation: ClipAnimation::default(),
-            ..VisualSettings::default()
-        })
-        .expect("live");
+        let visual = serde_json::to_value(DurableVisualSettings::from(&every_visual_field_set()))
+            .expect("mirror");
+        let live = serde_json::to_value(every_visual_field_set()).expect("live");
         let durable_keys: Vec<&String> = visual.as_object().unwrap().keys().collect();
         let live_keys: Vec<&String> = live.as_object().unwrap().keys().collect();
         assert_eq!(durable_keys, live_keys, "durable visual settings drifted");
 
-        let durable = serde_json::to_value(DurableAudioSettings::from(&AudioSettings::DEFAULT))
+        let durable = serde_json::to_value(DurableAudioSettings::from(&every_audio_field_set()))
             .expect("mirror");
-        let live = serde_json::to_value(AudioSettings::DEFAULT).expect("live");
+        let live = serde_json::to_value(every_audio_field_set()).expect("live");
         let durable_keys: Vec<&String> = durable.as_object().unwrap().keys().collect();
         let live_keys: Vec<&String> = live.as_object().unwrap().keys().collect();
         assert_eq!(durable_keys, live_keys, "durable audio settings drifted");

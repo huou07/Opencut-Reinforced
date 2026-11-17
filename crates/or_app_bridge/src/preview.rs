@@ -5256,6 +5256,11 @@ mod desktop {
             || settings.eq.is_some_and(|eq| !eq.is_flat())
             || settings.compressor.is_some()
             || settings.echo.is_some()
+            // Hum notches, the de-esser's gain and the de-reverb's reference are
+            // all state. A seek into an enhanced clip without priming would start
+            // with a closed de-esser and a cold room reference, which is audible
+            // as a swell on the first word.
+            || settings.voice_enhance.is_some_and(|voice| !voice.is_none())
     }
 
     fn prime_clip_dsp(

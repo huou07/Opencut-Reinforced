@@ -10,9 +10,9 @@ use or_core::{
     RecoveryApplyOutcome, RecoveryConflictReason, RecoveryInspection, SequenceCanvas,
     TextAlignment, TextBackground, TextColor, TextFormatting, TextVerticalAnchor, TextWeight,
     TimelineClipState, TrackId, TrackKind, TrackState, TranscriptionRequest, TranscriptionResponse,
-    TransitionKind, TransitionReference, VisualSettings, apply_project_recovery, command_catalog,
-    discard_project_recovery, encode_caption_file, inspect_project_recovery, parse_caption_file,
-    prepare_media_import, query_catalog,
+    TransitionKind, TransitionReference, VisualSettings, VoiceEnhanceSettings,
+    apply_project_recovery, command_catalog, discard_project_recovery, encode_caption_file,
+    inspect_project_recovery, parse_caption_file, prepare_media_import, query_catalog,
 };
 use or_ipc::{
     ApplicationSuccess, DescribeResponse, IpcErrorCode, IpcProtocolError, LocalIpcClient,
@@ -3992,6 +3992,9 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--fade-in",
                     "--fade-out",
                     "--noise-reduction-db",
+                    "--hum-hz",
+                    "--de-ess",
+                    "--de-reverb",
                     "--eq-low-hz",
                     "--eq-low-db",
                     "--eq-mid-hz",
@@ -4013,6 +4016,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 ],
                 // `--clear-*` take no value: they name a stage to remove.
                 &[
+                    "--clear-voice-enhance",
                     "--clear-eq",
                     "--clear-compressor",
                     "--clear-echo",
@@ -4146,6 +4150,26 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 // An echo that mixes nothing is no echo: storing one would make
                 // every clip pay for a two-second buffer to add silence.
                 audio.echo = if echo.is_silent() { None } else { Some(echo) };
+            }
+            if options.flag("--clear-voice-enhance") {
+                audio.voice_enhance = None;
+            } else if options.value("--hum-hz").is_some()
+                || options.value("--de-ess").is_some()
+                || options.value("--de-reverb").is_some()
+            {
+                let mut voice = audio.voice_enhance.unwrap_or(VoiceEnhanceSettings::NONE);
+                if let Some(value) = optional_u16(&options, "--hum-hz", json)? {
+                    voice.hum_hz = value;
+                }
+                if let Some(value) = optional_u8(&options, "--de-ess", json)? {
+                    voice.de_ess_hundredths = value;
+                }
+                if let Some(value) = optional_u8(&options, "--de-reverb", json)? {
+                    voice.de_reverb_hundredths = value;
+                }
+                // Nothing engaged is no stage: storing one would make every clip
+                // pay for four notches and two detectors that do nothing.
+                audio.voice_enhance = if voice.is_none() { None } else { Some(voice) };
             }
             if options.flag("--clear-gain-curve") {
                 audio.gain_automation = None;

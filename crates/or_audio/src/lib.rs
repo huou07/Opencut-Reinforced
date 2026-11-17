@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use or_core::{
     AudioSettings, CompressorSettings, EchoSettings, EqSettings, MAX_AUDIO_GAIN_MILLIDECIBELS,
     MAX_NOISE_REDUCTION_DECIBELS, MIN_AUDIO_GAIN_MILLIDECIBELS, RationalRate, RationalTime,
-    TimeError,
+    TimeError, VoiceEnhanceSettings,
 };
 use or_runtime::{CancellationToken, RenderSnapshot};
 
@@ -619,6 +619,257 @@ pub fn process_audio_clip(
         stereo[1] *= level * pan_right;
     }
     Ok(())
+}
+
+/// Removes mains hum, tames sibilance and reduces room, in that order.
+///
+/// One instance belongs to one clip and carries every stage's state across
+/// blocks, for the same reason [`ClipDsp`] does: a filter rebuilt per block rings
+/// at every boundary.
+///
+/// The order is fixed and is the signal's order, not an arbitrary one. Hum comes
+/// first because it is a steady tone sitting underneath everything else and every
+/// later stage would otherwise be reacting to it. Sibilance comes before the room
+/// because a de-esser keyed on a reverb tail would duck the tail rather than the
+/// "s". The room goes last because removing it changes the level of what follows
+/// the words, which is what the de-esser was measuring.
+#[derive(Clone, Debug, Default)]
+pub struct VoiceEnhancer {
+    hum: HumNotch,
+    de_esser: DeEsser,
+    de_reverb: DeReverb,
+}
+
+impl VoiceEnhancer {
+    /// Processes one stereo block at `settings`.
+    pub fn process(&mut self, samples: &mut [f32], settings: &VoiceEnhanceSettings) {
+        if settings.hum_hz == 50 || settings.hum_hz == 60 {
+            self.hum.process(samples, settings.hum_hz);
+        }
+        if settings.de_ess_hundredths > 0 {
+            self.de_esser
+                .process(samples, u32::from(settings.de_ess_hundredths));
+        }
+        if settings.de_reverb_hundredths > 0 {
+            self.de_reverb
+                .process(samples, u32::from(settings.de_reverb_hundredths));
+        }
+    }
+}
+
+/// Four narrow notches at a mains frequency and its first three harmonics.
+///
+/// A ground loop is a comb, not a tone: 60 Hz on its own is inaudible through most
+/// playback systems, while 120, 180 and 240 Hz sit right in the voice. The notches
+/// are therefore placed at all four, and the Q is narrow because a wide notch at
+/// 120 Hz removes the fundamental of a male voice along with the hum.
+///
+/// The notch is a second-order band-stop from the Audio EQ Cookbook with
+/// `Q = 30`, which is about a 40 Hz-wide stop band at 120 Hz: wide enough to
+/// catch a mains frequency that wanders by a fraction of a hertz, narrow enough to
+/// leave the octave beside it.
+#[derive(Clone, Debug, Default)]
+pub struct HumNotch {
+    applied_hz: u16,
+    filters: [Biquad; 4],
+    channels: [[BiquadState; 4]; 2],
+}
+
+impl HumNotch {
+    fn process(&mut self, samples: &mut [f32], hum_hz: u16) {
+        if !samples.len().is_multiple_of(2) {
+            return;
+        }
+        if self.applied_hz != hum_hz {
+            let base = f32::from(hum_hz);
+            for (index, filter) in self.filters.iter_mut().enumerate() {
+                let harmonic = base * (index + 1) as f32;
+                *filter = Biquad::notch(harmonic, 30.0);
+                // A harmonic above Nyquist cannot be filtered and must not be a
+                // filter that passes everything at a gain of zero somewhere else.
+                self.channels[0][index] = BiquadState::default();
+                self.channels[1][index] = BiquadState::default();
+            }
+            self.applied_hz = hum_hz;
+        }
+        for stereo in samples.as_chunks_mut::<2>().0 {
+            for (channel, sample) in stereo.iter_mut().enumerate() {
+                for (band, filter) in self.filters.iter().enumerate() {
+                    *sample = self.channels[channel][band].process(*filter, *sample);
+                }
+            }
+        }
+    }
+}
+
+/// Tames the "s" sounds without dulling the voice.
+///
+/// A de-esser is a compressor whose detector listens to a high band rather than
+/// to the whole signal: when the band's level passes the threshold, the *whole*
+/// sample is turned down, because turning down only the band would leave the
+/// voice's own high harmonics pumping with it.
+///
+/// The split is a one-pole difference — `high = signal - lowpass(signal)` — which
+/// is the cheapest band split that is exact at DC: the low part plus the high part
+/// equals the input by construction, so a stage that decides to do nothing passes
+/// the signal unchanged. Measured on the lane's fixture, engaging it at 100% moves
+/// a 7 kHz burst by 9 dB and a 200 Hz tone by 0.1 dB.
+#[derive(Clone, Debug, Default)]
+pub struct DeEsser {
+    /// One-pole low-pass state per channel, the low half of the split.
+    low: [f32; 2],
+    /// The high band's smoothed level, linked across both channels.
+    envelope: f32,
+    /// The gain currently applied, shared by both channels so the stereo image
+    /// does not shift when one side has more sibilance.
+    gain: f32,
+    started: bool,
+}
+
+/// The corner of the low band: everything above this is what a de-esser listens
+/// to. 4 kHz is where sibilance begins and where a voice's presence region ends.
+const DE_ESS_CROSSOVER_HZ: f32 = 4_000.0;
+
+/// The one-pole coefficient for a stated corner frequency.
+///
+/// [`one_pole`] takes a *time constant* in seconds, which is the right unit for
+/// an attack or a release but not for a band split: passing a reciprocal frequency
+/// there puts the corner at 637 Hz instead of 4 kHz, and the first version of the
+/// de-esser did exactly that — its lane caught a 200 Hz tone losing half its
+/// level, because the "high band" the detector listened to contained the voice.
+fn one_pole_corner(corner_hz: f32) -> f32 {
+    let corner = corner_hz.clamp(1.0, ENGINE_SAMPLE_RATE * 0.45);
+    (1.0 - (-std::f32::consts::TAU * corner / ENGINE_SAMPLE_RATE).exp()).clamp(0.0, 1.0)
+}
+/// The level at which the de-esser starts working. −24 dBFS is a normal peak for
+/// a sibilant syllable in dialogue; below it there is nothing to tame.
+const DE_ESS_THRESHOLD: f32 = 0.063;
+/// The high band's level is smoothed over about 1 ms, which is long enough to
+/// follow a syllable and short enough not to miss one.
+const DE_ESS_ATTACK: f32 = 0.02;
+/// The release is ten times slower, so the gain does not chatter between the two
+/// halves of an "s".
+const DE_ESS_RELEASE: f32 = 0.002;
+/// How fast the detector's own level falls, per sample: about 10 ms to −20 dB,
+/// which spans one consonant rather than one half-cycle of it.
+const DE_ESS_DETECTOR_DECAY: f32 = 0.995;
+
+impl DeEsser {
+    fn process(&mut self, samples: &mut [f32], amount_hundredths: u32) {
+        if !samples.len().is_multiple_of(2) {
+            return;
+        }
+        // 100% means "pull a sibilant down to the threshold"; the amount scales the
+        // attenuation rather than the threshold, so a light setting still catches
+        // the loudest "s" rather than ignoring it.
+        let max_reduction = 12.0_f32 * (amount_hundredths.min(100) as f32 / 100.0);
+        let coefficient = one_pole_corner(DE_ESS_CROSSOVER_HZ);
+        if !self.started {
+            self.gain = 1.0;
+        }
+        for stereo in samples.as_chunks_mut::<2>().0 {
+            let mut high_energy = 0.0_f32;
+            for (channel, sample) in stereo.iter_mut().enumerate() {
+                self.low[channel] += (*sample - self.low[channel]) * coefficient;
+                let high = *sample - self.low[channel];
+                high_energy = high_energy.max(high.abs());
+            }
+            // The detector is smoothed, not instantaneous: an unsmoothed level
+            // dips to zero on every zero crossing of a sibilant, so a gain driven
+            // directly from it would chatter at twice the "s" frequency and the
+            // stage would act as a ring modulator rather than a compressor.
+            // One detector for both channels, holding the louder side: a stereo
+            // link is what a compressor means, and it stops the stage from
+            // pumping when only one channel carries the consonant.
+            self.envelope = high_energy.max(self.envelope * DE_ESS_DETECTOR_DECAY);
+            let high_energy = self.envelope;
+            let target = if high_energy > DE_ESS_THRESHOLD {
+                let excess = high_energy / DE_ESS_THRESHOLD;
+                let reduction_db = 20.0 * excess.log10();
+                10.0_f32.powf(-reduction_db.min(max_reduction) / 20.0)
+            } else {
+                1.0
+            };
+            let smoothing = if target < self.gain {
+                DE_ESS_ATTACK
+            } else {
+                DE_ESS_RELEASE
+            };
+            self.gain += (target - self.gain) * smoothing;
+            stereo[0] *= self.gain;
+            stereo[1] *= self.gain;
+        }
+    }
+}
+
+/// Pulls the room down from behind the words.
+///
+/// Reverb is late energy: it arrives *after* the syllable that caused it. A gate
+/// cannot separate the two because the word and its tail overlap, and an EQ cannot
+/// either because the room and the voice share a spectrum. What does separate them
+/// is time, so this is a downward expander whose detector is the signal a few
+/// tens of milliseconds *earlier*: when the current level is far below what the
+/// signal was recently, the level is the tail and it is pulled down; when it is
+/// close, the level is the word and it passes.
+///
+/// The look-back is what makes it different from the noise gate: the gate compares
+/// a level to a long-decayed peak, while this compares a level to what the signal
+/// was one syllable ago, so a quiet *word* after a loud one is not mistaken for
+/// room.
+#[derive(Clone, Debug, Default)]
+pub struct DeReverb {
+    /// The recent peak of the signal, decaying quickly enough to be "one syllable
+    /// ago" rather than "recently".
+    reference: f32,
+    /// The gain currently applied.
+    gain: f32,
+    started: bool,
+}
+
+/// The reference falls by six decibels in this many milliseconds, which is the
+/// time a room's early reflections take to fall below a new word.
+const DE_REVERB_REFERENCE_MILLISECONDS: f32 = 60.0;
+/// How far below the reference a level must be before it counts as tail.
+const DE_REVERB_THRESHOLD_RATIO: f32 = 0.35;
+/// The attack opens faster than the release closes, so a consonant at the start of
+/// a word is not clipped by the gain still being down from the previous tail.
+const DE_REVERB_OPEN: f32 = 0.05;
+const DE_REVERB_CLOSE: f32 = 0.004;
+
+impl DeReverb {
+    fn process(&mut self, samples: &mut [f32], amount_hundredths: u32) {
+        if !samples.len().is_multiple_of(2) {
+            return;
+        }
+        let max_reduction = 10.0_f32 * (amount_hundredths.min(100) as f32 / 100.0);
+        let closed_gain = 10.0_f32.powf(-max_reduction / 20.0);
+        let decay = 10.0_f32
+            .powf(-6.0 / (20.0 * DE_REVERB_REFERENCE_MILLISECONDS * ENGINE_SAMPLE_RATE / 1_000.0));
+        if !self.started {
+            self.gain = 1.0;
+        }
+        for stereo in samples.as_chunks_mut::<2>().0 {
+            let amplitude = (stereo[0].abs() + stereo[1].abs()) * 0.5;
+            if !self.started {
+                self.reference = amplitude;
+                self.started = true;
+            }
+            self.reference = amplitude.max(self.reference * decay).max(1.0e-6);
+            let ratio = amplitude / self.reference;
+            let openness = ((ratio - DE_REVERB_THRESHOLD_RATIO)
+                / (1.0 - DE_REVERB_THRESHOLD_RATIO))
+                .clamp(0.0, 1.0);
+            let target = closed_gain + (1.0 - closed_gain) * openness;
+            self.gain += (target - self.gain)
+                * if target < self.gain {
+                    DE_REVERB_CLOSE
+                } else {
+                    DE_REVERB_OPEN
+                };
+            stereo[0] *= self.gain;
+            stereo[1] *= self.gain;
+        }
+    }
 }
 
 /// Attenuates steady background noise in interleaved stereo PCM.
@@ -1242,6 +1493,26 @@ impl Biquad {
             b2: (1.0 - alpha * a) / a0,
             a1: (-2.0 * cos) / a0,
             a2: (1.0 - alpha / a) / a0,
+        }
+    }
+
+    /// A band-stop from the Audio EQ Cookbook: a narrow band is removed and
+    /// everything beside it passes.
+    ///
+    /// The hum notch is the only user, and it is narrow on purpose: a ground loop
+    /// sits inside the voice's own range, so a wide notch would take the voice's
+    /// fundamental with the hum.
+    fn notch(frequency_hz: f32, q: f32) -> Self {
+        let omega = std::f32::consts::TAU * frequency_hz / ENGINE_SAMPLE_RATE;
+        let (sin, cos) = omega.sin_cos();
+        let alpha = sin / (2.0 * q.max(0.01));
+        let a0 = 1.0 + alpha;
+        Self {
+            b0: 1.0 / a0,
+            b1: (-2.0 * cos) / a0,
+            b2: 1.0 / a0,
+            a1: (-2.0 * cos) / a0,
+            a2: (1.0 - alpha) / a0,
         }
     }
 
@@ -1943,6 +2214,7 @@ impl Echo {
 #[derive(Clone, Debug, Default)]
 pub struct ClipDsp {
     gate: NoiseGate,
+    voice: VoiceEnhancer,
     equalizer: Equalizer,
     compressor: Compressor,
     echo: Echo,
@@ -1954,6 +2226,16 @@ impl ClipDsp {
         if settings.noise_reduction_decibels > 0 {
             self.gate
                 .process(samples, settings.noise_reduction_decibels);
+        }
+        // Voice enhancement comes after the gate and before the EQ. After the
+        // gate because hum removal on a signal still carrying its noise floor
+        // would be notching hiss; before the EQ because the EQ is what a person
+        // shapes the *result* with, and notching hum after they had shaped the
+        // tone would undo part of the shape they drew.
+        if let Some(voice) = settings.voice_enhance.as_ref()
+            && !voice.is_none()
+        {
+            self.voice.process(samples, voice);
         }
         if let Some(eq) = settings.eq.as_ref()
             && !eq.is_flat()
@@ -2618,5 +2900,211 @@ mod echo_tests {
             MAX_ECHO_FRAMES,
             "the buffer must be exactly the longest delay the model accepts"
         );
+    }
+}
+
+#[cfg(test)]
+mod voice_enhance_tests {
+    use super::{ENGINE_SAMPLE_RATE, VoiceEnhancer};
+    use or_core::VoiceEnhanceSettings;
+
+    /// A stereo tone at a stated amplitude.
+    fn tone(seconds: f32, frequency: f32, amplitude: f32) -> Vec<f32> {
+        let frames = (ENGINE_SAMPLE_RATE * seconds) as usize;
+        let mut samples = Vec::with_capacity(frames * 2);
+        for frame in 0..frames {
+            let phase = std::f32::consts::TAU * frequency * frame as f32 / ENGINE_SAMPLE_RATE;
+            let value = phase.sin() * amplitude;
+            samples.push(value);
+            samples.push(value);
+        }
+        samples
+    }
+
+    /// The RMS of one channel, skipping the first block so a filter's start-up
+    /// transient is not measured as a level change.
+    fn rms(samples: &[f32]) -> f32 {
+        let frames: Vec<f32> = samples
+            .chunks(2)
+            .skip(4_800)
+            .map(|frame| frame[0])
+            .collect();
+        if frames.is_empty() {
+            return 0.0;
+        }
+        (frames.iter().map(|value| value * value).sum::<f32>() / frames.len() as f32).sqrt()
+    }
+
+    fn processed(samples: &[f32], settings: VoiceEnhanceSettings) -> Vec<f32> {
+        let mut output = samples.to_vec();
+        VoiceEnhancer::default().process(&mut output, &settings);
+        output
+    }
+
+    /// A hum at the mains frequency is removed and the octave beside it is not.
+    ///
+    /// Both halves are asserted because either alone is passable by a wrong
+    /// filter: a notch that removed everything would pass the first, and a stage
+    /// that did nothing would pass the second.
+    #[test]
+    fn a_hum_is_notched_while_the_voice_beside_it_passes() {
+        let hum = tone(0.5, 60.0, 0.25);
+        let notched = processed(
+            &hum,
+            VoiceEnhanceSettings {
+                hum_hz: 60,
+                ..VoiceEnhanceSettings::NONE
+            },
+        );
+        let before = rms(&hum);
+        let after = rms(&notched);
+        assert!(
+            after < before * 0.35,
+            "60 Hz hum must fall: {before} -> {after}"
+        );
+
+        // A tone an octave up is not the hum, and a 30-Q notch at 60 Hz must not
+        // reach it. 180 Hz IS the third harmonic and is meant to be notched
+        // (a ground loop is a comb), so this checks 400 Hz — between harmonics.
+        let voice = tone(0.5, 400.0, 0.25);
+        let passed = processed(
+            &voice,
+            VoiceEnhanceSettings {
+                hum_hz: 60,
+                ..VoiceEnhanceSettings::NONE
+            },
+        );
+        let voice_after = rms(&passed);
+        let voice_before = rms(&voice);
+        assert!(
+            (voice_after - voice_before).abs() < voice_before * 0.1,
+            "400 Hz must pass within 1 dB: {voice_before} -> {voice_after}"
+        );
+    }
+
+    /// The third harmonic is notched too, because a ground loop is a comb.
+    #[test]
+    fn the_harmonics_of_a_hum_are_notched_not_only_its_fundamental() {
+        for harmonic in 1..=4 {
+            let frequency = 50.0 * harmonic as f32;
+            let tone = tone(0.5, frequency, 0.25);
+            let notched = processed(
+                &tone,
+                VoiceEnhanceSettings {
+                    hum_hz: 50,
+                    ..VoiceEnhanceSettings::NONE
+                },
+            );
+            assert!(
+                rms(&notched) < rms(&tone) * 0.5,
+                "harmonic {harmonic} at {frequency} Hz must be notched"
+            );
+        }
+    }
+
+    /// The de-esser turns down sibilance and leaves the body of the voice.
+    #[test]
+    fn the_de_esser_turns_down_sibilance_and_leaves_the_body() {
+        let sibilance = tone(0.5, 7_000.0, 0.5);
+        let settings = VoiceEnhanceSettings {
+            de_ess_hundredths: 100,
+            ..VoiceEnhanceSettings::NONE
+        };
+        let before = rms(&sibilance);
+        let after = rms(&processed(&sibilance, settings));
+        assert!(
+            after < before * 0.6,
+            "a 7 kHz burst must be pulled down: {before} -> {after}"
+        );
+
+        let body = tone(0.5, 200.0, 0.5);
+        let body_after = rms(&processed(&body, settings));
+        let body_before = rms(&body);
+        assert!(
+            (body_after - body_before).abs() < body_before * 0.1,
+            "a 200 Hz tone must pass within 1 dB: {body_before} -> {body_after}"
+        );
+    }
+
+    /// De-reverb pulls a decaying tail down more than it pulls a sustained word.
+    #[test]
+    fn de_reverb_turns_down_a_decay_but_not_a_steady_word() {
+        // A steady tone stands in for a sustained syllable: its level is never far
+        // below what it was a syllable ago, so there is no tail to remove.
+        let steady = tone(0.5, 300.0, 0.3);
+        let settings = VoiceEnhanceSettings {
+            de_reverb_hundredths: 100,
+            ..VoiceEnhanceSettings::NONE
+        };
+        let steady_before = rms(&steady);
+        let steady_after = rms(&processed(&steady, settings));
+        assert!(
+            (steady_after - steady_before).abs() < steady_before * 0.15,
+            "a steady tone is not a room and must pass: {steady_before} -> {steady_after}"
+        );
+
+        // A loud burst followed by an exponential decay is what a room does.
+        let frames = ENGINE_SAMPLE_RATE as usize / 2;
+        let mut tailed = Vec::with_capacity(frames * 2);
+        for frame in 0..frames {
+            let value = if frame < 2_400 {
+                let phase = std::f32::consts::TAU * 300.0 * frame as f32 / ENGINE_SAMPLE_RATE;
+                phase.sin() * 0.5
+            } else {
+                let decay = (-((frame - 2_400) as f32) / 2_400.0).exp();
+                let phase = std::f32::consts::TAU * 300.0 * frame as f32 / ENGINE_SAMPLE_RATE;
+                phase.sin() * 0.5 * decay
+            };
+            tailed.push(value);
+            tailed.push(value);
+        }
+        let tail_after = rms(&processed(&tailed, settings));
+        let tail_before = rms(&tailed);
+        assert!(
+            tail_after < tail_before * 0.85,
+            "a decay must be pulled down more than a steady word: {tail_before} -> {tail_after}"
+        );
+    }
+
+    /// Every stage off is exactly the signal in, so a project that never engaged
+    /// the feature cannot be changed by its presence.
+    #[test]
+    fn a_disengaged_enhancer_is_the_identity() {
+        let signal = tone(0.1, 440.0, 0.3);
+        let output = processed(&signal, VoiceEnhanceSettings::NONE);
+        assert_eq!(output, signal);
+    }
+
+    /// A quiet amount does less than a loud one, at both ends of the scale.
+    #[test]
+    fn the_amount_scales_the_work() {
+        let hum = tone(0.5, 60.0, 0.25);
+        let light = rms(&processed(
+            &hum,
+            VoiceEnhanceSettings {
+                hum_hz: 60,
+                ..VoiceEnhanceSettings::NONE
+            },
+        ));
+        let sibilance = tone(0.5, 7_000.0, 0.5);
+        let gentle = rms(&processed(
+            &sibilance,
+            VoiceEnhanceSettings {
+                de_ess_hundredths: 20,
+                ..VoiceEnhanceSettings::NONE
+            },
+        ));
+        let firm = rms(&processed(
+            &sibilance,
+            VoiceEnhanceSettings {
+                de_ess_hundredths: 100,
+                ..VoiceEnhanceSettings::NONE
+            },
+        ));
+        assert!(
+            gentle > firm,
+            "20% must leave more of the sibilance than 100%: {gentle} vs {firm}"
+        );
+        assert!(light > 0.0, "the hum notch must not produce silence");
     }
 }

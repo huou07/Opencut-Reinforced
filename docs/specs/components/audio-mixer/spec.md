@@ -197,6 +197,23 @@ the block deadline, the lookup complexity and the evidence required to claim it.
     amplitude, whose crest is exactly 0.5, read **0.56** (−5.03 dBTP against a
     sample peak of −6.02) until the window was primed, which is 3 dB of
     inter-sample peak that does not exist.
+- **R8q** Voice enhancement MUST be one setting with three stages, applied in the
+  order hum → de-ess → de-reverb, and each stage MUST measure what its name
+  claims. Hum removal is four narrow notches at a stated mains frequency (50 or
+  60 Hz) and its first three harmonics, because a ground loop is a comb rather
+  than a tone and the fundamental alone is inaudible on most playback systems.
+  The de-esser's detector is a high band (above 4 kHz) but it attenuates the
+  **whole** sample, because turning down only the band leaves the voice's own high
+  harmonics pumping with the "s". De-reverb compares the current level to the
+  level one syllable ago — a reference that falls six decibels in 60 ms — rather
+  than to a long-decayed peak, so a quiet word after a loud one is not mistaken
+  for room. All three are amount-based except the hum's frequency, which only the
+  recordist knows. Every stage disengaged MUST be the identity.
+- **R8r** A stage whose parameters are absent from the file MUST be off, and
+  engaging none of the three MUST store nothing. The key-set lane that guards the
+  durable mirror MUST populate every optional field, because a comparison of
+  default values compares two objects that both omit everything optional and
+  cannot see a renamed field.
 - **R8n** A delayed stage MUST keep its line across blocks, and a seek MUST
   replay enough of the clip to refill it. Every filter before it reads its
   neighbours; a delay reads samples from up to two seconds ago, so its state is
@@ -350,6 +367,7 @@ the block deadline, the lookup complexity and the evidence required to claim it.
 | R8a | `crates/or_cli/tests/semantic_cli.rs::headless_set_text_reaches_a_caption_past_the_first_page` (cue 120 of a 130-cue track is restyled) | integration |
 | R8j | `crates/or_app_bridge/src/preview.rs::an_audio_solo_silences_a_video_tracks_soundtrack` (a video clip with sound plus an audio track: before a solo one clip reaches the mix, after soloing the audio track none do and the picture is still one clip — proven red by restoring the audio-kind-only solo, `a soloed audio track must silence the video track's soundtrack; 1 clip(s) still reach the mix`) | unit |
 | R8h | `crates/or_app_bridge/src/preview.rs::a_muted_track_keeps_its_meter_row` (built through the real `load_program_from_session`: the track is listed with its clip, then muted the way the header does it — the clip leaves `audio_clips` and the track stays in `audio_tracks`; proven red by adding `&& render_track` to the push, `left: []`) and `::a_track_with_no_meter_still_gets_a_row` (two tracks with no meters must produce two rows reading silence — proven red against the `filter_map` that dropped them, `a track with no meter must still be listed, or the row disappears`) | unit |
+| R8q/R8r | `crates/or_audio/src/lib.rs::voice_enhance_tests` (a 60 Hz hum falls while 400 Hz passes within 1 dB and every harmonic is notched, so a filter that removes everything and a stage that does nothing both fail; a 7 kHz burst is pulled down while 200 Hz passes; a decay is turned down but a steady tone is not; a disengaged enhancer is the identity; the amount scales the work) and `crates/or_core/src/project_document.rs::tests` (`the_durable_settings_mirror_*`, both lanes now on an every-field-set fixture — **proven red** by renaming `voice_enhance` to `voice_enhance_v2`, which the previous default-value fixture could not see) |
 | R8p | `crates/or_audio/src/meter.rs::true_peak_tests` (a quarter-rate tone at 45° reports its crest between samples — proven red by returning the sample peak; a tone sampled at its crest gains nothing, which stops the lane passing with a constant +3 dB offset; silence stays silent; a peak split across two blocks is not lost) and `apps/or_app/test/meter_master_test.dart` (both peaks are stated, the spec's one first; an unmeasured true peak is omitted rather than floored) |
 | R8o | `crates/or_audio/src/meter.rs::loudness_tests` (a 1 kHz sine at −20 dBFS reads near −20 LUFS; halving the amplitude moves loudness by ~6 LU; silence has no integrated value; **an 8 s quiet tail does not pull the programme down — proven red by deleting the relative gate: `an 8 s quiet tail moved the integrated loudness by 6.9879155 LU`**; a programme below the absolute gate is not measured; the sample peak is reported independently of the gate; a reset forgets the programme; the distance from a target is signed; the −0.691 offset) and `apps/or_app/test/meter_master_test.dart` (the readout states its value and both distances — proven red by returning `'—'` for every distance; a programme with nothing above the gate says so); `scripts/ui_scenarios/loudness-readout.json` | unit, widget, journey |
 | R8n | `crates/or_audio/src/lib.rs::echo_tests` (a repeat arrives at the delay and nowhere earlier — proven red by reading one frame behind the cursor: `the line answered before its delay: 0.92705095`; feedback repeats decay; damping softens later repeats; a reset forgets the line; a silent mix is the identity; the same at any block size; the chain puts the echo last and the buffer is exactly the longest delay); `crates/or_app_bridge/src/preview.rs::echo_seek_tests` (a clip with an echo is primed on a seek — proven red by dropping the echo from the predicate: `a delayed stage must be primed from the clip's own history` — and the priming window covers the longest delay) | unit |

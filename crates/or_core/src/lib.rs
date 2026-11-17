@@ -158,7 +158,7 @@ pub use timeline::{
     SequenceCanvas, SequenceTimingError, TextAlignment, TextBackground, TextColor, TextFormatting,
     TextVerticalAnchor, TextWeight, TimelineClip, TimelineIdParseError, TimelineMarker,
     TimelineTrack, TrackId, TrackKind, TrackState, Transform, TransitionArrival, TransitionKind,
-    TransitionReference, VisualSettings,
+    TransitionReference, VisualSettings, VoiceEnhanceSettings,
 };
 pub use tone_curve::{
     CurvePoint, MAX_CURVE_POINTS, MIN_CURVE_POINTS, ToneCurve, ToneCurveError, ToneCurves,

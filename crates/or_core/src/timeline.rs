@@ -2535,6 +2535,59 @@ impl ClipAnimation {
     }
 }
 
+/// Voice-enhancement stages applied in one place, or `None` for none.
+///
+/// These are the three problems a dialogue recording has that a gate and an EQ
+/// cannot fix on their own, and each is here rather than as another EQ band
+/// because each is a *decision about the signal*, not a curve:
+///
+/// - **Hum** is one or more steady tones at a mains frequency and its harmonics.
+///   A notch is the wrong tool to hand a person — the correct frequency depends on
+///   which country the recording was made in, and a wrong notch either does
+///   nothing or sits audibly in the middle of the voice.
+/// - **Sibilance** is a short burst of high-frequency energy that an EQ would have
+///   to cut for the whole programme to catch in one place.
+/// - **Reverb** is the room arriving after the words, so the fix has to depend on
+///   the *shape* of the decay rather than on a frequency.
+///
+/// All three are amount-based rather than frequency-based where a person should
+/// not have to pick a number, and the hum's frequency is the exception because
+/// only the recordist knows it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VoiceEnhanceSettings {
+    /// The mains frequency the recording picked up: 50, 60, or 0 for no hum
+    /// removal.
+    ///
+    /// 50 Hz in most of the world, 60 Hz in North America and part of Asia. The
+    /// notches are placed at this frequency and its next three harmonics, because
+    /// a ground loop rarely produces a single tone.
+    pub hum_hz: u16,
+    /// How much sibilance to tame, 0-100.
+    pub de_ess_hundredths: u8,
+    /// How much room to remove, 0-100.
+    pub de_reverb_hundredths: u8,
+}
+
+impl VoiceEnhanceSettings {
+    /// No stage engaged, which is what a project written before this existed means.
+    pub const NONE: Self = Self {
+        hum_hz: 0,
+        de_ess_hundredths: 0,
+        de_reverb_hundredths: 0,
+    };
+
+    pub fn is_none(&self) -> bool {
+        *self == Self::NONE
+    }
+
+    fn is_valid(&self) -> bool {
+        matches!(self.hum_hz, 0 | 50 | 60)
+            && self.de_ess_hundredths <= 100
+            && self.de_reverb_hundredths <= 100
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AudioSettings {
@@ -2575,6 +2628,14 @@ pub struct AudioSettings {
     /// Clip pan over time, in basis points, or `None` for the fixed pan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pan_automation: Option<KeyframeTrack>,
+    /// Hum removal, de-essing and de-reverb, or `None` for none of them.
+    ///
+    /// One field rather than three because they are one decision — "make this
+    /// recording sound like a recording" — and a project that engaged one of them
+    /// has a reason to review the other two. Omitted when absent, so a project
+    /// written before this existed reserialises identically.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_enhance: Option<VoiceEnhanceSettings>,
 }
 
 /// A three-band EQ: low shelf, peaking mid, high shelf.
@@ -2726,6 +2787,7 @@ impl AudioSettings {
         echo: None,
         gain_automation: None,
         pan_automation: None,
+        voice_enhance: None,
     };
 
     fn is_valid_for_duration(&self, duration: RationalTime) -> bool {
@@ -2742,6 +2804,9 @@ impl AudioSettings {
                 .compressor
                 .is_none_or(|compressor| compressor.is_valid())
             && self.echo.is_none_or(|echo| echo.is_valid())
+            && self
+                .voice_enhance
+                .is_none_or(|voice| voice.is_valid() || voice.is_none())
     }
 
     /// These audio settings as a piece `duration` long keeps them.
