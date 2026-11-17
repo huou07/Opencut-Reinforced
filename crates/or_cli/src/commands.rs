@@ -358,6 +358,7 @@ pub(super) fn run(args: Vec<OsString>) -> Result<CommandOutput, CliError> {
         "timeline" => run_timeline(&args[1..], json)?,
         "captions" => run_captions(&args[1..], json)?,
         "export" => run_export(&args[1..], json)?,
+        "workspace" => run_workspace(&args[1..], json)?,
         "session" => return run_session(&args[1..], json),
         _ => return Err(CliError::usage(json, "unknown command")),
     };
@@ -7194,6 +7195,107 @@ fn run_recovery(args: &[OsString], json: bool) -> Result<String, CliError> {
         "apply" => recovery_apply(&path, json),
         "discard" => recovery_discard(&path, json),
         _ => unreachable!(),
+    }
+}
+
+/// A workspace: the folder of groups and projects a series lives in.
+///
+/// Read-only in this round. It exists so a caller can discover what a folder
+/// holds without opening every project, and so the manifest's rules have a
+/// public face to be checked through.
+fn run_workspace(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let Some(action) = args.first().and_then(|value| value.to_str()) else {
+        return Err(CliError::usage(json, "expected workspace inspect or scan"));
+    };
+    match action {
+        "inspect" => {
+            let options = Options::parse(&args[1..], &["--root"], &[], json)?;
+            let root = required_path(&options, "--root", json)?;
+            let workspace = or_core::load_workspace(&root).map_err(|error| {
+                CliError::usage(json, format!("workspace could not be read: {error}"))
+            })?;
+            if json {
+                let groups: Vec<_> = workspace
+                    .groups
+                    .iter()
+                    .map(|group| {
+                        json!({
+                            "id": group.id.to_string(),
+                            "name": group.name,
+                            "path": group.path,
+                            "tags": group.tags,
+                            "projects": workspace.projects_in(group.id).count(),
+                        })
+                    })
+                    .collect();
+                let projects: Vec<_> = workspace
+                    .projects
+                    .iter()
+                    .map(|project| {
+                        json!({
+                            "id": project.id.to_string(),
+                            "path": project.path,
+                            "group": project.group.map(|group| group.to_string()),
+                            "forked_from": project.forked_from.map(|fork| json!({
+                                "parent": fork.parent.to_string(),
+                                "revision": fork.revision.value(),
+                            })),
+                        })
+                    })
+                    .collect();
+                return Ok(json_string(json!({
+                    "id": workspace.id.to_string(),
+                    "name": workspace.name,
+                    "schema_version": or_core::CURRENT_WORKSPACE_SCHEMA_VERSION,
+                    "group_count": groups.len(),
+                    "project_count": projects.len(),
+                    "groups": groups,
+                    "projects": projects,
+                })));
+            }
+            Ok(format!(
+                "Workspace: {} ({})\nGroups: {}\nProjects: {}",
+                workspace.name,
+                workspace.id,
+                workspace.groups.len(),
+                workspace.projects.len()
+            ))
+        }
+        "scan" => {
+            let options = Options::parse(&args[1..], &["--root"], &[], json)?;
+            let root = required_path(&options, "--root", json)?;
+            let workspace = or_core::load_workspace(&root).map_err(|error| {
+                CliError::usage(json, format!("workspace could not be read: {error}"))
+            })?;
+            let findings = or_core::scan_workspace(&root, &workspace);
+            if json {
+                return Ok(json_string(json!({
+                    "root": root.display().to_string(),
+                    "project_count": workspace.projects.len(),
+                    "finding_count": findings.len(),
+                    "findings": findings
+                        .iter()
+                        .map(|finding| finding.to_string())
+                        .collect::<Vec<_>>(),
+                })));
+            }
+            if findings.is_empty() {
+                Ok(format!(
+                    "Workspace agrees with its folder ({} project(s))",
+                    workspace.projects.len()
+                ))
+            } else {
+                Ok(findings
+                    .iter()
+                    .map(|finding| finding.to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n"))
+            }
+        }
+        _ => Err(CliError::usage(
+            json,
+            "unknown workspace action; expected inspect or scan",
+        )),
     }
 }
 

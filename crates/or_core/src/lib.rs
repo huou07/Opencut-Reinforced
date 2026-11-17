@@ -27,6 +27,7 @@ mod time;
 mod timeline;
 mod tone_curve;
 mod tool_provenance;
+mod workspace;
 
 pub use application::{
     ApplicationRequest, ApplicationResponse, CURRENT_TRANSACTION_SCHEMA_VERSION, ChangeSet,
@@ -163,6 +164,12 @@ pub use tone_curve::{
     CurvePoint, MAX_CURVE_POINTS, MIN_CURVE_POINTS, ToneCurve, ToneCurveError, ToneCurves,
 };
 pub use tool_provenance::{PROVENANCE_SCHEMA, ProvenanceError, ToolProvenance};
+pub use workspace::{
+    CURRENT_WORKSPACE_SCHEMA_VERSION, GroupId, MAX_WORKSPACE_FILE_BYTES, MAX_WORKSPACE_GROUPS,
+    MAX_WORKSPACE_NAME_BYTES, MAX_WORKSPACE_PATH_BYTES, MAX_WORKSPACE_PROJECTS,
+    ProjectBranchOrigin, WORKSPACE_MANIFEST_FILE_NAME, Workspace, WorkspaceError, WorkspaceFinding,
+    WorkspaceGroup, WorkspaceId, WorkspaceProject, load_workspace, save_workspace, scan_workspace,
+};
 
 const APP_NAME: &str = "Opencut Reinforced";
 const CORE_API_VERSION: u32 = 1;

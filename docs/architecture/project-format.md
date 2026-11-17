@@ -111,3 +111,48 @@ For scripted inspection, read the file and treat every field as untrusted.
 
 - [control-plane.md](control-plane.md) — the only valid write path
 - [system-overview.md](system-overview.md)
+
+## A workspace above the project
+
+A project file is one project. A **workspace** is the folder above it: a
+`workspace.json` manifest naming the groups, the project files and the branch
+lineage. The format is versioned (`CURRENT_WORKSPACE_SCHEMA_VERSION`) with its own
+`format` marker, exactly like the project envelope, so a newer file says "not
+supported" rather than "damaged".
+
+```text
+OR-Workspace/
+  workspace.json                     manifest: identity, groups, projects
+  groups/
+    geometry-series/
+      group.json                     optional group metadata
+      shared-assets/                 referenced by relative path
+      projects/
+        master/project.orproj
+        portrait/project.orproj      forked from master at revision 7
+      exports/
+```
+
+Four rules, each enforced in `crates/or_core/src/workspace.rs`:
+
+1. **Every stored path is relative to the manifest.** An absolute path or a `..`
+   component is refused when the workspace is written and again when it is read,
+   because a workspace whose meaning changed when it moved would not be portable.
+2. **A project may not be claimed twice.** Duplicate identities and duplicate
+   paths (compared case-insensitively, since macOS and Windows treat them so) are
+   refused, because one of the two would be unreachable.
+3. **A recorded identity is not a source of truth.** The manifest stores each
+   project's `ProjectId` so a workspace can be listed without opening every file.
+   `scan_workspace` re-reads the files and reports a recorded identity that
+   disagrees, a project that is missing, and a project that will not decode —
+   reporting all of them rather than stopping at the first.
+4. **A branch is a content fork, not a git branch.** `forked_from` records the
+   parent project and the revision the branch parted at. Two branches from one
+   master are two independent files; neither can write the other, and no merge
+   exists. Updating a shared asset never rewrites a project that referenced the
+   previous version — propagation is a decision, not a side effect.
+
+The manifest is written atomically through a temporary sibling
+(`save_workspace`), because it is the list of every project: a half-written one
+loses the workspace's memory of what it holds even when every project file is
+intact.
