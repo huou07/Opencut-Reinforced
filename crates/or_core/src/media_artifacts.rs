@@ -5,7 +5,7 @@ use crate::{
     },
     jobs::{
         JobCancelError, JobCancelOutcome, JobContext, JobFailure, JobId, JobKind, JobManager,
-        JobManagerConfig, JobSnapshot, JobState, JobSubmitError,
+        JobManagerConfig, JobOwnerId, JobPriority, JobSnapshot, JobState, JobSubmitError,
     },
     media::{MediaId, MediaItem, MediaStreamMetadata},
     time::RationalTime,
@@ -573,7 +573,17 @@ impl MediaArtifactService {
         };
         let job_id = self
             .jobs
-            .submit_with_completion(job_kind, body, completion)
+            .submit_with_completion(
+                // Artifact generation is app-wide work: a thumbnail or waveform belongs
+                // to the cache, not to a project, and several projects may be waiting on
+                // the same key. `shared` keeps them in one fairness bucket rather than
+                // letting whichever project asked first own the result.
+                JobOwnerId::shared(),
+                JobPriority::Normal,
+                job_kind,
+                body,
+                completion,
+            )
             .map_err(map_submit_error)?;
         state.in_flight.insert(request_key, job_id);
         *lock_value(&completion_job_id) = Some(job_id);

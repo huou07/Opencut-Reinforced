@@ -95,6 +95,8 @@ fn export_job_requests_share_the_live_application_and_ipc_route_without_mutation
                     id: JobId::generate(),
                     kind: JobKind::Export,
                     state: JobState::Running,
+                    owner: or_core::JobOwnerId::shared(),
+                    priority: or_core::JobPriority::Normal,
                     sequence: 0,
                     progress: Some(JobProgress {
                         completed: 3,

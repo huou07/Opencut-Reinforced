@@ -76,15 +76,48 @@ cooperative for queued and running work; a panicking task cannot kill the pool;
 shutdown stops submissions, skips queued work, signals running work and joins
 workers. Terminal records are reclaimed oldest-first.
 
+### Ownership, priority and fairness
+
+The queue is not FIFO. Each job carries two scheduler facts:
+
+- **`JobOwnerId`** — `shared` for application-wide work (probe, thumbnail,
+  waveform: the result lives in the cache and several projects may wait on the
+  same key) or `JobOwnerId::project(instance)` for one loaded runtime instance.
+  A project open twice is two owners, because the two instances are not the same
+  work.
+- **`JobPriority`** — `Interactive` (a preview of the tab being looked at),
+  `Normal`, or `Background` (analysis of a project nobody has open, a batch an
+  agent started and will poll later). Ordered by urgency.
+
+`PendingJob::order_key` is `(priority, times this owner has been started, arrival
+sequence)`. The middle key is the fairness: two owners with a hundred jobs each
+take turns instead of the first one running its whole batch, and priority orders
+the *queue* — it never preempts a running job, because an encode cannot be
+interrupted at an arbitrary point without losing the file.
+
+`jobs_of_owner` answers "which of these are mine", which is what a closing tab
+needs. Cancelling by `JobKind` would stop another project's thumbnails; the owner
+filter is why that question is answerable at all.
+
+Measured lanes in `crates/or_core/src/jobs/manager.rs`: with A's three jobs
+queued before B's three, plain arrival order produced
+`['F','A','A','A','B','B','B']`; the fairness key produced six owner switches.
+An `Interactive` job submitted after a `Background` one starts first. Both lanes
+were proven red by removing the key they test.
+
 The media artifact service uses `JobManagerConfig(2, 32, 128)` and
 `CacheStoreConfig(8 MiB, 256 MiB)` in the desktop bridge. It returns `Ready`,
 `Queued`, `Running`, `NotApplicable` or `Failed`, shares identical in-flight work
 by cache key, and carries an independent monotonic sequence on terminal events.
-Closing cancels and reaps child processes before workers join.
+Closing cancels and reaps child processes before workers join. Its jobs are
+`shared`/`Normal`, which is correct: an artifact belongs to the cache, not to
+whichever project asked for it first.
 
-This is not a realtime scheduler: playback-critical decode, audio and render work
-must eventually outrank opportunistic thumbnail, waveform, proxy and AI work.
-There is no job progress API, job persistence or priority system yet.
+This is still not a realtime scheduler: playback-critical decode, audio and render
+work does not preempt video export, and there is no GPU budget, no job persistence
+across a restart and no cross-process coordination. What exists is the queue-level
+answer — priority ordering plus per-owner fairness — which is the part a single
+process can honour honestly.
 
 ## Encoding
 

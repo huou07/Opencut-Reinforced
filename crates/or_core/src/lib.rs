@@ -80,8 +80,8 @@ pub use hardware::{
 };
 pub use jobs::{
     JobCancelError, JobCancelOutcome, JobContext, JobFailure, JobId, JobKind, JobManager,
-    JobManagerConfig, JobManagerConfigError, JobProgress, JobSnapshot, JobState, JobSubmitError,
-    artifact_worker_count, artifact_worker_count_for,
+    JobManagerConfig, JobManagerConfigError, JobOwnerId, JobPriority, JobProgress, JobSnapshot,
+    JobState, JobSubmitError, artifact_worker_count, artifact_worker_count_for,
 };
 pub use lut::{Lut, LutError, MAX_LUT_RAMP, MAX_LUT_SIZE, MIN_LUT_SIZE};
 pub use lut_library::{

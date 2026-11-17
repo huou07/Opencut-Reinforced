@@ -172,7 +172,7 @@ Classification:
 | 6 | Effect library UX (browser, search, categories, presets, favourites) | EXISTING_GOOD | browser, search over tags and summaries, categories, swatches drawn by the export path, saved looks, favourites and recents — all journey-tested (`effect-library.json`, `effect-preset.json`, `effect-favourites.json`) |
 | 7 | Code-to-video adapters + linked composition | PARTIAL | the mission's first pillar |
 | 8 | Asset library with licences | MISSING | needed before shipping content |
-| 9 | Multi-project workspace: tabs, groups, branches, scheduler | PARTIAL | the durable level exists (`crates/or_core/src/workspace.rs`: a versioned relative-path manifest whose branches record parent + revision, with `or workspace inspect`/`scan`); open tabs, group navigation, the resource scheduler and the GUI are not built |
+| 9 | Multi-project workspace: tabs, groups, branches, scheduler | PARTIAL | three of the five layers exist: the durable workspace manifest (`crates/or_core/src/workspace.rs`, `or workspace inspect`/`scan`), per-project runtime isolation that already refuses a command aimed at another instance (`check_project_preconditions` → `ProjectIdMismatch`/`ProjectInstanceMismatch`/revision conflict), and a fair job scheduler with per-owner fairness, priority ordering and `jobs_of_owner` (`docs/evidence/2026-11-17/job-scheduler-fairness.md`). What is missing is the GUI half — tabs, tab groups, drag between groups, restore-on-relaunch — and a GPU/memory budget in the scheduler |
 
 ## What is deliberately not claimed
 

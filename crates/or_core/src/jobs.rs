@@ -2,7 +2,7 @@ mod manager;
 
 pub use manager::{
     JobCancelError, JobCancelOutcome, JobContext, JobFailure, JobManager, JobManagerConfig,
-    JobManagerConfigError, JobProgress, JobSnapshot, JobSubmitError,
+    JobManagerConfigError, JobOwnerId, JobPriority, JobProgress, JobSnapshot, JobSubmitError,
 };
 
 /// How many media artifact jobs may run at once on this host.
