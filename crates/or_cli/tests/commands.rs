@@ -478,3 +478,136 @@ fn the_audit_names_the_clip_that_would_render_differently() {
     assert_eq!(differences[0]["clip_id"], clip_id.as_str());
     assert_eq!(differences[0]["kind"], "settings");
 }
+
+/// A reverb's own defaults and its extremes are all values a project may store.
+///
+/// The first version of `ReverbSettings::is_valid` wrote `<= 100` for three fields
+/// that are hundredths of a percent, so the DEFAULT was invalid and every write
+/// answered "operation arguments are invalid". No lane in `or_audio` could catch it,
+/// because they all build settings directly; this one goes through the verb.
+#[test]
+fn a_reverb_is_writable_at_its_defaults_and_at_the_edges_of_its_range() {
+    let directory = AuditScratch::new("reverb");
+    let project = directory.0.join("reverb.orproj");
+    json(&[
+        "project",
+        "create",
+        "--file",
+        project.to_str().unwrap(),
+        "--name",
+        "Reverb fixture",
+        "--json",
+    ]);
+    let media = directory.0.join("tone.wav");
+    write_audit_wav(&media, 1);
+    let track = json(&[
+        "timeline",
+        "add-track",
+        "--project",
+        project.to_str().unwrap(),
+        "--kind",
+        "audio",
+        "--json",
+    ]);
+    let track_id = track["command"]["change_set"]["changes"][0]["track_id"]
+        .as_str()
+        .expect("the added track's id")
+        .to_owned();
+    let added = json(&[
+        "media",
+        "add",
+        "--project",
+        project.to_str().unwrap(),
+        "--source",
+        media.to_str().unwrap(),
+        "--json",
+    ]);
+    let media_id = added["command"]["change_set"]["changes"][0]["item"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let clip = json(&[
+        "timeline",
+        "insert-clip",
+        "--project",
+        project.to_str().unwrap(),
+        "--track",
+        &track_id,
+        "--media",
+        &media_id,
+        "--at",
+        "0/1",
+        "--source-start",
+        "0/1",
+        "--duration",
+        "1/1",
+        "--json",
+    ]);
+    let clip_id = clip["clip_id"].as_str().unwrap().to_owned();
+
+    // The defaults, exactly as `ReverbSettings::DEFAULT` writes them. This is the
+    // case that failed: 2 000 hundredths is 20 %, not 2 %.
+    let defaulted = run(&[
+        "timeline",
+        "set-clip-audio",
+        "--project",
+        project.to_str().unwrap(),
+        "--clip",
+        &clip_id,
+        "--reverb-decay-ms",
+        "1200",
+        "--reverb-mix",
+        "2000",
+        "--reverb-size",
+        "5000",
+        "--reverb-damping",
+        "4000",
+        "--json",
+    ]);
+    assert!(
+        defaulted.status.success(),
+        "a reverb at its own defaults must be writable: {}",
+        String::from_utf8_lossy(&defaulted.stdout)
+    );
+
+    // The maximum of every amount, and the longest decay.
+    let extreme = run(&[
+        "timeline",
+        "set-clip-audio",
+        "--project",
+        project.to_str().unwrap(),
+        "--clip",
+        &clip_id,
+        "--reverb-decay-ms",
+        "10000",
+        "--reverb-mix",
+        "10000",
+        "--reverb-size",
+        "10000",
+        "--reverb-damping",
+        "10000",
+        "--json",
+    ]);
+    assert!(
+        extreme.status.success(),
+        "100 % on every amount must be writable: {}",
+        String::from_utf8_lossy(&extreme.stdout)
+    );
+
+    // And a decay past the engine's limit is refused rather than clamped.
+    let too_long = run(&[
+        "timeline",
+        "set-clip-audio",
+        "--project",
+        project.to_str().unwrap(),
+        "--clip",
+        &clip_id,
+        "--reverb-decay-ms",
+        "10001",
+        "--json",
+    ]);
+    assert!(
+        !too_long.status.success(),
+        "a decay longer than the engine generates must be refused"
+    );
+}

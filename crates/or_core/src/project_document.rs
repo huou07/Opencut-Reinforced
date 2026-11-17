@@ -6,9 +6,9 @@ use crate::{
     MAX_TIMELINE_MARKER_LABEL_BYTES, MAX_TIMELINE_MARKERS, MAX_TIMELINE_TRACKS, MarkerId, Mask,
     MasterBus, MediaId, MediaItem, MediaMetadata, MediaSourceRef, MediaStreamMetadata, Opacity,
     OtherStreamMetadata, ProjectId, ProjectRevision, ProjectTimeline, RationalRate, RationalTime,
-    SequenceCanvas, TimeRange, TimelineClip, TimelineMarker, TimelineTrack, ToneCurves, TrackId,
-    TrackKind, TrackState, Transform, TransitionReference, VideoStreamMetadata, VisualSettings,
-    VoiceEnhanceSettings,
+    ReverbSettings, SequenceCanvas, TimeRange, TimelineClip, TimelineMarker, TimelineTrack,
+    ToneCurves, TrackId, TrackKind, TrackState, Transform, TransitionReference,
+    VideoStreamMetadata, VisualSettings, VoiceEnhanceSettings,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
@@ -937,6 +937,8 @@ struct DurableAudioSettings {
     pan_automation: Option<KeyframeTrack>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     voice_enhance: Option<VoiceEnhanceSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reverb: Option<ReverbSettings>,
 }
 
 impl DurableClipSettings {
@@ -1023,6 +1025,7 @@ impl DurableAudioSettings {
             gain_automation: self.gain_automation,
             pan_automation: self.pan_automation,
             voice_enhance: self.voice_enhance,
+            reverb: self.reverb,
         }
     }
 }
@@ -1041,6 +1044,7 @@ impl From<&AudioSettings> for DurableAudioSettings {
             gain_automation: settings.gain_automation.clone(),
             pan_automation: settings.pan_automation.clone(),
             voice_enhance: settings.voice_enhance,
+            reverb: settings.reverb,
         }
     }
 }

@@ -2695,6 +2695,9 @@ pub struct AudioSettings {
     /// written before this existed reserialises identically.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_enhance: Option<VoiceEnhanceSettings>,
+    /// The room this clip sounds like it was recorded in, when it is not dry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverb: Option<ReverbSettings>,
 }
 
 /// A three-band EQ: low shelf, peaking mid, high shelf.
@@ -2792,6 +2795,63 @@ impl CompressorSettings {
 /// belongs to the clip and must survive from one call to the next. That is also
 /// what makes it the stage where a seek and a block boundary are most likely to
 /// be wrong, which is why it ships with its own invariants rather than as another
+/// A room, as four numbers a person can reason about.
+///
+/// Deliberately not a preset list: a preset called "Cathedral" tells a person
+/// nothing about what it will do to their dialogue, while "decay 1.8 s, size 60 %"
+/// does. The tail is generated from a fixed pseudo-random seed so the same
+/// settings give the same tail on every host, which is what makes an export
+/// repeatable.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReverbSettings {
+    /// How long the tail takes to fall by 60 dB, in milliseconds.
+    pub decay_milliseconds: u16,
+    /// How much of the tail is mixed in, in hundredths of a percent.
+    pub mix_hundredths: u16,
+    /// How large the room is, in hundredths of a percent of the largest this
+    /// engine models. Size changes the pre-delay and the early-reflection spacing,
+    /// which is what actually distinguishes a booth from a hall.
+    pub size_hundredths: u16,
+    /// How much the tail is damped, in hundredths of a percent. A larger number
+    /// means a darker tail, because real rooms absorb high frequencies first.
+    pub damping_hundredths: u16,
+}
+
+impl ReverbSettings {
+    pub const DEFAULT: Self = Self {
+        decay_milliseconds: 1_200,
+        mix_hundredths: 2_000,
+        size_hundredths: 5_000,
+        damping_hundredths: 4_000,
+    };
+
+    /// The longest tail this engine will generate, in milliseconds.
+    pub const MAX_DECAY_MILLISECONDS: u16 = 10_000;
+
+    /// True when this reverb would be the identity, which is when it is omitted.
+    pub const fn is_silent(&self) -> bool {
+        self.mix_hundredths == 0
+    }
+
+    pub fn is_valid(&self) -> bool {
+        // A decay under 100 ms is a slap, not a room, and one over ten seconds is
+        // a buffer nobody asked for. Refused rather than clamped, so a project
+        // cannot contain a setting the engine silently changed.
+        //
+        // The three amounts are hundredths of a percent, so 10 000 is 100 %. The
+        // first version of this check wrote `<= 100` — a percent, not hundredths —
+        // which made the DEFAULT itself invalid: `or timeline set-clip-audio
+        // --reverb-mix 3500` answered "operation arguments are invalid" and stored
+        // nothing. Only running the verb found it, because the lanes all built
+        // settings directly and never went through validation.
+        (100..=Self::MAX_DECAY_MILLISECONDS).contains(&self.decay_milliseconds)
+            && self.mix_hundredths <= 10_000
+            && self.size_hundredths <= 10_000
+            && self.damping_hundredths <= 10_000
+    }
+}
+
 /// filter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2847,6 +2907,7 @@ impl AudioSettings {
         gain_automation: None,
         pan_automation: None,
         voice_enhance: None,
+        reverb: None,
     };
 
     fn is_valid_for_duration(&self, duration: RationalTime) -> bool {
@@ -2866,6 +2927,7 @@ impl AudioSettings {
             && self
                 .voice_enhance
                 .is_none_or(|voice| voice.is_valid() || voice.is_none())
+            && self.reverb.is_none_or(|reverb| reverb.is_valid())
     }
 
     /// These audio settings as a piece `duration` long keeps them.

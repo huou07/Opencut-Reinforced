@@ -7,12 +7,13 @@ use or_core::{
     MarkerId, Mask, MaskShape, MediaId, MediaItem, MotionMaterializeRequest, Opacity,
     OperationError, ProjectFileMediaImportError, ProjectFileMediaRelinkError, ProjectFileSession,
     ProjectFileSessionError, QueryEnvelope, QueryResult, RationalRate, RationalTime,
-    RecoveryApplyOutcome, RecoveryConflictReason, RecoveryInspection, SequenceCanvas,
-    TextAlignment, TextBackground, TextColor, TextFormatting, TextVerticalAnchor, TextWeight,
-    TimelineClipState, TrackId, TrackKind, TrackState, TranscriptionRequest, TranscriptionResponse,
-    TransitionKind, TransitionReference, VisualSettings, VoiceEnhanceSettings,
-    apply_project_recovery, command_catalog, discard_project_recovery, encode_caption_file,
-    inspect_project_recovery, parse_caption_file, prepare_media_import, query_catalog,
+    RecoveryApplyOutcome, RecoveryConflictReason, RecoveryInspection, ReverbSettings,
+    SequenceCanvas, TextAlignment, TextBackground, TextColor, TextFormatting, TextVerticalAnchor,
+    TextWeight, TimelineClipState, TrackId, TrackKind, TrackState, TranscriptionRequest,
+    TranscriptionResponse, TransitionKind, TransitionReference, VisualSettings,
+    VoiceEnhanceSettings, apply_project_recovery, command_catalog, discard_project_recovery,
+    encode_caption_file, inspect_project_recovery, parse_caption_file, prepare_media_import,
+    query_catalog,
 };
 use or_ipc::{
     ApplicationSuccess, DescribeResponse, IpcErrorCode, IpcProtocolError, LocalIpcClient,
@@ -4236,12 +4237,17 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--echo-feedback",
                     "--echo-mix",
                     "--echo-damping-hz",
+                    "--reverb-decay-ms",
+                    "--reverb-mix",
+                    "--reverb-size",
+                    "--reverb-damping",
                     "--gain-curve",
                     "--pan-curve",
                 ],
                 // `--clear-*` take no value: they name a stage to remove.
                 &[
                     "--clear-voice-enhance",
+                    "--clear-reverb",
                     "--clear-eq",
                     "--clear-compressor",
                     "--clear-echo",
@@ -4395,6 +4401,34 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 // Nothing engaged is no stage: storing one would make every clip
                 // pay for four notches and two detectors that do nothing.
                 audio.voice_enhance = if voice.is_none() { None } else { Some(voice) };
+            }
+            if options.flag("--clear-reverb") {
+                audio.reverb = None;
+            } else if options.value("--reverb-decay-ms").is_some()
+                || options.value("--reverb-mix").is_some()
+                || options.value("--reverb-size").is_some()
+                || options.value("--reverb-damping").is_some()
+            {
+                let mut reverb = audio.reverb.unwrap_or(ReverbSettings::DEFAULT);
+                if let Some(value) = optional_u16(&options, "--reverb-decay-ms", json)? {
+                    reverb.decay_milliseconds = value;
+                }
+                if let Some(value) = optional_u16(&options, "--reverb-mix", json)? {
+                    reverb.mix_hundredths = value;
+                }
+                if let Some(value) = optional_u16(&options, "--reverb-size", json)? {
+                    reverb.size_hundredths = value;
+                }
+                if let Some(value) = optional_u16(&options, "--reverb-damping", json)? {
+                    reverb.damping_hundredths = value;
+                }
+                // A partial write never resets the fields it did not name, and a
+                // mix of nothing is no stage at all.
+                audio.reverb = if reverb.is_silent() {
+                    None
+                } else {
+                    Some(reverb)
+                };
             }
             if options.flag("--clear-gain-curve") {
                 audio.gain_automation = None;

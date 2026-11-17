@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use or_core::{
     AudioSettings, CompressorSettings, EchoSettings, EqSettings, MAX_AUDIO_GAIN_MILLIDECIBELS,
     MAX_NOISE_REDUCTION_DECIBELS, MIN_AUDIO_GAIN_MILLIDECIBELS, RationalRate, RationalTime,
-    TimeError, VoiceEnhanceSettings,
+    ReverbSettings, TimeError, VoiceEnhanceSettings,
 };
 use or_runtime::{CancellationToken, RenderSnapshot};
 
@@ -2113,6 +2113,188 @@ impl Limiter {
 /// The line is allocated once, at the longest delay the model accepts, so a
 /// person moving the delay slider never causes an allocation in the audio
 /// callback. A shorter delay simply reads from further along the same buffer.
+/// The comb delays a room is built from, at the engine rate.
+///
+/// Four mutually prime lengths, so the combs do not reinforce each other into a
+/// ringing pitch — the failure that makes a cheap reverb sound like a metal pipe.
+/// The room size SCALES them rather than selecting a different set, so there is one
+/// room model instead of five that could drift apart.
+const REVERB_COMB_SAMPLES: [usize; 4] = [1_557, 1_613, 1_691, 1_777];
+
+/// The allpass delays that smear the combs into a tail.
+const REVERB_ALLPASS_SAMPLES: [usize; 2] = [225, 556];
+
+/// The longest pre-delay the engine generates.
+const MAX_REVERB_PREDELAY_SAMPLES: usize = 4_800;
+
+/// A room: four damped combs in parallel, then two allpasses in series.
+///
+/// The topology is the classic Schroeder–Moorer one, chosen because every stage
+/// has a meaning a person can reason about: the comb delays and the decay time set
+/// the tail length, the damping darkens what circulates, the size scales the delays
+/// and the pre-delay, and the allpasses scatter what the combs produce so it is not
+/// four audible echoes.
+///
+/// State is per instance, so a clip's tail continues across render blocks, and every
+/// buffer is allocated once at its maximum: a reverb that reallocated while a person
+/// dragged the size slider would click.
+#[derive(Clone, Debug)]
+pub struct Reverb {
+    predelay: [Vec<f32>; 2],
+    predelay_cursor: usize,
+    combs: [[Vec<f32>; 4]; 2],
+    comb_cursor: [usize; 4],
+    comb_damped: [[f32; 4]; 2],
+    allpasses: [[Vec<f32>; 2]; 2],
+    allpass_cursor: [usize; 2],
+    applied: Option<ReverbSettings>,
+    comb_delays: [usize; 4],
+    allpass_delays: [usize; 2],
+    predelay_samples: usize,
+    comb_feedback: [f32; 4],
+    damping: f32,
+}
+
+impl Default for Reverb {
+    fn default() -> Self {
+        Self {
+            predelay: [
+                vec![0.0; MAX_REVERB_PREDELAY_SAMPLES],
+                vec![0.0; MAX_REVERB_PREDELAY_SAMPLES],
+            ],
+            predelay_cursor: 0,
+            combs: [
+                [
+                    vec![0.0; REVERB_COMB_SAMPLES[0] * 2],
+                    vec![0.0; REVERB_COMB_SAMPLES[1] * 2],
+                    vec![0.0; REVERB_COMB_SAMPLES[2] * 2],
+                    vec![0.0; REVERB_COMB_SAMPLES[3] * 2],
+                ],
+                [
+                    vec![0.0; REVERB_COMB_SAMPLES[0] * 2],
+                    vec![0.0; REVERB_COMB_SAMPLES[1] * 2],
+                    vec![0.0; REVERB_COMB_SAMPLES[2] * 2],
+                    vec![0.0; REVERB_COMB_SAMPLES[3] * 2],
+                ],
+            ],
+            comb_cursor: [0; 4],
+            comb_damped: [[0.0; 4]; 2],
+            allpasses: [
+                [
+                    vec![0.0; REVERB_ALLPASS_SAMPLES[0] * 2],
+                    vec![0.0; REVERB_ALLPASS_SAMPLES[1] * 2],
+                ],
+                [
+                    vec![0.0; REVERB_ALLPASS_SAMPLES[0] * 2],
+                    vec![0.0; REVERB_ALLPASS_SAMPLES[1] * 2],
+                ],
+            ],
+            allpass_cursor: [0; 2],
+            applied: None,
+            // Coherent before `process` is ever called: the defaults, not a
+            // degenerate zero-delay room.
+            comb_delays: REVERB_COMB_SAMPLES,
+            allpass_delays: REVERB_ALLPASS_SAMPLES,
+            predelay_samples: 0,
+            comb_feedback: [0.5; 4],
+            damping: 0.2,
+        }
+    }
+}
+
+impl Reverb {
+    /// Recomputes the room when its settings changed.
+    ///
+    /// Skipped when nothing changed, because this runs per block and a block can be
+    /// 1 024 frames.
+    fn configure(&mut self, settings: &ReverbSettings) {
+        if self.applied == Some(*settings) {
+            return;
+        }
+        let size = f32::from(settings.size_hundredths) / 100.0;
+        // A small room never scales a delay below half, so a booth is still a room
+        // and not a comb filter.
+        let scale = 0.5 + size * 1.5;
+        for (comb, base) in REVERB_COMB_SAMPLES.iter().enumerate() {
+            let delay = (*base as f32 * scale) as usize;
+            self.comb_delays[comb] = delay.clamp(8, REVERB_COMB_SAMPLES[comb] * 2);
+        }
+        for (stage, base) in REVERB_ALLPASS_SAMPLES.iter().enumerate() {
+            let delay = (*base as f32 * scale) as usize;
+            self.allpass_delays[stage] = delay.clamp(4, REVERB_ALLPASS_SAMPLES[stage] * 2);
+        }
+        let predelay = (8.0 + size * 62.0) * ENGINE_SAMPLE_RATE / 1_000.0;
+        self.predelay_samples = (predelay as usize).clamp(1, MAX_REVERB_PREDELAY_SAMPLES - 1);
+
+        // A comb's feedback IS its decay: falling 60 dB over the stated time means
+        // each repeat, one delay long, loses `3 * delay / decay` dB.
+        let decay_samples = f32::from(settings.decay_milliseconds) * ENGINE_SAMPLE_RATE / 1_000.0;
+        for comb in 0..self.comb_delays.len() {
+            let delay = self.comb_delays[comb] as f32;
+            let feedback = 10f32.powf(-3.0 * delay / decay_samples.max(1.0));
+            self.comb_feedback[comb] = feedback.clamp(0.0, 0.98);
+        }
+        let damping = f32::from(settings.damping_hundredths) / 100.0;
+        self.damping = (damping * 0.9).clamp(0.0, 0.95);
+        self.applied = Some(*settings);
+    }
+
+    /// Mixes a room into `samples` at its settings.
+    ///
+    /// A send and return, like the echo: the dry signal passes through unchanged and
+    /// the wet is added, so a person hears their words at the volume they set with
+    /// the tail behind them rather than a quieter, washed version of them.
+    pub fn process(&mut self, samples: &mut [f32], settings: &ReverbSettings) {
+        if settings.is_silent() {
+            return;
+        }
+        self.configure(settings);
+        let mix = f32::from(settings.mix_hundredths) / 10_000.0;
+        for stereo in samples.as_chunks_mut::<2>().0 {
+            for (channel, sample) in stereo.iter_mut().enumerate() {
+                let dry = *sample;
+                let read = (self.predelay_cursor + MAX_REVERB_PREDELAY_SAMPLES
+                    - self.predelay_samples)
+                    % MAX_REVERB_PREDELAY_SAMPLES;
+                let delayed = self.predelay[channel][read];
+                self.predelay[channel][self.predelay_cursor] = dry;
+
+                let mut wet = 0.0;
+                for comb in 0..4 {
+                    let delay = self.comb_delays[comb];
+                    let cursor = self.comb_cursor[comb] % delay;
+                    let out = self.combs[channel][comb][cursor];
+                    // Damp inside the loop, so every pass loses a little more high
+                    // end than the one before it.
+                    let damped =
+                        out * (1.0 - self.damping) + self.comb_damped[channel][comb] * self.damping;
+                    self.comb_damped[channel][comb] = damped;
+                    self.combs[channel][comb][cursor] =
+                        delayed * 0.25 + damped * self.comb_feedback[comb];
+                    wet += out;
+                }
+                wet *= 0.25;
+                for stage in 0..2 {
+                    let delay = self.allpass_delays[stage];
+                    let cursor = self.allpass_cursor[stage] % delay;
+                    let out = self.allpasses[channel][stage][cursor];
+                    let input = wet + out * 0.5;
+                    self.allpasses[channel][stage][cursor] = input;
+                    wet = out - input * 0.5;
+                }
+                *sample = dry + wet * mix;
+            }
+            self.predelay_cursor = (self.predelay_cursor + 1) % MAX_REVERB_PREDELAY_SAMPLES;
+            for cursor in self.comb_cursor.iter_mut() {
+                *cursor = cursor.wrapping_add(1);
+            }
+            for cursor in self.allpass_cursor.iter_mut() {
+                *cursor = cursor.wrapping_add(1);
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Echo {
     /// The delay line for each channel, always `MAX_ECHO_FRAMES` long.
@@ -2218,6 +2400,7 @@ pub struct ClipDsp {
     equalizer: Equalizer,
     compressor: Compressor,
     echo: Echo,
+    reverb: Reverb,
 }
 
 impl ClipDsp {
@@ -2245,11 +2428,17 @@ impl ClipDsp {
         if let Some(compressor) = settings.compressor.as_ref() {
             self.compressor.process(samples, compressor);
         }
-        // A time effect goes last, after everything that shapes the dry signal:
-        // an echo of a compressed voice is what a person hears in a room, while a
+        // Time effects go last, after everything that shapes the dry signal: an
+        // echo of a compressed voice is what a person hears in a room, while a
         // compressor after an echo would ride the repeats rather than the words.
         if let Some(echo) = settings.echo.as_ref() {
             self.echo.process(samples, echo);
+        }
+        // The room is the outermost thing a listener hears, so it runs after the
+        // echo: a repeat that never reaches the room would sound pasted on, while a
+        // room that then gets echoed is what a delay send in a real mix does.
+        if let Some(reverb) = settings.reverb.as_ref() {
+            self.reverb.process(samples, reverb);
         }
     }
 }
@@ -3106,5 +3295,234 @@ mod voice_enhance_tests {
             "20% must leave more of the sibilance than 100%: {gentle} vs {firm}"
         );
         assert!(light > 0.0, "the hum notch must not produce silence");
+    }
+}
+
+#[cfg(test)]
+mod reverb_tests {
+    use super::*;
+
+    fn tone(seconds: f32, frequency: f32, amplitude: f32) -> Vec<f32> {
+        let frames = (seconds * ENGINE_SAMPLE_RATE) as usize;
+        let mut samples = Vec::with_capacity(frames * 2);
+        for frame in 0..frames {
+            let phase = (frame as f32 / ENGINE_SAMPLE_RATE) * frequency * std::f32::consts::TAU;
+            let value = phase.sin() * amplitude;
+            samples.push(value);
+            samples.push(value);
+        }
+        samples
+    }
+
+    /// Plays `samples` through a fresh reverb and returns the output's tail.
+    fn reverbed(samples: &[f32], settings: ReverbSettings) -> Vec<f32> {
+        let mut output = samples.to_vec();
+        let mut reverb = Reverb::default();
+        reverb.process(&mut output, &settings);
+        output
+    }
+
+    fn rms(samples: &[f32]) -> f32 {
+        if samples.is_empty() {
+            return 0.0;
+        }
+        let sum: f32 = samples.chunks(2).map(|stereo| stereo[0] * stereo[0]).sum();
+        (sum / samples.chunks(2).count() as f32).sqrt()
+    }
+
+    #[test]
+    fn a_silent_reverb_is_the_identity() {
+        let settings = ReverbSettings {
+            mix_hundredths: 0,
+            ..ReverbSettings::DEFAULT
+        };
+        let signal = tone(0.2, 300.0, 0.4);
+        let output = reverbed(&signal, settings);
+        assert_eq!(output, signal);
+    }
+
+    /// The tail has to outlive the sound that caused it.
+    ///
+    /// This is the whole claim a reverb makes. A "reverb" that only changed the
+    /// signal while it was sounding would be an EQ with extra steps, and a lane that
+    /// merely compared the output to the input would pass for that.
+    #[test]
+    fn a_room_leaves_a_tail_after_the_sound_stops() {
+        let settings = ReverbSettings {
+            decay_milliseconds: 1_500,
+            mix_hundredths: 5_000,
+            size_hundredths: 6_000,
+            damping_hundredths: 3_000,
+        };
+        // A short burst, then silence long enough to hear the tail.
+        let mut signal = tone(0.25, 400.0, 0.4);
+        signal.extend(std::iter::repeat_n(
+            0.0_f32,
+            (ENGINE_SAMPLE_RATE * 4.0) as usize,
+        ));
+        let output = reverbed(&signal, settings);
+
+        let dry_silence = &signal[(ENGINE_SAMPLE_RATE as usize * 2 / 2)..];
+        let tail = &output[(ENGINE_SAMPLE_RATE as usize * 2 / 2)..];
+        assert!(
+            rms(dry_silence) == 0.0,
+            "the input must be silent after the burst, or the lane proves nothing"
+        );
+        assert!(
+            rms(tail) > 0.0005,
+            "the room must still be sounding after the burst, got {}",
+            rms(tail)
+        );
+    }
+
+    /// A longer decay leaves a louder tail at the same moment.
+    #[test]
+    fn the_decay_time_controls_how_long_the_tail_lasts() {
+        let burst = || {
+            let mut signal = tone(0.25, 400.0, 0.4);
+            signal.extend(std::iter::repeat_n(
+                0.0_f32,
+                (ENGINE_SAMPLE_RATE * 4.0) as usize,
+            ));
+            signal
+        };
+        let short = reverbed(
+            &burst(),
+            ReverbSettings {
+                decay_milliseconds: 300,
+                mix_hundredths: 5_000,
+                ..ReverbSettings::DEFAULT
+            },
+        );
+        let long = reverbed(
+            &burst(),
+            ReverbSettings {
+                decay_milliseconds: 3_000,
+                mix_hundredths: 5_000,
+                ..ReverbSettings::DEFAULT
+            },
+        );
+        // Look at the last quarter, where a short room has already died away.
+        let start = short.len() / 2 + short.len() / 4;
+        assert!(
+            rms(&long[start..]) > rms(&short[start..]) * 2.0,
+            "a 3 s room must still be louder than a 0.3 s room late in the tail: {} vs {}",
+            rms(&long[start..]),
+            rms(&short[start..])
+        );
+    }
+
+    /// The dry signal keeps its level: this is a send, not a crossfade.
+    #[test]
+    fn the_dry_signal_is_not_turned_down_by_the_room() {
+        let signal = tone(0.3, 350.0, 0.3);
+        let output = reverbed(
+            &signal,
+            ReverbSettings {
+                mix_hundredths: 3_000,
+                ..ReverbSettings::DEFAULT
+            },
+        );
+        let first = ENGINE_SAMPLE_RATE as usize / 10 * 2;
+        let dry = rms(&signal[..first]);
+        let wet = rms(&output[..first]);
+        assert!(
+            wet >= dry * 0.95,
+            "the dry signal must survive a send: {dry} became {wet}"
+        );
+    }
+
+    /// A room sends the same signal to both channels, so the image does not shift.
+    ///
+    /// A reverb with independent channels per side decorrelates a centred sound and
+    /// makes it wander; the feedback state has to be mirrored, not independent.
+    #[test]
+    fn a_centred_sound_stays_centred() {
+        let signal = tone(0.2, 300.0, 0.4);
+        let output = reverbed(&signal, ReverbSettings::DEFAULT);
+        for stereo in output.as_chunks::<2>().0 {
+            assert!(
+                (stereo[0] - stereo[1]).abs() < 1e-6,
+                "a centred input must stay centred: {} vs {}",
+                stereo[0],
+                stereo[1]
+            );
+        }
+    }
+
+    /// A person's reverb reaches the audio through `ClipDsp`, not through `Reverb`.
+    ///
+    /// Every lane above builds a `Reverb` and calls it directly, so all of them pass
+    /// with the stage deleted from `ClipDsp` — the settings would be saved, shown and
+    /// never heard. This lane goes through the type the preview and the export
+    /// actually use, which is the only path that proves a person can reach it.
+    #[test]
+    fn a_reverb_reaches_the_mix_through_the_clip_chain() {
+        let settings = AudioSettings {
+            reverb: Some(ReverbSettings {
+                decay_milliseconds: 1_500,
+                mix_hundredths: 5_000,
+                ..ReverbSettings::DEFAULT
+            }),
+            ..AudioSettings::DEFAULT
+        };
+        let mut signal = tone(0.25, 400.0, 0.4);
+        signal.extend(std::iter::repeat_n(
+            0.0_f32,
+            (ENGINE_SAMPLE_RATE * 4.0) as usize,
+        ));
+        // Measured one second in: the burst ends at 0.25 s, so this is 0.75 s later,
+        // where a 1.5 s room must still be audible.
+        let tail_start = (ENGINE_SAMPLE_RATE * 2.0) as usize;
+        let dry_tail = rms(&signal[tail_start..]);
+
+        let mut through_chain = signal.clone();
+        let mut dsp = ClipDsp::default();
+        dsp.process(&mut through_chain, &settings);
+        let wet_tail = rms(&through_chain[tail_start..]);
+
+        assert_eq!(dry_tail, 0.0, "the input's tail must be silent");
+        assert!(
+            wet_tail > 1e-5,
+            "a reverb set on a clip must be heard after the sound stops, got {wet_tail}"
+        );
+
+        // And a clip with no reverb must be untouched, so the stage cannot be
+        // applying itself unconditionally.
+        let mut dry = signal.clone();
+        ClipDsp::default().process(&mut dry, &AudioSettings::DEFAULT);
+        assert_eq!(
+            rms(&dry[tail_start..]),
+            0.0,
+            "a clip with no reverb must stay dry"
+        );
+    }
+
+    /// A reverb must not ring forever, and must not exceed unity on its own.
+    #[test]
+    fn a_loud_burst_does_not_run_away() {
+        let settings = ReverbSettings {
+            decay_milliseconds: 8_000,
+            mix_hundredths: 10_000,
+            size_hundredths: 100,
+            damping_hundredths: 0,
+        };
+        let mut signal = tone(0.5, 100.0, 1.0);
+        signal.extend(std::iter::repeat_n(
+            0.0_f32,
+            (ENGINE_SAMPLE_RATE * 16.0) as usize,
+        ));
+        let output = reverbed(&signal, settings);
+        let peak = output
+            .iter()
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+        assert!(
+            peak.is_finite(),
+            "a long decay must not produce a non-finite sample"
+        );
+        assert!(
+            peak < 4.0,
+            "a long decay on a full-scale burst must stay bounded, peaked at {peak}"
+        );
     }
 }
