@@ -1,0 +1,79 @@
+# Three hosts, one revision, measured
+
+Date: 2026-11-18. Revision: `9a44727f` on macOS, `e4ce09c9` on Debian and Windows
+(the last two differ only by this commit and its parent, which are documentation).
+Branch `main`, nothing pushed — the mission is local only.
+
+This page exists because "the gate is green" has been claimed from one host before,
+and the difference between hosts is exactly where a defect lives. Every number
+below was read from that host's own runner output, not carried over.
+
+## The gate
+
+| lane | macOS (M5) | Debian (i5-13500T) | Windows (Core 5 120U) |
+|---|---|---|---|
+| `cargo test --workspace` | 60 binaries, **0 failed** | 60 binaries, **0 failed** | 60 binaries, **0 failed** (`RESULT exit=0`) |
+| `flutter test --no-pub` | **694 passed, 0 skipped** | **689 passed, 5 skipped** | **688 passed, 6 skipped** |
+| `flutter analyze --no-pub` | clean | clean | clean |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 errors | not run | not run |
+| `cargo fmt --all -- --check` | clean | not run | not run |
+| `scripts/check-repo.sh` | PASS (1 318 files) | PASS (1 316) | not run |
+| `check_doc_links.py` | PASS 334 | PASS 333 | not run |
+| `check_doc_routing.py` | PASS 282 | PASS 281 | not run |
+
+The smaller documentation counts on the other hosts are this page and the handoff
+edit that came after the sync — not missing files.
+
+The Flutter difference is the honest one: **9 lanes skip on Debian and Windows**
+that run on macOS, all `Platform.isMacOS`/`isWindows`/`isLinux` branches. They are
+not lost tests and the count is stable across the last three rounds.
+
+## Two failures that were not defects
+
+Both cost real time and both look like a broken tree:
+
+**Debian reported a licence failure.** `scripts/check-repo.sh` →
+`licence_audit.py` → `FileNotFoundError: 'cargo'`. The audit shells out to
+`cargo metadata`; without `$HOME/.cargo/bin` on `PATH` it cannot, and it reports
+the missing metadata as "a third-party crate is outside the licence allowlist".
+The message names the wrong cause. With `PATH` set the gate passes 1 316 files.
+
+**Windows failed to build native assets.** `flutter test` answered
+`Building native assets failed`, and the log underneath said
+`couldn't read …\frb_native_assets_40df2e1b\196c15e30a\target\…\libsqlite3-sys-…\out\bindgen.rs:
+The system cannot find the file specified`. A `%TEMP%\frb_native_assets_*`
+directory from an earlier run had survived while its generated bindgen output had
+not. Removing those directories fixed it. This is the stale-artefact trap the
+handoff already names; it is recorded here with the exact path because the next
+session will hit it again.
+
+## Two real defects the second and third host found
+
+Neither was visible on macOS, and both were mine:
+
+1. **`mcp.rs` wrote `/tmp/`** — `40f9fe4b`. Two destinations in the MCP lane were
+   `"/tmp/or-captions-test.vtt"` and `"/tmp/or-export-test.mp4"`. Both are absolute
+   on Unix and **relative on Windows**, so the verb answered
+   `INVALID_ARGUMENTS: --destination must be an absolute path` and the lane failed
+   for a reason unrelated to what it tests. Fixed by taking the path from the
+   test's own scratch directory.
+2. **A fake FFmpeg helper was a `/bin/sh` script** — `e4ce09c9`. The export-formats
+   lane points `OR_FFMPEG_PATH` at a shell script that answers with a known
+   listing; Windows cannot execute one as a program, so the verb correctly
+   reported "the helper could not be run" and the lane failed. It is now
+   `#[cfg(unix)]` with the reason written in the source, rather than replaced by a
+   `.bat` fake that would test a path the product never takes.
+
+## What is still not verified on all three hosts
+
+- **No GUI journey ran** in this round on any host. Every UI claim in this range is
+  widget-lane verified; the acceptance journeys (`scripts/acceptance_*.py`) were
+  not driven.
+- **Performance was measured on macOS only** — the MotionScene numbers
+  (`motion-render-profile.md`), the export throughput rows
+  (`wav-stem-export.md`, `png-sequence-export.md`) and the encode ladder all come
+  from the M5. The Debian and Windows hosts carry the documented budgets from
+  earlier rounds, which this round did not re-measure.
+- **Windows `check-repo.sh` was not run.** Its shell is `cmd.exe` and the gate is a
+  bash script; the Linux and macOS runs plus the Rust and Flutter suites on Windows
+  are what that host contributes here.
