@@ -9,7 +9,7 @@ claimed without verification**, and **the next slice**, in that order.
 | fact | value |
 |---|---|
 | branch | `main`, nothing pushed — **local only** (no push, PR, tag or release is authorised) |
-| revision | `9cbcd2be` on all three hosts |
+| revision | `9cbcd2be` on all three hosts as of the pause; **`2aecb8a4` on macOS now**, Debian and Windows still at `9cbcd2be` — see "Since the pause" below |
 | working tree | clean on macOS and Debian; Windows carries only its pre-existing untracked `.cargo/` |
 | commits since `bd5fd2c2` | 283 |
 | version | `0.1.31` (`Cargo.toml` + `apps/or_app/pubspec.yaml`) |
@@ -32,6 +32,45 @@ result:` lines:
 
 The per-host differences are `#[cfg]` and platform skips, not lost tests; the exact
 sets are in `docs/reference/testing.md`.
+
+## Since the pause: nineteen commits, macOS only
+
+A later session continued on macOS. Every commit below is local, on `main`, with
+the full gate green **on macOS**; Debian and Windows have not been synced or
+re-measured, so treating this list as a three-host state would be wrong.
+
+| commit | what it changed | evidence |
+|---|---|---|
+| `3077facf` | MotionScene rasteriser: 7.2x per frame (209 ms → 29 ms), the ink path no longer walks every pixel | `motion-render-profile.md` |
+| `1341cd2f` | an effect's bounds declared once as data instead of four tables that could disagree | `one-bounds-table.md` |
+| `b99cc241` | `workspace.json`: groups, projects, branches, four validated rules, `inspect`/`scan` | `workspace-manifest.md` |
+| `3f732ea5` | MCP went 39 tools → 3, because the CLI already covered the rest | `mcp-dedup.md` |
+| `52d2d33e` | the file format stopped sharing a type with the renderer (`DurableClipSettings`) | `durable-clip-settings.md` |
+| `2beb8b69` | a job says whose work it is; the queue is owned, prioritised and fair | `job-scheduler-fairness.md` |
+| `11967fb9` | four creative transitions, and a kind now declares how it arrives | `creative-transitions.md` |
+| `6af048cc` | a real dBTP meter; the "3 dB gap" on record was an upmix | `true-peak.md` |
+| `a52f63df` | `workspace group`/`add`/`fork`, and a fork takes a fresh identity | `workspace-branches.md` |
+| `076cc6e0` | hum/de-ess/de-reverb as one voice stage | `voice-enhance.md` |
+| `2df3c8b2` | `or export formats` asks the shipped FFmpeg what it can write | `export-runtime-audit.md` |
+| `557729e4` | the voice stage reaches the inspector | `voice-enhance.md` |
+| `528373b6` | shadow lift as a gamma and highlight recovery as a soft knee | `shadow-highlight.md` |
+| `7b1e75cb` | the inspector read two fields it never registered (28 widget lanes were failing) | `shadow-highlight.md` |
+| `b0123ff6` | an audio-only WAV stem: 1.035 s where MP4 takes 66.2 s | `wav-stem-export.md` |
+| `d1a56ab5` | an "Audio only" choice in the dialog, which drops the rows a stem cannot use | `wav-stem-export.md` |
+| `ab465e24` | a dialog about to write a WAV says "Export audio" | `wav-stem-export.md` |
+| `2aecb8a4` | a PNG image sequence: 18 000 numbered RGBA frames, folder publication | `png-sequence-export.md` |
+
+Two rows are worth reading before anything else, because each is a gate that was
+green while a defect existed:
+
+- `7b1e75cb` — `flutter analyze` reported "No issues found!" while the inspector
+  threw a null-check error on every build. The lasting fix is
+  `apps/or_app/test/inspector_field_registry_test.dart`.
+- `2aecb8a4` — a lane asserted a directory was absent, which was true for a reason
+  unrelated to what it claimed. It stayed green with its own cleanup deleted.
+
+Priority rows 1, 4, 7 and the "true peak" gap from the table below have all moved;
+the table is annotated where that happened.
 
 ## What the round that was paused had just finished
 
@@ -84,19 +123,23 @@ and larger:
 
 ## Priorities the matrix still puts first
 
-From `docs/reference/capability-matrix.md` (21 rows still `MISSING`, 2 `PARTIAL`,
-1 `BLOCKED`):
+From `docs/reference/capability-matrix.md` as it stood at the pause (21 rows
+`MISSING`, 2 `PARTIAL`, 1 `BLOCKED`). Rows marked with a commit below have moved
+since; the class column says which, and the matrix itself is the live list.
 
 | # | Item | Class | The next concrete step |
 |---|---|---|---|
-| 1 | Typed effect graph with scope and versioning | MISSING | `TimelineClipV6.settings` is typed as the **live** `ClipSettings`, so a renamed field breaks every stored project with no migration path. Needs a pinned snapshot type per schema version. This is the largest structural debt in the tree. |
+| 1 | Typed effect graph with scope and versioning | **PARTIAL** (`1341cd2f`, `52d2d33e`) | the file format now has its own mirror type (`DurableClipSettings`) that the compiler holds against the live one, and an effect's bounds are declared once as data. **Still missing:** a mirror is not a ledger — effect parameters are still per-variant struct fields, and a render does not pin its own settings snapshot. |
 | 2 | Adjustment layers: per-pixel matte export | PARTIAL | the layer split and the grade work; a mask confining the grade and an alpha channel in the delivered file do not |
 | 3 | Audio graph: buses, routing, reverb | PARTIAL | clip DSP, track gain/pan, ducking, metering, automation and echo are done; **named buses with their own effects**, routing, and reverb/chorus/pitch are not |
-| 4 | Transition library families | PARTIAL | ten kinds ship; whip pan, light leak, film burn, morph and image-mask wipes do not |
+| 4 | Transition library families | PARTIAL (`11967fb9`) | **fourteen** kinds now ship — whip pan, light leak, film burn and morph arrived. Image-mask wipes still need an authored matte. |
 | 5 | Code-to-video adapters + linked composition | PARTIAL | first pillar of the mission; only rendered-media import exists |
 | 6 | Asset library with licences | MISSING | needed before shipping content |
-| 7 | True-peak metering, spectrum analyser | MISSING | see above; the spectrum needs an FFT and a panel |
+| 7 | True-peak metering, spectrum analyser | **true peak done** (`6af048cc`); spectrum still MISSING | dBTP by 4x BS.1770-4 oversampling, verified against `ffmpeg ebur128`; the spectrum needs an FFT and a panel |
 | 8 | BeautifulRust ten-domain review | — | a review pass over the ten audited module areas still has not happened at any revision |
+| 9 | Multi-project workspace: tabs, groups, branches, scheduler | PARTIAL (`b99cc241`, `a52f63df`, `2beb8b69`) | the manifest, the verbs, per-project runtime isolation and a fair owned scheduler exist. **Missing: the GUI half** (tabs, drag between groups, restore on relaunch) and a GPU/memory budget. |
+| 10 | Export: audio-only and image sequence | **done** (`b0123ff6`, `2aecb8a4`) | a stem renders no frame (1.0 s vs 66 s); a PNG sequence writes 18 000 RGBA frames in 72 s. **Still missing:** TIFF/EXR (not in the pinned build) and a dialog entry for the sequence. |
+| 11 | Typed voice enhancement | **done** (`076cc6e0`, `557729e4`) | hum/de-ess/de-reverb as one stage, CLI + file + inspector. **No learned model**: DeepFilterNet/RNNoise remain candidates with unverified weight licences. |
 
 Also named but unstarted: nested sequences, group/link A/V, corner pin/perspective,
 motion tracking, temporal motion blur, stylize effects, user shader authoring, Rive,
