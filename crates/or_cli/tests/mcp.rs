@@ -306,7 +306,7 @@ fn mcp_lists_tools_and_edits_the_live_project() {
             "--format",
             "vtt",
             "--out",
-            "/tmp/or-captions-test.vtt",
+            directory.0.join("captions.vtt").to_str().unwrap(),
         ]))
         .unwrap_err();
     assert!(error.contains("CAPTION_TRACK_EMPTY"), "{error}");
@@ -316,7 +316,7 @@ fn mcp_lists_tools_and_edits_the_live_project() {
             "export",
             "start",
             "--destination",
-            "/tmp/or-export-test.mp4",
+            directory.0.join("export.mp4").to_str().unwrap(),
         ]))
         .unwrap_err();
     assert!(error.contains("EXPORT_RUNTIME_UNAVAILABLE"), "{error}");
