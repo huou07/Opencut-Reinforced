@@ -126,6 +126,9 @@ construction rather than by coincidence.
 | gate | result |
 |---|---|
 | `cargo test --workspace` (macOS) | **1 259 passed / 0 failed / 35 ignored** |
+| `or_render --test blur_variants`, Debian | 5 passed |
+| journey `spin-zoom-blur`, Debian | **PASS** (29 steps) |
+| journey `spin-zoom-blur`, Windows | **PASS** (29 steps, interactive session via `schtasks /run /tn OrSpin`) |
 | `or_render --test blur_variants` | 5 passed |
 | `or_core --lib` | 522 passed |
 | `flutter test` | **683 / 683** |
@@ -135,8 +138,8 @@ construction rather than by coincidence.
 
 ## Limits
 
-- **The journey ran on macOS only.** Debian and Windows have the lanes and the
-  widget tests, not the journey; that is stated rather than implied.
+- **The journey ran on all three hosts** — macOS, Debian and Windows (the Windows
+  run in the interactive desktop session, not over SSH).
 - **No export measurement of the two new kernels.** The lanes measure pixels
   through `process_visual_rgba`, which is the same function an export calls, but no
   delivered file was decoded for this round. The directional streak has one from
