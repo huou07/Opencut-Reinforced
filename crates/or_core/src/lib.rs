@@ -28,6 +28,7 @@ mod timeline;
 mod tone_curve;
 mod tool_provenance;
 mod workspace;
+mod workspace_session;
 
 pub use application::{
     ApplicationRequest, ApplicationResponse, CURRENT_TRANSACTION_SCHEMA_VERSION, ChangeSet,
@@ -170,6 +171,11 @@ pub use workspace::{
     MAX_WORKSPACE_NAME_BYTES, MAX_WORKSPACE_PATH_BYTES, MAX_WORKSPACE_PROJECTS,
     ProjectBranchOrigin, WORKSPACE_MANIFEST_FILE_NAME, Workspace, WorkspaceError, WorkspaceFinding,
     WorkspaceGroup, WorkspaceId, WorkspaceProject, load_workspace, save_workspace, scan_workspace,
+};
+pub use workspace_session::{
+    CURRENT_SESSION_SCHEMA_VERSION, MAX_SESSION_FILE_BYTES, MAX_SESSION_TABS, SESSION_FILE_NAME,
+    SESSION_FORMAT, SessionError, SessionTab, TabViewState, WorkspaceSession, load_session,
+    save_session,
 };
 
 const APP_NAME: &str = "Opencut Reinforced";

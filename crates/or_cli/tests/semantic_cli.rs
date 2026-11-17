@@ -5319,6 +5319,16 @@ fn copy_tree(from: &Path, to: &Path) {
 /// table would pass a check against the real build on a developer machine and lie
 /// on a host whose package is narrower, which is exactly the failure the mission
 /// warns about.
+///
+/// **Unix only.** The fake helper is a `/bin/sh` script, and Windows cannot
+/// execute one as a program — the verb would report "the helper could not be
+/// run", which is a true answer to a different question. Gating the lane is
+/// honest about what it covers; the Windows host still exercises the real
+/// helper's listing through `or export formats` and the report is read by hand
+/// in that host's evidence. The alternative — writing a `.bat` fake — would test
+/// a code path the shipped product never takes, because the packaged helper is
+/// an executable on every platform.
+#[cfg(unix)]
 #[test]
 fn export_formats_reports_what_the_ffmpeg_helper_actually_says() {
     let directory = TestDirectory::new();
