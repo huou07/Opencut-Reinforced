@@ -150,8 +150,8 @@ pub use project_recovery::{
     write_recovery_checkpoint,
 };
 pub use project_storage::{
-    MAX_PROJECT_FILE_BYTES, ProjectStorageError, TempFileOperation, load_project_file,
-    replace_published_file, save_project_file_atomic,
+    MAX_PROJECT_FILE_BYTES, ProjectStorageError, TempFileOperation, atomic_replace_bytes,
+    load_project_file, replace_published_file, save_project_file_atomic,
 };
 pub use render_snapshot::{
     ClipSnapshot, RENDER_SNAPSHOT_SCHEMA_VERSION, RenderSnapshot, SnapshotDifference,

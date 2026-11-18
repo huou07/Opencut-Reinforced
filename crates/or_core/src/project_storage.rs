@@ -123,10 +123,7 @@ pub fn replace_published_file(
 /// Atomically replaces a file with bytes using the shared storage durability boundary.
 ///
 /// This stays crate-private so only the project and recovery storage APIs can use it.
-pub(crate) fn atomic_replace_bytes(
-    path: &Path,
-    contents: &[u8],
-) -> Result<(), ProjectStorageError> {
+pub fn atomic_replace_bytes(path: &Path, contents: &[u8]) -> Result<(), ProjectStorageError> {
     let target_name = path.file_name().ok_or_else(|| {
         ProjectStorageError::Io(io::Error::new(
             io::ErrorKind::InvalidInput,

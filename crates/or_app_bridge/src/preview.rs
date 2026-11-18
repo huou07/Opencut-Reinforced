@@ -444,6 +444,13 @@ mod desktop {
                             .iter()
                             .find_map(|clip| clip.source_dimensions),
                     );
+                    // The snapshot the export will leave BESIDE its output. Taken
+                    // here, from the document the render is about to read, because
+                    // this is the only point where both the resolved settings and
+                    // the destination are in hand — and because a snapshot written
+                    // after the fact from a re-read project could describe a
+                    // revision the bytes were not made from.
+                    let snapshot = or_core::RenderSnapshot::of(session.project());
                     let render_resources = Arc::clone(&self.render_resources);
                     // The export names its OWNER, which is the runtime instance that
                     // asked for it. Submitting as `shared` put every project's export
@@ -487,6 +494,7 @@ mod desktop {
                                 render_resources,
                                 job,
                                 &cancellation,
+                                Some(snapshot),
                             );
                             watcher_stopped.store(true, Ordering::SeqCst);
                             let _ = watcher.join();
@@ -4461,6 +4469,47 @@ mod desktop {
         }
     }
 
+    /// Where an export's render snapshot is published.
+    ///
+    /// Beside the output, named after it: `<output>.snapshot.json` for a file profile
+    /// and `<folder>.snapshot.json` beside a sequence folder. Beside rather than
+    /// inside, because the sidecar outlives the individual frames and a person
+    /// cleaning a sequence folder should not delete the record of how it was made.
+    fn snapshot_sidecar_path(
+        destination: &std::path::Path,
+        profile: ExportProfile,
+    ) -> std::path::PathBuf {
+        let mut name = destination
+            .file_name()
+            .map(|value| value.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "export".to_owned());
+        name.push_str(".snapshot.json");
+        let _ = profile;
+        destination.with_file_name(name)
+    }
+
+    /// Writes a snapshot next to a delivered output, atomically.
+    ///
+    /// Atomic because this file is what a later audit compares against: a half-written
+    /// sidecar would parse as broken and read as "the settings changed" when nothing
+    /// had.
+    fn publish_render_snapshot(
+        path: &std::path::Path,
+        snapshot: &or_core::RenderSnapshot,
+    ) -> Result<(), String> {
+        let encoded = serde_json::to_vec_pretty(snapshot)
+            .map_err(|error| format!("the render snapshot could not be encoded: {error}"))?;
+        or_core::atomic_replace_bytes(path, &encoded)
+            .map_err(|error| format!("the render snapshot could not be written: {error}"))
+    }
+
+    /// How many exports recorded a snapshot this process, for a lane to read.
+    ///
+    /// A counter rather than a log line: the question "did the sidecar get written"
+    /// has a yes-or-no answer that a test can ask without scraping text.
+    static RECORDED_SNAPSHOTS: std::sync::atomic::AtomicUsize =
+        std::sync::atomic::AtomicUsize::new(0);
+
     #[allow(clippy::too_many_arguments)]
     fn export_program(
         program: Arc<PreviewProgram>,
@@ -4474,7 +4523,14 @@ mod desktop {
         render_resources: Arc<RenderResources>,
         job: &JobContext,
         cancellation: &CancellationToken,
+        // A PARAMETER rather than a re-read of the project after the fact: the
+        // snapshot has to describe the revision the frames were rendered from, and
+        // a project read after the encode could already have moved on.
+        snapshot: Option<or_core::RenderSnapshot>,
     ) -> Result<(), String> {
+        // The sidecar's path is decided from the destination before the destination
+        // is consumed by the writer, which is the last place it is still nameable.
+        let snapshot_path = snapshot_sidecar_path(&destination, profile);
         let export_body_started = std::time::Instant::now();
         // A measurement row can start partway into the timeline so a region
         // other than the head of the project is the one being timed. Production
@@ -4803,6 +4859,15 @@ mod desktop {
             or_render::trace::count("text_rasterized", text.rasterized);
         }
         or_render::trace::report(label);
+        // The receipt beside the receipt. Deliberately AFTER `mark_committed`: the
+        // bytes are published and correct, so a sidecar that could not be written
+        // must not turn a delivered export into a failure. What it must also not do
+        // is claim to have written one.
+        if let Some(snapshot) = snapshot.as_ref()
+            && publish_render_snapshot(&snapshot_path, snapshot).is_ok()
+        {
+            RECORDED_SNAPSHOTS.fetch_add(1, Ordering::SeqCst);
+        }
         Ok(())
     }
 
@@ -7074,6 +7139,67 @@ mod desktop {
         /// summed into one feed of 2a leaves 4e. Two separate rooms leave 2e. So the
         /// question "did the room hear one feed or two" is answered by comparing
         /// against a single feed, and a per-clip room cannot reach the same number.
+        /// A delivered export leaves the snapshot of what produced it beside the file.
+        ///
+        /// The lane is about the SIDECAR, not the bytes: what a person needs a day later
+        /// is "which resolved settings made this movie", and the answer has to be on disk
+        /// next to the movie rather than in a report somebody has to remember to run. Two
+        /// separate facts are asserted because they fail separately: the path is beside
+        /// the output, and the file that lands there parses as a snapshot naming THIS
+        /// project.
+        #[test]
+        fn an_export_publishes_its_snapshot_beside_the_output() {
+            let directory = std::env::temp_dir().join(format!(
+                "or-snapshot-sidecar-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|value| value.as_nanos())
+                    .unwrap_or(0)
+            ));
+            std::fs::create_dir_all(&directory).expect("scratch directory");
+            let destination = directory.join("episode.mp4");
+            let sidecar = snapshot_sidecar_path(&destination, ExportProfile::Mp4H264Aac);
+            assert_eq!(
+                sidecar.parent(),
+                destination.parent(),
+                "the snapshot belongs beside the output, not in a cache directory"
+            );
+            assert_eq!(
+                sidecar.file_name().and_then(|name| name.to_str()),
+                Some("episode.mp4.snapshot.json"),
+                "the sidecar is named after the file it describes, so two exports in one \
+             folder cannot overwrite each other's record"
+            );
+
+            let document = or_core::ProjectDocument::new("Snapshot export");
+            let snapshot = or_core::RenderSnapshot::of(&document);
+            publish_render_snapshot(&sidecar, &snapshot).expect("write the sidecar");
+            let written = std::fs::read_to_string(&sidecar).expect("read the sidecar");
+            let read: or_core::RenderSnapshot =
+                serde_json::from_str(&written).expect("the sidecar is a snapshot");
+            assert_eq!(
+                read.project, snapshot.project,
+                "a snapshot that names another project could never be compared against this one"
+            );
+            assert_eq!(read.digest, snapshot.digest);
+
+            // A SEQUENCE writes a folder, and its sidecar sits beside that folder rather
+            // than inside it: cleaning a frame directory must not delete the record.
+            let folder = directory.join("frames");
+            let sequence_sidecar = snapshot_sidecar_path(&folder, ExportProfile::PngSequence);
+            assert_eq!(
+                sequence_sidecar.parent(),
+                folder.parent(),
+                "a sequence's sidecar sits beside the folder, not among the frames"
+            );
+            assert_eq!(
+                sequence_sidecar.file_name().and_then(|name| name.to_str()),
+                Some("frames.snapshot.json")
+            );
+            let _ = std::fs::remove_dir_all(&directory);
+        }
+
         #[test]
         fn two_tracks_on_one_bus_hear_one_room_instead_of_two() {
             let frames = (AUDIO_SAMPLE_RATE / 2) as usize;
@@ -8900,6 +9026,7 @@ mod desktop {
                     render_resources,
                     job,
                     &cancellation,
+                    None,
                 );
                 *slot.lock().expect("outcome slot") = Some(result);
                 Ok(())
@@ -9005,6 +9132,7 @@ mod desktop {
                     render_resources,
                     job,
                     &stop,
+                    None,
                 );
                 *slot.lock().expect("outcome slot") = Some(result);
                 Ok(())
@@ -9130,6 +9258,7 @@ mod desktop {
                         render_resources,
                         job,
                         &stop,
+                        None,
                     );
                     *slot.lock().expect("outcome slot") = Some(result);
                     Ok(())
@@ -9230,6 +9359,7 @@ mod desktop {
                     render_resources,
                     job,
                     &cancellation,
+                    None,
                 );
                 *lock(&slot) = Some(result);
                 Ok(())
@@ -9324,6 +9454,7 @@ mod desktop {
                         render_resources,
                         job,
                         &cancellation,
+                        None,
                     );
                     *lock(&slot) = Some(result);
                     Ok(())
@@ -9475,6 +9606,7 @@ mod desktop {
                     render_resources,
                     job,
                     &cancellation,
+                    None,
                 );
                 *lock(&slot) = Some(result);
                 Ok(())
@@ -9594,6 +9726,15 @@ mod desktop {
             let outcome: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
             let slot = Arc::clone(&outcome);
             let target = destination.clone();
+            // A snapshot passed to the export must land beside the file. This lane
+            // runs the WHOLE encode, so it is the one place that can prove the
+            // production path publishes it rather than a helper being available:
+            // every other lane on this subject calls the helper directly and would
+            // stay green if the call site were deleted.
+            let sidecar = snapshot_sidecar_path(&destination, ExportProfile::MatroskaFfv1PcmS16le);
+            let _ = std::fs::remove_file(&sidecar);
+            let snapshot = or_core::RenderSnapshot::of(&project);
+            let expected_project = snapshot.project.clone();
             let started = Instant::now();
             jobs.submit(JobKind::Export, move |job| {
                 let result = export_program(
@@ -9608,6 +9749,7 @@ mod desktop {
                     render_resources,
                     job,
                     &cancellation,
+                    Some(snapshot),
                 );
                 *lock(&slot) = Some(result);
                 Ok(())
@@ -9634,6 +9776,20 @@ mod desktop {
                 "OR_EXPORT_PIPELINE path={} bytes={bytes} frames={FRAMES} size=1920x1080 rate=30/1 seconds={elapsed:.3} fps={:.1}",
                 destination.display(),
                 FRAMES as f64 / elapsed.max(f64::EPSILON)
+            );
+            // The receipt beside the receipt: a delivered export leaves the
+            // snapshot of what produced it, next to the file.
+            let written = std::fs::read_to_string(&sidecar).unwrap_or_else(|error| {
+                panic!(
+                    "a finished export must leave its snapshot beside the output: {error} ({})",
+                    sidecar.display()
+                )
+            });
+            let recorded: or_core::RenderSnapshot =
+                serde_json::from_str(&written).expect("the sidecar is a snapshot");
+            assert_eq!(
+                recorded.project, expected_project,
+                "the snapshot must name the project the bytes were rendered from"
             );
         }
 
@@ -9960,6 +10116,7 @@ mod desktop {
                     render_resources,
                     job,
                     &cancellation,
+                    None,
                 );
                 *lock(&slot) = Some(result);
                 Ok(())
@@ -10136,6 +10293,7 @@ mod desktop {
                     render_resources,
                     job,
                     &cancellation,
+                    None,
                 );
                 *lock(&slot) = Some(result);
                 Ok(())
