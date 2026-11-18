@@ -64,8 +64,39 @@ $ or workspace scan --root ...
   by the app's shell yet: the shell's tabs come from `tabs.json` (see
   `tab-restore.md`), and nothing draws a group tree. So "organised automatically in one
   folder" is true of the folder and false of the UI.
-- **No concurrency was exercised.** Two sessions opening two branches of one workspace
-  is supported by the runtime's per-instance isolation, but this run was sequential.
+- **Concurrency WAS exercised, at the process level.** Two `or` processes edited two
+  branches of the same workspace at the same time (see below); what is still not proven is
+  two GUI sessions in one process, which is the runtime's per-instance isolation.
 - **Not run on Debian or Windows by hand** in this pass. The two gates run there cover
   the code (`cargo test` includes the new lane), but the hand acceptance above was
   macOS only.
+
+## Two agents, two branches, at the same time
+
+The mission asks that several AI agents work on several projects in parallel and that each
+project stay independent. Run against `/tmp/or-ws-acc` with two `or` processes started in
+the same shell and joined:
+
+```
+$ or timeline add-track --project .../portrait/portrait.orproj  --kind audio   &  → ok
+$ or timeline add-track --project .../episode-01/episode-01.orproj --kind video &  → ok
+$ wait
+```
+
+Result, read back from the three project files:
+
+| project | tracks after the run |
+|---|---|
+| `portrait` | `audio`, `audio` (one from the run above, the one its own earlier edit added) |
+| `episode-01` | `video` |
+| `master` | none |
+
+Both writes landed, neither branch saw the other's edit, and the master was untouched. That
+is the containment the mission asks for, at the level two agent processes actually meet:
+separate files, separate processes, no shared lock, and the manifest still scanning clean.
+
+**What this does NOT prove.** Two processes are not two GUIs: the runtime's per-instance
+isolation (`check_project_preconditions`) and the scheduler's per-owner fairness are
+in-process mechanisms, and neither is exercised by two `or` invocations. Two windows of one
+app writing two branches, and two exports racing under the scheduler, still have no
+end-to-end lane.
