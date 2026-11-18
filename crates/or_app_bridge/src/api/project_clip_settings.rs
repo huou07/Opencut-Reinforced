@@ -714,6 +714,17 @@ fn audio_stages(
     } else {
         existing.reverb
     };
+    let chorus = if view.update_chorus {
+        let candidate = or_core::ChorusSettings {
+            rate_millihertz: view.chorus_rate_millihertz,
+            depth_hundredths_ms: view.chorus_depth_hundredths_ms,
+            mix_hundredths: view.chorus_mix_hundredths,
+            voices: view.chorus_voices,
+        };
+        (view.chorus_present && !candidate.is_silent()).then_some(candidate)
+    } else {
+        existing.chorus
+    };
     AudioSettings {
         eq,
         compressor,
@@ -722,6 +733,7 @@ fn audio_stages(
         pan_automation,
         voice_enhance,
         reverb,
+        chorus,
         ..existing
     }
 }

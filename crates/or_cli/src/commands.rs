@@ -4241,6 +4241,10 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--reverb-mix",
                     "--reverb-size",
                     "--reverb-damping",
+                    "--chorus-rate",
+                    "--chorus-depth",
+                    "--chorus-mix",
+                    "--chorus-voices",
                     "--gain-curve",
                     "--pan-curve",
                 ],
@@ -4248,6 +4252,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 &[
                     "--clear-voice-enhance",
                     "--clear-reverb",
+                    "--clear-chorus",
                     "--clear-eq",
                     "--clear-compressor",
                     "--clear-echo",
@@ -4401,6 +4406,34 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 // Nothing engaged is no stage: storing one would make every clip
                 // pay for four notches and two detectors that do nothing.
                 audio.voice_enhance = if voice.is_none() { None } else { Some(voice) };
+            }
+            if options.flag("--clear-chorus") {
+                audio.chorus = None;
+            } else if options.value("--chorus-rate").is_some()
+                || options.value("--chorus-depth").is_some()
+                || options.value("--chorus-mix").is_some()
+                || options.value("--chorus-voices").is_some()
+            {
+                // A partial write never resets the fields it did not name, the same
+                // rule the reverb and voice stages follow.
+                let mut chorus = audio.chorus.unwrap_or(or_core::ChorusSettings::DEFAULT);
+                if let Some(value) = optional_u16(&options, "--chorus-rate", json)? {
+                    chorus.rate_millihertz = value;
+                }
+                if let Some(value) = optional_u16(&options, "--chorus-depth", json)? {
+                    chorus.depth_hundredths_ms = value;
+                }
+                if let Some(value) = optional_u16(&options, "--chorus-mix", json)? {
+                    chorus.mix_hundredths = value;
+                }
+                if let Some(value) = optional_u8(&options, "--chorus-voices", json)? {
+                    chorus.voices = value;
+                }
+                audio.chorus = if chorus.is_silent() {
+                    None
+                } else {
+                    Some(chorus)
+                };
             }
             if options.flag("--clear-reverb") {
                 audio.reverb = None;

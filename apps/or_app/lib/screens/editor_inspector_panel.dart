@@ -322,6 +322,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// clip pay for four notches that change nothing.
   ProjectTimelineVoiceEnhance? _voiceEnhance;
   ProjectTimelineReverb? _reverb;
+  ProjectTimelineChorus? _chorus;
   final Map<String, TextEditingController> _echoFields = {};
   final Set<String> _echoEditing = {};
   List<AutomationPoint> _gainCurve = const [];
@@ -967,6 +968,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _echo = settings.echo;
     _voiceEnhance = settings.voiceEnhance;
     _reverb = settings.reverb;
+    _chorus = settings.chorus;
     _gainCurve = parseAutomationPoints(settings.gainCurve);
     _panCurve = parseAutomationPoints(settings.panCurve);
     _audioFields['gain_db']!.text = (settings.gainMilliDecibels / 1000)
@@ -1377,6 +1379,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     echo: _echo,
     voiceEnhance: _voiceEnhance,
     reverb: _reverb,
+    chorus: _chorus,
     gainCurve: formatAutomationPoints(_gainCurve),
     panCurve: formatAutomationPoints(_panCurve),
   );
@@ -2626,6 +2629,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     const SizedBox(height: OrSpacing.x3),
     _voiceEnhanceSection(),
     _reverbSection(),
+    _chorusSection(),
     const SizedBox(height: OrSpacing.x3),
     _eqSection(),
     const SizedBox(height: OrSpacing.x3),
@@ -2926,7 +2930,13 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       SizedBox(
         width: 52,
         child: Text(
-          unit == ' ms' ? '${value ~/ 100 / 10}s' : '${value ~/ 100}%',
+          switch (unit) {
+            ' ms' => '${value ~/ 100 / 10}s',
+            ' mHz' => '${(value / 1000).toStringAsFixed(2)} Hz',
+            ' hundredths_ms' => '${(value / 100).toStringAsFixed(1)}ms',
+            ' voices' => '${value ~/ 2500}',
+            _ => '${value ~/ 100}%',
+          },
           textAlign: TextAlign.right,
           style: TextStyle(
             color: OrColors.textSecondary,
@@ -2936,6 +2946,99 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       ),
     ],
   );
+
+  /// Doubled voices, off until a person turns them on.
+  ///
+  /// A chorus at its defaults is audible on a voice, so it is not switched on by
+  /// default: the same rule the room follows. Switching it on states two voices at
+  /// 30 %, which is a width a listener notices before they notice the effect.
+  Widget _chorusSection() {
+    final chorus = _chorus;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'DOUBLE',
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            ActionChip(
+              key: const ValueKey('inspector-chorus-toggle'),
+              label: Text(
+                chorus == null ? 'Off' : 'On',
+                style: TextStyle(
+                  color: OrColors.textSecondary,
+                  fontSize: OrType.tinySize,
+                ),
+              ),
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              backgroundColor: OrColors.backgroundRaised,
+              side: const BorderSide(color: OrColors.border),
+              onPressed: () => setState(
+                () => _chorus = chorus == null
+                    ? const ProjectTimelineChorus()
+                    : null,
+              ),
+            ),
+          ],
+        ),
+        if (chorus != null) ...[
+          _reverbSlider(
+            'chorus_mix',
+            'Mix',
+            chorus.mixHundredths,
+            (value) =>
+                setState(() => _chorus = chorus.copyWith(mixHundredths: value)),
+          ),
+          _reverbSlider(
+            'chorus_rate',
+            'Rate',
+            chorus.rateMillihertz,
+            (value) => setState(
+              () => _chorus = chorus.copyWith(rateMillihertz: value),
+            ),
+            max: 8000,
+            step: 250,
+            unit: ' mHz',
+          ),
+          _reverbSlider(
+            'chorus_depth',
+            'Depth',
+            chorus.depthHundredthsMs,
+            (value) => setState(
+              () => _chorus = chorus.copyWith(depthHundredthsMs: value),
+            ),
+            max: 4000,
+            step: 250,
+            // A distinct unit token from the room's `' ms'`: the room's decay is
+            // milliseconds and reads in seconds, while a chorus depth is
+            // hundredths of a millisecond and reads in milliseconds. Sharing one
+            // token made a 15 ms sweep display as 1.5 s.
+            unit: ' hundredths_ms',
+          ),
+          _reverbSlider(
+            'chorus_voices',
+            'Voices',
+            chorus.voices * 2500,
+            (value) => setState(
+              () => _chorus = chorus.copyWith(voices: value ~/ 2500),
+            ),
+            max: 7500,
+            step: 2500,
+            unit: ' voices',
+          ),
+        ],
+      ],
+    );
+  }
 
   Widget _eqSection() {
     final eq = _eq;

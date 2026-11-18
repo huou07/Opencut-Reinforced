@@ -3022,6 +3022,24 @@ pub(crate) fn audio_settings_view(settings: AudioSettings) -> ProjectTimelineAud
             .unwrap_or(or_core::ReverbSettings::DEFAULT)
             .damping_hundredths,
         update_reverb: false,
+        chorus_present: settings.chorus.is_some(),
+        chorus_rate_millihertz: settings
+            .chorus
+            .unwrap_or(or_core::ChorusSettings::DEFAULT)
+            .rate_millihertz,
+        chorus_depth_hundredths_ms: settings
+            .chorus
+            .unwrap_or(or_core::ChorusSettings::DEFAULT)
+            .depth_hundredths_ms,
+        chorus_mix_hundredths: settings
+            .chorus
+            .unwrap_or(or_core::ChorusSettings::DEFAULT)
+            .mix_hundredths,
+        chorus_voices: settings
+            .chorus
+            .unwrap_or(or_core::ChorusSettings::DEFAULT)
+            .voices,
+        update_chorus: false,
         compressor_present: settings.compressor.is_some(),
         compressor_threshold_millidecibels: compressor.threshold_millidecibels,
         compressor_ratio_hundredths: compressor.ratio_hundredths,

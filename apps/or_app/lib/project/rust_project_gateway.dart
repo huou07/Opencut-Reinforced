@@ -2309,6 +2309,12 @@ class RustProjectGateway implements ProjectGateway {
       reverbSizeHundredths: settings.reverb?.sizeHundredths ?? 5000,
       reverbDampingHundredths: settings.reverb?.dampingHundredths ?? 4000,
       updateReverb: true,
+      chorusPresent: settings.chorus != null,
+      chorusRateMillihertz: settings.chorus?.rateMillihertz ?? 800,
+      chorusDepthHundredthsMs: settings.chorus?.depthHundredthsMs ?? 1500,
+      chorusMixHundredths: settings.chorus?.mixHundredths ?? 0,
+      chorusVoices: settings.chorus?.voices ?? 0,
+      updateChorus: true,
     );
   }
 
@@ -2370,6 +2376,14 @@ class RustProjectGateway implements ProjectGateway {
             mixHundredths: settings.reverbMixHundredths,
             sizeHundredths: settings.reverbSizeHundredths,
             dampingHundredths: settings.reverbDampingHundredths,
+          )
+        : null,
+    chorus: settings.chorusPresent
+        ? ProjectTimelineChorus(
+            rateMillihertz: settings.chorusRateMillihertz,
+            depthHundredthsMs: settings.chorusDepthHundredthsMs,
+            mixHundredths: settings.chorusMixHundredths,
+            voices: settings.chorusVoices,
           )
         : null,
   );

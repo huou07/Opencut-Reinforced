@@ -2698,6 +2698,9 @@ pub struct AudioSettings {
     /// The room this clip sounds like it was recorded in, when it is not dry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reverb: Option<ReverbSettings>,
+    /// The doubled voices added to this clip, or `None` when it is dry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chorus: Option<ChorusSettings>,
 }
 
 /// A three-band EQ: low shelf, peaking mid, high shelf.
@@ -2788,13 +2791,81 @@ impl CompressorSettings {
     }
 }
 
-/// A delay line with feedback and a low-pass in the loop.
+/// The doubled voices added to a clip.
 ///
-/// The one audio stage whose state is measured in **seconds** rather than in one
-/// block: a 300 ms echo outlives every block the engine hands it, so the line
-/// belongs to the clip and must survive from one call to the next. That is also
-/// what makes it the stage where a seek and a block boundary are most likely to
-/// be wrong, which is why it ships with its own invariants rather than as another
+/// A chorus is a short delay swept slowly, mixed back with the dry signal: the
+/// sweep is what a person hears as width, because a fixed delay is only a doubled
+/// voice. It is not a pitch shifter — a chorus moves the copy's pitch continuously
+/// and by a fraction of a tone, which is why the two are separate rows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChorusSettings {
+    /// How fast the delay sweeps, in millihertz (thousandths of a hertz).
+    ///
+    /// Millihertz rather than hertz because a chorus rate is slow: a classic
+    /// setting is 0.5–2 Hz, so a hertz field would have one significant digit and
+    /// every setting below 1 Hz would be unrepresentable.
+    pub rate_millihertz: u16,
+    /// How far the delay sweeps around its centre, in hundredths of a millisecond.
+    ///
+    /// The sweep is what makes a chorus a chorus: a fixed delay is a doubled voice,
+    /// and a sweep is the detune that a person hears as width.
+    pub depth_hundredths_ms: u16,
+    /// How much of the doubled signal is mixed in, in hundredths of a percent.
+    pub mix_hundredths: u16,
+    /// How many voices are added, 1–3.
+    ///
+    /// Three is the usual maximum before a chorus becomes a smear: each voice needs
+    /// its own delay line and its own sweep phase, and past three the effect stops
+    /// being a chorus and starts being an ensemble.
+    pub voices: u8,
+}
+
+impl ChorusSettings {
+    /// The setting that does nothing, which is what a disengaged stage is.
+    pub const NONE: Self = Self {
+        rate_millihertz: 800,
+        depth_hundredths_ms: 1_500,
+        mix_hundredths: 0,
+        voices: 0,
+    };
+
+    pub const DEFAULT: Self = Self {
+        rate_millihertz: 800,
+        depth_hundredths_ms: 1_500,
+        mix_hundredths: 3_000,
+        voices: 2,
+    };
+
+    /// The fastest sweep this engine will run, in millihertz.
+    ///
+    /// Eight hertz is above every musical chorus rate: past that the sweep is
+    /// audible as vibrato rather than as width, which is a different effect.
+    pub const MAX_RATE_MILLIHERTZ: u16 = 8_000;
+
+    /// The widest sweep this engine will run, in hundredths of a millisecond.
+    ///
+    /// Forty milliseconds of sweep is past the point where the delayed copy is still
+    /// recognisably the same voice.
+    pub const MAX_DEPTH_HUNDREDTHS_MS: u16 = 4_000;
+
+    /// The most voices this engine will add.
+    pub const MAX_VOICES: u8 = 3;
+
+    /// True when this chorus would be the identity, which is when it is omitted.
+    pub const fn is_silent(&self) -> bool {
+        self.mix_hundredths == 0 || self.voices == 0
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.rate_millihertz > 0
+            && self.rate_millihertz <= Self::MAX_RATE_MILLIHERTZ
+            && self.depth_hundredths_ms <= Self::MAX_DEPTH_HUNDREDTHS_MS
+            && self.mix_hundredths <= 10_000
+            && self.voices <= Self::MAX_VOICES
+    }
+}
+
 /// A room, as four numbers a person can reason about.
 ///
 /// Deliberately not a preset list: a preset called "Cathedral" tells a person
@@ -2852,6 +2923,13 @@ impl ReverbSettings {
     }
 }
 
+/// A delay line with feedback and a low-pass in the loop.
+///
+/// The one audio stage whose state is measured in **seconds** rather than in one
+/// block: a 300 ms echo outlives every block the engine hands it, so the line
+/// belongs to the clip and must survive from one call to the next. That is also
+/// what makes it the stage where a seek and a block boundary are most likely to
+/// be wrong, which is why it ships with its own invariants rather than as another
 /// filter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2908,6 +2986,7 @@ impl AudioSettings {
         pan_automation: None,
         voice_enhance: None,
         reverb: None,
+        chorus: None,
     };
 
     fn is_valid_for_duration(&self, duration: RationalTime) -> bool {
@@ -2928,6 +3007,7 @@ impl AudioSettings {
                 .voice_enhance
                 .is_none_or(|voice| voice.is_valid() || voice.is_none())
             && self.reverb.is_none_or(|reverb| reverb.is_valid())
+            && self.chorus.is_none_or(|chorus| chorus.is_valid())
     }
 
     /// These audio settings as a piece `duration` long keeps them.

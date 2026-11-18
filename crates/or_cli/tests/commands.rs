@@ -479,6 +479,164 @@ fn the_audit_names_the_clip_that_would_render_differently() {
     assert_eq!(differences[0]["kind"], "settings");
 }
 
+/// A chorus is written, kept across a partial write, and cleared by name.
+///
+/// The first version of the CLI block tested the value flags with `Options::flag`,
+/// which only knows boolean flags: the branch could never be taken, so every write
+/// answered "changed": false and stored nothing while the help text promised the
+/// flags. A stage lane in `or_audio` cannot see that, because it never goes through
+/// the verb — this one does.
+#[test]
+fn a_chorus_is_written_kept_and_cleared_through_the_verb() {
+    let directory = AuditScratch::new("chorus");
+    let project = directory.0.join("chorus.orproj");
+    json(&[
+        "project",
+        "create",
+        "--file",
+        project.to_str().unwrap(),
+        "--name",
+        "Chorus fixture",
+        "--json",
+    ]);
+    let media = directory.0.join("tone.wav");
+    write_audit_wav(&media, 1);
+    let track = json(&[
+        "timeline",
+        "add-track",
+        "--project",
+        project.to_str().unwrap(),
+        "--kind",
+        "audio",
+        "--json",
+    ]);
+    let track_id = track["command"]["change_set"]["changes"][0]["track_id"]
+        .as_str()
+        .expect("the added track's id")
+        .to_owned();
+    let added = json(&[
+        "media",
+        "add",
+        "--project",
+        project.to_str().unwrap(),
+        "--source",
+        media.to_str().unwrap(),
+        "--json",
+    ]);
+    let media_id = added["command"]["change_set"]["changes"][0]["item"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let clip = json(&[
+        "timeline",
+        "insert-clip",
+        "--project",
+        project.to_str().unwrap(),
+        "--track",
+        &track_id,
+        "--media",
+        &media_id,
+        "--at",
+        "0/1",
+        "--source-start",
+        "0/1",
+        "--duration",
+        "1/1",
+        "--json",
+    ]);
+    let clip_id = clip["clip_id"].as_str().unwrap().to_owned();
+
+    // Every field at once. The first version of this verb answered changed: false
+    // and stored nothing, so this assertion is the whole defect.
+    let written = json(&[
+        "timeline",
+        "set-clip-audio",
+        "--project",
+        project.to_str().unwrap(),
+        "--clip",
+        &clip_id,
+        "--chorus-rate",
+        "1500",
+        "--chorus-depth",
+        "2500",
+        "--chorus-mix",
+        "4000",
+        "--chorus-voices",
+        "3",
+        "--json",
+    ]);
+    assert_eq!(
+        written["command"]["changed"], true,
+        "the flags must write: {}",
+        written
+    );
+    // The updated clip comes back inside the command's change set, which is what
+    // every mutation response carries: a caller that had to re-read the project to
+    // learn what it just wrote would double every edit.
+    let after = &written["command"]["change_set"]["changes"][0]["after"]["settings"]["value"];
+    assert_eq!(
+        after["chorus"]["rate_millihertz"], 1500,
+        "the flags must reach the file: {after}"
+    );
+    assert_eq!(after["chorus"]["voices"], 3);
+
+    // A partial write keeps the fields it did not name.
+    let kept = json(&[
+        "timeline",
+        "set-clip-audio",
+        "--project",
+        project.to_str().unwrap(),
+        "--clip",
+        &clip_id,
+        "--chorus-depth",
+        "3000",
+        "--json",
+    ]);
+    let chorus =
+        &kept["command"]["change_set"]["changes"][0]["after"]["settings"]["value"]["chorus"];
+    assert_eq!(chorus["depth_hundredths_ms"], 3000);
+    assert_eq!(
+        chorus["rate_millihertz"], 1500,
+        "a partial write must not reset the fields it did not name"
+    );
+    assert_eq!(chorus["voices"], 3);
+
+    // A mix of nothing is no stage at all, and clearing by name removes it.
+    let silent = json(&[
+        "timeline",
+        "set-clip-audio",
+        "--project",
+        project.to_str().unwrap(),
+        "--clip",
+        &clip_id,
+        "--chorus-mix",
+        "0",
+        "--json",
+    ]);
+    let after_silent = &silent["command"]["change_set"]["changes"][0]["after"]["settings"]["value"];
+    assert!(
+        after_silent.get("chorus").is_none(),
+        "a silent chorus must store no stage: {after_silent}"
+    );
+
+    // And a value past the engine's limit is refused rather than clamped.
+    let too_fast = run(&[
+        "timeline",
+        "set-clip-audio",
+        "--project",
+        project.to_str().unwrap(),
+        "--clip",
+        &clip_id,
+        "--chorus-rate",
+        "8001",
+        "--json",
+    ]);
+    assert!(
+        !too_fast.status.success(),
+        "a sweep faster than the engine runs must be refused"
+    );
+}
+
 /// A reverb's own defaults and its extremes are all values a project may store.
 ///
 /// The first version of `ReverbSettings::is_valid` wrote `<= 100` for three fields

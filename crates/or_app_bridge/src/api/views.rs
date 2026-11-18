@@ -911,6 +911,14 @@ pub struct ProjectTimelineAudioSettingsView {
     pub reverb_size_hundredths: u16,
     pub reverb_damping_hundredths: u16,
     pub update_reverb: bool,
+    /// Whether the clip carries doubled voices.
+    pub chorus_present: bool,
+    /// How fast the sweep runs, in millihertz.
+    pub chorus_rate_millihertz: u16,
+    pub chorus_depth_hundredths_ms: u16,
+    pub chorus_mix_hundredths: u16,
+    pub chorus_voices: u8,
+    pub update_chorus: bool,
 }
 
 #[derive(Clone, Debug)]

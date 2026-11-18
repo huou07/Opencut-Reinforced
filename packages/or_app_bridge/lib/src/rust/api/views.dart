@@ -1097,6 +1097,16 @@ class ProjectTimelineAudioSettingsView {
   final int reverbDampingHundredths;
   final bool updateReverb;
 
+  /// Whether the clip carries doubled voices.
+  final bool chorusPresent;
+
+  /// How fast the sweep runs, in millihertz.
+  final int chorusRateMillihertz;
+  final int chorusDepthHundredthsMs;
+  final int chorusMixHundredths;
+  final int chorusVoices;
+  final bool updateChorus;
+
   const ProjectTimelineAudioSettingsView({
     required this.gainMillidecibels,
     required this.panBasisPoints,
@@ -1142,6 +1152,12 @@ class ProjectTimelineAudioSettingsView {
     required this.reverbSizeHundredths,
     required this.reverbDampingHundredths,
     required this.updateReverb,
+    required this.chorusPresent,
+    required this.chorusRateMillihertz,
+    required this.chorusDepthHundredthsMs,
+    required this.chorusMixHundredths,
+    required this.chorusVoices,
+    required this.updateChorus,
   });
 
   @override
@@ -1189,7 +1205,13 @@ class ProjectTimelineAudioSettingsView {
       reverbMixHundredths.hashCode ^
       reverbSizeHundredths.hashCode ^
       reverbDampingHundredths.hashCode ^
-      updateReverb.hashCode;
+      updateReverb.hashCode ^
+      chorusPresent.hashCode ^
+      chorusRateMillihertz.hashCode ^
+      chorusDepthHundredthsMs.hashCode ^
+      chorusMixHundredths.hashCode ^
+      chorusVoices.hashCode ^
+      updateChorus.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1242,7 +1264,13 @@ class ProjectTimelineAudioSettingsView {
           reverbMixHundredths == other.reverbMixHundredths &&
           reverbSizeHundredths == other.reverbSizeHundredths &&
           reverbDampingHundredths == other.reverbDampingHundredths &&
-          updateReverb == other.updateReverb;
+          updateReverb == other.updateReverb &&
+          chorusPresent == other.chorusPresent &&
+          chorusRateMillihertz == other.chorusRateMillihertz &&
+          chorusDepthHundredthsMs == other.chorusDepthHundredthsMs &&
+          chorusMixHundredths == other.chorusMixHundredths &&
+          chorusVoices == other.chorusVoices &&
+          updateChorus == other.updateChorus;
 }
 
 class ProjectTimelineClipPageView {

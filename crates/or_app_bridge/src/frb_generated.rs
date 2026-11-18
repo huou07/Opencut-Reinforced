@@ -9013,6 +9013,12 @@ impl SseDecode for crate::api::views::ProjectTimelineAudioSettingsView {
         let mut var_reverbSizeHundredths = <u16>::sse_decode(deserializer);
         let mut var_reverbDampingHundredths = <u16>::sse_decode(deserializer);
         let mut var_updateReverb = <bool>::sse_decode(deserializer);
+        let mut var_chorusPresent = <bool>::sse_decode(deserializer);
+        let mut var_chorusRateMillihertz = <u16>::sse_decode(deserializer);
+        let mut var_chorusDepthHundredthsMs = <u16>::sse_decode(deserializer);
+        let mut var_chorusMixHundredths = <u16>::sse_decode(deserializer);
+        let mut var_chorusVoices = <u8>::sse_decode(deserializer);
+        let mut var_updateChorus = <bool>::sse_decode(deserializer);
         return crate::api::views::ProjectTimelineAudioSettingsView {
             gain_millidecibels: var_gainMillidecibels,
             pan_basis_points: var_panBasisPoints,
@@ -9058,6 +9064,12 @@ impl SseDecode for crate::api::views::ProjectTimelineAudioSettingsView {
             reverb_size_hundredths: var_reverbSizeHundredths,
             reverb_damping_hundredths: var_reverbDampingHundredths,
             update_reverb: var_updateReverb,
+            chorus_present: var_chorusPresent,
+            chorus_rate_millihertz: var_chorusRateMillihertz,
+            chorus_depth_hundredths_ms: var_chorusDepthHundredthsMs,
+            chorus_mix_hundredths: var_chorusMixHundredths,
+            chorus_voices: var_chorusVoices,
+            update_chorus: var_updateChorus,
         };
     }
 }
@@ -12239,6 +12251,12 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineAudioSe
             self.reverb_size_hundredths.into_into_dart().into_dart(),
             self.reverb_damping_hundredths.into_into_dart().into_dart(),
             self.update_reverb.into_into_dart().into_dart(),
+            self.chorus_present.into_into_dart().into_dart(),
+            self.chorus_rate_millihertz.into_into_dart().into_dart(),
+            self.chorus_depth_hundredths_ms.into_into_dart().into_dart(),
+            self.chorus_mix_hundredths.into_into_dart().into_dart(),
+            self.chorus_voices.into_into_dart().into_dart(),
+            self.update_chorus.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -14644,6 +14662,12 @@ impl SseEncode for crate::api::views::ProjectTimelineAudioSettingsView {
         <u16>::sse_encode(self.reverb_size_hundredths, serializer);
         <u16>::sse_encode(self.reverb_damping_hundredths, serializer);
         <bool>::sse_encode(self.update_reverb, serializer);
+        <bool>::sse_encode(self.chorus_present, serializer);
+        <u16>::sse_encode(self.chorus_rate_millihertz, serializer);
+        <u16>::sse_encode(self.chorus_depth_hundredths_ms, serializer);
+        <u16>::sse_encode(self.chorus_mix_hundredths, serializer);
+        <u8>::sse_encode(self.chorus_voices, serializer);
+        <bool>::sse_encode(self.update_chorus, serializer);
     }
 }
 

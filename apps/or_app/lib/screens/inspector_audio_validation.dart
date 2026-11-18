@@ -35,6 +35,7 @@ ProjectTimelineAudioSettings? audioSettingsFromTexts({
   ProjectTimelineEcho? echo,
   ProjectTimelineVoiceEnhance? voiceEnhance,
   ProjectTimelineReverb? reverb,
+  ProjectTimelineChorus? chorus,
   String gainCurve = '',
   String panCurve = '',
 }) {
@@ -77,6 +78,7 @@ ProjectTimelineAudioSettings? audioSettingsFromTexts({
     echo: echo,
     voiceEnhance: voiceEnhance,
     reverb: reverb,
+    chorus: chorus,
     // The panel is the caller that owns these stages, so it says so: a stage it
     // no longer shows must be removed rather than left behind invisible.
     updateEq: true,

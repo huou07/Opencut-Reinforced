@@ -1666,6 +1666,7 @@ class ProjectTimelineAudioSettings {
     this.updatePanCurve = false,
     this.voiceEnhance,
     this.reverb,
+    this.chorus,
   });
 
   static final identity = ProjectTimelineAudioSettings(
@@ -1728,6 +1729,9 @@ class ProjectTimelineAudioSettings {
   /// the section off stores nothing.
   final ProjectTimelineReverb? reverb;
 
+  /// The doubled voices added to this clip, or null when it is dry.
+  final ProjectTimelineChorus? chorus;
+
   ProjectTimelineAudioSettings copyWith({
     int? gainMilliDecibels,
     int? panBasisPoints,
@@ -1750,6 +1754,8 @@ class ProjectTimelineAudioSettings {
     bool clearVoiceEnhance = false,
     ProjectTimelineReverb? reverb,
     bool clearReverb = false,
+    ProjectTimelineChorus? chorus,
+    bool clearChorus = false,
   }) => ProjectTimelineAudioSettings(
     gainMilliDecibels: gainMilliDecibels ?? this.gainMilliDecibels,
     panBasisPoints: panBasisPoints ?? this.panBasisPoints,
@@ -1777,6 +1783,53 @@ class ProjectTimelineAudioSettings {
         ? null
         : (voiceEnhance ?? this.voiceEnhance),
     reverb: clearReverb ? null : (reverb ?? this.reverb),
+    chorus: clearChorus ? null : (chorus ?? this.chorus),
+  );
+}
+
+/// Doubled voices: a short delay swept slowly, mixed back with the dry signal.
+///
+/// The four values are the ones that change what a person hears rather than the
+/// names a preset would use: rate is how fast the copy drifts, depth is how far it
+/// drifts, mix is how much of it is added, and voices is how many copies there are.
+class ProjectTimelineChorus {
+  const ProjectTimelineChorus({
+    this.rateMillihertz = 800,
+    this.depthHundredthsMs = 1500,
+    this.mixHundredths = 3000,
+    this.voices = 2,
+  });
+
+  /// How fast the sweep runs, in millihertz.
+  final int rateMillihertz;
+
+  /// How far the sweep travels, in hundredths of a millisecond.
+  final int depthHundredthsMs;
+  final int mixHundredths;
+  final int voices;
+
+  /// True when the stage adds nothing, which is stored as no stage at all.
+  bool get isSilent => mixHundredths == 0 || voices == 0;
+
+  /// A one-line statement for the panel and for a tooltip.
+  String get summary {
+    if (isSilent) return 'dry';
+    final rate = (rateMillihertz / 1000).toStringAsFixed(2);
+    return '$voices× at ${rate}Hz · depth '
+        '${(depthHundredthsMs / 100).toStringAsFixed(1)}ms · '
+        'mix ${mixHundredths ~/ 100}%';
+  }
+
+  ProjectTimelineChorus copyWith({
+    int? rateMillihertz,
+    int? depthHundredthsMs,
+    int? mixHundredths,
+    int? voices,
+  }) => ProjectTimelineChorus(
+    rateMillihertz: rateMillihertz ?? this.rateMillihertz,
+    depthHundredthsMs: depthHundredthsMs ?? this.depthHundredthsMs,
+    mixHundredths: mixHundredths ?? this.mixHundredths,
+    voices: voices ?? this.voices,
   );
 }
 

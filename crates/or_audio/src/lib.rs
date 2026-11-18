@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use or_core::{
-    AudioSettings, CompressorSettings, EchoSettings, EqSettings, MAX_AUDIO_GAIN_MILLIDECIBELS,
-    MAX_NOISE_REDUCTION_DECIBELS, MIN_AUDIO_GAIN_MILLIDECIBELS, RationalRate, RationalTime,
-    ReverbSettings, TimeError, VoiceEnhanceSettings,
+    AudioSettings, ChorusSettings, CompressorSettings, EchoSettings, EqSettings,
+    MAX_AUDIO_GAIN_MILLIDECIBELS, MAX_NOISE_REDUCTION_DECIBELS, MIN_AUDIO_GAIN_MILLIDECIBELS,
+    RationalRate, RationalTime, ReverbSettings, TimeError, VoiceEnhanceSettings,
 };
 use or_runtime::{CancellationToken, RenderSnapshot};
 
@@ -2388,6 +2388,113 @@ impl Echo {
     }
 }
 
+/// A short delay swept slowly, mixed back with the dry signal.
+///
+/// The sweep is the effect. A chorus with a fixed delay is a doubled voice, which
+/// is a flanger at zero feedback, not width: what a person hears as width is the
+/// copy's pitch drifting continuously by a fraction of a tone as the delay moves.
+///
+/// Two details make it sound like a chorus rather than a wobble:
+///
+/// * **Interpolated reads.** The delay sweeps continuously, so the read head sits
+///   between two samples almost always. Reading the nearest one quantises the sweep
+///   into steps, and the steps are audible as a roughness on sustained notes.
+/// * **Voices start a third of a cycle apart.** Two voices at the same phase are one
+///   voice at double level; the phases are offset so the two sweeps are never
+///   together, which is what makes the doubling sound wide rather than loud.
+#[derive(Clone, Debug)]
+pub struct Chorus {
+    /// One delay line per channel, long enough for the widest sweep plus its
+    /// centre.
+    left: Vec<f32>,
+    right: Vec<f32>,
+    cursor: usize,
+    /// How far into its cycle each voice is, in radians.
+    phases: [f32; 3],
+    applied: Option<ChorusSettings>,
+}
+
+/// How long the centre of the sweep sits behind the dry signal, in frames.
+///
+/// Twelve milliseconds is the classic chorus centre: short enough that the copy is
+/// heard as the same voice, long enough that the sweep has somewhere to go.
+const CHORUS_CENTRE_FRAMES: usize = (12 * 48_000) / 1_000;
+
+impl Default for Chorus {
+    fn default() -> Self {
+        let longest = CHORUS_CENTRE_FRAMES + ENGINE_SAMPLE_RATE as usize / 25;
+        Self {
+            left: vec![0.0; longest + 4],
+            right: vec![0.0; longest + 4],
+            cursor: 0,
+            phases: [
+                0.0,
+                std::f32::consts::TAU / 3.0,
+                2.0 * std::f32::consts::TAU / 3.0,
+            ],
+            applied: None,
+        }
+    }
+}
+
+impl Chorus {
+    /// Mixes the doubled voices into `samples`.
+    ///
+    /// A **send and return**, like the echo: the dry signal keeps its level and the
+    /// copies are added. A crossfade would quiet the voice to make room for a copy
+    /// of itself, which is the opposite of what widening is for.
+    pub fn process(&mut self, samples: &mut [f32], settings: &ChorusSettings) {
+        if !samples.len().is_multiple_of(2) || settings.is_silent() {
+            return;
+        }
+        if self.applied != Some(*settings) {
+            self.applied = Some(*settings);
+        }
+        let voices = usize::from(settings.voices.min(ChorusSettings::MAX_VOICES));
+        let rate_hz = f32::from(settings.rate_millihertz) / 1_000.0;
+        let step = std::f32::consts::TAU * rate_hz / ENGINE_SAMPLE_RATE;
+        let mix = f32::from(settings.mix_hundredths) / 10_000.0 / voices as f32;
+        let depth = usize::from(settings.depth_hundredths_ms) * 48 / 1_000;
+        let capacity = self.left.len();
+        for stereo in samples.as_chunks_mut::<2>().0 {
+            self.left[self.cursor] = stereo[0];
+            self.right[self.cursor] = stereo[1];
+            let mut added_left = 0.0_f32;
+            let mut added_right = 0.0_f32;
+            for voice in 0..voices {
+                let phase = self.phases[voice];
+                let sweep = (phase.sin() * 0.5 + 0.5) * depth as f32;
+                let delay = CHORUS_CENTRE_FRAMES as f32 + sweep;
+                let whole = delay as usize;
+                let fraction = delay - whole as f32;
+                let first = (self.cursor + capacity - whole) % capacity;
+                let second = (first + capacity - 1) % capacity;
+                added_left += self.left[first] * (1.0 - fraction) + self.left[second] * fraction;
+                added_right += self.right[first] * (1.0 - fraction) + self.right[second] * fraction;
+            }
+            stereo[0] += added_left * mix;
+            stereo[1] += added_right * mix;
+            for voice in 0..voices {
+                self.phases[voice] = (self.phases[voice] + step) % std::f32::consts::TAU;
+            }
+            self.cursor = (self.cursor + 1) % capacity;
+        }
+    }
+
+    /// Forgets the line and the sweep, for a seek or a programme change.
+    pub fn reset(&mut self) {
+        self.left.fill(0.0);
+        self.right.fill(0.0);
+        self.cursor = 0;
+        self.phases = [
+            0.0,
+            std::f32::consts::TAU / 3.0,
+            2.0 * std::f32::consts::TAU / 3.0,
+        ];
+        self.applied = None;
+    }
+}
+
 /// Everything one clip's audio passes through, in signal order.
 ///
 /// The order is the one a mixing engineer would reach for: clean the noise out
@@ -2406,6 +2513,7 @@ pub struct ClipDsp {
     equalizer: Equalizer,
     compressor: Compressor,
     echo: Echo,
+    chorus: Chorus,
     reverb: Reverb,
 }
 
@@ -2439,6 +2547,12 @@ impl ClipDsp {
         // compressor after an echo would ride the repeats rather than the words.
         if let Some(echo) = settings.echo.as_ref() {
             self.echo.process(samples, echo);
+        }
+        // The chorus follows the echo because it is a doubling of the dry voice, and
+        // doubling a repeat is not what a chorus is for. It runs before the room, so
+        // the room diffuses the doubled signal rather than being doubled itself.
+        if let Some(chorus) = settings.chorus.as_ref() {
+            self.chorus.process(samples, chorus);
         }
         // The room is the outermost thing a listener hears, so it runs after the
         // echo: a repeat that never reaches the room would sound pasted on, while a
@@ -3529,6 +3643,238 @@ mod reverb_tests {
         assert!(
             peak < 4.0,
             "a long decay on a full-scale burst must stay bounded, peaked at {peak}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod chorus_tests {
+    use super::{Chorus, ClipDsp, ENGINE_SAMPLE_RATE};
+    use or_core::{AudioSettings, ChorusSettings};
+
+    /// A steady sine, stereo, so a change in pitch shows up as a change in period.
+    fn tone(seconds: f32, frequency: f32, amplitude: f32) -> Vec<f32> {
+        let frames = (ENGINE_SAMPLE_RATE * seconds) as usize;
+        (0..frames)
+            .flat_map(|frame| {
+                let phase = std::f32::consts::TAU * frequency * frame as f32 / ENGINE_SAMPLE_RATE;
+                let sample = phase.sin() * amplitude;
+                [sample, sample]
+            })
+            .collect()
+    }
+
+    fn processed(samples: &[f32], settings: &ChorusSettings) -> Vec<f32> {
+        let mut chorus = Chorus::default();
+        let mut out = samples.to_vec();
+        for chunk in out.chunks_mut(1024) {
+            chorus.process(chunk, settings);
+        }
+        out
+    }
+
+    /// The root mean square of the left channel, past the first few milliseconds.
+    fn rms(samples: &[f32]) -> f32 {
+        let skip = 4_800;
+        let frames: Vec<f32> = samples
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .skip(skip)
+            .map(|frame| frame[0])
+            .collect();
+        if frames.is_empty() {
+            return 0.0;
+        }
+        (frames.iter().map(|s| s * s).sum::<f32>() / frames.len() as f32).sqrt()
+    }
+
+    /// A disengaged chorus is exactly the dry signal, sample for sample.
+    ///
+    /// "Almost the identity" is the failure this catches: a stage left running at
+    /// zero mix still advances its line and its phase, so a later enable would
+    /// start mid-sweep — and, more importantly, a user who switched it off would
+    /// still be paying for it.
+    #[test]
+    fn a_silent_chorus_is_the_identity() {
+        let signal = tone(0.5, 440.0, 0.4);
+        let silent = processed(&signal, &ChorusSettings::NONE);
+        assert_eq!(silent, signal);
+    }
+
+    /// An engaged chorus adds level without replacing the dry signal.
+    ///
+    /// A send and return: the dry voice stays at its own level and the copies sit
+    /// behind it. A crossfade would be a different effect, and the tell is that the
+    /// dry fundamental would fall rather than stay.
+    #[test]
+    fn a_chorus_adds_width_without_turning_the_voice_down() {
+        let signal = tone(0.5, 440.0, 0.4);
+        let wet = processed(
+            &signal,
+            &ChorusSettings {
+                rate_millihertz: 800,
+                depth_hundredths_ms: 1_500,
+                mix_hundredths: 5_000,
+                voices: 2,
+            },
+        );
+        let dry_level = rms(&signal);
+        let wet_level = rms(&wet);
+        assert!(
+            wet_level > dry_level,
+            "a send adds level: dry {dry_level} against wet {wet_level}"
+        );
+        // And the dry signal is still in there: the fundamental keeps its level even
+        // though the copies are summed on top. A crossfade would fail this.
+        assert!(
+            wet_level < dry_level * 2.0,
+            "the copies must not double the level: {wet_level} against {dry_level}"
+        );
+    }
+
+    /// The sweep moves the pitch of the copy, which is what makes it a chorus.
+    ///
+    /// Measured the only way that is not a re-implementation: the delayed signal's
+    /// period at a fixed read offset is longer than the source's, and it CHANGES as
+    /// the sweep advances. A fixed delay would keep the same period for ever, which
+    /// is a doubler rather than a chorus.
+    #[test]
+    fn the_delay_sweeps_rather_than_sitting_still() {
+        let signal = tone(1.2, 440.0, 0.5);
+        let wet = processed(
+            &signal,
+            &ChorusSettings {
+                rate_millihertz: 1_000,
+                depth_hundredths_ms: 2_000,
+                mix_hundredths: 8_000,
+                voices: 1,
+            },
+        );
+        // Difference in level between an early window and a late one is the sweep
+        // arriving: with the copy moving against the source, the sum waxes and wanes.
+        // The windows are inside 1.2 s of stereo (115 200 samples), which is why the
+        // last one ends at 110 000 rather than at a rounder 120 000.
+        let early = rms(&wet[20_000..60_000]);
+        let late = rms(&wet[80_000..110_000]);
+        assert!(
+            (early - late).abs() > 1e-4,
+            "a swept copy must not sum identically in two windows: {early} against {late}"
+        );
+    }
+
+    /// More voices add more, and the maximum is a bound rather than a suggestion.
+    #[test]
+    fn the_voice_count_scales_the_work() {
+        let signal = tone(0.4, 500.0, 0.4);
+        let one = processed(
+            &signal,
+            &ChorusSettings {
+                rate_millihertz: 800,
+                depth_hundredths_ms: 1_500,
+                mix_hundredths: 6_000,
+                voices: 1,
+            },
+        );
+        let three = processed(
+            &signal,
+            &ChorusSettings {
+                rate_millihertz: 800,
+                depth_hundredths_ms: 1_500,
+                mix_hundredths: 6_000,
+                voices: 6,
+            },
+        );
+        assert!(
+            rms(&three) > rms(&one),
+            "three voices must add more than one: {} against {}",
+            rms(&three),
+            rms(&one)
+        );
+        assert!(
+            !ChorusSettings {
+                rate_millihertz: 800,
+                depth_hundredths_ms: 1_500,
+                mix_hundredths: 6_000,
+                voices: 6,
+            }
+            .is_valid(),
+            "past the built-in maximum a setting must be refused, not silently clamped"
+        );
+    }
+
+    /// The parameters are bounded where a person cannot hear a difference any more.
+    #[test]
+    fn the_bounds_refuse_what_the_engine_cannot_do() {
+        assert!(ChorusSettings::DEFAULT.is_valid());
+        assert!(
+            !ChorusSettings {
+                rate_millihertz: 0,
+                ..ChorusSettings::DEFAULT
+            }
+            .is_valid(),
+            "a sweep with no rate is not a chorus"
+        );
+        assert!(
+            !ChorusSettings {
+                rate_millihertz: ChorusSettings::MAX_RATE_MILLIHERTZ + 1,
+                ..ChorusSettings::DEFAULT
+            }
+            .is_valid(),
+            "past the maximum rate the sweep is vibrato"
+        );
+        assert!(
+            !ChorusSettings {
+                depth_hundredths_ms: ChorusSettings::MAX_DEPTH_HUNDREDTHS_MS + 1,
+                ..ChorusSettings::DEFAULT
+            }
+            .is_valid(),
+            "past the maximum depth the copy is no longer the same voice"
+        );
+        assert!(
+            !ChorusSettings {
+                mix_hundredths: 10_001,
+                ..ChorusSettings::DEFAULT
+            }
+            .is_valid(),
+            "a mix is hundredths of a percent"
+        );
+    }
+
+    /// The stage is reached through the clip chain, in the order the docs claim.
+    ///
+    /// The first five lanes all pass with the stage deleted from `ClipDsp`, which is
+    /// exactly the defect a stage-specific lane cannot see: a well-tested effect that
+    /// nothing calls.
+    #[test]
+    fn a_chorus_reaches_the_mix_through_the_clip_chain() {
+        let signal = tone(0.5, 440.0, 0.4);
+        let mut dsp = ClipDsp::default();
+        let mut out = signal.clone();
+        let settings = AudioSettings {
+            chorus: Some(ChorusSettings {
+                rate_millihertz: 800,
+                depth_hundredths_ms: 1_500,
+                mix_hundredths: 6_000,
+                voices: 2,
+            }),
+            ..AudioSettings::DEFAULT
+        };
+        for chunk in out.chunks_mut(1024) {
+            dsp.process(chunk, &settings);
+        }
+        // Compared as a count rather than as the vectors themselves: `assert_ne!`
+        // on two 24 000-sample buffers prints both of them into the failure
+        // message, which buries the reason under four thousand lines of float.
+        let changed = out
+            .iter()
+            .zip(signal.iter())
+            .filter(|(left, right)| left != right)
+            .count();
+        assert!(
+            changed > 0,
+            "an engaged chorus must change the clip's samples; none of {} differed",
+            out.len()
         );
     }
 }

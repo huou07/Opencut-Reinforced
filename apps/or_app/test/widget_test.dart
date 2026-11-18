@@ -5624,6 +5624,109 @@ void main() {
     },
   );
 
+  testWidgets(
+    'the double section reaches the clip only when it is switched on',
+    (tester) async {
+      _setViewport(tester, const Size(1280, 800));
+      final clip = ProjectTimelineClip(
+        clipId: 'chorus-clip',
+        mediaId: 'chorus-media',
+        timelineStart: ProjectRationalTime(BigInt.zero, 1),
+        sourceStart: ProjectRationalTime(BigInt.zero, 1),
+        timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+      );
+      final gateway = _FakeProjectGateway()
+        ..initialTimelineTracks = const [
+          ProjectTimelineTrack(
+            trackId: 'chorus-track',
+            kind: ProjectTimelineTrackKind.audio,
+            clipCount: 1,
+          ),
+        ]
+        ..initialTimelineClips = {
+          'chorus-track': [clip],
+        };
+      final picker = _FakeProjectPicker()..savePath = '/tmp/chorus.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Double section');
+
+      await tester.tap(find.byKey(const ValueKey('timeline-clip-chorus-clip')));
+      await tester.pumpAndSettle();
+      final scrollable = find
+          .descendant(
+            of: find.byKey(const ValueKey('inspector-scroll')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+
+      // Untouched, the clip stays dry.
+      await _scrollInspectorTo(
+        tester,
+        scrollable,
+        const ValueKey('inspector-audio-apply'),
+      );
+      await tester.tap(find.byKey(const ValueKey('inspector-audio-apply')));
+      await tester.pumpAndSettle();
+      expect(gateway.lastAudioSettings?.chorus, isNull);
+
+      // Switching it on states two voices, and applying writes them.
+      await _scrollInspectorTo(
+        tester,
+        scrollable,
+        const ValueKey('inspector-chorus-toggle'),
+      );
+      expect(find.text('DOUBLE'), findsOneWidget);
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('inspector-chorus-toggle')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('inspector-chorus-toggle')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('inspector-chorus_mix')),
+        findsOneWidget,
+        reason: 'switching the double on must reveal its controls',
+      );
+      await _scrollInspectorTo(
+        tester,
+        scrollable,
+        const ValueKey('inspector-audio-apply'),
+      );
+      await tester.tap(find.byKey(const ValueKey('inspector-audio-apply')));
+      await tester.pumpAndSettle();
+      final chorus = gateway.lastAudioSettings?.chorus;
+      expect(
+        chorus,
+        isNotNull,
+        reason: 'an engaged double must reach the clip',
+      );
+      expect(chorus!.voices, greaterThan(0));
+      expect(chorus.mixHundredths, greaterThan(0));
+
+      // And switching it off again clears it rather than storing a silent stage.
+      await _scrollInspectorTo(
+        tester,
+        scrollable,
+        const ValueKey('inspector-chorus-toggle'),
+      );
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('inspector-chorus-toggle')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('inspector-chorus-toggle')));
+      await tester.pumpAndSettle();
+      await _scrollInspectorTo(
+        tester,
+        scrollable,
+        const ValueKey('inspector-audio-apply'),
+      );
+      await tester.tap(find.byKey(const ValueKey('inspector-audio-apply')));
+      await tester.pumpAndSettle();
+      expect(gateway.lastAudioSettings?.chorus, isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('audio inspector writes gain, pan, and exact fades', (
     tester,
   ) async {

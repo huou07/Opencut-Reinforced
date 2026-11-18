@@ -4,6 +4,7 @@ import 'package:or_app/screens/inspector_audio_validation.dart';
 
 void main() {
   group('reverb round trip', reverbRoundTripTests);
+  group('chorus round trip', chorusRoundTripTests);
 
   test('valid texts become a command payload', () {
     final settings = audioSettingsFromTexts(
@@ -229,5 +230,77 @@ void reverbRoundTripTests() {
     expect(changed.decayMilliseconds, 1200);
     expect(changed.sizeHundredths, 5000);
     expect(changed.dampingHundredths, 4000);
+  });
+}
+
+/// A chorus survives the panel's round trip, and an off one stores nothing.
+void chorusRoundTripTests() {
+  test('a chorus survives the panel round trip', () {
+    const chorus = ProjectTimelineChorus(
+      rateMillihertz: 1500,
+      depthHundredthsMs: 2500,
+      mixHundredths: 4000,
+      voices: 3,
+    );
+    final settings = audioSettingsFromTexts(
+      gain: '0',
+      pan: '0',
+      fadeIn: '0',
+      fadeOut: '0',
+      reduction: '0',
+      chorus: chorus,
+    );
+    expect(settings, isNotNull);
+    expect(settings!.chorus?.rateMillihertz, 1500);
+    expect(settings.chorus?.depthHundredthsMs, 2500);
+    expect(settings.chorus?.mixHundredths, 4000);
+    expect(settings.chorus?.voices, 3);
+  });
+
+  test('a chorus that is off is stored as nothing', () {
+    final settings = audioSettingsFromTexts(
+      gain: '0',
+      pan: '0',
+      fadeIn: '0',
+      fadeOut: '0',
+      reduction: '0',
+    );
+    expect(settings, isNotNull);
+    expect(
+      settings!.chorus,
+      isNull,
+      reason: 'a clip nobody doubled must stay dry',
+    );
+  });
+
+  test('a chorus states its voices, rate and depth rather than a preset name', () {
+    const chorus = ProjectTimelineChorus(
+      rateMillihertz: 800,
+      depthHundredthsMs: 1500,
+      mixHundredths: 3000,
+      voices: 2,
+    );
+    // A depth is hundredths of a millisecond, so 1 500 is 15 ms, not 1.5 s.
+    expect(chorus.summary, '2× at 0.80Hz · depth 15.0ms · mix 30%');
+    expect(
+      const ProjectTimelineChorus(mixHundredths: 0).summary,
+      'dry',
+      reason:
+          'a silent chorus must say so rather than reporting 0 % of everything',
+    );
+  });
+
+  test('copying a chorus leaves the fields it did not name alone', () {
+    const chorus = ProjectTimelineChorus(
+      rateMillihertz: 800,
+      depthHundredthsMs: 1500,
+      mixHundredths: 3000,
+      voices: 2,
+    );
+    final changed = chorus.copyWith(mixHundredths: 6000);
+    expect(changed.mixHundredths, 6000);
+    expect(changed.rateMillihertz, 800);
+    expect(changed.depthHundredthsMs, 1500);
+    expect(changed.voices, 2);
   });
 }

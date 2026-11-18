@@ -1,14 +1,14 @@
 use crate::{
-    AudioSettings, AudioStreamMetadata, BlendMode, ChromaKey, ClipAnimation, ClipContent, ClipId,
-    ClipSettings, ColourWheels, CompressorSettings, Crop, EchoSettings, EffectReference,
-    EqSettings, KeyframeTrack, LutReference, MAX_MEDIA_FORMAT_NAME_BYTES, MAX_MEDIA_FORMAT_NAMES,
-    MAX_MEDIA_SOURCE_URI_BYTES, MAX_MEDIA_STREAMS, MAX_TIMELINE_CLIPS_PER_TRACK,
-    MAX_TIMELINE_MARKER_LABEL_BYTES, MAX_TIMELINE_MARKERS, MAX_TIMELINE_TRACKS, MarkerId, Mask,
-    MasterBus, MediaId, MediaItem, MediaMetadata, MediaSourceRef, MediaStreamMetadata, Opacity,
-    OtherStreamMetadata, ProjectId, ProjectRevision, ProjectTimeline, RationalRate, RationalTime,
-    ReverbSettings, SequenceCanvas, TimeRange, TimelineClip, TimelineMarker, TimelineTrack,
-    ToneCurves, TrackId, TrackKind, TrackState, Transform, TransitionReference,
-    VideoStreamMetadata, VisualSettings, VoiceEnhanceSettings,
+    AudioSettings, AudioStreamMetadata, BlendMode, ChorusSettings, ChromaKey, ClipAnimation,
+    ClipContent, ClipId, ClipSettings, ColourWheels, CompressorSettings, Crop, EchoSettings,
+    EffectReference, EqSettings, KeyframeTrack, LutReference, MAX_MEDIA_FORMAT_NAME_BYTES,
+    MAX_MEDIA_FORMAT_NAMES, MAX_MEDIA_SOURCE_URI_BYTES, MAX_MEDIA_STREAMS,
+    MAX_TIMELINE_CLIPS_PER_TRACK, MAX_TIMELINE_MARKER_LABEL_BYTES, MAX_TIMELINE_MARKERS,
+    MAX_TIMELINE_TRACKS, MarkerId, Mask, MasterBus, MediaId, MediaItem, MediaMetadata,
+    MediaSourceRef, MediaStreamMetadata, Opacity, OtherStreamMetadata, ProjectId, ProjectRevision,
+    ProjectTimeline, RationalRate, RationalTime, ReverbSettings, SequenceCanvas, TimeRange,
+    TimelineClip, TimelineMarker, TimelineTrack, ToneCurves, TrackId, TrackKind, TrackState,
+    Transform, TransitionReference, VideoStreamMetadata, VisualSettings, VoiceEnhanceSettings,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
@@ -939,6 +939,8 @@ struct DurableAudioSettings {
     voice_enhance: Option<VoiceEnhanceSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reverb: Option<ReverbSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chorus: Option<ChorusSettings>,
 }
 
 impl DurableClipSettings {
@@ -1026,6 +1028,7 @@ impl DurableAudioSettings {
             pan_automation: self.pan_automation,
             voice_enhance: self.voice_enhance,
             reverb: self.reverb,
+            chorus: self.chorus,
         }
     }
 }
@@ -1044,6 +1047,7 @@ impl From<&AudioSettings> for DurableAudioSettings {
             gain_automation: settings.gain_automation.clone(),
             pan_automation: settings.pan_automation.clone(),
             voice_enhance: settings.voice_enhance,
+            chorus: settings.chorus,
             reverb: settings.reverb,
         }
     }
