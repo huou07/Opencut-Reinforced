@@ -97,5 +97,19 @@ picker. That refactor is why `_openProjectLocation` and `_openWorkspaceProject` 
 - **The panel does not run two sessions at once.** The session model has a tab list and
   the shell draws a tab strip, but the scheduler's fairness and the per-project isolation
   are exercised by the core lanes, not by two windows of this GUI.
-- **No screenshot was taken.** The lanes assert widgets and text; nobody looked at it.
-  That is the gap the mission names for UI work, and it is not closed by this round.
+- **No screenshot of the running APP was taken.** What exists instead is a golden of the
+  panel itself (`apps/or_app/test/goldens/workspace_panel.png`, produced by
+  `workspace_panel_golden_test.dart`), and it changed the code twice:
+  1. A narrow-window lane found `A RenderFlex overflowed by 156 pixels on the right` in
+     the group header, then by 225 px once the tags were made `Flexible` inside a
+     `Row` — a `Row` gives its children unbounded width, so a row of chips cannot shrink
+     and CLIPPING THE PAINT would have hidden the overflow from a person while still
+     failing layout. The tags are now one ellipsised string and the branch chip is
+     `Flexible`.
+  2. Reading the PNG confirmed the layout: ten separate content bands, no overlap,
+     27 px of margin on both sides. That is the check a widget assertion cannot make.
+  The golden is proven non-vacuous: dropping the branch marker fails it with
+  `3.49%, 12681px diff detected`.
+- The panel is drawn against the app's own colours but inside a test harness, not inside
+  the real shell with its top bar, tab strip and panels around it. A person's first look
+  at the shipped screen is still owed.

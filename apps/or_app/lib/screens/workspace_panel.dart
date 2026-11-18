@@ -246,37 +246,63 @@ class WorkspacePanel extends StatelessWidget {
             OrSpacing.x4,
             OrSpacing.x1,
           ),
-          child: Row(
-            children: [
-              Icon(
-                Icons.folder_outlined,
-                size: 14,
-                color: OrColors.textSecondary,
-              ),
-              const SizedBox(width: OrSpacing.x1),
-              Expanded(
-                child: Text(
-                  group.name,
-                  style: TextStyle(
-                    color: OrColors.text,
-                    fontSize: OrType.metadataSize,
-                    fontWeight: FontWeight.w600,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // Tags are the first thing to go when the row cannot hold them: the
+              // group's name and its project count are what a person is reading for,
+              // and a chip that pushes them off the line is decoration winning over
+              // information. Below this width the tags are simply not drawn.
+              final showTags = constraints.maxWidth >= 360;
+              return Row(
+                children: [
+                  Icon(
+                    Icons.folder_outlined,
+                    size: 14,
+                    color: OrColors.textSecondary,
                   ),
-                ),
-              ),
-              for (final tag in group.tags)
-                Padding(
-                  padding: const EdgeInsets.only(left: OrSpacing.x1),
-                  child: _chip(tag),
-                ),
-              Text(
-                '${group.projects.length}',
-                style: TextStyle(
-                  color: OrColors.textMuted,
-                  fontSize: OrType.tinySize,
-                ),
-              ),
-            ],
+                  const SizedBox(width: OrSpacing.x1),
+                  Expanded(
+                    child: Text(
+                      group.name,
+                      style: TextStyle(
+                        color: OrColors.text,
+                        fontSize: OrType.metadataSize,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (showTags && group.tags.isNotEmpty)
+                    // One ellipsised string rather than a row of chips: a Row gives
+                    // its children unbounded width, so a list of chips cannot shrink
+                    // and overflows instead. Clipping the paint would hide the
+                    // overflow from a person while still failing the layout.
+                    Flexible(
+                      flex: 2,
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: OrSpacing.x1),
+                        child: Text(
+                          group.tags.join(' · '),
+                          style: TextStyle(
+                            color: OrColors.textMuted,
+                            fontSize: OrType.tinySize,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.right,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(width: OrSpacing.x1),
+                  Text(
+                    '${group.projects.length}',
+                    style: TextStyle(
+                      color: OrColors.textMuted,
+                      fontSize: OrType.tinySize,
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
         if (group.projects.isEmpty)
@@ -360,10 +386,12 @@ class WorkspacePanel extends StatelessWidget {
               ),
             ),
             if (project.isBranch)
-              _chip(
-                project.forkedAtRevision == null
-                    ? 'branch'
-                    : 'branch from r${project.forkedAtRevision}',
+              Flexible(
+                child: _chip(
+                  project.forkedAtRevision == null
+                      ? 'branch'
+                      : 'branch from r${project.forkedAtRevision}',
+                ),
               ),
           ],
         ),
@@ -381,6 +409,8 @@ class WorkspacePanel extends StatelessWidget {
     child: Text(
       label,
       style: TextStyle(color: OrColors.textMuted, fontSize: OrType.tinySize),
+      overflow: TextOverflow.ellipsis,
+      softWrap: false,
     ),
   );
 }

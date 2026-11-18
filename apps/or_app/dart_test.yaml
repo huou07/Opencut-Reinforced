@@ -1,0 +1,7 @@
+# Test tags, declared so a tagged suite does not warn on every run.
+tags:
+  # A golden compares a rendered PNG. It is skipped where no image can be produced
+  # (a headless CI host without font rendering) and run by hand on a real desktop.
+  golden:
+    # The comparison needs a real rasteriser; the runner still produces one here.
+    skip: false
