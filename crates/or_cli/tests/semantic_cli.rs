@@ -5120,6 +5120,48 @@ fn a_tone_curve_is_stored_as_the_shape_that_was_drawn() {
 /// inside it, two branches of that master (a vertical cut and an episode), and then
 /// checks the four promises the design makes — the branches are independent files
 /// with their own identities, the master is untouched by forking, the workspace
+/// A workspace can be CREATED by its own verbs, starting from an empty folder.
+///
+/// The lane below hand-writes `workspace.json` before it calls anything, which is
+/// why this defect survived it: a person pointing `or workspace group` at a new
+/// folder was told "the workspace file could not be reached", so the only way to
+/// create a workspace was to hand-write the file that describes it. Reading must not
+/// invent state, but a verb that writes may start one.
+#[test]
+fn a_workspace_can_be_created_from_an_empty_folder() {
+    let directory = TestDirectory::new();
+    let root = &directory.0;
+    // Nothing here: no manifest, no folders.
+    assert!(!root.join("workspace.json").exists());
+
+    let (created, _) = json_success(path_args(
+        &["workspace", "group", "--name", "Series B"],
+        "--root",
+        root,
+        &["--json"],
+    ));
+    assert_eq!(created["created"], "group");
+    assert_eq!(created["name"], "Series B");
+    assert_eq!(created["path"], "groups/series-b");
+    let manifest = root.join("workspace.json");
+    assert!(
+        manifest.is_file(),
+        "a group must create the manifest it writes its record into"
+    );
+    let written: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&manifest).unwrap()).unwrap();
+    assert_eq!(written["workspace"]["groups"][0]["name"], "Series B");
+    // The workspace is named after the folder, because the only true name is one a
+    // person has not given yet. The assertion names the rule, not this fixture's
+    // temporary directory.
+    let folder = root.file_name().unwrap().to_str().unwrap();
+    assert_eq!(
+        written["workspace"]["name"], folder,
+        "a created workspace takes the folder's name until someone renames it"
+    );
+}
+
+/// A group holds a master and two branches that stay independent: the workspace
 /// survives being moved, and an edit in a branch does not reach the master.
 #[test]
 fn a_group_holds_a_master_and_two_branches_that_stay_independent() {

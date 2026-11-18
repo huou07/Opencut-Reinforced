@@ -7847,6 +7847,34 @@ fn run_workspace(args: &[OsString], json: bool) -> Result<String, CliError> {
 /// Creates the group's folder as well as its manifest entry. A group whose folder
 /// did not exist would be a manifest record that `scan` immediately reports as
 /// missing, so the two are created together or not at all.
+/// Reads the workspace at `root` for a verb that will WRITE to it.
+///
+/// A folder with no manifest is not an error for a writing verb: it is a folder a
+/// person pointed at and asked to become a workspace. `load_workspace` refuses it
+/// because reading must not invent state, so the creating verbs start one here and
+/// `save_workspace` writes it. Before this existed, `or workspace group --root DIR`
+/// on a fresh folder answered "the workspace file could not be reached", which is a
+/// workspace you cannot create without hand-writing the file that describes it.
+fn workspace_for_write(
+    root: &std::path::Path,
+) -> Result<or_core::Workspace, or_core::WorkspaceError> {
+    let manifest = or_core::Workspace::manifest_path(root);
+    if manifest.exists() {
+        return or_core::load_workspace(root);
+    }
+    std::fs::create_dir_all(root)
+        .map_err(|error| or_core::WorkspaceError::Io(error.to_string()))?;
+    // Named after the folder, because the only true name is one a person has not
+    // given yet. It is editable, and the folder is what they pointed at.
+    let name = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("Workspace")
+        .to_owned();
+    Ok(or_core::Workspace::new(name))
+}
+
 fn run_workspace_group(args: &[OsString], json: bool) -> Result<String, CliError> {
     let options = Options::parse(args, &["--root", "--name", "--tags"], &[], json)?;
     let root = required_path(&options, "--root", json)?;
@@ -7862,8 +7890,9 @@ fn run_workspace_group(args: &[OsString], json: bool) -> Result<String, CliError
                 .collect()
         })
         .unwrap_or_default();
-    let mut workspace = or_core::load_workspace(&root)
-        .map_err(|error| CliError::usage(json, format!("workspace could not be read: {error}")))?;
+    let mut workspace = workspace_for_write(&root).map_err(|error| {
+        CliError::usage(json, format!("workspace could not be created: {error}"))
+    })?;
     if workspace
         .groups
         .iter()
@@ -7910,8 +7939,9 @@ fn run_workspace_add(args: &[OsString], json: bool) -> Result<String, CliError> 
     let root = required_path(&options, "--root", json)?;
     let project_path = required_path(&options, "--file", json)?;
     let group_name = options.optional_text("--group").map(str::to_owned);
-    let mut workspace = or_core::load_workspace(&root)
-        .map_err(|error| CliError::usage(json, format!("workspace could not be read: {error}")))?;
+    let mut workspace = workspace_for_write(&root).map_err(|error| {
+        CliError::usage(json, format!("workspace could not be created: {error}"))
+    })?;
     let group = match group_name {
         Some(name) => Some(
             workspace
@@ -7989,8 +8019,9 @@ fn run_workspace_fork(args: &[OsString], json: bool) -> Result<String, CliError>
     let destination = required_path(&options, "--to", json)?;
     let name = options.optional_text("--name").map(str::to_owned);
     let group_name = options.optional_text("--group").map(str::to_owned);
-    let mut workspace = or_core::load_workspace(&root)
-        .map_err(|error| CliError::usage(json, format!("workspace could not be read: {error}")))?;
+    let mut workspace = workspace_for_write(&root).map_err(|error| {
+        CliError::usage(json, format!("workspace could not be created: {error}"))
+    })?;
     let parent =
         or_core::load_project_file(&source_path).map_err(|error| CliError::storage(error, json))?;
     let revision = parent.revision();
