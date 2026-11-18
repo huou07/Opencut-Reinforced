@@ -1071,3 +1071,166 @@ fn a_text_track_cannot_feed_an_audio_bus() {
         String::from_utf8_lossy(&refused.stdout)
     );
 }
+
+/// A composition link reports whether its source has moved on, and a refresh keeps
+/// ONE row for one clip.
+///
+/// Through the VERB because the defect this lane exists for was only visible there:
+/// the id is derived from the render's digest, so editing the source changed the id
+/// too, and the ledger's replace-by-id left the stale row and added a current one
+/// beside it — `composition_count` went 1 → 2 after a single re-record. Every model
+/// lane passed, because a model lane can call `record` with whatever id it likes.
+#[test]
+fn a_composition_link_reports_a_stale_source_and_a_refresh_keeps_one_row() {
+    let project = AuditScratch::new("composition-link");
+    let root = &project.0;
+    std::fs::create_dir_all(root.join("motion")).expect("motion directory");
+    std::fs::create_dir_all(root.join("out")).expect("out directory");
+    let file = root.join("episode.orproj");
+    let created = run(&[
+        "project",
+        "create",
+        "--file",
+        file.to_str().unwrap(),
+        "--name",
+        "Episode",
+        "--json",
+    ]);
+    assert!(created.status.success());
+
+    let source = root.join("motion/scene.js");
+    let output = root.join("out/scene.mp4");
+    std::fs::write(&source, b"draw(1);\n").expect("write the source");
+    std::fs::write(&output, b"rendered").expect("write the render");
+    let media = "00000000-0000-4000-8000-000000000001";
+
+    let record = |label: &str| -> Value {
+        let written = run(&[
+            "composition",
+            "record",
+            "--project",
+            file.to_str().unwrap(),
+            "--source",
+            source.to_str().unwrap(),
+            "--kind",
+            "code",
+            "--media",
+            media,
+            "--output",
+            output.to_str().unwrap(),
+            "--json",
+        ]);
+        assert!(
+            written.status.success(),
+            "{label} failed: {}",
+            String::from_utf8_lossy(&written.stdout)
+        );
+        serde_json::from_slice(&written.stdout).expect("JSON")
+    };
+
+    let first = record("the first record");
+    assert_eq!(first["composition_count"], serde_json::json!(1));
+    let id = first["id"].as_str().expect("an id").to_owned();
+
+    let listed = json(&[
+        "composition",
+        "list",
+        "--project",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(listed["stale_count"], serde_json::json!(0));
+    assert_eq!(
+        listed["compositions"][0]["state"],
+        serde_json::json!("current"),
+        "a render that matches its source is current: {listed}"
+    );
+    assert_eq!(
+        listed["compositions"][0]["source"],
+        serde_json::json!("motion/scene.js"),
+        "the source is stored RELATIVE to the project, or the project is not portable"
+    );
+
+    // Edit the source: the link is now stale, and it says which digest it sees.
+    std::fs::write(&source, b"draw(2);\n").expect("edit the source");
+    let stale = json(&[
+        "composition",
+        "list",
+        "--project",
+        file.to_str().unwrap(),
+        "--stale",
+        "--json",
+    ]);
+    assert_eq!(stale["composition_count"], serde_json::json!(1));
+    assert_eq!(stale["stale_count"], serde_json::json!(1));
+    assert_eq!(
+        stale["compositions"][0]["state"],
+        serde_json::json!("stale"),
+        "an edited source must be reported stale: {stale}"
+    );
+
+    let status = json(&[
+        "composition",
+        "status",
+        "--project",
+        file.to_str().unwrap(),
+        "--id",
+        &id,
+        "--json",
+    ]);
+    assert_eq!(status["needs_attention"], serde_json::json!(true));
+    assert_ne!(
+        status["observed_digest"], first["digest"],
+        "the digest the source produces now must differ from the one recorded"
+    );
+
+    // Re-record: one clip holds one link, whatever the digest-derived id became.
+    let refreshed = record("the refresh");
+    assert_eq!(
+        refreshed["composition_count"],
+        serde_json::json!(1),
+        "a refresh must REPLACE the row, not add one beside it: {refreshed}"
+    );
+    let after = json(&[
+        "composition",
+        "list",
+        "--project",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(after["stale_count"], serde_json::json!(0));
+
+    // A removed source is MISSING rather than stale: the two need different answers.
+    std::fs::remove_file(&source).expect("remove the source");
+    let missing = json(&[
+        "composition",
+        "list",
+        "--project",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        missing["compositions"][0]["state"],
+        serde_json::json!("missing"),
+        "a source that cannot be read is not a source that changed: {missing}"
+    );
+    assert!(
+        !missing["compositions"][0]["detail"]
+            .as_str()
+            .unwrap_or("")
+            .is_empty(),
+        "and the reason belongs in the answer"
+    );
+
+    // Removing the link removes the row.
+    let removed = json(&[
+        "composition",
+        "remove",
+        "--project",
+        file.to_str().unwrap(),
+        "--id",
+        refreshed["id"].as_str().expect("an id"),
+        "--json",
+    ]);
+    assert_eq!(removed["composition_count"], serde_json::json!(0));
+}

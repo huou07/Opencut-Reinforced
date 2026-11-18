@@ -5,6 +5,7 @@ mod asset_catalog;
 mod audio_cleanup;
 mod cache;
 mod colour_wheels;
+mod composition_link;
 mod effect_catalog;
 mod effect_preset;
 mod effect_usage;
@@ -63,6 +64,12 @@ pub use cache::{
 };
 pub use colour_wheels::{
     ColourWheel, ColourWheelError, ColourWheels, MAX_AXIS_BASIS_POINTS, MAX_LUMA_CODES_PER_WHEEL,
+};
+pub use composition_link::{
+    COMPOSITION_LEDGER_FILE, COMPOSITION_LEDGER_FORMAT, CURRENT_COMPOSITION_SCHEMA_VERSION,
+    CompositionLedger, CompositionLedgerError, CompositionLink, CompositionRender,
+    CompositionSourceKind, CompositionState, CompositionStatus, load_ledger, render_duration,
+    save_ledger, stored_source_path,
 };
 pub use effect_catalog::{
     EffectCatalogEntry, EffectCategory, EffectTarget, catalog, catalog_in, entry as catalog_entry,

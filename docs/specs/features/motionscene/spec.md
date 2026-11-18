@@ -167,6 +167,20 @@ exported — with no executable payload and no model call.
 - **AC9** A re-render does not replace an existing canonical media item.
 - **AC10** `or motion materialize` without a live app fails with the reason.
 
+- **R19** A rendered composition MUST be able to carry a LINK to what produced it, and
+  the link MUST answer whether its source has changed since. The record MUST hold the
+  source, the media item it became, the output file, the render parameters and a digest
+  over the source bytes AND the parameters — the same code at a different frame rate is
+  a different file, so a digest over bytes alone would call it current. The answer MUST
+  distinguish STALE (the source changed) from MISSING (the source could not be read),
+  because one wants a re-render and the other wants the file found. A relative source
+  path MUST NOT climb out of the project folder. The ledger MUST live beside the project
+  rather than in it, so a project opens in a build that predates it; a missing ledger is
+  empty and a broken one is refused, never replaced. Recording the same MEDIA ITEM twice
+  MUST leave one row — keyed on the media item, not on the digest-derived id, because a
+  refresh is exactly the case where the id changes. The link REPORTS; it does not
+  re-render, re-import or claim the timeline is showing the new bytes.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -181,6 +195,7 @@ exported — with no executable payload and no model call.
 | AC8 | `scripts/ui_scenarios/motion-*.json` journeys; `apps/or_app/test/motion_library_test.dart` (27 tests) | journey + widget |
 | AC9 | `crates/or_app_bridge/src/api/motion.rs` materialisation tests | unit |
 | AC10 | `crates/or_cli` motion verb tests | integration |
+| R19 | `crates/or_core/src/composition_link.rs` (ten lanes: the digest moves with the bytes and with EACH parameter, stale and missing stay apart, a re-record keeps ONE row, a round trip, a hand-edited ledger is refused, a climbing path is refused, a duration comes from its own clock, a source inside the project is stored relative, a malformed link is refused at the door), `crates/or_cli/tests/commands.rs::a_composition_link_reports_a_stale_source_and_a_refresh_keeps_one_row`. **Proven red three ways**: a digest ignoring the render parameters, a staleness test forced to `Current` (`left: Current right: Stale`), and replace-by-id (`composition_count` 1 -> 2) — the last one is why the lane goes through the VERB | unit, cli |
 
 Recorded test gaps: no per-version golden-frame comparison is automated beyond
 parse-and-validate; byte-identity across thread counts is asserted by the raster

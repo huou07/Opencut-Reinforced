@@ -1,9 +1,10 @@
 use or_core::{
     ApplicationRequest, ApplicationResponse, AudioBus, AudioBusStages, BlendMode, BusId,
     CaptionFileFormat, ClipAnimation, ClipContent, ClipId, ClipSettings, CommandEnvelope,
-    CommandResult, CompressorSettings, EchoSettings, EffectReference, EqSettings, ExportProfile,
-    ExportQuality, ExportRequest, ExportResponse, FontIdentity, ImportedCaption, JobId,
-    JobSnapshot, JobState, Keyframe, KeyframeEasing, KeyframeTrack, MAX_TIMELINE_CLIP_PAGE_SIZE,
+    CommandResult, CompositionLedger, CompositionLink, CompositionRender, CompositionSourceKind,
+    CompressorSettings, EchoSettings, EffectReference, EqSettings, ExportProfile, ExportQuality,
+    ExportRequest, ExportResponse, FontIdentity, ImportedCaption, JobId, JobSnapshot, JobState,
+    Keyframe, KeyframeEasing, KeyframeTrack, MAX_TIMELINE_CLIP_PAGE_SIZE,
     MAX_TIMELINE_MARKER_PAGE_SIZE, MarkerId, Mask, MaskShape, MediaId, MediaItem,
     MotionMaterializeRequest, Opacity, OperationError, ProjectFileMediaImportError,
     ProjectFileMediaRelinkError, ProjectFileSession, ProjectFileSessionError, QueryEnvelope,
@@ -12,8 +13,8 @@ use or_core::{
     TextFormatting, TextVerticalAnchor, TextWeight, TimelineClipState, TrackId, TrackKind,
     TrackState, TranscriptionRequest, TranscriptionResponse, TransitionKind, TransitionReference,
     VisualSettings, VoiceEnhanceSettings, apply_project_recovery, command_catalog,
-    discard_project_recovery, encode_caption_file, inspect_project_recovery, parse_caption_file,
-    prepare_media_import, query_catalog,
+    discard_project_recovery, encode_caption_file, inspect_project_recovery, load_ledger,
+    parse_caption_file, prepare_media_import, query_catalog, save_ledger, stored_source_path,
 };
 use or_ipc::{
     ApplicationSuccess, DescribeResponse, IpcErrorCode, IpcProtocolError, LocalIpcClient,
@@ -406,6 +407,7 @@ pub(super) fn run(args: Vec<OsString>) -> Result<CommandOutput, CliError> {
         "export" => run_export(&args[1..], json)?,
         "workspace" => run_workspace(&args[1..], json)?,
         "assets" => run_assets(&args[1..], json)?,
+        "composition" => run_composition(&args[1..], json)?,
         "session" => return run_session(&args[1..], json),
         _ => return Err(CliError::usage(json, "unknown command")),
     };
@@ -2010,6 +2012,225 @@ fn run_lut(args: &[OsString], json: bool) -> Result<String, CliError> {
 }
 
 /// The asset library: what a project may pull in, and what shipping it obliges.
+/// The composition links beside a project: what each render came FROM, and whether
+/// the source has moved on since.
+///
+/// A separate verb from `motion` because the question is different. `motion
+/// materialize` produces bytes once; this answers "is what is on the timeline still
+/// what the source says", which is the question a person asks a day later and cannot
+/// answer today at all.
+fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let Some(action) = args.first().and_then(|value| value.to_str()) else {
+        return Err(CliError::usage(
+            json,
+            "expected composition list, status, record or remove",
+        ));
+    };
+    let action_args = &args[1..];
+    match action {
+        "list" => {
+            let options = Options::parse(action_args, &["--project"], &["--stale"], json)?;
+            let project = required_path(&options, "--project", json)?;
+            let ledger = load_composition_ledger(&project, json)?;
+            let root = project.parent().unwrap_or_else(|| Path::new("."));
+            let statuses = ledger.statuses(root);
+            let stale_only = options.flag("--stale");
+            let rows: Vec<Value> = ledger
+                .links
+                .iter()
+                .zip(statuses.iter())
+                .filter(|(_, status)| !stale_only || status.state.needs_attention())
+                .map(|(link, status)| {
+                    json!({
+                        "id": link.id(),
+                        "source_kind": link.source_kind().wire_name(),
+                        "source": link.source(),
+                        "media_id": link.media_id(),
+                        "output": link.output(),
+                        "state": status.state.wire_name(),
+                        "detail": status.detail,
+                    })
+                })
+                .collect();
+            if json {
+                return Ok(json_string(json!({
+                    "composition_count": ledger.links.len(),
+                    "stale_count": statuses.iter().filter(|status| status.state.needs_attention()).count(),
+                    "compositions": rows,
+                })));
+            }
+            if rows.is_empty() {
+                return Ok("No composition links recorded.".to_owned());
+            }
+            Ok(rows
+                .iter()
+                .map(|row| {
+                    format!(
+                        "{} [{}] {} -> {}",
+                        row["id"].as_str().unwrap_or(""),
+                        row["state"].as_str().unwrap_or(""),
+                        row["source"].as_str().unwrap_or(""),
+                        row["output"].as_str().unwrap_or("")
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"))
+        }
+        "status" => {
+            let options = Options::parse(action_args, &["--project", "--id"], &[], json)?;
+            let project = required_path(&options, "--project", json)?;
+            let id = required_name(&options, "--id", json)?;
+            let ledger = load_composition_ledger(&project, json)?;
+            let root = project.parent().unwrap_or_else(|| Path::new("."));
+            let status = ledger.status_of(&id, root).ok_or_else(|| {
+                CliError::usage(json, format!("no composition link has the id {id}"))
+            })?;
+            if json {
+                return Ok(json_string(json!({
+                    "id": status.id,
+                    "state": status.state.wire_name(),
+                    "observed_digest": status.observed_digest,
+                    "detail": status.detail,
+                    "needs_attention": status.state.needs_attention(),
+                })));
+            }
+            Ok(format!(
+                "{} is {}, digest {}",
+                status.id,
+                status.state.wire_name(),
+                if status.observed_digest.is_empty() {
+                    "unreadable"
+                } else {
+                    &status.observed_digest
+                }
+            ))
+        }
+        "record" => {
+            let options = Options::parse(
+                action_args,
+                &[
+                    "--project",
+                    "--source",
+                    "--kind",
+                    "--media",
+                    "--output",
+                    "--id",
+                ],
+                &[],
+                json,
+            )?;
+            let project = required_path(&options, "--project", json)?;
+            let source = required_path(&options, "--source", json)?;
+            let kind = CompositionSourceKind::parse(&required_name(&options, "--kind", json)?)
+                .ok_or_else(|| CliError::usage(json, "--kind must be code or scene"))?;
+            let media_id = required_name(&options, "--media", json)?;
+            let output = required_path(&options, "--output", json)?;
+            let root = project.parent().unwrap_or_else(|| Path::new("."));
+            let bytes = std::fs::read(&source).map_err(|error| {
+                CliError::usage(json, format!("the source cannot be read: {error}"))
+            })?;
+            let render = composition_render_for(&project, json)?;
+            let digest = CompositionLink::digest_of(&bytes, render);
+            let id = match options.value("--id") {
+                Some(value) => value.to_string_lossy().into_owned(),
+                // Deterministic from the media, so a re-render of the same clip
+                // updates its own row instead of adding a second one.
+                None => format!("link-{}", &digest[..12]),
+            };
+            let mut ledger = load_composition_ledger(&project, json)?;
+            ledger
+                .record(CompositionLink::new(
+                    id.clone(),
+                    kind,
+                    stored_source_path(root, &source),
+                    media_id,
+                    stored_source_path(root, &output),
+                    render,
+                    digest,
+                ))
+                .map_err(|error| CliError::usage(json, error.message().to_owned()))?;
+            save_composition_ledger(&project, &ledger, json)?;
+            if json {
+                return Ok(json_string(json!({
+                    "id": id,
+                    "digest": ledger.link(&id).map(|link| link.digest().to_owned()).unwrap_or_default(),
+                    "composition_count": ledger.links.len(),
+                })));
+            }
+            Ok(format!("Recorded {} ({}).", id, ledger.links.len()))
+        }
+        "remove" => {
+            let options = Options::parse(action_args, &["--project", "--id"], &[], json)?;
+            let project = required_path(&options, "--project", json)?;
+            let id = required_name(&options, "--id", json)?;
+            let mut ledger = load_composition_ledger(&project, json)?;
+            if !ledger.remove(&id) {
+                return Err(CliError::usage(
+                    json,
+                    format!("no composition link has the id {id}"),
+                ));
+            }
+            save_composition_ledger(&project, &ledger, json)?;
+            if json {
+                return Ok(json_string(json!({
+                    "removed": id,
+                    "composition_count": ledger.links.len(),
+                })));
+            }
+            Ok(format!("Removed {id}."))
+        }
+        _ => Err(CliError::usage(
+            json,
+            "unknown composition action; expected list, status, record or remove",
+        )),
+    }
+}
+
+/// The ledger beside a project file.
+fn composition_ledger_path(project: &Path) -> PathBuf {
+    project
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(or_core::COMPOSITION_LEDGER_FILE)
+}
+
+fn load_composition_ledger(project: &Path, json: bool) -> Result<CompositionLedger, CliError> {
+    load_ledger(&composition_ledger_path(project))
+        .map_err(|error| CliError::usage(json, error.message().to_owned()))
+}
+
+fn save_composition_ledger(
+    project: &Path,
+    ledger: &CompositionLedger,
+    json: bool,
+) -> Result<(), CliError> {
+    save_ledger(&composition_ledger_path(project), ledger)
+        .map_err(|error| CliError::operation_message(json, error.to_string()))
+}
+
+/// The render parameters a project asks for, so a link records what a render used.
+///
+/// Read from the project's own sequence settings when it has them, because a link
+/// that recorded 30 fps for a project rendered at 25 would report every render stale
+/// the moment it was made.
+fn composition_render_for(project: &Path, json: bool) -> Result<CompositionRender, CliError> {
+    let encoded = std::fs::read_to_string(project)
+        .map_err(|error| CliError::usage(json, format!("the project cannot be read: {error}")))?;
+    let document = or_core::decode_project(&encoded)
+        .map_err(|error| CliError::usage(json, error.to_string()))?;
+    let rate = document.timeline().sequence_frame_rate();
+    let canvas = document.timeline().sequence_canvas();
+    let mut render = CompositionRender::DEFAULT;
+    if let Some(rate) = rate {
+        render.frame_rate_numerator = rate.numerator();
+        render.frame_rate_denominator = rate.denominator();
+    }
+    if let Some(canvas) = canvas {
+        render.width = canvas.width();
+        render.height = canvas.height();
+    }
+    Ok(render)
+}
 fn run_assets(args: &[OsString], json: bool) -> Result<String, CliError> {
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
         return Err(CliError::usage(
