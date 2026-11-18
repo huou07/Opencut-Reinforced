@@ -12,6 +12,7 @@ import 'api/performance.dart';
 import 'api/project.dart';
 import 'api/project_animation.dart';
 import 'api/views.dart';
+import 'api/workspace_session.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -326,6 +327,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
 
   @protected
+  List<RememberedTab> dco_decode_list_remembered_tab(dynamic raw);
+
+  @protected
   List<TrackLevelView> dco_decode_list_track_level_view(dynamic raw);
 
   @protected
@@ -612,6 +616,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RecoveryInspectionView dco_decode_recovery_inspection_view(dynamic raw);
+
+  @protected
+  RememberedSession dco_decode_remembered_session(dynamic raw);
+
+  @protected
+  RememberedTab dco_decode_remembered_tab(dynamic raw);
 
   @protected
   SequenceCanvasView dco_decode_sequence_canvas_view(dynamic raw);
@@ -1025,6 +1035,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<RememberedTab> sse_decode_list_remembered_tab(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<TrackLevelView> sse_decode_list_track_level_view(
     SseDeserializer deserializer,
   );
@@ -1403,6 +1418,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RecoveryInspectionView sse_decode_recovery_inspection_view(
     SseDeserializer deserializer,
   );
+
+  @protected
+  RememberedSession sse_decode_remembered_session(SseDeserializer deserializer);
+
+  @protected
+  RememberedTab sse_decode_remembered_tab(SseDeserializer deserializer);
 
   @protected
   SequenceCanvasView sse_decode_sequence_canvas_view(
@@ -1916,6 +1937,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_remembered_tab(
+    List<RememberedTab> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_track_level_view(
     List<TrackLevelView> self,
     SseSerializer serializer,
@@ -2370,6 +2397,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     RecoveryInspectionView self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_remembered_session(
+    RememberedSession self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_remembered_tab(RememberedTab self, SseSerializer serializer);
 
   @protected
   void sse_encode_sequence_canvas_view(

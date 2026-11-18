@@ -14,6 +14,7 @@ import 'rust_core_gateway.dart';
 import 'production/editor_settings.dart';
 import 'project/export_capability.dart';
 import 'shell/app_shell.dart';
+import 'shell/session_restore.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -108,6 +109,7 @@ class OrApp extends StatelessWidget {
     this.audioCleanupDirectory,
     this.editorSettingsStore,
     this.exportCapabilityCache,
+    this.sessionStore,
   });
 
   final CoreGateway gateway;
@@ -126,6 +128,10 @@ class OrApp extends StatelessWidget {
   /// with no H.264 encoder without a real engine.
   final ExportCapabilityCache? exportCapabilityCache;
 
+  /// Where the window remembers its open tabs. Injectable so a test restores a
+  /// workspace without a plugin.
+  final SessionStore? sessionStore;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -142,6 +148,7 @@ class OrApp extends StatelessWidget {
         audioCleanupDirectory: audioCleanupDirectory,
         editorSettingsStore: editorSettingsStore,
         exportCapabilityCache: exportCapabilityCache,
+        sessionStore: sessionStore,
       ),
     );
   }

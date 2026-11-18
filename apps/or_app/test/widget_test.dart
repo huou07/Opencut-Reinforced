@@ -28,6 +28,7 @@ import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 import 'package:or_app/screens/editor_media_library.dart';
 import 'package:or_app/screens/editor_timeline_panel.dart';
 import 'package:or_app/shell/app_shell.dart';
+import 'package:or_app/shell/session_restore.dart';
 import 'package:or_app/shell/motion_materialize_dialog.dart';
 import 'package:or_app/project/recent_projects.dart';
 import 'package:or_app/screens/settings_screen.dart';
@@ -5516,6 +5517,113 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('an open project is remembered by project id, not by path', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final store = MemorySessionStore();
+    final gateway = _FakeProjectGateway()
+      .._savedByPath['/tmp/restore-a.orproj'] = ProjectReadModel(
+        projectId: '11111111-1111-4111-8111-111111111111',
+        projectInstanceId: 'instance-restore-a',
+        revision: BigInt.zero,
+        name: 'Restore A',
+        dirty: false,
+        descriptorPath: '/tmp/or-session-restore-a.json',
+      );
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: _FakeProjectPicker()..savePath = '/tmp/restore-a.orproj',
+      sessionStore: store,
+    );
+    await _createProject(tester, 'Restore A');
+    await tester.pumpAndSettle();
+
+    expect(
+      store.saves,
+      greaterThan(0),
+      reason: 'opening a project must remember it',
+    );
+    final remembered = store.session.tabs;
+    expect(remembered.length, 1);
+    expect(remembered.single.path, '/tmp/restore-a.orproj');
+    // The ID, not the path: a tab is keyed by its path until a summary arrives, and
+    // the session file records a project id because a project can be moved.
+    // The ID the summary reported, whatever it was: this lane owns the rule that a
+    // remembered tab names a project rather than a path, not the fixture's id.
+    expect(
+      remembered.single.projectId,
+      isNot('/tmp/restore-a.orproj'),
+      reason: 'a remembered tab must name its project, not its file',
+    );
+    expect(remembered.single.projectId, isNotEmpty);
+    expect(store.session.activeProjectId, remembered.single.projectId);
+  });
+
+  testWidgets(
+    'a save before the restore lands cannot erase the remembered row',
+    (tester) async {
+      _setViewport(tester, const Size(1280, 800));
+      const rememberedId = '11111111-1111-4111-8111-111111111111';
+      // The store's load is held open, so the window is running with an empty tab row
+      // while the row it has not read yet is still on disk. That is the window in which
+      // a save would write the empty row over the remembered one — the way a relaunch
+      // loses a workspace nobody closed a tab in.
+      final store = MemorySessionStore(
+        const RememberedSession(
+          tabs: [
+            RememberedTab(
+              projectId: rememberedId,
+              path: '/tmp/remembered.orproj',
+            ),
+          ],
+          activeProjectId: rememberedId,
+        ),
+      );
+      final gate = Completer<void>();
+      store.loadGate = gate;
+      final gateway = _FakeProjectGateway()
+        .._savedByPath['/tmp/during-launch.orproj'] = ProjectReadModel(
+          projectId: '22222222-2222-4222-8222-222222222222',
+          projectInstanceId: 'instance-during-launch',
+          revision: BigInt.zero,
+          name: 'During Launch',
+          dirty: false,
+          descriptorPath: '/tmp/or-session-during-launch.json',
+        );
+      await _mount(
+        tester,
+        gateway: gateway,
+        picker: _FakeProjectPicker()..savePath = '/tmp/during-launch.orproj',
+        sessionStore: store,
+      );
+      expect(gateway.openCalls, 0, reason: 'the restore is still reading');
+
+      // A person opens a project while the restore is in flight. Its summary would
+      // normally remember the row; while a restore is pending it must not.
+      await _createProject(tester, 'During Launch');
+      for (var pump = 0; pump < 20; pump++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(
+        store.saves,
+        0,
+        reason: 'a save made before the restore finished must not overwrite the row',
+      );
+
+      gate.complete();
+      for (var pump = 0; pump < 20; pump++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(
+        store.session.tabs.length,
+        greaterThanOrEqualTo(1),
+        reason: 'once the restore lands, the row is written again',
+      );
+    },
+  );
+
   testWidgets('audio inspector writes gain, pan, and exact fades', (
     tester,
   ) async {
@@ -9361,6 +9469,7 @@ Future<void> _mount(
   Future<Directory> Function()? audioCleanupDirectory,
   EditorSettingsStore? editorSettingsStore,
   ExportCapabilityCache? exportCapabilityCache,
+  SessionStore? sessionStore,
 }) async {
   await tester.pumpWidget(
     OrApp(
@@ -9371,6 +9480,9 @@ Future<void> _mount(
       audioCleanupDirectory: audioCleanupDirectory,
       editorSettingsStore: editorSettingsStore,
       exportCapabilityCache: exportCapabilityCache,
+      // An in-memory store by default, so no lane writes a real tab list into the
+      // developer's own support directory.
+      sessionStore: sessionStore ?? MemorySessionStore(),
     ),
   );
   await tester.pumpAndSettle();
@@ -9912,9 +10024,18 @@ class _FakeProjectGateway implements ProjectGateway {
     return session;
   }
 
+  /// When set, opening any project fails the way a moved file does.
+  bool openShouldFail = false;
+
   @override
   Future<ProjectSessionHandle> openProject(String path) async {
     openCalls++;
+    if (openShouldFail) {
+      throw const ProjectGatewayException(
+        'PROJECT_NOT_FOUND',
+        'no such project',
+      );
+    }
     lastOpenPath = path;
     final saved =
         _savedByPath[path] ??

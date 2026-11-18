@@ -1,0 +1,208 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:or_app_bridge/or_app_bridge.dart' as rust;
+import 'package:path_provider/path_provider.dart';
+
+import '../project/project_gateway.dart';
+import 'project_tabs.dart';
+
+/// One tab as the window remembers it between launches.
+///
+/// Deliberately not [ProjectTab]: a remembered tab has no live session, and the
+/// difference is the whole point. A restore has to open each file again, which can
+/// fail — a project moved, a drive unmounted — and a type that conflated "known on
+/// disk" with "open in the window" would have no way to say so.
+class RememberedTab {
+  const RememberedTab({
+    required this.projectId,
+    required this.path,
+    this.playhead,
+    this.selectedClipId,
+    this.selectedTrackId,
+    this.scrollPixels = 0,
+    this.zoomPerMille = 0,
+  });
+
+  final String projectId;
+  final String path;
+
+  /// The playhead as `numerator/denominator`, or null when none was stored.
+  final String? playhead;
+  final String? selectedClipId;
+  final String? selectedTrackId;
+  final int scrollPixels;
+  final int zoomPerMille;
+
+  /// The playhead as a rational time, or null when it is absent or unreadable.
+  ProjectRationalTime? get playheadTime {
+    final text = playhead;
+    if (text == null || text.isEmpty) return null;
+    return ProjectRationalTime.tryParse(text);
+  }
+
+  static String encodePlayhead(ProjectRationalTime? time) =>
+      time == null ? '' : '${time.numerator}/${time.denominator}';
+
+  /// The tab a live session becomes once the window remembers it.
+  ///
+  /// The project id comes from the shell's own read model rather than from the tab
+  /// id: a tab is keyed by its path until a summary names the project, and the file
+  /// records a project id because a path can be moved.
+  factory RememberedTab.fromProject({
+    required String projectId,
+    required String path,
+    ProjectRationalTime? playhead,
+    String? selectedClipId,
+    String? selectedTrackId,
+  }) => RememberedTab(
+    projectId: projectId,
+    path: path,
+    playhead: encodePlayhead(playhead),
+    selectedClipId: selectedClipId,
+    selectedTrackId: selectedTrackId,
+  );
+}
+
+/// What the window remembered: its tabs in order, and which one was in front.
+class RememberedSession {
+  const RememberedSession({this.tabs = const [], this.activeProjectId});
+
+  final List<RememberedTab> tabs;
+  final String? activeProjectId;
+
+  static const RememberedSession empty = RememberedSession();
+
+  bool get isEmpty => tabs.isEmpty;
+}
+
+/// Where the tab list is kept between launches.
+///
+/// An interface rather than a class so a test can restore a workspace without a
+/// plugin and a file system: the rules that decide whether a restore loses work are
+/// worth testing on their own, and every rule here is one of those.
+abstract interface class SessionStore {
+  Future<RememberedSession> load();
+
+  Future<void> save(RememberedSession session);
+}
+
+/// Keeps the tab list in the app's support directory, through the Rust session model.
+///
+/// The format, the schema number and the validation all live in Rust
+/// (`or_core::workspace_session`); this is the path and the mapping, not a second
+/// description of what a session is. That matters because the model already refuses
+/// a project twice in one window and already refuses a playhead with a zero
+/// denominator — a Dart re-implementation would be a second place to get those wrong.
+class PersistentSessionStore implements SessionStore {
+  PersistentSessionStore({Future<Directory> Function()? supportDirectory})
+    : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
+
+  final Future<Directory> Function() _supportDirectory;
+
+  static const String fileName = 'tabs.json';
+
+  Future<String> _path() async =>
+      '${(await _supportDirectory()).path}${Platform.pathSeparator}$fileName';
+
+  @override
+  Future<RememberedSession> load() async {
+    try {
+      final remembered = await rust.loadWorkspaceSession(path: await _path());
+      return RememberedSession(
+        tabs: [
+          for (final tab in remembered.tabs)
+            RememberedTab(
+              projectId: tab.projectId,
+              path: tab.path,
+              playhead: tab.playhead.isEmpty ? null : tab.playhead,
+              selectedClipId: tab.selectedClipId,
+              selectedTrackId: tab.selectedTrackId,
+              scrollPixels: tab.scrollPixels,
+              zoomPerMille: tab.zoomPerMille,
+            ),
+        ],
+        activeProjectId: remembered.activeProjectId.isEmpty
+            ? null
+            : remembered.activeProjectId,
+      );
+    } catch (_) {
+      // A tab list is a convenience, never a source of truth: a broken one costs a
+      // person their tab row, and pretending the window failed to start would cost
+      // them the application.
+      return RememberedSession.empty;
+    }
+  }
+
+  @override
+  Future<void> save(RememberedSession session) async {
+    try {
+      await rust.saveWorkspaceSession(
+        path: await _path(),
+        tabs: [
+          for (final tab in session.tabs)
+            rust.RememberedTab(
+              projectId: tab.projectId,
+              path: tab.path,
+              playhead: RememberedTab.encodePlayhead(tab.playheadTime),
+              selectedClipId: tab.selectedClipId,
+              selectedTrackId: tab.selectedTrackId,
+              scrollPixels: tab.scrollPixels,
+              zoomPerMille: tab.zoomPerMille,
+            ),
+        ],
+        activeProjectId: session.activeProjectId ?? '',
+      );
+    } catch (_) {
+      // A window that cannot write its tab list must still close cleanly, and a
+      // project that cannot be saved says so through its own path.
+    }
+  }
+}
+
+/// In-memory store for tests and for a build with no writable directory.
+class MemorySessionStore implements SessionStore {
+  MemorySessionStore([this.session = RememberedSession.empty]);
+
+  RememberedSession session;
+  int saves = 0;
+
+  /// Held open to make a restore slow, which is how a lane reproduces the window
+  /// between "the launch started restoring" and "the restore finished".
+  Completer<void>? loadGate;
+
+  @override
+  Future<RememberedSession> load() async {
+    final gate = loadGate;
+    if (gate != null) await gate.future;
+    return session;
+  }
+
+  @override
+  Future<void> save(RememberedSession session) async {
+    this.session = session;
+    saves++;
+  }
+}
+
+/// The tab list to remember, given the project id each path is known by.
+///
+/// The ids come from a callback rather than from the tabs themselves because a tab
+/// is keyed by its PATH until a summary arrives, and a file records a project id
+/// because a project can be moved or copied. A path with no known id is skipped
+/// rather than guessed: restoring a tab whose id is a path would fail on the next
+/// launch, and a restore that half-works is worse than one that opens fewer tabs.
+RememberedSession rememberedFrom(
+  ProjectTabs tabs, {
+  required String? Function(String path) projectIdFor,
+}) {
+  final remembered = <RememberedTab>[];
+  String? activeProjectId;
+  for (final tab in tabs.tabs) {
+    final id = projectIdFor(tab.path);
+    if (id == null || id.isEmpty) continue;
+    remembered.add(RememberedTab(projectId: id, path: tab.path));
+    if (tab.id == tabs.activeId) activeProjectId = id;
+  }
+  return RememberedSession(tabs: remembered, activeProjectId: activeProjectId);
+}

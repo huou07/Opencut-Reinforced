@@ -53,6 +53,7 @@ import '../widgets/or_widgets.dart';
 import 'app_navigation.dart';
 import 'project_tab_strip.dart';
 import 'project_tabs.dart';
+import 'session_restore.dart';
 import 'platform_menus.dart';
 import 'or_shortcuts.dart';
 import 'app_top_bar.dart';
@@ -125,12 +126,19 @@ class AppShell extends StatefulWidget {
     this.editorSettingsStore,
     this.exportCapabilityCache,
     this.templatePreviews,
+    this.sessionStore,
   });
 
   final CoreGateway gateway;
   final ProjectGateway projectGateway;
   final ProjectFilePicker projectFilePicker;
   final RecentProjectStore recentProjectStore;
+
+  /// Where the window remembers its open tabs between launches.
+  ///
+  /// Injected so a test can restore a workspace without a plugin, and so a build
+  /// with no writable directory can say so by passing nothing.
+  final SessionStore? sessionStore;
 
   /// Where cleaned audio is written. Injectable so a test does not need a plugin.
   final Future<Directory> Function()? audioCleanupDirectory;
@@ -307,6 +315,97 @@ class _AppShellState extends State<AppShell> {
   /// handle and always mirrors the active tab, so the 100-odd places that read it
   /// keep working without each of them learning about tabs.
   ProjectTabs _tabs = ProjectTabs.empty;
+
+  /// The project each open path is known by, so a remembered row can name projects
+  /// rather than files. A tab is keyed by its path until a summary arrives, and the
+  /// session file records an id because a path can be moved.
+  final Map<String, String> _projectIdsByPath = {};
+
+  /// Where the tab row is kept between launches.
+  ///
+  /// The injected store when a test supplies one, else the real one. A restore that
+  /// cannot read its file simply finds nothing, which is the first launch and not a
+  /// failure: a window must open even when its convenience index is unreadable.
+  SessionStore get _sessionStore =>
+      widget.sessionStore ?? PersistentSessionStore();
+
+  /// Set once a restore has STARTED, so it is attempted once.
+  bool _sessionRestoreAttempted = false;
+
+  /// Set once a restore has FINISHED, so a save never runs while one is in flight.
+  ///
+  /// The two flags cannot be one. Attempting and completing are different moments: a
+  /// restore that is still reading the file leaves the tab row empty, and a save in
+  /// that window would write the empty row over the one being read. The distinction
+  /// is the whole guard, and a lane holds it down by holding the store's load open.
+  bool _sessionRestored = false;
+
+  /// Reopens the row the window had when it last closed.
+  ///
+  /// Restoring is automatic because the tab strip promised it: a row of tabs that
+  /// exists only in memory is a row of tabs a person cannot rely on. Reopening is
+  /// also the safest thing to do, because a file is re-read from disk rather than
+  /// reconstructed from a remembered copy — a project that changed while the window
+  /// was closed comes back as it is now, not as it was.
+  ///
+  /// A tab whose file no longer opens is skipped rather than aborting the restore:
+  /// one moved project must not cost the other tabs.
+  Future<void> _restoreSession() async {
+    if (_sessionRestoreAttempted) return;
+    _sessionRestoreAttempted = true;
+    RememberedSession remembered;
+    try {
+      remembered = await _sessionStore.load();
+    } catch (_) {
+      _sessionRestored = true;
+      return;
+    }
+    _sessionRestored = true;
+    if (!mounted || remembered.isEmpty) return;
+    for (final tab in remembered.tabs) {
+      // A path that no longer opens is skipped with a notice rather than aborting
+      // the restore: one moved project must not cost the other tabs.
+      try {
+        final session = await widget.projectGateway.openProject(tab.path);
+        if (!mounted) return;
+        _projectIdsByPath[tab.path] = tab.projectId;
+        setState(() {
+          _tabs = _tabs.open(
+            ProjectTab(id: tab.path, path: tab.path, session: session),
+          );
+        });
+      } catch (_) {
+        continue;
+      }
+    }
+    // The tab that was in front is brought forward only if it survived.
+    final activePath = remembered.tabs
+        .where((tab) => tab.projectId == remembered.activeProjectId)
+        .map((tab) => tab.path)
+        .firstOrNull;
+    if (activePath != null && mounted && _tabs.tabForPath(activePath) != null) {
+      await _activateTab(activePath);
+    }
+  }
+
+  /// Writes the row, skipping any tab whose project id is not known.
+  ///
+  /// Only attempted after a restore has been tried, so a save during launch cannot
+  /// overwrite a remembered row with the empty one the window starts with. That is
+  /// the failure mode this guard exists for: remembering a launch that has not
+  /// finished restoring forgets everything.
+  Future<void> _rememberSession() async {
+    if (!_sessionRestored) return;
+    try {
+      await _sessionStore.save(
+        rememberedFrom(_tabs, projectIdFor: (path) => _projectIdsByPath[path]),
+      );
+    } catch (_) {
+      // A tab list that cannot be written costs the next launch its row, not this
+      // one its work.
+    }
+  }
+
   String? _activeProjectPath;
   List<RecentProject> _recentProjects = const [];
   bool _recentProjectsLoaded = false;
@@ -416,6 +515,7 @@ class _AppShellState extends State<AppShell> {
       onExitRequested: _onExitRequested,
     );
     unawaited(_loadRecentProjects());
+    unawaited(_restoreSession());
     unawaited(_loadDirections());
     unawaited(_loadWelcome());
     unawaited(_loadFirstRunCheck());
@@ -2949,6 +3049,10 @@ class _AppShellState extends State<AppShell> {
         // The tab keeps its own copy of the name and the dirty flag so the strip
         // can answer "which project is unsaved" without asking every session.
         _tabs = _tabs.update(path, (tab) => tab.copyWith(name: view.name));
+        // The project id is known from here on, which is what makes the tab row
+        // worth remembering: a session file records ids, not paths.
+        _projectIdsByPath[path] = view.projectId;
+        unawaited(_rememberSession());
       });
       // The recents write is local bookkeeping; awaiting it here made the first
       // media and timeline fetch wait for a disk round trip.
@@ -6491,7 +6595,11 @@ class _AppShellState extends State<AppShell> {
       discardRecoveryCheckpoint: true,
     );
     if (!mounted) return;
-    setState(() => _tabs = _tabs.close(id));
+    setState(() {
+      _tabs = _tabs.close(id);
+      _projectIdsByPath.remove(tab.path);
+    });
+    unawaited(_rememberSession());
   }
 
   /// Reloads the per-project state the editor keeps in the shell after a switch.

@@ -48,7 +48,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1422601974;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -887430871;
 
 // Section: executor
 
@@ -5709,6 +5709,41 @@ fn wire__crate__api__external_tools__list_external_tools_impl(
         },
     )
 }
+fn wire__crate__api__workspace_session__load_workspace_session_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "load_workspace_session",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_path = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::views::ProjectBridgeError>((move || {
+                    let output_ok =
+                        crate::api::workspace_session::load_workspace_session(api_path)?;
+                    std::result::Result::Ok(output_ok)
+                })(
+                ))
+            }
+        },
+    )
+}
 fn wire__crate__api__motion__materialize_motion_scene_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -6735,6 +6770,47 @@ fn wire__crate__api__effect_library__save_effect_preset_impl(
         },
     )
 }
+fn wire__crate__api__workspace_session__save_workspace_session_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "save_workspace_session",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_path = <String>::sse_decode(&mut deserializer);
+            let api_tabs =
+                <Vec<crate::api::workspace_session::RememberedTab>>::sse_decode(&mut deserializer);
+            let api_active_project_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::views::ProjectBridgeError>((move || {
+                    let output_ok = crate::api::workspace_session::save_workspace_session(
+                        api_path,
+                        api_tabs,
+                        api_active_project_id,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })(
+                ))
+            }
+        },
+    )
+}
 fn wire__crate__api__performance__set_graphics_preference_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -7722,6 +7798,20 @@ impl SseDecode for Vec<(String, String)> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<(String, String)>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::workspace_session::RememberedTab> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::workspace_session::RememberedTab>::sse_decode(
+                deserializer,
+            ));
         }
         return ans_;
     }
@@ -9623,6 +9713,41 @@ impl SseDecode for crate::api::views::RecoveryInspectionView {
     }
 }
 
+impl SseDecode for crate::api::workspace_session::RememberedSession {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_tabs =
+            <Vec<crate::api::workspace_session::RememberedTab>>::sse_decode(deserializer);
+        let mut var_activeProjectId = <String>::sse_decode(deserializer);
+        return crate::api::workspace_session::RememberedSession {
+            tabs: var_tabs,
+            active_project_id: var_activeProjectId,
+        };
+    }
+}
+
+impl SseDecode for crate::api::workspace_session::RememberedTab {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_projectId = <String>::sse_decode(deserializer);
+        let mut var_path = <String>::sse_decode(deserializer);
+        let mut var_playhead = <String>::sse_decode(deserializer);
+        let mut var_selectedClipId = <Option<String>>::sse_decode(deserializer);
+        let mut var_selectedTrackId = <Option<String>>::sse_decode(deserializer);
+        let mut var_scrollPixels = <i64>::sse_decode(deserializer);
+        let mut var_zoomPerMille = <i64>::sse_decode(deserializer);
+        return crate::api::workspace_session::RememberedTab {
+            project_id: var_projectId,
+            path: var_path,
+            playhead: var_playhead,
+            selected_clip_id: var_selectedClipId,
+            selected_track_id: var_selectedTrackId,
+            scroll_pixels: var_scrollPixels,
+            zoom_per_mille: var_zoomPerMille,
+        };
+    }
+}
+
 impl SseDecode for crate::api::views::SequenceCanvasView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -10407,170 +10532,182 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        106 => wire__crate__api__motion__materialize_motion_scene_impl(
+        106 => wire__crate__api__workspace_session__load_workspace_session_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        107 => wire__crate__api__motion__materialize_motion_scene_from_code_impl(
+        107 => wire__crate__api__motion__materialize_motion_scene_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        108 => wire__crate__api__motion_library__motion_asset_import_image_impl(
+        108 => wire__crate__api__motion__materialize_motion_scene_from_code_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        109 => wire__crate__api__motion_library__motion_asset_load_impl(
+        109 => wire__crate__api__motion_library__motion_asset_import_image_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        110 => wire__crate__api__motion_library__motion_asset_materialize_impl(
+        110 => wire__crate__api__motion_library__motion_asset_load_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        111 => wire__crate__api__motion_library__motion_asset_remove_impl(
+        111 => wire__crate__api__motion_library__motion_asset_materialize_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        112 => wire__crate__api__motion_library__motion_asset_save_impl(
+        112 => wire__crate__api__motion_library__motion_asset_remove_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        113 => wire__crate__api__motion_library__motion_asset_scene_impl(
+        113 => wire__crate__api__motion_library__motion_asset_save_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        114 => {
+        114 => wire__crate__api__motion_library__motion_asset_scene_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        115 => {
             wire__crate__api__motion_library__motion_library_impl(port, ptr, rust_vec_len, data_len)
         }
-        115 => wire__crate__api__motion_library__motion_scene_append_impl(
+        116 => wire__crate__api__motion_library__motion_scene_append_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        116 => wire__crate__api__motion_library__motion_scene_compose_impl(
+        117 => wire__crate__api__motion_library__motion_scene_compose_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        117 => wire__crate__api__motion_library__motion_scene_edit_impl(
+        118 => wire__crate__api__motion_library__motion_scene_edit_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        118 => wire__crate__api__motion_library__motion_scene_from_asset_impl(
+        119 => wire__crate__api__motion_library__motion_scene_from_asset_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        119 => wire__crate__api__motion_library__motion_scene_materialize_impl(
+        120 => wire__crate__api__motion_library__motion_scene_materialize_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        120 => wire__crate__api__motion_library__motion_scene_new_impl(
+        121 => wire__crate__api__motion_library__motion_scene_new_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        121 => wire__crate__api__motion_library__motion_scene_preview_impl(
+        122 => wire__crate__api__motion_library__motion_scene_preview_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        122 => wire__crate__api__motion_library__motion_scene_read_impl(
+        123 => wire__crate__api__motion_library__motion_scene_read_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        123 => wire__crate__api__motion_library__motion_scene_save_impl(
+        124 => wire__crate__api__motion_library__motion_scene_save_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        124 => wire__crate__api__project__open_project_impl(port, ptr, rust_vec_len, data_len),
-        125 => wire__crate__api__performance__performance_report_impl(
+        125 => wire__crate__api__project__open_project_impl(port, ptr, rust_vec_len, data_len),
+        126 => wire__crate__api__performance__performance_report_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        126 => {
+        127 => {
             wire__crate__api__effect_library__preview_effect_impl(port, ptr, rust_vec_len, data_len)
         }
-        127 => wire__crate__api__project_animation__project_clip_animation_view_default_impl(
+        128 => wire__crate__api__project_animation__project_clip_animation_view_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        128 => wire__crate__api__external_tools__ready_external_tools_impl(
+        129 => wire__crate__api__external_tools__ready_external_tools_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        129 => wire__crate__api__effect_library__record_effect_use_impl(
+        130 => wire__crate__api__effect_library__record_effect_use_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        130 => wire__crate__api__effect_library__save_effect_preset_impl(
+        131 => wire__crate__api__effect_library__save_effect_preset_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        131 => wire__crate__api__performance__set_graphics_preference_impl(
+        132 => wire__crate__api__workspace_session__save_workspace_session_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        132 => wire__crate__api__external_tools__start_companion_job_impl(
+        133 => wire__crate__api__performance__set_graphics_preference_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        133 => wire__crate__api__external_tools__start_companion_job_with_input_impl(
+        134 => wire__crate__api__external_tools__start_companion_job_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        134 => wire__crate__api__external_tools__stop_companion_job_impl(
+        135 => wire__crate__api__external_tools__start_companion_job_with_input_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        135 => wire__crate__api__effect_library__toggle_effect_favourite_impl(
+        136 => wire__crate__api__external_tools__stop_companion_job_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        137 => wire__crate__api__effect_library__toggle_effect_favourite_impl(
             port,
             ptr,
             rust_vec_len,
@@ -12756,6 +12893,53 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::views::RecoveryInspectionView
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::workspace_session::RememberedSession {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.tabs.into_into_dart().into_dart(),
+            self.active_project_id.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::workspace_session::RememberedSession
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::workspace_session::RememberedSession>
+    for crate::api::workspace_session::RememberedSession
+{
+    fn into_into_dart(self) -> crate::api::workspace_session::RememberedSession {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::workspace_session::RememberedTab {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.project_id.into_into_dart().into_dart(),
+            self.path.into_into_dart().into_dart(),
+            self.playhead.into_into_dart().into_dart(),
+            self.selected_clip_id.into_into_dart().into_dart(),
+            self.selected_track_id.into_into_dart().into_dart(),
+            self.scroll_pixels.into_into_dart().into_dart(),
+            self.zoom_per_mille.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::workspace_session::RememberedTab
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::workspace_session::RememberedTab>
+    for crate::api::workspace_session::RememberedTab
+{
+    fn into_into_dart(self) -> crate::api::workspace_session::RememberedTab {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::views::SequenceCanvasView {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -13596,6 +13780,16 @@ impl SseEncode for Vec<(String, String)> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <(String, String)>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::workspace_session::RememberedTab> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::workspace_session::RememberedTab>::sse_encode(item, serializer);
         }
     }
 }
@@ -14830,6 +15024,27 @@ impl SseEncode for crate::api::views::RecoveryInspectionView {
         <String>::sse_encode(self.recovery_name, serializer);
         <String>::sse_encode(self.conflict_reason, serializer);
         <String>::sse_encode(self.message, serializer);
+    }
+}
+
+impl SseEncode for crate::api::workspace_session::RememberedSession {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<crate::api::workspace_session::RememberedTab>>::sse_encode(self.tabs, serializer);
+        <String>::sse_encode(self.active_project_id, serializer);
+    }
+}
+
+impl SseEncode for crate::api::workspace_session::RememberedTab {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.project_id, serializer);
+        <String>::sse_encode(self.path, serializer);
+        <String>::sse_encode(self.playhead, serializer);
+        <Option<String>>::sse_encode(self.selected_clip_id, serializer);
+        <Option<String>>::sse_encode(self.selected_track_id, serializer);
+        <i64>::sse_encode(self.scroll_pixels, serializer);
+        <i64>::sse_encode(self.zoom_per_mille, serializer);
     }
 }
 
