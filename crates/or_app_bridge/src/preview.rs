@@ -109,12 +109,12 @@ mod desktop {
         ApplicationRequest, ApplicationResponse, AudioSettings, BlendMode, ChromaKey,
         ClipAnimation, ClipContent, ClipSettings, Crop, EffectReference, ExportProfile,
         ExportQuality, ExportRequest, ExportResponse, JobCancelOutcome, JobContext, JobFailure,
-        JobKind, JobManager, JobManagerConfig, JobState, MAX_TIMELINE_CLIP_PAGE_SIZE, Mask,
-        MediaId, MediaSourceRef, MediaStreamMetadata, MotionMaterializeRequest,
-        MotionMaterializeResponse, Opacity, ProjectId, ProjectInstanceId, ProjectRevision,
-        ProjectSession, QueryEnvelope, QueryResult, RationalRate, RationalTime, SequenceCanvas,
-        TextFormatting, TimeRange, TimelineClipState, TimelineTrackSummaryV2, TrackKind, Transform,
-        TransitionReference,
+        JobKind, JobManager, JobManagerConfig, JobOwnerId, JobPriority, JobState,
+        MAX_TIMELINE_CLIP_PAGE_SIZE, Mask, MediaId, MediaSourceRef, MediaStreamMetadata,
+        MotionMaterializeRequest, MotionMaterializeResponse, Opacity, ProjectId, ProjectInstanceId,
+        ProjectRevision, ProjectSession, QueryEnvelope, QueryResult, RationalRate, RationalTime,
+        SequenceCanvas, TextFormatting, TimeRange, TimelineClipState, TimelineTrackSummaryV2,
+        TrackKind, Transform, TransitionReference,
     };
     use or_ipc::{
         ExportRequestHandler, LiveProjectHost, MotionMaterializeHandler, ProjectSessionIdentity,
@@ -445,41 +445,54 @@ mod desktop {
                             .find_map(|clip| clip.source_dimensions),
                     );
                     let render_resources = Arc::clone(&self.render_resources);
-                    let submit = self.export_jobs.submit(JobKind::Export, move |job| {
-                        let cancellation = CancellationToken::new();
-                        let watcher_cancellation = cancellation.clone();
-                        let watcher_job = job.clone();
-                        let watcher_stopped = Arc::new(AtomicBool::new(false));
-                        let stop_watcher = Arc::clone(&watcher_stopped);
-                        let watcher = thread::Builder::new()
-                            .name("or-export-cancel-watch".to_owned())
-                            .spawn(move || {
-                                while !stop_watcher.load(Ordering::SeqCst) {
-                                    if watcher_job.is_cancelled() {
-                                        watcher_cancellation.cancel();
-                                        return;
+                    // The export names its OWNER, which is the runtime instance that
+                    // asked for it. Submitting as `shared` put every project's export
+                    // in one fairness bucket, so the owner and priority the scheduler
+                    // gained (see docs/evidence/2026-11-17/job-scheduler-fairness.md)
+                    // could not do anything for a person with two projects open: both
+                    // exports were one owner's work, and cancelling one project's export
+                    // asked the manager a question it could not answer per project.
+                    let owner = export_job_owner(project_instance_id);
+                    let submit = self.export_jobs.submit_owned(
+                        owner,
+                        JobPriority::Interactive,
+                        JobKind::Export,
+                        move |job| {
+                            let cancellation = CancellationToken::new();
+                            let watcher_cancellation = cancellation.clone();
+                            let watcher_job = job.clone();
+                            let watcher_stopped = Arc::new(AtomicBool::new(false));
+                            let stop_watcher = Arc::clone(&watcher_stopped);
+                            let watcher = thread::Builder::new()
+                                .name("or-export-cancel-watch".to_owned())
+                                .spawn(move || {
+                                    while !stop_watcher.load(Ordering::SeqCst) {
+                                        if watcher_job.is_cancelled() {
+                                            watcher_cancellation.cancel();
+                                            return;
+                                        }
+                                        thread::sleep(Duration::from_millis(5));
                                     }
-                                    thread::sleep(Duration::from_millis(5));
-                                }
-                            })
-                            .map_err(|error| JobFailure::with_message(error.to_string()))?;
-                        let result = export_program(
-                            program,
-                            destination,
-                            profile,
-                            quality,
-                            performance,
-                            output_size,
-                            frame_count,
-                            frame_rate,
-                            render_resources,
-                            job,
-                            &cancellation,
-                        );
-                        watcher_stopped.store(true, Ordering::SeqCst);
-                        let _ = watcher.join();
-                        result.map_err(JobFailure::with_message)
-                    });
+                                })
+                                .map_err(|error| JobFailure::with_message(error.to_string()))?;
+                            let result = export_program(
+                                program,
+                                destination,
+                                profile,
+                                quality,
+                                performance,
+                                output_size,
+                                frame_count,
+                                frame_rate,
+                                render_resources,
+                                job,
+                                &cancellation,
+                            );
+                            watcher_stopped.store(true, Ordering::SeqCst);
+                            let _ = watcher.join();
+                            result.map_err(JobFailure::with_message)
+                        },
+                    );
                     let job_id = match submit {
                         Ok(job_id) => job_id,
                         Err(error) => {
@@ -527,7 +540,20 @@ mod desktop {
                                 "the export job is no longer available",
                             )
                         },
-                        |snapshot| ExportResponse::success("Export status.", snapshot),
+                        |snapshot| {
+                            // The request names an instance, but a caller can name any
+                            // instance it likes. The OWNER recorded at submit time is
+                            // what the manager actually knows, so this is the first
+                            // point where a job id from another project can be told
+                            // apart from one of ours.
+                            if !job_belongs_to(snapshot.owner, project_instance_id) {
+                                return ExportResponse::failure(
+                                    "EXPORT_JOB_NOT_FOUND",
+                                    "the export job is no longer available",
+                                );
+                            }
+                            ExportResponse::success("Export status.", snapshot)
+                        },
                     )
                 }
                 ExportRequest::Cancel {
@@ -540,6 +566,18 @@ mod desktop {
                             "PROJECT_INSTANCE_MISMATCH",
                             "export job belongs to a different project session",
                         );
+                    }
+                    // Cancelling is destructive, so the owner is checked BEFORE the
+                    // manager is asked: one project's session must not be able to stop
+                    // another project's render just by presenting its job id.
+                    match self.export_jobs.snapshot(job_id) {
+                        Some(snapshot) if job_belongs_to(snapshot.owner, project_instance_id) => {}
+                        _ => {
+                            return ExportResponse::failure(
+                                "EXPORT_JOB_NOT_FOUND",
+                                "the export job is no longer available",
+                            );
+                        }
                     }
                     let outcome = match self.export_jobs.cancel(job_id) {
                         Ok(outcome) => outcome,
@@ -4210,6 +4248,26 @@ mod desktop {
         session: &ProjectSession,
     ) -> bool {
         project_id == session.project_id() && project_instance_id == session.project_instance_id()
+    }
+
+    /// The owner an export is submitted under.
+    ///
+    /// A function rather than the expression at the call site, because a lane can call
+    /// this and the call site cannot be reached without a full runtime. `shared()` here
+    /// would put every project's export in one bucket, which is exactly the defect this
+    /// replaced.
+    pub(super) fn export_job_owner(instance: ProjectInstanceId) -> JobOwnerId {
+        JobOwnerId::project(instance)
+    }
+
+    /// Whether a job's recorded owner is the instance the request names.
+    ///
+    /// An export is owned by the runtime instance that submitted it, so a job id from
+    /// one open project cannot be read or cancelled through another one's session even
+    /// though both are handled by the same process. Before the owner existed here,
+    /// every export was `shared` and this question could not be asked.
+    pub(super) fn job_belongs_to(owner: JobOwnerId, instance: ProjectInstanceId) -> bool {
+        owner == JobOwnerId::project(instance)
     }
 
     /// Per-stage cost of one export frame, collected when `OR_EXPORT_TRACE=1`.
@@ -10329,6 +10387,76 @@ mod source_time_tests {
         )
         .expect("reversed mapping");
         assert_eq!(mapped, seconds(1), "the last offset maps back to the start");
+    }
+}
+
+/// An export belongs to the runtime instance that asked for it.
+///
+/// The scheduler gained owners and priority so one project's queued work cannot starve
+/// another's, and the bridge was still submitting every export as `shared`: the queue
+/// could not tell two open projects apart, so fair ordering had nothing to order and a
+/// cancel could only check that the REQUEST named the right instance — not that the JOB
+/// did. These lanes hold the ownership down at the two points where a job id from one
+/// project can reach another.
+#[cfg(test)]
+mod export_job_owner_tests {
+    use super::desktop::{export_job_owner, job_belongs_to};
+    use or_core::{JobContext, JobFailure, JobKind, JobOwnerId, JobPriority};
+
+    /// A submitted export records its instance as the owner.
+    #[test]
+    fn an_export_is_owned_by_the_instance_that_asked() {
+        let jobs = or_core::JobManager::new(
+            or_core::JobManagerConfig::new(1, 1, 32).expect("valid bounded export jobs"),
+        );
+        let instance = or_core::ProjectInstanceId::generate();
+        let id = jobs
+            .submit_owned(
+                JobOwnerId::project(instance),
+                JobPriority::Interactive,
+                JobKind::Export,
+                |_job: &JobContext| -> Result<(), JobFailure> { Ok(()) },
+            )
+            .expect("submitted");
+        let snapshot = jobs.snapshot(id).expect("recorded");
+        assert_eq!(
+            snapshot.owner,
+            JobOwnerId::project(instance),
+            "the queue must be able to tell which project an export belongs to"
+        );
+        assert_eq!(snapshot.priority, JobPriority::Interactive);
+    }
+
+    /// The call site's owner is the instance, not the shared bucket.
+    #[test]
+    fn the_export_call_site_submits_under_the_instance() {
+        let instance = or_core::ProjectInstanceId::generate();
+        assert_eq!(
+            export_job_owner(instance),
+            JobOwnerId::project(instance),
+            "an export submitted as `shared` cannot be told apart from another project's"
+        );
+        assert_ne!(
+            export_job_owner(instance),
+            JobOwnerId::shared(),
+            "the shared bucket is for app-wide work, not for a project's render"
+        );
+    }
+
+    /// Another project's instance does not own that job.
+    #[test]
+    fn another_projects_instance_does_not_own_an_export() {
+        let mine = or_core::ProjectInstanceId::generate();
+        let theirs = or_core::ProjectInstanceId::generate();
+        assert!(job_belongs_to(JobOwnerId::project(mine), mine));
+        assert!(
+            !job_belongs_to(JobOwnerId::project(mine), theirs),
+            "a job id from one open project must not answer for another"
+        );
+        assert!(
+            !job_belongs_to(JobOwnerId::shared(), mine),
+            "a shared owner is nobody's project in particular"
+        );
     }
 }
 
