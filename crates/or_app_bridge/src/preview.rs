@@ -2503,6 +2503,12 @@ mod desktop {
         /// that it is muted rather than be left wondering whether it is still
         /// there.
         audio_tracks: Vec<or_core::TrackId>,
+        /// The named channels this programme mixes through.
+        ///
+        /// Carried on the program for the same reason the master is: the preview
+        /// and the export must mix the same buses, and a bus set read again at mix
+        /// time would let an edit land between one path and the other.
+        buses: Vec<or_core::AudioBus>,
         /// The programme's output stage: one gain, and an optional ceiling.
         ///
         /// Carried on the program rather than read at mix time, because the
@@ -3130,6 +3136,7 @@ mod desktop {
                 audio_clips: Vec::new(),
                 audio_tracks: Vec::new(),
                 master: or_core::MasterBus::UNITY,
+                buses: Vec::new(),
             }
         }
 
@@ -3487,6 +3494,89 @@ mod desktop {
         /// is the track fader, and the question "is this track too hot" is about
         /// everything the track carries at once, not about one clip in it.
         track_id: or_core::TrackId,
+        /// The named bus this clip's track feeds, or `None` for the master.
+        ///
+        /// Carried on the clip because the mixer works clip by clip: it needs to
+        /// know where each contribution goes before it knows the block's sum.
+        bus: Option<or_core::BusId>,
+    }
+
+    /// The named channels a programme mixes through.
+    ///
+    /// A bus runs its stages ONCE on the sum of everything feeding it, which is
+    /// the whole point: two clips each carrying their own reverb run two rooms
+    /// and sum two tails, while two clips feeding one bus hear one room. That
+    /// means the mixer cannot process a bus inside a clip's chain — it needs a
+    /// buffer per bus, filled by the clips and processed at the end of the block.
+    ///
+    /// The DSP state lives here rather than in the bus value so a room does not
+    /// restart at every block boundary, which would be audible as a stutter.
+    #[derive(Default)]
+    struct BusMixer {
+        buses: Vec<or_core::AudioBus>,
+        states: HashMap<or_core::BusId, ClipDsp>,
+        scratch: HashMap<or_core::BusId, Vec<f32>>,
+    }
+
+    impl BusMixer {
+        fn new(buses: Vec<or_core::AudioBus>) -> Self {
+            Self {
+                buses,
+                states: HashMap::new(),
+                scratch: HashMap::new(),
+            }
+        }
+
+        /// Empties every bus buffer at the start of a block.
+        fn begin_block(&mut self, sample_count: usize) {
+            for bus in &self.buses {
+                let buffer = self.scratch.entry(bus.id()).or_default();
+                buffer.clear();
+                buffer.resize(sample_count, 0.0);
+            }
+        }
+
+        /// The buffer a clip's samples belong in.
+        ///
+        /// A clip feeding no bus gets the output itself, so the common case pays
+        /// no extra copy. A clip naming a bus the programme does not hold also
+        /// falls back to the output rather than vanishing: silence would be a
+        /// worse answer than a slightly wrong mix, and validation refuses the
+        /// state anyway.
+        fn destination<'a>(
+            &'a mut self,
+            bus: Option<or_core::BusId>,
+            output: &'a mut [f32],
+        ) -> &'a mut [f32] {
+            match bus {
+                Some(id) if self.scratch.contains_key(&id) => {
+                    self.scratch.get_mut(&id).expect("checked above")
+                }
+                _ => output,
+            }
+        }
+
+        /// Runs every bus that received something and folds it into the mix.
+        ///
+        /// After the clips, never during: a bus's room must hear the sum of what
+        /// its tracks sent, so running it any earlier would process a fraction of
+        /// the block.
+        fn finish_block(&mut self, output: &mut [f32]) {
+            for bus in &self.buses {
+                let Some(buffer) = self.scratch.get_mut(&bus.id()) else {
+                    continue;
+                };
+                if buffer.is_empty() || buffer.iter().all(|sample| *sample == 0.0) {
+                    continue;
+                }
+                let state = self.states.entry(bus.id()).or_default();
+                state.process(buffer, &bus.stages().to_settings());
+                apply_track_mix(buffer, bus.gain_millidecibels(), bus.pan_basis_points());
+                for (destination, sample) in output.iter_mut().zip(buffer.iter()) {
+                    *destination += sample;
+                }
+            }
+        }
     }
 
     struct Presentation {
@@ -3728,6 +3818,7 @@ mod desktop {
             for clip in std::mem::take(&mut track_clips[index]) {
                 add_clip(
                     track.track_id,
+                    track.state.bus(),
                     (
                         track.state.gain_millidecibels(),
                         track.state.pan_basis_points(),
@@ -3769,6 +3860,7 @@ mod desktop {
             audio_clips,
             audio_tracks,
             master: settings.master.clone(),
+            buses: settings.buses.clone(),
         })
     }
 
@@ -3824,6 +3916,7 @@ mod desktop {
     #[allow(clippy::too_many_arguments)]
     fn add_clip(
         track_id: or_core::TrackId,
+        bus: Option<or_core::BusId>,
         track_mix: (i32, i16),
         content_end: &mut Option<RationalTime>,
         video_clips: &mut Vec<VideoClip>,
@@ -3878,6 +3971,7 @@ mod desktop {
                     track_gain_millidecibels: track_mix.0,
                     track_pan_basis_points: track_mix.1,
                     track_id,
+                    bus,
                 });
             }
             return Ok(());
@@ -3947,6 +4041,7 @@ mod desktop {
                         track_gain_millidecibels: track_mix.0,
                         track_pan_basis_points: track_mix.1,
                         track_id,
+                        bus,
                     });
                 }
             }
@@ -4021,6 +4116,7 @@ mod desktop {
                     track_gain_millidecibels: track_mix.0,
                     track_pan_basis_points: track_mix.1,
                     track_id,
+                    bus,
                 });
             }
             _ => {
@@ -4491,6 +4587,9 @@ mod desktop {
         // block by block, so a gate map rebuilt per call would re-open a hiss
         // tail every time the block boundary moved.
         let mut noise_gates: HashMap<String, ClipDsp> = HashMap::new();
+        // A bus's room has to span blocks, so its state lives beside the clip
+        // gates rather than inside the bus value.
+        let mut bus_mixer = BusMixer::new(program.buses.clone());
         job.report_progress(0, frame_count);
 
         // Rendering a frame and writing one share no state, so the renderer runs
@@ -4620,11 +4719,12 @@ mod desktop {
                     .map_err(|_| "audio output time exceeds the sample clock".to_owned())?
                     .max(0) as u64;
                 let audio_started = std::time::Instant::now();
-                write_export_audio_until(
+                write_export_audio_until_bussed(
                     &program,
                     audio_cache.as_deref(),
                     &render_resources.budgets,
                     &mut noise_gates,
+                    &mut bus_mixer,
                     &mut audio_cursor,
                     audio_until.min(total_audio_frames),
                     job,
@@ -4649,11 +4749,12 @@ mod desktop {
                 or_render::trace::record_at("writer_gap", Some(writer_iteration));
             }
             let tail_audio_started = std::time::Instant::now();
-            write_export_audio_until(
+            write_export_audio_until_bussed(
                 &program,
                 audio_cache.as_deref(),
                 &render_resources.budgets,
                 &mut noise_gates,
+                &mut bus_mixer,
                 &mut audio_cursor,
                 exported_audio_frames,
                 job,
@@ -4993,16 +5094,20 @@ mod desktop {
     /// The levels are accumulated per track and the loudest of a track's clips
     /// wins for the block: two clips on one track are one channel, and a meter
     /// that summed their decibels would report a level no sample ever reached.
-    fn mix_audio_window_cached(
+    fn mix_audio_window_cached_bussed(
         output: &mut [f32],
         clips: &[AudioClip],
         cache: &[CachedAudioClip],
         block_start: RationalTime,
         track_levels: &mut std::collections::HashMap<or_core::TrackId, Levels>,
+        buses: &mut BusMixer,
     ) -> Result<(), String> {
         if output.is_empty() {
             return Ok(());
         }
+        // Every bus gets an empty buffer the size of this block, because a clip
+        // feeding it may arrive before the clip that needs the room.
+        buses.begin_block(output.len());
         let block_end = block_start
             .checked_add(
                 audio_time_for_frames(u64::try_from(output.len() / 2).unwrap_or(0))
@@ -5065,11 +5170,16 @@ mod desktop {
                 if chunk.timestamp >= source_to {
                     break;
                 }
+                // A clip feeding a bus writes into that bus's buffer rather than
+                // into the mix, so the bus's room can hear the whole block.
+                let target = buses.destination(clip.bus, output);
                 let levels =
-                    mix_audio_samples(output, clip, block_start, chunk.timestamp, &chunk.samples)?;
+                    mix_audio_samples(target, clip, block_start, chunk.timestamp, &chunk.samples)?;
                 merge_track_level(track_levels, clip.track_id, levels);
             }
         }
+        // After every clip, never during: a bus processes the SUM of what fed it.
+        buses.finish_block(output);
         Ok(())
     }
 
@@ -5235,14 +5345,18 @@ mod desktop {
         ));
         let mut audio_cursor = 0_u64;
         let mut noise_gates: HashMap<String, ClipDsp> = HashMap::new();
+        // A bus's room has to span blocks, so its state lives beside the clip
+        // gates rather than inside the bus value.
+        let mut bus_mixer = BusMixer::new(program.buses.clone());
         // One step, because there is one thing to do. Reporting a frame count
         // here would show an export at 0 % for its whole life and then jump.
         job.report_progress(0, 1);
-        write_export_audio_until(
+        write_export_audio_until_bussed(
             program,
             audio_cache,
             &render_resources.budgets,
             &mut noise_gates,
+            &mut bus_mixer,
             &mut audio_cursor,
             exported_audio_frames.min(total_audio_frames),
             job,
@@ -5260,11 +5374,92 @@ mod desktop {
 
     /// block boundary.
     #[allow(clippy::too_many_arguments)]
+    /// The pre-bus signatures, for lanes written before buses existed.
+    ///
+    /// Two names rather than default arguments because Rust has none, and a test
+    /// that hands in an empty bus set is testing the mixer rather than the
+    /// grouping. The production path calls the `_bussed` forms directly.
+    #[cfg(test)]
+    fn mix_audio_window_cached(
+        output: &mut [f32],
+        clips: &[AudioClip],
+        cache: &[CachedAudioClip],
+        block_start: RationalTime,
+        track_levels: &mut std::collections::HashMap<or_core::TrackId, Levels>,
+    ) -> Result<(), String> {
+        mix_audio_window_cached_bussed(
+            output,
+            clips,
+            cache,
+            block_start,
+            track_levels,
+            &mut BusMixer::default(),
+        )
+    }
+
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    fn mix_audio_window(
+        output: &mut [f32],
+        clips: &[AudioClip],
+        gates: &mut HashMap<String, ClipDsp>,
+        key: ProgramKey,
+        block_start: RationalTime,
+        budgets: RuntimeBudgets,
+        cancellation: &CancellationToken,
+        error: &Mutex<Option<String>>,
+        fail_on_decode_error: bool,
+        track_levels: &mut std::collections::HashMap<or_core::TrackId, Levels>,
+    ) -> Result<(), String> {
+        mix_audio_window_bussed(
+            output,
+            clips,
+            gates,
+            key,
+            block_start,
+            budgets,
+            cancellation,
+            error,
+            fail_on_decode_error,
+            track_levels,
+            &mut BusMixer::default(),
+        )
+    }
+
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
     fn write_export_audio_until(
         program: &PreviewProgram,
         cache: Option<&[CachedAudioClip]>,
         budgets: &RuntimeBudgets,
         noise_gates: &mut HashMap<String, ClipDsp>,
+        audio_cursor: &mut u64,
+        audio_until: u64,
+        job: &JobContext,
+        cancellation: &CancellationToken,
+        write_frames: &mut impl FnMut(&[i16], u64) -> Result<(), String>,
+    ) -> Result<(), String> {
+        write_export_audio_until_bussed(
+            program,
+            cache,
+            budgets,
+            noise_gates,
+            &mut BusMixer::default(),
+            audio_cursor,
+            audio_until,
+            job,
+            cancellation,
+            write_frames,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write_export_audio_until_bussed(
+        program: &PreviewProgram,
+        cache: Option<&[CachedAudioClip]>,
+        budgets: &RuntimeBudgets,
+        noise_gates: &mut HashMap<String, ClipDsp>,
+        buses: &mut BusMixer,
         audio_cursor: &mut u64,
         audio_until: u64,
         job: &JobContext,
@@ -5293,16 +5488,17 @@ mod desktop {
             let mut levels: std::collections::HashMap<or_core::TrackId, Levels> =
                 std::collections::HashMap::new();
             match cache {
-                Some(cache) => mix_audio_window_cached(
+                Some(cache) => mix_audio_window_cached_bussed(
                     &mut mixed,
                     &program.audio_clips,
                     cache,
                     block_start,
                     &mut levels,
+                    buses,
                 )?,
                 None => {
                     let error = Mutex::new(None);
-                    mix_audio_window(
+                    mix_audio_window_bussed(
                         &mut mixed,
                         &program.audio_clips,
                         noise_gates,
@@ -5313,6 +5509,7 @@ mod desktop {
                         &error,
                         true,
                         &mut levels,
+                        buses,
                     )?;
                     if let Some(message) = error.into_inner().unwrap_or_default() {
                         return Err(message);
@@ -5392,6 +5589,7 @@ mod desktop {
             let key = program.key;
             let content_end = program.content_end;
             let master = program.master.clone();
+            let buses = program.buses.clone();
             let worker = thread::Builder::new()
                 .name("or-preview-audio".to_owned())
                 .spawn(move || {
@@ -5410,6 +5608,7 @@ mod desktop {
                         loudness_meter,
                         spectrum,
                         master,
+                        buses,
                     )
                 })
                 .map_err(|error| PreviewError::new("AUDIO_WORKER_FAILED", error.to_string()))?;
@@ -5654,6 +5853,7 @@ mod desktop {
         loudness_meter: Arc<std::sync::Mutex<or_audio::LoudnessMeter>>,
         spectrum: Arc<std::sync::Mutex<or_audio::SpectrumAnalyser>>,
         master: or_core::MasterBus,
+        buses: Vec<or_core::AudioBus>,
     ) {
         let Some(content_end) = content_end else {
             let _ = ready.send(());
@@ -5676,6 +5876,11 @@ mod desktop {
 
         let mut cursor = 0_u64;
         let mut noise_gates: HashMap<String, ClipDsp> = HashMap::new();
+        // A bus's room has to span blocks, so its state lives beside the clip
+        // gates rather than inside the bus value. `produce_audio` is handed the
+        // clips, not the program, so the buses are the ones those clips name —
+        // a bus nothing feeds never gets a buffer and never runs.
+        let mut bus_mixer = BusMixer::new(buses.clone());
         prime_clip_dsp(
             clips,
             key,
@@ -5706,7 +5911,7 @@ mod desktop {
                     break;
                 }
             };
-            if let Err(message) = mix_audio_window(
+            if let Err(message) = mix_audio_window_bussed(
                 &mut samples,
                 clips,
                 &mut noise_gates,
@@ -5717,6 +5922,7 @@ mod desktop {
                 error,
                 false,
                 &mut track_levels,
+                &mut bus_mixer,
             ) {
                 set_audio_error(error, &message);
             }
@@ -5785,7 +5991,7 @@ mod desktop {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn mix_audio_window(
+    fn mix_audio_window_bussed(
         output: &mut [f32],
         clips: &[AudioClip],
         gates: &mut HashMap<String, ClipDsp>,
@@ -5796,7 +6002,9 @@ mod desktop {
         error: &Mutex<Option<String>>,
         fail_on_decode_error: bool,
         track_levels: &mut std::collections::HashMap<or_core::TrackId, Levels>,
+        buses: &mut BusMixer,
     ) -> Result<(), String> {
+        buses.begin_block(output.len());
         let block_duration = audio_time_for_frames((output.len() / 2) as u64)
             .map_err(|_| "audio block duration overflowed".to_owned())?;
         let block_end = block_start
@@ -5856,8 +6064,9 @@ mod desktop {
                         queue.try_pop_current().map_err(|error| error.to_string())?
                     {
                         if !cancellation.is_cancelled() {
+                            let target = buses.destination(clip.bus, output);
                             match mix_audio_chunk(
-                                output,
+                                target,
                                 clip,
                                 gates,
                                 block_start,
@@ -5897,6 +6106,8 @@ mod desktop {
                 set_audio_error(error, &message);
             }
         }
+        // After every clip, never during: a bus processes the SUM of what fed it.
+        buses.finish_block(output);
         if fail_on_decode_error && let Some(message) = lock(error).clone() {
             return Err(message);
         }
@@ -6333,6 +6544,7 @@ mod desktop {
                 track_gain_millidecibels: 0,
                 track_pan_basis_points: 0,
                 track_id: or_core::TrackId::generate(),
+                bus: None,
             };
             let source_samples = (0..8)
                 .flat_map(|sample| [sample as f32, sample as f32])
@@ -6359,6 +6571,7 @@ mod desktop {
                 track_gain_millidecibels: 0,
                 track_pan_basis_points: 0,
                 track_id: or_core::TrackId::generate(),
+                bus: None,
             };
             let slow_source_samples = (0..4)
                 .flat_map(|sample| [sample as f32, sample as f32])
@@ -6400,6 +6613,7 @@ mod desktop {
                 track_gain_millidecibels: 0,
                 track_pan_basis_points: 0,
                 track_id: or_core::TrackId::generate(),
+                bus: None,
             };
             let frames = AUDIO_SAMPLE_RATE as usize;
             let mut burst = vec![0.0_f32; frames * 2];
@@ -6544,6 +6758,7 @@ mod desktop {
                 track_gain_millidecibels: 0,
                 track_pan_basis_points: 0,
                 track_id: or_core::TrackId::generate(),
+                bus: None,
             };
             let key = ProgramKey {
                 project_id: or_core::ProjectId::generate(),
@@ -6567,7 +6782,7 @@ mod desktop {
                     mixed.iter_mut().for_each(|sample| *sample = 0.0);
                     let block_start =
                         audio_time_for_frames(SEEK_TO as u64 + block * BLOCK as u64).unwrap();
-                    mix_audio_window(
+                    mix_audio_window_bussed(
                         &mut mixed,
                         std::slice::from_ref(&clip),
                         &mut gates,
@@ -6578,6 +6793,7 @@ mod desktop {
                         &Mutex::new(None),
                         true,
                         &mut std::collections::HashMap::new(),
+                        &mut BusMixer::default(),
                     )
                     .expect("the unprimed mix runs");
                     for sample in &mixed {
@@ -6698,6 +6914,7 @@ mod desktop {
                 track_gain_millidecibels: 0,
                 track_pan_basis_points: 0,
                 track_id: or_core::TrackId::generate(),
+                bus: None,
             };
             let program = Arc::new(PreviewProgram {
                 canvas: None,
@@ -6712,6 +6929,7 @@ mod desktop {
                 text_clips: Vec::new(),
                 audio_tracks: vec![clip.track_id],
                 master: or_core::MasterBus::UNITY,
+                buses: Vec::new(),
                 audio_clips: vec![clip],
             });
             let budgets = RuntimeBudgets::new(
@@ -6810,6 +7028,7 @@ mod desktop {
                 track_gain_millidecibels: 0,
                 track_pan_basis_points: 0,
                 track_id: or_core::TrackId::generate(),
+                bus: None,
             };
             let source_samples = (0..8)
                 .flat_map(|sample| [sample as f32, sample as f32])
@@ -6842,6 +7061,118 @@ mod desktop {
             assert_eq!(cached, direct);
         }
 
+        /// Two tracks feeding one bus hear ONE room, not two.
+        ///
+        /// The whole reason a bus exists. A clip's own reverb runs per clip, so two
+        /// people in the same room get two rooms and their tails SUM — louder and
+        /// thicker than the room anybody asked for. A bus runs its stages once, on
+        /// the sum of what fed it.
+        ///
+        /// The discriminating measurement is the tail's scaling. Reverb is
+        /// (approximately) linear, so a room that heard ONE burst of amplitude a
+        /// leaves a tail of energy e(a) ~ a^2, and hearing TWO identical bursts
+        /// summed into one feed of 2a leaves 4e. Two separate rooms leave 2e. So the
+        /// question "did the room hear one feed or two" is answered by comparing
+        /// against a single feed, and a per-clip room cannot reach the same number.
+        #[test]
+        fn two_tracks_on_one_bus_hear_one_room_instead_of_two() {
+            let frames = (AUDIO_SAMPLE_RATE / 2) as usize;
+            let bus_id = or_core::BusId::generate();
+            let room = or_core::ReverbSettings {
+                decay_milliseconds: 900,
+                mix_hundredths: 4_000,
+                size_hundredths: 5_000,
+                damping_hundredths: 4_000,
+            };
+            let bus = or_core::AudioBus::new(
+                bus_id,
+                "room".to_owned(),
+                or_core::AudioBusStages {
+                    reverb: Some(room),
+                    ..or_core::AudioBusStages::default()
+                },
+                0,
+                0,
+            );
+            // A short burst at the start, silence after: what is left at the end of
+            // the block is the room's tail and nothing else.
+            let build = |id: &str, bus: Option<or_core::BusId>| {
+                let mut samples = vec![0.0_f32; frames * 2];
+                for frame in 0..(AUDIO_SAMPLE_RATE as usize / 20) {
+                    let value = if frame % 2 == 0 { 0.4 } else { -0.4 };
+                    samples[frame * 2] = value;
+                    samples[frame * 2 + 1] = value;
+                }
+                let clip = AudioClip {
+                    id: id.to_owned(),
+                    source: MediaSourceRef::local_file(format!("file:///tmp/{id}.wav")).unwrap(),
+                    timeline_start: RationalTime::ZERO,
+                    source_start: RationalTime::ZERO,
+                    duration: audio_time_for_frames(frames as u64).unwrap(),
+                    playback_rate: RationalRate::new(1, 1).unwrap(),
+                    settings: AudioSettings::DEFAULT,
+                    track_gain_millidecibels: 0,
+                    track_pan_basis_points: 0,
+                    track_id: or_core::TrackId::generate(),
+                    bus,
+                };
+                let cached = CachedAudioClip {
+                    chunks: vec![CachedAudioChunk {
+                        timestamp: RationalTime::ZERO,
+                        end: audio_time_for_frames(frames as u64).unwrap(),
+                        samples,
+                    }],
+                };
+                (clip, cached)
+            };
+            let tail_energy = |samples: &[f32]| -> f64 {
+                // The last tenth of a block: the burst ended long before it.
+                samples[samples.len() - (samples.len() / 10)..]
+                    .iter()
+                    .map(|sample| f64::from(*sample) * f64::from(*sample))
+                    .sum()
+            };
+            // One bus, one feed or two. The cache is handed over RAW, because the
+            // cached path expects the per-clip chain to have run already — which is
+            // exactly why a bus's stages have to run in the mixer.
+            let run = |ids: &[&str]| -> f64 {
+                let mut output = vec![0.0_f32; frames * 2];
+                let mut levels = std::collections::HashMap::new();
+                let mut mixer = BusMixer::new(vec![bus.clone()]);
+                let mut clips = Vec::new();
+                let mut caches = Vec::new();
+                for id in ids {
+                    let (clip, cache) = build(id, Some(bus_id));
+                    clips.push(clip);
+                    caches.push(cache);
+                }
+                mix_audio_window_cached_bussed(
+                    &mut output,
+                    &clips,
+                    &caches,
+                    RationalTime::ZERO,
+                    &mut levels,
+                    &mut mixer,
+                )
+                .unwrap();
+                tail_energy(&output)
+            };
+            let one = run(&["a"]);
+            let two = run(&["a", "b"]);
+            assert!(
+                one > 0.0,
+                "one feed must leave a tail, or nothing is measured"
+            );
+            // Linear room: the summed feed is twice the amplitude, so the tail is
+            // four times the energy. Two separate rooms would be twice.
+            let ratio = two / one;
+            assert!(
+                ratio > 3.0,
+                "the room must hear the SUM of both feeds (about 4x the energy), not \
+                 two rooms (about 2x): {two} against {one}, ratio {ratio}"
+            );
+        }
+
         /// The two mixers must agree on a whole multi-clip timeline, not just
         /// one clip. This is the shape the assistant's 317 s project has: many
         /// short cues on one track, a music bed on a second, and clusters that
@@ -6865,6 +7196,7 @@ mod desktop {
                     track_gain_millidecibels: 0,
                     track_pan_basis_points: 0,
                     track_id: or_core::TrackId::generate(),
+                    bus: None,
                 };
                 let frames = audio_frames_ceil(duration).unwrap() as usize;
                 let cached = CachedAudioClip {
@@ -7052,6 +7384,7 @@ mod desktop {
                         track_gain_millidecibels: 0,
                         track_pan_basis_points: 0,
                         track_id,
+                        bus: None,
                     },
                     CachedAudioClip {
                         chunks: vec![CachedAudioChunk {
@@ -7394,6 +7727,7 @@ mod desktop {
                 track_gain_millidecibels: 0,
                 track_pan_basis_points: 0,
                 track_id,
+                bus: None,
             };
             let cached = CachedAudioClip {
                 chunks: vec![CachedAudioChunk {
@@ -7455,6 +7789,7 @@ mod desktop {
                     track_gain_millidecibels: gain_millidecibels,
                     track_pan_basis_points: 0,
                     track_id,
+                    bus: None,
                 };
                 let cached = CachedAudioClip {
                     chunks: vec![CachedAudioChunk {
@@ -7516,6 +7851,7 @@ mod desktop {
                 track_gain_millidecibels: 0,
                 track_pan_basis_points: 0,
                 track_id,
+                bus: None,
             };
             let meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>> =
                 Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
@@ -7571,6 +7907,7 @@ mod desktop {
                     track_gain_millidecibels: gain_millidecibels,
                     track_pan_basis_points: pan_basis_points,
                     track_id: or_core::TrackId::generate(),
+                    bus: None,
                 };
                 let cached = CachedAudioClip {
                     chunks: vec![CachedAudioChunk {
@@ -7666,6 +8003,7 @@ mod desktop {
                 track_gain_millidecibels: 0,
                 track_pan_basis_points: 0,
                 track_id: or_core::TrackId::generate(),
+                bus: None,
             };
             let samples = (0..4)
                 .flat_map(|sample| [0.25 + sample as f32, 0.25 + sample as f32])
@@ -7749,6 +8087,7 @@ mod desktop {
                 track_gain_millidecibels: 0,
                 track_pan_basis_points: 0,
                 track_id: or_core::TrackId::generate(),
+                bus: None,
             };
             let key = ProgramKey {
                 project_id: ProjectId::generate(),
@@ -7807,6 +8146,7 @@ mod desktop {
                 track_gain_millidecibels: 0,
                 track_pan_basis_points: 0,
                 track_id: or_core::TrackId::generate(),
+                bus: None,
             };
             let first = (0..4)
                 .flat_map(|sample| [sample as f32, sample as f32])
@@ -8529,6 +8869,7 @@ mod desktop {
                 audio_clips: Vec::new(),
                 audio_tracks: Vec::new(),
                 master: or_core::MasterBus::UNITY,
+                buses: Vec::new(),
             });
             let render_resources = Arc::new(RenderResources {
                 budgets: RuntimeBudgets::new(
@@ -8624,6 +8965,7 @@ mod desktop {
                 audio_clips: Vec::new(),
                 audio_tracks: Vec::new(),
                 master: or_core::MasterBus::UNITY,
+                buses: Vec::new(),
             });
             let render_resources = Arc::new(RenderResources {
                 budgets: RuntimeBudgets::new(
@@ -8747,6 +9089,7 @@ mod desktop {
                     audio_clips: Vec::new(),
                     audio_tracks: Vec::new(),
                     master: or_core::MasterBus::UNITY,
+                    buses: Vec::new(),
                 });
                 let render_resources = Arc::new(RenderResources {
                     budgets: RuntimeBudgets::new(
@@ -8855,6 +9198,7 @@ mod desktop {
                 audio_clips: Vec::new(),
                 audio_tracks: Vec::new(),
                 master: or_core::MasterBus::UNITY,
+                buses: Vec::new(),
             });
             let render_resources = Arc::new(RenderResources {
                 budgets: RuntimeBudgets::new(
@@ -8949,6 +9293,7 @@ mod desktop {
                     audio_clips: Vec::new(),
                     audio_tracks: Vec::new(),
                     master: or_core::MasterBus::UNITY,
+                    buses: Vec::new(),
                 });
                 let render_resources = Arc::new(RenderResources {
                     budgets: RuntimeBudgets::new(
@@ -9097,6 +9442,7 @@ mod desktop {
                 audio_clips: Vec::new(),
                 audio_tracks: Vec::new(),
                 master: or_core::MasterBus::UNITY,
+                buses: Vec::new(),
             });
             let render_resources = Arc::new(RenderResources {
                 budgets: RuntimeBudgets::new(
@@ -9230,6 +9576,7 @@ mod desktop {
                 audio_clips: Vec::new(),
                 audio_tracks: Vec::new(),
                 master: or_core::MasterBus::UNITY,
+                buses: Vec::new(),
             });
             let render_resources = Arc::new(RenderResources {
                 budgets: RuntimeBudgets::new(
@@ -9503,6 +9850,7 @@ mod desktop {
                 audio_clips: Vec::new(),
                 audio_tracks: Vec::new(),
                 master: or_core::MasterBus::UNITY,
+                buses: Vec::new(),
             });
             let render_resources = Arc::new(RenderResources {
                 budgets: RuntimeBudgets::new(

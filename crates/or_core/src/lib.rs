@@ -154,11 +154,12 @@ pub use subtitle_io::{
 };
 pub use time::{RationalRate, RationalTime, TimeError, TimeRange};
 pub use timeline::{
-    AudioSettings, BlendMode, ChorusSettings, ChromaKey, ClipAnimation, ClipContent, ClipId,
-    ClipSettings, CompressorSettings, Crop, DEFAULT_TEXT_LINE_HEIGHT_PERMILLE, EchoSettings,
-    EffectReference, EqSettings, FontIdentity, GLOW_THRESHOLD_BASIS_POINTS, Keyframe,
-    KeyframeEasing, KeyframeTrack, LutReference, MAX_AUDIO_GAIN_MILLIDECIBELS, MAX_CLIP_EFFECTS,
-    MAX_KEYFRAMES_PER_CHANNEL, MAX_MOTION_BLUR_DISTANCE_MILLI, MAX_NOISE_REDUCTION_DECIBELS,
+    AudioBus, AudioBusStages, AudioSettings, BlendMode, BusId, ChorusSettings, ChromaKey,
+    ClipAnimation, ClipContent, ClipId, ClipSettings, CompressorSettings, Crop,
+    DEFAULT_TEXT_LINE_HEIGHT_PERMILLE, EchoSettings, EffectReference, EqSettings, FontIdentity,
+    GLOW_THRESHOLD_BASIS_POINTS, Keyframe, KeyframeEasing, KeyframeTrack, LutReference,
+    MAX_AUDIO_GAIN_MILLIDECIBELS, MAX_CLIP_EFFECTS, MAX_KEYFRAMES_PER_CHANNEL,
+    MAX_MOTION_BLUR_DISTANCE_MILLI, MAX_NOISE_REDUCTION_DECIBELS,
     MAX_TEXT_LETTER_SPACING_MILLI_POINTS, MAX_TEXT_LINE_HEIGHT_PERMILLE,
     MAX_TEXT_SIZE_MILLI_POINTS, MAX_TIMELINE_CAPTION_BYTES, MAX_TIMELINE_CLIPS,
     MAX_TIMELINE_CLIPS_PER_TRACK, MAX_TIMELINE_MARKER_LABEL_BYTES, MAX_TIMELINE_MARKERS,

@@ -540,6 +540,33 @@ pub struct ProjectTimelineTrackStateView {
     /// fader must leave the grade alone, and an empty list is also what a track
     /// with no grade looks like.
     pub update_effects: bool,
+    /// The named bus this track feeds, or `None` for the master.
+    ///
+    /// A string because a bus id is a UUID and the bridge's own views spell every
+    /// id as text; `None` is the master, which is a real answer and not a missing
+    /// one.
+    pub bus: Option<String>,
+    /// Whether an update writes `bus`, including writing `None` for the master.
+    ///
+    /// The same rule `update_effects` follows, and for the same reason: without it
+    /// "back to the master" and "do not touch the grouping" are one value, so
+    /// choosing Master in the mixer would answer "kept what was there" and a person
+    /// would watch the chip change and hear no difference.
+    pub update_bus: bool,
+}
+
+/// A named channel several tracks feed.
+///
+/// The bridge's own shape rather than `or_core::AudioBus` for the same reason a
+/// track's effects are: the generator cannot represent a foreign type with
+/// private fields, and a view is the boundary where that is decided.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectAudioBusView {
+    pub id: String,
+    pub name: String,
+    /// What the bus does to the sound in one line, so a picker can say it without
+    /// a second call per row.
+    pub summary: String,
 }
 
 #[derive(Clone, Debug)]
@@ -548,6 +575,13 @@ pub struct ProjectTimelineTracksView {
     pub project_instance_id: String,
     pub project_revision: u64,
     pub items: Vec<ProjectTimelineTrackView>,
+    /// The named buses this project mixes through, in creation order.
+    ///
+    /// Carried on the TRACK LIST rather than in a call of its own because the
+    /// thing a surface does with them is explain the tracks it is already
+    /// drawing: a bus picker with no buses, or a track naming a bus the list did
+    /// not arrive with, is a screen that has to ask twice for one answer.
+    pub buses: Vec<ProjectAudioBusView>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

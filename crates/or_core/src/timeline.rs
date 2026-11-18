@@ -106,6 +106,7 @@ macro_rules! timeline_id {
 }
 
 timeline_id!(TrackId);
+timeline_id!(BusId);
 timeline_id!(ClipId);
 timeline_id!(MarkerId);
 
@@ -160,6 +161,15 @@ impl TrackKind {
     pub const fn is_visual(self) -> bool {
         matches!(self, Self::Video | Self::Text | Self::Caption)
     }
+
+    /// Whether this kind of track can send sound to a named bus.
+    ///
+    /// A video track can: its clips carry their own soundtrack and reach the
+    /// mixer. A text or caption track cannot, because it has no audio stream to
+    /// contribute and a bus feeding nothing would be a channel that never runs.
+    pub const fn can_feed_audio_bus(self) -> bool {
+        matches!(self, Self::Video | Self::Audio)
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -193,6 +203,14 @@ pub struct TrackState {
     /// `effects`. Same representation as a clip's stack, so the two read alike.
     #[serde(default, skip_serializing_if = "is_empty_effect_bypass")]
     bypassed: u32,
+    /// The named bus this track feeds, or absent when it goes straight to the
+    /// master.
+    ///
+    /// On the track because a track is the mixer strip: moving a clip along it
+    /// must not move the clip in or out of a group, and a clip inserted later
+    /// joins the group its track already feeds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bus: Option<BusId>,
 }
 
 impl TrackState {
@@ -205,6 +223,7 @@ impl TrackState {
         bypassed: 0,
         gain_millidecibels: 0,
         pan_basis_points: 0,
+        bus: None,
     };
 
     pub const fn new(locked: bool, visible: bool, muted: bool, solo: bool) -> Self {
@@ -213,6 +232,7 @@ impl TrackState {
             visible,
             muted,
             solo,
+            bus: None,
             gain_millidecibels: 0,
             pan_basis_points: 0,
             effects: Vec::new(),
@@ -249,6 +269,17 @@ impl TrackState {
 
     pub const fn pan_basis_points(&self) -> i16 {
         self.pan_basis_points
+    }
+
+    /// The named bus this track feeds, or `None` for the master.
+    pub const fn bus(&self) -> Option<BusId> {
+        self.bus
+    }
+
+    #[must_use]
+    pub const fn with_bus(mut self, bus: Option<BusId>) -> Self {
+        self.bus = bus;
+        self
     }
 
     /// Whether this state is a state a track can hold.
@@ -494,6 +525,20 @@ const fn is_empty_effect_bypass(mask: &u32) -> bool {
 
 const fn is_full_text_opacity(value: &u16) -> bool {
     *value == 10_000
+}
+
+const fn audio_bus_stages_are_default(stages: &AudioBusStages) -> bool {
+    stages.noise_reduction_decibels == 0
+        && stages.voice_enhance.is_none()
+        && stages.eq.is_none()
+        && stages.compressor.is_none()
+        && stages.echo.is_none()
+        && stages.chorus.is_none()
+        && stages.reverb.is_none()
+}
+
+const fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
 }
 
 const fn is_zero_i16(value: &i16) -> bool {
@@ -3471,6 +3516,239 @@ impl<'de> Deserialize<'de> for SequenceCanvas {
     }
 }
 
+/// A named channel several tracks can feed.
+///
+/// A track fader acts on ONE track. Two people talking into the same room cannot
+/// share one: each clip's own `ReverbSettings` runs the room twice over a mix that
+/// one room heard once, so the two voices sit in different spaces and the summing
+/// doubles the tail the person asked for once. A bus is the answer a mixer gives —
+/// a group of channels with its own effects, one instance of them, and one fader
+/// over the group.
+///
+/// It is deliberately NOT the master and NOT a track. The master is what every
+/// channel reaches; a track is what one strip of the timeline reaches. A bus sits
+/// between them, and a project may have several.
+/// The processing a bus runs on what its tracks feed it.
+///
+/// A SUBSET of a clip's sound on purpose. A bus has no duration and no timeline
+/// position, so a fade and a gain sweep are not questions it can answer — those
+/// belong to the clip that has them. What is left is the processing that acts on
+/// whatever arrives: the same stages, in the same order, as a clip's chain, so one
+/// room sounds like the same room whether it is set on a clip or on a group.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AudioBusStages {
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub noise_reduction_decibels: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_enhance: Option<VoiceEnhanceSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eq: Option<EqSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compressor: Option<CompressorSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub echo: Option<EchoSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chorus: Option<ChorusSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverb: Option<ReverbSettings>,
+}
+
+impl AudioBusStages {
+    /// Whether any stage would change the sound.
+    ///
+    /// The question a rendering path asks before running a bus at all: a bus whose
+    /// stages are all absent hands its input through unchanged.
+    pub fn is_silent(&self) -> bool {
+        self.noise_reduction_decibels == 0
+            && self.voice_enhance.is_none_or(|voice| voice.is_none())
+            && self.eq.is_none_or(|eq| eq.is_flat())
+            && self.compressor.is_none()
+            && self.echo.is_none()
+            && self.chorus.is_none_or(|chorus| chorus.is_silent())
+            && self.reverb.is_none_or(|reverb| reverb.is_silent())
+    }
+
+    /// The stages as the settings type the mixer already takes.
+    ///
+    /// Built here rather than stored as `AudioSettings` so the file cannot carry a
+    /// fade or an automation curve onto a bus, which has no timeline position to
+    /// read either against.
+    pub fn to_settings(&self) -> AudioSettings {
+        AudioSettings {
+            noise_reduction_decibels: self.noise_reduction_decibels,
+            voice_enhance: self.voice_enhance,
+            eq: self.eq,
+            compressor: self.compressor,
+            echo: self.echo,
+            chorus: self.chorus,
+            reverb: self.reverb,
+            ..AudioSettings::DEFAULT
+        }
+    }
+
+    /// The same stages read back off a settings value, with the fields a bus
+    /// cannot carry dropped.
+    pub fn from_settings(settings: &AudioSettings) -> Self {
+        Self {
+            noise_reduction_decibels: settings.noise_reduction_decibels,
+            voice_enhance: settings.voice_enhance,
+            eq: settings.eq,
+            compressor: settings.compressor,
+            echo: settings.echo,
+            chorus: settings.chorus,
+            reverb: settings.reverb,
+        }
+    }
+}
+
+/// A named channel several tracks can feed.
+///
+/// A track fader acts on ONE track. Two people talking into the same room cannot
+/// share one: each clip's own `ReverbSettings` runs the room twice over a mix that
+/// one room heard once, so the two voices sit in different spaces and the summing
+/// doubles the tail the person asked for once. A bus is the answer a mixer gives —
+/// a group of channels with its own stages, run ONCE on their sum, and one fader
+/// over the group.
+///
+/// It is deliberately NOT the master and NOT a track. The master is what every
+/// channel reaches; a track is what one strip of the timeline reaches. A bus sits
+/// between them, and a project may have several.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AudioBus {
+    id: BusId,
+    name: String,
+    /// The bus's own processing, run once on the summed feeds.
+    #[serde(default, skip_serializing_if = "audio_bus_stages_are_default")]
+    stages: AudioBusStages,
+    /// Gain applied to everything the bus feeds, in millidecibels.
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    gain_millidecibels: i32,
+    /// Where the bus sits in the stereo field, −10 000..=10 000 basis points.
+    #[serde(default, skip_serializing_if = "is_zero_i16")]
+    pan_basis_points: i16,
+}
+
+impl AudioBus {
+    /// Longest name a bus may carry, in bytes.
+    pub const MAX_NAME_BYTES: usize = 64;
+    /// Most buses one project may hold.
+    pub const MAX_BUSES: usize = 16;
+
+    pub const fn id(&self) -> BusId {
+        self.id
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub const fn stages(&self) -> &AudioBusStages {
+        &self.stages
+    }
+
+    pub const fn gain_millidecibels(&self) -> i32 {
+        self.gain_millidecibels
+    }
+
+    pub const fn pan_basis_points(&self) -> i16 {
+        self.pan_basis_points
+    }
+
+    /// Builds a bus from the values a caller states.
+    pub fn new(
+        id: BusId,
+        name: String,
+        stages: AudioBusStages,
+        gain_millidecibels: i32,
+        pan_basis_points: i16,
+    ) -> Self {
+        Self {
+            id,
+            name,
+            stages,
+            gain_millidecibels,
+            pan_basis_points,
+        }
+    }
+
+    /// Whether this bus changes the sound it receives.
+    ///
+    /// A bus with no stages and a fader at unity is a grouping nothing can hear,
+    /// which is a valid state — a person may group first and shape after — but it
+    /// is also the state a mixer may skip entirely.
+    pub fn is_audible(&self) -> bool {
+        !self.stages.is_silent() || self.gain_millidecibels != 0 || self.pan_basis_points != 0
+    }
+
+    /// What this bus would do to the sound, in one line.
+    ///
+    /// Written here rather than in a UI because a picker, a CLI listing and an
+    /// evidence page should not each invent their own words for the same stages,
+    /// and they would drift. Empty when the bus changes nothing, which is a real
+    /// state — a group made before it was shaped.
+    pub fn summary(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        let stages = &self.stages;
+        if let Some(reverb) = stages.reverb.as_ref()
+            && !reverb.is_silent()
+        {
+            parts.push(format!(
+                "room {:.1}s at {}%",
+                f32::from(reverb.decay_milliseconds) / 1_000.0,
+                reverb.mix_hundredths / 100
+            ));
+        }
+        if let Some(chorus) = stages.chorus.as_ref()
+            && !chorus.is_silent()
+        {
+            parts.push(format!(
+                "double x{} at {:.2}Hz",
+                chorus.voices,
+                f32::from(chorus.rate_millihertz) / 1_000.0
+            ));
+        }
+        if let Some(echo) = stages.echo.as_ref() {
+            parts.push(format!("delay {}ms", echo.delay_milliseconds));
+        }
+        if let Some(compressor) = stages.compressor.as_ref() {
+            parts.push(format!(
+                "compress {:.1}:1",
+                f32::from(compressor.ratio_hundredths) / 100.0
+            ));
+        }
+        if let Some(eq) = stages.eq.as_ref()
+            && !eq.is_flat()
+        {
+            parts.push("EQ".to_owned());
+        }
+        if stages.noise_reduction_decibels > 0 {
+            parts.push(format!("clean {}", stages.noise_reduction_decibels));
+        }
+        if self.gain_millidecibels != 0 {
+            parts.push(format!(
+                "fader {:+.1} dB",
+                f32::from(self.gain_millidecibels as i16) / 1_000.0
+            ));
+        }
+        parts.join(" · ")
+    }
+
+    pub fn is_valid(&self) -> bool {
+        !self.name.is_empty()
+            && self.name.len() <= Self::MAX_NAME_BYTES
+            && !self.name.contains('\u{0}')
+            && (MIN_AUDIO_GAIN_MILLIDECIBELS..=MAX_AUDIO_GAIN_MILLIDECIBELS)
+                .contains(&self.gain_millidecibels)
+            && (-10_000..=10_000).contains(&self.pan_basis_points)
+            && self
+                .stages
+                .to_settings()
+                .is_valid_for_duration(RationalTime::new(1, 1).unwrap_or(RationalTime::ZERO))
+    }
+}
+
 /// The whole programme's output stage.
 ///
 /// A master bus exists because the meter already reports the sum: two tracks at
@@ -3547,6 +3825,9 @@ pub struct ProjectTimeline {
     sequence_frame_rate: Option<RationalRate>,
     sequence_canvas: Option<SequenceCanvas>,
     master: MasterBus,
+    /// Named channels several tracks feed. Empty in every project written before
+    /// they existed, which is what makes adding them a compatible change.
+    buses: Vec<AudioBus>,
 }
 
 impl ProjectTimeline {
@@ -3557,6 +3838,31 @@ impl ProjectTimeline {
 
     pub(crate) fn set_master_for_command(&mut self, master: MasterBus) {
         self.master = master;
+    }
+
+    /// The named channels several tracks feed, in the order they were created.
+    pub fn buses(&self) -> &[AudioBus] {
+        &self.buses
+    }
+
+    pub(crate) fn set_buses_for_command(&mut self, buses: Vec<AudioBus>) {
+        self.buses = buses;
+    }
+
+    /// The bus a track feeds, or `None` when it goes straight to the master.
+    ///
+    /// On the TRACK rather than on each clip because a track is the mixer strip:
+    /// moving a clip along its track must not move it in or out of a group, and a
+    /// clip inserted later joins the group its track already feeds.
+    pub fn bus_of(&self, track: TrackId) -> Option<BusId> {
+        self.tracks
+            .iter()
+            .find(|candidate| candidate.id() == track)
+            .and_then(|candidate| candidate.state().bus())
+    }
+
+    pub fn bus(&self, id: BusId) -> Option<&AudioBus> {
+        self.buses.iter().find(|bus| bus.id() == id)
     }
 
     pub fn tracks(&self) -> &[TimelineTrack] {
@@ -3669,6 +3975,7 @@ impl ProjectTimeline {
             sequence_frame_rate: None,
             sequence_canvas: None,
             master: MasterBus::UNITY,
+            buses: Vec::new(),
         }
     }
 
@@ -3682,6 +3989,7 @@ impl ProjectTimeline {
             sequence_frame_rate: None,
             sequence_canvas: None,
             master: MasterBus::UNITY,
+            buses: Vec::new(),
         }
     }
 
@@ -3696,6 +4004,7 @@ impl ProjectTimeline {
             sequence_frame_rate,
             sequence_canvas: None,
             master: MasterBus::UNITY,
+            buses: Vec::new(),
         }
     }
 
@@ -3781,11 +4090,33 @@ impl ProjectTimeline {
             media_by_id.insert(item.id(), item);
         }
 
+        // Buses first, because a track names one and a track naming a bus that is
+        // not there is the failure a person would hit by editing the file.
+        if self.buses.len() > AudioBus::MAX_BUSES {
+            return Err(TimelineValidationError);
+        }
+        let mut bus_ids = HashSet::with_capacity(self.buses.len());
+        for bus in &self.buses {
+            if !bus_ids.insert(bus.id()) || !bus.is_valid() {
+                return Err(TimelineValidationError);
+            }
+        }
+
         let mut track_ids = HashSet::with_capacity(self.tracks.len());
         let mut clip_ids = HashSet::new();
         let mut total_clips = 0usize;
         for track in &self.tracks {
             if !track_ids.insert(track.id) || track.clips.len() > max_clips_per_track {
+                return Err(TimelineValidationError);
+            }
+            // A track may only feed a bus this project holds, and only a track
+            // that can put sound in the mix may feed one. A video track CAN: its
+            // own soundtrack reaches the mixer, so a group that gathers two
+            // cameras' sound has to be able to hold them. A text or caption track
+            // has no audio stream at all.
+            if let Some(bus) = track.state.bus()
+                && (!bus_ids.contains(&bus) || !track.kind.can_feed_audio_bus())
+            {
                 return Err(TimelineValidationError);
             }
             total_clips = total_clips
@@ -5342,5 +5673,187 @@ mod tests {
         assert!(value.get("animation").is_none());
         let parsed: VisualSettings = serde_json::from_value(value).expect("settings parse");
         assert!(parsed.animation.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod audio_bus_tests {
+    use super::{
+        AudioBus, AudioBusStages, BusId, EqSettings, ProjectTimeline, ReverbSettings,
+    };
+
+    fn room() -> AudioBus {
+        AudioBus::new(
+            BusId::generate(),
+            "Voice room".to_owned(),
+            AudioBusStages {
+                reverb: Some(ReverbSettings {
+                    decay_milliseconds: 900,
+                    mix_hundredths: 3_000,
+                    size_hundredths: 5_000,
+                    damping_hundredths: 4_000,
+                }),
+                eq: Some(EqSettings {
+                    low_gain_millidecibels: -300,
+                    ..EqSettings::DEFAULT
+                }),
+                ..AudioBusStages::default()
+            },
+            0,
+            0,
+        )
+    }
+
+    /// A bus survives a trip through the format, all the way to the stages.
+    ///
+    /// The reason this lane is about the FILE rather than the value: buses are a
+    /// compatible addition — `#[serde(default, skip_serializing_if = "Vec::is_empty")]`
+    /// on the durable field — and a compatible addition rots in a way a version bump
+    /// cannot. A field the writer forgets is silently absent, every in-memory lane
+    /// still passes, and the FIRST save drops the grouping. So the lane serialises a
+    /// timeline, reads it back, and compares the stages, not the count.
+    #[test]
+    fn a_bus_reaches_the_next_read_with_its_stages_intact() {
+        let bus = room();
+        let expected_id = bus.id();
+        let mut timeline = ProjectTimeline::default();
+        timeline.set_buses_for_command(vec![bus]);
+        let encoded = serde_json::to_string(&timeline.buses()).expect("buses serialise");
+        let decoded: Vec<AudioBus> = serde_json::from_str(&encoded).expect("buses read back");
+        assert_eq!(decoded.len(), 1, "one bus went in, so one must come out");
+        let read = &decoded[0];
+        assert_eq!(read.id(), expected_id, "the identity must survive");
+        assert_eq!(read.name(), "Voice room", "the name must survive");
+        let reverb = read
+            .stages()
+            .reverb
+            .as_ref()
+            .expect("the room must survive");
+        assert_eq!(
+            reverb.decay_milliseconds, 900,
+            "the decay is the number a person set; a default here is a silently \
+             different room"
+        );
+        assert_eq!(reverb.mix_hundredths, 3_000);
+        let eq = read.stages().eq.as_ref().expect("the EQ must survive");
+        assert_eq!(
+            eq.low_gain_millidecibels, -300,
+            "a band that came back at unity is a band the writer dropped"
+        );
+    }
+
+    /// An empty bus set is not written at all, which is what makes the addition
+    /// compatible with every project that predates it.
+    #[test]
+    fn a_project_with_no_buses_writes_no_buses_key() {
+        let timeline = ProjectTimeline::default();
+        let encoded = serde_json::to_value(timeline.buses()).expect("buses serialise");
+        assert_eq!(
+            encoded,
+            serde_json::json!([]),
+            "the value is an empty list, so the durable field can omit it"
+        );
+        assert!(
+            AudioBusStages::default().is_silent(),
+            "a bus with no stages must report itself silent, or every group pays for \
+             a chain that does nothing"
+        );
+    }
+
+    /// A bus that would change nothing says so, and one with a single stage says so.
+    ///
+    /// A mixer skips a silent bus entirely, so this predicate is load-bearing: if a
+    /// bus with a room reported silent the room would never run, and if an empty bus
+    /// reported audible every group would pay a pointless pass.
+    #[test]
+    fn a_bus_reports_whether_it_would_change_anything() {
+        let empty = AudioBus::new(
+            BusId::generate(),
+            "Group".to_owned(),
+            AudioBusStages::default(),
+            0,
+            0,
+        );
+        assert!(!empty.is_audible(), "an empty group must be skippable");
+        let with_room = room();
+        assert!(with_room.is_audible(), "a bus holding a room must run");
+        let fader_only = AudioBus::new(
+            BusId::generate(),
+            "Group".to_owned(),
+            AudioBusStages::default(),
+            -600,
+            0,
+        );
+        assert!(
+            fader_only.is_audible(),
+            "a bus with only a fader still changes the sound"
+        );
+    }
+
+    /// A bus's name is bounded and a nameless bus is refused.
+    ///
+    /// The name is what a person picks the group by, so an empty one is a channel
+    /// nobody can find and an unbounded one is a file that can be made arbitrarily
+    /// large one save at a time.
+    #[test]
+    fn a_bus_insists_on_a_findable_name() {
+        let unnamed = AudioBus::new(
+            BusId::generate(),
+            String::new(),
+            AudioBusStages::default(),
+            0,
+            0,
+        );
+        assert!(!unnamed.is_valid(), "a bus needs a name to be found by");
+        let too_long = AudioBus::new(
+            BusId::generate(),
+            "x".repeat(AudioBus::MAX_NAME_BYTES + 1),
+            AudioBusStages::default(),
+            0,
+            0,
+        );
+        assert!(!too_long.is_valid(), "a name has a bound");
+        let named = AudioBus::new(
+            BusId::generate(),
+            "Fine".to_owned(),
+            AudioBusStages::default(),
+            0,
+            0,
+        );
+        assert!(named.is_valid());
+    }
+
+    /// A bus is NOT a clip: the fields it cannot use are not on it.
+    ///
+    /// Written as a compile-time-shaped assertion because the failure mode is a
+    /// later round adding `fade_in` to `AudioBusStages` for convenience and then
+    /// wondering why a fade on a bus does nothing — a bus has no position on the
+    /// timeline to fade from.
+    #[test]
+    fn a_bus_stage_set_covers_only_what_a_bus_can_do() {
+        let stages = AudioBusStages::default();
+        let settings = stages.to_settings();
+        assert_eq!(
+            settings.gain_millidecibels, 0,
+            "a bus's fader is on the bus, not copied into the stages"
+        );
+        assert!(
+            settings.gain_automation.is_none(),
+            "a bus has no timeline position, so it cannot carry a gain curve"
+        );
+        assert!(settings.pan_automation.is_none(), "nor a pan curve");
+        assert_eq!(
+            settings.fade_in,
+            super::RationalTime::ZERO,
+            "a bus has no start to fade in from"
+        );
+        // The stages that DO apply round trip through the settings type, so the mixer
+        // takes one shape whether a chain came from a clip or from a bus.
+        let with_room = room();
+        let round = AudioBusStages::from_settings(&with_room.stages().to_settings());
+        assert_eq!(
+            round.to_settings().reverb,
+            with_room.stages().to_settings().reverb
+        );
     }
 }

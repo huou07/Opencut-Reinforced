@@ -128,9 +128,27 @@ impl ProjectHostHandle {
                 }
             }
         }
+        // A bus the app cannot parse is REFUSED rather than treated as "master":
+        // silently un-grouping a track because one string did not parse is a mix
+        // that changes with no message, and the person would hear it in a room
+        // they did not leave.
+        let bus = if state.update_bus {
+            match state.bus.as_deref() {
+                // No bus IS the master, which is an answer rather than a missing
+                // value — the flag is what makes the two distinguishable.
+                None => None,
+                Some(raw) => match raw.parse::<or_core::BusId>() {
+                    Ok(bus) => Some(bus),
+                    Err(error) => return invalid_timeline_id("INVALID_BUS_ID", error.to_string()),
+                },
+            }
+        } else {
+            current.bus()
+        };
         let state = TrackState::new(state.locked, state.visible, state.muted, state.solo)
             .with_mix(state.gain_millidecibels, state.pan_basis_points)
-            .with_effects(effects, bypassed);
+            .with_effects(effects, bypassed)
+            .with_bus(bus);
         self.timeline_command(
             project_id,
             project_instance_id,

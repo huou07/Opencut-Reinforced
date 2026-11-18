@@ -744,6 +744,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                 onRemove: widget.onRemoveTrack,
                 onSetState: widget.onSetTrackState,
                 onMove: widget.onMoveTrack,
+                buses: snapshot.buses,
               ),
             );
             if (page?.nextOffset != null) {
@@ -2833,9 +2834,12 @@ class _TimelineTrackHeader extends StatelessWidget {
     required this.onRemove,
     required this.onSetState,
     required this.onMove,
+    required this.buses,
   });
 
   final ProjectTimelineTrack track;
+  /// Every bus this project holds, for the mixer's group picker.
+  final List<ProjectAudioBus> buses;
   final String label;
   final String countLabel;
   final int trackIndex;
@@ -3092,6 +3096,7 @@ class _TimelineTrackHeader extends StatelessWidget {
                           project: project,
                           track: track,
                           label: label,
+                          buses: buses,
                           onSetState: onSetState,
                         ),
                       ),

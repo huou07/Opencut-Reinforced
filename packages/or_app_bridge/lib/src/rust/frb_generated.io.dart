@@ -286,6 +286,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<ProjectAudioBusView> dco_decode_list_project_audio_bus_view(dynamic raw);
+
+  @protected
   List<ProjectCaptionCueView> dco_decode_list_project_caption_cue_view(
     dynamic raw,
   );
@@ -489,6 +492,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectActionResult dco_decode_project_action_result(dynamic raw);
+
+  @protected
+  ProjectAudioBusView dco_decode_project_audio_bus_view(dynamic raw);
 
   @protected
   ProjectBridgeError dco_decode_project_bridge_error(dynamic raw);
@@ -1013,6 +1019,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<ProjectAudioBusView> sse_decode_list_project_audio_bus_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ProjectCaptionCueView> sse_decode_list_project_caption_cue_view(
     SseDeserializer deserializer,
   );
@@ -1276,6 +1287,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectActionResult sse_decode_project_action_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectAudioBusView sse_decode_project_audio_bus_view(
     SseDeserializer deserializer,
   );
 
@@ -1938,6 +1954,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_project_audio_bus_view(
+    List<ProjectAudioBusView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_project_caption_cue_view(
     List<ProjectCaptionCueView> self,
     SseSerializer serializer,
@@ -2249,6 +2271,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_action_result(
     ProjectActionResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_audio_bus_view(
+    ProjectAudioBusView self,
     SseSerializer serializer,
   );
 

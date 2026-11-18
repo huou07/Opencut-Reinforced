@@ -825,6 +825,8 @@ class ProjectTimelineTrackState {
     this.panBasisPoints = 0,
     this.effects = const [],
     this.updateEffects = false,
+    this.bus,
+    this.updateBus = false,
   });
 
   static const defaults = ProjectTimelineTrackState(
@@ -847,6 +849,19 @@ class ProjectTimelineTrackState {
   /// Where the track sits in the stereo field, in basis points.
   final int panBasisPoints;
 
+  /// The named bus this track feeds, or null for the master.
+  ///
+  /// On the TRACK rather than on each clip because a track is the mixer strip:
+  /// moving a clip along its track must not move it in or out of a group.
+  final String? bus;
+
+  /// Whether an update writes [bus], including writing null for the master.
+  ///
+  /// Same rule as [updateEffects], same reason: "back to the master" and "do not
+  /// touch the grouping" are both null, and an update that cannot tell them apart
+  /// turns Master into a chip that changes colour and nothing else.
+  final bool updateBus;
+
   /// Effects this track applies to everything it draws, in evaluation order.
   final List<ProjectTrackEffect> effects;
 
@@ -866,6 +881,8 @@ class ProjectTimelineTrackState {
     int? panBasisPoints,
     List<ProjectTrackEffect>? effects,
     bool updateEffects = false,
+    String? bus,
+    bool updateBus = false,
   }) => ProjectTimelineTrackState(
     locked: locked ?? this.locked,
     visible: visible ?? this.visible,
@@ -875,6 +892,8 @@ class ProjectTimelineTrackState {
     panBasisPoints: panBasisPoints ?? this.panBasisPoints,
     effects: effects ?? this.effects,
     updateEffects: updateEffects || effects != null,
+    bus: updateBus ? bus : this.bus,
+    updateBus: updateBus || bus != null,
   );
 }
 
@@ -906,18 +925,46 @@ class ProjectTimelineTrack {
   final ProjectTimelineTrackState state;
 }
 
+/// A named channel several tracks feed.
+///
+/// A track fader acts on one track. Two voices in the same room cannot share one
+/// with a per-clip reverb: each clip runs the room itself, so the two tails sum —
+/// louder and thicker than the room anybody asked for. A bus runs its stages ONCE
+/// on the summed feeds, which is the whole point of grouping them.
+class ProjectAudioBus {
+  const ProjectAudioBus({required this.id, required this.name, this.summary = ''});
+
+  final String id;
+  final String name;
+
+  /// What the bus would do to the sound, in one line, for a picker.
+  final String summary;
+
+  /// What a picker shows: the name, and what the bus does if it does anything.
+  String get label => summary.isEmpty ? name : '$name — $summary';
+}
+
 class ProjectTimelineTracks {
   ProjectTimelineTracks({
     required this.projectId,
     required this.projectInstanceId,
     required this.projectRevision,
     required List<ProjectTimelineTrack> items,
-  }) : items = List.unmodifiable(items);
+    List<ProjectAudioBus> buses = const [],
+  }) : items = List.unmodifiable(items),
+       buses = List.unmodifiable(buses);
 
   final String projectId;
   final String projectInstanceId;
   final BigInt projectRevision;
   final List<ProjectTimelineTrack> items;
+
+  /// The named buses this project mixes through, in creation order.
+  ///
+  /// Travels with the track list because that is what a surface does with it:
+  /// explain the tracks it is already drawing. A picker and the rows it labels
+  /// arriving from two calls can disagree.
+  final List<ProjectAudioBus> buses;
 }
 
 class ProjectTimelineClip {

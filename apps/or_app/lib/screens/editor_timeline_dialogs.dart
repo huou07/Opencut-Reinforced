@@ -1348,6 +1348,7 @@ Future<void> showTrackMixDialog({
   required ProjectReadModel? project,
   required ProjectTimelineTrack track,
   required String label,
+  List<ProjectAudioBus> buses = const [],
   required Future<void> Function(
     ProjectReadModel,
     ProjectTimelineTrack,
@@ -1369,6 +1370,17 @@ Future<void> showTrackMixDialog({
     return basisPoints < 0 ? '$percent% left' : '$percent% right';
   }
 
+  String busWords(String? id, List<ProjectAudioBus> buses) {
+    if (id == null) return 'Master';
+    for (final bus in buses) {
+      if (bus.id == id) return bus.label;
+    }
+    // A track can name a bus this project no longer lists — a half-merged file,
+    // or another surface deleting one. Saying so beats showing nothing, which
+    // would read as "master" and mislead.
+    return 'a group this project no longer lists';
+  }
+
   await showDialog<void>(
     context: context,
     builder: (dialogContext) => StatefulBuilder(
@@ -1376,10 +1388,16 @@ Future<void> showTrackMixDialog({
         return AlertDialog(
           key: const ValueKey('timeline-track-mix'),
           title: Text('Mix $label'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
+          // Scrollable because this dialog now carries gain, mute, pan AND the
+          // group picker: on a short window the column overflowed by 60 px. A
+          // dialog is not a screen, so the answer is a scroll rather than a
+          // smaller control — shrinking the picker would put the thing that stops
+          // two voices sharing one room out of sight.
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
               const Text(
                 'The fader applies to everything this track carries, after each '
                 'clip\'s own gain and fades.',
@@ -1519,7 +1537,77 @@ Future<void> showTrackMixDialog({
                   ),
                 ),
               ),
-            ],
+              if (buses.isNotEmpty) ...[
+                const SizedBox(height: OrSpacing.x3),
+                // A group is what lets two voices share one room. A per-clip
+                // reverb runs the room once per clip, so their tails SUM; a bus
+                // runs it once on the summed feed. The line under the picker
+                // says what the chosen bus actually does, because "Voice room"
+                // alone does not tell a person whether it is a room or a delay.
+                const Text(
+                  'Group this track rather than leaving each clip with its own '
+                  'effects: a bus runs its room ONCE on everything feeding it.',
+                ),
+                const SizedBox(height: OrSpacing.x2),
+                Text(
+                  'Group: ${busWords(state.bus, buses)}',
+                  key: const ValueKey('timeline-track-mix-bus-label'),
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                Wrap(
+                  spacing: OrSpacing.x1,
+                  children: [
+                    ActionChip(
+                      key: const ValueKey('timeline-track-mix-bus-master'),
+                      label: const Text(
+                        'Master',
+                        style: TextStyle(
+                          color: OrColors.textSecondary,
+                          fontSize: OrType.tinySize,
+                        ),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      backgroundColor: OrColors.backgroundRaised,
+                      side: BorderSide(
+                        color: state.bus == null
+                            ? OrColors.selection
+                            : OrColors.border,
+                      ),
+                      onPressed: () => setDialogState(
+                        () => state = state.copyWith(bus: null, updateBus: true),
+                      ),
+                    ),
+                    for (final bus in buses)
+                      ActionChip(
+                        key: ValueKey('timeline-track-mix-bus-${bus.id}'),
+                        label: Text(
+                          bus.label,
+                          style: const TextStyle(
+                            color: OrColors.textSecondary,
+                            fontSize: OrType.tinySize,
+                          ),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        backgroundColor: OrColors.backgroundRaised,
+                        side: BorderSide(
+                          color: state.bus == bus.id
+                              ? OrColors.selection
+                              : OrColors.border,
+                        ),
+                        onPressed: () => setDialogState(
+                          () => state = state.copyWith(
+                            bus: bus.id,
+                            updateBus: true,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+              ],
+            ),
           ),
           actions: [
             TextButton(

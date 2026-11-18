@@ -9,7 +9,7 @@ import 'effect_library.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `failure`, `from_scopes`, `job_state_name`, `model_download_view`, `transcription_error`, `transcription_job_view`, `transcription_model_option_view`, `transcription_model_view`, `transcription_proposal_view`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 enum CaptionFileFormatView { srt, webVtt }
 
@@ -407,6 +407,38 @@ class ProjectActionResult {
           errorCode == other.errorCode &&
           message == other.message &&
           view == other.view;
+}
+
+/// A named channel several tracks feed.
+///
+/// The bridge's own shape rather than `or_core::AudioBus` for the same reason a
+/// track's effects are: the generator cannot represent a foreign type with
+/// private fields, and a view is the boundary where that is decided.
+class ProjectAudioBusView {
+  final String id;
+  final String name;
+
+  /// What the bus does to the sound in one line, so a picker can say it without
+  /// a second call per row.
+  final String summary;
+
+  const ProjectAudioBusView({
+    required this.id,
+    required this.name,
+    required this.summary,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ name.hashCode ^ summary.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectAudioBusView &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          summary == other.summary;
 }
 
 class ProjectBridgeError implements FrbException {
@@ -1628,6 +1660,21 @@ class ProjectTimelineTrackStateView {
   /// with no grade looks like.
   final bool updateEffects;
 
+  /// The named bus this track feeds, or `None` for the master.
+  ///
+  /// A string because a bus id is a UUID and the bridge's own views spell every
+  /// id as text; `None` is the master, which is a real answer and not a missing
+  /// one.
+  final String? bus;
+
+  /// Whether an update writes `bus`, including writing `None` for the master.
+  ///
+  /// The same rule `update_effects` follows, and for the same reason: without it
+  /// "back to the master" and "do not touch the grouping" are one value, so
+  /// choosing Master in the mixer would answer "kept what was there" and a person
+  /// would watch the chip change and hear no difference.
+  final bool updateBus;
+
   const ProjectTimelineTrackStateView({
     required this.locked,
     required this.visible,
@@ -1637,6 +1684,8 @@ class ProjectTimelineTrackStateView {
     required this.panBasisPoints,
     required this.effects,
     required this.updateEffects,
+    this.bus,
+    required this.updateBus,
   });
 
   @override
@@ -1648,7 +1697,9 @@ class ProjectTimelineTrackStateView {
       gainMillidecibels.hashCode ^
       panBasisPoints.hashCode ^
       effects.hashCode ^
-      updateEffects.hashCode;
+      updateEffects.hashCode ^
+      bus.hashCode ^
+      updateBus.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1662,7 +1713,9 @@ class ProjectTimelineTrackStateView {
           gainMillidecibels == other.gainMillidecibels &&
           panBasisPoints == other.panBasisPoints &&
           effects == other.effects &&
-          updateEffects == other.updateEffects;
+          updateEffects == other.updateEffects &&
+          bus == other.bus &&
+          updateBus == other.updateBus;
 }
 
 class ProjectTimelineTrackView {
@@ -1699,11 +1752,20 @@ class ProjectTimelineTracksView {
   final BigInt projectRevision;
   final List<ProjectTimelineTrackView> items;
 
+  /// The named buses this project mixes through, in creation order.
+  ///
+  /// Carried on the TRACK LIST rather than in a call of its own because the
+  /// thing a surface does with them is explain the tracks it is already
+  /// drawing: a bus picker with no buses, or a track naming a bus the list did
+  /// not arrive with, is a screen that has to ask twice for one answer.
+  final List<ProjectAudioBusView> buses;
+
   const ProjectTimelineTracksView({
     required this.projectId,
     required this.projectInstanceId,
     required this.projectRevision,
     required this.items,
+    required this.buses,
   });
 
   @override
@@ -1711,7 +1773,8 @@ class ProjectTimelineTracksView {
       projectId.hashCode ^
       projectInstanceId.hashCode ^
       projectRevision.hashCode ^
-      items.hashCode;
+      items.hashCode ^
+      buses.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1721,7 +1784,8 @@ class ProjectTimelineTracksView {
           projectId == other.projectId &&
           projectInstanceId == other.projectInstanceId &&
           projectRevision == other.projectRevision &&
-          items == other.items;
+          items == other.items &&
+          buses == other.buses;
 }
 
 class ProjectTimelineVisualSettingsView {

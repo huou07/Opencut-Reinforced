@@ -147,6 +147,7 @@ fn real_local_transport_runs_semantic_requests_saves_and_shuts_down_cleanly() {
             "timeline.sequence.set_frame_rate",
             "timeline.sequence.set_canvas",
             "timeline.master.set",
+            "timeline.buses.set",
         ]
     );
     assert_eq!(

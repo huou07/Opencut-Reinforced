@@ -1608,6 +1608,80 @@ impl ProjectSession {
         Ok(change_set)
     }
 
+    /// Replaces the project's named audio channels.
+    ///
+    /// The whole set at once, because a bus and the tracks feeding it are one
+    /// mixer decision: an undo that restored a bus but not the tracks pointing at
+    /// it would leave a file naming a channel that is not there. The tracks are
+    /// checked here rather than left to validation, so the refusal names the
+    /// problem instead of "invalid arguments".
+    pub(super) fn apply_timeline_buses_set(
+        &mut self,
+        arguments: Value,
+    ) -> Result<ChangeSet, OperationError> {
+        let arguments: TimelineBusesSetArguments = serde_json::from_value(arguments)
+            .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        let after = arguments.buses;
+        let mut seen = std::collections::HashSet::with_capacity(after.len());
+        for bus in &after {
+            if !bus.is_valid() || !seen.insert(bus.id()) {
+                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            }
+        }
+        let before = self.project.timeline().buses().to_vec();
+        if before == after {
+            return Ok(ChangeSet::default());
+        }
+        // A track may only point at a bus in the NEW set: dropping a bus while a
+        // track still feeds it is the state that would fail validation later, so it
+        // fails here where the answer is a sentence about buses.
+        let ids: std::collections::HashSet<_> = after.iter().map(|bus| bus.id()).collect();
+        // Two different refusals, because they mean different things to whoever
+        // reads them: a bus the new set would REMOVE while a track still feeds it
+        // is in use, and a track pointing at a bus that never existed is a missing
+        // channel. Reporting one as the other sends a person looking in the wrong
+        // place.
+        let current: std::collections::HashSet<_> = before.iter().map(|bus| bus.id()).collect();
+        let mut orphaned = false;
+        let mut missing = false;
+        for track in self.project.timeline().tracks() {
+            let Some(bus) = track.state().bus() else {
+                continue;
+            };
+            if ids.contains(&bus) {
+                continue;
+            }
+            if current.contains(&bus) {
+                orphaned = true;
+            } else {
+                missing = true;
+            }
+        }
+        if orphaned {
+            return Err(OperationError::new(OperationErrorCode::TimelineBusInUse));
+        }
+        if missing {
+            return Err(OperationError::new(OperationErrorCode::TimelineBusNotFound));
+        }
+        let after_revision = self
+            .project_revision()
+            .checked_next()
+            .map_err(|_| OperationError::new(OperationErrorCode::RevisionOverflow))?;
+        let (change_set, history_entry) =
+            timeline_change_sets(ProjectChange::TimelineBusesChanged {
+                before,
+                after: after.clone(),
+            })?;
+        self.history
+            .undo
+            .try_reserve(1)
+            .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
+        self.project.set_buses_for_command(after, after_revision);
+        self.history.undo.push(history_entry);
+        self.history.redo.clear();
+        Ok(change_set)
+    }
+
     pub(super) fn apply_timeline_marker_add(
         &mut self,
         arguments: Value,
@@ -1881,6 +1955,12 @@ impl ProjectSession {
 #[serde(deny_unknown_fields)]
 struct TimelineMasterSetArguments {
     master: crate::MasterBus,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimelineBusesSetArguments {
+    buses: Vec<crate::AudioBus>,
 }
 
 #[derive(Deserialize)]

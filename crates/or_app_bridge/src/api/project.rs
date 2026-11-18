@@ -703,11 +703,36 @@ impl ProjectHostHandle {
         let tracks = result
             .timeline_tracks_v2
             .ok_or_else(unexpected_response_error)?;
+        // A SECOND query, because a `QueryResult` carries one payload: the tracks
+        // query returns no `timeline_sequence_settings`, so reading the buses out of
+        // it would hand back an empty list every time — a bus picker with nothing in
+        // it, which is the shape of the vacuous surface this project keeps paying
+        // for. Two reads in one bridge call are still one answer for the caller.
+        let settings = self.query(QueryEnvelope::timeline_sequence_settings(
+            result.summary.project_id,
+            result.summary.project_instance_id,
+        ))?;
+        let buses = settings
+            .timeline_sequence_settings
+            .as_ref()
+            .map(|settings| {
+                settings
+                    .buses
+                    .iter()
+                    .map(|bus| ProjectAudioBusView {
+                        id: bus.id().to_string(),
+                        name: bus.name().to_owned(),
+                        summary: bus.summary(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         Ok(ProjectTimelineTracksView {
             project_id: result.summary.project_id.to_string(),
             project_instance_id: result.summary.project_instance_id.to_string(),
             project_revision: result.summary.project_revision.value(),
             items: tracks.iter().map(timeline_track_view).collect(),
+            buses,
         })
     }
 
@@ -2194,6 +2219,8 @@ fn timeline_track_view(track: &TimelineTrackSummaryV2) -> ProjectTimelineTrackVi
             pan_basis_points: track.state.pan_basis_points(),
             effects: effect_entries_view(track.state.effects(), track.state.bypassed()),
             update_effects: false,
+            bus: track.state.bus().map(|bus| bus.to_string()),
+            update_bus: false,
         },
         clip_count: u64::try_from(track.clip_count).expect("bounded count fits in u64"),
     }
@@ -3407,6 +3434,8 @@ fn operation_error_code(code: OperationErrorCode) -> &'static str {
         OperationErrorCode::MediaInUse => "MEDIA_IN_USE",
         OperationErrorCode::TimelineTrackIdAlreadyExists => "TIMELINE_TRACK_ID_ALREADY_EXISTS",
         OperationErrorCode::TimelineTrackNotFound => "TIMELINE_TRACK_NOT_FOUND",
+        OperationErrorCode::TimelineBusNotFound => "TIMELINE_BUS_NOT_FOUND",
+        OperationErrorCode::TimelineBusInUse => "TIMELINE_BUS_IN_USE",
         OperationErrorCode::TimelineTrackNotEmpty => "TIMELINE_TRACK_NOT_EMPTY",
         OperationErrorCode::TimelineTrackLocked => "TIMELINE_TRACK_LOCKED",
         OperationErrorCode::TimelineClipIdAlreadyExists => "TIMELINE_CLIP_ID_ALREADY_EXISTS",

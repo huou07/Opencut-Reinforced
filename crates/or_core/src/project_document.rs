@@ -1,14 +1,15 @@
 use crate::{
-    AudioSettings, AudioStreamMetadata, BlendMode, ChorusSettings, ChromaKey, ClipAnimation,
-    ClipContent, ClipId, ClipSettings, ColourWheels, CompressorSettings, Crop, EchoSettings,
-    EffectReference, EqSettings, KeyframeTrack, LutReference, MAX_MEDIA_FORMAT_NAME_BYTES,
-    MAX_MEDIA_FORMAT_NAMES, MAX_MEDIA_SOURCE_URI_BYTES, MAX_MEDIA_STREAMS,
-    MAX_TIMELINE_CLIPS_PER_TRACK, MAX_TIMELINE_MARKER_LABEL_BYTES, MAX_TIMELINE_MARKERS,
-    MAX_TIMELINE_TRACKS, MarkerId, Mask, MasterBus, MediaId, MediaItem, MediaMetadata,
-    MediaSourceRef, MediaStreamMetadata, Opacity, OtherStreamMetadata, ProjectId, ProjectRevision,
-    ProjectTimeline, RationalRate, RationalTime, ReverbSettings, SequenceCanvas, TimeRange,
-    TimelineClip, TimelineMarker, TimelineTrack, ToneCurves, TrackId, TrackKind, TrackState,
-    Transform, TransitionReference, VideoStreamMetadata, VisualSettings, VoiceEnhanceSettings,
+    AudioBus, AudioSettings, AudioStreamMetadata, BlendMode, ChorusSettings, ChromaKey,
+    ClipAnimation, ClipContent, ClipId, ClipSettings, ColourWheels, CompressorSettings, Crop,
+    EchoSettings, EffectReference, EqSettings, KeyframeTrack, LutReference,
+    MAX_MEDIA_FORMAT_NAME_BYTES, MAX_MEDIA_FORMAT_NAMES, MAX_MEDIA_SOURCE_URI_BYTES,
+    MAX_MEDIA_STREAMS, MAX_TIMELINE_CLIPS_PER_TRACK, MAX_TIMELINE_MARKER_LABEL_BYTES,
+    MAX_TIMELINE_MARKERS, MAX_TIMELINE_TRACKS, MarkerId, Mask, MasterBus, MediaId, MediaItem,
+    MediaMetadata, MediaSourceRef, MediaStreamMetadata, Opacity, OtherStreamMetadata, ProjectId,
+    ProjectRevision, ProjectTimeline, RationalRate, RationalTime, ReverbSettings, SequenceCanvas,
+    TimeRange, TimelineClip, TimelineMarker, TimelineTrack, ToneCurves, TrackId, TrackKind,
+    TrackState, Transform, TransitionReference, VideoStreamMetadata, VisualSettings,
+    VoiceEnhanceSettings,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
@@ -108,6 +109,15 @@ impl ProjectDocument {
         self.timeline
             .set_sequence_frame_rate_for_command(sequence_frame_rate);
         self.revision = revision;
+    }
+
+    pub(crate) fn set_buses_for_command(
+        &mut self,
+        buses: Vec<crate::AudioBus>,
+        revision: crate::ProjectRevision,
+    ) {
+        self.revision = revision;
+        self.timeline.set_buses_for_command(buses);
     }
 
     pub(crate) fn set_master_for_command(
@@ -809,6 +819,15 @@ struct ProjectTimelineV7 {
     /// identically.
     #[serde(default, skip_serializing_if = "master_bus_is_unity")]
     master: MasterBus,
+    /// Named channels several tracks feed. Omitted when there are none, so a
+    /// project written before buses existed opens with none and reserialises
+    /// identically.
+    ///
+    /// This is why buses are a COMPATIBLE addition rather than a version bump: the
+    /// field is absent from every older file, and a build that predates it refuses
+    /// nothing because `deny_unknown_fields` never sees a key it did not write.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    buses: Vec<AudioBus>,
 }
 
 /// True when a master bus is the default, which is when it is not written.
@@ -1282,6 +1301,7 @@ impl ProjectTimelineV7 {
         );
         timeline.set_sequence_canvas_for_command(sequence_canvas);
         timeline.set_master_for_command(self.master);
+        timeline.set_buses_for_command(self.buses);
         timeline.validate(media)?;
         Ok(timeline)
     }
@@ -1974,6 +1994,7 @@ impl From<&ProjectDocument> for ProjectFileV11 {
                     sequence_frame_rate: Some(document.timeline.sequence_frame_rate()),
                     sequence_canvas: Some(document.timeline.sequence_canvas()),
                     master: document.timeline.master().clone(),
+                    buses: document.timeline.buses().to_vec(),
                 },
             },
         }
@@ -2279,8 +2300,9 @@ mod tests {
         deserialize_v3_clips_with_limit, deserialize_v3_tracks_with_limits, encode_project,
     };
     use crate::{
-        AudioSettings, BlendMode, ChromaKey, ClipAnimation, CompressorSettings, EchoSettings,
-        EqSettings, LutReference, Mask, ToneCurves, VoiceEnhanceSettings,
+        AudioSettings, BlendMode, ChromaKey, ClipAnimation,
+        CompressorSettings, EchoSettings, EqSettings, LutReference, Mask,
+        ToneCurves, VoiceEnhanceSettings,
     };
 
     /// A file's version identifies the build that wrote it, so it must be reported
@@ -3726,5 +3748,129 @@ mod tests {
         let durable_keys: Vec<&String> = durable.as_object().unwrap().keys().collect();
         let live_keys: Vec<&String> = live.as_object().unwrap().keys().collect();
         assert_eq!(durable_keys, live_keys, "durable audio settings drifted");
+    }
+}
+
+/// Buses survive the FILE, and their absence is what keeps old projects open.
+///
+/// A compatible addition is the hardest kind to keep: the writer can forget a field
+/// and every in-memory lane still passes, because nothing compares what was written
+/// with what was read. These lanes go through `encode_project`/`decode_project` and
+/// compare the stages a person can hear, not a count.
+#[cfg(test)]
+mod audio_bus_codec_tests {
+    use super::{ProjectDocument, decode_project, encode_project};
+    use crate::{AudioBus, AudioBusStages, BusId, ReverbSettings, TrackKind, TrackState};
+
+    fn bus_with_a_room(name: &str, decay_milliseconds: u16) -> AudioBus {
+        AudioBus::new(
+            BusId::generate(),
+            name.to_owned(),
+            AudioBusStages {
+                reverb: Some(ReverbSettings {
+                    decay_milliseconds,
+                    mix_hundredths: 3_500,
+                    size_hundredths: 6_000,
+                    damping_hundredths: 4_500,
+                }),
+                ..AudioBusStages::default()
+            },
+            0,
+            0,
+        )
+    }
+
+    /// A bus written to a file comes back with the same room.
+    #[test]
+    fn a_bus_survives_being_written_and_read() {
+        let mut document = ProjectDocument::new("Buses");
+        let bus = bus_with_a_room("Voice room", 900);
+        let id = bus.id();
+        document.set_buses_for_command(vec![bus], document.revision());
+        let encoded = encode_project(&document).expect("encode");
+        let decoded = decode_project(&encoded).expect("decode");
+        let buses = decoded.timeline().buses();
+        assert_eq!(buses.len(), 1, "one bus was written, so one must be read");
+        assert_eq!(buses[0].id(), id, "the identity is what a track points at");
+        assert_eq!(buses[0].name(), "Voice room");
+        let reverb = buses[0]
+            .stages()
+            .reverb
+            .as_ref()
+            .expect("the room must survive the file");
+        assert_eq!(
+            reverb.decay_milliseconds, 900,
+            "a decay that came back as the DEFAULT is a field the writer dropped: \
+             the room would sound different after a save"
+        );
+        assert_eq!(reverb.mix_hundredths, 3_500);
+        assert_eq!(reverb.damping_hundredths, 4_500);
+    }
+
+    /// A project with no buses writes no key, so a build that predates buses opens
+    /// it and a project that gains one gains it only then.
+    #[test]
+    fn a_project_without_buses_writes_no_buses_key_at_all() {
+        let document = ProjectDocument::new("No buses");
+        let encoded = encode_project(&document).expect("encode");
+        let value: serde_json::Value = serde_json::from_str(&encoded).expect("json");
+        let timeline = &value["project"]["timeline"];
+        assert!(
+            timeline.get("buses").is_none(),
+            "an empty bus set must not be written, or every old project would gain \
+             a key its build refuses: {timeline}"
+        );
+        assert!(decode_project(&encoded).is_ok());
+    }
+
+    /// A track's bus reference survives too, and a dangling one is REFUSED rather
+    /// than silently dropped.
+    ///
+    /// Dropping it would be the quiet failure: a project whose bus was deleted by
+    /// hand would open with its tracks silently back on the master, and the person
+    /// would hear the difference with nothing on screen to explain it.
+    #[test]
+    fn a_track_pointing_at_a_bus_keeps_it_and_a_dangling_one_is_refused() {
+        let mut document = ProjectDocument::new("Fed");
+        let bus = bus_with_a_room("Room", 700);
+        let id = bus.id();
+        document.set_buses_for_command(vec![bus], document.revision());
+        let track_id = crate::TrackId::generate();
+        let track = crate::TimelineTrack::empty_for_command(track_id, TrackKind::Audio)
+            .with_state_for_command(TrackState::DEFAULT.with_bus(Some(id)));
+        let revision = document.revision();
+        document.insert_timeline_track_for_command(0, track, revision);
+        let encoded = encode_project(&document).expect("encode");
+        let decoded = decode_project(&encoded).expect("decode");
+        assert_eq!(
+            decoded.timeline().bus_of(track_id),
+            Some(id),
+            "a track must still feed the bus it was assigned to after a save"
+        );
+
+        // Now break the reference. `replace` over the whole file would rename BOTH
+        // the bus and the track that points at it, leaving a file that still agrees
+        // with itself — the first draft of this lane did exactly that and passed
+        // with nothing broken. So the track's reference is moved on its own, which
+        // is the state a hand-edited or half-merged file really holds.
+        let stale = BusId::generate();
+        let mut value: serde_json::Value = serde_json::from_str(&encoded).expect("json");
+        let tracks = value["project"]["timeline"]["tracks"]
+            .as_array_mut()
+            .expect("tracks");
+        let mut moved = false;
+        for track in tracks {
+            if track["state"]["bus"] == serde_json::json!(id) {
+                track["state"]["bus"] = serde_json::json!(stale);
+                moved = true;
+            }
+        }
+        assert!(moved, "the fixture must have a track feeding the bus");
+        let broken = serde_json::to_string(&value).expect("re-encode");
+        assert!(
+            decode_project(&broken).is_err(),
+            "a track naming a bus that is not in the file must be refused, not \
+             quietly returned to the master"
+        );
     }
 }

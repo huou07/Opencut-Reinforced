@@ -45,6 +45,7 @@ const TIMELINE_MARKERS_ID: &str = "timeline.markers";
 const TIMELINE_SEQUENCE_SET_FRAME_RATE_ID: &str = "timeline.sequence.set_frame_rate";
 const TIMELINE_SEQUENCE_SET_CANVAS_ID: &str = "timeline.sequence.set_canvas";
 const TIMELINE_MASTER_SET_ID: &str = "timeline.master.set";
+const TIMELINE_BUSES_SET_ID: &str = "timeline.buses.set";
 const TIMELINE_SEQUENCE_SETTINGS_ID: &str = "timeline.sequence.settings";
 const OPERATION_SCHEMA_VERSION: u64 = 1;
 pub const MAX_MEDIA_PAGE_SIZE: usize = 100;
@@ -605,6 +606,7 @@ impl ProjectSession {
                 self.apply_timeline_sequence_set_canvas(envelope.arguments)?
             }
             TIMELINE_MASTER_SET_ID => self.apply_timeline_master_set(envelope.arguments)?,
+            TIMELINE_BUSES_SET_ID => self.apply_timeline_buses_set(envelope.arguments)?,
             _ => return Err(OperationError::new(OperationErrorCode::UnknownCommand)),
         };
 
@@ -739,6 +741,7 @@ impl ProjectSession {
                 sequence_frame_rate: self.project.timeline().sequence_frame_rate(),
                 sequence_canvas: self.project.timeline().sequence_canvas(),
                 master: self.project.timeline().master().clone(),
+                buses: self.project.timeline().buses().to_vec(),
             }));
         } else {
             return Err(OperationError::new(OperationErrorCode::UnknownQuery));

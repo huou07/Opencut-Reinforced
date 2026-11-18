@@ -1,19 +1,19 @@
 use or_core::{
-    ApplicationRequest, ApplicationResponse, BlendMode, CaptionFileFormat, ClipAnimation,
-    ClipContent, ClipId, ClipSettings, CommandEnvelope, CommandResult, CompressorSettings,
-    EchoSettings, EffectReference, EqSettings, ExportProfile, ExportQuality, ExportRequest,
-    ExportResponse, FontIdentity, ImportedCaption, JobId, JobSnapshot, JobState, Keyframe,
-    KeyframeEasing, KeyframeTrack, MAX_TIMELINE_CLIP_PAGE_SIZE, MAX_TIMELINE_MARKER_PAGE_SIZE,
-    MarkerId, Mask, MaskShape, MediaId, MediaItem, MotionMaterializeRequest, Opacity,
-    OperationError, ProjectFileMediaImportError, ProjectFileMediaRelinkError, ProjectFileSession,
-    ProjectFileSessionError, QueryEnvelope, QueryResult, RationalRate, RationalTime,
-    RecoveryApplyOutcome, RecoveryConflictReason, RecoveryInspection, ReverbSettings,
-    SequenceCanvas, TextAlignment, TextBackground, TextColor, TextFormatting, TextVerticalAnchor,
-    TextWeight, TimelineClipState, TrackId, TrackKind, TrackState, TranscriptionRequest,
-    TranscriptionResponse, TransitionKind, TransitionReference, VisualSettings,
-    VoiceEnhanceSettings, apply_project_recovery, command_catalog, discard_project_recovery,
-    encode_caption_file, inspect_project_recovery, parse_caption_file, prepare_media_import,
-    query_catalog,
+    ApplicationRequest, ApplicationResponse, AudioBus, AudioBusStages, BlendMode, BusId,
+    CaptionFileFormat, ClipAnimation, ClipContent, ClipId, ClipSettings, CommandEnvelope,
+    CommandResult, CompressorSettings, EchoSettings, EffectReference, EqSettings, ExportProfile,
+    ExportQuality, ExportRequest, ExportResponse, FontIdentity, ImportedCaption, JobId,
+    JobSnapshot, JobState, Keyframe, KeyframeEasing, KeyframeTrack, MAX_TIMELINE_CLIP_PAGE_SIZE,
+    MAX_TIMELINE_MARKER_PAGE_SIZE, MarkerId, Mask, MaskShape, MediaId, MediaItem,
+    MotionMaterializeRequest, Opacity, OperationError, ProjectFileMediaImportError,
+    ProjectFileMediaRelinkError, ProjectFileSession, ProjectFileSessionError, QueryEnvelope,
+    QueryResult, RationalRate, RationalTime, RecoveryApplyOutcome, RecoveryConflictReason,
+    RecoveryInspection, ReverbSettings, SequenceCanvas, TextAlignment, TextBackground, TextColor,
+    TextFormatting, TextVerticalAnchor, TextWeight, TimelineClipState, TrackId, TrackKind,
+    TrackState, TranscriptionRequest, TranscriptionResponse, TransitionKind, TransitionReference,
+    VisualSettings, VoiceEnhanceSettings, apply_project_recovery, command_catalog,
+    discard_project_recovery, encode_caption_file, inspect_project_recovery, parse_caption_file,
+    prepare_media_import, query_catalog,
 };
 use or_ipc::{
     ApplicationSuccess, DescribeResponse, IpcErrorCode, IpcProtocolError, LocalIpcClient,
@@ -763,6 +763,48 @@ fn default_motion_publish_output(attach: &Path, name: &str) -> PathBuf {
 /// only the fader once erased the effect stack, and one that carried only the
 /// stack would erase the fader. Reading first makes every field the command does
 /// not mention keep its value.
+/// The project's named audio buses, read for a write.
+///
+/// The set is written WHOLE (`timeline.buses.set`), so every bus verb reads first.
+/// That is deliberate: a bus and the tracks feeding it are one mixer decision, and
+/// an add/remove command that patched one entry would let two surfaces build a set
+/// neither of them owns.
+fn timeline_buses(path: &Path, attached: bool, json: bool) -> Result<Vec<AudioBus>, CliError> {
+    let result = timeline_query(
+        path,
+        attached,
+        "timeline.sequence.settings",
+        json!({}),
+        json,
+    )?;
+    let settings = result
+        .timeline_sequence_settings
+        .ok_or_else(|| CliError::operation_message(json, "the settings response was empty"))?;
+    Ok(settings.buses)
+}
+
+/// Writes a bus set back, returning the rendered command result.
+fn set_timeline_buses(
+    path: &Path,
+    attached: bool,
+    buses: Vec<AudioBus>,
+    json: bool,
+) -> Result<String, CliError> {
+    let result = timeline_mutation(
+        path,
+        attached,
+        "timeline.buses.set",
+        json!({ "buses": buses }),
+        json,
+    )?;
+    Ok(render_timeline_command(&result, attached, json, None))
+}
+
+fn parse_bus_id(raw: &str, json: bool) -> Result<BusId, CliError> {
+    raw.parse::<BusId>()
+        .map_err(|_| CliError::usage(json, format!("--bus must be a bus ID: {raw}")))
+}
+
 fn timeline_track_state(
     path: &Path,
     attached: bool,
@@ -3220,6 +3262,9 @@ const TIMELINE_ACTIONS: &[&str] = &[
     "delete-marker",
     "add-track",
     "set-track-state",
+    "buses",
+    "add-bus",
+    "remove-bus",
     "remove-track",
     "move-track",
     "insert-clip",
@@ -4780,6 +4825,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--contrast",
                     "--saturation",
                     "--blur-radius",
+                    "--bus",
                 ],
                 // The effect stack flags: naming a track's grade must not require
                 // rewriting the whole state, and clearing it must be one word.
@@ -4835,6 +4881,14 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     },
                 );
             }
+            // The bus defaults to what the track already feeds, so adding a grade
+            // does not silently un-group the track. "none" sends it back to the
+            // master.
+            let bus = match optional_name(&options, "--bus", json)? {
+                Some(value) if value == "none" => None,
+                Some(value) => Some(parse_bus_id(&value, json)?),
+                None => existing.bus(),
+            };
             let state = TrackState::new(
                 required_bool(&options, "--locked", json)?,
                 required_bool(&options, "--visible", json)?,
@@ -4845,7 +4899,8 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 optional_i32(&options, "--gain", json)?.unwrap_or(0),
                 optional_i16(&options, "--pan", json)?.unwrap_or(0),
             )
-            .with_effects(effects, bypassed);
+            .with_effects(effects, bypassed)
+            .with_bus(bus);
             let result = timeline_mutation(
                 &path,
                 attached,
@@ -4854,6 +4909,133 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 json,
             )?;
             Ok(render_timeline_command(&result, attached, json, None))
+        }
+        "buses" => {
+            let options = Options::parse(action_args, &["--project", "--attach"], &[], json)?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let buses = timeline_buses(&path, attached, json)?;
+            Ok(serde_json::to_string_pretty(&json!({
+                "bus_count": buses.len(),
+                "buses": buses,
+            }))
+            .map_err(|error| CliError::operation_message(json, error.to_string()))?)
+        }
+        "add-bus" => {
+            let options = Options::parse(
+                action_args,
+                &[
+                    "--project",
+                    "--attach",
+                    "--name",
+                    "--gain",
+                    "--pan",
+                    "--reverb-decay-ms",
+                    "--reverb-mix",
+                    "--reverb-size",
+                    "--reverb-damping",
+                    "--eq-low-hz",
+                    "--eq-low-db",
+                    "--eq-mid-hz",
+                    "--eq-mid-db",
+                    "--eq-high-hz",
+                    "--eq-high-db",
+                    "--compressor-threshold-db",
+                    "--compressor-ratio",
+                    "--noise-reduction-db",
+                ],
+                &[],
+                json,
+            )?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let name = required_name(&options, "--name", json)?;
+            let mut buses = timeline_buses(&path, attached, json)?;
+            let reverb = match optional_u16(&options, "--reverb-decay-ms", json)? {
+                Some(decay_milliseconds) => Some(ReverbSettings {
+                    decay_milliseconds,
+                    mix_hundredths: optional_u16(&options, "--reverb-mix", json)?.unwrap_or(2_000),
+                    size_hundredths: optional_u16(&options, "--reverb-size", json)?
+                        .unwrap_or(5_000),
+                    damping_hundredths: optional_u16(&options, "--reverb-damping", json)?
+                        .unwrap_or(4_000),
+                }),
+                None => None,
+            };
+            // An EQ or a compressor is all-or-nothing per stage: a band with no
+            // level would be a stage that does nothing, so any of its values builds
+            // the whole stage from the defaults plus what was given.
+            let eq = if options.value("--eq-low-hz").is_some()
+                || options.value("--eq-low-db").is_some()
+                || options.value("--eq-mid-hz").is_some()
+                || options.value("--eq-mid-db").is_some()
+                || options.value("--eq-high-hz").is_some()
+                || options.value("--eq-high-db").is_some()
+            {
+                let mut eq = EqSettings::DEFAULT;
+                if let Some(value) = optional_u16(&options, "--eq-low-hz", json)? {
+                    eq.low_frequency_hz = value;
+                }
+                if let Some(value) = optional_i16(&options, "--eq-low-db", json)? {
+                    eq.low_gain_millidecibels = value.saturating_mul(100);
+                }
+                if let Some(value) = optional_u16(&options, "--eq-mid-hz", json)? {
+                    eq.mid_frequency_hz = value;
+                }
+                if let Some(value) = optional_i16(&options, "--eq-mid-db", json)? {
+                    eq.mid_gain_millidecibels = value.saturating_mul(100);
+                }
+                if let Some(value) = optional_u16(&options, "--eq-high-hz", json)? {
+                    eq.high_frequency_hz = value;
+                }
+                if let Some(value) = optional_i16(&options, "--eq-high-db", json)? {
+                    eq.high_gain_millidecibels = value.saturating_mul(100);
+                }
+                Some(eq)
+            } else {
+                None
+            };
+            let compressor = match optional_i16(&options, "--compressor-threshold-db", json)? {
+                Some(threshold_decibels) => Some(CompressorSettings {
+                    threshold_millidecibels: i32::from(threshold_decibels) * 1_000,
+                    ratio_hundredths: optional_u16(&options, "--compressor-ratio", json)?
+                        .unwrap_or(300),
+                    ..CompressorSettings::DEFAULT
+                }),
+                None => None,
+            };
+            let stages = AudioBusStages {
+                noise_reduction_decibels: optional_u32(&options, "--noise-reduction-db", json)?
+                    .unwrap_or(0),
+                voice_enhance: None,
+                eq,
+                compressor,
+                echo: None,
+                chorus: None,
+                reverb,
+            };
+            buses.push(AudioBus::new(
+                BusId::generate(),
+                name,
+                stages,
+                optional_i32(&options, "--gain", json)?.unwrap_or(0),
+                optional_i16(&options, "--pan", json)?.unwrap_or(0),
+            ));
+            set_timeline_buses(&path, attached, buses, json)
+        }
+        "remove-bus" => {
+            let options =
+                Options::parse(action_args, &["--project", "--attach", "--bus"], &[], json)?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let bus_id = parse_bus_id(&required_name(&options, "--bus", json)?, json)?;
+            let mut buses = timeline_buses(&path, attached, json)?;
+            let before = buses.len();
+            buses.retain(|bus| bus.id() != bus_id);
+            if buses.len() == before {
+                return Err(CliError::usage(
+                    json,
+                    "no bus with that ID is on this project",
+                ));
+            }
+            set_timeline_buses(&path, attached, buses, json)
         }
         "add-marker" => {
             let options = Options::parse(

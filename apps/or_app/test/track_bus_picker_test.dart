@@ -1,0 +1,178 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:or_app/project/project_gateway.dart';
+import 'package:or_app/screens/editor_timeline_dialogs.dart';
+
+/// The mixer's group picker, driven the way a person drives it.
+///
+/// Why this lane exists at all: "back to the master" and "leave the grouping
+/// alone" are both `null`, so a picker without an explicit update flag turns the
+/// Master chip into a control that changes colour and nothing else. That is
+/// precisely the class of defect this project keeps paying for — a control that
+/// looks like it works. The assertion is on the VALUE the dialog hands back, not on
+/// the chip's appearance.
+final _project = ProjectReadModel(
+  projectId: 'project-a',
+  projectInstanceId: 'instance-a',
+  revision: BigInt.zero,
+  name: 'Two voices',
+  dirty: false,
+  descriptorPath: '/tmp/project-a.orproj',
+);
+
+ProjectTimelineTrack _track({String? bus}) => ProjectTimelineTrack(
+  trackId: 'track-a',
+  kind: ProjectTimelineTrackKind.audio,
+  clipCount: 2,
+  state: ProjectTimelineTrackState(
+    locked: false,
+    visible: true,
+    muted: false,
+    solo: false,
+    bus: bus,
+  ),
+);
+
+const _buses = [
+  ProjectAudioBus(id: 'bus-1', name: 'Voice room', summary: 'room 0.9s at 30%'),
+  ProjectAudioBus(id: 'bus-2', name: 'Wide', summary: ''),
+];
+
+void main() {
+  testWidgets('choosing a bus hands back that bus, marked as a write', (
+    tester,
+  ) async {
+    ProjectTimelineTrackState? written;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () => showTrackMixDialog(
+                context: context,
+                project: _project,
+                track: _track(),
+                label: 'Dialogue',
+                buses: _buses,
+                onSetState: (_, _, state) async => written = state,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    // The picker says what the chosen group actually does, because a name alone
+    // does not tell a person whether "Voice room" is a room or a delay.
+    expect(find.text('Group: Master'), findsOneWidget);
+    // The dialog scrolls, so the group chips sit below the fold in an 800x600 test
+    // window: a tap on a widget that exists but is off-screen lands on whatever is
+    // in front of it. This is the same trap the inspector lanes hit.
+    final chip = find.byKey(const ValueKey('timeline-track-mix-bus-bus-1'));
+    await tester.ensureVisible(chip);
+    await tester.pumpAndSettle();
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Group: Voice room — room 0.9s at 30%'),
+      findsOneWidget,
+      reason: 'the chip must name the bus AND what it does',
+    );
+
+    final apply = find.byKey(const ValueKey('timeline-track-mix-apply'));
+    await tester.ensureVisible(apply);
+    await tester.pumpAndSettle();
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+    expect(written, isNotNull, reason: 'Apply must write something');
+    expect(written!.bus, 'bus-1');
+    expect(
+      written!.updateBus,
+      isTrue,
+      reason:
+          'an update that does not say it is writing the bus would be read as '
+          '"leave the grouping alone"',
+    );
+  });
+
+  testWidgets('Master is a real choice, not "do not touch it"', (tester) async {
+    ProjectTimelineTrackState? written;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () => showTrackMixDialog(
+                context: context,
+                project: _project,
+                track: _track(bus: 'bus-1'),
+                label: 'Dialogue',
+                buses: _buses,
+                onSetState: (_, _, state) async => written = state,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Group: Voice room — room 0.9s at 30%'), findsOneWidget);
+
+    final master = find.byKey(const ValueKey('timeline-track-mix-bus-master'));
+    await tester.ensureVisible(master);
+    await tester.pumpAndSettle();
+    await tester.tap(master);
+    await tester.pumpAndSettle();
+    expect(find.text('Group: Master'), findsOneWidget);
+
+    final apply = find.byKey(const ValueKey('timeline-track-mix-apply'));
+    await tester.ensureVisible(apply);
+    await tester.pumpAndSettle();
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+    expect(written!.bus, isNull);
+    expect(
+      written!.updateBus,
+      isTrue,
+      reason:
+          'choosing Master must be a WRITE of null; if it is not, the track keeps '
+          'feeding the group it was just taken out of',
+    );
+  });
+
+  testWidgets('a project with no buses shows no picker at all', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () => showTrackMixDialog(
+                context: context,
+                project: _project,
+                track: _track(),
+                label: 'Dialogue',
+                onSetState: (_, _, _) async {},
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('timeline-track-mix-bus-master')),
+      findsNothing,
+      reason:
+          'a group picker with nothing to pick is a control a person opens once '
+          'and never trusts again',
+    );
+  });
+}

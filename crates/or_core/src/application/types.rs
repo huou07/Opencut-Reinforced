@@ -27,7 +27,7 @@ pub struct QueryDescriptor {
     pub schema_version: u64,
 }
 
-pub(super) const COMMANDS: [CommandDescriptor; 31] = [
+pub(super) const COMMANDS: [CommandDescriptor; 32] = [
     CommandDescriptor {
         id: PROJECT_RENAME_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -210,6 +210,12 @@ pub(super) const COMMANDS: [CommandDescriptor; 31] = [
     },
     CommandDescriptor {
         id: TIMELINE_MASTER_SET_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: TIMELINE_BUSES_SET_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
         mutates_project: true,
         allowed_in_transaction: false,
@@ -1316,6 +1322,16 @@ pub enum ProjectChange {
         before: crate::MasterBus,
         after: crate::MasterBus,
     },
+    /// The project's named audio channels, replaced as a whole.
+    ///
+    /// One change rather than add/remove/rename because a bus set is one mixer
+    /// decision — a group and the tracks it holds are edited together, and an undo
+    /// that restored a removed bus but not the track reassignments would leave the
+    /// file naming a bus that is not there.
+    TimelineBusesChanged {
+        before: Vec<crate::AudioBus>,
+        after: Vec<crate::AudioBus>,
+    },
     MediaAdded {
         item: MediaItem,
         index: usize,
@@ -1524,6 +1540,16 @@ impl ChangeSet {
         Self::try_single(ProjectChange::TimelineSequenceCanvasChanged { before, after })
     }
 
+    pub(super) fn timeline_buses_changed(
+        before: Vec<crate::AudioBus>,
+        after: Vec<crate::AudioBus>,
+    ) -> Result<Self, OperationError> {
+        if before == after {
+            return Ok(Self::default());
+        }
+        Self::try_single(ProjectChange::TimelineBusesChanged { before, after })
+    }
+
     pub(super) fn timeline_master_changed(
         before: crate::MasterBus,
         after: crate::MasterBus,
@@ -1586,6 +1612,20 @@ impl ChangeSet {
                 Ok((
                     StagedHistoryChange::SetSequenceCanvas(target),
                     Self::timeline_sequence_canvas_changed(current, target)?,
+                ))
+            }
+            ProjectChange::TimelineBusesChanged { before, after } => {
+                let (expected, target) = if reverse {
+                    (after.clone(), before.clone())
+                } else {
+                    (before.clone(), after.clone())
+                };
+                if project.timeline().buses() != expected.as_slice() {
+                    return Err(OperationError::new(OperationErrorCode::HistoryConflict));
+                }
+                Ok((
+                    StagedHistoryChange::SetBuses(target.clone()),
+                    Self::timeline_buses_changed(project.timeline().buses().to_vec(), target)?,
                 ))
             }
             ProjectChange::TimelineMasterChanged { before, after } => {
@@ -1958,6 +1998,7 @@ pub(super) enum StagedHistoryChange {
     SetSequenceFrameRate(Option<RationalRate>),
     SetSequenceCanvas(Option<SequenceCanvas>),
     SetMaster(crate::MasterBus),
+    SetBuses(Vec<crate::AudioBus>),
     InsertMedia {
         item: MediaItem,
         index: usize,
@@ -2109,6 +2150,13 @@ pub struct TimelineSequenceSettings {
     /// builds its program from one read rather than two that could disagree.
     #[serde(default)]
     pub master: crate::MasterBus,
+    /// The named channels several tracks feed, in creation order.
+    ///
+    /// Carried alongside the master for the same reason: a renderer that read the
+    /// buses in a separate query could mix a project whose bus set changed between
+    /// the two reads.
+    #[serde(default)]
+    pub buses: Vec<crate::AudioBus>,
 }
 
 /// One bounded, insertion-ordered page from the persistent media library.
@@ -2246,6 +2294,10 @@ pub enum OperationErrorCode {
     MediaInUse,
     TimelineTrackIdAlreadyExists,
     TimelineTrackNotFound,
+    /// A bus a track names is not in the project, or a bus set would leave a
+    /// track feeding one that is gone.
+    TimelineBusNotFound,
+    TimelineBusInUse,
     TimelineTrackNotEmpty,
     TimelineTrackLocked,
     TimelineClipIdAlreadyExists,
@@ -2326,6 +2378,8 @@ impl fmt::Display for OperationError {
                 "timeline track ID already exists in the project"
             }
             OperationErrorCode::TimelineTrackNotFound => "timeline track was not found",
+            OperationErrorCode::TimelineBusNotFound => "audio bus was not found",
+            OperationErrorCode::TimelineBusInUse => "audio bus is still fed by one or more tracks",
             OperationErrorCode::TimelineTrackNotEmpty => {
                 "timeline track must be empty before it can be removed"
             }

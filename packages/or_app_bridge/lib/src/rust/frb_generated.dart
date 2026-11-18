@@ -8212,6 +8212,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ProjectAudioBusView> dco_decode_list_project_audio_bus_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_project_audio_bus_view)
+        .toList();
+  }
+
+  @protected
   List<ProjectCaptionCueView> dco_decode_list_project_caption_cue_view(
     dynamic raw,
   ) {
@@ -8851,6 +8861,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ProjectAudioBusView dco_decode_project_audio_bus_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return ProjectAudioBusView(
+      id: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      summary: dco_decode_String(arr[2]),
+    );
+  }
+
+  @protected
   ProjectBridgeError dco_decode_project_bridge_error(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -9319,8 +9342,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return ProjectTimelineTrackStateView(
       locked: dco_decode_bool(arr[0]),
       visible: dco_decode_bool(arr[1]),
@@ -9330,6 +9353,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       panBasisPoints: dco_decode_i_16(arr[5]),
       effects: dco_decode_list_effect_preset_entry_view(arr[6]),
       updateEffects: dco_decode_bool(arr[7]),
+      bus: dco_decode_opt_String(arr[8]),
+      updateBus: dco_decode_bool(arr[9]),
     );
   }
 
@@ -9353,13 +9378,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return ProjectTimelineTracksView(
       projectId: dco_decode_String(arr[0]),
       projectInstanceId: dco_decode_String(arr[1]),
       projectRevision: dco_decode_u_64(arr[2]),
       items: dco_decode_list_project_timeline_track_view(arr[3]),
+      buses: dco_decode_list_project_audio_bus_view(arr[4]),
     );
   }
 
@@ -10698,6 +10724,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ProjectAudioBusView> sse_decode_list_project_audio_bus_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ProjectAudioBusView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_project_audio_bus_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<ProjectCaptionCueView> sse_decode_list_project_caption_cue_view(
     SseDeserializer deserializer,
   ) {
@@ -11677,6 +11717,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ProjectAudioBusView sse_decode_project_audio_bus_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_summary = sse_decode_String(deserializer);
+    return ProjectAudioBusView(
+      id: var_id,
+      name: var_name,
+      summary: var_summary,
+    );
+  }
+
+  @protected
   ProjectBridgeError sse_decode_project_bridge_error(
     SseDeserializer deserializer,
   ) {
@@ -12344,6 +12399,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_panBasisPoints = sse_decode_i_16(deserializer);
     var var_effects = sse_decode_list_effect_preset_entry_view(deserializer);
     var var_updateEffects = sse_decode_bool(deserializer);
+    var var_bus = sse_decode_opt_String(deserializer);
+    var var_updateBus = sse_decode_bool(deserializer);
     return ProjectTimelineTrackStateView(
       locked: var_locked,
       visible: var_visible,
@@ -12353,6 +12410,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       panBasisPoints: var_panBasisPoints,
       effects: var_effects,
       updateEffects: var_updateEffects,
+      bus: var_bus,
+      updateBus: var_updateBus,
     );
   }
 
@@ -12382,11 +12441,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_projectInstanceId = sse_decode_String(deserializer);
     var var_projectRevision = sse_decode_u_64(deserializer);
     var var_items = sse_decode_list_project_timeline_track_view(deserializer);
+    var var_buses = sse_decode_list_project_audio_bus_view(deserializer);
     return ProjectTimelineTracksView(
       projectId: var_projectId,
       projectInstanceId: var_projectInstanceId,
       projectRevision: var_projectRevision,
       items: var_items,
+      buses: var_buses,
     );
   }
 
@@ -13838,6 +13899,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_project_audio_bus_view(
+    List<ProjectAudioBusView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_project_audio_bus_view(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_project_caption_cue_view(
     List<ProjectCaptionCueView> self,
     SseSerializer serializer,
@@ -14594,6 +14667,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_project_audio_bus_view(
+    ProjectAudioBusView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.summary, serializer);
+  }
+
+  @protected
   void sse_encode_project_bridge_error(
     ProjectBridgeError self,
     SseSerializer serializer,
@@ -15034,6 +15118,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_16(self.panBasisPoints, serializer);
     sse_encode_list_effect_preset_entry_view(self.effects, serializer);
     sse_encode_bool(self.updateEffects, serializer);
+    sse_encode_opt_String(self.bus, serializer);
+    sse_encode_bool(self.updateBus, serializer);
   }
 
   @protected
@@ -15058,6 +15144,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.projectInstanceId, serializer);
     sse_encode_u_64(self.projectRevision, serializer);
     sse_encode_list_project_timeline_track_view(self.items, serializer);
+    sse_encode_list_project_audio_bus_view(self.buses, serializer);
   }
 
   @protected

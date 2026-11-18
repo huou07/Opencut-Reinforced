@@ -802,3 +802,272 @@ fn a_reverb_is_writable_at_its_defaults_and_at_the_edges_of_its_range() {
         "a decay longer than the engine generates must be refused"
     );
 }
+
+/// A named bus is a group two tracks feed, and the whole set is written at once.
+///
+/// The lane goes through the VERB for the same reason the reverb one does: the
+/// domain lanes build a bus directly, so a wire shape the command cannot express —
+/// a field the CLI forgot, an ID it cannot parse — would pass every unit and fail
+/// in a person's hands. It also pins the two refusals apart, because a missing bus
+/// and a bus still in use are different problems and reporting one as the other
+/// sends somebody to the wrong place.
+#[test]
+fn a_bus_groups_tracks_and_refuses_to_vanish_while_one_still_feeds_it() {
+    let project = AuditScratch::new("bus-group");
+    let path = project.0.join("project.orproj");
+    let created = run(&[
+        "project",
+        "create",
+        "--file",
+        path.to_str().unwrap(),
+        "--name",
+        "Bus",
+        "--json",
+    ]);
+    assert!(
+        created.status.success(),
+        "project create failed: {}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+
+    let added_output = run(&[
+        "timeline",
+        "add-bus",
+        "--project",
+        path.to_str().unwrap(),
+        "--name",
+        "Voice room",
+        "--reverb-decay-ms",
+        "900",
+        "--reverb-mix",
+        "3000",
+        "--json",
+    ]);
+    assert!(
+        added_output.status.success(),
+        "add-bus failed: stdout {} stderr {}",
+        String::from_utf8_lossy(&added_output.stdout),
+        String::from_utf8_lossy(&added_output.stderr)
+    );
+    let added: Value = serde_json::from_slice(&added_output.stdout).expect("add-bus prints JSON");
+    let bus = added["command"]["change_set"]["changes"][0]["after"][0]["id"]
+        .as_str()
+        .expect("the new bus carries an id")
+        .to_owned();
+    assert_eq!(
+        added["command"]["change_set"]["changes"][0]["after"][0]["stages"]["reverb"]["decay_milliseconds"],
+        serde_json::json!(900),
+        "the decay the caller asked for must be the decay that was stored: {added}"
+    );
+
+    // An audio track, because a group that gathers voices is the case this exists
+    // for. Two of them, to prove the group holds more than one.
+    let mut tracks = Vec::new();
+    for _ in 0..2 {
+        let track = json(&[
+            "timeline",
+            "add-track",
+            "--project",
+            path.to_str().unwrap(),
+            "--kind",
+            "audio",
+            "--json",
+        ]);
+        tracks.push(
+            track["command"]["change_set"]["changes"][0]["track_id"]
+                .as_str()
+                .expect("the new track carries an id")
+                .to_owned(),
+        );
+    }
+    for track in &tracks {
+        run(&[
+            "timeline",
+            "set-track-state",
+            "--project",
+            path.to_str().unwrap(),
+            "--track",
+            track,
+            "--locked",
+            "false",
+            "--visible",
+            "true",
+            "--muted",
+            "false",
+            "--solo",
+            "false",
+            "--bus",
+            &bus,
+            "--json",
+        ]);
+    }
+
+    let listed = json(&[
+        "timeline",
+        "buses",
+        "--project",
+        path.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        listed["bus_count"],
+        serde_json::json!(1),
+        "the bus must survive being written and read back: {listed}"
+    );
+    let tracks_now = json(&[
+        "timeline",
+        "tracks",
+        "--project",
+        path.to_str().unwrap(),
+        "--json",
+    ]);
+    let fed = tracks_now["timeline_tracks_v2"]
+        .as_array()
+        .expect("tracks")
+        .iter()
+        .filter(|track| track["state"]["bus"] == serde_json::json!(bus))
+        .count();
+    assert_eq!(fed, 2, "both tracks must feed the one bus: {tracks_now}");
+
+    // Removing it while a track feeds it is REFUSED, and the refusal says the bus
+    // is in use rather than that it does not exist.
+    // `run` rather than `json`: `json` requires a zero exit, and a refused command
+    // exits non-zero BY DESIGN. Asking a refusal through the success helper is how a
+    // lane ends up unable to express the case it exists for.
+    let refused_output = run(&[
+        "timeline",
+        "remove-bus",
+        "--project",
+        path.to_str().unwrap(),
+        "--bus",
+        &bus,
+        "--json",
+    ]);
+    assert!(
+        !refused_output.status.success(),
+        "removing a fed bus must fail: {}",
+        String::from_utf8_lossy(&refused_output.stdout)
+    );
+    let refused: Value =
+        serde_json::from_slice(&refused_output.stdout).expect("a refusal is still JSON");
+    assert_eq!(
+        refused["error"]["code"],
+        serde_json::json!("TIMELINE_BUS_IN_USE"),
+        "a fed bus must be refused as in use: {refused}"
+    );
+
+    // Unassign both, and the same call now succeeds.
+    for track in &tracks {
+        run(&[
+            "timeline",
+            "set-track-state",
+            "--project",
+            path.to_str().unwrap(),
+            "--track",
+            track,
+            "--locked",
+            "false",
+            "--visible",
+            "true",
+            "--muted",
+            "false",
+            "--solo",
+            "false",
+            "--bus",
+            "none",
+            "--json",
+        ]);
+    }
+    run(&[
+        "timeline",
+        "remove-bus",
+        "--project",
+        path.to_str().unwrap(),
+        "--bus",
+        &bus,
+        "--json",
+    ]);
+    let empty = json(&[
+        "timeline",
+        "buses",
+        "--project",
+        path.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(empty["bus_count"], serde_json::json!(0));
+}
+
+/// A text track cannot feed an audio bus, and the refusal must be the bus check.
+///
+/// A caption track has no audio stream, so a bus it fed would process silence for
+/// the life of the project. The validation refuses it; this lane proves the
+/// refusal reaches a caller through the verb rather than being swallowed.
+#[test]
+fn a_text_track_cannot_feed_an_audio_bus() {
+    let project = AuditScratch::new("bus-text-track");
+    let path = project.0.join("project.orproj");
+    let created = run(&[
+        "project",
+        "create",
+        "--file",
+        path.to_str().unwrap(),
+        "--name",
+        "Bus",
+        "--json",
+    ]);
+    assert!(
+        created.status.success(),
+        "project create failed: {}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let added = json(&[
+        "timeline",
+        "add-bus",
+        "--project",
+        path.to_str().unwrap(),
+        "--name",
+        "Voices",
+        "--json",
+    ]);
+    let bus = added["command"]["change_set"]["changes"][0]["after"][0]["id"]
+        .as_str()
+        .expect("bus id")
+        .to_owned();
+    let track = json(&[
+        "timeline",
+        "add-track",
+        "--project",
+        path.to_str().unwrap(),
+        "--kind",
+        "text",
+        "--json",
+    ]);
+    let track = track["command"]["change_set"]["changes"][0]["track_id"]
+        .as_str()
+        .expect("track id")
+        .to_owned();
+    let refused = run(&[
+        "timeline",
+        "set-track-state",
+        "--project",
+        path.to_str().unwrap(),
+        "--track",
+        &track,
+        "--locked",
+        "false",
+        "--visible",
+        "true",
+        "--muted",
+        "false",
+        "--solo",
+        "false",
+        "--bus",
+        &bus,
+        "--json",
+    ]);
+    assert!(
+        !refused.status.success(),
+        "a text track must not be able to feed a bus: {}",
+        String::from_utf8_lossy(&refused.stdout)
+    );
+}

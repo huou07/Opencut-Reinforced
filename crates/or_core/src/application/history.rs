@@ -83,6 +83,9 @@ impl ProjectSession {
             StagedHistoryChange::SetMaster(master) => {
                 self.project.set_master_for_command(master, after_revision);
             }
+            StagedHistoryChange::SetBuses(buses) => {
+                self.project.set_buses_for_command(buses, after_revision);
+            }
             StagedHistoryChange::InsertMedia { item, index } => {
                 self.project
                     .insert_media_for_command(item, index, after_revision);

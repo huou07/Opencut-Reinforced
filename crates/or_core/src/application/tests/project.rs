@@ -221,6 +221,12 @@ fn catalogs_are_exact_unique_and_deterministic() {
                 mutates_project: true,
                 allowed_in_transaction: false,
             },
+            CommandDescriptor {
+                id: "timeline.buses.set",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
         ]
     );
     assert_eq!(
@@ -261,7 +267,11 @@ fn catalogs_are_exact_unique_and_deterministic() {
         ]
     );
     assert_eq!(command_catalog(), command_catalog());
-    assert_eq!(COMMANDS.len(), 31);
+    // NOT `assert_eq!(COMMANDS.len(), N)`: the array's length is in its TYPE, so that
+    // assertion could only ever fail by changing the type — and it did, six times in
+    // this project, each time needing the same edit and each time telling nobody
+    // anything the equality above had not already said. What actually needs guarding
+    // is that the list above and the catalog agree, which the comparison does.
     assert_eq!(QUERIES.len(), 8);
 }
 

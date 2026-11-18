@@ -402,10 +402,15 @@ class RustProjectGateway implements ProjectGateway {
                         bypassed: effect.bypassed,
                       ),
                   ],
+                  bus: track.state.bus,
                 ),
               ),
             )
             .toList(growable: false),
+        buses: [
+          for (final bus in result.buses)
+            ProjectAudioBus(id: bus.id, name: bus.name, summary: bus.summary),
+        ],
       );
     } on rust.ProjectBridgeError catch (error) {
       throw ProjectGatewayException(error.code, error.message);
@@ -1237,6 +1242,8 @@ class RustProjectGateway implements ProjectGateway {
             ),
         ],
         updateEffects: state.updateEffects,
+        bus: state.bus,
+        updateBus: state.updateBus,
       ),
     ),
   );
