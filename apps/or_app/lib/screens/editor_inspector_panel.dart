@@ -139,6 +139,8 @@ int? _pixelsToMilliPixels(String text) {
   'grain_size' => (1, 16),
   'shadow_lift' => (0, 100),
   'highlight_recover' => (0, 100),
+  // Basis points of 1.0, so the field reads as a percentage.
+  'clarity_amount' => (0, 100),
   _ => (-1000, 1000),
 };
 
@@ -636,6 +638,9 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         // that order, which is how `from_wire_values` reads them back.
         _setFieldText('shadow_lift', _percentText(amountMilli));
         _setFieldText('highlight_recover', _percentText(radiusMilli));
+      case 'clarity':
+        _setFieldText('clarity_amount', _percentText(amountMilli));
+        _setFieldText('clarity_radius', _plainNumber((radiusMilli ?? 0) / 1000));
       case 'spin_blur':
         _setFieldText(
           'spin_blur_sweep',
@@ -686,6 +691,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     'glow' => ProjectTimelineEffectKind.glow,
     'grain' => ProjectTimelineEffectKind.grain,
     'shadow_highlight' => ProjectTimelineEffectKind.shadowHighlight,
+    'clarity' => ProjectTimelineEffectKind.clarity,
     _ => null,
   };
 
@@ -888,6 +894,12 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _fields['highlight_recover']!.text = _basisPercentLabel(
       settings.highlightRecoverBasisPoints,
     );
+    _fields['clarity_amount']!.text = _basisPercentLabel(
+      settings.clarityAmountBasisPoints,
+    );
+    _fields['clarity_radius']!.text = _plainNumber(
+      settings.clarityRadiusMilli / 1000,
+    );
     final mask = settings.mask;
     if (mask != null) {
       _fields['mask_centre_x']!.text = _basisPercentLabel(
@@ -1070,6 +1082,12 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         _basisPercentToBasisPoints(_fields['shadow_lift']!.text) ?? 0;
     final highlightRecover =
         _basisPercentToBasisPoints(_fields['highlight_recover']!.text) ?? 0;
+    final clarityAmount =
+        _basisPercentToBasisPoints(_fields['clarity_amount']!.text) ?? 0;
+    final clarityRadius =
+        ((double.tryParse(_fields['clarity_radius']!.text.trim()) ?? 24) * 1000)
+            .round()
+            .clamp(1000, 64000);
     final zoomBlurAmount = _basisPercentToBasisPoints(
       _fields['zoom_blur_amount']!.text,
     )?.clamp(0, _maxZoomBlurBasisPoints);
@@ -1189,6 +1207,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       grainSizeHundredths: (grainSize ?? 2).clamp(1, 16),
       shadowLiftBasisPoints: shadowLift,
       highlightRecoverBasisPoints: highlightRecover,
+      clarityAmountBasisPoints: clarityAmount,
+      clarityRadiusMilli: clarityRadius,
       transitionIn: ProjectTimelineTransition.values[transitionInKind],
       transitionInDuration: transitionInDuration,
       transitionOut: ProjectTimelineTransition.values[transitionOutKind],
@@ -2014,6 +2034,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
           'grain_amount' || 'grain_size' => ProjectTimelineEffectKind.grain,
           'shadow_lift' ||
           'highlight_recover' => ProjectTimelineEffectKind.shadowHighlight,
+          'clarity_amount' ||
+          'clarity_radius' => ProjectTimelineEffectKind.clarity,
           _ => null,
         };
         if (effect != null) _modifiedEffects.add(effect);
@@ -4035,6 +4057,15 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   ),
                   const SizedBox(height: OrSpacing.x1),
                   _pair(
+                    'clarity_amount',
+                    'Clarity (%)',
+                    false,
+                    'clarity_radius',
+                    'Clarity radius (px)',
+                    false,
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  _pair(
                     'sharpen_amount',
                     'Sharpen (%)',
                     false,
@@ -4235,6 +4266,8 @@ const _visualFieldKeys = [
   'grain_size',
   'shadow_lift',
   'highlight_recover',
+  'clarity_amount',
+  'clarity_radius',
   'transition_in_kind',
   'transition_out_kind',
   'mask_centre_x',

@@ -1128,6 +1128,25 @@ pub enum EffectReference {
         /// 0 does nothing, 10 000 compresses the top end so nothing clips.
         recover_basis_points: u16,
     },
+    /// Local contrast: the difference between a pixel and its surroundings, raised.
+    ///
+    /// This is the control every "make the footage read better" pass reaches for, and
+    /// none of the existing ones can do it. Contrast is global — it pivots the whole
+    /// picture around mid grey and so crushes either the shadows or the highlights.
+    /// Sharpen works at one pixel's radius and produces halos. Shadows/highlight moves
+    /// luminance by where a value SITS in the range, not by what surrounds it.
+    ///
+    /// Clarity is a local average subtracted and added back at a larger radius, so a
+    /// soft gradient (a sky, a wall) is left alone while an edge or a texture gains
+    /// separation. The radius is what distinguishes it from sharpening: at 30–80 px it
+    /// works on structure, at 1–2 px it would be a halo.
+    Clarity {
+        /// How much of the local difference to add, in basis points of 1.0:
+        /// 0 does nothing, 10 000 doubles the local difference.
+        amount_basis_points: u16,
+        /// Radius of the local average, in milli-pixels of the composition.
+        radius_milli: u32,
+    },
 }
 
 /// One control an effect exposes, and the range a project will accept for it.
@@ -1242,6 +1261,22 @@ impl EffectReference {
                 max: MAX_ZOOM_BLUR_BASIS_POINTS as i64,
                 unit: "basis_points",
             }],
+            Self::Clarity { .. } => &[
+                EffectParameterSpec {
+                    name: "amount_basis_points",
+                    label: "Clarity",
+                    min: 0,
+                    max: 10_000,
+                    unit: "basis_points",
+                },
+                EffectParameterSpec {
+                    name: "radius_milli",
+                    label: "Radius",
+                    min: 1_000,
+                    max: 64_000,
+                    unit: "milli",
+                },
+            ],
             Self::ShadowHighlight { .. } => &[
                 EffectParameterSpec {
                     name: "lift_basis_points",
@@ -1356,6 +1391,10 @@ impl EffectReference {
                 lift_basis_points,
                 recover_basis_points,
             } => [lift_basis_points as i64, recover_basis_points as i64],
+            Self::Clarity {
+                amount_basis_points,
+                radius_milli,
+            } => [amount_basis_points as i64, radius_milli as i64],
         }
     }
 
@@ -1423,6 +1462,10 @@ impl EffectReference {
                 lift_basis_points,
                 recover_basis_points,
             } => lift_basis_points != 0 || recover_basis_points != 0,
+            Self::Clarity {
+                amount_basis_points,
+                ..
+            } => amount_basis_points != 0,
         }
     }
 
@@ -1498,6 +1541,10 @@ impl EffectReference {
                 amount_basis_points: u16::try_from(amount_milli?).ok()?,
                 size_hundredths: u8::try_from(radius_milli?).ok()?,
             },
+            "clarity" => Self::Clarity {
+                amount_basis_points: amount_u16()?,
+                radius_milli: radius_milli?,
+            },
             "shadow_highlight" => Self::ShadowHighlight {
                 lift_basis_points: u16::try_from(amount_milli?).ok()?,
                 recover_basis_points: u16::try_from(radius_milli?).ok()?,
@@ -1526,6 +1573,7 @@ impl EffectReference {
             Self::Glow { .. } => "glow",
             Self::Grain { .. } => "grain",
             Self::ShadowHighlight { .. } => "shadow_highlight",
+            Self::Clarity { .. } => "clarity",
         }
     }
 }
@@ -4108,7 +4156,9 @@ mod tests {
                 );
             }
         }
-        assert_eq!(seen.len(), 18, "every effect variant is covered once");
+        // The count is the guard against a variant added to the enum and forgotten in the
+        // sample list. It must move with the enum, and 19 is Clarity.
+        assert_eq!(seen.len(), 19, "every effect variant is covered once");
     }
 
     /// A value just outside a spec's range is refused, and the value just inside
@@ -4196,6 +4246,10 @@ mod tests {
                 lift_basis_points: 4_000,
                 recover_basis_points: 3_000,
             },
+            EffectReference::Clarity {
+                amount_basis_points: 3_500,
+                radius_milli: 24_000,
+            },
         ];
         for effect in samples {
             let (amount, radius, levels) = match effect {
@@ -4251,6 +4305,14 @@ mod tests {
                 } => (
                     Some(i32::from(lift_basis_points)),
                     Some(u32::from(recover_basis_points)),
+                    None,
+                ),
+                EffectReference::Clarity {
+                    amount_basis_points,
+                    radius_milli,
+                } => (
+                    Some(i32::from(amount_basis_points)),
+                    Some(radius_milli),
                     None,
                 ),
                 EffectReference::Contrast { amount_milli }

@@ -1865,6 +1865,14 @@ class ProjectTimelineVisualSettingsView {
   final int highlightRecoverBasisPoints;
   final bool updateShadowHighlight;
 
+  /// Local contrast: how much of each pixel's difference from its wide
+  /// neighbourhood to add back, in basis points of 1.0.
+  final int clarityAmountBasisPoints;
+
+  /// Radius of that neighbourhood, in milli-pixels of the composition.
+  final int clarityRadiusMilli;
+  final bool updateClarity;
+
   /// Which way the streak runs, in milli-degrees clockwise from the right.
   final int motionBlurAngleMilliDegrees;
 
@@ -1989,6 +1997,9 @@ class ProjectTimelineVisualSettingsView {
     required this.shadowLiftBasisPoints,
     required this.highlightRecoverBasisPoints,
     required this.updateShadowHighlight,
+    required this.clarityAmountBasisPoints,
+    required this.clarityRadiusMilli,
+    required this.updateClarity,
     required this.motionBlurAngleMilliDegrees,
     required this.effectStack,
     required this.updateEffectStack,
@@ -2096,6 +2107,9 @@ class ProjectTimelineVisualSettingsView {
       shadowLiftBasisPoints.hashCode ^
       highlightRecoverBasisPoints.hashCode ^
       updateShadowHighlight.hashCode ^
+      clarityAmountBasisPoints.hashCode ^
+      clarityRadiusMilli.hashCode ^
+      updateClarity.hashCode ^
       motionBlurAngleMilliDegrees.hashCode ^
       effectStack.hashCode ^
       updateEffectStack.hashCode ^
@@ -2205,6 +2219,9 @@ class ProjectTimelineVisualSettingsView {
           shadowLiftBasisPoints == other.shadowLiftBasisPoints &&
           highlightRecoverBasisPoints == other.highlightRecoverBasisPoints &&
           updateShadowHighlight == other.updateShadowHighlight &&
+          clarityAmountBasisPoints == other.clarityAmountBasisPoints &&
+          clarityRadiusMilli == other.clarityRadiusMilli &&
+          updateClarity == other.updateClarity &&
           motionBlurAngleMilliDegrees == other.motionBlurAngleMilliDegrees &&
           effectStack == other.effectStack &&
           updateEffectStack == other.updateEffectStack &&

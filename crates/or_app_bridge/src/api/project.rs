@@ -2441,6 +2441,8 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
     let mut grain_size_hundredths = 8;
     let mut shadow_lift_basis_points = 0;
     let mut highlight_recover_basis_points = 0;
+    let mut clarity_amount_basis_points = 0;
+    let mut clarity_radius_milli = 8_000;
     for effect in &settings.effects {
         match *effect {
             EffectReference::Brightness { amount_milli } => {
@@ -2506,6 +2508,13 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
             } => {
                 shadow_lift_basis_points = lift_basis_points;
                 highlight_recover_basis_points = recover_basis_points;
+            }
+            EffectReference::Clarity {
+                amount_basis_points,
+                radius_milli,
+            } => {
+                clarity_amount_basis_points = amount_basis_points;
+                clarity_radius_milli = radius_milli;
             }
         }
     }
@@ -2609,6 +2618,9 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
         shadow_lift_basis_points,
         highlight_recover_basis_points,
         update_shadow_highlight: false,
+        clarity_amount_basis_points,
+        clarity_radius_milli,
+        update_clarity: false,
         motion_blur_angle_milli_degrees,
         effect_stack: settings
             .effects
@@ -2776,7 +2788,7 @@ pub(crate) fn effect_entries_view(
 /// `effect_kind_code` and `effect_from_view` must agree about it: this constant,
 /// the match arms and the append loop above are one table in three places, and a
 /// kind that appears in one but not the others is a control that writes nothing.
-const LAST_EFFECT_KIND: u8 = 17;
+const LAST_EFFECT_KIND: u8 = 19;
 
 /// The stable code for an effect kind, used by the bridge to decide which one a
 /// caller is updating. Never renumber: a saved view carries these.
@@ -2800,6 +2812,7 @@ fn effect_kind_code(effect: EffectReference) -> u8 {
         EffectReference::Glow { .. } => 16,
         EffectReference::Grain { .. } => 17,
         EffectReference::ShadowHighlight { .. } => 18,
+        EffectReference::Clarity { .. } => 19,
     }
 }
 
@@ -2822,6 +2835,8 @@ fn effect_kind_modified(settings: &ProjectTimelineVisualSettingsView, kind: u8) 
         15 => settings.update_zoom_blur,
         16 => settings.update_glow,
         17 => settings.update_grain,
+        18 => settings.update_shadow_highlight,
+        19 => settings.update_clarity,
         _ => false,
     }
 }
@@ -2898,6 +2913,10 @@ fn effect_from_view(
                 recover_basis_points: settings.highlight_recover_basis_points,
             })
         }
+        19 if settings.clarity_amount_basis_points != 0 => Some(EffectReference::Clarity {
+            amount_basis_points: settings.clarity_amount_basis_points,
+            radius_milli: settings.clarity_radius_milli,
+        }),
         _ => None,
     }
 }
@@ -4529,6 +4548,19 @@ mod effect_kind_table_tests {
                 amount_basis_points: 1,
                 size_hundredths: 1,
             },
+            // Kinds 18 and 19 were added to the writer and NOT to this table, so the
+            // lane that exists to catch exactly that gap was itself three codes short.
+            // It asserted a count against LAST_EFFECT_KIND, which is why the omission
+            // surfaced as soon as the constant moved — and why the table has to list
+            // every kind rather than a representative few.
+            EffectReference::ShadowHighlight {
+                lift_basis_points: 1,
+                recover_basis_points: 1,
+            },
+            EffectReference::Clarity {
+                amount_basis_points: 1,
+                radius_milli: 1,
+            },
         ]
         .iter()
         .map(|effect| effect_kind_code(*effect))
@@ -4546,6 +4578,34 @@ mod effect_kind_table_tests {
             codes.len(),
             "two kinds share a code: {codes:?}"
         );
+        // The count above is only as good as this table, and the table was THREE
+        // CODES SHORT for two releases: kinds 18 (shadow/highlight) and 19 (clarity)
+        // were added to the writer and to `effect_kind_code` while the table still
+        // ended at Grain. The count could not see it because `LAST_EFFECT_KIND` was
+        // 17 at the time — both numbers were wrong together.
+        //
+        // These assertions do not depend on the constant at all: the codes are
+        // contiguous from 1, and the highest one IS the constant. A table that stops
+        // short now fails here instead of agreeing with a stale bound.
+        assert_eq!(
+            sorted.first().copied(),
+            Some(1),
+            "effect kind codes start at 1: {codes:?}"
+        );
+        assert_eq!(
+            *sorted.last().expect("the table is not empty"),
+            LAST_EFFECT_KIND,
+            "the highest kind code in this table must BE LAST_EFFECT_KIND, or the loop \
+             that appends a new effect stops short of a kind the writer knows"
+        );
+        for (index, code) in sorted.iter().enumerate() {
+            assert_eq!(
+                *code,
+                u8::try_from(index + 1).expect("codes fit in u8"),
+                "kind codes must be contiguous from 1, or one of them is unreachable: \
+                 {codes:?}"
+            );
+        }
         assert!(
             codes
                 .iter()

@@ -1020,6 +1020,8 @@ class ProjectTimelineVisualSettings {
     this.grainSizeHundredths = 2,
     this.shadowLiftBasisPoints = 0,
     this.highlightRecoverBasisPoints = 0,
+    this.clarityAmountBasisPoints = 0,
+    this.clarityRadiusMilli = 24000,
     this.transitionIn = ProjectTimelineTransition.none,
     this.transitionInDuration,
     this.transitionOut = ProjectTimelineTransition.none,
@@ -1233,6 +1235,13 @@ class ProjectTimelineVisualSettings {
 
   /// How far the highlights are rolled off, in basis points of full recovery.
   final int highlightRecoverBasisPoints;
+
+  /// Local contrast: how much of each pixel's difference from its wide
+  /// neighbourhood to add back, in basis points of 1.0.
+  final int clarityAmountBasisPoints;
+
+  /// Radius of that neighbourhood, in milli-pixels of the composition.
+  final int clarityRadiusMilli;
 
   /// The clip's own sound, present on a video clip that carries audio. A
   /// visual update that leaves this null does not rewrite the clip's sound.
@@ -1522,6 +1531,7 @@ enum ProjectTimelineEffectKind {
   glow,
   grain,
   shadowHighlight,
+  clarity,
 }
 
 /// How a keyframe hands its value to the next one.

@@ -4162,6 +4162,32 @@ pub fn process_visual_rgba_fully_graded(
                     shadow_highlight_pixels(&mut output, lift_basis_points, recover_basis_points);
                 }
             }
+            // Local contrast, which is what "clarity" means and what no other control
+            // here does: global contrast pivots the whole picture around mid grey,
+            // sharpening works at one pixel and produces halos, and shadow/highlight
+            // moves a value by where it SITS rather than by what surrounds it.
+            //
+            // The local average is taken at a large radius — structure, not edges — and
+            // only the difference between the pixel and that average is amplified. A
+            // soft gradient therefore stays put while a texture gains separation, which
+            // is the behaviour the name promises.
+            EffectReference::Clarity {
+                amount_basis_points,
+                radius_milli,
+            } => {
+                let radius = usize::try_from(scale.scale_milli(radius_milli).div_ceil(1_000))
+                    .map_err(|_| RenderError::InvalidVideoSettings)?;
+                if radius != 0 && amount_basis_points != 0 {
+                    clarity_pixels(
+                        &mut output,
+                        &mut scratch,
+                        width,
+                        height,
+                        radius,
+                        amount_basis_points,
+                    )?;
+                }
+            }
             EffectReference::Glow {
                 radius_milli,
                 amount_basis_points,
@@ -5156,6 +5182,91 @@ fn glow_pixels(
 ///
 /// **Highlights: a soft knee.** Values below the knee pass untouched; above it
 /// the range is compressed toward 255 without crossing it. `recover = 10 000`
+/// Local contrast: amplify each pixel's difference from its own neighbourhood.
+///
+/// The neighbourhood is a box average at a LARGE radius — tens of pixels, not one or
+/// two — because that is the whole difference between clarity and sharpening. A small
+/// kernel is an edge detector: it raises the difference between a pixel and its
+/// immediate neighbours, which is what a halo is. A large kernel is a local average:
+/// subtracting it leaves the structure of the picture (a face, a wall, a texture) and
+/// discards the fine edges that a halo lives on.
+///
+/// Like every blur in this file the average is taken over PREMULTIPLIED colour, so a
+/// transparent pixel inside the kernel does not drag the result toward black. The
+/// difference is then scaled by `amount / 1 000` and added back to the ORIGINAL, which
+/// means the operation is a gain on the local difference rather than a replacement of
+/// the picture: `amount = 0` is the exact identity, and the pixel never leaves
+/// `[0, 255]` because the result is clamped per channel.
+///
+/// Colour is touched but not hue: the same signed difference is added to R, G and B.
+/// That is what keeps a clarity pass from shifting a face's colour — an unsharp mask
+/// applied to channels independently does shift it, because the channels' differences
+/// have different signs at a coloured edge.
+fn clarity_pixels(
+    pixels: &mut [u8],
+    scratch: &mut Option<Vec<u8>>,
+    width: u32,
+    height: u32,
+    radius: usize,
+    amount_basis_points: u16,
+) -> Result<(), RenderError> {
+    let length = pixels.len();
+    if scratch.as_ref().is_none_or(|buffer| buffer.len() < length) {
+        *scratch = Some(allocate_rgba(length)?);
+    }
+    let blurred = scratch.as_mut().expect("clarity scratch was initialized");
+    blurred[..length].copy_from_slice(pixels);
+    premultiply_in_place(&mut blurred[..length]);
+    // Two separable passes, the same primitive every other blur here uses.
+    let mut intermediate = allocate_rgba(length)?;
+    box_blur_axis(
+        &blurred[..length],
+        &mut intermediate,
+        width as usize,
+        height as usize,
+        radius,
+        true,
+    )?;
+    box_blur_axis(
+        &intermediate,
+        &mut blurred[..length],
+        width as usize,
+        height as usize,
+        radius,
+        false,
+    )?;
+    un_premultiply_in_place(&mut blurred[..length]);
+    // Basis points: 10 000 is 1.0, so 5 000 is half strength. Dividing by 1 000 here
+    // was a real defect the lanes caught: amount 5 000 became 5.0, five times the
+    // local difference, which clamped every pixel to an extreme and made a one-pixel
+    // and a sixty-five-pixel kernel produce identical output (`4320 vs 4320`).
+    let amount = f32::from(amount_basis_points) / 10_000.0;
+    for (pixel, average) in pixels
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(blurred[..length].as_chunks::<4>().0)
+    {
+        // A luminance difference rather than a per-channel one, so an edge keeps its
+        // hue: three separate per-channel gains would push a coloured edge in three
+        // different directions.
+        let luma = |p: &[u8]| {
+            0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])
+        };
+        let difference = luma(pixel) - luma(average);
+        if difference.abs() < f32::EPSILON {
+            continue;
+        }
+        let shift = amount * difference;
+        for channel in &mut pixel[..3] {
+            *channel = (f32::from(*channel) + shift).round().clamp(0.0, 255.0) as u8;
+        }
+        // Alpha is never touched: clarity changes how the picture reads, not what of
+        // it is there.
+    }
+    Ok(())
+}
+
 /// compresses the whole top half so nothing clips at all; `recover = 0` leaves
 /// the image exactly as it was. A hard clamp would flatten a highlight into one
 /// colour, which is what this exists to avoid.

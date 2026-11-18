@@ -355,6 +355,27 @@ fn effect_entries() -> Vec<EffectCatalogEntry> {
             &["grain", "noise", "film", "texture", "analogue", "dirt"],
         ),
         entry_for_effect(
+            EffectReference::Clarity {
+                amount_basis_points: 3_500,
+                radius_milli: 24_000,
+            },
+            "Clarity",
+            EffectCategory::Detail,
+            "Raises local contrast at a wide radius, so texture and structure separate without the halos a sharpen leaves or the crushed ends global contrast gives.",
+            &[
+                "clarity",
+                "local",
+                "contrast",
+                "microcontrast",
+                "structure",
+                "texture",
+                "depth",
+                "punch",
+                "punchy",
+                "enhance",
+            ],
+        ),
+        entry_for_effect(
             EffectReference::ShadowHighlight {
                 lift_basis_points: 4_000,
                 recover_basis_points: 3_000,
@@ -592,8 +613,19 @@ mod tests {
             "bokeh must find the blur"
         );
         // Case and surrounding space do not matter, because a search box is not a
-        // query language.
-        assert_eq!(search("  CONTRAST ", None, None).len(), 1);
+        // query language. The count is NOT asserted: "contrast" is a true tag for both
+        // the Contrast effect and Clarity (which raises LOCAL contrast), so a count
+        // would make an honest tag a failure. What matters is that the trimmed,
+        // case-folded query finds the effect and narrows the catalogue.
+        let contrast = search("  CONTRAST ", None, None);
+        assert!(
+            contrast.iter().any(|entry| entry.id == "contrast"),
+            "a padded, shouting query must still find the effect: {contrast:?}"
+        );
+        assert!(
+            contrast.len() < catalog().len(),
+            "a query must narrow the catalogue, not return all of it"
+        );
         // An empty query is everything, which is what an untyped box means.
         assert_eq!(search("", None, None).len(), catalog().len());
     }

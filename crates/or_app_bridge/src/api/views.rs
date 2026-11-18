@@ -804,6 +804,12 @@ pub struct ProjectTimelineVisualSettingsView {
     pub shadow_lift_basis_points: u16,
     pub highlight_recover_basis_points: u16,
     pub update_shadow_highlight: bool,
+    /// Local contrast: how much of each pixel's difference from its wide
+    /// neighbourhood to add back, in basis points of 1.0.
+    pub clarity_amount_basis_points: u16,
+    /// Radius of that neighbourhood, in milli-pixels of the composition.
+    pub clarity_radius_milli: u32,
+    pub update_clarity: bool,
     /// Which way the streak runs, in milli-degrees clockwise from the right.
     pub motion_blur_angle_milli_degrees: i32,
     /// The clip's effect stack in evaluation order, as `effect_kind_code` values.

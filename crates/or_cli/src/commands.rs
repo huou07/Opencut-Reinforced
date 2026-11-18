@@ -3486,6 +3486,8 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--zoom-blur",
                     "--shadow-lift",
                     "--highlight-recover",
+                    "--clarity",
+                    "--clarity-radius",
                     "--bypass",
                     "--transition-in",
                     "--transition-out",
@@ -3791,6 +3793,31 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     EffectReference::ShadowHighlight {
                         lift_basis_points: shadow_lift.unwrap_or(lift_basis_points),
                         recover_basis_points: highlight_recover.unwrap_or(recover_basis_points),
+                    },
+                );
+            }
+            // Local contrast: two numbers, so either flag writes the effect and
+            // keeps the other from what the clip already carries. A radius given on
+            // its own with no amount would be a control that does nothing, so the
+            // default amount is used only when the effect is being created for the
+            // first time by an amount flag.
+            let clarity_amount = optional_u16(&options, "--clarity", json)?;
+            let clarity_radius = optional_u32(&options, "--clarity-radius", json)?;
+            if clarity_amount.is_some() || clarity_radius.is_some() {
+                let existing = visual.effects.iter().find_map(|effect| match *effect {
+                    EffectReference::Clarity {
+                        amount_basis_points,
+                        radius_milli,
+                    } => Some((amount_basis_points, radius_milli)),
+                    _ => None,
+                });
+                let (amount_basis_points, radius_milli) = existing.unwrap_or((0, 24_000));
+                upsert_effect(
+                    &mut visual.effects,
+                    &mut visual.bypassed,
+                    EffectReference::Clarity {
+                        amount_basis_points: clarity_amount.unwrap_or(amount_basis_points),
+                        radius_milli: clarity_radius.unwrap_or(radius_milli),
                     },
                 );
             }
@@ -6245,6 +6272,10 @@ fn upsert_effect(effects: &mut Vec<EffectReference>, bypassed: &mut u32, effect:
             lift_basis_points,
             recover_basis_points,
         } => lift_basis_points == 0 && recover_basis_points == 0,
+        EffectReference::Clarity {
+            amount_basis_points,
+            ..
+        } => amount_basis_points == 0,
     };
     let kind = std::mem::discriminant(&effect);
     let existing = effects

@@ -176,6 +176,14 @@ fn entry_view(entry: EffectCatalogEntry) -> EffectCatalogEntryView {
             Some(u32::from(recover_basis_points)),
             None,
         ),
+        Some(or_core::EffectReference::Clarity {
+            amount_basis_points,
+            radius_milli,
+        }) => (
+            Some(i32::from(amount_basis_points)),
+            Some(radius_milli),
+            None,
+        ),
         Some(or_core::EffectReference::Glow {
             radius_milli,
             amount_basis_points,
@@ -442,6 +450,14 @@ pub(crate) fn effect_values(
         } => (
             Some(i32::from(lift_basis_points)),
             Some(u32::from(recover_basis_points)),
+            None,
+        ),
+        or_core::EffectReference::Clarity {
+            amount_basis_points,
+            radius_milli,
+        } => (
+            Some(i32::from(amount_basis_points)),
+            Some(radius_milli),
             None,
         ),
         or_core::EffectReference::Glow {
