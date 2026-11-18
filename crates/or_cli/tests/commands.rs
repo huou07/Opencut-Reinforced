@@ -35,17 +35,50 @@ fn health_has_human_and_json_output() {
     assert_eq!(json(&["health", "--json"])["status"], "ok");
 }
 
+/// `or capabilities` is the verb an agent asks "what can this build do".
+///
+/// It answered with three bootstrap ids, so an agent that started here learned that the
+/// core could identify itself and nothing else. This asserts the verb reports the
+/// surfaces a client feature-tests — and, like the core's own lane, asserts PROPERTIES
+/// rather than a copy of the array, because a copy is what kept the old list frozen.
 #[test]
-fn capabilities_json_contains_only_bootstrap_capabilities() {
+fn capabilities_json_describes_the_surfaces_a_client_tests_for() {
     let value = json(&["capabilities", "--json"]);
     let ids: Vec<_> = value["capabilities"]
         .as_array()
         .expect("capabilities array")
         .iter()
-        .map(|capability| capability["id"].as_str().unwrap())
+        .map(|capability| capability["id"].as_str().unwrap().to_owned())
         .collect();
 
-    assert_eq!(ids, ["core.app_info", "core.health", "core.capabilities"]);
+    assert!(
+        ids.len() > 3,
+        "the bootstrap ids alone say the core does nothing else: {ids:?}"
+    );
+    for surface in [
+        "core.app_info",
+        "project.read",
+        "project.write",
+        "timeline.edit",
+        "media.read",
+        "export.start",
+        "jobs.ownership",
+    ] {
+        assert!(
+            ids.iter().any(|id| id == surface),
+            "an agent cannot discover {surface} from the discovery verb: {ids:?}"
+        );
+    }
+    let unique: std::collections::HashSet<_> = ids.iter().collect();
+    assert_eq!(unique.len(), ids.len(), "an id is listed twice: {ids:?}");
+    assert!(
+        value["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|capability| capability["version"].as_u64().unwrap_or(0) >= 1),
+        "a capability without a version cannot be feature-tested"
+    );
 }
 
 #[test]

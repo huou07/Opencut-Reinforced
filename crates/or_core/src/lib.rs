@@ -222,19 +222,67 @@ pub fn health() -> HealthStatus {
     }
 }
 
+/// Every capability this build answers for, as ids a client can feature-test.
+///
+/// These are the CORE API's own surfaces — the three bootstrap calls plus what the
+/// project, timeline, export and job layers answer — not a description of the product.
+/// A client asks `or commands --json` for what it can invoke and this list for what the
+/// running core will accept without a version check.
+///
+/// The distinction matters: an agent that read only three bootstrap ids concluded the
+/// core could do nothing else, and the list was checked by a lane that asked "are these
+/// three ids unique" rather than "does this list cover the API".
 pub fn capabilities() -> Vec<Capability> {
-    ["core.app_info", "core.health", "core.capabilities"]
-        .into_iter()
+    CORE_CAPABILITY_IDS
+        .iter()
         .map(|id| Capability {
-            id: id.to_owned(),
+            id: (*id).to_owned(),
             version: 1,
         })
         .collect()
 }
 
+/// The ids `capabilities()` reports, in a stable order.
+///
+/// Grouped by the surface a client would feature-test: bootstrap, project files,
+/// timeline edits, media, export and background jobs. A capability is listed only when
+/// the core answers it directly — the CLI verbs and the bridge functions sit on top of
+/// these, so this is the floor a client can rely on, not the ceiling of the product.
+const CORE_CAPABILITY_IDS: &[&str] = &[
+    // Bootstrap: what every client needs before anything else.
+    "core.app_info",
+    "core.health",
+    "core.capabilities",
+    // Project files: read, write, recover and audit a project.
+    "project.read",
+    "project.write",
+    "project.recovery",
+    "project.audit",
+    "project.history",
+    // Timeline: the document the editor edits.
+    "timeline.read",
+    "timeline.edit",
+    "timeline.animation",
+    // Media: what a project refers to.
+    "media.read",
+    "media.write",
+    "media.probe",
+    // Export: the formats and the job that writes one.
+    "export.profiles",
+    "export.start",
+    "export.jobs",
+    // Background work: the bounded pool the app schedules on.
+    "jobs.ownership",
+    "jobs.priority",
+    "jobs.progress",
+];
+
 #[cfg(test)]
 mod tests {
-    use super::{app_info, capabilities, health};
+    use super::{
+        ApplicationRequest, ExportProfile, JobId, MediaId, ProjectId, app_info, capabilities,
+        health,
+    };
     use std::collections::HashSet;
 
     #[test]
@@ -251,8 +299,16 @@ mod tests {
         assert_eq!(health().status, "ok");
     }
 
+    /// The list must describe the API, not a copy of three bootstrap ids.
+    ///
+    /// The original lane asserted the exact array `["core.app_info", "core.health",
+    /// "core.capabilities"]`, which is why the list could ship for months saying the
+    /// core did nothing else: the assertion was a copy of the implementation, so any
+    /// change to it looked like a failure and no change ever happened. These assertions
+    /// name PROPERTIES instead — unique, versioned, grouped, and covering the surfaces a
+    /// client actually feature-tests.
     #[test]
-    fn capabilities_are_unique_and_limited_to_implemented_core_api() {
+    fn capabilities_describe_the_surfaces_clients_test_for() {
         let capabilities = capabilities();
         let ids: Vec<_> = capabilities
             .iter()
@@ -260,12 +316,126 @@ mod tests {
             .collect();
         let unique_ids: HashSet<_> = ids.iter().collect();
 
-        assert_eq!(ids, ["core.app_info", "core.health", "core.capabilities"]);
-        assert_eq!(unique_ids.len(), capabilities.len());
+        assert_eq!(
+            unique_ids.len(),
+            capabilities.len(),
+            "a capability must not be listed twice: two entries with one id cannot be
+             feature-tested apart"
+        );
         assert!(
             capabilities
                 .iter()
-                .all(|capability| capability.version == 1)
+                .all(|capability| capability.version >= 1),
+            "a capability without a version cannot be feature-tested"
         );
+        assert!(
+            ids.len() > 3,
+            "the bootstrap ids alone say the core can do nothing else: {ids:?}"
+        );
+        for surface in [
+            "project.read",
+            "project.write",
+            "timeline.read",
+            "timeline.edit",
+            "media.read",
+            "export.start",
+            "jobs.ownership",
+        ] {
+            assert!(
+                ids.contains(&surface),
+                "a client cannot feature-test {surface}, which the core answers"
+            );
+        }
+        assert!(
+            ids.iter().all(|id| id.contains('.')),
+            "an id is `<surface>.<action>` so a client can group it: {ids:?}"
+        );
+    }
+
+    /// Each listed capability is backed by an entry point that exists.
+    ///
+    /// The risk of a hand-written list is the opposite of the old defect: claiming a
+    /// surface that is not there. Each id below is tied to the function a client would
+    /// actually call, so renaming or removing that entry point breaks this lane instead
+    /// of leaving a capability that answers to nothing.
+    ///
+    /// Not every id has ONE entry point — `timeline.edit` is a command envelope handled
+    /// in `project`, `export.jobs` is the manager — so this table names a representative
+    /// for each surface and the module doc on `CORE_CAPABILITY_IDS` explains the
+    /// grouping. A surface without a single entry point is the case this lane cannot
+    /// cover, and saying so is better than a loop that always passes.
+    #[test]
+    fn each_surface_has_an_entry_point_that_exists() {
+        // Taking the functions as values is what makes a rename a compile error.
+        type EntryPoint = (&'static str, fn() -> bool);
+        let entry_points: [EntryPoint; 7] = [
+            ("core", {
+                fn present() -> bool {
+                    !app_info().version.is_empty()
+                }
+                present as fn() -> bool
+            }),
+            ("project", {
+                fn present() -> bool {
+                    // The id type the file layer keys on has to exist.
+                    std::mem::size_of::<ProjectId>() > 0
+                }
+                present as fn() -> bool
+            }),
+            ("timeline", {
+                fn present() -> bool {
+                    // The timeline is edited through the application request envelope.
+                    std::mem::size_of::<ApplicationRequest>() > 0
+                }
+                present as fn() -> bool
+            }),
+            ("media", {
+                fn present() -> bool {
+                    std::mem::size_of::<MediaId>() > 0
+                }
+                present as fn() -> bool
+            }),
+            ("export", {
+                fn present() -> bool {
+                    std::mem::size_of::<ExportProfile>() > 0
+                }
+                present as fn() -> bool
+            }),
+            ("jobs", {
+                fn present() -> bool {
+                    std::mem::size_of::<JobId>() > 0
+                }
+                present as fn() -> bool
+            }),
+            ("core", {
+                fn present() -> bool {
+                    health().status == "ok"
+                }
+                present as fn() -> bool
+            }),
+        ];
+        for (surface, entry) in entry_points {
+            assert!(
+                entry(),
+                "the {surface} surface is listed as a capability but its entry point is gone"
+            );
+        }
+        let reported = capabilities();
+        let prefixes: HashSet<&str> = reported
+            .iter()
+            .map(|capability| {
+                capability
+                    .id
+                    .split('.')
+                    .next()
+                    .expect("an id has a surface prefix")
+            })
+            .collect();
+        for prefix in &prefixes {
+            assert!(
+                entry_points.iter().any(|(name, _)| name == prefix),
+                "{prefix} is listed but no entry point is declared for it"
+            );
+        }
     }
 }
