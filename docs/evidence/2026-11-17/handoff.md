@@ -9,8 +9,8 @@ claimed without verification**, and **the next slice**, in that order.
 | fact | value |
 |---|---|
 | branch | `main`, nothing pushed — **local only** (no push, PR, tag or release is authorised) |
-| revision | `9cbcd2be` at the pause; **`a7adab7e` on all three hosts now**, synced and re-gated — see "Since the pause" below |
-| working tree | clean on all three hosts at `a7adab7e` (Windows still carries its pre-existing untracked `.cargo/`) |
+| revision | `9cbcd2be` at the pause; **`b7510cfb` on all three hosts now**, synced and re-gated — see "Since the pause" below |
+| working tree | clean on all three hosts at `b7510cfb` (Windows still carries its pre-existing untracked `.cargo/`) |
 | commits since `bd5fd2c2` | 283 |
 | version | `0.1.31` (`Cargo.toml` + `apps/or_app/pubspec.yaml`) |
 | last DMG | `dist/Opencut-Reinforced-0.1.31-arm64.dmg`, sha256 `f78c34ab998dc3c50e27615dd7d4c5ba5942ed681a0ad974db4d1695f622fa15` — **built before the loudness, glow/grain and blur rounds, so it does not contain them** |
@@ -33,12 +33,12 @@ result:` lines:
 The per-host differences are `#[cfg]` and platform skips, not lost tests; the exact
 sets are in `docs/reference/testing.md`.
 
-## Since the pause: forty-four commits, three hosts
+## Since the pause: forty-seven commits, three hosts
 
 A later session continued the mission. Every commit below is local, on `main`, and
-all three hosts are now synced to `a7adab7e` and re-gated there.
+all three hosts are now synced to `b7510cfb` and re-gated there.
 
-**Re-measured at `a7adab7e`, from each host's own `test result:` lines:**
+**Re-measured at `b7510cfb`, from each host's own `test result:` lines:**
 
 | lane | macOS | Debian | Windows |
 |---|---|---|---|
@@ -85,6 +85,9 @@ gate needs `cargo` on `PATH` or its licence audit reports a bogus licence failur
 | `c822b3f1` | a spectrum analyser: an FFT, and a leakage lane that first measured its own leak | `spectrum-analyser.md` |
 | `fd3dc2df` | the tab row survives the window closing, and the save that would erase it | `tab-restore.md` |
 | `a7adab7e` | doubled voices, and a CLI flag list nothing read (value flags tested with `flag`) | `chorus.md` |
+| `b0bebc24` | the handoff points at the revision a session can start from, with the gates re-measured | this page |
+| `18ba1b57` | a restored tab comes back where it was left, and the lane that proved it was testing the wrong thing | `tab-restore.md` |
+| `b7510cfb` | a lane about ordering was failing on a timing budget (Windows only) | `ordering-lane-deadline.md` |
 
 Two rows are worth reading before anything else, because each is a gate that was
 green while a defect existed:
