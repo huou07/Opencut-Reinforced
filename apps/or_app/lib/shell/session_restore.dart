@@ -44,6 +44,15 @@ class RememberedTab {
   static String encodePlayhead(ProjectRationalTime? time) =>
       time == null ? '' : '${time.numerator}/${time.denominator}';
 
+  /// What this tab remembered about where the person was.
+  RememberedView get view => RememberedView(
+    playhead: playheadTime,
+    selectedClipId: selectedClipId,
+    selectedTrackId: selectedTrackId,
+    scrollPixels: scrollPixels,
+    zoomPerMille: zoomPerMille,
+  );
+
   /// The tab a live session becomes once the window remembers it.
   ///
   /// The project id comes from the shell's own read model rather than from the tab
@@ -183,6 +192,36 @@ class MemorySessionStore implements SessionStore {
     this.session = session;
     saves++;
   }
+}
+
+/// The view a remembered tab carried, for a shell that wants to re-apply it.
+///
+/// Kept separate from [RememberedTab.playheadTime] because a restore has two
+/// independent promises: the tab row comes back, and the place inside each tab comes
+/// back. A shell that can do only the first still owes the person the second, and
+/// keeping them apart is what makes that visible rather than implied.
+class RememberedView {
+  const RememberedView({
+    this.playhead,
+    this.selectedClipId,
+    this.selectedTrackId,
+    this.scrollPixels = 0,
+    this.zoomPerMille = 0,
+  });
+
+  final ProjectRationalTime? playhead;
+  final String? selectedClipId;
+  final String? selectedTrackId;
+  final int scrollPixels;
+  final int zoomPerMille;
+
+  /// True when the tab remembered nothing worth re-applying.
+  bool get isEmpty =>
+      playhead == null &&
+      (selectedClipId == null || selectedClipId!.isEmpty) &&
+      (selectedTrackId == null || selectedTrackId!.isEmpty) &&
+      scrollPixels == 0 &&
+      zoomPerMille == 0;
 }
 
 /// The tab list to remember, given the project id each path is known by.

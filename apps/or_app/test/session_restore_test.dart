@@ -112,6 +112,41 @@ void main() {
     });
   });
 
+  group('a remembered view', () {
+    test('carries the playhead and the place, not the selection alone', () {
+      const tab = RememberedTab(
+        projectId: 'id',
+        path: '/a.orproj',
+        playhead: '7/3',
+        selectedClipId: 'clip',
+        selectedTrackId: 'track',
+      );
+      final view = tab.view;
+      expect(view.isEmpty, isFalse);
+      expect(view.playhead?.canonical, '7/3');
+      expect(view.selectedClipId, 'clip');
+      expect(view.selectedTrackId, 'track');
+    });
+
+    test('is empty when the tab remembered nothing', () {
+      const tab = RememberedTab(projectId: 'id', path: '/a.orproj');
+      expect(tab.view.isEmpty, isTrue);
+    });
+
+    test('a malformed playhead leaves the view empty rather than fatal', () {
+      const tab = RememberedTab(
+        projectId: 'id',
+        path: '/a.orproj',
+        playhead: 'seven',
+      );
+      expect(
+        tab.view.isEmpty,
+        isTrue,
+        reason: 'a broken playhead must not stop the tab from restoring',
+      );
+    });
+  });
+
   group('memory store', () {
     test('a saved row is the row that loads', () async {
       final store = MemorySessionStore();

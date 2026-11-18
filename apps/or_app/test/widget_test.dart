@@ -31,6 +31,7 @@ import 'package:or_app/shell/app_shell.dart';
 import 'package:or_app/shell/session_restore.dart';
 import 'package:or_app/shell/motion_materialize_dialog.dart';
 import 'package:or_app/project/recent_projects.dart';
+import 'package:or_app/screens/editor_shell_preview_screen.dart';
 import 'package:or_app/screens/settings_screen.dart';
 import 'package:or_app/shell/app_navigation.dart';
 import 'package:or_app/shell/app_top_bar.dart';
@@ -5562,6 +5563,66 @@ void main() {
   });
 
   testWidgets(
+    'a remembered playhead reaches the editor when the tab comes back',
+    (tester) async {
+      _setViewport(tester, const Size(1280, 800));
+      const rememberedId = '11111111-1111-4111-8111-111111111111';
+      final store = MemorySessionStore(
+        const RememberedSession(
+          tabs: [
+            RememberedTab(
+              projectId: rememberedId,
+              path: '/tmp/playhead.orproj',
+              playhead: '7/3',
+            ),
+          ],
+          activeProjectId: rememberedId,
+        ),
+      );
+      final gateway = _FakeProjectGateway()
+        .._savedByPath['/tmp/playhead.orproj'] = ProjectReadModel(
+          projectId: rememberedId,
+          projectInstanceId: 'instance-playhead',
+          revision: BigInt.zero,
+          name: 'Playhead',
+          dirty: false,
+          descriptorPath: '/tmp/or-session-playhead.json',
+        );
+      await _mount(
+        tester,
+        gateway: gateway,
+        sessionStore: store,
+        settle: false,
+      );
+      for (var pump = 0; pump < 40; pump++) {
+        await tester.pump(const Duration(milliseconds: 25));
+      }
+
+      expect(
+        gateway.openCalls,
+        greaterThan(0),
+        reason: 'the restore must open it',
+      );
+      expect(
+        find.byType(EditorShellPreviewScreen),
+        findsOneWidget,
+        reason: 'a restored project must reach the editor',
+      );
+      // The place inside the tab, not only the tab. The seek travels through the same
+      // pending-seek channel an illustration insert uses, so the assertion is on what
+      // the gateway was asked for: a first draft of this lane asserted only that the
+      // editor was on screen, which stayed green with the seek deleted.
+      expect(
+        gateway.previewSeekCalls,
+        greaterThan(0),
+        reason: 'a remembered playhead must reach the viewer',
+      );
+      expect(gateway.lastPreviewSeek?.canonical, '7/3');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'a save before the restore lands cannot erase the remembered row',
     (tester) async {
       _setViewport(tester, const Size(1280, 800));
@@ -9573,6 +9634,13 @@ Future<void> _mount(
   EditorSettingsStore? editorSettingsStore,
   ExportCapabilityCache? exportCapabilityCache,
   SessionStore? sessionStore,
+
+  /// False when the lane expects a spinner to keep running.
+  ///
+  /// A window restoring a tab row shows progress while it reopens files, and
+  /// settling against a progress indicator that is supposed to be there never
+  /// settles. Every other lane keeps the default.
+  bool settle = true,
 }) async {
   await tester.pumpWidget(
     OrApp(
@@ -9588,7 +9656,7 @@ Future<void> _mount(
       sessionStore: sessionStore ?? MemorySessionStore(),
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) await tester.pumpAndSettle();
 }
 
 /// Editor preferences a test owns instead of the user's real settings file.

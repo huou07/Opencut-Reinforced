@@ -87,13 +87,40 @@ current one asserts exactly the write the guard prevents.
 
 ## What this does not do
 
-- **No saved view is applied yet.** The playhead, selection and scroll are stored and
-  read back through the bridge, but the shell does not seek the restored tab to them:
-  `_activateTab` brings the session forward and the preview starts where a fresh open
-  starts. Closing that loop needs the preview seek path from the tab list, which is a
-  separate slice.
+- **The scroll and the selection are still not re-applied.** The playhead IS, through
+  the same pending-seek channel an illustration insert uses. The selection is
+  deliberately not: a selection is a statement about what the person is working on, and
+  reopening a file days later with a clip still selected invites an edit against
+  something they have forgotten was chosen. The scroll is a layout detail that would
+  have to be applied by the timeline rather than the viewer.
 - **No tab groups.** The workspace manifest carries groups; the strip does not draw
   them.
 - **No cross-window restore.** Two windows still share one `tabs.json`, which is why
   the file is machine-local rather than part of a workspace manifest — a second window
   will overwrite the first one's row on exit.
+
+## The place inside the tab
+
+The row coming back is half the promise; the place inside it is the other half. The
+playhead is re-applied through a channel that already existed: `_pendingPreviewSeek`
+plus `_pendingPreviewSeekInstance`, the pair an illustration insert uses to move the
+viewer to what it just added. Renamed from `_pendingMotionPreviewPosition` in this
+slice, because two things now ask for the same thing and a field named after one of
+them would have been a lie the second caller had to live with.
+
+Three rules:
+
+- **Only for the instance it was made for.** The seek names a project instance; opening
+  a different project between the request and the render would otherwise move the wrong
+  playhead.
+- **Never past the end.** A project that got shorter while the window was closed would
+  otherwise ask the viewer to seek outside itself, so the content end is asked for
+  first. A preview that cannot answer costs the restore its playhead and nothing else.
+- **Never to zero.** A remembered playhead at the start is the same as not moving, so
+  it is skipped rather than performed.
+
+**The lane had to be rewritten once.** Its first draft asserted that the editor was on
+screen after a restore, which stayed green with the seek deleted — it was testing that
+a project opened, not that the place came back. It now asserts what the gateway was
+asked for (`previewSeekCalls`, `lastPreviewSeek.canonical == '7/3'`), and deleting the
+seek fails it with `Expected: '7/3'  Actual: '0/1'` — the fresh open's own position.

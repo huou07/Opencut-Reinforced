@@ -321,6 +321,14 @@ class _AppShellState extends State<AppShell> {
   /// session file records an id because a path can be moved.
   final Map<String, String> _projectIdsByPath = {};
 
+  /// Where each open tab's playhead is, so closing and reopening the window returns
+  /// the person to the same place.
+  ///
+  /// Held here rather than read from the preview at save time because a save can
+  /// happen while no preview is running: a tab that was never played in this session
+  /// still has a place, and it is the one the file said.
+  final Map<String, ProjectRationalTime?> _rememberedPlayheads = {};
+
   /// Where the tab row is kept between launches.
   ///
   /// The injected store when a test supplies one, else the real one. A restore that
@@ -385,6 +393,59 @@ class _AppShellState extends State<AppShell> {
         .firstOrNull;
     if (activePath != null && mounted && _tabs.tabForPath(activePath) != null) {
       await _activateTab(activePath);
+      // The place inside the tab comes back through the same channel an
+      // illustration insert uses: a seek the editor applies once its project is in
+      // front. Rebuilding that mechanism for a restore would be a second path for
+      // one request, and the two would drift.
+      await _applyRememberedView(activePath, remembered);
+    }
+  }
+
+  /// Moves the playhead to where a remembered tab left it.
+  ///
+  /// Only the playhead is re-applied. A remembered SELECTION is not: a selection is a
+  /// statement about what the person is working on, and reopening a file days later
+  /// with a clip still selected invites an edit against something they have forgotten
+  /// was chosen. The playhead is different — it is where they were looking, and being
+  /// put back there is the whole promise of a restored tab.
+  Future<void> _applyRememberedView(
+    String path,
+    RememberedSession remembered,
+  ) async {
+    final tab = remembered.tabs.where((tab) => tab.path == path).firstOrNull;
+    final playhead = tab?.view.playhead;
+    if (playhead == null) return;
+    final session = _activeSession;
+    final project = _activeProject;
+    if (session == null || project == null) return;
+    if (playhead.compareTo(ProjectRationalTime(BigInt.zero, 1)) <= 0) {
+      return;
+    }
+    // Past the end is not where anybody was looking: a project that got shorter
+    // while the window was closed would otherwise ask the viewer to seek outside
+    // itself.
+    final end = await _previewContentEnd(session);
+    if (end != null && playhead.compareTo(end) > 0) return;
+    if (!mounted || !identical(session, _activeSession)) return;
+    setState(() {
+      _pendingPreviewSeek = playhead;
+      _pendingPreviewSeekInstance = project.projectInstanceId;
+    });
+  }
+
+  /// The project's content end, or null when the preview could not say.
+  ///
+  /// A preview that cannot answer costs the restore its playhead and nothing else:
+  /// a project that opens without moving the playhead is still the project the person
+  /// was working on.
+  Future<ProjectRationalTime?> _previewContentEnd(
+    ProjectSessionHandle session,
+  ) async {
+    try {
+      final state = await widget.projectGateway.previewState(session);
+      return state.contentEnd;
+    } catch (_) {
+      return null;
     }
   }
 
@@ -464,8 +525,22 @@ class _AppShellState extends State<AppShell> {
   ProjectTimelineTracks? _timelineTracks;
   final Map<String, ProjectTimelineClipPage> _timelineClipPages = {};
   ProjectTimelineMarkerPage? _timelineMarkerPage;
-  ProjectRationalTime? _pendingMotionPreviewPosition;
-  String? _pendingMotionPreviewProjectInstanceId;
+
+  /// A playhead the editor should move to once its project is in front.
+  ///
+  /// Two things ask for this: inserting an illustration (so the person sees what
+  /// they just added) and restoring a remembered tab (so a reopened project comes
+  /// back where it was left). They are the same request, which is why there is one
+  /// field rather than two mechanisms.
+  ProjectRationalTime? _pendingPreviewSeek;
+
+  /// The project instance the seek belongs to.
+  ///
+  /// A seek is only applied to the instance it was made for: opening a different
+  /// project between the request and the render would otherwise move the wrong
+  /// playhead, and a playhead is exactly the kind of state a person does not want
+  /// moved for them.
+  String? _pendingPreviewSeekInstance;
   final Set<String> _timelineLoadingMoreTracks = {};
   bool _timelineLoadingMoreMarkers = false;
   bool _timelineLoading = false;
@@ -1152,10 +1227,10 @@ class _AppShellState extends State<AppShell> {
               projectSession: _activeSession,
               previewSeekPosition:
                   _activeProject?.projectInstanceId ==
-                      _pendingMotionPreviewProjectInstanceId
-                  ? _pendingMotionPreviewPosition
+                      _pendingPreviewSeekInstance
+                  ? _pendingPreviewSeek
                   : null,
-              onPreviewSeekConsumed: _consumeMotionPreviewPosition,
+              onPreviewSeekConsumed: _consumePreviewSeek,
               onSetSequenceFrameRate: _setSequenceFrameRate,
               onProjectChanged: _adoptProjectView,
               notice: _projectNotice,
@@ -1733,8 +1808,8 @@ class _AppShellState extends State<AppShell> {
       if (inserted == null || !identical(session, _activeSession)) {
         return false;
       }
-      _pendingMotionPreviewPosition = timelineStart;
-      _pendingMotionPreviewProjectInstanceId = inserted.projectInstanceId;
+      _pendingPreviewSeek = timelineStart;
+      _pendingPreviewSeekInstance = inserted.projectInstanceId;
       _select(AppDestination.editorPreview);
       setState(() => _projectNotice = 'Illustration added to the timeline.');
       return true;
@@ -1857,11 +1932,11 @@ class _AppShellState extends State<AppShell> {
     return end;
   }
 
-  void _consumeMotionPreviewPosition() {
-    if (_pendingMotionPreviewPosition == null || !mounted) return;
+  void _consumePreviewSeek() {
+    if (_pendingPreviewSeek == null || !mounted) return;
     setState(() {
-      _pendingMotionPreviewPosition = null;
-      _pendingMotionPreviewProjectInstanceId = null;
+      _pendingPreviewSeek = null;
+      _pendingPreviewSeekInstance = null;
     });
   }
 
@@ -3049,6 +3124,7 @@ class _AppShellState extends State<AppShell> {
         // The tab keeps its own copy of the name and the dirty flag so the strip
         // can answer "which project is unsaved" without asking every session.
         _tabs = _tabs.update(path, (tab) => tab.copyWith(name: view.name));
+        _rememberedPlayheads[path] = _pendingPreviewSeek;
         // The project id is known from here on, which is what makes the tab row
         // worth remembering: a session file records ids, not paths.
         _projectIdsByPath[path] = view.projectId;
