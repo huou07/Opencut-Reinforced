@@ -2300,9 +2300,8 @@ mod tests {
         deserialize_v3_clips_with_limit, deserialize_v3_tracks_with_limits, encode_project,
     };
     use crate::{
-        AudioSettings, BlendMode, ChromaKey, ClipAnimation,
-        CompressorSettings, EchoSettings, EqSettings, LutReference, Mask,
-        ToneCurves, VoiceEnhanceSettings,
+        AudioSettings, BlendMode, ChromaKey, ClipAnimation, CompressorSettings, EchoSettings,
+        EqSettings, LutReference, Mask, ToneCurves, VoiceEnhanceSettings,
     };
 
     /// A file's version identifies the build that wrote it, so it must be reported

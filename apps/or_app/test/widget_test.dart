@@ -11192,6 +11192,34 @@ class _FakeProjectGateway implements ProjectGateway {
   }
 
   @override
+  Future<ProjectBusResult> addTimelineBus(
+    ProjectSessionHandle handle,
+    ProjectReadModel current, {
+    required String name,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
+  }) async {
+    // The fake keeps the same contract the real gateway does: a name is required
+    // and the id it answers with is the one a surface should select.
+    final session = _session(handle);
+    if (current.revision != session.view.revision) {
+      return const ProjectBusResult(
+        succeeded: false,
+        errorCode: 'REVISION_CONFLICT',
+        message: 'the project moved on',
+      );
+    }
+    if (name.trim().isEmpty) {
+      return const ProjectBusResult(
+        succeeded: false,
+        errorCode: 'INVALID_BUS_NAME',
+        message: 'a group needs a name',
+      );
+    }
+    return ProjectBusResult(succeeded: true, busId: 'bus-from-fake');
+  }
+
+  @override
   Future<ProjectActionResult> setTimelineTrackState(
     ProjectSessionHandle handle,
     ProjectReadModel current, {

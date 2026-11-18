@@ -54,6 +54,7 @@ class EditorTimelinePanel extends StatefulWidget {
     required this.onAddCaptionTrack,
     required this.onRemoveTrack,
     required this.onSetTrackState,
+    required this.onCreateBus,
     required this.onMoveTrack,
     required this.onLoadMore,
     required this.onLoadMoreMarkers,
@@ -139,6 +140,11 @@ class EditorTimelinePanel extends StatefulWidget {
     ProjectTimelineTrackState,
   )?
   onSetTrackState;
+
+  /// Creates a named bus and returns it, so the mixer can select the group it just
+  /// made instead of asking which entry is new.
+  final Future<ProjectAudioBus?> Function(ProjectReadModel, String)?
+  onCreateBus;
   final Future<void> Function(ProjectReadModel, ProjectTimelineTrack, int)?
   onMoveTrack;
   final ValueChanged<String>? onLoadMore;
@@ -743,6 +749,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                 project: widget.project,
                 onRemove: widget.onRemoveTrack,
                 onSetState: widget.onSetTrackState,
+                onCreateBus: widget.onCreateBus,
                 onMove: widget.onMoveTrack,
                 buses: snapshot.buses,
               ),
@@ -2833,6 +2840,7 @@ class _TimelineTrackHeader extends StatelessWidget {
     required this.project,
     required this.onRemove,
     required this.onSetState,
+    required this.onCreateBus,
     required this.onMove,
     required this.buses,
   });
@@ -2854,6 +2862,7 @@ class _TimelineTrackHeader extends StatelessWidget {
     ProjectTimelineTrackState,
   )?
   onSetState;
+  final Future<ProjectAudioBus?> Function(ProjectReadModel, String)? onCreateBus;
   final Future<void> Function(ProjectReadModel, ProjectTimelineTrack, int)?
   onMove;
 
@@ -3097,6 +3106,7 @@ class _TimelineTrackHeader extends StatelessWidget {
                           track: track,
                           label: label,
                           buses: buses,
+                          onCreateBus: onCreateBus,
                           onSetState: onSetState,
                         ),
                       ),

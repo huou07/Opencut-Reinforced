@@ -1349,6 +1349,7 @@ Future<void> showTrackMixDialog({
   required ProjectTimelineTrack track,
   required String label,
   List<ProjectAudioBus> buses = const [],
+  Future<ProjectAudioBus?> Function(ProjectReadModel, String)? onCreateBus,
   required Future<void> Function(
     ProjectReadModel,
     ProjectTimelineTrack,
@@ -1358,6 +1359,11 @@ Future<void> showTrackMixDialog({
 }) async {
   if (project == null || onSetState == null) return;
   var state = track.state;
+  // A LOCAL copy, because `buses` is what the project held when the dialog opened:
+  // a group made here is not in it, and looking the new id up in the old list is
+  // how the chip ends up saying "a group this project no longer lists" about a
+  // group the person just made.
+  final known = [...buses];
   String gainWords(int millidecibels) {
     if (millidecibels == 0) return 'Unity';
     final decibels = (millidecibels / 1000).toStringAsFixed(1);
@@ -1537,7 +1543,10 @@ Future<void> showTrackMixDialog({
                   ),
                 ),
               ),
-              if (buses.isNotEmpty) ...[
+              // Shown when there ARE groups to pick, and also when there are none
+              // but one can be made: an empty state with no way forward is a
+              // message, not a control.
+              if (buses.isNotEmpty || onCreateBus != null) ...[
                 const SizedBox(height: OrSpacing.x3),
                 // A group is what lets two voices share one room. A per-clip
                 // reverb runs the room once per clip, so their tails SUM; a bus
@@ -1550,7 +1559,7 @@ Future<void> showTrackMixDialog({
                 ),
                 const SizedBox(height: OrSpacing.x2),
                 Text(
-                  'Group: ${busWords(state.bus, buses)}',
+                  'Group: ${busWords(state.bus, known)}',
                   key: const ValueKey('timeline-track-mix-bus-label'),
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
@@ -1578,7 +1587,41 @@ Future<void> showTrackMixDialog({
                         () => state = state.copyWith(bus: null, updateBus: true),
                       ),
                     ),
-                    for (final bus in buses)
+                    if (onCreateBus != null)
+                      ActionChip(
+                        key: const ValueKey('timeline-track-mix-bus-new'),
+                        avatar: const Icon(
+                          Icons.add,
+                          size: 14,
+                          color: OrColors.textSecondary,
+                        ),
+                        label: const Text(
+                          'New group',
+                          style: TextStyle(
+                            color: OrColors.textSecondary,
+                            fontSize: OrType.tinySize,
+                          ),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        backgroundColor: OrColors.backgroundRaised,
+                        side: const BorderSide(color: OrColors.border),
+                        onPressed: () async {
+                          final created = await onCreateBus(project, 'Group');
+                          if (!dialogContext.mounted || created == null) return;
+                          known.add(created);
+                          // Selecting the group it just made, because a control
+                          // that creates something and leaves the selection where
+                          // it was makes the person find their own work.
+                          setDialogState(
+                            () => state = state.copyWith(
+                              bus: created.id,
+                              updateBus: true,
+                            ),
+                          );
+                        },
+                      ),
+                    for (final bus in known)
                       ActionChip(
                         key: ValueKey('timeline-track-mix-bus-${bus.id}'),
                         label: Text(

@@ -1213,6 +1213,30 @@ class RustProjectGateway implements ProjectGateway {
   );
 
   @override
+  Future<ProjectBusResult> addTimelineBus(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String name,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
+  }) async {
+    final result = await _host(session).addTimelineBus(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      name: name,
+      roomDecayMilliseconds: roomDecayMilliseconds,
+      roomMixHundredths: roomMixHundredths,
+    );
+    return ProjectBusResult(
+      succeeded: result.succeeded,
+      errorCode: result.errorCode,
+      message: result.message,
+      busId: result.busId,
+    );
+  }
+
+  @override
   Future<ProjectActionResult> setTimelineTrackState(
     ProjectSessionHandle session,
     ProjectReadModel current, {

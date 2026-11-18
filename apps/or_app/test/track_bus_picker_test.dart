@@ -146,6 +146,64 @@ void main() {
     );
   });
 
+  testWidgets('creating a group selects the one just made', (tester) async {
+    ProjectTimelineTrackState? written;
+    String? created;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () => showTrackMixDialog(
+                context: context,
+                project: _project,
+                track: _track(),
+                label: 'Dialogue',
+                buses: const [],
+                onCreateBus: (_, name) async {
+                  created = name;
+                  return const ProjectAudioBus(
+                    id: 'bus-new',
+                    name: 'Group',
+                    summary: 'room 0.9s at 25%',
+                  );
+                },
+                onSetState: (_, _, state) async => written = state,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    // With no buses the picker is still there IF it can make one: the empty state
+    // has to be a way forward, not a message.
+    final create = find.byKey(const ValueKey('timeline-track-mix-bus-new'));
+    await tester.ensureVisible(create);
+    await tester.pumpAndSettle();
+    await tester.tap(create);
+    await tester.pumpAndSettle();
+
+    expect(created, isNotNull, reason: 'the control must actually create');
+    expect(
+      find.text('Group: Group — room 0.9s at 25%'),
+      findsOneWidget,
+      reason:
+          'a control that creates a group and leaves the selection where it was '
+          'makes the person go and find their own work',
+    );
+    final apply = find.byKey(const ValueKey('timeline-track-mix-apply'));
+    await tester.ensureVisible(apply);
+    await tester.pumpAndSettle();
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+    expect(written!.bus, 'bus-new');
+    expect(written!.updateBus, isTrue);
+  });
+
   testWidgets('a project with no buses shows no picker at all', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -171,8 +229,13 @@ void main() {
       find.byKey(const ValueKey('timeline-track-mix-bus-master')),
       findsNothing,
       reason:
-          'a group picker with nothing to pick is a control a person opens once '
-          'and never trusts again',
+          'a group picker with nothing to pick AND no way to make one is a control '
+          'a person opens once and never trusts again',
+    );
+    expect(
+      find.byKey(const ValueKey('timeline-track-mix-bus-new')),
+      findsNothing,
+      reason: 'and it must not offer a create it cannot perform: onCreateBus is null',
     );
   });
 }

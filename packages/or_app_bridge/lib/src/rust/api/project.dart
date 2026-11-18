@@ -38,6 +38,24 @@ Future<ExportCapabilityView> exportCapabilities() =>
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ProjectHostHandle>>
 abstract class ProjectHostHandle implements RustOpaqueInterface {
+  /// Appends a named bus, or replaces one of the same id.
+  ///
+  /// The whole set is written, so this READ-modify-writes the buses the project
+  /// holds. That is the same rule the track-state command follows: a command that
+  /// names one entry must start from the list the project has, or it erases every
+  /// entry it does not mention.
+  ///
+  /// Returns the id it wrote, so a surface can select the group it just made
+  /// instead of asking which one is new.
+  Future<ProjectBusResult> addTimelineBus({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String name,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
+  });
+
   Future<ProjectActionResult> addTimelineMarker({
     required String projectId,
     required String projectInstanceId,

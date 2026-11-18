@@ -154,12 +154,39 @@ sight. The widget lanes then hit the follow-on trap: an 800×600 test window lea
 chips below the fold, and a tap on a widget that exists but is off-screen lands on
 whatever is in front of it. `ensureVisible` first, as the inspector lanes already do.
 
+## The GUI can now make a group, and one defect that came with it
+
+The picker gained a "New group" chip that calls `add_timeline_bus` and SELECTS what it
+made. Two things had to be true for that to be honest, and both were learned by the
+lane:
+
+1. The empty state must still show the picker when a group can be MADE. The first
+   version hid it whenever `buses` was empty, so a project with no groups had no way to
+   get one from the mixer — an empty state that is a message rather than a control.
+2. The dialog keeps a LOCAL copy of the bus list. `buses` is what the project held when
+   the dialog opened, so a group created inside it is not in that list, and looking the
+   new id up there made the chip read "Group: a group this project no longer lists"
+   about the group the person had just made. The lane failed with exactly that before
+   the copy existed.
+
+The name rules are a pure function, `usable_bus_name(name, existing)`, so the refusals
+can be asserted without a host. The first attempt at that lane compared string literals
+to themselves and could not fail; it now pins trimming, the inclusive name bound, and
+the inclusive group count — proven red by changing `>=` to `>` (`left: Ok("One too
+many")`).
+
+`add_timeline_bus` takes a name and a room (decay, mix) and always writes a room,
+because a group with no stage is a grouping nothing can hear. A group with no stage at
+all is still expressible by hand and by the CLI.
+
 ## What this is not
 
 - No bus send AMOUNT: a track feeds exactly one bus, not a fraction of one. A send
   matrix (many buses, one track feeding several at different levels) is not built.
 - No bus-to-bus routing, no sidechain, no per-bus metering in the panel.
-- No GUI for creating or editing a bus: the chips select from buses the CLI made. The
-  GUI can group and un-group a track; it cannot yet say what the room is.
+- No GUI for EDITING a bus: the mixer has a "New group" control that creates one with a
+  default room (900 ms at 25 %) and selects it, but the room's decay, mix, size and
+  damping can only be set from the CLI or by editing the file. `add_timeline_bus` is
+  the bridge method that carries a name and a room size; shape is the remaining gap.
 - No solo/mute on a bus.
 - No evidence that two full projects opened at once mix independently through buses.

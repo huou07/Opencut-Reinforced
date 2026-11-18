@@ -89,6 +89,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onCleanUpAudio,
     this.onRemoveTimelineTrack,
     this.onSetTimelineTrackState,
+    this.onCreateTimelineBus,
     this.onMoveTimelineTrack,
     this.onLoadMoreTimelineClips,
     this.onLoadMoreTimelineMarkers,
@@ -222,6 +223,8 @@ class EditorShellPreviewScreen extends StatefulWidget {
     ProjectTimelineTrackState,
   )?
   onSetTimelineTrackState;
+  final Future<ProjectAudioBus?> Function(ProjectReadModel, String)?
+  onCreateTimelineBus;
   final Future<void> Function(ProjectReadModel, ProjectTimelineTrack, int)?
   onMoveTimelineTrack;
   final ValueChanged<String>? onLoadMoreTimelineClips;
@@ -1541,6 +1544,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onAddCaptionTrack: widget.onAddCaptionTrack,
             onRemoveTrack: widget.onRemoveTimelineTrack,
             onSetTrackState: widget.onSetTimelineTrackState,
+            onCreateBus: widget.onCreateTimelineBus,
             onMoveTrack: widget.onMoveTimelineTrack,
             onLoadMore: widget.onLoadMoreTimelineClips,
             onLoadMoreMarkers: widget.onLoadMoreTimelineMarkers,
@@ -1651,6 +1655,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onAddCaptionTrack: widget.onAddCaptionTrack,
             onRemoveTrack: widget.onRemoveTimelineTrack,
             onSetTrackState: widget.onSetTimelineTrackState,
+            onCreateBus: widget.onCreateTimelineBus,
             onMoveTrack: widget.onMoveTimelineTrack,
             onLoadMore: widget.onLoadMoreTimelineClips,
             onLoadMoreMarkers: widget.onLoadMoreTimelineMarkers,

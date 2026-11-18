@@ -1386,6 +1386,7 @@ class _AppShellState extends State<AppShell> {
               onRetryMediaPreview: _retryMediaPreview,
               onRemoveTimelineTrack: _removeTimelineTrack,
               onSetTimelineTrackState: _setTimelineTrackState,
+              onCreateTimelineBus: _createTimelineBus,
               onMoveTimelineTrack: _moveTimelineTrack,
               onLoadMoreTimelineClips: _loadMoreTimelineClips,
               onLoadMoreTimelineMarkers: _loadMoreTimelineMarkers,
@@ -4895,6 +4896,47 @@ class _AppShellState extends State<AppShell> {
         state: state,
       ),
     );
+  }
+
+  /// Creates a group and returns it, so the mixer can select it.
+  ///
+  /// A name is generated rather than asked for: the picker's "New group" is a
+  /// one-tap affordance inside a dialog that is already carrying six controls, and
+  /// a second modal on top of it would be a form in the way. The name is
+  /// "Group N" from the count the project already has, so two groups made in a
+  /// row are distinguishable, and the CLI can rename one properly.
+  Future<ProjectAudioBus?> _createTimelineBus(
+    ProjectReadModel expected,
+    String name,
+  ) async {
+    ProjectAudioBus? created;
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return null;
+    await _runProjectActionAtSnapshot(
+      expected,
+      (session, current) async {
+        final result = await widget.projectGateway.addTimelineBus(
+          session,
+          current,
+          name: trimmed,
+          roomDecayMilliseconds: 900,
+          roomMixHundredths: 2500,
+        );
+        if (result.succeeded) {
+          created = ProjectAudioBus(
+            id: result.busId,
+            name: trimmed,
+            summary: 'room 0.9s at 25%',
+          );
+        }
+        return ProjectActionResult(
+          succeeded: result.succeeded,
+          errorCode: result.errorCode,
+          message: result.message,
+        );
+      },
+    );
+    return created;
   }
 
   Future<void> _moveTimelineTrack(

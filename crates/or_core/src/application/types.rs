@@ -911,6 +911,22 @@ impl CommandEnvelope {
         }
     }
 
+    pub fn set_timeline_buses(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        buses: Vec<crate::AudioBus>,
+    ) -> Self {
+        Self {
+            command_id: TIMELINE_BUSES_SET_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({ "buses": buses }),
+        }
+    }
+
     pub fn undo(
         project_id: ProjectId,
         project_instance_id: ProjectInstanceId,

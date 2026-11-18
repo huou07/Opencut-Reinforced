@@ -500,6 +500,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectBridgeError dco_decode_project_bridge_error(dynamic raw);
 
   @protected
+  ProjectBusResult dco_decode_project_bus_result(dynamic raw);
+
+  @protected
   ProjectCaptionCueView dco_decode_project_caption_cue_view(dynamic raw);
 
   @protected
@@ -1299,6 +1302,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectBridgeError sse_decode_project_bridge_error(
     SseDeserializer deserializer,
   );
+
+  @protected
+  ProjectBusResult sse_decode_project_bus_result(SseDeserializer deserializer);
 
   @protected
   ProjectCaptionCueView sse_decode_project_caption_cue_view(
@@ -2283,6 +2289,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_bridge_error(
     ProjectBridgeError self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_bus_result(
+    ProjectBusResult self,
     SseSerializer serializer,
   );
 

@@ -165,6 +165,119 @@ impl ProjectHostHandle {
         )
     }
 
+    /// Appends a named bus, or replaces one of the same id.
+    ///
+    /// The whole set is written, so this READ-modify-writes the buses the project
+    /// holds. That is the same rule the track-state command follows: a command that
+    /// names one entry must start from the list the project has, or it erases every
+    /// entry it does not mention.
+    ///
+    /// Returns the id it wrote, so a surface can select the group it just made
+    /// instead of asking which one is new.
+    pub fn add_timeline_bus(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        name: String,
+        room_decay_milliseconds: u16,
+        room_mix_hundredths: u16,
+    ) -> ProjectBusResult {
+        let (project_id_parsed, instance_parsed) = match (
+            ProjectId::from_str(&project_id),
+            ProjectInstanceId::from_str(&project_instance_id),
+        ) {
+            (Ok(project), Ok(instance)) => (project, instance),
+            _ => {
+                return ProjectBusResult {
+                    succeeded: false,
+                    error_code: "INVALID_PROJECT_ID".to_owned(),
+                    message: "the project id could not be parsed".to_owned(),
+                    bus_id: String::new(),
+                };
+            }
+        };
+        let mut buses = match self.buses_now(project_id_parsed, instance_parsed) {
+            Ok(buses) => buses,
+            Err(error) => {
+                return ProjectBusResult {
+                    succeeded: false,
+                    error_code: error.code.clone(),
+                    message: error.message.clone(),
+                    bus_id: String::new(),
+                };
+            }
+        };
+        let name = match usable_bus_name(&name, buses.len()) {
+            Ok(name) => name,
+            Err((error_code, message)) => {
+                return ProjectBusResult {
+                    succeeded: false,
+                    error_code,
+                    message,
+                    bus_id: String::new(),
+                };
+            }
+        };
+        // A room is the case a group exists for, so this call always carries one;
+        // a group with no stage at all is a grouping nothing can hear, which a
+        // person can still make by hand and the CLI can still express.
+        let room = or_core::ReverbSettings {
+            decay_milliseconds: room_decay_milliseconds,
+            mix_hundredths: room_mix_hundredths,
+            size_hundredths: 5_000,
+            damping_hundredths: 4_000,
+        };
+        let id = or_core::BusId::generate();
+        buses.push(or_core::AudioBus::new(
+            id,
+            name,
+            or_core::AudioBusStages {
+                reverb: Some(room),
+                ..or_core::AudioBusStages::default()
+            },
+            0,
+            0,
+        ));
+        // `ProjectRevision::new` is infallible: every u64 is a revision.
+        let revision = or_core::ProjectRevision::new(expected_revision);
+        let envelope = CommandEnvelope::set_timeline_buses(
+            project_id_parsed,
+            instance_parsed,
+            revision,
+            buses,
+        );
+        let outcome = self.dispatch_command(envelope);
+        ProjectBusResult {
+            succeeded: outcome.succeeded,
+            error_code: outcome.error_code,
+            message: outcome.message,
+            bus_id: if outcome.succeeded {
+                id.to_string()
+            } else {
+                String::new()
+            },
+        }
+    }
+
+    fn buses_now(
+        &self,
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+    ) -> Result<Vec<or_core::AudioBus>, ProjectBridgeError> {
+        let result = self.query(QueryEnvelope::timeline_sequence_settings(
+            project_id,
+            project_instance_id,
+        ))?;
+        result
+            .timeline_sequence_settings
+            .map(|settings| settings.buses)
+            .ok_or_else(|| ProjectBridgeError {
+                code: "PREVIEW_QUERY_FAILED".to_owned(),
+                message: "the sequence settings response was empty".to_owned(),
+            })
+    }
+
     /// Reads one track's state as the project currently holds it.
     ///
     /// A command that names only the fields it changes must begin from this, not
@@ -930,5 +1043,91 @@ impl ProjectHostHandle {
                 )
             },
         )
+    }
+}
+
+/// Whether a group can be made with this name, given how many already exist.
+///
+/// A pure function because the refusal is a fact about the project rather than about
+/// a session: a blank name is a group nobody can pick, an over-long one is a file
+/// that grows one save at a time, and a seventeenth group is past the bound the
+/// domain validates against. Keeping it out here is what lets a lane assert the
+/// refusals WITHOUT a host — the first attempt at that lane compared string literals
+/// to themselves and could not fail.
+fn usable_bus_name(name: &str, existing: usize) -> Result<String, (String, String)> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err((
+            "INVALID_BUS_NAME".to_owned(),
+            "a group needs a name, so it can be picked".to_owned(),
+        ));
+    }
+    if trimmed.len() > or_core::AudioBus::MAX_NAME_BYTES {
+        return Err((
+            "INVALID_BUS_NAME".to_owned(),
+            format!(
+                "a group name is at most {} characters",
+                or_core::AudioBus::MAX_NAME_BYTES
+            ),
+        ));
+    }
+    if existing >= or_core::AudioBus::MAX_BUSES {
+        return Err((
+            "TOO_MANY_BUSES".to_owned(),
+            format!(
+                "a project holds at most {} groups",
+                or_core::AudioBus::MAX_BUSES
+            ),
+        ));
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// The name rules, and the bound, pinned without a host.
+#[cfg(test)]
+mod bus_name_tests {
+    use super::usable_bus_name;
+
+    #[test]
+    fn a_group_name_is_trimmed_and_bounded() {
+        assert_eq!(
+            usable_bus_name("  Voice room  ", 0).expect("a usable name"),
+            "Voice room",
+            "the stored name must be the trimmed one, or a person's spaces become \
+             part of the file"
+        );
+        assert_eq!(
+            usable_bus_name("", 0).map_err(|(code, _)| code),
+            Err("INVALID_BUS_NAME".to_owned()),
+            "a nameless group cannot be picked"
+        );
+        assert_eq!(
+            usable_bus_name("   ", 0).map_err(|(code, _)| code),
+            Err("INVALID_BUS_NAME".to_owned()),
+            "whitespace is not a name"
+        );
+        let too_long = "x".repeat(or_core::AudioBus::MAX_NAME_BYTES + 1);
+        assert_eq!(
+            usable_bus_name(&too_long, 0).map_err(|(code, _)| code),
+            Err("INVALID_BUS_NAME".to_owned())
+        );
+        let at_the_bound = "x".repeat(or_core::AudioBus::MAX_NAME_BYTES);
+        assert!(
+            usable_bus_name(&at_the_bound, 0).is_ok(),
+            "the bound is inclusive"
+        );
+    }
+
+    #[test]
+    fn the_last_group_that_fits_is_allowed_and_one_more_is_not() {
+        let full = or_core::AudioBus::MAX_BUSES - 1;
+        assert!(
+            usable_bus_name("Last", full).is_ok(),
+            "the project may hold exactly MAX_BUSES groups, so the last one must fit"
+        );
+        assert_eq!(
+            usable_bus_name("One too many", or_core::AudioBus::MAX_BUSES).map_err(|(code, _)| code),
+            Err("TOO_MANY_BUSES".to_owned())
+        );
     }
 }

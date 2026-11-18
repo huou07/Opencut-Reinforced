@@ -555,6 +555,19 @@ pub struct ProjectTimelineTrackStateView {
     pub update_bus: bool,
 }
 
+/// The answer to a group being created.
+///
+/// Carries the new id so a surface can select the group it just made rather than
+/// asking which entry is new — a screen that re-reads the list and guesses is a
+/// screen that can guess wrong when two calls land together.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectBusResult {
+    pub succeeded: bool,
+    pub error_code: String,
+    pub message: String,
+    pub bus_id: String,
+}
+
 /// A named channel several tracks feed.
 ///
 /// The bridge's own shape rather than `or_core::AudioBus` for the same reason a

@@ -5678,9 +5678,7 @@ mod tests {
 
 #[cfg(test)]
 mod audio_bus_tests {
-    use super::{
-        AudioBus, AudioBusStages, BusId, EqSettings, ProjectTimeline, ReverbSettings,
-    };
+    use super::{AudioBus, AudioBusStages, BusId, EqSettings, ProjectTimeline, ReverbSettings};
 
     fn room() -> AudioBus {
         AudioBus::new(

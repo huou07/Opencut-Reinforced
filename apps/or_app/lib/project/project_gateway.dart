@@ -364,6 +364,23 @@ class ProjectReadModel {
   final String descriptorPath;
 }
 
+/// The answer to creating a group.
+class ProjectBusResult {
+  const ProjectBusResult({
+    required this.succeeded,
+    this.errorCode = '',
+    this.message = '',
+    this.busId = '',
+  });
+
+  final bool succeeded;
+  final String errorCode;
+  final String message;
+
+  /// The id of the bus that was created, empty when it failed.
+  final String busId;
+}
+
 class ProjectActionResult {
   const ProjectActionResult({
     required this.succeeded,
@@ -2572,6 +2589,14 @@ abstract interface class ProjectGateway {
     ProjectReadModel current,
     String trackId,
   );
+  Future<ProjectBusResult> addTimelineBus(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String name,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
+  });
+
   Future<ProjectActionResult> setTimelineTrackState(
     ProjectSessionHandle session,
     ProjectReadModel current, {
