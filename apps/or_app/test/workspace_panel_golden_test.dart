@@ -1,6 +1,8 @@
 @Tags(['golden'])
 library;
 
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/design/or_colors.dart';
@@ -16,7 +18,16 @@ import 'package:or_app/screens/workspace_panel.dart';
 /// Run it to see the panel:
 ///   flutter test --update-goldens test/workspace_panel_golden_test.dart
 /// The PNG lands beside this file in `goldens/`.
+///
+/// macOS ONLY, and that is a measured decision rather than a convenience: the same PNG
+/// compared on Debian fails with `2.29%, 8298px diff detected` because the two hosts
+/// rasterise text with different hinting. A golden shared across hosts is a gate that
+/// fails for a reason nobody is looking at — the same lesson as the Windows performance
+/// ceiling — so the picture is recorded for the host that draws it and the layout is
+/// held down everywhere by the overflow lane, which asserts no exception rather than
+/// pixels.
 void main() {
+  final drawsPixels = Platform.isMacOS;
   const master = WorkspaceProjectItem(
     projectId: 'a1',
     path: 'groups/geometry/projects/master/master.orproj',
@@ -140,7 +151,7 @@ void main() {
       find.byType(SizedBox).first,
       matchesGoldenFile('goldens/workspace_panel.png'),
     );
-  });
+  }, skip: !drawsPixels);
 }
 
 /// A material app on the product's own dark surface, so the golden is readable.

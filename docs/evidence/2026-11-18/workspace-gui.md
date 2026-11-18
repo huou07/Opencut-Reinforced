@@ -110,6 +110,11 @@ picker. That refactor is why `_openProjectLocation` and `_openWorkspaceProject` 
      27 px of margin on both sides. That is the check a widget assertion cannot make.
   The golden is proven non-vacuous: dropping the branch marker fails it with
   `3.49%, 12681px diff detected`.
+  3. **It failed on Debian**, with `2.29%, 8298px diff detected`, because the two hosts
+     rasterise text with different hinting. It is now `skip: !Platform.isMacOS` and says
+     why: a golden shared across hosts is a gate that fails for a reason nobody is
+     looking at. The layout is still held down on every host by the overflow lane, which
+     asserts no exception rather than pixels.
 - The panel is drawn against the app's own colours but inside a test harness, not inside
   the real shell with its top bar, tab strip and panels around it. A person's first look
   at the shipped screen is still owed.
