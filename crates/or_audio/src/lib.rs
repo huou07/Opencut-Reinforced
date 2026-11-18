@@ -991,6 +991,12 @@ impl fmt::Display for AudioProcessError {
 impl Error for AudioProcessError {}
 
 mod meter;
+mod spectrum;
+
+pub use spectrum::{
+    SPECTRUM_BANDS, SPECTRUM_FFT_SIZE, SPECTRUM_HIGH_HZ, SPECTRUM_LOW_HZ, SpectrumAnalyser,
+    fft_in_place,
+};
 
 pub use meter::{
     ABSOLUTE_GATE_LUFS, BROADCAST_TARGET_LUFS, FULL_SCALE_DB, LOUDNESS_BLOCK_MILLISECONDS, Levels,

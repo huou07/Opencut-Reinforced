@@ -6,6 +6,7 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../project/project_gateway.dart';
+import 'spectrum_panel.dart';
 
 /// One track's level, drawn as a horizontal bar with a numbers row.
 ///
@@ -34,6 +35,8 @@ class MeterPanel extends StatelessWidget {
     this.masterCeilingMillidecibels,
     this.onSetMaster,
     this.loudness,
+    this.spectrumDb = const [],
+    this.spectrumEdgesHz = const [],
   });
 
   final List<ProjectTrackLevel> levels;
@@ -65,6 +68,11 @@ class MeterPanel extends StatelessWidget {
   /// The programme's integrated loudness, or null before anything passed the gate.
   final ProjectLoudness? loudness;
 
+  /// The summed output's spectrum in dB, lowest band first, or empty until a full
+  /// window has been heard.
+  final List<double> spectrumDb;
+  final List<double> spectrumEdgesHz;
+
   static const double _floorDb = -60.0;
 
   /// Where a level sits between the floor and full scale, as 0..1.
@@ -91,7 +99,10 @@ class MeterPanel extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: OrSpacing.x4),
         child: Text(
           'No audio has played yet. Press play, and each audio track reports its level here.',
-          style: TextStyle(color: OrColors.textMuted, fontSize: OrType.tinySize),
+          style: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.tinySize,
+          ),
         ),
       );
     }
@@ -118,6 +129,13 @@ class MeterPanel extends StatelessWidget {
         // master row existing: a measured programme with no live master reading
         // is still a programme with an integrated loudness.
         if (loudness != null) _loudnessRow(loudness!),
+        // The spectrum sits under the loudness readout because the two answer the
+        // same question in different ways: how loud, and loud where.
+        SpectrumPanel(
+          bandsDb: spectrumDb,
+          edgesHz: spectrumEdgesHz,
+          compact: compact,
+        ),
         if (master != null) ...[
           _row(master!, overrideLabel: 'Master'),
           // The master's own two controls live beside its meter, because the
@@ -371,11 +389,7 @@ class MeterPanel extends StatelessWidget {
     );
   }
 
-  Widget _bar({
-    required String key,
-    required double db,
-    required bool bold,
-  }) {
+  Widget _bar({required String key, required double db, required bool bold}) {
     final fraction = MeterPanel.fraction(db);
     return ClipRRect(
       key: ValueKey(key),

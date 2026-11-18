@@ -828,6 +828,20 @@ class ProjectPreviewStateView {
   /// The programme's integrated loudness, or `None` before any audio.
   final LoudnessView? loudness;
 
+  /// The summed output's spectrum, in dB, lowest band first.
+  ///
+  /// Empty until a full analysis window has been heard, because a spectrum of a
+  /// half-filled window is a spectrum of a step: the zeros it was initialised with
+  /// are programme that never played.
+  final Float32List spectrumDb;
+
+  /// The band edges in hertz, one `(low, high)` per entry of `spectrum_db`.
+  ///
+  /// Sent with the levels rather than hard-coded in the panel: the analyser owns
+  /// the band layout, and a display that assumed a different one would draw its
+  /// own axis labels over someone else's data.
+  final Float32List spectrumEdgesHz;
+
   const ProjectPreviewStateView({
     required this.position,
     this.presentedTime,
@@ -844,6 +858,8 @@ class ProjectPreviewStateView {
     required this.trackLevels,
     this.masterLevels,
     this.loudness,
+    required this.spectrumDb,
+    required this.spectrumEdgesHz,
   });
 
   @override
@@ -862,7 +878,9 @@ class ProjectPreviewStateView {
       scopes.hashCode ^
       trackLevels.hashCode ^
       masterLevels.hashCode ^
-      loudness.hashCode;
+      loudness.hashCode ^
+      spectrumDb.hashCode ^
+      spectrumEdgesHz.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -883,7 +901,9 @@ class ProjectPreviewStateView {
           scopes == other.scopes &&
           trackLevels == other.trackLevels &&
           masterLevels == other.masterLevels &&
-          loudness == other.loudness;
+          loudness == other.loudness &&
+          spectrumDb == other.spectrumDb &&
+          spectrumEdgesHz == other.spectrumEdgesHz;
 }
 
 class ProjectTextBackgroundView {

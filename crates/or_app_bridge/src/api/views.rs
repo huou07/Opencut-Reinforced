@@ -356,6 +356,18 @@ pub struct ProjectPreviewStateView {
     pub master_levels: Option<TrackLevelView>,
     /// The programme's integrated loudness, or `None` before any audio.
     pub loudness: Option<LoudnessView>,
+    /// The summed output's spectrum, in dB, lowest band first.
+    ///
+    /// Empty until a full analysis window has been heard, because a spectrum of a
+    /// half-filled window is a spectrum of a step: the zeros it was initialised with
+    /// are programme that never played.
+    pub spectrum_db: Vec<f32>,
+    /// The band edges in hertz, one `(low, high)` per entry of `spectrum_db`.
+    ///
+    /// Sent with the levels rather than hard-coded in the panel: the analyser owns
+    /// the band layout, and a display that assumed a different one would draw its
+    /// own axis labels over someone else's data.
+    pub spectrum_edges_hz: Vec<f32>,
 }
 
 /// One frame's histogram, waveform and vectorscope.

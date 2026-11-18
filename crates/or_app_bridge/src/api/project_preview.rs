@@ -176,6 +176,8 @@ fn preview_state_view(snapshot: PreviewSnapshot) -> ProjectPreviewStateView {
         track_levels: snapshot.track_levels,
         master_levels: snapshot.master_levels,
         loudness: snapshot.loudness,
+        spectrum_db: snapshot.spectrum_db,
+        spectrum_edges_hz: snapshot.spectrum_edges_hz,
     }
 }
 
@@ -244,6 +246,8 @@ mod snapshot_cost_tests {
             track_levels: Vec::new(),
             master_levels: None,
             loudness: None,
+            spectrum_db: Vec::new(),
+            spectrum_edges_hz: Vec::new(),
         }
     }
 

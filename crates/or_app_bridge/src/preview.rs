@@ -32,6 +32,12 @@ pub(crate) struct PreviewSnapshot {
     /// A view for the same reason the levels are: the audio crate's own type in
     /// the snapshot makes the generator bind an opaque handle.
     pub loudness: Option<crate::api::views::LoudnessView>,
+    /// The summed output's spectrum in dB, lowest band first, or empty until a
+    /// full analysis window has been heard.
+    pub spectrum_db: Vec<f32>,
+    /// The band edges in hertz, two per band, so the panel can label an axis
+    /// without knowing the analyser's layout.
+    pub spectrum_edges_hz: Vec<f32>,
 }
 
 #[derive(Debug)]
@@ -593,6 +599,7 @@ mod desktop {
             }
             lock(&master).reset();
             lock(&Arc::clone(&lock(&self.state).loudness_meter)).reset();
+            *lock(&Arc::clone(&lock(&self.state).spectrum)) = or_audio::SpectrumAnalyser::new();
             Ok(self.snapshot())
         }
 
@@ -737,6 +744,7 @@ mod desktop {
             let meters = Arc::clone(&lock(&self.state).track_meters);
             let master_meter = Arc::clone(&lock(&self.state).master_meter);
             let loudness_meter = Arc::clone(&lock(&self.state).loudness_meter);
+            let spectrum = Arc::clone(&lock(&self.state).spectrum);
             let (audio_playback, audio_error) =
                 if !start_audio || program.audio_clips.is_empty() || speed != RationalRate::ONE {
                     (None, None)
@@ -748,6 +756,7 @@ mod desktop {
                         Arc::clone(&meters),
                         Arc::clone(&master_meter),
                         Arc::clone(&loudness_meter),
+                        Arc::clone(&spectrum),
                     )
                 };
             let mut state = lock(&self.state);
@@ -1122,6 +1131,7 @@ mod desktop {
                 let meters = Arc::clone(&lock(&self.state).track_meters);
                 let master_meter = Arc::clone(&lock(&self.state).master_meter);
                 let loudness_meter = Arc::clone(&lock(&self.state).loudness_meter);
+                let spectrum = Arc::clone(&lock(&self.state).spectrum);
                 let origin = lock(&self.state).transport.snapshot().position;
                 let (audio_playback, audio_error) = start_audio_playback(
                     Arc::clone(&frame.program),
@@ -1130,6 +1140,7 @@ mod desktop {
                     Arc::clone(&meters),
                     Arc::clone(&master_meter),
                     Arc::clone(&loudness_meter),
+                    Arc::clone(&spectrum),
                 );
                 let mut state = lock(&self.state);
                 if state.transport.snapshot().playing && state.audio_playback.is_none() {
@@ -2319,6 +2330,11 @@ mod desktop {
         /// Integrated loudness for the programme: one reading for the file, not
         /// one per block, because that is what a delivery spec asks for.
         loudness_meter: Arc<std::sync::Mutex<or_audio::LoudnessMeter>>,
+        /// The spectrum of the summed output: where the energy is, not just how
+        /// much of it there is. Separate from the loudness meter because a
+        /// spectrum is a rolling window and loudness is an integral — one has to
+        /// be re-read every frame and the other must never be.
+        spectrum: Arc<std::sync::Mutex<or_audio::SpectrumAnalyser>>,
     }
 
     impl Default for SessionState {
@@ -2338,6 +2354,7 @@ mod desktop {
                 track_order: Vec::new(),
                 master_meter: Arc::new(std::sync::Mutex::new(Meter::new())),
                 loudness_meter: Arc::new(std::sync::Mutex::new(or_audio::LoudnessMeter::new())),
+                spectrum: Arc::new(std::sync::Mutex::new(or_audio::SpectrumAnalyser::new())),
             }
         }
     }
@@ -2388,6 +2405,22 @@ mod desktop {
                         rms_db: meter.hold_rms_db(),
                         clipped_samples: meter.clipped_samples(),
                     })
+                },
+                spectrum_db: {
+                    let mut analyser = lock(&self.spectrum);
+                    if analyser.filled() >= analyser.window_len() {
+                        analyser.analyse().to_vec()
+                    } else {
+                        Vec::new()
+                    }
+                },
+                spectrum_edges_hz: {
+                    let mut edges = Vec::with_capacity(or_audio::SPECTRUM_BANDS * 2);
+                    for (low, high) in or_audio::SpectrumAnalyser::band_edges_hz() {
+                        edges.push(low);
+                        edges.push(high);
+                    }
+                    edges
                 },
                 loudness: {
                     let report = lock(&self.loudness_meter).report();
@@ -5273,6 +5306,7 @@ mod desktop {
             meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>>,
             master_meter: Arc<std::sync::Mutex<Meter>>,
             loudness_meter: Arc<std::sync::Mutex<or_audio::LoudnessMeter>>,
+            spectrum: Arc<std::sync::Mutex<or_audio::SpectrumAnalyser>>,
         ) -> Result<Self, PreviewError> {
             if !*FFMPEG_LICENSE_OK.get_or_init(or_media::verify_ffmpeg_runtime) {
                 return Err(PreviewError::new(
@@ -5316,6 +5350,7 @@ mod desktop {
                         meters,
                         master_meter,
                         loudness_meter,
+                        spectrum,
                         master,
                     )
                 })
@@ -5389,6 +5424,7 @@ mod desktop {
         meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>>,
         master_meter: Arc<std::sync::Mutex<Meter>>,
         loudness_meter: Arc<std::sync::Mutex<or_audio::LoudnessMeter>>,
+        spectrum: Arc<std::sync::Mutex<or_audio::SpectrumAnalyser>>,
     ) -> (Option<AudioPlayback>, Option<String>) {
         match AudioPlayback::start(
             program,
@@ -5397,6 +5433,7 @@ mod desktop {
             meters,
             master_meter,
             loudness_meter,
+            spectrum,
         ) {
             Ok(audio) => (Some(audio), None),
             Err(error) => (None, Some(error.message)),
@@ -5557,6 +5594,7 @@ mod desktop {
         meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>>,
         master_meter: Arc<std::sync::Mutex<Meter>>,
         loudness_meter: Arc<std::sync::Mutex<or_audio::LoudnessMeter>>,
+        spectrum: Arc<std::sync::Mutex<or_audio::SpectrumAnalyser>>,
         master: or_core::MasterBus,
     ) {
         let Some(content_end) = content_end else {
@@ -5641,6 +5679,13 @@ mod desktop {
             loudness_meter
                 .lock()
                 .expect("the loudness meter")
+                .observe(&samples);
+            // The same block, kept as a rolling window rather than accumulated: a
+            // spectrum describes where the playhead is, and a rolling window is the
+            // only shape that follows it.
+            spectrum
+                .lock()
+                .expect("the spectrum analyser")
                 .observe(&samples);
             for sample in &mut samples {
                 *sample = if sample.is_finite() {

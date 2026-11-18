@@ -7543,6 +7543,18 @@ impl SseDecode for Vec<crate::api::motion_library::MotionSceneNodeView> {
     }
 }
 
+impl SseDecode for Vec<f32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<f32>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<f64> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -8779,6 +8791,8 @@ impl SseDecode for crate::api::views::ProjectPreviewStateView {
         let mut var_masterLevels =
             <Option<crate::api::views::TrackLevelView>>::sse_decode(deserializer);
         let mut var_loudness = <Option<crate::api::views::LoudnessView>>::sse_decode(deserializer);
+        let mut var_spectrumDb = <Vec<f32>>::sse_decode(deserializer);
+        let mut var_spectrumEdgesHz = <Vec<f32>>::sse_decode(deserializer);
         return crate::api::views::ProjectPreviewStateView {
             position: var_position,
             presented_time: var_presentedTime,
@@ -8795,6 +8809,8 @@ impl SseDecode for crate::api::views::ProjectPreviewStateView {
             track_levels: var_trackLevels,
             master_levels: var_masterLevels,
             loudness: var_loudness,
+            spectrum_db: var_spectrumDb,
+            spectrum_edges_hz: var_spectrumEdgesHz,
         };
     }
 }
@@ -11934,6 +11950,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectPreviewStateVie
             self.track_levels.into_into_dart().into_dart(),
             self.master_levels.into_into_dart().into_dart(),
             self.loudness.into_into_dart().into_dart(),
+            self.spectrum_db.into_into_dart().into_dart(),
+            self.spectrum_edges_hz.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -13442,6 +13460,16 @@ impl SseEncode for Vec<crate::api::motion_library::MotionSceneNodeView> {
     }
 }
 
+impl SseEncode for Vec<f32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <f32>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<f64> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -14331,6 +14359,8 @@ impl SseEncode for crate::api::views::ProjectPreviewStateView {
         <Vec<crate::api::views::TrackLevelView>>::sse_encode(self.track_levels, serializer);
         <Option<crate::api::views::TrackLevelView>>::sse_encode(self.master_levels, serializer);
         <Option<crate::api::views::LoudnessView>>::sse_encode(self.loudness, serializer);
+        <Vec<f32>>::sse_encode(self.spectrum_db, serializer);
+        <Vec<f32>>::sse_encode(self.spectrum_edges_hz, serializer);
     }
 }
 

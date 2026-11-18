@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 abstract interface class ProjectSessionHandle {}
@@ -130,6 +131,8 @@ class ProjectPreviewState {
     this.trackLevels = const [],
     this.masterLevels,
     this.loudness,
+    this.spectrumDb = const [],
+    this.spectrumEdgesHz = const [],
   });
 
   final ProjectRationalTime position;
@@ -166,6 +169,26 @@ class ProjectPreviewState {
   /// row says how loud a moment is, and this says how loud the **file** is once
   /// everything has been summed and gated.
   final ProjectLoudness? loudness;
+
+  /// The summed output's spectrum in dB, lowest band first.
+  ///
+  /// Empty until a full analysis window has been heard. A spectrum of a
+  /// half-filled window is a spectrum of a step: the zeros the analyser was
+  /// initialised with are programme that never played.
+  final List<double> spectrumDb;
+
+  /// The band edges in hertz, two per band (low then high).
+  ///
+  /// Sent with the levels rather than hard-coded in the panel: the analyser owns
+  /// the band layout, and a display that assumed its own would draw axis labels
+  /// over someone else's data.
+  final List<double> spectrumEdgesHz;
+
+  /// The centre frequency of each band, for a label or a tooltip.
+  List<double> get spectrumCentresHz => [
+    for (var index = 0; index + 1 < spectrumEdgesHz.length; index += 2)
+      math.sqrt(spectrumEdgesHz[index] * spectrumEdgesHz[index + 1]),
+  ];
 }
 
 /// The programme's integrated loudness, measured the way a delivery spec means it.

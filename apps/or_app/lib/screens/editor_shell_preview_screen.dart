@@ -1330,13 +1330,15 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   },
                   // Null when there is no session, so the reset is absent
                   // rather than a button that cannot reset.
-                  onResetMeterHolds: widget.projectGateway != null &&
+                  onResetMeterHolds:
+                      widget.projectGateway != null &&
                           widget.projectSession != null
                       ? _resetMeterHolds
                       : null,
                   masterGainMillidecibels: _masterGain,
                   masterCeilingMillidecibels: _masterCeiling,
-                  onSetMaster: widget.projectGateway != null &&
+                  onSetMaster:
+                      widget.projectGateway != null &&
                           widget.projectSession != null &&
                           widget.project != null
                       ? _setMaster
@@ -1775,13 +1777,15 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 onNotice: (message) => OrSnackBar.show(context, message),
                 // Null when there is no session, so the reset is absent rather
                 // than a button that cannot reset.
-                onResetMeterHolds: widget.projectGateway != null &&
+                onResetMeterHolds:
+                    widget.projectGateway != null &&
                         widget.projectSession != null
                     ? _resetMeterHolds
                     : null,
                 masterGainMillidecibels: _masterGain,
                 masterCeilingMillidecibels: _masterCeiling,
-                onSetMaster: widget.projectGateway != null &&
+                onSetMaster:
+                    widget.projectGateway != null &&
                         widget.projectSession != null &&
                         widget.project != null
                     ? _setMaster
@@ -2329,8 +2333,8 @@ class _EditorToolPanel extends StatelessWidget {
       var videoIndex = 0;
       var textIndex = 0;
       var captionIndex = 0;
-      for (final track in timelineTracks?.items ??
-          const <ProjectTimelineTrack>[]) {
+      for (final track
+          in timelineTracks?.items ?? const <ProjectTimelineTrack>[]) {
         final label = switch (track.kind) {
           ProjectTimelineTrackKind.audio => 'A${++audioIndex}',
           ProjectTimelineTrackKind.video => 'V${++videoIndex}',
@@ -2354,6 +2358,8 @@ class _EditorToolPanel extends StatelessWidget {
                   levels: previewState?.trackLevels ?? const [],
                   master: previewState?.masterLevels,
                   loudness: previewState?.loudness,
+                  spectrumDb: previewState?.spectrumDb ?? const [],
+                  spectrumEdgesHz: previewState?.spectrumEdgesHz ?? const [],
                   masterGainMillidecibels: masterGainMillidecibels ?? 0,
                   masterCeilingMillidecibels: masterCeilingMillidecibels,
                   onSetMaster: onSetMaster,

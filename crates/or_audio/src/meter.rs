@@ -511,11 +511,14 @@ pub struct Loudness {
     /// The largest **sample** peak, in dBFS.
     ///
     /// Not dBTP: see [`Self::true_peak_dbtp`]. The two differ by whatever the
-    /// programme puts between its samples, which on this tree's fixture is 3.0 dB
-    /// (-20.58 dBFS by sample, -17.57 dBTP by `ffmpeg ebur128`). Both are
-    /// reported because they answer different questions: a sample peak says what
-    /// the converter will write, and a true peak says what a delivery spec's
-    /// meter will reject.
+    /// programme puts between its samples, which is usually far less than people
+    /// expect: on this tree's own fixture the inter-sample margin is **0.03 dB**.
+    /// An earlier version of this comment claimed 3.0 dB for that fixture, and the
+    /// number was not a true peak at all — it was FFmpeg's mono-to-stereo upmix
+    /// applying a 3.01 dB pan law on a path OR's decoder also takes, measured
+    /// against a mono reference. Both are reported because they answer different
+    /// questions: a sample peak says what the converter will write, and a true peak
+    /// says what a delivery spec's meter will reject.
     pub peak_dbfs: f32,
     /// The largest **inter-sample** peak, in dBTP.
     ///

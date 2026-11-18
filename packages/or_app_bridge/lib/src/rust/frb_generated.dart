@@ -7990,6 +7990,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Float32List dco_decode_list_prim_f_32_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as Float32List;
+  }
+
+  @protected
   List<double> dco_decode_list_prim_f_64_loose(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as List<double>;
@@ -8819,8 +8825,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectPreviewStateView dco_decode_project_preview_state_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 15)
-      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
+    if (arr.length != 17)
+      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
     return ProjectPreviewStateView(
       position: dco_decode_rational_time_view(arr[0]),
       presentedTime: dco_decode_opt_box_autoadd_rational_time_view(arr[1]),
@@ -8837,6 +8843,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       trackLevels: dco_decode_list_track_level_view(arr[12]),
       masterLevels: dco_decode_opt_box_autoadd_track_level_view(arr[13]),
       loudness: dco_decode_opt_box_autoadd_loudness_view(arr[14]),
+      spectrumDb: dco_decode_list_prim_f_32_strict(arr[15]),
+      spectrumEdgesHz: dco_decode_list_prim_f_32_strict(arr[16]),
     );
   }
 
@@ -10329,6 +10337,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Float32List sse_decode_list_prim_f_32_strict(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var len_ = sse_decode_i_32(deserializer);
+    return deserializer.buffer.getFloat32List(len_);
+  }
+
+  @protected
   List<double> sse_decode_list_prim_f_64_loose(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
@@ -11561,6 +11576,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deserializer,
     );
     var var_loudness = sse_decode_opt_box_autoadd_loudness_view(deserializer);
+    var var_spectrumDb = sse_decode_list_prim_f_32_strict(deserializer);
+    var var_spectrumEdgesHz = sse_decode_list_prim_f_32_strict(deserializer);
     return ProjectPreviewStateView(
       position: var_position,
       presentedTime: var_presentedTime,
@@ -11577,6 +11594,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       trackLevels: var_trackLevels,
       masterLevels: var_masterLevels,
       loudness: var_loudness,
+      spectrumDb: var_spectrumDb,
+      spectrumEdgesHz: var_spectrumEdgesHz,
     );
   }
 
@@ -13257,6 +13276,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_prim_f_32_strict(
+    Float32List self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    serializer.buffer.putFloat32List(self);
+  }
+
+  @protected
   void sse_encode_list_prim_f_64_loose(
     List<double> self,
     SseSerializer serializer,
@@ -14213,6 +14242,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_track_level_view(self.trackLevels, serializer);
     sse_encode_opt_box_autoadd_track_level_view(self.masterLevels, serializer);
     sse_encode_opt_box_autoadd_loudness_view(self.loudness, serializer);
+    sse_encode_list_prim_f_32_strict(self.spectrumDb, serializer);
+    sse_encode_list_prim_f_32_strict(self.spectrumEdgesHz, serializer);
   }
 
   @protected
