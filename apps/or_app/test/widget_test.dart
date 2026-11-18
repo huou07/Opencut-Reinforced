@@ -16,6 +16,7 @@ import 'package:or_app/design/or_colors.dart';
 import 'package:or_app/design/or_spacing.dart';
 import 'package:or_app/design/or_theme.dart';
 import 'package:or_app/main.dart';
+import 'package:or_app/screens/workspace_panel.dart';
 import 'package:or_app/production/editor_settings.dart';
 import 'package:or_app/project/export_capability.dart';
 import 'package:or_app/project/export_profile.dart';
@@ -4518,6 +4519,106 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'a project inside a series brings its workspace to the Projects screen',
+    (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+      final gateway = _FakeProjectGateway();
+      final picker = _FakeProjectPicker()..openPath = '/series/groups/geometry'
+          '/projects/master/master.orproj';
+      var reads = 0;
+      await _mount(
+        tester,
+        gateway: gateway,
+        picker: picker,
+        // The series is discovered from the project's own path; the lane describes
+        // the folder without writing one.
+        workspaceRoot: (path) =>
+            path.contains('/groups/') ? '/series' : null,
+        workspaceReader: (root) async {
+          reads++;
+          return const WorkspaceReadResult(
+            tree: WorkspaceTree(
+              name: 'Series A',
+              root: '/series',
+              groups: [
+                WorkspaceGroupItem(
+                  groupId: 'g1',
+                  name: 'geometry',
+                  path: 'groups/geometry',
+                  projects: [
+                    WorkspaceProjectItem(
+                      projectId: 'aaaaaaaa-1111-4111-8111-111111111111',
+                      path: 'groups/geometry/projects/master/master.orproj',
+                      name: 'master.orproj',
+                    ),
+                    WorkspaceProjectItem(
+                      projectId: 'bbbbbbbb-2222-4222-8222-222222222222',
+                      path: 'groups/geometry/projects/portrait/portrait.orproj',
+                      name: 'portrait.orproj',
+                      parentId: 'aaaaaaaa-1111-4111-8111-111111111111',
+                      forkedAtRevision: '0',
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      );
+
+      await tester.tap(find.byKey(const ValueKey('home-open-project')));
+      await tester.pumpAndSettle();
+      expect(
+        reads,
+        1,
+        reason: 'opening a project must read the series it belongs to',
+      );
+
+      // Opening a project lands in the editor, whose compact chrome has no main
+      // navigation; the brand mark returns to the shell.
+      await tester.tap(find.byKey(const ValueKey('or-brand-home')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('nav-projects')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('workspace-tree')),
+        findsOneWidget,
+        reason: 'the workspace must be reachable without a terminal',
+      );
+      expect(find.text('Series A'), findsOneWidget);
+      expect(find.byKey(const ValueKey('workspace-group-geometry')), findsOneWidget);
+      expect(find.text('branch from r0'), findsOneWidget);
+      expect(find.text('2 projects · 1 branch'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('a project kept on its own shows no workspace panel', (tester) async {
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()..openPath = '/alone/project.orproj';
+    var reads = 0;
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      workspaceReader: (root) async {
+        reads++;
+        return const WorkspaceReadResult(tree: WorkspaceTree.empty);
+      },
+    );
+    await tester.tap(find.byKey(const ValueKey('home-open-project')));
+    await tester.pumpAndSettle();
+    expect(reads, 0, reason: 'a project with no series must not read a series');
+    await tester.tap(find.byKey(const ValueKey('or-brand-home')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('nav-projects')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('workspace-tree')), findsNothing);
+    expect(find.byKey(const ValueKey('workspace-error')), findsNothing);
+  });
 
   testWidgets('close guard supports cancel, discard, and save', (tester) async {
     _setViewport(tester, const Size(1440, 900));
@@ -9635,6 +9736,13 @@ Future<void> _mount(
   ExportCapabilityCache? exportCapabilityCache,
   SessionStore? sessionStore,
 
+  /// Finds the workspace folder a project belongs to. Defaults to "none", so the
+  /// existing lanes never read a real folder; a workspace lane passes a stub.
+  String? Function(String path)? workspaceRoot,
+
+  /// Reads a workspace folder. Only reached when [workspaceRoot] answers a path.
+  Future<WorkspaceReadResult> Function(String root)? workspaceReader,
+
   /// False when the lane expects a spinner to keep running.
   ///
   /// A window restoring a tab row shows progress while it reopens files, and
@@ -9654,6 +9762,8 @@ Future<void> _mount(
       // An in-memory store by default, so no lane writes a real tab list into the
       // developer's own support directory.
       sessionStore: sessionStore ?? MemorySessionStore(),
+      workspaceRoot: workspaceRoot ?? ((_) => null),
+      workspaceReader: workspaceReader,
     ),
   );
   if (settle) await tester.pumpAndSettle();

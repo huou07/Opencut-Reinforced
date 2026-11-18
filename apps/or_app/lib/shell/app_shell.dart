@@ -11,6 +11,7 @@ import '../design/or_typography.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:or_viewer_texture/or_viewer_texture.dart';
+import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 
 import '../core_gateway.dart';
 import '../library/creative_direction_store.dart';
@@ -47,6 +48,7 @@ import '../library/template_previews.dart';
 import '../screens/library_screen.dart';
 import '../screens/home_screen.dart';
 import '../screens/projects_screen.dart';
+import '../screens/workspace_panel.dart';
 import '../screens/settings_screen.dart';
 import '../assistant/assistant_controller.dart';
 import '../widgets/or_widgets.dart';
@@ -127,7 +129,20 @@ class AppShell extends StatefulWidget {
     this.exportCapabilityCache,
     this.templatePreviews,
     this.sessionStore,
+    this.workspaceRoot = workspaceForProjectPath,
+    this.workspaceReader = readWorkspaceFromBridge,
   });
+
+  /// Reads a workspace folder. Injected so a widget lane can describe a series
+  /// without a real bridge, and so the shell keeps one place that knows the bridge.
+  final Future<WorkspaceReadResult> Function(String root) workspaceReader;
+
+  /// Finds the workspace folder a project belongs to, or null when it has none.
+  ///
+  /// Injected so a widget lane can describe a series without writing folders to a
+  /// temporary directory, and so a build that has no filesystem (a web preview) can
+  /// pass a function that always answers null instead of throwing on every open.
+  final String? Function(String projectPath) workspaceRoot;
 
   final CoreGateway gateway;
   final ProjectGateway projectGateway;
@@ -321,6 +336,19 @@ class _AppShellState extends State<AppShell> {
   /// session file records an id because a path can be moved.
   final Map<String, String> _projectIdsByPath = {};
 
+  /// The workspace the open project belongs to, if any.
+  ///
+  /// Kept beside the project rather than inside it: the workspace is what several
+  /// projects share, and a series lead looking at one episode should still see the
+  /// series. Discovered by walking up from the project's own path
+  /// ([workspaceRootFor]) because nothing in the project file says where its series
+  /// root is, and asking the person to pick the folder again would be a step the
+  /// layout already answers.
+  WorkspaceTree? _workspaceTree;
+  List<String> _workspaceFindings = const [];
+  String? _workspaceError;
+  bool _workspaceLoading = false;
+
   /// Where each open tab's playhead is, so closing and reopening the window returns
   /// the person to the same place.
   ///
@@ -358,6 +386,68 @@ class _AppShellState extends State<AppShell> {
   ///
   /// A tab whose file no longer opens is skipped rather than aborting the restore:
   /// one moved project must not cost the other tabs.
+  /// Finds and reads the workspace the active project belongs to.
+  ///
+  /// Called when a project opens, not when the Projects screen is first drawn: the
+  /// only thing that can tell us where the series root is is the project's own path.
+  /// A project that belongs to no workspace leaves the tree null, which is how the
+  /// panel knows to draw nothing.
+  Future<void> _loadWorkspaceFor(String path) async {
+    final root = widget.workspaceRoot(path);
+    if (root == null) {
+      if (!mounted) return;
+      if (_workspaceTree == null && _workspaceError == null) return;
+      setState(() {
+        _workspaceTree = null;
+        _workspaceFindings = const [];
+        _workspaceError = null;
+        _workspaceLoading = false;
+      });
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _workspaceLoading = true;
+      _workspaceError = null;
+    });
+    try {
+      final read = await widget.workspaceReader(root);
+      if (!mounted || _activeProjectPath != path) return;
+      setState(() {
+        _workspaceTree = read.tree;
+        _workspaceFindings = read.findings;
+        _workspaceLoading = false;
+      });
+    } catch (error) {
+      if (!mounted || _activeProjectPath != path) return;
+      setState(() {
+        _workspaceTree = null;
+        _workspaceFindings = const [];
+        _workspaceLoading = false;
+        // Reading a workspace is a convenience beside the editor, so a broken one
+        // reports itself without costing the project that opened it.
+        _workspaceError = 'Workspace: $error';
+      });
+    }
+  }
+
+  /// Opens one project of the workspace the active project belongs to.
+  ///
+  /// Paths come from the manifest and are relative to it, so they are joined to the
+  /// workspace root here rather than stored absolute: that is what makes a workspace
+  /// movable, and it means the panel can never claim a path the manifest does not.
+  Future<void> _openWorkspaceProject(WorkspaceProjectItem item) async {
+    final tree = _workspaceTree;
+    if (tree == null) return;
+    final separator = Platform.pathSeparator;
+    final path = '${tree.root}$separator${item.path.replaceAll('/', separator)}';
+    if (path == _activeProjectPath) {
+      _select(AppDestination.editorPreview);
+      return;
+    }
+    await _openProjectPath(path);
+  }
+
   Future<void> _restoreSession() async {
     if (_sessionRestoreAttempted) return;
     _sessionRestoreAttempted = true;
@@ -1168,6 +1258,11 @@ class _AppShellState extends State<AppShell> {
           : null,
     ),
     AppDestination.projects => ProjectsScreen(
+      workspace: _workspaceTree,
+      workspaceLoading: _workspaceLoading,
+      workspaceError: _workspaceError,
+      workspaceFindings: _workspaceFindings,
+      onOpenWorkspaceProject: _openWorkspaceProject,
       project: _activeProject,
       canPickProjects: widget.projectFilePicker.isSupported,
       recentProjects: _recentProjects,
@@ -2846,20 +2941,7 @@ class _AppShellState extends State<AppShell> {
               documentUri: recent.documentUri,
             );
       if (path == null || !mounted) return;
-      if (path == _activeProjectPath) {
-        _openWorkspace();
-        return;
-      }
-      final recovery = await _prepareRecovery(path);
-      if (!recovery.proceed || !mounted) return;
-      var resolvedRecovery = await _resolveRecovery(path, recovery);
-      if (!resolvedRecovery.proceed || !mounted) return;
-      // Opening a project ADDS a tab; it does not close the one in front. That is
-      // the difference between a workspace and a single-document window, and it is
-      // why the current project is left alone here — its session, playhead and
-      // unsaved changes stay exactly as they were.
-      final session = await widget.projectGateway.openProject(path);
-      await _startProject(session, path, notice: resolvedRecovery.notice);
+      await _openProjectPath(path);
     } on ProjectGatewayException catch (error) {
       _showProjectError(error);
     } on ProjectSafStorageException catch (error) {
@@ -2869,6 +2951,28 @@ class _AppShellState extends State<AppShell> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// Opens a project at a known path, with the same recovery the picker path runs.
+  ///
+  /// Shared with the workspace panel, which knows a path from the manifest and must
+  /// not get a lighter version of opening: a crash-recovered project opened from a
+  /// series needs the same repair it would get from the file dialog.
+  Future<void> _openProjectPath(String path) async {
+    if (path == _activeProjectPath) {
+      _openWorkspace();
+      return;
+    }
+    final recovery = await _prepareRecovery(path);
+    if (!recovery.proceed || !mounted) return;
+    final resolvedRecovery = await _resolveRecovery(path, recovery);
+    if (!resolvedRecovery.proceed || !mounted) return;
+    // Opening a project ADDS a tab; it does not close the one in front. That is
+    // the difference between a workspace and a single-document window, and it is
+    // why the current project is left alone here — its session, playhead and
+    // unsaved changes stay exactly as they were.
+    final session = await widget.projectGateway.openProject(path);
+    await _startProject(session, path, notice: resolvedRecovery.notice);
   }
 
   bool _checkFileLifecycleAvailable() {
@@ -3112,6 +3216,9 @@ class _AppShellState extends State<AppShell> {
       _projectNotice = notice;
       _destination = AppDestination.editorPreview;
     });
+    // A project inside a series brings its series: the workspace is read from the
+    // project's own path, so nobody has to point at the folder again.
+    unawaited(_loadWorkspaceFor(path));
     try {
       final view = await widget.projectGateway.summary(session);
       if (!mounted ||
@@ -7170,3 +7277,61 @@ String _exportSummary(
       : 'lossless';
   return '${profile.label} · $size · $rate';
 }
+
+/// Reads a workspace through the bridge, the way the product does.
+///
+/// The scan runs after the load and its findings ride along rather than failing the
+/// read: a workspace with one moved project is still a workspace worth drawing, and a
+/// person should see the series they have while being told what is wrong with it.
+///
+/// Top level rather than a member so it can be the default for `AppShell.workspaceReader`
+/// without the shell first needing an instance of itself.
+Future<WorkspaceReadResult> readWorkspaceFromBridge(String root) async {
+  final view = await rust.loadWorkspaceView(root: root);
+  final findings = await rust.scanWorkspaceView(root: root);
+  return WorkspaceReadResult(
+    tree: workspaceTreeOf(view),
+    findings: [for (final finding in findings) finding.message],
+  );
+}
+
+/// Turns the bridge's flat records into the tree the panel draws.
+///
+/// A branch is drawn under the group it belongs to, not under its parent: the manifest
+/// groups projects, and a lineage nesting would hide a branch of a branch behind a
+/// project that may not even be open.
+WorkspaceTree workspaceTreeOf(rust.WorkspaceView view) {
+  final byGroup = <String, List<WorkspaceProjectItem>>{
+    for (final group in view.groups) group.groupId: <WorkspaceProjectItem>[],
+  };
+  for (final project in view.projects) {
+    (byGroup[project.groupId] ??= <WorkspaceProjectItem>[]).add(
+      workspaceItemOf(project),
+    );
+  }
+  return WorkspaceTree(
+    name: view.name,
+    root: view.root,
+    groups: [
+      for (final group in view.groups)
+        WorkspaceGroupItem(
+          groupId: group.groupId,
+          name: group.name,
+          path: group.path,
+          tags: group.tags,
+          projects: byGroup[group.groupId] ?? const [],
+        ),
+    ],
+    loose: [for (final project in view.looseProjects) workspaceItemOf(project)],
+  );
+}
+
+WorkspaceProjectItem workspaceItemOf(rust.WorkspaceProjectRecord project) =>
+    WorkspaceProjectItem(
+      projectId: project.projectId,
+      path: project.path,
+      name: WorkspaceProjectItem.fileName(project.path),
+      parentId: project.forkedFrom.isEmpty ? null : project.forkedFrom,
+      forkedAtRevision:
+          project.forkedAtRevision.isEmpty ? null : project.forkedAtRevision,
+    );

@@ -12,6 +12,7 @@ import 'api/performance.dart';
 import 'api/project.dart';
 import 'api/project_animation.dart';
 import 'api/views.dart';
+import 'api/workspace.dart';
 import 'api/workspace_session.dart';
 
 import 'dart:async';
@@ -331,6 +332,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<TrackLevelView> dco_decode_list_track_level_view(dynamic raw);
+
+  @protected
+  List<WorkspaceFindingView> dco_decode_list_workspace_finding_view(
+    dynamic raw,
+  );
+
+  @protected
+  List<WorkspaceGroupRecord> dco_decode_list_workspace_group_record(
+    dynamic raw,
+  );
+
+  @protected
+  List<WorkspaceProjectRecord> dco_decode_list_workspace_project_record(
+    dynamic raw,
+  );
 
   @protected
   LoudnessView dco_decode_loudness_view(dynamic raw);
@@ -681,6 +697,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt dco_decode_usize(dynamic raw);
+
+  @protected
+  WorkspaceFindingView dco_decode_workspace_finding_view(dynamic raw);
+
+  @protected
+  WorkspaceGroupRecord dco_decode_workspace_group_record(dynamic raw);
+
+  @protected
+  WorkspaceProjectRecord dco_decode_workspace_project_record(dynamic raw);
+
+  @protected
+  WorkspaceView dco_decode_workspace_view(dynamic raw);
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
@@ -1041,6 +1069,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<TrackLevelView> sse_decode_list_track_level_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<WorkspaceFindingView> sse_decode_list_workspace_finding_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<WorkspaceGroupRecord> sse_decode_list_workspace_group_record(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<WorkspaceProjectRecord> sse_decode_list_workspace_project_record(
     SseDeserializer deserializer,
   );
 
@@ -1495,6 +1538,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt sse_decode_usize(SseDeserializer deserializer);
 
   @protected
+  WorkspaceFindingView sse_decode_workspace_finding_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  WorkspaceGroupRecord sse_decode_workspace_group_record(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  WorkspaceProjectRecord sse_decode_workspace_project_record(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  WorkspaceView sse_decode_workspace_view(SseDeserializer deserializer);
+
+  @protected
   void sse_encode_AnyhowException(
     AnyhowException self,
     SseSerializer serializer,
@@ -1945,6 +2006,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_track_level_view(
     List<TrackLevelView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_workspace_finding_view(
+    List<WorkspaceFindingView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_workspace_group_record(
+    List<WorkspaceGroupRecord> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_workspace_project_record(
+    List<WorkspaceProjectRecord> self,
     SseSerializer serializer,
   );
 
@@ -2490,6 +2569,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_workspace_finding_view(
+    WorkspaceFindingView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_workspace_group_record(
+    WorkspaceGroupRecord self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_workspace_project_record(
+    WorkspaceProjectRecord self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_workspace_view(WorkspaceView self, SseSerializer serializer);
 }
 
 // Section: wire_class

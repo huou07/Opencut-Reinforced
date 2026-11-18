@@ -74,6 +74,7 @@ export 'src/rust/api/motion_library.dart'
         motionSceneSave;
 export 'src/rust/api/views.dart';
 export 'src/rust/api/project.dart';
+export 'src/rust/api/workspace.dart';
 export 'src/rust/api/workspace_session.dart';
 export 'src/rust/frb_generated.dart' show RustLib;
 

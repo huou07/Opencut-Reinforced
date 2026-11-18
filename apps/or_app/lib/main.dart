@@ -13,6 +13,7 @@ import 'project/rust_project_gateway.dart';
 import 'rust_core_gateway.dart';
 import 'production/editor_settings.dart';
 import 'project/export_capability.dart';
+import 'screens/workspace_panel.dart';
 import 'shell/app_shell.dart';
 import 'shell/session_restore.dart';
 
@@ -110,7 +111,15 @@ class OrApp extends StatelessWidget {
     this.editorSettingsStore,
     this.exportCapabilityCache,
     this.sessionStore,
+    this.workspaceRoot,
+    this.workspaceReader,
   });
+
+  /// Finds the workspace folder a project belongs to. Null uses the real lookup.
+  final String? Function(String projectPath)? workspaceRoot;
+
+  /// Reads a workspace folder. Null uses the bridge.
+  final Future<WorkspaceReadResult> Function(String root)? workspaceReader;
 
   final CoreGateway gateway;
   final ProjectGateway? projectGateway;
@@ -149,6 +158,8 @@ class OrApp extends StatelessWidget {
         editorSettingsStore: editorSettingsStore,
         exportCapabilityCache: exportCapabilityCache,
         sessionStore: sessionStore,
+        workspaceRoot: workspaceRoot ?? workspaceForProjectPath,
+        workspaceReader: workspaceReader ?? readWorkspaceFromBridge,
       ),
     );
   }
