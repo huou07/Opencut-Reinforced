@@ -3495,6 +3495,7 @@ const TIMELINE_ACTIONS: &[&str] = &[
     "import-captions",
     "set-clip-visual",
     "set-clip-audio",
+    "enhance-audio",
     "set-clip-playback",
     "move-clip",
     "move-clips",
@@ -4497,6 +4498,92 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 attached,
                 json,
                 Some(("clip_id", clip_id.to_string())),
+            ))
+        }
+        "enhance-audio" => {
+            let options = Options::parse(
+                action_args,
+                &[
+                    "--project",
+                    "--attach",
+                    "--clip",
+                    "--strength",
+                    "--preset",
+                    "--mains-hz",
+                ],
+                &[],
+                json,
+            )?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let clip_id = parse_clip_id(&required_name(&options, "--clip", json)?, json)?;
+            let (_, track_kind, clip) = find_clip_state(&path, attached, clip_id, json)?;
+            if !matches!(track_kind, TrackKind::Audio | TrackKind::Video) {
+                return Err(CliError::usage(
+                    json,
+                    "audio settings are available for an audio clip or a video clip with media",
+                ));
+            }
+            let strength = match optional_u32(&options, "--strength", json)? {
+                Some(value) if value <= 100 => u8::try_from(value).expect("bounded above"),
+                Some(value) => {
+                    return Err(CliError::usage(
+                        json,
+                        format!("--strength is a percentage 0..=100, not {value}"),
+                    ));
+                }
+                None => 60,
+            };
+            let preset = match optional_name(&options, "--preset", json)? {
+                None => or_core::VoicePreset::Focused,
+                Some(name) => or_core::VoicePreset::parse(&name).ok_or_else(|| {
+                    CliError::usage(
+                        json,
+                        format!(
+                            "--preset must be one of {}",
+                            or_core::VoicePreset::ALL
+                                .iter()
+                                .map(|preset| preset.wire_name())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                    )
+                })?,
+            };
+            let mains_hz = optional_u32(&options, "--mains-hz", json)?
+                .map(|value| u16::try_from(value).unwrap_or(0))
+                .unwrap_or(0);
+            let mut audio = match clip.settings.clone() {
+                ClipSettings::Audio(audio) => audio,
+                ClipSettings::Visual(visual) => visual.audio,
+            };
+            let recipe = or_core::enhance_recipe(preset, strength, mains_hz);
+            or_core::apply_recipe(recipe, &mut audio);
+            let settings = ClipSettings::Audio(audio);
+            // The update command carries the WHOLE clip, not just the field being
+            // changed: `deny_unknown_fields` on its arguments means a payload with
+            // only `settings` is refused as invalid, which is what the first run of
+            // this verb answered. The duration and content are the clip's own, read
+            // just above, so passing them through is a copy rather than a decision.
+            let result = timeline_mutation(
+                &path,
+                attached,
+                "timeline.clip.update",
+                json!({
+                    "clip_id": clip.clip_id,
+                    "timeline_duration": rational_value(clip.timeline_duration),
+                    "content": serde_json::to_value(&clip.content)
+                        .expect("clip content is serializable"),
+                    "settings": serde_json::to_value(&settings)
+                        .expect("clip settings are serializable"),
+                }),
+                json,
+            )?;
+            if json {
+                return Ok(render_timeline_command(&result, attached, json, None));
+            }
+            Ok(format!(
+                "Enhanced {clip_id}: {}",
+                or_core::recipe_summary(recipe)
             ))
         }
         "set-clip-audio" => {

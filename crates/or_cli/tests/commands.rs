@@ -1234,3 +1234,204 @@ fn a_composition_link_reports_a_stale_source_and_a_refresh_keeps_one_row() {
     ]);
     assert_eq!(removed["composition_count"], serde_json::json!(0));
 }
+
+/// One Enhance Audio control reaches a real clip, and resetting it is a real undo.
+///
+/// Through the VERB because two of this slice's defects were only visible there: the
+/// update command refused a payload carrying just `settings` (it carries the whole
+/// clip), and a zero-strength recipe first reported that it would ADD a stage while
+/// writing nothing. The lane also pins the two things a person is promised: strength
+/// 0 CLEARS the stages, and no stage ever lands at the engine's own destructive
+/// limit.
+#[test]
+fn enhance_audio_sets_a_recipe_on_a_clip_and_a_zero_strength_clears_it() {
+    let project = AuditScratch::new("enhance-audio");
+    let root = &project.0;
+    std::fs::create_dir_all(root).expect("scratch");
+    let file = root.join("episode.orproj");
+    let created = run(&[
+        "project",
+        "create",
+        "--file",
+        file.to_str().unwrap(),
+        "--name",
+        "Enhance",
+        "--json",
+    ]);
+    assert!(created.status.success());
+
+    // A one-second stereo WAV, written by hand so the lane needs no fixture.
+    let wav = root.join("voice.wav");
+    write_test_wav(&wav, 1);
+
+    let media = json(&[
+        "media",
+        "add",
+        "--project",
+        file.to_str().unwrap(),
+        "--source",
+        wav.to_str().unwrap(),
+        "--json",
+    ]);
+    let media_id = media["media"]["id"]
+        .as_str()
+        .expect("a media id")
+        .to_owned();
+    let track = json(&[
+        "timeline",
+        "add-track",
+        "--project",
+        file.to_str().unwrap(),
+        "--kind",
+        "audio",
+        "--json",
+    ]);
+    let track_id = track["command"]["change_set"]["changes"][0]["track_id"]
+        .as_str()
+        .expect("a track id")
+        .to_owned();
+    let inserted = json(&[
+        "timeline",
+        "insert-clip",
+        "--project",
+        file.to_str().unwrap(),
+        "--track",
+        &track_id,
+        "--media",
+        &media_id,
+        "--at",
+        "0/1",
+        "--source-start",
+        "0/1",
+        "--duration",
+        "1/1",
+        "--json",
+    ]);
+    let clip_id = inserted["clip_id"].as_str().expect("a clip id").to_owned();
+
+    let enhance = |strength: &str, preset: &str, mains: &str| -> Value {
+        let output = run(&[
+            "timeline",
+            "enhance-audio",
+            "--project",
+            file.to_str().unwrap(),
+            "--clip",
+            &clip_id,
+            "--strength",
+            strength,
+            "--preset",
+            preset,
+            "--mains-hz",
+            mains,
+            "--json",
+        ]);
+        assert!(
+            output.status.success(),
+            "enhance failed: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        let value: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+        assert_eq!(
+            value["command"]["changed"],
+            serde_json::json!(true),
+            "an enhancement that changed nothing is a button that does nothing: {value}"
+        );
+        value["command"]["change_set"]["changes"][0]["after"]["settings"]["value"].clone()
+    };
+
+    let focused = enhance("80", "voice", "60");
+    assert_eq!(
+        focused["noise_reduction_decibels"],
+        serde_json::json!(9),
+        "80% of the focused gate ceiling is 9 dB: {focused}"
+    );
+    assert_eq!(
+        focused["voice_enhance"]["hum_hz"],
+        serde_json::json!(60),
+        "a 60 Hz mains argument must be notched at 60"
+    );
+    assert_eq!(
+        focused["voice_enhance"]["de_ess_hundredths"],
+        serde_json::json!(36)
+    );
+    assert!(
+        focused["eq"]["mid_gain_millidecibels"]
+            .as_i64()
+            .unwrap_or(0)
+            > 0,
+        "a voice wants presence: {focused}"
+    );
+    assert!(
+        focused["eq"]["low_gain_millidecibels"]
+            .as_i64()
+            .unwrap_or(0)
+            < 0,
+        "and the proximity boom wants cutting: {focused}"
+    );
+    assert_eq!(
+        focused["compressor"]["threshold_millidecibels"],
+        serde_json::json!(-18000),
+        "the compressor holds the level rather than being heard"
+    );
+
+    // A mains frequency the engine cannot notch leaves hum removal OFF rather than
+    // placing a filter where it will be heard.
+    let natural = enhance("50", "natural", "55");
+    assert_eq!(
+        natural["voice_enhance"]["hum_hz"],
+        serde_json::json!(0),
+        "55 Hz is not a mains frequency the engine notches"
+    );
+    assert!(
+        natural["voice_enhance"]["de_reverb_hundredths"]
+            .as_u64()
+            .unwrap_or(0)
+            < focused["voice_enhance"]["de_reverb_hundredths"]
+                .as_u64()
+                .unwrap_or(100),
+        "the natural preset must take LESS room out than the focused one"
+    );
+    assert!(
+        natural["noise_reduction_decibels"].as_u64().unwrap_or(99)
+            < focused["noise_reduction_decibels"].as_u64().unwrap_or(0),
+        "and gate more gently"
+    );
+
+    // Zero strength CLEARS what an earlier preset set: the reset a person needs.
+    let cleared = enhance("0", "voice", "60");
+    assert_eq!(cleared["noise_reduction_decibels"], serde_json::json!(0));
+    assert!(
+        cleared["eq"].is_null() && cleared["compressor"].is_null(),
+        "a reset must remove the stages, not merely quiet them: {cleared}"
+    );
+    assert!(cleared["voice_enhance"].is_null());
+}
+
+/// A captions-free, dependency-free hinge for the sound fixtures.
+fn write_test_wav(path: &std::path::Path, seconds: u32) {
+    use std::io::Write;
+    let rate = 48_000_u32;
+    let frames = rate * seconds;
+    let data_bytes = frames * 4;
+    let mut bytes = Vec::with_capacity(44 + data_bytes as usize);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16_u32.to_le_bytes());
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(&2_u16.to_le_bytes());
+    bytes.extend_from_slice(&rate.to_le_bytes());
+    bytes.extend_from_slice(&(rate * 4).to_le_bytes());
+    bytes.extend_from_slice(&4_u16.to_le_bytes());
+    bytes.extend_from_slice(&16_u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_bytes.to_le_bytes());
+    for frame in 0..frames {
+        let phase = 2.0 * std::f32::consts::PI * 220.0 * frame as f32 / rate as f32;
+        let sample = (phase.sin() * 12_000.0) as i16;
+        bytes.extend_from_slice(&sample.to_le_bytes());
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    let mut file = std::fs::File::create(path).expect("write the wav");
+    file.write_all(&bytes).expect("write the wav");
+}

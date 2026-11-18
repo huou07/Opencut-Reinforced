@@ -3,6 +3,7 @@ use serde::Serialize;
 mod application;
 mod asset_catalog;
 mod audio_cleanup;
+mod audio_enhance;
 mod cache;
 mod colour_wheels;
 mod composition_link;
@@ -57,6 +58,7 @@ pub use audio_cleanup::{
     describe_ffmpeg_build, measure_noise_floor, measure_noise_floor_db, percentile,
     window_rms_dbfs,
 };
+pub use audio_enhance::{EnhanceRecipe, VoicePreset, apply_recipe, enhance_recipe, recipe_summary};
 pub use cache::{
     CACHE_INDEX_SCHEMA_VERSION, CACHE_SCHEMA_VERSION, CacheArtifactKind, CacheError, CacheKey,
     CacheKeyParseError, CacheStore, CacheStoreConfig, CacheStoreConfigError, ParametersFingerprint,
