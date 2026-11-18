@@ -120,7 +120,9 @@ class RustProjectGateway implements ProjectGateway {
   }
 
   @override
-  Future<ProjectPreviewState> previewResetMeters(ProjectSessionHandle session) async {
+  Future<ProjectPreviewState> previewResetMeters(
+    ProjectSessionHandle session,
+  ) async {
     return _preview(await _host(session).previewResetMeters());
   }
 
@@ -2299,6 +2301,12 @@ class RustProjectGateway implements ProjectGateway {
       deEssHundredths: settings.voiceEnhance?.deEssHundredths ?? 0,
       deReverbHundredths: settings.voiceEnhance?.deReverbHundredths ?? 0,
       updateVoiceEnhance: true,
+      reverbPresent: settings.reverb != null,
+      reverbDecayMilliseconds: settings.reverb?.decayMilliseconds ?? 1200,
+      reverbMixHundredths: settings.reverb?.mixHundredths ?? 0,
+      reverbSizeHundredths: settings.reverb?.sizeHundredths ?? 5000,
+      reverbDampingHundredths: settings.reverb?.dampingHundredths ?? 4000,
+      updateReverb: true,
     );
   }
 
@@ -2352,6 +2360,14 @@ class RustProjectGateway implements ProjectGateway {
             humHz: settings.humHz,
             deEssHundredths: settings.deEssHundredths,
             deReverbHundredths: settings.deReverbHundredths,
+          )
+        : null,
+    reverb: settings.reverbPresent
+        ? ProjectTimelineReverb(
+            decayMilliseconds: settings.reverbDecayMilliseconds,
+            mixHundredths: settings.reverbMixHundredths,
+            sizeHundredths: settings.reverbSizeHundredths,
+            dampingHundredths: settings.reverbDampingHundredths,
           )
         : null,
   );

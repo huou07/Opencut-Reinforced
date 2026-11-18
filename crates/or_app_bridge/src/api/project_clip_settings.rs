@@ -701,6 +701,19 @@ fn audio_stages(
     } else {
         existing.voice_enhance
     };
+    let reverb = if view.update_reverb {
+        // A mix of zero is no room: storing one would make a clip pay for twelve
+        // delay lines that add silence.
+        let candidate = or_core::ReverbSettings {
+            decay_milliseconds: view.reverb_decay_milliseconds,
+            mix_hundredths: view.reverb_mix_hundredths,
+            size_hundredths: view.reverb_size_hundredths,
+            damping_hundredths: view.reverb_damping_hundredths,
+        };
+        (view.reverb_present && !candidate.is_silent()).then_some(candidate)
+    } else {
+        existing.reverb
+    };
     AudioSettings {
         eq,
         compressor,
@@ -708,6 +721,7 @@ fn audio_stages(
         gain_automation,
         pan_automation,
         voice_enhance,
+        reverb,
         ..existing
     }
 }

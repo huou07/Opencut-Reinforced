@@ -3004,6 +3004,24 @@ pub(crate) fn audio_settings_view(settings: AudioSettings) -> ProjectTimelineAud
             .unwrap_or(or_core::VoiceEnhanceSettings::NONE)
             .de_reverb_hundredths,
         update_voice_enhance: false,
+        reverb_present: settings.reverb.is_some(),
+        reverb_decay_milliseconds: settings
+            .reverb
+            .unwrap_or(or_core::ReverbSettings::DEFAULT)
+            .decay_milliseconds,
+        reverb_mix_hundredths: settings
+            .reverb
+            .unwrap_or(or_core::ReverbSettings::DEFAULT)
+            .mix_hundredths,
+        reverb_size_hundredths: settings
+            .reverb
+            .unwrap_or(or_core::ReverbSettings::DEFAULT)
+            .size_hundredths,
+        reverb_damping_hundredths: settings
+            .reverb
+            .unwrap_or(or_core::ReverbSettings::DEFAULT)
+            .damping_hundredths,
+        update_reverb: false,
         compressor_present: settings.compressor.is_some(),
         compressor_threshold_millidecibels: compressor.threshold_millidecibels,
         compressor_ratio_hundredths: compressor.ratio_hundredths,

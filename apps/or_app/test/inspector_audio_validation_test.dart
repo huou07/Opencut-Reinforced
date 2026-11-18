@@ -3,6 +3,8 @@ import 'package:or_app/project/project_gateway.dart';
 import 'package:or_app/screens/inspector_audio_validation.dart';
 
 void main() {
+  group('reverb round trip', reverbRoundTripTests);
+
   test('valid texts become a command payload', () {
     final settings = audioSettingsFromTexts(
       gain: '-6.5',
@@ -131,10 +133,7 @@ void main() {
 
   test('a voice enhancement states what each engaged stage does', () {
     expect(const ProjectTimelineVoiceEnhance().isNone, isTrue);
-    expect(
-      const ProjectTimelineVoiceEnhance(humHz: 50).summary,
-      'hum 50 Hz',
-    );
+    expect(const ProjectTimelineVoiceEnhance(humHz: 50).summary, 'hum 50 Hz');
     expect(
       const ProjectTimelineVoiceEnhance(
         humHz: 60,
@@ -156,5 +155,79 @@ void main() {
     expect(raised.humHz, 50);
     expect(raised.deEssHundredths, 90);
     expect(raised.deReverbHundredths, 30);
+  });
+}
+
+/// A room survives the panel's round trip, and an off room stores nothing.
+///
+/// The same two promises the voice enhancement makes, for the same reason: the panel
+/// states a value and that statement IS the write, so a null has to mean "the clip is
+/// dry" rather than "the clip has a room at 0 % mix".
+void reverbRoundTripTests() {
+  test('a room survives the panel round trip', () {
+    const reverb = ProjectTimelineReverb(
+      decayMilliseconds: 1800,
+      mixHundredths: 3500,
+      sizeHundredths: 7000,
+      dampingHundredths: 5000,
+    );
+    final settings = audioSettingsFromTexts(
+      gain: '0',
+      pan: '0',
+      fadeIn: '0',
+      fadeOut: '0',
+      reduction: '0',
+      reverb: reverb,
+    );
+    expect(settings, isNotNull);
+    expect(settings!.reverb?.decayMilliseconds, 1800);
+    expect(settings.reverb?.mixHundredths, 3500);
+    expect(settings.reverb?.sizeHundredths, 7000);
+    expect(settings.reverb?.dampingHundredths, 5000);
+  });
+
+  test('a room that is off is stored as nothing', () {
+    final settings = audioSettingsFromTexts(
+      gain: '0',
+      pan: '0',
+      fadeIn: '0',
+      fadeOut: '0',
+      reduction: '0',
+    );
+    expect(settings, isNotNull);
+    expect(
+      settings!.reverb,
+      isNull,
+      reason: 'a clip nobody gave a room to must stay dry',
+    );
+  });
+
+  test('a room states what it does rather than naming a preset', () {
+    const reverb = ProjectTimelineReverb(
+      decayMilliseconds: 1500,
+      mixHundredths: 2500,
+      sizeHundredths: 6000,
+    );
+    expect(reverb.summary, 'decay 1.5s · mix 25% · size 60%');
+    expect(
+      const ProjectTimelineReverb(mixHundredths: 0).summary,
+      'dry',
+      reason:
+          'a silent room must say so rather than reporting 0 % of everything',
+    );
+  });
+
+  test('copying a room leaves the fields it did not name alone', () {
+    const reverb = ProjectTimelineReverb(
+      decayMilliseconds: 1200,
+      mixHundredths: 2000,
+      sizeHundredths: 5000,
+      dampingHundredths: 4000,
+    );
+    final changed = reverb.copyWith(mixHundredths: 6000);
+    expect(changed.mixHundredths, 6000);
+    expect(changed.decayMilliseconds, 1200);
+    expect(changed.sizeHundredths, 5000);
+    expect(changed.dampingHundredths, 4000);
   });
 }

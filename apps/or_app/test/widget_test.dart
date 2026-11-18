@@ -5396,6 +5396,126 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the room section reaches the clip only when it is switched on', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final clip = ProjectTimelineClip(
+      clipId: 'room-clip',
+      mediaId: 'room-media',
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'room-track',
+          kind: ProjectTimelineTrackKind.audio,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'room-track': [clip],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/room.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Room section');
+
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-room-clip')));
+    await tester.pumpAndSettle();
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+
+    // A clip nobody gave a room to stays dry: applying without touching the section
+    // must not invent one.
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('inspector-audio-apply')),
+      120,
+      scrollable: scrollable,
+    );
+    await tester.tap(find.byKey(const ValueKey('inspector-audio-apply')));
+    await tester.pumpAndSettle();
+    expect(gateway.updateAudioSettingsCalls, 1);
+    expect(
+      gateway.lastAudioSettings?.reverb,
+      isNull,
+      reason: 'an untouched room section must leave the clip dry',
+    );
+
+    // Switching the section on states a room; applying writes exactly what the
+    // panel shows.
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('inspector-reverb-toggle')),
+      120,
+      scrollable: scrollable,
+    );
+    expect(
+      find.text('ROOM'),
+      findsOneWidget,
+      reason: 'the section must be discoverable in the audio block',
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('inspector-reverb-toggle')),
+    );
+    await tester.pumpAndSettle();
+    final toggle = find.byKey(const ValueKey('inspector-reverb-toggle'));
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    // The control keys follow the house convention for inspector sliders
+    // (`inspector-<field>`, field names with underscores), which is why this is
+    // `reverb_mix` and not `reverb-mix`.
+    expect(
+      find.byKey(const ValueKey('inspector-reverb_mix')),
+      findsOneWidget,
+      reason: 'switching the room on must reveal its controls',
+    );
+    await tester.tap(find.byKey(const ValueKey('inspector-audio-apply')));
+    await tester.pumpAndSettle();
+    expect(gateway.updateAudioSettingsCalls, 2);
+    final room = gateway.lastAudioSettings?.reverb;
+    expect(room, isNotNull, reason: 'an engaged room must reach the clip');
+    expect(room!.mixHundredths, greaterThan(0));
+    expect(room.decayMilliseconds, greaterThan(0));
+
+    // And switching it off again clears it rather than storing a silent room.
+    // The list builds rows lazily and the section is above the Apply button the
+    // previous step scrolled to, so it has to be scrolled back into existence
+    // before it can be tapped — a finder for an unbuilt row matches nothing.
+    // Rebuilding the panel after Apply reset the scroll to the top, where the
+    // audio block is below the fold again: the section has to be found by
+    // scrolling DOWN, the same direction the first pass used.
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-reverb-toggle'),
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('inspector-reverb-toggle')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('inspector-reverb-toggle')));
+    await tester.pumpAndSettle();
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-audio-apply'),
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('inspector-audio-apply')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('inspector-audio-apply')));
+    await tester.pumpAndSettle();
+    expect(gateway.updateAudioSettingsCalls, 3);
+    expect(gateway.lastAudioSettings?.reverb, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('audio inspector writes gain, pan, and exact fades', (
     tester,
   ) async {

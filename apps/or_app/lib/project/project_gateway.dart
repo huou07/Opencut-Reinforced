@@ -279,10 +279,10 @@ class ProjectPreviewScopes {
   bool get isEmpty => pixels == 0;
 
   /// The luma level under a waveform column, as 0..1 of the band range.
-  int bandAt(int column, int band) =>
-      waveform[column * waveformBands + band];
+  int bandAt(int column, int band) => waveform[column * waveformBands + band];
 
-  int cellAt(int column, int row) => vectorscope[row * vectorscopeSize + column];
+  int cellAt(int column, int row) =>
+      vectorscope[row * vectorscopeSize + column];
 }
 
 class ProjectSequenceCanvas {
@@ -788,7 +788,8 @@ class ProjectTrackEffect {
       other.bypassed == bypassed;
 
   @override
-  int get hashCode => Object.hash(id, amountMilli, radiusMilli, levels, bypassed);
+  int get hashCode =>
+      Object.hash(id, amountMilli, radiusMilli, levels, bypassed);
 }
 
 class ProjectTimelineTrackState {
@@ -1179,24 +1180,34 @@ class ProjectTimelineVisualSettings {
   /// Colour levels per channel; 64 is the identity (everything is a level).
   final int posterizeLevels;
   final int hueRotateDegreesMilli;
+
   /// How far a motion-blur streak reaches, in milli-pixels of the composition.
   final int motionBlurDistanceMilli;
+
   /// Which way the streak runs, in milli-degrees clockwise from the right.
   final int motionBlurAngleMilliDegrees;
+
   /// How far a spin blur sweeps its arc, in milli-degrees.
   final int spinBlurSweepMilliDegrees;
+
   /// How far a zoom blur reaches toward the centre, in basis points.
   final int zoomBlurAmountBasisPoints;
+
   /// How far a glow spreads, in milli-pixels of the composition.
   final int glowRadiusMilli;
+
   /// How much of the glow is added back, in basis points.
   final int glowAmountBasisPoints;
+
   /// How strong the film grain is, in basis points of full scale.
   final int grainAmountBasisPoints;
+
   /// How coarse the grain is, in hundredths of the seed step.
   final int grainSizeHundredths;
+
   /// How far the shadows are lifted, in basis points of a gamma change.
   final int shadowLiftBasisPoints;
+
   /// How far the highlights are rolled off, in basis points of full recovery.
   final int highlightRecoverBasisPoints;
 
@@ -1401,10 +1412,8 @@ class ProjectTimelineChromaKey {
     red: red ?? this.red,
     green: green ?? this.green,
     blue: blue ?? this.blue,
-    similarityBasisPoints:
-        similarityBasisPoints ?? this.similarityBasisPoints,
-    smoothnessBasisPoints:
-        smoothnessBasisPoints ?? this.smoothnessBasisPoints,
+    similarityBasisPoints: similarityBasisPoints ?? this.similarityBasisPoints,
+    smoothnessBasisPoints: smoothnessBasisPoints ?? this.smoothnessBasisPoints,
     spillBasisPoints: spillBasisPoints ?? this.spillBasisPoints,
   );
 
@@ -1633,6 +1642,7 @@ class ProjectTimelineAudioSettings {
     this.panCurve = '',
     this.updatePanCurve = false,
     this.voiceEnhance,
+    this.reverb,
   });
 
   static final identity = ProjectTimelineAudioSettings(
@@ -1661,8 +1671,10 @@ class ProjectTimelineAudioSettings {
   /// Whether an update writes the EQ. A command that moves a fader leaves it.
   final bool updateEq;
   final bool updateCompressor;
+
   /// A delay line with feedback, or null for a dry signal.
   final ProjectTimelineEcho? echo;
+
   /// Whether this write states the echo, so a fader move cannot clear it.
   final bool updateEcho;
 
@@ -1686,6 +1698,13 @@ class ProjectTimelineAudioSettings {
   /// it IS the write. Clearing it is `copyWith(clearVoiceEnhance: true)`.
   final ProjectTimelineVoiceEnhance? voiceEnhance;
 
+  /// The room this clip sounds like it was recorded in, or null for dry.
+  ///
+  /// Same rule as [voiceEnhance]: stating a room IS the write, and clearing it is
+  /// `copyWith(clearReverb: true)`. A mix of zero is no room at all, so switching
+  /// the section off stores nothing.
+  final ProjectTimelineReverb? reverb;
+
   ProjectTimelineAudioSettings copyWith({
     int? gainMilliDecibels,
     int? panBasisPoints,
@@ -1706,6 +1725,8 @@ class ProjectTimelineAudioSettings {
     bool clearPanCurve = false,
     ProjectTimelineVoiceEnhance? voiceEnhance,
     bool clearVoiceEnhance = false,
+    ProjectTimelineReverb? reverb,
+    bool clearReverb = false,
   }) => ProjectTimelineAudioSettings(
     gainMilliDecibels: gainMilliDecibels ?? this.gainMilliDecibels,
     panBasisPoints: panBasisPoints ?? this.panBasisPoints,
@@ -1719,12 +1740,63 @@ class ProjectTimelineAudioSettings {
     updateCompressor: updateCompressor || compressor != null || clearCompressor,
     echo: clearEcho ? null : (echo ?? this.echo),
     updateEcho: updateEcho || echo != null || clearEcho,
-    gainCurvePresent: clearGainCurve ? false : (gainCurvePresent ?? this.gainCurvePresent),
+    gainCurvePresent: clearGainCurve
+        ? false
+        : (gainCurvePresent ?? this.gainCurvePresent),
     gainCurve: clearGainCurve ? '' : (gainCurve ?? this.gainCurve),
     updateGainCurve: updateGainCurve || gainCurve != null || clearGainCurve,
-    panCurvePresent: clearPanCurve ? false : (panCurvePresent ?? this.panCurvePresent),
+    panCurvePresent: clearPanCurve
+        ? false
+        : (panCurvePresent ?? this.panCurvePresent),
     panCurve: clearPanCurve ? '' : (panCurve ?? this.panCurve),
     updatePanCurve: updatePanCurve || panCurve != null || clearPanCurve,
+    voiceEnhance: clearVoiceEnhance
+        ? null
+        : (voiceEnhance ?? this.voiceEnhance),
+    reverb: clearReverb ? null : (reverb ?? this.reverb),
+  );
+}
+
+/// A room: a decay time, how much of it is mixed in, its size and its damping.
+///
+/// The four values are what a person can reason about, which is why the panel
+/// offers them instead of a preset list: "Cathedral" says nothing about what it
+/// does to dialogue, while "decay 1.8 s, size 60 %" does.
+class ProjectTimelineReverb {
+  const ProjectTimelineReverb({
+    this.decayMilliseconds = 1200,
+    this.mixHundredths = 2000,
+    this.sizeHundredths = 5000,
+    this.dampingHundredths = 4000,
+  });
+
+  /// How long the tail takes to fall by 60 dB.
+  final int decayMilliseconds;
+  final int mixHundredths;
+  final int sizeHundredths;
+  final int dampingHundredths;
+
+  /// True when the room adds nothing, which is stored as no room at all.
+  bool get isSilent => mixHundredths == 0;
+
+  /// A one-line statement for the panel and for a tooltip.
+  String get summary {
+    if (isSilent) return 'dry';
+    final seconds = (decayMilliseconds / 1000).toStringAsFixed(1);
+    return 'decay ${seconds}s · mix ${mixHundredths ~/ 100}% · '
+        'size ${sizeHundredths ~/ 100}%';
+  }
+
+  ProjectTimelineReverb copyWith({
+    int? decayMilliseconds,
+    int? mixHundredths,
+    int? sizeHundredths,
+    int? dampingHundredths,
+  }) => ProjectTimelineReverb(
+    decayMilliseconds: decayMilliseconds ?? this.decayMilliseconds,
+    mixHundredths: mixHundredths ?? this.mixHundredths,
+    sizeHundredths: sizeHundredths ?? this.sizeHundredths,
+    dampingHundredths: dampingHundredths ?? this.dampingHundredths,
   );
 }
 
@@ -2149,6 +2221,7 @@ abstract interface class ProjectGateway {
     ProjectSessionHandle session,
     ProjectRationalTime position,
   );
+
   /// Forgets every track's held level.
   ///
   /// A hold is what a person acts on: they see a track clipping, lower the

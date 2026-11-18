@@ -102,7 +102,37 @@ person can reach it. Proven red by removing the stage from `ClipDsp`:
 - **Named buses and routing.** Reverb and echo are per-clip stages, not shared sends:
   two clips cannot feed one room, so a scene cannot sound like one space.
 - **Chorus and pitch.** Neither exists.
-- **A reverb UI.** The CLI writes it and the renderer plays it; the inspector has an
-  EQ, compressor, echo and voice section and does not yet have this one.
 - **An impulse-response mode.** The model is algorithmic; a convolution reverb would
   need IR files and a licence for each.
+
+## The room reached the inspector
+
+The DSP and the CLI shipped first, which is the order that keeps a claim honest but
+not the order a person can use. The same vertical slice is now closed through the
+surface a person actually touches:
+
+- **Bridge view.** `ProjectTimelineAudioSettingsView` carries `reverb_present`,
+  `reverb_decay_milliseconds`, `reverb_mix_hundredths`, `reverb_size_hundredths`,
+  `reverb_damping_hundredths` and `update_reverb`. The presence flag exists for the
+  same reason the voice one does: every field below it has a default, so reading them
+  without it cannot tell "dry" from "a room at 0 %".
+- **Panel.** A `ROOM` section after `VOICE ENHANCE`, keyed
+  `inspector-reverb-toggle`, `inspector-reverb_mix`, `inspector-reverb_decay`,
+  `inspector-reverb_size`, `inspector-reverb_damping`. Switching it on states
+  `ProjectTimelineReverb()` — a small room at 20 % — because a panel that opened with
+  a hall engaged would change how a project sounds before anyone asked. Switching it
+  off stores nothing.
+- **The controls are labelled in the units they mean.** The decay slider runs to
+  10 000 ms in 500 ms steps and reads `1.5s`; the other three run to 100 % and read
+  percent. One slider shape, two scales, so a hundredths value cannot be sent through
+  a millisecond range by mistake.
+- **Lanes.** Four Dart round-trip lanes (`reverb round trip` group) and one widget
+  lane, `the room section reaches the clip only when it is switched on`, which applies
+  three times: untouched → the clip stays dry, toggled on → the clip carries a room,
+  toggled off → the clip is dry again. Proven red by dropping `reverb: _reverb,` from
+  the panel's write path, which failed with `an engaged room must reach the clip`.
+
+A test-writing note worth keeping: the inspector's key convention is
+`inspector-<field>` with UNDERSCORES inside a field name, and the lane first looked
+for `inspector-reverb-mix`. The finder returned nothing and the failure read like a
+missing control rather than a wrong key — the panel was correct the whole time.

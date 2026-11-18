@@ -889,6 +889,16 @@ pub struct ProjectTimelineAudioSettingsView {
     pub de_ess_hundredths: u8,
     pub de_reverb_hundredths: u8,
     pub update_voice_enhance: bool,
+    /// Whether the clip carries a room. Like `voice_enhance_present`, this flag
+    /// distinguishes "dry" from "reverb engaged at 0 % mix", which the four fields
+    /// below cannot do on their own because they all have defaults.
+    pub reverb_present: bool,
+    /// The tail's decay time in milliseconds.
+    pub reverb_decay_milliseconds: u16,
+    pub reverb_mix_hundredths: u16,
+    pub reverb_size_hundredths: u16,
+    pub reverb_damping_hundredths: u16,
+    pub update_reverb: bool,
 }
 
 #[derive(Clone, Debug)]

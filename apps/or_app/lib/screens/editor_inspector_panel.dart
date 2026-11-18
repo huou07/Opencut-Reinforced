@@ -250,6 +250,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   };
   bool _loading = false;
   bool _saving = false;
+
   /// Whether the panel is in the middle of something, and an edit would race it.
   ///
   /// A getter rather than a field. It used to be a field whose only assignments
@@ -264,6 +265,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   String? _error;
   int _loadGeneration = 0;
   final Set<ProjectTimelineEffectKind> _modifiedEffects = {};
+
   /// The catalogue, so a browser pick can read the value it applies at instead
   /// of the panel inventing one.
   List<rust.EffectCatalogEntryView> _catalog = const [];
@@ -272,10 +274,9 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     if (_catalog.isNotEmpty) return;
     try {
       final entries = await rust.listEffects(query: '');
-      final ProjectLutHandle? luts =
-          widget.session is ProjectLutHandle
-              ? widget.session! as ProjectLutHandle
-              : null;
+      final ProjectLutHandle? luts = widget.session is ProjectLutHandle
+          ? widget.session! as ProjectLutHandle
+          : null;
       if (luts != null) {
         final names = await luts.listLuts();
         if (mounted) {
@@ -293,34 +294,41 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       // take the inspector down with it.
     }
   }
+
   /// The bypass mask the inspector will write, and whether it changed. The
   /// mask mirrors the clip's own so a toggle keeps every other entry's state.
   int _bypassedEffects = 0;
   bool _updateEffectBypass = false;
+
   /// The clip's effect stack in evaluation order, as the bridge reports it. A
   /// bypass mask is an index into this, so the inspector cannot offer a toggle
   /// without it.
   List<int> _effectStack = const [];
+
   /// Whether this apply writes the whole effect stack, which a reorder or a
   /// removal needs because the per-kind values cannot express either.
   bool _updateEffectStack = false;
+
   /// The EQ and compressor the panel will write, or null for none. Kept as
   /// whole values so a field the panel does not show cannot be reset by a
   /// field it does.
   ProjectTimelineEq? _eq;
   ProjectTimelineCompressor? _compressor;
   ProjectTimelineEcho? _echo;
+
   /// The clip's voice enhancement, or null for none. Nullable rather than
   /// defaulted for the same reason the echo is: "off" and "on at 0%" are
   /// different states on disk, and storing an all-zero stage would make every
   /// clip pay for four notches that change nothing.
   ProjectTimelineVoiceEnhance? _voiceEnhance;
+  ProjectTimelineReverb? _reverb;
   final Map<String, TextEditingController> _echoFields = {};
   final Set<String> _echoEditing = {};
   List<AutomationPoint> _gainCurve = const [];
   List<AutomationPoint> _panCurve = const [];
   final Map<String, TextEditingController> _eqFields = {};
   final Map<String, TextEditingController> _compressorFields = {};
+
   /// The fields the person typed into. A field that was not touched follows the
   /// model, so toggling a stage off and on shows its values again instead of
   /// whatever was last typed.
@@ -328,23 +336,29 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   final Set<String> _compressorEditing = {};
   bool _updateTransitionIn = false;
   bool _updateTransitionOut = false;
+
   /// The mode the inspector will write. It starts as whatever the clip holds,
   /// so a cosmetic edit elsewhere never silently resets it.
   ProjectTimelineBlend _blend = ProjectTimelineBlend.normal;
+
   /// The mask the inspector will write, or null for none. Kept as a whole value
   /// so every field of it is written in the one command.
   ProjectTimelineMask? _mask;
+
   /// The chroma key the inspector will write, or null for none.
   ProjectTimelineChromaKey? _chromaKey;
+
   /// The curve set as text, the same form the engine stores. Empty means the
   /// identity, which is also how a project says it never graded.
   String _curveMaster = '';
   String _curveRed = '';
   String _curveGreen = '';
   String _curveBlue = '';
+
   /// Whether the next apply writes the curve set. A panel that only moved a crop
   /// must not blank a grade it never mentioned.
   bool _updateCurves = false;
+
   /// Whether this clip grades what is beneath it. Reset to the clip's own value
   /// whenever the selection changes, because it is a property of the layer and
   /// not a control a person drags.
@@ -365,6 +379,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     'midtones': 0,
     'highlights': 0,
   };
+
   /// Whether the next apply writes the wheels.
   bool _updateWheels = false;
 
@@ -374,6 +389,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   String _lutName = '';
   double _lutPercent = 100;
   bool _updateLut = false;
+
   /// The tables this project's folder holds, for the chooser.
   final List<String> _lutNames = [];
 
@@ -489,9 +505,9 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// that is not on disk; then it goes through the same apply path as a typed
   /// value, so what it writes is what the panel would have written.
   Future<void> _applyPreset(String name) async {
-    final preset = await rust
-        .listEffectPresets()
-        .then((presets) => presets.where((preset) => preset.name == name).firstOrNull);
+    final preset = await rust.listEffectPresets().then(
+      (presets) => presets.where((preset) => preset.name == name).firstOrNull,
+    );
     if (preset == null) {
       setState(() => _error = 'That saved look is no longer there.');
       return;
@@ -519,8 +535,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     // carries. Flagging without filling it empties the stack.
     _effectStack = [
       for (final entry in preset.effects)
-        if (_effectForCatalogId(entry.id) case final effect?)
-          effect.index + 1,
+        if (_effectForCatalogId(entry.id) case final effect?) effect.index + 1,
     ];
     var bypassed = 0;
     for (var index = 0; index < preset.effects.length; index += 1) {
@@ -621,7 +636,10 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         _setFieldText('shadow_lift', _percentText(amountMilli));
         _setFieldText('highlight_recover', _percentText(radiusMilli));
       case 'spin_blur':
-        _setFieldText('spin_blur_sweep', _plainNumber((amountMilli ?? 0) / 1000));
+        _setFieldText(
+          'spin_blur_sweep',
+          _plainNumber((amountMilli ?? 0) / 1000),
+        );
       case 'zoom_blur':
         _setFieldText('zoom_blur_amount', _percentText(amountMilli));
       case 'motion_blur':
@@ -671,7 +689,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   };
 
   /// The numeric field labels are percentages, so a milli value becomes text.
-  String _percentText(int? milli) => milli == null ? '0' : _plainNumber(milli / 10);
+  String _percentText(int? milli) =>
+      milli == null ? '0' : _plainNumber(milli / 10);
 
   /// Applies whatever the fields currently say, through the same validation and
   /// the same command the Apply button takes.
@@ -682,8 +701,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     final settings = _readSettings();
     if (settings == null) {
       setState(
-        () => _error =
-            'Enter values within the supported ranges. Percentages may use decimals.',
+        () => _error = 'Enter values within the supported ranges. Percentages may use decimals.',
       );
       return;
     }
@@ -831,7 +849,9 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _fields['blur']!.text = _pixelsLabel(settings.gaussianBlurRadiusMilli);
     _fields['exposure']!.text = (settings.exposureStopsMilli / 1000)
         .toStringAsFixed(2);
-    _fields['temperature']!.text = _percentLabel(settings.temperatureAmountMilli);
+    _fields['temperature']!.text = _percentLabel(
+      settings.temperatureAmountMilli,
+    );
     _fields['tint']!.text = _percentLabel(settings.tintAmountMilli);
     _fields['vibrance']!.text = _percentLabel(settings.vibranceAmountMilli);
     _fields['vignette']!.text = _percentLabel(settings.vignetteAmountMilli);
@@ -946,6 +966,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _compressor = settings.compressor;
     _echo = settings.echo;
     _voiceEnhance = settings.voiceEnhance;
+    _reverb = settings.reverb;
     _gainCurve = parseAutomationPoints(settings.gainCurve);
     _panCurve = parseAutomationPoints(settings.panCurve);
     _audioFields['gain_db']!.text = (settings.gainMilliDecibels / 1000)
@@ -1230,8 +1251,12 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   ProjectTimelineChromaKey? _readChromaKey() {
     final current = _chromaKey;
     if (current == null) return null;
-    final similarity = _basisPercentToBasisPoints(_fields['key_similarity']!.text);
-    final smoothness = _basisPercentToBasisPoints(_fields['key_smoothness']!.text);
+    final similarity = _basisPercentToBasisPoints(
+      _fields['key_similarity']!.text,
+    );
+    final smoothness = _basisPercentToBasisPoints(
+      _fields['key_smoothness']!.text,
+    );
     final spill = _basisPercentToBasisPoints(_fields['key_spill']!.text);
     if (similarity == null || smoothness == null || spill == null) return null;
     return current.copyWith(
@@ -1265,9 +1290,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         _fields['key_smoothness']!.text = _basisPercentLabel(
           next.smoothnessBasisPoints,
         );
-        _fields['key_spill']!.text = _basisPercentLabel(
-          next.spillBasisPoints,
-        );
+        _fields['key_spill']!.text = _basisPercentLabel(next.spillBasisPoints);
       }
     }),
   );
@@ -1290,9 +1313,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       backgroundColor: OrColors.backgroundRaised,
       selectedColor: OrColors.surfaceSelected,
-      side: BorderSide(
-        color: selected ? OrColors.selection : OrColors.border,
-      ),
+      side: BorderSide(color: selected ? OrColors.selection : OrColors.border),
       onSelected: (_) => setState(() {
         if (shape == null) {
           _mask = null;
@@ -1326,7 +1347,10 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     children: [
       const Text(
         'Invert',
-        style: TextStyle(color: OrColors.textSecondary, fontSize: OrType.tinySize),
+        style: TextStyle(
+          color: OrColors.textSecondary,
+          fontSize: OrType.tinySize,
+        ),
       ),
       const SizedBox(width: OrSpacing.x1),
       Switch(
@@ -1352,6 +1376,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     compressor: _compressor,
     echo: _echo,
     voiceEnhance: _voiceEnhance,
+    reverb: _reverb,
     gainCurve: formatAutomationPoints(_gainCurve),
     panCurve: formatAutomationPoints(_panCurve),
   );
@@ -1454,12 +1479,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     ProjectReadModel project,
     String trackId,
     String clipId,
-    Future<ProjectReadModel?> Function(
-      ProjectReadModel,
-      String,
-      String,
-      bool,
-    )
+    Future<ProjectReadModel?> Function(ProjectReadModel, String, String, bool)
     onSet,
     bool reversed,
   ) async {
@@ -1709,7 +1729,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
 
   Widget _wheel(String zone, String label) {
     final handle = _wheelAxes[zone] ?? Offset.zero;
-    final enabled = !widget.busy && !_saving && !_loading && !widget.trackLocked;
+    final enabled =
+        !widget.busy && !_saving && !_loading && !widget.trackLocked;
     final amber = _wheelAxis(zone, 0);
     final magenta = _wheelAxis(zone, 1);
     return Column(
@@ -1764,8 +1785,12 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
               child: Listener(
                 key: ValueKey('inspector-wheel-$zone-pad'),
                 behavior: HitTestBehavior.opaque,
-                onPointerDown: enabled ? (event) => place(event.localPosition) : null,
-                onPointerMove: enabled ? (event) => place(event.localPosition) : null,
+                onPointerDown: enabled
+                    ? (event) => place(event.localPosition)
+                    : null,
+                onPointerMove: enabled
+                    ? (event) => place(event.localPosition)
+                    : null,
                 child: CustomPaint(
                   size: Size.square(side),
                   painter: _WheelPainter(handle: handle, enabled: enabled),
@@ -1809,7 +1834,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
             const Spacer(),
             TextButton(
               key: const ValueKey('inspector-wheels-neutral'),
-              onPressed: widget.busy || _saving || _loading || widget.trackLocked
+              onPressed:
+                  widget.busy || _saving || _loading || widget.trackLocked
                   ? null
                   : () {
                       setState(() {
@@ -1854,11 +1880,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// the field and typing moves the graph. Keeping them apart was the defect this
   /// panel had once already with the effect stack: a flag and its payload are two
   /// halves of one statement.
-  Widget _curveChannel(
-    String label,
-    String text,
-    void Function(String) write,
-  ) {
+  Widget _curveChannel(String label, String text, void Function(String) write) {
     final field = switch (label) {
       'Master' => 'curve_master',
       'Red' => 'curve_red',
@@ -1929,7 +1951,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   max: 100,
                   divisions: 20,
                   label: '${_lutPercent.round()}%',
-                  onChanged: widget.busy || _saving || _loading || widget.trackLocked
+                  onChanged:
+                      widget.busy || _saving || _loading || widget.trackLocked
                       ? null
                       : (value) {
                           setState(() {
@@ -1976,18 +1999,18 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
           'tint' => ProjectTimelineEffectKind.tint,
           'vibrance' => ProjectTimelineEffectKind.vibrance,
           'vignette' => ProjectTimelineEffectKind.vignette,
-          'sharpen_amount' || 'sharpen_radius' =>
-            ProjectTimelineEffectKind.sharpen,
+          'sharpen_amount' ||
+          'sharpen_radius' => ProjectTimelineEffectKind.sharpen,
           'posterize_levels' => ProjectTimelineEffectKind.posterize,
           'hue_rotate' => ProjectTimelineEffectKind.hueRotate,
-          'motion_blur_distance' || 'motion_blur_angle' =>
-            ProjectTimelineEffectKind.motionBlur,
+          'motion_blur_distance' ||
+          'motion_blur_angle' => ProjectTimelineEffectKind.motionBlur,
           'spin_blur_sweep' => ProjectTimelineEffectKind.spinBlur,
           'zoom_blur_amount' => ProjectTimelineEffectKind.zoomBlur,
           'glow_radius' || 'glow_amount' => ProjectTimelineEffectKind.glow,
           'grain_amount' || 'grain_size' => ProjectTimelineEffectKind.grain,
-          'shadow_lift' || 'highlight_recover' =>
-            ProjectTimelineEffectKind.shadowHighlight,
+          'shadow_lift' ||
+          'highlight_recover' => ProjectTimelineEffectKind.shadowHighlight,
           _ => null,
         };
         if (effect != null) _modifiedEffects.add(effect);
@@ -2153,7 +2176,10 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                 iconSize: 16,
                 color: OrColors.textMuted,
                 onPressed:
-                    widget.busy || _saving || _loading || widget.trackLocked ||
+                    widget.busy ||
+                        _saving ||
+                        _loading ||
+                        widget.trackLocked ||
                         index == 0
                     ? null
                     : () => _moveEffect(index, index - 1),
@@ -2168,7 +2194,10 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                 iconSize: 16,
                 color: OrColors.textMuted,
                 onPressed:
-                    widget.busy || _saving || _loading || widget.trackLocked ||
+                    widget.busy ||
+                        _saving ||
+                        _loading ||
+                        widget.trackLocked ||
                         index == _effectStack.length - 1
                     ? null
                     : () => _moveEffect(index, index + 1),
@@ -2195,7 +2224,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                 constraints: const BoxConstraints(),
                 iconSize: 16,
                 color: OrColors.textMuted,
-                onPressed: widget.busy || _saving || _loading || widget.trackLocked
+                onPressed:
+                    widget.busy || _saving || _loading || widget.trackLocked
                     ? null
                     : () => _removeEffect(index),
                 icon: const Icon(Icons.close),
@@ -2595,6 +2625,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _noiseReductionPresets(),
     const SizedBox(height: OrSpacing.x3),
     _voiceEnhanceSection(),
+    _reverbSection(),
     const SizedBox(height: OrSpacing.x3),
     _eqSection(),
     const SizedBox(height: OrSpacing.x3),
@@ -2716,19 +2747,17 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
             'de_ess',
             'De-ess',
             voice.deEssHundredths,
-            (value) =>
-                setState(() => _voiceEnhance = voice.copyWith(
-                      deEssHundredths: value,
-                    )),
+            (value) => setState(
+              () => _voiceEnhance = voice.copyWith(deEssHundredths: value),
+            ),
           ),
           _voiceEnhanceSlider(
             'de_reverb',
             'De-reverb',
             voice.deReverbHundredths,
-            (value) =>
-                setState(() => _voiceEnhance = voice.copyWith(
-                      deReverbHundredths: value,
-                    )),
+            (value) => setState(
+              () => _voiceEnhance = voice.copyWith(deReverbHundredths: value),
+            ),
           ),
         ],
       ],
@@ -2765,6 +2794,139 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         width: 40,
         child: Text(
           '$hundredths%',
+          textAlign: TextAlign.right,
+          style: TextStyle(
+            color: OrColors.textSecondary,
+            fontSize: OrType.tinySize,
+          ),
+        ),
+      ),
+    ],
+  );
+
+  /// A room, off until a person turns it on.
+  ///
+  /// The engine would happily store a room at any four numbers, but a panel that
+  /// opened with a reverb engaged would be changing how a project sounds before
+  /// anyone asked. Switching it on uses a small room at 20 % so the first listen is
+  /// "it is in a room" rather than "it is in a hall".
+  Widget _reverbSection() {
+    final reverb = _reverb;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'ROOM',
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            ActionChip(
+              key: const ValueKey('inspector-reverb-toggle'),
+              label: Text(
+                reverb == null ? 'Off' : 'On',
+                style: TextStyle(
+                  color: OrColors.textSecondary,
+                  fontSize: OrType.tinySize,
+                ),
+              ),
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              backgroundColor: OrColors.backgroundRaised,
+              side: const BorderSide(color: OrColors.border),
+              onPressed: () => setState(
+                () => _reverb = reverb == null
+                    ? const ProjectTimelineReverb()
+                    : null,
+              ),
+            ),
+          ],
+        ),
+        if (reverb != null) ...[
+          _reverbSlider(
+            'reverb_mix',
+            'Mix',
+            reverb.mixHundredths,
+            (value) =>
+                setState(() => _reverb = reverb.copyWith(mixHundredths: value)),
+          ),
+          _reverbSlider(
+            'reverb_decay',
+            'Decay',
+            reverb.decayMilliseconds,
+            (value) => setState(
+              () => _reverb = reverb.copyWith(decayMilliseconds: value),
+            ),
+            max: 10000,
+            step: 500,
+            unit: ' ms',
+          ),
+          _reverbSlider(
+            'reverb_size',
+            'Size',
+            reverb.sizeHundredths,
+            (value) => setState(
+              () => _reverb = reverb.copyWith(sizeHundredths: value),
+            ),
+          ),
+          _reverbSlider(
+            'reverb_damping',
+            'Damping',
+            reverb.dampingHundredths,
+            (value) => setState(
+              () => _reverb = reverb.copyWith(dampingHundredths: value),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// One reverb control, in whatever unit its value uses.
+  ///
+  /// The slider's range and division count are parameters rather than constants
+  /// because the decay is in milliseconds and the other three are hundredths of a
+  /// percent — one shape, two scales, so a hundredths value cannot be sent through a
+  /// millisecond range by mistake.
+  Widget _reverbSlider(
+    String key,
+    String label,
+    int value,
+    ValueChanged<int> onChanged, {
+    int max = 10000,
+    int step = 500,
+    String unit = '',
+  }) => Row(
+    children: [
+      SizedBox(
+        width: 84,
+        child: Text(
+          label,
+          style: TextStyle(
+            color: OrColors.textSecondary,
+            fontSize: OrType.tinySize,
+          ),
+        ),
+      ),
+      Expanded(
+        child: Slider(
+          key: ValueKey('inspector-$key'),
+          value: value.clamp(0, max).toDouble(),
+          max: max.toDouble(),
+          divisions: max ~/ step,
+          onChanged: _busy ? null : (raw) => onChanged(raw.round()),
+        ),
+      ),
+      SizedBox(
+        width: 52,
+        child: Text(
+          unit == ' ms' ? '${value ~/ 100 / 10}s' : '${value ~/ 100}%',
           textAlign: TextAlign.right,
           style: TextStyle(
             color: OrColors.textSecondary,
@@ -2930,9 +3092,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
             compressor.ratioHundredths / 100,
             1,
             20,
-            (value) => compressor.copyWith(
-              ratioHundredths: (value * 100).round(),
-            ),
+            (value) =>
+                compressor.copyWith(ratioHundredths: (value * 100).round()),
           ),
         ],
       ],
@@ -3073,7 +3234,10 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     double maximum,
     ProjectTimelineEcho Function(double) update,
   ) {
-    final controller = _echoFields.putIfAbsent(key, () => TextEditingController());
+    final controller = _echoFields.putIfAbsent(
+      key,
+      () => TextEditingController(),
+    );
     if (!_echoEditing.contains(key)) {
       controller.text = value.toStringAsFixed(value >= 10 ? 0 : 1);
     }
@@ -3450,7 +3614,11 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                     (text) => _curveGreen = text,
                   ),
                   const SizedBox(height: OrSpacing.x1),
-                  _curveChannel('Blue', _curveBlue, (text) => _curveBlue = text),
+                  _curveChannel(
+                    'Blue',
+                    _curveBlue,
+                    (text) => _curveBlue = text,
+                  ),
                   const SizedBox(height: OrSpacing.x3),
                   Text(
                     'LOOKUP TABLE',
@@ -3478,7 +3646,10 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                         child: OutlinedButton(
                           key: const ValueKey('inspector-curve-linear'),
                           onPressed:
-                              widget.busy || _saving || _loading || widget.trackLocked
+                              widget.busy ||
+                                  _saving ||
+                                  _loading ||
+                                  widget.trackLocked
                               ? null
                               : () {
                                   setState(() {
@@ -3563,7 +3734,11 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                       false,
                     ),
                     const SizedBox(height: OrSpacing.x1),
-                    _numberField('key_spill', 'Spill removal (%)', signed: false),
+                    _numberField(
+                      'key_spill',
+                      'Spill removal (%)',
+                      signed: false,
+                    ),
                   ],
                   const SizedBox(height: OrSpacing.x3),
                   Text(
@@ -3584,7 +3759,10 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   // which is two scrollbars for one list.
                   EffectBrowserPanel(
                     enabled:
-                        !widget.busy && !_saving && !_loading && !widget.trackLocked,
+                        !widget.busy &&
+                        !_saving &&
+                        !_loading &&
+                        !widget.trackLocked,
                     compact: true,
                     scrollable: false,
                     onApply: _applyCatalogEntry,
@@ -3596,8 +3774,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                     savePreset: (name) async {
                       final ProjectPresetHandle? session =
                           widget.session is ProjectPresetHandle
-                              ? widget.session! as ProjectPresetHandle
-                              : null;
+                          ? widget.session! as ProjectPresetHandle
+                          : null;
                       if (session is! ProjectPresetHandle) {
                         return const rust.EffectPresetSaveView(
                           ok: false,
@@ -3765,10 +3943,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                     // is always a name that composites.
                     presets: [
                       for (final transition in ProjectTimelineTransition.values)
-                        (
-                          _transitionPresetKey(transition),
-                          transition.label,
-                        ),
+                        (_transitionPresetKey(transition), transition.label),
                     ],
                     onPick: _applyTransitionPreset,
                   ),
@@ -3990,7 +4165,8 @@ class _WheelPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final centre = size.center(Offset.zero);
     final radius = size.shortestSide / 2;
-    final disc = Path()..addOval(Rect.fromCircle(center: centre, radius: radius));
+    final disc = Path()
+      ..addOval(Rect.fromCircle(center: centre, radius: radius));
     canvas.save();
     canvas.clipPath(disc);
     // Blue on the left to amber on the right, then green down to magenta across,

@@ -8899,8 +8899,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_project_timeline_audio_settings_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 38)
-      throw Exception('unexpected arr length: expect 38 but see ${arr.length}');
+    if (arr.length != 44)
+      throw Exception('unexpected arr length: expect 44 but see ${arr.length}');
     return ProjectTimelineAudioSettingsView(
       gainMillidecibels: dco_decode_i_32(arr[0]),
       panBasisPoints: dco_decode_i_16(arr[1]),
@@ -8940,6 +8940,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deEssHundredths: dco_decode_u_8(arr[35]),
       deReverbHundredths: dco_decode_u_8(arr[36]),
       updateVoiceEnhance: dco_decode_bool(arr[37]),
+      reverbPresent: dco_decode_bool(arr[38]),
+      reverbDecayMilliseconds: dco_decode_u_16(arr[39]),
+      reverbMixHundredths: dco_decode_u_16(arr[40]),
+      reverbSizeHundredths: dco_decode_u_16(arr[41]),
+      reverbDampingHundredths: dco_decode_u_16(arr[42]),
+      updateReverb: dco_decode_bool(arr[43]),
     );
   }
 
@@ -11682,6 +11688,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_deEssHundredths = sse_decode_u_8(deserializer);
     var var_deReverbHundredths = sse_decode_u_8(deserializer);
     var var_updateVoiceEnhance = sse_decode_bool(deserializer);
+    var var_reverbPresent = sse_decode_bool(deserializer);
+    var var_reverbDecayMilliseconds = sse_decode_u_16(deserializer);
+    var var_reverbMixHundredths = sse_decode_u_16(deserializer);
+    var var_reverbSizeHundredths = sse_decode_u_16(deserializer);
+    var var_reverbDampingHundredths = sse_decode_u_16(deserializer);
+    var var_updateReverb = sse_decode_bool(deserializer);
     return ProjectTimelineAudioSettingsView(
       gainMillidecibels: var_gainMillidecibels,
       panBasisPoints: var_panBasisPoints,
@@ -11721,6 +11733,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deEssHundredths: var_deEssHundredths,
       deReverbHundredths: var_deReverbHundredths,
       updateVoiceEnhance: var_updateVoiceEnhance,
+      reverbPresent: var_reverbPresent,
+      reverbDecayMilliseconds: var_reverbDecayMilliseconds,
+      reverbMixHundredths: var_reverbMixHundredths,
+      reverbSizeHundredths: var_reverbSizeHundredths,
+      reverbDampingHundredths: var_reverbDampingHundredths,
+      updateReverb: var_updateReverb,
     );
   }
 
@@ -14286,6 +14304,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_8(self.deEssHundredths, serializer);
     sse_encode_u_8(self.deReverbHundredths, serializer);
     sse_encode_bool(self.updateVoiceEnhance, serializer);
+    sse_encode_bool(self.reverbPresent, serializer);
+    sse_encode_u_16(self.reverbDecayMilliseconds, serializer);
+    sse_encode_u_16(self.reverbMixHundredths, serializer);
+    sse_encode_u_16(self.reverbSizeHundredths, serializer);
+    sse_encode_u_16(self.reverbDampingHundredths, serializer);
+    sse_encode_bool(self.updateReverb, serializer);
   }
 
   @protected

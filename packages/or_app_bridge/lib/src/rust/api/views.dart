@@ -1065,6 +1065,18 @@ class ProjectTimelineAudioSettingsView {
   final int deReverbHundredths;
   final bool updateVoiceEnhance;
 
+  /// Whether the clip carries a room. Like `voice_enhance_present`, this flag
+  /// distinguishes "dry" from "reverb engaged at 0 % mix", which the four fields
+  /// below cannot do on their own because they all have defaults.
+  final bool reverbPresent;
+
+  /// The tail's decay time in milliseconds.
+  final int reverbDecayMilliseconds;
+  final int reverbMixHundredths;
+  final int reverbSizeHundredths;
+  final int reverbDampingHundredths;
+  final bool updateReverb;
+
   const ProjectTimelineAudioSettingsView({
     required this.gainMillidecibels,
     required this.panBasisPoints,
@@ -1104,6 +1116,12 @@ class ProjectTimelineAudioSettingsView {
     required this.deEssHundredths,
     required this.deReverbHundredths,
     required this.updateVoiceEnhance,
+    required this.reverbPresent,
+    required this.reverbDecayMilliseconds,
+    required this.reverbMixHundredths,
+    required this.reverbSizeHundredths,
+    required this.reverbDampingHundredths,
+    required this.updateReverb,
   });
 
   @override
@@ -1145,7 +1163,13 @@ class ProjectTimelineAudioSettingsView {
       humHz.hashCode ^
       deEssHundredths.hashCode ^
       deReverbHundredths.hashCode ^
-      updateVoiceEnhance.hashCode;
+      updateVoiceEnhance.hashCode ^
+      reverbPresent.hashCode ^
+      reverbDecayMilliseconds.hashCode ^
+      reverbMixHundredths.hashCode ^
+      reverbSizeHundredths.hashCode ^
+      reverbDampingHundredths.hashCode ^
+      updateReverb.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1192,7 +1216,13 @@ class ProjectTimelineAudioSettingsView {
           humHz == other.humHz &&
           deEssHundredths == other.deEssHundredths &&
           deReverbHundredths == other.deReverbHundredths &&
-          updateVoiceEnhance == other.updateVoiceEnhance;
+          updateVoiceEnhance == other.updateVoiceEnhance &&
+          reverbPresent == other.reverbPresent &&
+          reverbDecayMilliseconds == other.reverbDecayMilliseconds &&
+          reverbMixHundredths == other.reverbMixHundredths &&
+          reverbSizeHundredths == other.reverbSizeHundredths &&
+          reverbDampingHundredths == other.reverbDampingHundredths &&
+          updateReverb == other.updateReverb;
 }
 
 class ProjectTimelineClipPageView {
