@@ -87,8 +87,31 @@ outside the mask the frame must be exactly what it was, got 255
 - **An alpha channel in the delivered file.** The PNG sequence already writes RGBA,
   but MP4/WebM/MKV do not carry alpha, so a masked grade cannot be delivered as a
   transparent composite. That is an encoder-profile question, not a mask question.
-- **A mask UI for adjustment layers specifically.** The inspector's mask controls
-  drive `VisualSettings::mask` on clips; whether they are reachable for an
-  adjustment layer was not verified by hand in this round, only the render path.
+- **A mask UI for adjustment layers specifically** — CLOSED in a later round; see
+  "The dialog end of the same wire" below.
 - **Animated masks.** `Mask` is a static shape per clip; there is no keyframe track
   for it.
+
+## The dialog end of the same wire
+
+The renderer fix above was one half. The other half is whether a person editing the grade
+is TOLD there is a mask: `visual_settings_view` has to report the shape, or the dialog
+shows "None" over a grade that is confined, and the person cannot see or move the shape.
+
+Lane `an_adjustment_layer_reports_the_mask_that_confines_its_grade` in
+`crates/or_app_bridge/src/api/project.rs`: a default reports kind `0`; an ellipse at
+(40%, 60%), 50% x 30%, rotated 45 degrees, feathered 8%, inverted reports every one of
+those fields. **Proven red** by asserting kind `0`: `left: 2, right: 0`.
+
+The inspector now also says what the control means on this kind of layer, because the same
+chips select a picture's visible area on a clip and the grade's reach on an adjustment
+layer — and an adjustment layer has no picture, so a person reasonably assumes the mask is
+broken. Key `inspector-adjustment-mask-hint`, shown only while `inspector-adjustment` is
+on. Widget lane `an adjustment layer explains what its mask means` in
+`apps/or_app/test/widget_test.dart` asserts the hint is ABSENT on a picture clip and
+PRESENT once the switch is flipped; **proven red** by making it unconditional. GOTCHA
+learned again: `ensureVisible` before tapping a switch that `_scrollInspectorTo` found but
+left off the top of the viewport, or the tap lands on whatever is in front of it.
+
+Still missing: alpha in delivered video containers, animated masks, and a mask that can be
+dragged on the preview instead of typed as percentages.

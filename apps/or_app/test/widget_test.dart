@@ -5499,6 +5499,77 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('an adjustment layer explains what its mask means', (tester) async {
+    _setViewport(tester, const Size(1280, 800));
+    final clip = ProjectTimelineClip(
+      clipId: 'grade-clip',
+      mediaId: 'grade-media',
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'grade-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'grade-track': [clip],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/grade.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Grade');
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-grade-clip')));
+    await tester.pumpAndSettle();
+
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    // A picture clip's mask says where it shows; nothing extra to explain.
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-mask-rectangle'),
+    );
+    expect(
+      find.byKey(const ValueKey('inspector-adjustment-mask-hint')),
+      findsNothing,
+      reason: 'a picture clip needs no explanation for its own mask',
+    );
+
+    // Turning the clip into an adjustment layer changes what the control MEANS, and
+    // the panel says so instead of leaving the same words over a different behaviour.
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-adjustment'),
+      step: -120,
+    );
+    // The row is built but may be scrolled off the top: a tap at an offset that would
+    // not hit test is a tap on whatever is in front of it.
+    await tester.ensureVisible(find.byKey(const ValueKey('inspector-adjustment')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('inspector-adjustment')));
+    await tester.pumpAndSettle();
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-mask-rectangle'),
+    );
+    expect(
+      find.byKey(const ValueKey('inspector-adjustment-mask-hint')),
+      findsOneWidget,
+      reason: 'an adjustment layer must explain where the grade applies',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the room section reaches the clip only when it is switched on', (
     tester,
   ) async {

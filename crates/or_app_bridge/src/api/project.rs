@@ -3636,12 +3636,52 @@ mod tests {
         assert_eq!(audio_view.noise_reduction_decibels, 12);
     }
 
-    /// A voice enhancement must reach the dialog as an engaged stage with its
-    /// three values, and its absence must reach it as absent.
+    /// An adjustment layer's mask must survive the round trip to the dialog.
     ///
-    /// The presence flag is the load-bearing part: the three values carry
-    /// defaults, so a dialog reading them without the flag could not tell "no
-    /// enhancement" from "hum removal engaged at 0 Hz".
+    /// The renderer gained `AdjustmentLayer.mask` because the bridge was dropping
+    /// `clip.mask`, so a masked grade covered the whole frame. This is the other end of
+    /// that wire: the dialog has to be TOLD there is a mask, or the person editing the
+    /// grade cannot see or change the shape that confines it.
+    #[test]
+    fn an_adjustment_layer_reports_the_mask_that_confines_its_grade() {
+        let unmasked = visual_settings_view(&VisualSettings::default());
+        assert_eq!(unmasked.mask_shape_kind, 0, "no mask is reported as none");
+
+        let mask = or_core::Mask {
+            shape: or_core::MaskShape::Ellipse,
+            centre_x_basis_points: 4_000,
+            centre_y_basis_points: 6_000,
+            width_basis_points: 5_000,
+            height_basis_points: 3_000,
+            rotation_milli_degrees: 45_000,
+            feather_basis_points: 800,
+            inverted: true,
+        };
+        let view = visual_settings_view(&VisualSettings {
+            adjustment: true,
+            mask: Some(mask),
+            ..VisualSettings::default()
+        });
+        assert!(view.adjustment, "the layer is still an adjustment layer");
+        assert_eq!(view.mask_shape_kind, 2, "an ellipse is kind 2");
+        assert_eq!(view.mask_centre_x_basis_points, 4_000);
+        assert_eq!(view.mask_centre_y_basis_points, 6_000);
+        assert_eq!(view.mask_width_basis_points, 5_000);
+        assert_eq!(view.mask_height_basis_points, 3_000);
+        assert_eq!(view.mask_rotation_milli_degrees, 45_000);
+        assert_eq!(view.mask_feather_basis_points, 800);
+        assert!(
+            view.mask_inverted,
+            "an inverted mask hides what its shape covers"
+        );
+    }
+
+    /// A present voice enhancement must reach the dialog as three values, and its
+    /// absence must reach it as absent.
+    ///
+    /// The presence flag is the load-bearing part: the three values carry defaults, so
+    /// a dialog reading them without the flag could not tell "no enhancement" from "hum
+    /// removal engaged at 0 Hz".
     #[test]
     fn a_voice_enhancement_reaches_the_dialog_as_engaged_or_absent() {
         let off = audio_settings_view(AudioSettings::DEFAULT);

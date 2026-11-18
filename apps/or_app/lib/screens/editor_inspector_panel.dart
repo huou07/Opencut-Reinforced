@@ -3642,6 +3642,24 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                     ],
                   ),
                   const SizedBox(height: OrSpacing.x1),
+                  // An adjustment layer has no picture of its own, so the same
+                  // control means something different on it: the shape says where
+                  // the GRADE lands, not which part of a picture shows. Saying so is
+                  // the difference between a mask that is discoverable and one a
+                  // person assumes is broken because the layer is invisible anyway.
+                  if (_adjustment)
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: OrSpacing.x1),
+                      child: Text(
+                        'On an adjustment layer the shape says where the grade '
+                        'applies, not which part of a picture is shown.',
+                        key: ValueKey('inspector-adjustment-mask-hint'),
+                        style: TextStyle(
+                          color: OrColors.textMuted,
+                          fontSize: OrType.tinySize,
+                        ),
+                      ),
+                    ),
                   Wrap(
                     spacing: OrSpacing.x1,
                     runSpacing: OrSpacing.x1,
