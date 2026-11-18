@@ -9,8 +9,8 @@ claimed without verification**, and **the next slice**, in that order.
 | fact | value |
 |---|---|
 | branch | `main`, nothing pushed — **local only** (no push, PR, tag or release is authorised) |
-| revision | `9cbcd2be` at the pause; **`c42dce15` on all three hosts now**, synced and re-gated — see "Since the pause" below |
-| working tree | clean on all three hosts at `e4ce09c9` (Windows still carries its pre-existing untracked `.cargo/`) |
+| revision | `9cbcd2be` at the pause; **`a7adab7e` on all three hosts now**, synced and re-gated — see "Since the pause" below |
+| working tree | clean on all three hosts at `a7adab7e` (Windows still carries its pre-existing untracked `.cargo/`) |
 | commits since `bd5fd2c2` | 283 |
 | version | `0.1.31` (`Cargo.toml` + `apps/or_app/pubspec.yaml`) |
 | last DMG | `dist/Opencut-Reinforced-0.1.31-arm64.dmg`, sha256 `f78c34ab998dc3c50e27615dd7d4c5ba5942ed681a0ad974db4d1695f622fa15` — **built before the loudness, glow/grain and blur rounds, so it does not contain them** |
@@ -33,22 +33,22 @@ result:` lines:
 The per-host differences are `#[cfg]` and platform skips, not lost tests; the exact
 sets are in `docs/reference/testing.md`.
 
-## Since the pause: thirty-three commits, three hosts
+## Since the pause: forty-four commits, three hosts
 
 A later session continued the mission. Every commit below is local, on `main`, and
-all three hosts are now synced to `e4ce09c9` and re-gated there.
+all three hosts are now synced to `a7adab7e` and re-gated there.
 
-**Re-measured at `c42dce15`, from each host's own `test result:` lines:**
+**Re-measured at `a7adab7e`, from each host's own `test result:` lines:**
 
 | lane | macOS | Debian | Windows |
 |---|---|---|---|
-| `cargo test --workspace` | 60 binaries, 0 failed | 60 binaries, 0 failed | 60 binaries, 0 failed (`RESULT exit=0`) |
-| `flutter test --no-pub` | **709 passed, 0 skipped** | **704 passed, 5 skipped** | **703 passed, 6 skipped** |
+| `cargo test --workspace` | 61 binaries, 0 failed | 61 binaries, 0 failed | 61 binaries, 0 failed (`RESULT exit=0`) |
+| `flutter test --no-pub` | **739 passed, 0 skipped** | **734 passed, 5 skipped** | **733 passed, 6 skipped** |
 | `flutter analyze --no-pub` | clean | clean | clean |
 | `cargo clippy --workspace --all-targets --locked -D warnings` | 0 errors | 0 errors | not run |
 | `cargo fmt --all -- --check` | clean | — | — |
-| `scripts/check-repo.sh` | PASS (1 328 files) | PASS | — |
-| `check_doc_links.py` / `check_doc_routing.py` | PASS 338 / 286 | PASS 338 / 286 | — |
+| `scripts/check-repo.sh` | PASS (1 342 files) | PASS | — |
+| `check_doc_links.py` / `check_doc_routing.py` | PASS 344 / 293 | PASS 344 / 293 | — |
 
 The per-host Flutter differences are platform-skipped lanes, not lost tests.
 `cargo` and `flutter` both need the host's own path prefix — on Debian
@@ -77,6 +77,14 @@ gate needs `cargo` on `PATH` or its licence audit reports a bogus licence failur
 | `2aecb8a4` | a PNG image sequence: 18 000 numbered RGBA frames, folder publication | `png-sequence-export.md` |
 | `a7fc1b00` | a nested verb answers `--help`, which it answered with "unknown option" | `verb-help.md` |
 | `e4ce09c9` | what a workspace has open, kept apart from what it contains | `workspace-session.md` |
+| `b2bf60c4` | a masked adjustment layer graded the whole frame: the bridge dropped the mask | `adjustment-layer-mask.md` |
+| `f66a67e6` | the SAFETY-comment rule became a clippy gate, not a convention (12 of 85 sites had lost it) | `unsafe-and-panics-audit.md` |
+| `a8dcf063` | a per-stage trace buffer that grew with the render, and why the obvious bound is wrong | `render-trace-bound.md` |
+| `d349df26` | a Schroeder–Moorer room, and `is_valid` refusing its own defaults — found by running the verb | `reverb.md` |
+| `ebe621dd` | the room reaches the inspector, and a header codegen kept wiping (137 clippy errors) | `reverb.md` |
+| `c822b3f1` | a spectrum analyser: an FFT, and a leakage lane that first measured its own leak | `spectrum-analyser.md` |
+| `fd3dc2df` | the tab row survives the window closing, and the save that would erase it | `tab-restore.md` |
+| `a7adab7e` | doubled voices, and a CLI flag list nothing read (value flags tested with `flag`) | `chorus.md` |
 
 Two rows are worth reading before anything else, because each is a gate that was
 green while a defect existed:
