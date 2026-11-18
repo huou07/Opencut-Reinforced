@@ -1138,10 +1138,16 @@ mod tests {
             let mut output = [0.0; 128];
             let mut expected = 1.0;
             let mut out_of_order = false;
-            for attempt in 0..10_000 {
-                if expected > FRAME_COUNT as f32 {
-                    break;
-                }
+            // Bounded by a DEADLINE, not by a poll count. `render_into` returns
+            // immediately when the producer has not been scheduled yet, so a count
+            // of polls measures how fast this loop can spin, not whether the
+            // producer is working: a busy host burned through ten thousand empty
+            // renders before the producer thread got a slice and failed a lane
+            // about ordering (measured on the Windows host on 2026-11-18). Ten
+            // seconds is far past any plausible schedule and still fails fast on a
+            // real defect.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while expected <= FRAME_COUNT as f32 && std::time::Instant::now() < deadline {
                 consumer.render_into(&mut output, &token).unwrap();
                 for frame in output.as_chunks::<2>().0 {
                     if *frame == [0.0, 0.0] {
@@ -1156,9 +1162,7 @@ mod tests {
                 if out_of_order {
                     break;
                 }
-                if attempt % 16 == 0 {
-                    std::thread::yield_now();
-                }
+                std::thread::yield_now();
             }
 
             let complete = expected > FRAME_COUNT as f32;
