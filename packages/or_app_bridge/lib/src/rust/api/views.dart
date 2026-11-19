@@ -422,14 +422,32 @@ class ProjectAudioBusView {
   /// a second call per row.
   final String summary;
 
+  /// The room's decay, or `0` when the bus has no room.
+  ///
+  /// Carried as NUMBERS beside the sentence so the editor can open a slider where
+  /// the group actually is. A panel that started every group at the default would
+  /// make the first slider drag silently reset a room somebody chose on the
+  /// command line.
+  final int roomDecayMilliseconds;
+
+  /// The room's mix on the same terms.
+  final int roomMixHundredths;
+
   const ProjectAudioBusView({
     required this.id,
     required this.name,
     required this.summary,
+    required this.roomDecayMilliseconds,
+    required this.roomMixHundredths,
   });
 
   @override
-  int get hashCode => id.hashCode ^ name.hashCode ^ summary.hashCode;
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      summary.hashCode ^
+      roomDecayMilliseconds.hashCode ^
+      roomMixHundredths.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -438,7 +456,9 @@ class ProjectAudioBusView {
           runtimeType == other.runtimeType &&
           id == other.id &&
           name == other.name &&
-          summary == other.summary;
+          summary == other.summary &&
+          roomDecayMilliseconds == other.roomDecayMilliseconds &&
+          roomMixHundredths == other.roomMixHundredths;
 }
 
 class ProjectBridgeError implements FrbException {

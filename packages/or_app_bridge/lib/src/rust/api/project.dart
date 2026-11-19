@@ -586,6 +586,22 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required BigInt expectedRevision,
   });
 
+  /// Changes the room on a group both voices already feed.
+  ///
+  /// A read-modify-WRITE of the whole set, through the same command the picker's
+  /// `add` uses, so the two cannot disagree about what a valid bus set is. Only
+  /// the room's two audible numbers are exposed here; the CLI still owns size and
+  /// damping, and saying that plainly is better than three more sliders nobody
+  /// asked for.
+  Future<ProjectBusResult> updateTimelineBusRoom({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String busId,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
+  });
+
   Future<ProjectActionResult> updateTimelineClipAnimation({
     required String projectId,
     required String projectInstanceId,

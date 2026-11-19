@@ -580,6 +580,15 @@ pub struct ProjectAudioBusView {
     /// What the bus does to the sound in one line, so a picker can say it without
     /// a second call per row.
     pub summary: String,
+    /// The room's decay, or `0` when the bus has no room.
+    ///
+    /// Carried as NUMBERS beside the sentence so the editor can open a slider where
+    /// the group actually is. A panel that started every group at the default would
+    /// make the first slider drag silently reset a room somebody chose on the
+    /// command line.
+    pub room_decay_milliseconds: u16,
+    /// The room's mix on the same terms.
+    pub room_mix_hundredths: u16,
 }
 
 #[derive(Clone, Debug)]

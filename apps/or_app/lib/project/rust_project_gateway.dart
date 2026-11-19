@@ -409,7 +409,13 @@ class RustProjectGateway implements ProjectGateway {
             .toList(growable: false),
         buses: [
           for (final bus in result.buses)
-            ProjectAudioBus(id: bus.id, name: bus.name, summary: bus.summary),
+            ProjectAudioBus(
+              id: bus.id,
+              name: bus.name,
+              summary: bus.summary,
+              roomDecayMilliseconds: bus.roomDecayMilliseconds,
+              roomMixHundredths: bus.roomMixHundredths,
+            ),
         ],
       );
     } on rust.ProjectBridgeError catch (error) {
@@ -1229,6 +1235,30 @@ class RustProjectGateway implements ProjectGateway {
           detail: row.detail,
         ),
     ];
+  }
+
+  @override
+  Future<ProjectBusResult> updateTimelineBusRoom(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String busId,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
+  }) async {
+    final result = await _host(session).updateTimelineBusRoom(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      busId: busId,
+      roomDecayMilliseconds: roomDecayMilliseconds,
+      roomMixHundredths: roomMixHundredths,
+    );
+    return ProjectBusResult(
+      succeeded: result.succeeded,
+      errorCode: result.errorCode,
+      message: result.message,
+      busId: result.busId,
+    );
   }
 
   @override

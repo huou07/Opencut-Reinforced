@@ -55,6 +55,7 @@ class EditorTimelinePanel extends StatefulWidget {
     required this.onRemoveTrack,
     required this.onSetTrackState,
     required this.onCreateBus,
+    this.onSetBusRoom,
     required this.onMoveTrack,
     required this.onLoadMore,
     required this.onLoadMoreMarkers,
@@ -145,6 +146,9 @@ class EditorTimelinePanel extends StatefulWidget {
   /// made instead of asking which entry is new.
   final Future<ProjectAudioBus?> Function(ProjectReadModel, String)?
   onCreateBus;
+
+  /// Changes the room on a group tracks already feed.
+  final Future<void> Function(ProjectReadModel, String, int, int)? onSetBusRoom;
   final Future<void> Function(ProjectReadModel, ProjectTimelineTrack, int)?
   onMoveTrack;
   final ValueChanged<String>? onLoadMore;
@@ -750,6 +754,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                 onRemove: widget.onRemoveTrack,
                 onSetState: widget.onSetTrackState,
                 onCreateBus: widget.onCreateBus,
+                onSetBusRoom: widget.onSetBusRoom,
                 onMove: widget.onMoveTrack,
                 buses: snapshot.buses,
               ),
@@ -2843,9 +2848,11 @@ class _TimelineTrackHeader extends StatelessWidget {
     required this.onCreateBus,
     required this.onMove,
     required this.buses,
+    this.onSetBusRoom,
   });
 
   final ProjectTimelineTrack track;
+
   /// Every bus this project holds, for the mixer's group picker.
   final List<ProjectAudioBus> buses;
   final String label;
@@ -2862,7 +2869,11 @@ class _TimelineTrackHeader extends StatelessWidget {
     ProjectTimelineTrackState,
   )?
   onSetState;
-  final Future<ProjectAudioBus?> Function(ProjectReadModel, String)? onCreateBus;
+  final Future<ProjectAudioBus?> Function(ProjectReadModel, String)?
+  onCreateBus;
+
+  /// Changes the room on a group tracks already feed.
+  final Future<void> Function(ProjectReadModel, String, int, int)? onSetBusRoom;
   final Future<void> Function(ProjectReadModel, ProjectTimelineTrack, int)?
   onMove;
 
@@ -3107,22 +3118,30 @@ class _TimelineTrackHeader extends StatelessWidget {
                           label: label,
                           buses: buses,
                           onCreateBus: onCreateBus,
+                          onSetBusRoom: onSetBusRoom,
                           onSetState: onSetState,
                         ),
                       ),
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints.tightFor(width: 32, height: 40),
+                constraints: const BoxConstraints.tightFor(
+                  width: 32,
+                  height: 40,
+                ),
                 // An IconButton reserves a wider tap target than its box unless
                 // the density says otherwise, and five 48 px targets do not fit
                 // the 272 px compact header: the row reported "a RenderFlex
                 // overflowed by 25 pixels on the right", measured 2026-11-15
                 // after the mixer button was added. -4 horizontal on its own took
                 // that to 9 px, so this control also loses its vertical padding.
-                visualDensity: const VisualDensity(horizontal: -4, vertical: -4),
+                visualDensity: const VisualDensity(
+                  horizontal: -4,
+                  vertical: -4,
+                ),
                 icon: Icon(
                   Icons.tune,
                   size: 15,
-                  color: track.state.gainMillidecibels == 0 &&
+                  color:
+                      track.state.gainMillidecibels == 0 &&
                           track.state.panBasisPoints == 0
                       ? OrColors.textSecondary
                       : OrColors.selection,
@@ -3696,9 +3715,7 @@ class _TimelineTrackLane extends StatelessWidget {
       // carry a name, as in a gateway that predates the field.
       ProjectTimelineClipContentKind.media =>
         clip.mediaName ??
-            (media == null
-                ? 'Clip'
-                : mediaDisplayName(media.sourceUri)),
+            (media == null ? 'Clip' : mediaDisplayName(media.sourceUri)),
       ProjectTimelineClipContentKind.text => 'Text: $textLabel',
       ProjectTimelineClipContentKind.caption => 'Caption: $textLabel',
     };

@@ -35,7 +35,13 @@ ProjectTimelineTrack _track({String? bus}) => ProjectTimelineTrack(
 );
 
 const _buses = [
-  ProjectAudioBus(id: 'bus-1', name: 'Voice room', summary: 'room 0.9s at 30%'),
+  ProjectAudioBus(
+    id: 'bus-1',
+    name: 'Voice room',
+    summary: 'room 0.9s at 30%',
+    roomDecayMilliseconds: 900,
+    roomMixHundredths: 3000,
+  ),
   ProjectAudioBus(id: 'bus-2', name: 'Wide', summary: ''),
 ];
 
@@ -237,5 +243,82 @@ void main() {
       findsNothing,
       reason: 'and it must not offer a create it cannot perform: onCreateBus is null',
     );
+  });
+
+  group('the room of a group a track already feeds', () {
+    Future<({int decay, int mix, String bus})?> openAndSetRoom(
+      WidgetTester tester,
+      ProjectTimelineTrack track,
+    ) async {
+      ({int decay, int mix, String bus})? set;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () => showTrackMixDialog(
+                  context: context,
+                  project: _project,
+                  track: track,
+                  label: 'Dialogue',
+                  buses: _buses,
+                  onSetState: (_, _, _) async {},
+                  onSetBusRoom: (_, busId, decay, mix) async {
+                    set = (decay: decay, mix: mix, bus: busId);
+                  },
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      final apply = find.byKey(const ValueKey('timeline-track-mix-room-apply'));
+      // Absent is a real answer here: the lane's own question is whether a group with
+      // no room offers a control at all, so a missing one must not throw.
+      if (apply.evaluate().isEmpty) return set;
+      await tester.ensureVisible(apply);
+      await tester.pumpAndSettle();
+      await tester.tap(apply);
+      await tester.pumpAndSettle();
+      return set;
+    }
+
+    testWidgets('the sliders open where the group already is', (tester) async {
+      final set = await openAndSetRoom(tester, _track(bus: 'bus-1'));
+      // Seeded from the group, NOT from a default: a panel that opened at 900 ms
+      // would silently replace a room chosen on the command line the first time
+      // somebody pressed Apply without touching a slider.
+      expect(set, isNotNull);
+      // PROMOTED, not null-asserted: `expect` does not promote, so the reads below
+      // need the type narrowed explicitly or the analyzer is right to complain.
+      final applied = set!;
+      expect(applied.decay, 900);
+      expect(applied.mix, 3000);
+      expect(applied.bus, 'bus-1');
+    });
+
+    testWidgets('a group with no room offers no room editor', (tester) async {
+      // `bus-2` carries no room, so there is nothing to edit and no slider that
+      // would create one behind the person's back.
+      final set = await openAndSetRoom(tester, _track(bus: 'bus-2'));
+      expect(set, isNull);
+      expect(
+        find.byKey(const ValueKey('timeline-track-mix-room-decay')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('a track in no group offers no room editor', (tester) async {
+      final set = await openAndSetRoom(tester, _track());
+      expect(set, isNull);
+      expect(
+        find.byKey(const ValueKey('timeline-track-mix-room-title')),
+        findsNothing,
+      );
+    });
   });
 }

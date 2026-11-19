@@ -993,6 +993,8 @@ class ProjectAudioBus {
     required this.id,
     required this.name,
     this.summary = '',
+    this.roomDecayMilliseconds = 0,
+    this.roomMixHundredths = 0,
   });
 
   final String id;
@@ -1000,6 +1002,15 @@ class ProjectAudioBus {
 
   /// What the bus would do to the sound, in one line, for a picker.
   final String summary;
+
+  /// The room's decay, or 0 when the group has no room.
+  final int roomDecayMilliseconds;
+
+  /// The room's mix on the same terms.
+  final int roomMixHundredths;
+
+  /// Whether the group has a room to edit.
+  bool get hasRoom => roomDecayMilliseconds > 0;
 
   /// What a picker shows: the name, and what the bus does if it does anything.
   String get label => summary.isEmpty ? name : '$name — $summary';
@@ -2641,6 +2652,19 @@ abstract interface class ProjectGateway {
     ProjectSessionHandle session,
     ProjectReadModel current, {
     required String name,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
+  });
+
+  /// Changes the room on a group tracks already feed.
+  ///
+  /// Separate from [addTimelineBus] because they are different gestures with
+  /// different consequences: making a group puts a track in it, and this changes what
+  /// the group does to everything already there.
+  Future<ProjectBusResult> updateTimelineBusRoom(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String busId,
     required int roomDecayMilliseconds,
     required int roomMixHundredths,
   });

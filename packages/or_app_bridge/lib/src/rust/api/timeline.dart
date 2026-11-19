@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `buses_now`, `track_state_now`, `usable_bus_name`
+// These functions are ignored because they are not marked as `pub`: `buses_now`, `room_updated`, `track_state_now`, `usable_bus_name`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `eq`, `fmt`
 
 /// The composition links beside one project, with what each source says now.

@@ -1432,6 +1432,7 @@ class _AppShellState extends State<AppShell> {
               onRemoveTimelineTrack: _removeTimelineTrack,
               onSetTimelineTrackState: _setTimelineTrackState,
               onCreateTimelineBus: _createTimelineBus,
+              onSetTimelineBusRoom: _setTimelineBusRoom,
               onMoveTimelineTrack: _moveTimelineTrack,
               onLoadMoreTimelineClips: _loadMoreTimelineClips,
               onLoadMoreTimelineMarkers: _loadMoreTimelineMarkers,
@@ -4970,6 +4971,10 @@ class _AppShellState extends State<AppShell> {
           id: result.busId,
           name: trimmed,
           summary: 'room 0.9s at 25%',
+          // The numbers the bridge just wrote, so the room sliders open where the
+          // group actually is rather than where the default is.
+          roomDecayMilliseconds: 900,
+          roomMixHundredths: 2500,
         );
       }
       return ProjectActionResult(
@@ -4979,6 +4984,29 @@ class _AppShellState extends State<AppShell> {
       );
     });
     return created;
+  }
+
+  /// Changes the room on a group tracks already feed.
+  Future<void> _setTimelineBusRoom(
+    ProjectReadModel expected,
+    String busId,
+    int roomDecayMilliseconds,
+    int roomMixHundredths,
+  ) async {
+    await _runProjectActionAtSnapshot(expected, (session, current) async {
+      final result = await widget.projectGateway.updateTimelineBusRoom(
+        session,
+        current,
+        busId: busId,
+        roomDecayMilliseconds: roomDecayMilliseconds,
+        roomMixHundredths: roomMixHundredths,
+      );
+      return ProjectActionResult(
+        succeeded: result.succeeded,
+        errorCode: result.errorCode,
+        message: result.message,
+      );
+    });
   }
 
   Future<void> _moveTimelineTrack(

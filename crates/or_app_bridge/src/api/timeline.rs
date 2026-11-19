@@ -260,6 +260,80 @@ impl ProjectHostHandle {
         }
     }
 
+    /// Changes the room on a group both voices already feed.
+    ///
+    /// A read-modify-WRITE of the whole set, through the same command the picker's
+    /// `add` uses, so the two cannot disagree about what a valid bus set is. Only
+    /// the room's two audible numbers are exposed here; the CLI still owns size and
+    /// damping, and saying that plainly is better than three more sliders nobody
+    /// asked for.
+    pub fn update_timeline_bus_room(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        bus_id: String,
+        room_decay_milliseconds: u16,
+        room_mix_hundredths: u16,
+    ) -> ProjectBusResult {
+        let (project_id_parsed, instance_parsed) = match (
+            ProjectId::from_str(&project_id),
+            ProjectInstanceId::from_str(&project_instance_id),
+        ) {
+            (Ok(project), Ok(instance)) => (project, instance),
+            _ => {
+                return ProjectBusResult {
+                    succeeded: false,
+                    error_code: "INVALID_PROJECT_ID".to_owned(),
+                    message: "the project id could not be parsed".to_owned(),
+                    bus_id: String::new(),
+                };
+            }
+        };
+        let buses = match self.buses_now(project_id_parsed, instance_parsed) {
+            Ok(buses) => buses,
+            Err(error) => {
+                return ProjectBusResult {
+                    succeeded: false,
+                    error_code: error.code.clone(),
+                    message: error.message.clone(),
+                    bus_id: String::new(),
+                };
+            }
+        };
+        let buses = match room_updated(buses, &bus_id, room_decay_milliseconds, room_mix_hundredths)
+        {
+            Ok(buses) => buses,
+            Err((error_code, message)) => {
+                return ProjectBusResult {
+                    succeeded: false,
+                    error_code,
+                    message,
+                    bus_id: String::new(),
+                };
+            }
+        };
+        // `ProjectRevision::new` is infallible: every u64 is a revision.
+        let revision = or_core::ProjectRevision::new(expected_revision);
+        let envelope = CommandEnvelope::set_timeline_buses(
+            project_id_parsed,
+            instance_parsed,
+            revision,
+            buses,
+        );
+        let outcome = self.dispatch_command(envelope);
+        ProjectBusResult {
+            succeeded: outcome.succeeded,
+            error_code: outcome.error_code,
+            message: outcome.message,
+            bus_id: if outcome.succeeded {
+                bus_id
+            } else {
+                String::new()
+            },
+        }
+    }
+
     fn buses_now(
         &self,
         project_id: ProjectId,
@@ -1084,6 +1158,65 @@ fn usable_bus_name(name: &str, existing: usize) -> Result<String, (String, Strin
 }
 
 /// The name rules, and the bound, pinned without a host.
+/// The bus set with one group's room changed, or why it cannot be.
+///
+/// A free function so the refusals are assertable without a host, like
+/// `usable_bus_name`: a lane that needs a live project to ask "is an unknown group
+/// refused" tests the host instead of the answer.
+///
+/// Only the ROOM is replaced. A bus can carry a gate, an EQ, a compressor, an echo
+/// and a chorus as well, and a setter that rebuilt the stages from a room would erase
+/// every one of them the first time somebody moved a decay slider.
+fn room_updated(
+    buses: Vec<or_core::AudioBus>,
+    bus_id: &str,
+    room_decay_milliseconds: u16,
+    room_mix_hundredths: u16,
+) -> Result<Vec<or_core::AudioBus>, (String, String)> {
+    let target = or_core::BusId::from_str(bus_id).map_err(|_| {
+        (
+            "INVALID_BUS_ID".to_owned(),
+            format!("{bus_id} is not a group id"),
+        )
+    })?;
+    let index = buses.iter().position(|bus| bus.id() == target).ok_or((
+        "BUS_NOT_FOUND".to_owned(),
+        "that group is not in this project".to_owned(),
+    ))?;
+    let room = or_core::ReverbSettings {
+        decay_milliseconds: room_decay_milliseconds,
+        mix_hundredths: room_mix_hundredths,
+        // Kept from the bus's own room when it has one, so editing the decay does not
+        // silently reset a size somebody chose on the command line.
+        size_hundredths: buses[index]
+            .stages()
+            .reverb
+            .map_or(5_000, |room| room.size_hundredths),
+        damping_hundredths: buses[index]
+            .stages()
+            .reverb
+            .map_or(4_000, |room| room.damping_hundredths),
+    };
+    let mut stages = buses[index].stages().clone();
+    stages.reverb = Some(room);
+    let updated = or_core::AudioBus::new(
+        buses[index].id(),
+        buses[index].name().to_owned(),
+        stages,
+        buses[index].gain_millidecibels(),
+        buses[index].pan_basis_points(),
+    );
+    if !updated.is_valid() {
+        return Err((
+            "INVALID_ROOM".to_owned(),
+            "that room is not a usable one".to_owned(),
+        ));
+    }
+    let mut buses = buses;
+    buses[index] = updated;
+    Ok(buses)
+}
+
 #[cfg(test)]
 mod bus_name_tests {
     use super::usable_bus_name;
@@ -1152,4 +1285,86 @@ pub struct ProjectCompositionView {
     pub state: String,
     /// Why the source could not be read, when it could not.
     pub detail: String,
+}
+
+#[cfg(test)]
+mod bus_room_tests {
+    use super::room_updated;
+    use or_core::{AudioBus, AudioBusStages, BusId, EqSettings, ReverbSettings};
+
+    fn bus_with_an_eq() -> (Vec<AudioBus>, BusId) {
+        let id = BusId::generate();
+        let eq = EqSettings {
+            low_frequency_hz: 120,
+            low_gain_millidecibels: -200,
+            mid_frequency_hz: 3_000,
+            mid_gain_millidecibels: 300,
+            mid_q_hundredths: 90,
+            high_frequency_hz: 8_000,
+            high_gain_millidecibels: 0,
+        };
+        let bus = AudioBus::new(
+            id,
+            "Voices".to_owned(),
+            AudioBusStages {
+                eq: Some(eq),
+                reverb: Some(ReverbSettings {
+                    decay_milliseconds: 900,
+                    mix_hundredths: 3_000,
+                    size_hundredths: 7_000,
+                    damping_hundredths: 5_000,
+                }),
+                ..AudioBusStages::default()
+            },
+            -6000,
+            2_500,
+        );
+        (vec![bus], id)
+    }
+
+    #[test]
+    fn changing_the_room_keeps_every_other_stage_and_the_fader() {
+        let (buses, id) = bus_with_an_eq();
+        let updated = room_updated(buses, &id.to_string(), 1_800, 3_500).expect("a usable room");
+        let bus = &updated[0];
+        assert_eq!(bus.stages().reverb.unwrap().decay_milliseconds, 1_800);
+        assert_eq!(bus.stages().reverb.unwrap().mix_hundredths, 3_500);
+        // A setter that rebuilt the stages from a room would erase the EQ the first
+        // time somebody moved a decay slider.
+        assert!(
+            bus.stages().eq.is_some(),
+            "the EQ must survive a room change"
+        );
+        assert_eq!(bus.gain_millidecibels(), -6000, "and so must the fader");
+        assert_eq!(bus.pan_basis_points(), 2_500);
+        assert_eq!(bus.name(), "Voices");
+    }
+
+    #[test]
+    fn a_room_keeps_the_size_and_damping_it_already_had() {
+        let (buses, id) = bus_with_an_eq();
+        let updated = room_updated(buses, &id.to_string(), 1_800, 3_500).expect("a usable room");
+        let room = updated[0].stages().reverb.unwrap();
+        // The CLI can set these; a GUI slider for decay must not quietly reset them.
+        assert_eq!(room.size_hundredths, 7_000);
+        assert_eq!(room.damping_hundredths, 5_000);
+    }
+
+    #[test]
+    fn an_unknown_group_is_refused_rather_than_appended() {
+        let (buses, _) = bus_with_an_eq();
+        // Reading this as "nothing to change" would answer success for a group that is
+        // not there, and the person would wait for a change that cannot come.
+        let error = room_updated(buses, &BusId::generate().to_string(), 1_800, 3_500)
+            .expect_err("an unknown group must be refused");
+        assert_eq!(error.0, "BUS_NOT_FOUND");
+    }
+
+    #[test]
+    fn an_id_that_is_not_an_id_is_refused_by_name() {
+        let (buses, _) = bus_with_an_eq();
+        let error = room_updated(buses, "not-a-bus", 1_800, 3_500)
+            .expect_err("a malformed id must be refused");
+        assert_eq!(error.0, "INVALID_BUS_ID");
+    }
 }

@@ -1829,8 +1829,9 @@ class _ObservedRustProjectGateway implements ProjectGateway {
   ) => _gateway.previewSeek(session, position);
 
   @override
-  Future<ProjectPreviewState> previewResetMeters(ProjectSessionHandle session) =>
-      _gateway.previewResetMeters(session);
+  Future<ProjectPreviewState> previewResetMeters(
+    ProjectSessionHandle session,
+  ) => _gateway.previewResetMeters(session);
 
   @override
   Future<ProjectPreviewState> previewPlay(ProjectSessionHandle session) =>
@@ -2194,6 +2195,21 @@ class _ObservedRustProjectGateway implements ProjectGateway {
   Future<List<ProjectComposition>> listCompositions(
     ProjectSessionHandle session,
   ) => _gateway.listCompositions(session);
+
+  @override
+  Future<ProjectBusResult> updateTimelineBusRoom(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String busId,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
+  }) => _gateway.updateTimelineBusRoom(
+    session,
+    current,
+    busId: busId,
+    roomDecayMilliseconds: roomDecayMilliseconds,
+    roomMixHundredths: roomMixHundredths,
+  );
 
   @override
   Future<ProjectBusResult> addTimelineBus(

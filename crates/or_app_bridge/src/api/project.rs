@@ -776,6 +776,14 @@ impl ProjectHostHandle {
                         id: bus.id().to_string(),
                         name: bus.name().to_owned(),
                         summary: bus.summary(),
+                        room_decay_milliseconds: bus
+                            .stages()
+                            .reverb
+                            .map_or(0, |room| room.decay_milliseconds),
+                        room_mix_hundredths: bus
+                            .stages()
+                            .reverb
+                            .map_or(0, |room| room.mix_hundredths),
                     })
                     .collect()
             })

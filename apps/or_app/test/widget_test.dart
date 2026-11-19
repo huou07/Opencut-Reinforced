@@ -4525,8 +4525,10 @@ void main() {
     (tester) async {
       _setViewport(tester, const Size(1440, 900));
       final gateway = _FakeProjectGateway();
-      final picker = _FakeProjectPicker()..openPath = '/series/groups/geometry'
-          '/projects/master/master.orproj';
+      final picker = _FakeProjectPicker()
+        ..openPath =
+            '/series/groups/geometry'
+            '/projects/master/master.orproj';
       var reads = 0;
       await _mount(
         tester,
@@ -4534,8 +4536,7 @@ void main() {
         picker: picker,
         // The series is discovered from the project's own path; the lane describes
         // the folder without writing one.
-        workspaceRoot: (path) =>
-            path.contains('/groups/') ? '/series' : null,
+        workspaceRoot: (path) => path.contains('/groups/') ? '/series' : null,
         workspaceReader: (root) async {
           reads++;
           return const WorkspaceReadResult(
@@ -4588,14 +4589,19 @@ void main() {
         reason: 'the workspace must be reachable without a terminal',
       );
       expect(find.text('Series A'), findsOneWidget);
-      expect(find.byKey(const ValueKey('workspace-group-geometry')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('workspace-group-geometry')),
+        findsOneWidget,
+      );
       expect(find.text('branch from r0'), findsOneWidget);
       expect(find.text('2 projects · 1 branch'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
 
-  testWidgets('a project kept on its own shows no workspace panel', (tester) async {
+  testWidgets('a project kept on its own shows no workspace panel', (
+    tester,
+  ) async {
     _setViewport(tester, const Size(1440, 900));
     final gateway = _FakeProjectGateway();
     final picker = _FakeProjectPicker()..openPath = '/alone/project.orproj';
@@ -5499,7 +5505,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('an adjustment layer explains what its mask means', (tester) async {
+  testWidgets('an adjustment layer explains what its mask means', (
+    tester,
+  ) async {
     _setViewport(tester, const Size(1280, 800));
     final clip = ProjectTimelineClip(
       clipId: 'grade-clip',
@@ -5553,7 +5561,9 @@ void main() {
     );
     // The row is built but may be scrolled off the top: a tap at an offset that would
     // not hit test is a tap on whatever is in front of it.
-    await tester.ensureVisible(find.byKey(const ValueKey('inspector-adjustment')));
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('inspector-adjustment')),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('inspector-adjustment')));
     await tester.pumpAndSettle();
@@ -11198,6 +11208,24 @@ class _FakeProjectGateway implements ProjectGateway {
   Future<List<ProjectComposition>> listCompositions(
     ProjectSessionHandle handle,
   ) async => compositions;
+
+  @override
+  Future<ProjectBusResult> updateTimelineBusRoom(
+    ProjectSessionHandle handle,
+    ProjectReadModel current, {
+    required String busId,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
+  }) async {
+    // The fake keeps the same contract the real gateway does: a group that is not in
+    // the project is refused rather than silently accepted.
+    return ProjectBusResult(
+      succeeded: true,
+      errorCode: '',
+      message: '',
+      busId: busId,
+    );
+  }
 
   @override
   Future<ProjectBusResult> addTimelineBus(
