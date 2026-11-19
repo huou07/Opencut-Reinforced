@@ -175,6 +175,9 @@ exported — with no executable payload and no model call.
   refused by the evaluator and every node then reports `draws_nothing` as an artefact of
   the sampler. The single-time `layout` query and the sweep MUST answer from the same
   per-time code, or a finding one reports cannot be reproduced by the other.
+  A character no bundled face can draw MUST be reported by the same helper
+  `motion validate` and the materialiser use, naming its code points, because
+  `.notdef` paints nothing and the gap is otherwise silent.
 
 - **R19** A rendered composition MUST be able to carry a LINK to what produced it, and
   the link MUST answer whether its source has changed since. The record MUST hold the
@@ -215,7 +218,7 @@ exported — with no executable payload and no model call.
 | AC9 | `crates/or_app_bridge/src/api/motion.rs` materialisation tests | unit |
 | AC10 | `crates/or_cli` motion verb tests | integration |
 | R19 | `crates/or_core/src/composition_link.rs` (ten lanes: the digest moves with the bytes and with EACH parameter, stale and missing stay apart, a re-record keeps ONE row, a round trip, a hand-edited ledger is refused, a climbing path is refused, a duration comes from its own clock, a source inside the project is stored relative, a malformed link is refused at the door), `crates/or_cli/tests/commands.rs::a_composition_link_reports_a_stale_source_and_a_refresh_keeps_one_row`. **Proven red three ways**: a digest ignoring the render parameters, a staleness test forced to `Current` (`left: Current right: Stale`), and replace-by-id (`composition_count` 1 -> 2) — the last one is why the lane goes through the VERB | unit, cli |
-| R21 | `crates/or_cli/tests/commands.rs::a_motion_audit_sweeps_the_animation_and_names_when_a_defect_starts` — a fixture clean at `0/1` that leaves the frame by `1/4 s`; asserts the onset is named, the grid is finer than whole seconds, and one row per (node, kind). **Proven red twice**: a grid collapsed to the duration's ends (`the sweep must find the title leaving the frame`) and dedupe removed (`left: 10 right: 1`) | cli |
+| R21 | `crates/or_cli/tests/commands.rs::a_motion_audit_sweeps_the_animation_and_names_when_a_defect_starts` — a fixture clean at `0/1` that leaves the frame by `1/4 s`; asserts the onset is named, the grid is finer than whole seconds, and one row per (node, kind). **Proven red twice**: a grid collapsed to the duration's ends (`the sweep must find the title leaving the frame`) and dedupe removed (`left: 10 right: 1`), and the glyph report suppressed (`a character no face can draw must be reported`) | cli |
 | R20 | `crates/or_app_bridge/src/api/project.rs::composition_view_tests` (five lanes: no ledger is empty, a broken one is refused, a row carries the CURRENT state, editing the source turns it stale with the ledger untouched, a deleted source is missing WITH a reason), `apps/or_app/test/composition_panel_test.dart` (seven lanes: current draws nothing, stale is named, missing is not stale — by glyph as well as word, only the rows that need attention are listed, Refresh absent without a session, Refresh re-asks, a long source name does not overflow). **Proven red twice**: `unwrap_or_else(|_| CompositionLedger::empty())` (`a broken ledger must not read as empty: []`) and `state: "current"` hardcoded (`left: "current" right: "missing"`). A colour-only mutant SURVIVED, and is recorded as decoration rather than signal — the glyph and the sentence carry it | unit, widget |
 
 Recorded test gaps: no per-version golden-frame comparison is automated beyond

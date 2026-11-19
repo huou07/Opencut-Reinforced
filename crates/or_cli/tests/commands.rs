@@ -1873,6 +1873,30 @@ fn a_motion_audit_sweeps_the_animation_and_names_when_a_defect_starts() {
         "the sweep must report where a defect STARTS, not once per sample"
     );
 
+    // A character the bundled faces cannot draw is reported by the SWEEP too, from the
+    // same helper `motion validate` uses, so an author who audits a scene learns what
+    // would otherwise leave a silent gap in the delivered picture.
+    let unrenderable = directory.0.join("glyphs.ormotion.json");
+    let mut document = document.clone();
+    document["nodes"][0]["text"] = serde_json::json!("Gap \u{22EE} here");
+    document["animations"] = serde_json::json!([]);
+    std::fs::write(&unrenderable, serde_json::to_vec(&document).unwrap()).expect("write the scene");
+    let audited = json(&[
+        "motion",
+        "audit",
+        "--file",
+        unrenderable.to_str().unwrap(),
+        "--json",
+    ]);
+    let glyph = audited["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .find(|finding| finding["kind"] == "unrenderable_text")
+        .expect("a character no face can draw must be reported");
+    assert_eq!(glyph["node_id"], "banner");
+    assert_eq!(glyph["code_points"][0], "U+22EE");
+
     // A coarse sweep with too few samples is still a sweep, and `--samples` is honoured.
     let coarse = json(&[
         "motion",

@@ -1640,6 +1640,26 @@ fn run_motion_audit(args: &[OsString], json: bool) -> Result<String, CliError> {
     let times = audit_sample_times(&scene, samples);
     let mut findings: Vec<serde_json::Value> = Vec::new();
     let mut seen: std::collections::BTreeSet<(String, String)> = std::collections::BTreeSet::new();
+    // A character the bundled faces cannot draw leaves a GAP and nothing reports it:
+    // shaping substitutes `.notdef`, which draws no ink. `motion validate` and the
+    // materialiser both refuse such a scene already; the audit asks the SAME helper so
+    // the three cannot disagree about which characters are unrenderable.
+    for report in crate::renderable::unrenderable_text(&scene) {
+        seen.insert((report.node_id.clone(), "unrenderable_text".to_owned()));
+        findings.push(json!({
+            "node_id": report.node_id,
+            "kind": "unrenderable_text",
+            "code_points": report
+                .characters
+                .iter()
+                .map(|entry| entry.code_point.clone())
+                .collect::<Vec<_>>(),
+            // Same field as a swept finding: a reader that groups by
+            // `first_seen_at` must not fall over on a finding that is true of
+            // every instant.
+            "first_seen_at": times.first().map(|time| rational_value(*time)),
+        }));
+    }
     for time in &times {
         let (nodes, _, at_findings) = layout_nodes_at(&scene, *time);
         let _ = nodes;

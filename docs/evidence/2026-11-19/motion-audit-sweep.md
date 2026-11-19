@@ -37,6 +37,16 @@ truncated to 0 s, … — every sample collapsed onto whole seconds and the firs
 for a title that leaves the frame at 0.25 s was `1/1`. The grid now uses a thousand ticks per
 duration unit, so the last sample of a 6 s scene is 5.750 s.
 
+## Glyph coverage rides along
+
+A character the bundled faces lack is silent: shaping substitutes `.notdef`, which paints
+nothing. `motion validate` and the materialiser refuse such a scene, but by then the author
+is looking at an output rather than a scene. The audit now reports it as an
+`unrenderable_text` finding, naming the code points, and it asks the SAME
+`crate::renderable::unrenderable_text` helper the other two verbs use — a second glyph
+check would be a second answer to one question. The finding carries `first_seen_at` like a
+swept one, because a character no face can draw is true of every instant.
+
 ## Proof
 
 `crates/or_cli/tests/commands.rs::a_motion_audit_sweeps_the_animation_and_names_when_a_defect_starts`.
@@ -46,6 +56,7 @@ defect the first instant already had proves nothing about sweeping. **Proven red
 - samples collapsed to the ends of the duration →
   `the sweep must find the title leaving the frame`
 - dedupe removed → `left: 10 right: 1`, i.e. one row per sample.
+- the glyph report suppressed → `a character no face can draw must be reported`.
 
 Measured on the fixture (6 s, 1920x1080, one text node translating 0 → 1700 px):
 `text_clipped_by_frame` and `text_in_subtitle_band` both first seen at `1/4 s`, while
