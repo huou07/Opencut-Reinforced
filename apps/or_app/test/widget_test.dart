@@ -3643,6 +3643,80 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a pixelate block reaches the clip through the inspector', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final clip = ProjectTimelineClip(
+      clipId: 'pixelate-clip',
+      mediaId: 'pixelate-media',
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'pixelate-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'pixelate-track': [clip],
+      };
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/pixelate.orproj'
+      ..exportPath = '/tmp/pixelate.mp4';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Pixelate section');
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-pixelate-clip')));
+    await tester.pumpAndSettle();
+
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    // The field is below the fold in this window, and a lazy list does not build
+    // what was never scrolled into view.
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-visual-pixelate_size'),
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('inspector-visual-pixelate_size')),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('inspector-visual-pixelate_size')),
+      '24',
+    );
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-visual-apply'),
+    );
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-apply')));
+    await tester.pumpAndSettle();
+
+    // 24 pixels is 24 000 milli-pixels, and the write has to say the effect is
+    // modified or the host keeps whatever the clip already carried.
+    expect(
+      gateway.lastVisualSettings?.pixelateSizeMilli,
+      24000,
+      reason: 'a typed block size must reach the clip in milli-pixels',
+    );
+    expect(
+      gateway.lastVisualSettings?.modifiedEffects,
+      contains(ProjectTimelineEffectKind.pixelate),
+      reason: 'a size alone changes nothing unless the effect is marked as set',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('timeline selection supports Ctrl+D and zoom stays presentation-only', (
     tester,
   ) async {

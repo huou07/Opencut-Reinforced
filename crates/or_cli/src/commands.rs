@@ -3923,6 +3923,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--highlight-recover",
                     "--clarity",
                     "--clarity-radius",
+                    "--pixelate",
                     "--bypass",
                     "--transition-in",
                     "--transition-out",
@@ -4254,6 +4255,15 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                         amount_basis_points: clarity_amount.unwrap_or(amount_basis_points),
                         radius_milli: clarity_radius.unwrap_or(radius_milli),
                     },
+                );
+            }
+            // Pixelate: one number, and a block smaller than a pixel is the
+            // no-op a person gets by dragging the slider to its left end.
+            if let Some(size_milli) = optional_u32(&options, "--pixelate", json)? {
+                upsert_effect(
+                    &mut visual.effects,
+                    &mut visual.bypassed,
+                    EffectReference::Pixelate { size_milli },
                 );
             }
             // Bypassing names the effect by the same word a caller used to set
@@ -6974,6 +6984,7 @@ fn upsert_effect(effects: &mut Vec<EffectReference>, bypassed: &mut u32, effect:
             amount_basis_points,
             ..
         } => amount_basis_points == 0,
+        EffectReference::Pixelate { size_milli } => size_milli <= 1_000,
     };
     let kind = std::mem::discriminant(&effect);
     let existing = effects

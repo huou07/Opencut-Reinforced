@@ -10,7 +10,18 @@ fn run(args: &[&str]) -> Output {
 
 fn json(args: &[&str]) -> Value {
     let output = run(args);
-    assert!(output.status.success());
+    // The command is named in the failure: a lane that reports only
+    // "assertion failed: output.status.success()" says a verb did not work and
+    // leaves the reader to guess which of a dozen calls it was, which on a host
+    // you cannot debug interactively is the whole cost of the failure.
+    assert!(
+        output.status.success(),
+        "`or {}` failed with {}: stdout {} / stderr {}",
+        args.join(" "),
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
     serde_json::from_slice(&output.stdout).expect("valid JSON output")
 }
 

@@ -141,6 +141,7 @@ int? _pixelsToMilliPixels(String text) {
   'highlight_recover' => (0, 100),
   // Basis points of 1.0, so the field reads as a percentage.
   'clarity_amount' => (0, 100),
+  'pixelate_size' => (1, 200),
   _ => (-1000, 1000),
 };
 
@@ -645,6 +646,9 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
           'clarity_radius',
           _plainNumber((radiusMilli ?? 0) / 1000),
         );
+      // One number, in the radius slot: a size has no percentage form.
+      case 'pixelate':
+        _setFieldText('pixelate_size', _plainNumber((radiusMilli ?? 0) / 1000));
       case 'spin_blur':
         _setFieldText(
           'spin_blur_sweep',
@@ -904,6 +908,9 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _fields['clarity_radius']!.text = _plainNumber(
       settings.clarityRadiusMilli / 1000,
     );
+    _fields['pixelate_size']!.text = _plainNumber(
+      settings.pixelateSizeMilli / 1000,
+    );
     final mask = settings.mask;
     if (mask != null) {
       _fields['mask_centre_x']!.text = _basisPercentLabel(
@@ -1093,6 +1100,10 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         ((double.tryParse(_fields['clarity_radius']!.text.trim()) ?? 24) * 1000)
             .round()
             .clamp(1000, 64000);
+    final pixelateSize =
+        ((double.tryParse(_fields['pixelate_size']!.text.trim()) ?? 8) * 1000)
+            .round()
+            .clamp(1000, 200000);
     final zoomBlurAmount = _basisPercentToBasisPoints(
       _fields['zoom_blur_amount']!.text,
     )?.clamp(0, _maxZoomBlurBasisPoints);
@@ -1214,6 +1225,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       highlightRecoverBasisPoints: highlightRecover,
       clarityAmountBasisPoints: clarityAmount,
       clarityRadiusMilli: clarityRadius,
+      pixelateSizeMilli: pixelateSize,
       transitionIn: ProjectTimelineTransition.values[transitionInKind],
       transitionInDuration: transitionInDuration,
       transitionOut: ProjectTimelineTransition.values[transitionOutKind],
@@ -2042,6 +2054,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
           'highlight_recover' => ProjectTimelineEffectKind.shadowHighlight,
           'clarity_amount' ||
           'clarity_radius' => ProjectTimelineEffectKind.clarity,
+          'pixelate_size' => ProjectTimelineEffectKind.pixelate,
           _ => null,
         };
         if (effect != null) _modifiedEffects.add(effect);
@@ -4168,6 +4181,12 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                     'Posterize levels',
                     signed: false,
                   ),
+                  const SizedBox(height: OrSpacing.x1),
+                  _numberField(
+                    'pixelate_size',
+                    'Pixelate block (px)',
+                    signed: false,
+                  ),
                   const SizedBox(height: OrSpacing.x3),
                   Text(
                     'TRANSITIONS',
@@ -4357,6 +4376,7 @@ const _visualFieldKeys = [
   'highlight_recover',
   'clarity_amount',
   'clarity_radius',
+  'pixelate_size',
   'transition_in_kind',
   'transition_out_kind',
   'mask_centre_x',

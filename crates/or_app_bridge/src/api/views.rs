@@ -866,6 +866,9 @@ pub struct ProjectTimelineVisualSettingsView {
     /// Radius of that neighbourhood, in milli-pixels of the composition.
     pub clarity_radius_milli: u32,
     pub update_clarity: bool,
+    /// Block edge for the pixelate look, in milli-pixels of the composition.
+    pub pixelate_size_milli: u32,
+    pub update_pixelate: bool,
     /// Which way the streak runs, in milli-degrees clockwise from the right.
     pub motion_blur_angle_milli_degrees: i32,
     /// The clip's effect stack in evaluation order, as `effect_kind_code` values.

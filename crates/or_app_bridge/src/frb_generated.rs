@@ -10082,6 +10082,8 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
         let mut var_clarityAmountBasisPoints = <u16>::sse_decode(deserializer);
         let mut var_clarityRadiusMilli = <u32>::sse_decode(deserializer);
         let mut var_updateClarity = <bool>::sse_decode(deserializer);
+        let mut var_pixelateSizeMilli = <u32>::sse_decode(deserializer);
+        let mut var_updatePixelate = <bool>::sse_decode(deserializer);
         let mut var_motionBlurAngleMilliDegrees = <i32>::sse_decode(deserializer);
         let mut var_effectStack = <Vec<u8>>::sse_decode(deserializer);
         let mut var_updateEffectStack = <bool>::sse_decode(deserializer);
@@ -10192,6 +10194,8 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
             clarity_amount_basis_points: var_clarityAmountBasisPoints,
             clarity_radius_milli: var_clarityRadiusMilli,
             update_clarity: var_updateClarity,
+            pixelate_size_milli: var_pixelateSizeMilli,
+            update_pixelate: var_updatePixelate,
             motion_blur_angle_milli_degrees: var_motionBlurAngleMilliDegrees,
             effect_stack: var_effectStack,
             update_effect_stack: var_updateEffectStack,
@@ -13614,6 +13618,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineVisualS
                 .into_dart(),
             self.clarity_radius_milli.into_into_dart().into_dart(),
             self.update_clarity.into_into_dart().into_dart(),
+            self.pixelate_size_milli.into_into_dart().into_dart(),
+            self.update_pixelate.into_into_dart().into_dart(),
             self.motion_blur_angle_milli_degrees
                 .into_into_dart()
                 .into_dart(),
@@ -16160,6 +16166,8 @@ impl SseEncode for crate::api::views::ProjectTimelineVisualSettingsView {
         <u16>::sse_encode(self.clarity_amount_basis_points, serializer);
         <u32>::sse_encode(self.clarity_radius_milli, serializer);
         <bool>::sse_encode(self.update_clarity, serializer);
+        <u32>::sse_encode(self.pixelate_size_milli, serializer);
+        <bool>::sse_encode(self.update_pixelate, serializer);
         <i32>::sse_encode(self.motion_blur_angle_milli_degrees, serializer);
         <Vec<u8>>::sse_encode(self.effect_stack, serializer);
         <bool>::sse_encode(self.update_effect_stack, serializer);

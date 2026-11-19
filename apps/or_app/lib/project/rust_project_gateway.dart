@@ -578,6 +578,7 @@ class RustProjectGateway implements ProjectGateway {
         highlightRecoverBasisPoints: settings.highlightRecoverBasisPoints,
         clarityAmountBasisPoints: settings.clarityAmountBasisPoints,
         clarityRadiusMilli: settings.clarityRadiusMilli,
+        pixelateSizeMilli: settings.pixelateSizeMilli,
         bypassedEffects: settings.effectBypassedMask,
         effectStack: Uint8List.fromList(settings.effectStack),
         updateEffectStack: settings.updateEffectStack,
@@ -712,6 +713,10 @@ class RustProjectGateway implements ProjectGateway {
         clarityRadiusMilli: settings.clarityRadiusMilli,
         updateClarity: settings.modifiedEffects.contains(
           ProjectTimelineEffectKind.clarity,
+        ),
+        pixelateSizeMilli: settings.pixelateSizeMilli,
+        updatePixelate: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.pixelate,
         ),
         updateExposure: settings.modifiedEffects.contains(
           ProjectTimelineEffectKind.exposure,

@@ -184,6 +184,9 @@ fn entry_view(entry: EffectCatalogEntry) -> EffectCatalogEntryView {
             Some(radius_milli),
             None,
         ),
+        // One number, in the radius slot, because that is where
+        // `from_wire_values` reads a size from.
+        Some(or_core::EffectReference::Pixelate { size_milli }) => (None, Some(size_milli), None),
         Some(or_core::EffectReference::Glow {
             radius_milli,
             amount_basis_points,
@@ -460,6 +463,7 @@ pub(crate) fn effect_values(
             Some(radius_milli),
             None,
         ),
+        or_core::EffectReference::Pixelate { size_milli } => (None, Some(size_milli), None),
         or_core::EffectReference::Glow {
             radius_milli,
             amount_basis_points,

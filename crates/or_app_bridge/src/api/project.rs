@@ -2613,6 +2613,7 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
     let mut highlight_recover_basis_points = 0;
     let mut clarity_amount_basis_points = 0;
     let mut clarity_radius_milli = 8_000;
+    let mut pixelate_size_milli = 8_000;
     for effect in &settings.effects {
         match *effect {
             EffectReference::Brightness { amount_milli } => {
@@ -2686,6 +2687,7 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
                 clarity_amount_basis_points = amount_basis_points;
                 clarity_radius_milli = radius_milli;
             }
+            EffectReference::Pixelate { size_milli } => pixelate_size_milli = size_milli,
         }
     }
     ProjectTimelineVisualSettingsView {
@@ -2790,6 +2792,8 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
         update_shadow_highlight: false,
         clarity_amount_basis_points,
         clarity_radius_milli,
+        pixelate_size_milli,
+        update_pixelate: false,
         update_clarity: false,
         motion_blur_angle_milli_degrees,
         effect_stack: settings
@@ -2958,7 +2962,7 @@ pub(crate) fn effect_entries_view(
 /// `effect_kind_code` and `effect_from_view` must agree about it: this constant,
 /// the match arms and the append loop above are one table in three places, and a
 /// kind that appears in one but not the others is a control that writes nothing.
-const LAST_EFFECT_KIND: u8 = 19;
+const LAST_EFFECT_KIND: u8 = 20;
 
 /// The stable code for an effect kind, used by the bridge to decide which one a
 /// caller is updating. Never renumber: a saved view carries these.
@@ -2983,6 +2987,7 @@ fn effect_kind_code(effect: EffectReference) -> u8 {
         EffectReference::Grain { .. } => 17,
         EffectReference::ShadowHighlight { .. } => 18,
         EffectReference::Clarity { .. } => 19,
+        EffectReference::Pixelate { .. } => 20,
     }
 }
 
@@ -3083,6 +3088,9 @@ fn effect_from_view(
                 recover_basis_points: settings.highlight_recover_basis_points,
             })
         }
+        20 if settings.pixelate_size_milli > 1_000 => Some(EffectReference::Pixelate {
+            size_milli: settings.pixelate_size_milli,
+        }),
         19 if settings.clarity_amount_basis_points != 0 => Some(EffectReference::Clarity {
             amount_basis_points: settings.clarity_amount_basis_points,
             radius_milli: settings.clarity_radius_milli,
@@ -4744,6 +4752,7 @@ mod effect_kind_table_tests {
                 amount_basis_points: 1,
                 radius_milli: 1,
             },
+            EffectReference::Pixelate { size_milli: 1_000 },
         ]
         .iter()
         .map(|effect| effect_kind_code(*effect))

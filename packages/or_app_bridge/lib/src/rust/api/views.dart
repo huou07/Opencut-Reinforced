@@ -2013,6 +2013,10 @@ class ProjectTimelineVisualSettingsView {
   final int clarityRadiusMilli;
   final bool updateClarity;
 
+  /// Block edge for the pixelate look, in milli-pixels of the composition.
+  final int pixelateSizeMilli;
+  final bool updatePixelate;
+
   /// Which way the streak runs, in milli-degrees clockwise from the right.
   final int motionBlurAngleMilliDegrees;
 
@@ -2140,6 +2144,8 @@ class ProjectTimelineVisualSettingsView {
     required this.clarityAmountBasisPoints,
     required this.clarityRadiusMilli,
     required this.updateClarity,
+    required this.pixelateSizeMilli,
+    required this.updatePixelate,
     required this.motionBlurAngleMilliDegrees,
     required this.effectStack,
     required this.updateEffectStack,
@@ -2250,6 +2256,8 @@ class ProjectTimelineVisualSettingsView {
       clarityAmountBasisPoints.hashCode ^
       clarityRadiusMilli.hashCode ^
       updateClarity.hashCode ^
+      pixelateSizeMilli.hashCode ^
+      updatePixelate.hashCode ^
       motionBlurAngleMilliDegrees.hashCode ^
       effectStack.hashCode ^
       updateEffectStack.hashCode ^
@@ -2362,6 +2370,8 @@ class ProjectTimelineVisualSettingsView {
           clarityAmountBasisPoints == other.clarityAmountBasisPoints &&
           clarityRadiusMilli == other.clarityRadiusMilli &&
           updateClarity == other.updateClarity &&
+          pixelateSizeMilli == other.pixelateSizeMilli &&
+          updatePixelate == other.updatePixelate &&
           motionBlurAngleMilliDegrees == other.motionBlurAngleMilliDegrees &&
           effectStack == other.effectStack &&
           updateEffectStack == other.updateEffectStack &&

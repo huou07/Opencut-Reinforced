@@ -4433,6 +4433,48 @@ pub fn process_visual_rgba_fully_graded(
                     }
                 }
             }
+            // Pixelation: every block of the picture becomes one flat colour, the
+            // average of what it covered. The average rather than a corner sample
+            // because a corner sample makes a block's colour depend on the grid's
+            // phase, so a subject moving one pixel to the left repaints every
+            // block; the average moves continuously. Alpha is averaged with the
+            // colour because a matte pass has to pixelate its matte too.
+            EffectReference::Pixelate { size_milli } => {
+                let block = (f64::from(size_milli) / 1_000.0).round().max(1.0) as usize;
+                if block > 1 && (block <= width as usize || block <= height as usize) {
+                    let width_usize = width as usize;
+                    for block_y in (0..height as usize).step_by(block) {
+                        let rows = block.min(height as usize - block_y);
+                        for block_x in (0..width_usize).step_by(block) {
+                            let columns = block.min(width_usize - block_x);
+                            let count = (rows * columns) as u32;
+                            let mut total = [0u32; 4];
+                            for row in block_y..block_y + rows {
+                                let start = (row * width_usize + block_x) * 4;
+                                for pixel in output[start..start + columns * 4].as_chunks::<4>().0 {
+                                    for (channel, sum) in pixel.iter().zip(total.iter_mut()) {
+                                        *sum += u32::from(*channel);
+                                    }
+                                }
+                            }
+                            let flat = [
+                                (total[0] / count) as u8,
+                                (total[1] / count) as u8,
+                                (total[2] / count) as u8,
+                                (total[3] / count) as u8,
+                            ];
+                            for row in block_y..block_y + rows {
+                                let start = (row * width_usize + block_x) * 4;
+                                for pixel in
+                                    output[start..start + columns * 4].as_chunks_mut::<4>().0
+                                {
+                                    pixel.copy_from_slice(&flat);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             // Vignette darkens by normalised distance from the centre, squared so
             // the middle of the frame stays untouched and only the corners fall
             // away. Distances are measured against the half-diagonal, so a corner

@@ -376,6 +376,16 @@ fn effect_entries() -> Vec<EffectCatalogEntry> {
             ],
         ),
         entry_for_effect(
+            EffectReference::Pixelate { size_milli: 12_000 },
+            "Pixelate",
+            EffectCategory::Stylize,
+            "Turns the picture into blocks, each the average of what it covered, so the shape of a subject survives while its detail does not.",
+            &[
+                "pixelate", "pixel", "mosaic", "block", "blocks", "8bit", "retro", "censor",
+                "stylize", "stylise", "glitch", "abstract",
+            ],
+        ),
+        entry_for_effect(
             EffectReference::ShadowHighlight {
                 lift_basis_points: 4_000,
                 recover_basis_points: 3_000,

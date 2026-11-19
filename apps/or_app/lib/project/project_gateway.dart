@@ -1180,6 +1180,7 @@ class ProjectTimelineVisualSettings {
     this.highlightRecoverBasisPoints = 0,
     this.clarityAmountBasisPoints = 0,
     this.clarityRadiusMilli = 24000,
+    this.pixelateSizeMilli = 8000,
     this.transitionIn = ProjectTimelineTransition.none,
     this.transitionInDuration,
     this.transitionOut = ProjectTimelineTransition.none,
@@ -1400,6 +1401,9 @@ class ProjectTimelineVisualSettings {
 
   /// Radius of that neighbourhood, in milli-pixels of the composition.
   final int clarityRadiusMilli;
+
+  /// Block edge for the pixelate look, in milli-pixels of the composition.
+  final int pixelateSizeMilli;
 
   /// The clip's own sound, present on a video clip that carries audio. A
   /// visual update that leaves this null does not rewrite the clip's sound.
@@ -1690,6 +1694,7 @@ enum ProjectTimelineEffectKind {
   grain,
   shadowHighlight,
   clarity,
+  pixelate,
 }
 
 /// How a keyframe hands its value to the next one.

@@ -1192,6 +1192,21 @@ pub enum EffectReference {
         /// Radius of the local average, in milli-pixels of the composition.
         radius_milli: u32,
     },
+    /// Quantises the picture to blocks of `size_milli` pixels, the pixelate look.
+    ///
+    /// Every block takes the average of what it covers, so the picture keeps its
+    /// overall brightness and colour: a nearest-neighbour sample would make a
+    /// block's appearance depend on which pixel happened to sit at its corner,
+    /// and a hard edge passing through a block would jump as the block grid moved
+    /// with the subject. The alpha channel is averaged with the colour, because a
+    /// matte pass must pixelate the matte as well or the pixels keep sharp edges
+    /// on the one channel a compositor reads.
+    Pixelate {
+        /// Block edge, in milli-pixels of the composition. A block smaller than
+        /// one pixel is a no-op rather than an error: a person dragging the
+        /// slider to its left end has asked for no pixelation.
+        size_milli: u32,
+    },
 }
 
 /// One control an effect exposes, and the range a project will accept for it.
@@ -1322,6 +1337,13 @@ impl EffectReference {
                     unit: "milli",
                 },
             ],
+            Self::Pixelate { .. } => &[EffectParameterSpec {
+                name: "size_milli",
+                label: "Block size",
+                min: 1_000,
+                max: 200_000,
+                unit: "milli",
+            }],
             Self::ShadowHighlight { .. } => &[
                 EffectParameterSpec {
                     name: "lift_basis_points",
@@ -1440,6 +1462,7 @@ impl EffectReference {
                 amount_basis_points,
                 radius_milli,
             } => [amount_basis_points as i64, radius_milli as i64],
+            Self::Pixelate { size_milli } => [size_milli as i64, 0],
         }
     }
 
@@ -1511,6 +1534,9 @@ impl EffectReference {
                 amount_basis_points,
                 ..
             } => amount_basis_points != 0,
+            // A block smaller than one pixel would average each pixel with
+            // itself, so it is a no-op rather than a valid effect.
+            Self::Pixelate { size_milli } => size_milli > 1_000,
         }
     }
 
@@ -1586,6 +1612,9 @@ impl EffectReference {
                 amount_basis_points: u16::try_from(amount_milli?).ok()?,
                 size_hundredths: u8::try_from(radius_milli?).ok()?,
             },
+            "pixelate" => Self::Pixelate {
+                size_milli: radius_milli?,
+            },
             "clarity" => Self::Clarity {
                 amount_basis_points: amount_u16()?,
                 radius_milli: radius_milli?,
@@ -1619,6 +1648,7 @@ impl EffectReference {
             Self::Grain { .. } => "grain",
             Self::ShadowHighlight { .. } => "shadow_highlight",
             Self::Clarity { .. } => "clarity",
+            Self::Pixelate { .. } => "pixelate",
         }
     }
 }
@@ -4585,8 +4615,8 @@ mod tests {
             }
         }
         // The count is the guard against a variant added to the enum and forgotten in the
-        // sample list. It must move with the enum, and 19 is Clarity.
-        assert_eq!(seen.len(), 19, "every effect variant is covered once");
+        // sample list. It must move with the enum, and 20 is Pixelate.
+        assert_eq!(seen.len(), 20, "every effect variant is covered once");
     }
 
     /// A value just outside a spec's range is refused, and the value just inside
@@ -4678,6 +4708,7 @@ mod tests {
                 amount_basis_points: 3_500,
                 radius_milli: 24_000,
             },
+            EffectReference::Pixelate { size_milli: 12_000 },
         ];
         for effect in samples {
             let (amount, radius, levels) = match effect {
@@ -4743,6 +4774,7 @@ mod tests {
                     Some(radius_milli),
                     None,
                 ),
+                EffectReference::Pixelate { size_milli } => (None, Some(size_milli), None),
                 EffectReference::Contrast { amount_milli }
                 | EffectReference::Saturation { amount_milli }
                 | EffectReference::Vignette { amount_milli } => {
