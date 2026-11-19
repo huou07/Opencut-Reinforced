@@ -105,6 +105,9 @@ class ExportFlow extends ChangeNotifier {
         shortSide: choice.shortSide,
         performanceProfile: choice.performanceProfile,
         preferredH264Encoder: choice.preferredH264Encoder,
+        // Named explicitly: a sequence writes a FOLDER, and a folder carries no
+        // extension for the engine to read a profile from.
+        profile: choice.profile.wireName,
       );
       if (!_isCurrent(session)) {
         await _discard(destination);

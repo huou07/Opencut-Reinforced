@@ -2940,6 +2940,7 @@ abstract interface class ProjectGateway {
     int? shortSide,
     String? performanceProfile,
     String? preferredH264Encoder,
+    String? profile,
   });
   Future<ProjectExportJob> exportStatus(
     ProjectSessionHandle session,

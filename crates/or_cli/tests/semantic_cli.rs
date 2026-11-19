@@ -4189,7 +4189,7 @@ fn export_verbs_reject_missing_or_malformed_arguments() {
             &["--json"],
         ),
         2,
-        "extension selects the profile",
+        "or --profile must name the format",
     );
     assert_cli_error(
         paths_args(
@@ -4198,7 +4198,7 @@ fn export_verbs_reject_missing_or_malformed_arguments() {
             &["--profile", "webm", "--json"],
         ),
         2,
-        "must match the destination extension",
+        "disagree",
     );
 }
 
@@ -5469,5 +5469,56 @@ fn export_formats_reports_a_missing_helper_as_its_own_failure() {
     assert_eq!(
         error["code"], "CLEANUP_BACKEND_UNAVAILABLE",
         "a missing helper must not be reported as a codec gap"
+    );
+}
+
+/// A sequence is chosen by NAME, because the folder it writes carries no
+/// extension for the destination rule to read.
+///
+/// This lane exists for a real disagreement: the GUI suggested
+/// `episode-frames`, and the CLI refused it for not ending in `.png`. Two rules
+/// about one destination meant the format was reachable from one surface and
+/// not the other, and the surface that refused it was the one an agent drives.
+#[test]
+fn a_sequence_destination_is_named_rather_than_given_a_dotted_folder() {
+    let directory = TestDirectory::new();
+    let project = directory.project_path();
+    assert!(
+        cli(paths_args(
+            &["project", "create"],
+            &[("--file", &project)],
+            &["--name", "Sequence", "--json"],
+        ))
+        .status
+        .success()
+    );
+    let attach = std::env::temp_dir().join("never.json");
+    // Built from the scratch folder rather than written as a Unix literal: a
+    // `/tmp/...` path is RELATIVE on Windows, so the absolute-path check fired
+    // before the check this lane exists for and the assertion passed for the
+    // wrong reason on that host.
+    let folder = directory.project_path().with_file_name("episode-frames");
+    // A folder name with no dot at all: naming the profile is what makes it
+    // legal, and the refusal that follows is about the DESCRIPTOR, not the
+    // destination, which is how this lane proves the destination was accepted.
+    assert_cli_error(
+        paths_args(
+            &["export", "start"],
+            &[("--attach", &attach), ("--destination", &folder)],
+            &["--profile", "png", "--json"],
+        ),
+        5,
+        "endpoint",
+    );
+    // And the same destination without a profile is still a usage error that
+    // names the way out.
+    assert_cli_error(
+        paths_args(
+            &["export", "start"],
+            &[("--attach", &attach), ("--destination", &folder)],
+            &["--json"],
+        ),
+        2,
+        "--profile must name the format",
     );
 }

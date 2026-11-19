@@ -2557,6 +2557,7 @@ class _ObservedRustProjectGateway implements ProjectGateway {
     int? shortSide,
     String? performanceProfile,
     String? preferredH264Encoder,
+    String? profile,
   }) => _gateway.startExport(
     session,
     current,
@@ -2565,6 +2566,7 @@ class _ObservedRustProjectGateway implements ProjectGateway {
     shortSide: shortSide,
     performanceProfile: performanceProfile,
     preferredH264Encoder: preferredH264Encoder,
+    profile: profile,
   );
 
   @override

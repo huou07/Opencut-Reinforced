@@ -4232,6 +4232,7 @@ fn wire__crate__api__project__ProjectHostHandle_start_export_impl(
             let api_short_side = <Option<u32>>::sse_decode(&mut deserializer);
             let api_performance_profile = <Option<String>>::sse_decode(&mut deserializer);
             let api_preferred_h264_encoder = <Option<String>>::sse_decode(&mut deserializer);
+            let api_profile = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
@@ -4260,6 +4261,7 @@ fn wire__crate__api__project__ProjectHostHandle_start_export_impl(
                             api_short_side,
                             api_performance_profile,
                             api_preferred_h264_encoder,
+                            api_profile,
                         ))?;
                     std::result::Result::Ok(output_ok)
                 })())

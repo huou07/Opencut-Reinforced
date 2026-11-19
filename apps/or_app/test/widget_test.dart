@@ -9219,6 +9219,56 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the image-sequence choice names its folder and its profile', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/sequence.orproj'
+      ..exportPath = '/tmp/sequence-frames';
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      editorSettingsStore: _editorSettings(simpleMode: true),
+    );
+    await _createProject(tester, 'Sequence');
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey('export-intent-sequence')),
+      warnIfMissed: false,
+    );
+    await tester.pumpAndSettle();
+    // A sequence writes a folder, so the dialog must not promise a file. Both
+    // the summary and the hint say "folder", which is the one thing a person
+    // needs to know before choosing where it goes.
+    expect(
+      find.textContaining('one folder of frames, no audio'),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('export-destination-hint')),
+      findsOneWidget,
+    );
+    expect(find.text('Next you choose the folder the frames go into.'), findsOneWidget);
+    await tester.tap(find.text('Continue'));
+    await tester.pump();
+    await tester.pump();
+    expect(picker.lastExportProfile, ExportProfile.pngSequence);
+    // The host is told the profile by NAME: a folder has no extension for the
+    // engine to read one from, so an unnamed sequence is refused before any
+    // frame is written.
+    expect(gateway.lastExportProfile, 'png_sequence');
+    // The folder the frames go into carries the name the flow suggested, and it
+    // does not end in .png: a folder called `episode.png` reads like a file.
+    expect(gateway.lastExportDestination, '/tmp/Sequence-frames');
+    expect(picker.lastExportSuggestedName, 'Sequence-frames');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the audio-only choice exports a stem and asks nothing it will '
       'not render', (tester) async {
     _setViewport(tester, const Size(1280, 800));
@@ -10150,12 +10200,21 @@ class _FakeProjectPicker implements ProjectFilePicker {
   }
 
   @override
+  String? lastExportSuggestedName;
+
   Future<String?> saveExportPath({
     required String suggestedName,
     required ExportProfile profile,
   }) async {
     exportPathCalls++;
     lastExportProfile = profile;
+    lastExportSuggestedName = suggestedName;
+    // A sequence asks for a FOLDER, and the real picker answers with the chosen
+    // folder joined to the suggested name; returning the recorded file path
+    // would let a flow that never asked for a folder look correct.
+    if (profile.writesDirectory) {
+      return '/tmp/${suggestedName.replaceAll('/', '_')}';
+    }
     return exportPath;
   }
 
@@ -10327,6 +10386,7 @@ class _FakeProjectGateway implements ProjectGateway {
   int? lastExportShortSide;
   String? lastExportPerformanceProfile;
   String? lastExportPreferredH264Encoder;
+  String? lastExportProfile;
   List<ProjectMediaItem> initialMedia = [];
   List<ProjectTimelineTrack> initialTimelineTracks = [];
   Map<String, List<ProjectTimelineClip>> initialTimelineClips = {};
@@ -12270,6 +12330,7 @@ class _FakeProjectGateway implements ProjectGateway {
     int? shortSide,
     String? performanceProfile,
     String? preferredH264Encoder,
+    String? profile,
   }) async {
     exportCalls++;
     lastExportDestination = destination;
@@ -12277,6 +12338,7 @@ class _FakeProjectGateway implements ProjectGateway {
     lastExportShortSide = shortSide;
     lastExportPerformanceProfile = performanceProfile;
     lastExportPreferredH264Encoder = preferredH264Encoder;
+    lastExportProfile = profile;
     _exportJob = ProjectExportJob(
       succeeded: true,
       errorCode: '',

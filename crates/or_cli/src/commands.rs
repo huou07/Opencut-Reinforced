@@ -7486,34 +7486,15 @@ fn run_export_start(args: &[OsString], json: bool) -> Result<String, CliError> {
             "--destination must be an absolute path",
         ));
     }
-    let profile = match destination
-        .extension()
-        .and_then(OsStr::to_str)
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("mp4") => ExportProfile::Mp4H264Aac,
-        Some("webm") => ExportProfile::WebmVp9Opus,
-        Some("mkv") => ExportProfile::MatroskaFfv1PcmS16le,
-        Some("wav") => ExportProfile::WavPcmS16le,
-        // A sequence writes a folder, so it is selected by a suffix on the
-        // FOLDER name rather than living inside the file-extension table.
-        Some("png") => ExportProfile::PngSequence,
-        _ => {
-            return Err(CliError::usage(
-                json,
-                "--destination must end in .mp4, .webm, .mkv, or .wav, or be a folder ending in .png for a sequence; the extension selects the profile",
-            ));
-        }
-    };
-    if let Some(value) = options.value("--profile")
-        && parse_export_profile(value, json)? != profile
-    {
-        return Err(CliError::usage(
-            json,
-            "--profile must match the destination extension (.mp4, .webm, .mkv)",
-        ));
-    }
+    // A named profile wins, for the same reason the bridge lets one win: a PNG
+    // sequence writes a FOLDER, and a folder need not end in `.png` — the GUI
+    // suggests `episode-frames`, and a CLI that demanded a dotted folder would
+    // be a second rule about the same thing.
+    let named = options
+        .value("--profile")
+        .map(|value| parse_export_profile(value, json))
+        .transpose()?;
+    let profile = resolve_export_profile(json, named, &destination)?;
     // The profile decides the encoder path; an explicit encoder overrides its
     // choice. Both are resolved once here, so the host never re-reads a setting
     // per frame.
@@ -7785,6 +7766,54 @@ fn parse_job_id(value: &str, json: bool) -> Result<JobId, CliError> {
     value
         .parse()
         .map_err(|_| CliError::usage(json, "--job must be a canonical lowercase UUIDv4"))
+}
+
+/// Which profile an export writes, from what the caller named and what the
+/// destination's extension says.
+///
+/// A pure function on purpose: the decision used to be an inline match that
+/// demanded a dotted extension, so a sequence — whose destination is a FOLDER —
+/// could not be asked for by name, and no lane could see which of the two inputs
+/// had won without running a whole export.
+fn resolve_export_profile(
+    json: bool,
+    named: Option<ExportProfile>,
+    destination: &std::path::Path,
+) -> Result<ExportProfile, CliError> {
+    let from_extension = destination
+        .extension()
+        .and_then(OsStr::to_str)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+        .and_then(|extension| match extension {
+            "mp4" => Some(ExportProfile::Mp4H264Aac),
+            "webm" => Some(ExportProfile::WebmVp9Opus),
+            "mkv" => Some(ExportProfile::MatroskaFfv1PcmS16le),
+            "wav" => Some(ExportProfile::WavPcmS16le),
+            "png" => Some(ExportProfile::PngSequence),
+            _ => None,
+        });
+    match (named, from_extension) {
+        // A named profile and a contradicting extension would produce a correct
+        // container behind the wrong file name, which every program that opens
+        // files by extension then reports as corrupt.
+        (Some(named), Some(from_name)) if named != from_name && !named.writes_directory() => {
+            Err(CliError::usage(
+                json,
+                format!(
+                    "--profile {} and a destination ending in .{} disagree; give the destination the extension the profile writes",
+                    named.extension(),
+                    from_name.extension()
+                ),
+            ))
+        }
+        (Some(named), _) => Ok(named),
+        (None, Some(from_name)) => Ok(from_name),
+        (None, None) => Err(CliError::usage(
+            json,
+            "--destination must end in .mp4, .webm, .mkv, or .wav, or --profile must name the format; a sequence writes a folder, which needs --profile png",
+        )),
+    }
 }
 
 fn parse_export_profile(value: &OsStr, json: bool) -> Result<ExportProfile, CliError> {
@@ -10038,4 +10067,73 @@ fn json_string(value: Value) -> String {
 
 fn is(value: &OsStr, expected: &str) -> bool {
     value == OsStr::new(expected)
+}
+
+#[cfg(test)]
+mod export_profile_choice_tests {
+    use super::resolve_export_profile;
+    use or_core::ExportProfile;
+    use std::path::Path;
+
+    /// A folder destination is legal when the profile is named, which is the
+    /// whole reason the sequence format was unreachable from the CLI: a folder
+    /// called `episode-frames` has no extension to read.
+    #[test]
+    fn a_named_profile_wins_over_a_folder_with_no_extension() {
+        assert_eq!(
+            resolve_export_profile(
+                false,
+                Some(ExportProfile::PngSequence),
+                Path::new("/tmp/episode-frames")
+            )
+            .map_err(|error| error.message),
+            Ok(ExportProfile::PngSequence),
+            "a sequence writes a folder, and a folder need not end in .png"
+        );
+        assert!(resolve_export_profile(false, None, Path::new("/tmp/episode-frames")).is_err());
+    }
+
+    /// An extension alone still selects the profile, so every existing script
+    /// keeps working.
+    #[test]
+    fn an_extension_still_selects_a_profile() {
+        for (destination, expected) in [
+            ("/tmp/a.mp4", ExportProfile::Mp4H264Aac),
+            ("/tmp/a.webm", ExportProfile::WebmVp9Opus),
+            ("/tmp/a.mkv", ExportProfile::MatroskaFfv1PcmS16le),
+            ("/tmp/a.wav", ExportProfile::WavPcmS16le),
+            ("/tmp/a.png", ExportProfile::PngSequence),
+        ] {
+            assert_eq!(
+                resolve_export_profile(false, None, Path::new(destination))
+                    .map_err(|error| error.message),
+                Ok(expected),
+                "{destination} must select {expected:?}"
+            );
+        }
+    }
+
+    /// A named profile that contradicts the extension is refused, unless it is a
+    /// sequence — whose destination is a folder and whose name therefore does
+    /// not have to agree with a file extension.
+    #[test]
+    fn a_contradicting_name_and_extension_are_refused() {
+        let error = resolve_export_profile(
+            false,
+            Some(ExportProfile::WebmVp9Opus),
+            Path::new("/tmp/a.mp4"),
+        )
+        .expect_err("webm behind an .mp4 name is a corrupt file, not a choice");
+        assert!(error.message.contains("disagree"), "{}", error.message);
+        assert_eq!(
+            resolve_export_profile(
+                false,
+                Some(ExportProfile::PngSequence),
+                Path::new("/tmp/a.mp4"),
+            )
+            .map_err(|error| error.message),
+            Ok(ExportProfile::PngSequence),
+            "a sequence writes a folder, so the name it sits in is not a container"
+        );
+    }
 }

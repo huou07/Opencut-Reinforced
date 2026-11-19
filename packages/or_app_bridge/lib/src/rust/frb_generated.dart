@@ -670,6 +670,7 @@ abstract class RustLibApi extends BaseApi {
     int? shortSide,
     String? performanceProfile,
     String? preferredH264Encoder,
+    String? profile,
   });
 
   Future<ProjectTranscriptionJobView>
@@ -4811,6 +4812,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     int? shortSide,
     String? performanceProfile,
     String? preferredH264Encoder,
+    String? profile,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -4828,6 +4830,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_opt_box_autoadd_u_32(shortSide, serializer);
           sse_encode_opt_String(performanceProfile, serializer);
           sse_encode_opt_String(preferredH264Encoder, serializer);
+          sse_encode_opt_String(profile, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -4850,6 +4853,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           shortSide,
           performanceProfile,
           preferredH264Encoder,
+          profile,
         ],
         apiImpl: this,
       ),
@@ -4869,6 +4873,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "shortSide",
           "performanceProfile",
           "preferredH264Encoder",
+          "profile",
         ],
       );
 
@@ -16985,6 +16990,7 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     int? shortSide,
     String? performanceProfile,
     String? preferredH264Encoder,
+    String? profile,
   }) => RustLib.instance.api.crateApiProjectProjectHostHandleStartExport(
     that: this,
     projectId: projectId,
@@ -16995,6 +17001,7 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     shortSide: shortSide,
     performanceProfile: performanceProfile,
     preferredH264Encoder: preferredH264Encoder,
+    profile: profile,
   );
 
   Future<ProjectTranscriptionJobView> startTranscription({

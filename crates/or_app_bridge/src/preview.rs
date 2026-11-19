@@ -10320,7 +10320,14 @@ mod desktop {
                 return;
             }
             let destination = directory.join(format!("project.{extension}"));
+            // A sequence writes a FOLDER, so the two questions are different:
+            // removing the file left an older sequence directory in place, and
+            // the writer then correctly refused a destination that was not
+            // empty — the benchmark measured a refusal rather than an encode.
             let _ = std::fs::remove_file(&destination);
+            if profile.writes_directory() {
+                let _ = std::fs::remove_dir_all(&destination);
+            }
             let render_resources = Arc::new(RenderResources {
                 budgets: RuntimeBudgets::new(
                     BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
@@ -10379,9 +10386,20 @@ mod desktop {
                 .expect("the export succeeded");
             jobs.shutdown();
             let elapsed = started.elapsed().as_secs_f64();
-            let bytes = std::fs::metadata(&destination)
-                .expect("output exists")
-                .len();
+            // A sequence has no file to stat: its size is the sum of its frames,
+            // which is what a caller comparing rows wants to compare.
+            let bytes = if profile.writes_directory() {
+                std::fs::read_dir(&destination)
+                    .expect("the sequence folder exists")
+                    .filter_map(Result::ok)
+                    .filter_map(|entry| entry.metadata().ok())
+                    .map(|metadata| metadata.len())
+                    .sum()
+            } else {
+                std::fs::metadata(&destination)
+                    .expect("output exists")
+                    .len()
+            };
             println!(
                 "OR_EXPORT_PROJECT project={project_path} out={width}x{height} source={source_dimensions:?} rate={}/{} frames={frames} video={video_clips} text={text_clips} audio={audio_clips} profile={profile:?} quality={quality:?} bytes={bytes} seconds={elapsed:.3} fps={:.1}",
                 rate.numerator(),

@@ -1311,6 +1311,7 @@ impl ProjectHostHandle {
         short_side: Option<u32>,
         performance_profile: Option<String>,
         preferred_h264_encoder: Option<String>,
+        profile: Option<String>,
     ) -> ProjectExportJobView {
         // An optional argument keeps every existing generated caller compiling and
         // gives an old client the quality preference rather than the fastest mode.
@@ -1323,29 +1324,76 @@ impl ProjectHostHandle {
             Some("speed") => or_core::ExportQuality::Speed,
             _ => or_core::ExportQuality::Quality,
         };
-        let profile = std::path::Path::new(&destination)
-            .extension()
-            .and_then(std::ffi::OsStr::to_str)
-            .map(str::to_ascii_lowercase)
+        // The destination's extension decides the profile UNLESS the caller
+        // named one, because a PNG sequence writes a FOLDER: a folder called
+        // `episode-frames` carries no extension to read, so an extension rule
+        // alone can never reach that profile.
+        let named = profile
             .as_deref()
-            .and_then(|extension| match extension {
-                "mkv" => Some(or_core::ExportProfile::MatroskaFfv1PcmS16le),
-                "webm" => Some(or_core::ExportProfile::WebmVp9Opus),
-                "mp4" => Some(or_core::ExportProfile::Mp4H264Aac),
-                "wav" => Some(or_core::ExportProfile::WavPcmS16le),
-                _ => None,
-            });
-        let Some(profile) = profile else {
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let profile = match named {
+            Some(name) => match export_profile_for_wire(name) {
+                Some(profile) => profile,
+                None => {
+                    return export_job_view(ExportResponse::failure(
+                        "INVALID_EXPORT_PROFILE",
+                        "unknown export profile; use mp4, webm, ffv1, wav, or png",
+                    ));
+                }
+            },
+            None => {
+                let Some(profile) = std::path::Path::new(&destination)
+                    .extension()
+                    .and_then(std::ffi::OsStr::to_str)
+                    .map(str::to_ascii_lowercase)
+                    .as_deref()
+                    .and_then(export_profile_for_extension)
+                else {
+                    return export_job_view(ExportResponse::failure(
+                        "INVALID_EXPORT_PROFILE",
+                        "choose a destination ending in .mp4, .mkv, .webm, or .wav, or name a profile",
+                    ));
+                };
+                profile
+            }
+        };
+        // A named profile and a contradicting extension is a caller mistake that
+        // would otherwise produce a correct container behind the wrong file
+        // name, which every program that opens files by extension then reports
+        // as corrupt.
+        if named.is_some()
+            && let Some(from_name) = std::path::Path::new(&destination)
+                .extension()
+                .and_then(std::ffi::OsStr::to_str)
+                .map(str::to_ascii_lowercase)
+                .as_deref()
+                .and_then(export_profile_for_extension)
+            && from_name != profile
+            && !profile.writes_directory()
+        {
             return export_job_view(ExportResponse::failure(
                 "INVALID_EXPORT_PROFILE",
-                "choose a destination ending in .mp4, .mkv, .webm, or .wav",
+                format!(
+                    "the destination ends in .{} but the .{} profile was chosen",
+                    from_name.extension(),
+                    profile.extension()
+                ),
             ));
-        };
+        }
         // The writer stages beside the destination, so a folder that refuses a
         // new directory refuses the whole export. Answering here keeps the
         // failure immediate and names the folder while the owner still has the
-        // export dialog in front of them.
-        if let Err(error) = or_media::check_export_destination(std::path::Path::new(&destination)) {
+        // export dialog in front of them. A SEQUENCE is the exception: its
+        // destination is a folder the export CREATES, so the question is whether
+        // the folder holding it accepts a new entry, and whether the sequence
+        // folder itself is empty enough to write into.
+        let destination_check = if profile.writes_directory() {
+            or_media::check_sequence_destination(std::path::Path::new(&destination))
+        } else {
+            or_media::check_export_destination(std::path::Path::new(&destination))
+        };
+        if let Err(error) = destination_check {
             return export_job_view(ExportResponse::failure(
                 "EXPORT_DESTINATION_NOT_WRITABLE",
                 error.to_string(),
@@ -2374,6 +2422,35 @@ fn timeline_clip_view(
 }
 
 /// Describes the export profiles this build actually carries.
+/// The profile a wire name asks for, or `None` when this build has no such name.
+///
+/// The aliases are the same set the CLI accepts, because two spellings of one
+/// profile is how a caller comes to believe a format it asked for was refused.
+fn export_profile_for_wire(name: &str) -> Option<or_core::ExportProfile> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "mp4" | "mp4_h264_aac" => Some(or_core::ExportProfile::Mp4H264Aac),
+        "webm" | "webm_vp9_opus" => Some(or_core::ExportProfile::WebmVp9Opus),
+        "ffv1" | "mkv" | "matroska_ffv1_pcm_s16le" => {
+            Some(or_core::ExportProfile::MatroskaFfv1PcmS16le)
+        }
+        "wav" | "wav_pcm_s16le" | "audio" => Some(or_core::ExportProfile::WavPcmS16le),
+        "png" | "png_sequence" | "sequence" => Some(or_core::ExportProfile::PngSequence),
+        _ => None,
+    }
+}
+
+/// The profile a file extension names, for a caller that did not name one.
+fn export_profile_for_extension(extension: &str) -> Option<or_core::ExportProfile> {
+    match extension {
+        "mp4" => Some(or_core::ExportProfile::Mp4H264Aac),
+        "webm" => Some(or_core::ExportProfile::WebmVp9Opus),
+        "mkv" => Some(or_core::ExportProfile::MatroskaFfv1PcmS16le),
+        "wav" => Some(or_core::ExportProfile::WavPcmS16le),
+        "png" => Some(or_core::ExportProfile::PngSequence),
+        _ => None,
+    }
+}
+
 pub fn export_capabilities() -> ExportCapabilityView {
     let capability = or_media::describe_export_capability();
     let preferred_profile = match capability.preferred_profile() {
@@ -3600,10 +3677,14 @@ mod tests {
     use or_ipc::{ExportRequestHandler, LiveProjectHost, TranscriptionRequestHandler};
     use std::sync::Arc;
 
-    struct TestHostDirectory(PathBuf);
+    pub(super) struct TestHostDirectory(PathBuf);
 
     impl TestHostDirectory {
-        fn new() -> Self {
+        pub(super) fn root(&self) -> &PathBuf {
+            &self.0
+        }
+
+        pub(super) fn new() -> Self {
             let unique = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -3636,7 +3717,9 @@ mod tests {
         assert_eq!(media_artifact_worker_count_for(10), 4);
     }
 
-    fn handle_without_artifact_service(directory: &TestHostDirectory) -> ProjectHostHandle {
+    pub(super) fn handle_without_artifact_service(
+        directory: &TestHostDirectory,
+    ) -> ProjectHostHandle {
         ProjectHostHandle {
             host: LiveProjectHost::in_process_with_export_handler(
                 ProjectFileSession::create_new(directory.project(), "A").unwrap(),
@@ -4818,6 +4901,179 @@ mod composition_view_tests {
         assert!(
             !rows[0].detail.is_empty(),
             "a missing source must say why it could not be read"
+        );
+    }
+}
+
+#[cfg(test)]
+mod export_profile_choice_tests {
+    use super::{export_profile_for_extension, export_profile_for_wire};
+    use or_core::ExportProfile;
+
+    /// A named profile wins over the extension, because a sequence writes a
+    /// folder and a folder carries no extension to read.
+    #[test]
+    fn a_sequence_is_named_rather_than_inferred() {
+        assert_eq!(
+            export_profile_for_wire("png"),
+            Some(ExportProfile::PngSequence)
+        );
+        assert_eq!(
+            export_profile_for_wire("png_sequence"),
+            Some(ExportProfile::PngSequence)
+        );
+        // A folder called `episode-frames` has no extension at all.
+        assert_eq!(
+            std::path::Path::new("episode-frames").extension(),
+            None,
+            "the fixture must be the case that needs a named profile"
+        );
+        assert_eq!(export_profile_for_extension("frames"), None);
+    }
+
+    /// The wire names are the ones the CLI accepts. Two spellings of one profile
+    /// is how a caller comes to believe a format it asked for was refused.
+    #[test]
+    fn every_profile_has_a_name_and_every_name_resolves() {
+        for profile in [
+            ExportProfile::Mp4H264Aac,
+            ExportProfile::WebmVp9Opus,
+            ExportProfile::MatroskaFfv1PcmS16le,
+            ExportProfile::WavPcmS16le,
+            ExportProfile::PngSequence,
+        ] {
+            let resolved = export_profile_for_wire(profile.extension());
+            assert_eq!(
+                resolved,
+                Some(profile),
+                "the extension must resolve back to its own profile: .{}",
+                profile.extension()
+            );
+            assert_eq!(
+                export_profile_for_extension(profile.extension()),
+                Some(profile)
+            );
+        }
+        assert_eq!(export_profile_for_wire("prores"), None);
+        assert_eq!(export_profile_for_wire("  "), None);
+    }
+
+    /// A sequence writes a directory, which is the property the destination
+    /// check branches on. Asserting it here means a profile added later without
+    /// that property fails loudly instead of writing frames into a file.
+    #[test]
+    fn only_the_sequence_writes_a_directory() {
+        for profile in [
+            ExportProfile::Mp4H264Aac,
+            ExportProfile::WebmVp9Opus,
+            ExportProfile::MatroskaFfv1PcmS16le,
+            ExportProfile::WavPcmS16le,
+        ] {
+            assert!(
+                !profile.writes_directory(),
+                "{} writes one file",
+                profile.extension()
+            );
+        }
+        assert!(ExportProfile::PngSequence.writes_directory());
+    }
+}
+
+#[cfg(test)]
+mod export_destination_reach_tests {
+    use super::ProjectHostHandle;
+    use super::tests::{TestHostDirectory, handle_without_artifact_service};
+
+    /// A sequence export submitted through the real entry point reaches the
+    /// writer instead of being refused for having no extension.
+    ///
+    /// The refusal this lane exists for is `INVALID_EXPORT_PROFILE`: the entry
+    /// point used to derive the profile from the destination's extension, and a
+    /// folder called `episode-frames` has none, so the profile a GUI cannot
+    /// reach was exactly the one whose destination is a directory. The test
+    /// handler answers `UNUSED_TEST_HANDLER`, which is only reachable once the
+    /// profile and the destination checks have both passed.
+    #[test]
+    fn a_named_sequence_profile_reaches_the_writer_through_a_folder_destination() {
+        let directory = TestHostDirectory::new();
+        let handle = handle_without_artifact_service(&directory);
+        let summary = handle.summary().expect("the test host's summary");
+        let folder = directory.root().join("episode-frames");
+        let response = handle.start_export(
+            summary.project_id.to_string(),
+            summary.project_instance_id.to_string(),
+            summary.revision,
+            folder.to_string_lossy().into_owned(),
+            None,
+            None,
+            None,
+            None,
+            Some("png_sequence".to_owned()),
+        );
+        assert_eq!(
+            response.error_code, "UNUSED_TEST_HANDLER",
+            "a named sequence must get past the profile and destination checks: {}",
+            response.message
+        );
+        let _: ProjectHostHandle = handle;
+    }
+
+    /// A file destination with the sequence profile is refused, and the refusal
+    /// says which of the two is wrong.
+    #[test]
+    fn a_sequence_aimed_at_an_existing_file_is_refused_before_the_writer() {
+        let directory = TestHostDirectory::new();
+        let handle = handle_without_artifact_service(&directory);
+        let summary = handle.summary().expect("the test host's summary");
+        let file = directory.root().join("already-a-file");
+        std::fs::write(&file, b"not a folder").expect("write");
+        let response = handle.start_export(
+            summary.project_id.to_string(),
+            summary.project_instance_id.to_string(),
+            summary.revision,
+            file.to_string_lossy().into_owned(),
+            None,
+            None,
+            None,
+            None,
+            Some("png".to_owned()),
+        );
+        assert_eq!(
+            response.error_code, "EXPORT_DESTINATION_NOT_WRITABLE",
+            "a sequence needs a folder, and a file must say so: {}",
+            response.message
+        );
+        assert!(
+            response.message.contains("writes a folder"),
+            "the refusal must explain what the destination has to be: {}",
+            response.message
+        );
+    }
+
+    /// A profile this build does not know is refused rather than falling back to
+    /// the extension, which would report success for a file nobody wanted.
+    #[test]
+    fn an_unknown_profile_name_is_refused_instead_of_guessed() {
+        let directory = TestHostDirectory::new();
+        let handle = handle_without_artifact_service(&directory);
+        let summary = handle.summary().expect("the test host's summary");
+        let destination = directory.root().join("clip.mp4");
+        let response = handle.start_export(
+            summary.project_id.to_string(),
+            summary.project_instance_id.to_string(),
+            summary.revision,
+            destination.to_string_lossy().into_owned(),
+            None,
+            None,
+            None,
+            None,
+            Some("prores".to_owned()),
+        );
+        assert_eq!(response.error_code, "INVALID_EXPORT_PROFILE");
+        assert!(
+            response.message.contains("png"),
+            "the refusal must name the profiles this build has: {}",
+            response.message
         );
     }
 }

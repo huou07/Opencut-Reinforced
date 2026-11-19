@@ -4880,7 +4880,9 @@ class _AppShellState extends State<AppShell> {
                         advancedRows(),
                       const SizedBox(height: OrSpacing.x3),
                       Text(
-                        'Next you choose where to save the file.',
+                        selected.writesDirectory
+                            ? 'Next you choose the folder the frames go into.'
+                            : 'Next you choose where to save the file.',
                         key: const ValueKey('export-destination-hint'),
                         style: const TextStyle(
                           color: OrColors.textMuted,
@@ -7314,7 +7316,7 @@ void _journeyTrace(String message) {
 /// It is a shortcut over one model, not a second set of options: every value it
 /// produces is one the advanced rows can also produce, and editing an advanced
 /// row simply clears the intent.
-enum _ExportIntent { share, smaller, best, lossless, audio }
+enum _ExportIntent { share, smaller, best, lossless, audio, sequence }
 
 extension on _ExportIntent {
   String title(ExportProfile platformDefault) => switch (this) {
@@ -7323,6 +7325,7 @@ extension on _ExportIntent {
     _ExportIntent.best => 'Highest quality',
     _ExportIntent.lossless => 'Keep every pixel',
     _ExportIntent.audio => 'Audio only',
+    _ExportIntent.sequence => 'Image sequence',
   };
 
   /// The copy names the real container and the limitation a beginner will hit,
@@ -7339,6 +7342,7 @@ extension on _ExportIntent {
     _ExportIntent.lossless =>
       'Matroska with lossless video. Very large; for archiving or re-editing.',
     _ExportIntent.audio => 'A WAV of the mix, 48 kHz stereo. No picture is rendered, so it takes a fraction of the time.',
+    _ExportIntent.sequence => 'Numbered PNG frames in a folder, with alpha. For a compositor, a grade or a matte pass.',
   };
 }
 
@@ -7370,6 +7374,13 @@ extension on _ExportIntent {
   // not offered; the profile itself carries the whole choice.
   _ExportIntent.audio => (
     profile: ExportProfile.wavPcmS16le,
+    quality: ExportQuality.quality,
+    shortSide: null,
+  ),
+  // A sequence keeps the project resolution: a compositor wants the picture the
+  // timeline describes, not a delivery size someone guessed.
+  _ExportIntent.sequence => (
+    profile: ExportProfile.pngSequence,
     quality: ExportQuality.quality,
     shortSide: null,
   ),
@@ -7407,6 +7418,12 @@ String _exportSummary(
     return '${profile.label} · 48 kHz stereo · no picture rendered';
   }
   final size = shortSide == null ? 'project resolution' : '${shortSide}p';
+  // A sequence is pictures alone, so it must not be described with the audio it
+  // does not write, and "lossless" is the wrong word for frames that were never
+  // compressed in the first place.
+  if (!profile.carriesAudio) {
+    return '${profile.label} · $size · one folder of frames, no audio';
+  }
   final rate = profile.hasQualityChoice
       ? (quality == ExportQuality.quality
             ? 'cleaner picture'

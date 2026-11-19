@@ -36,6 +36,7 @@ class _FakeGateway implements ProjectGateway {
   int? lastShortSide;
   String? lastPerformanceProfile;
   String? lastPreferredH264Encoder;
+  String? lastProfile;
   ProjectExportJob status = _job('succeeded');
   ProjectExportJob? startResult;
   int statusFailuresRemaining = 0;
@@ -58,6 +59,7 @@ class _FakeGateway implements ProjectGateway {
     int? shortSide,
     String? performanceProfile,
     String? preferredH264Encoder,
+    String? profile,
   }) async {
     startCalls += 1;
     this.destination = destination;
@@ -65,6 +67,7 @@ class _FakeGateway implements ProjectGateway {
     lastShortSide = shortSide;
     lastPerformanceProfile = performanceProfile;
     lastPreferredH264Encoder = preferredH264Encoder;
+    lastProfile = profile;
     return startResult ?? _job('running');
   }
 
@@ -160,7 +163,10 @@ class _FakePicker implements ProjectFilePicker {
     required ExportProfile profile,
   }) async {
     saveCalls += 1;
-    return '/tmp/export.mp4';
+    // A sequence's destination is a folder, which is what the real picker
+    // produces; returning a file path here would let a flow that never asked
+    // for a folder look correct.
+    return profile.writesDirectory ? '/tmp/export-frames' : '/tmp/export.mp4';
   }
 
   @override
@@ -299,6 +305,41 @@ void main() {
     expect(flow.status, 'Export complete');
     expect(flow.isActive, isFalse);
     expect(flow.publishing, isFalse);
+    flow.dispose();
+  });
+
+  test('a sequence names its profile and its folder to the host', () async {
+    // A sequence writes a FOLDER, so the extension the engine used to derive a
+    // profile from is not there to read. The flow must therefore name the
+    // profile, and it must name the one the person chose rather than the
+    // platform default.
+    final gateway = _FakeGateway();
+    final picker = _FakePicker();
+    final flow = _flow(
+      gateway: gateway,
+      picker: picker,
+      choice: (
+        profile: ExportProfile.pngSequence,
+        quality: ExportQuality.defaultChoice,
+        shortSide: null,
+        performanceProfile: null,
+        preferredH264Encoder: null,
+      ),
+    );
+
+    await flow.start(_Session());
+    expect(gateway.startCalls, 1);
+    expect(
+      gateway.lastProfile,
+      'png_sequence',
+      reason: 'the host reads the profile by name; a folder has no extension',
+    );
+    expect(gateway.destination, '/tmp/export-frames');
+    expect(
+      gateway.destination!.endsWith('.png'),
+      isFalse,
+      reason: 'a folder called .png reads like a file to everyone who sees it',
+    );
     flow.dispose();
   });
 

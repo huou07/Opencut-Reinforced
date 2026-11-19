@@ -20,6 +20,7 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 /// The stem every numbered frame carries.
@@ -30,6 +31,59 @@ const FRAME_PREFIX: &str = "frame_";
 
 /// How many digits a frame number is padded to.
 const FRAME_DIGITS: usize = 6;
+
+/// Whether a sequence could be written at [destination] right now.
+///
+/// Separate from [`crate::check_export_destination`] because the question is
+/// different in kind: a file export needs a writable FILE, while a sequence
+/// needs a folder that does not exist yet (or is empty) whose PARENT accepts a
+/// new entry. Asking the file question about a folder refuses every sequence;
+/// asking this one about a file would answer yes and then fail on the first
+/// frame.
+pub fn check_sequence_destination(destination: &Path) -> Result<(), ExportEncodeError> {
+    if destination.is_file() {
+        return Err(ExportEncodeError::from_message(
+            "an image sequence writes a folder, and that path is a file",
+        ));
+    }
+    if destination.is_dir() {
+        let mut entries = fs::read_dir(destination).map_err(|error| {
+            ExportEncodeError::from_message(format!(
+                "could not read the image sequence folder: {error}"
+            ))
+        })?;
+        if entries.next().is_some() {
+            return Err(ExportEncodeError::from_message(
+                "the image sequence folder is not empty; choose a new folder so the frames are not mixed with an older export",
+            ));
+        }
+    }
+    // The writer stages beside the destination, so it is the PARENT that has to
+    // accept a new directory — the same requirement, one level up.
+    let parent = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let probe = parent.join(format!(
+        ".or-sequence-check-{}-{}",
+        std::process::id(),
+        SEQUENCE_CHECKS.fetch_add(1, Ordering::Relaxed)
+    ));
+    match fs::create_dir(&probe) {
+        Ok(()) => {
+            let _ = fs::remove_dir(&probe);
+            Ok(())
+        }
+        // Someone else's probe in the same folder is not this caller's problem.
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(ExportEncodeError::from_message(format!(
+            "the folder {} does not accept a new sequence ({error})",
+            parent.display()
+        ))),
+    }
+}
+
+static SEQUENCE_CHECKS: AtomicU64 = AtomicU64::new(0);
 
 /// Writes a numbered PNG sequence into a directory.
 pub struct PngSequenceExportWriter {
@@ -243,5 +297,86 @@ impl Drop for PngSequenceExportWriter {
         if !self.committed {
             let _ = fs::remove_dir_all(&self.staging_directory);
         }
+    }
+}
+
+#[cfg(test)]
+mod sequence_destination_tests {
+    use super::check_sequence_destination;
+    use std::fs;
+    use std::path::PathBuf;
+
+    /// A private scratch folder, so two lanes cannot see each other's probes.
+    fn scratch(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "or-sequence-destination-{}-{name}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("scratch");
+        root
+    }
+
+    /// A folder that does not exist yet is exactly what a sequence wants.
+    #[test]
+    fn a_new_folder_is_accepted() {
+        let root = scratch("new");
+        check_sequence_destination(&root.join("episode-frames")).expect("a new folder is fine");
+    }
+
+    /// A file at the destination is refused, because frames cannot go in it.
+    #[test]
+    fn a_file_at_the_destination_is_refused() {
+        let root = scratch("file");
+        let destination = root.join("episode-frames");
+        fs::write(&destination, b"not a folder").expect("write");
+        let error = check_sequence_destination(&destination).expect_err("a file is refused");
+        assert!(
+            error.to_string().contains("writes a folder"),
+            "the refusal must say what the destination has to be: {error}"
+        );
+    }
+
+    /// An existing folder with frames in it is refused rather than mixed into.
+    #[test]
+    fn a_folder_holding_an_older_export_is_refused() {
+        let root = scratch("occupied");
+        let destination = root.join("episode-frames");
+        fs::create_dir_all(&destination).expect("folder");
+        fs::write(destination.join("frame_000001.png"), b"older").expect("write");
+        let error = check_sequence_destination(&destination).expect_err("an occupied folder");
+        assert!(
+            error.to_string().contains("not empty"),
+            "the refusal must say why, not only that: {error}"
+        );
+    }
+
+    /// An EMPTY folder is accepted: choosing one a person already made is a
+    /// normal thing to do, and refusing it would send them to make a second one
+    /// beside it.
+    #[test]
+    fn an_empty_folder_is_accepted() {
+        let root = scratch("empty");
+        let destination = root.join("episode-frames");
+        fs::create_dir_all(&destination).expect("folder");
+        check_sequence_destination(&destination).expect("an empty folder is fine");
+    }
+
+    /// The check leaves nothing behind, so a person who opens the folder before
+    /// exporting does not find a stray directory.
+    #[test]
+    fn the_check_cleans_up_after_itself() {
+        let root = scratch("clean");
+        check_sequence_destination(&root.join("episode-frames")).expect("accepted");
+        let strays: Vec<_> = fs::read_dir(&root)
+            .expect("read")
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".or-sequence-check"))
+            .collect();
+        assert!(
+            strays.is_empty(),
+            "the probe must not survive the check: {strays:?}"
+        );
     }
 }

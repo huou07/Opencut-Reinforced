@@ -268,6 +268,17 @@ class FileSelectorProjectPicker implements ProjectFilePicker {
     required ExportProfile profile,
   }) async {
     if (!isSupported) return null;
+    // A sequence writes a FOLDER, so asking for a file name cannot express it:
+    // a save panel would force an extension onto a path that must stay a
+    // directory. The folder chooser is the honest question, and the name the
+    // flow suggested becomes the new folder inside it.
+    if (profile.writesDirectory) {
+      final parent = Platform.isMacOS
+          ? await _invokeMacFileAccess<String>('openMediaFolder')
+          : await getDirectoryPath(confirmButtonText: 'Choose a folder');
+      if (parent == null) return null;
+      return '$parent${Platform.pathSeparator}$suggestedName';
+    }
     if (Platform.isMacOS) {
       await _restoreMacFileAccess();
       return _invokeMacFileAccess<String>('saveExport', {
@@ -520,6 +531,15 @@ class AndroidSafProjectPicker implements ProjectFilePicker {
     required String suggestedName,
     required ExportProfile profile,
   }) async {
+    // SAF creates a DOCUMENT, and a sequence is a folder. Rather than let the
+    // panel create a file the writer would then refuse, the format says plainly
+    // that it is not available here: a wrong answer that produces a corrupt
+    // sequence is worse than a missing format.
+    if (profile.writesDirectory) {
+      throw const ProjectSafStorageException(
+        'A PNG sequence writes a folder, which Android storage cannot publish here.',
+      );
+    }
     try {
       final response = await _channel.invokeMapMethod<String, Object?>(
         'createExport',

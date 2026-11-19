@@ -31,6 +31,14 @@ enum ExportProfile {
     label: 'WAV audio',
     description:
         'The sound on its own: 48 kHz stereo, no picture rendered at all.',
+  ),
+  pngSequence(
+    wireName: 'png_sequence',
+    extension: 'png',
+    mimeType: 'image/png',
+    label: 'PNG sequence',
+    description:
+        'One numbered PNG per frame, with alpha. For a compositor or a grade.',
   );
 
   const ExportProfile({
@@ -48,15 +56,31 @@ enum ExportProfile {
   final String description;
 
   /// Whether the profile has a rate control the quality preference can trade.
+  ///
+  /// A lossless profile has none, and neither does a PNG: it is lossless by
+  /// construction, so offering a quality ladder would promise a trade the
+  /// writer cannot make.
   bool get hasQualityChoice =>
-      this != ExportProfile.matroskaFfv1PcmS16le &&
-      this != ExportProfile.wavPcmS16le;
+      this == ExportProfile.mp4H264Aac || this == ExportProfile.webmVp9Opus;
+
+  /// Whether this profile writes a FOLDER rather than one file.
+  ///
+  /// The picker and the publication step both have to know: a save panel that
+  /// asks for a file name cannot express a sequence, and publishing a sequence
+  /// is a folder rename rather than a file rename.
+  bool get writesDirectory => this == ExportProfile.pngSequence;
 
   /// Whether this profile writes a picture.
   ///
   /// A stem renders no frames, so a dialog that asks for a resolution and a
   /// frame rate is asking about work this profile will not do.
   bool get writesVideo => this != ExportProfile.wavPcmS16le;
+
+  /// Whether this profile carries the timeline's audio.
+  ///
+  /// A sequence is pictures alone, so a dialog that offers an audio codec for it
+  /// would offer a stream the writer does not create.
+  bool get carriesAudio => this != ExportProfile.pngSequence;
 
   /// Every profile is offered on every desktop platform.
   ///
@@ -82,9 +106,15 @@ enum ExportProfile {
   static ExportProfile get defaultForPlatform =>
       Platform.isLinux ? webmVp9Opus : mp4H264Aac;
 
+  /// The name a new export starts on.
+  ///
+  /// A sequence's `suggestedName` is the FOLDER name the frames go into, which
+  /// is why it does not end in `.png`: a folder called `episode.png` reads like
+  /// a file to everyone who sees it.
   String suggestedName(String projectName) {
     final base = projectName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
-    return '${base.isEmpty ? 'Untitled' : base}.$extension';
+    final stem = base.isEmpty ? 'Untitled' : base;
+    return writesDirectory ? '$stem-frames' : '$stem.$extension';
   }
 }
 
