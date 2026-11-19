@@ -1920,6 +1920,7 @@ dependencies = [
  "or_render",
  "or_runtime",
  "or_tools",
+ "png 0.17.16",
  "serde_json",
  "sha2",
  "uuid",

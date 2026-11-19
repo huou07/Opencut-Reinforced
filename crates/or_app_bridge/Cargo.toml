@@ -36,6 +36,10 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
 # The materialisation test builds its scene through the real code-to-scene path and
 # serialises it, rather than hand-writing JSON that can drift from the schema.
 serde_json = "1.0.151"
+# A PNG sequence's whole promise is its alpha channel, and the only way to check
+# what the writer put on disk is to decode it again. Same crate and pin as the
+# writer in `or_media`, so a reader/writer mismatch cannot pass as a defect.
+png = "=0.17.16"
 
 # This crate cannot write `[lints] workspace = true` because it already sets
 # `unexpected_cfgs` below, and Cargo refuses to combine the two. The clippy rules

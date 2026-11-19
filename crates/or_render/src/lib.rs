@@ -184,6 +184,12 @@ pub struct SyntheticColor([u8; 4]);
 impl SyntheticColor {
     pub const BLACK: Self = Self([0, 0, 0, 255]);
     pub const GREEN: Self = Self([0, 255, 0, 255]);
+    /// Nothing has been drawn yet.
+    ///
+    /// The background a matte pass starts from. Opaque black is what a
+    /// delivery starts from — see [`Self::BLACK`] — and the two differ in what
+    /// the frame says about a pixel no layer covered: absent, or black.
+    pub const TRANSPARENT: Self = Self([0, 0, 0, 0]);
 
     pub const fn rgba(red: u8, green: u8, blue: u8, alpha: u8) -> Self {
         Self([red, green, blue, alpha])
@@ -1989,7 +1995,30 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         size: RenderSize,
         layers: &[CompositorLayer<'_>],
     ) -> Result<OffscreenReadback, RenderError> {
-        let pixels = self.composite_segmented(size, layers)?;
+        self.composite_layers_on(size, layers, SyntheticColor::BLACK)
+    }
+
+    /// Composites over a stated background instead of opaque black.
+    ///
+    /// The clear colour is what a frame with nothing under it becomes. Opaque
+    /// black is right for a delivery: every pixel of a picture must be a pixel.
+    /// It is WRONG for a matte pass — a PNG sequence, an overlay, a render whose
+    /// alpha somebody erases a background with — because the first clear then
+    /// decides the result, and every frame comes back fully opaque no matter how
+    /// little was drawn on it. The clear carries the colour, and a transparent
+    /// background also needs the accumulated alpha divided back out on the way
+    /// home: hardware alpha blending accumulates premultiplied, so a half-covering
+    /// glyph on a transparent frame would otherwise be stored as half-dark.
+    pub fn composite_layers_on(
+        &self,
+        size: RenderSize,
+        layers: &[CompositorLayer<'_>],
+        background: SyntheticColor,
+    ) -> Result<OffscreenReadback, RenderError> {
+        let mut pixels = self.composite_segmented_on(size, layers, background)?;
+        if background.channels()[3] != u8::MAX {
+            un_premultiply_in_place(&mut pixels);
+        }
         Ok(OffscreenReadback {
             surface: PreviewSurface::offscreen(size, RenderFormat::Rgba8Unorm),
             pixels,
@@ -2015,18 +2044,31 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         size: RenderSize,
         layers: &[CompositorLayer<'_>],
     ) -> Result<Vec<u8>, RenderError> {
+        self.composite_segmented_on(size, layers, SyntheticColor::BLACK)
+    }
+
+    fn composite_segmented_on(
+        &self,
+        size: RenderSize,
+        layers: &[CompositorLayer<'_>],
+        background: SyntheticColor,
+    ) -> Result<Vec<u8>, RenderError> {
         let mut accumulation: Option<Vec<u8>> = None;
         let mut start = 0_usize;
         for index in 0..layers.len() {
             let CompositorLayer::Adjustment(adjustment) = layers[index] else {
                 continue;
             };
-            let composed =
-                self.compose_segment(size, accumulation.as_deref(), &layers[start..index])?;
+            let composed = self.compose_segment(
+                size,
+                accumulation.as_deref(),
+                &layers[start..index],
+                background,
+            )?;
             accumulation = Some(grade_adjustment(&composed, size, &adjustment)?);
             start = index + 1;
         }
-        self.compose_segment(size, accumulation.as_deref(), &layers[start..])
+        self.compose_segment(size, accumulation.as_deref(), &layers[start..], background)
     }
 
     /// One pass of `composite_segmented`: the segment's layers over the picture
@@ -2036,6 +2078,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         size: RenderSize,
         backdrop: Option<&[u8]>,
         layers: &[CompositorLayer<'_>],
+        background: SyntheticColor,
     ) -> Result<Vec<u8>, RenderError> {
         // The picture so far is handed back as an ordinary opaque layer, so the
         // second pass is the first pass with one more source under the stack. A
@@ -2057,7 +2100,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let target = self.checkout_target(size)?;
         crate::trace::record_at("target_checkout", trace_checkout);
         let pixels = self
-            .compose_into(size, &pass, &target.view)
+            .compose_into_on(size, &pass, &target.view, background)
             .and_then(|()| self.readback_texture(&target.texture, size));
         self.return_target(target);
         pixels
@@ -2212,6 +2255,21 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         size: RenderSize,
         layers: &[CompositorLayer<'_>],
         target_view: &wgpu::TextureView,
+    ) -> Result<(), RenderError> {
+        self.compose_into_on(size, layers, target_view, SyntheticColor::BLACK)
+    }
+
+    /// Draws every layer into `target_view`, clearing to `background` first.
+    ///
+    /// The clearing colour is the only thing `background` changes: the layers
+    /// themselves are drawn identically, so an opaque background gives exactly
+    /// the picture this function has always given.
+    fn compose_into_on(
+        &self,
+        size: RenderSize,
+        layers: &[CompositorLayer<'_>],
+        target_view: &wgpu::TextureView,
+        background: SyntheticColor,
     ) -> Result<(), RenderError> {
         if size.width() > self.limits.max_texture_dimension_2d
             || size.height() > self.limits.max_texture_dimension_2d
@@ -2407,11 +2465,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                         &draws[pending_start..index],
                         &bind_groups[pending_start..index],
                         first_clear,
+                        background,
                         size,
                     )?;
                     first_clear = false;
                     let scratch = self.checkout_target(size)?;
-                    self.blit_into(&mut encoder, &accum.view, &scratch.view, size);
+                    self.blit_into(&mut encoder, &accum.view, &scratch.view, background, size);
                     self.draw_blended_layer(
                         &mut encoder,
                         &accum.view,
@@ -2432,12 +2491,21 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     &draws[pending_start..],
                     &bind_groups[pending_start..],
                     first_clear,
+                    background,
                     size,
                 )?;
                 self.blit_into_loading(&mut encoder, &accum.view, target_view, size);
                 self.return_target(accum);
             } else {
-                self.draw_normal_run(&mut encoder, target_view, &draws, &bind_groups, true, size)?;
+                self.draw_normal_run(
+                    &mut encoder,
+                    target_view,
+                    &draws,
+                    &bind_groups,
+                    true,
+                    background,
+                    size,
+                )?;
             }
             self.queue.submit(Some(encoder.finish()));
             crate::trace::record_at("compose_draw", trace_draw);
@@ -2453,6 +2521,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     ///
     /// `first_clear` is true only when this run starts the frame, so a run that
     /// follows a blended layer loads what that layer wrote instead of wiping it.
+    #[allow(clippy::too_many_arguments)]
     fn draw_normal_run(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -2460,6 +2529,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         draws: &[Draw],
         bind_groups: &[wgpu::BindGroup],
         first_clear: bool,
+        background: SyntheticColor,
         size: RenderSize,
     ) -> Result<(), RenderError> {
         if draws.is_empty() && !first_clear {
@@ -2470,7 +2540,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             resolve_target: None,
             ops: wgpu::Operations {
                 load: if first_clear {
-                    wgpu::LoadOp::Clear(SyntheticColor::BLACK.wgpu())
+                    wgpu::LoadOp::Clear(background.wgpu())
                 } else {
                     wgpu::LoadOp::Load
                 },
@@ -2583,6 +2653,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         encoder: &mut wgpu::CommandEncoder,
         source: &wgpu::TextureView,
         view: &wgpu::TextureView,
+        background: SyntheticColor,
         size: RenderSize,
     ) {
         self.blit_pass(
@@ -2590,7 +2661,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             source,
             view,
             size,
-            wgpu::LoadOp::Clear(SyntheticColor::BLACK.wgpu()),
+            wgpu::LoadOp::Clear(background.wgpu()),
         );
     }
 

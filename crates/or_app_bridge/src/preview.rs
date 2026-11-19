@@ -1591,6 +1591,36 @@ mod desktop {
             output: RenderOutput,
             cancellation: &CancellationToken,
         ) -> Result<Presentation, PreviewError> {
+            self.render_with_background(
+                program,
+                time,
+                fixed_size,
+                expected_generation,
+                fail_on_decode_error,
+                output,
+                or_render::SyntheticColor::BLACK,
+                cancellation,
+            )
+        }
+
+        /// Renders one frame over a stated background.
+        ///
+        /// Everything but the colour that fills the frame before anything is
+        /// drawn goes through the same code as [`Self::render_with_size`]. The
+        /// colour only matters to a caller that keeps the alpha channel — a
+        /// picture for a person, or for a codec that stores RGB, must be opaque.
+        #[allow(clippy::too_many_arguments)]
+        fn render_with_background(
+            &self,
+            program: &PreviewProgram,
+            time: RationalTime,
+            fixed_size: Option<(u32, u32)>,
+            expected_generation: Option<(u64, &AtomicU64)>,
+            fail_on_decode_error: bool,
+            output: RenderOutput,
+            background: or_render::SyntheticColor,
+            cancellation: &CancellationToken,
+        ) -> Result<Presentation, PreviewError> {
             if cancellation.is_cancelled()
                 || expected_generation.is_some_and(|(generation, current)| {
                     current.load(Ordering::SeqCst) != generation
@@ -2202,7 +2232,7 @@ mod desktop {
             let (pixels, planes, pending_planes) = match output {
                 RenderOutput::Packed => {
                     let rendered = renderer
-                        .composite_layers(size, &layers)
+                        .composite_layers_on(size, &layers, background)
                         .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?;
                     // Moving the readback out instead of cloning it saves a
                     // full-frame copy: the export hands it straight to the
@@ -5429,14 +5459,19 @@ mod desktop {
             let time = frame_rate
                 .frame_time(first_frame.saturating_add(frame_index))
                 .map_err(|error| error.to_string())?;
+            // A sequence is a matte pass: the whole point of a folder of PNGs
+            // with an alpha channel is that an editor can put something behind
+            // the picture. Starting from opaque black threw that away — every
+            // frame measured fully opaque whatever the project contained.
             let frame = render_resources
-                .render_with_size(
+                .render_with_background(
                     program,
                     time,
                     Some(output_size),
                     None,
                     true,
                     RenderOutput::Packed,
+                    or_render::SyntheticColor::TRANSPARENT,
                     cancellation,
                 )
                 .map_err(|error| error.to_string())?;
@@ -10722,6 +10757,179 @@ mod desktop {
                 samples.len(),
                 cache.iter().map(CachedAudioClip::bytes).sum::<usize>(),
             );
+        }
+    }
+
+    /// A matte pass is the one export whose alpha channel is the product.
+    ///
+    /// `cfg(test)` because the lane decodes the frame it checks and the decoder
+    /// is a dev-only dependency: a reader in the shipping binary would be a
+    /// second PNG implementation nothing in the product calls.
+    #[cfg(test)]
+    mod png_sequence_alpha_tests {
+        use super::*;
+
+        const WIDTH: u32 = 64;
+        const HEIGHT: u32 = 36;
+
+        fn programme() -> PreviewProgram {
+            let document = or_core::ProjectDocument::new("alpha sequence");
+            let duration = RationalTime::new(1, 1).expect("a second");
+            PreviewProgram {
+                canvas: None,
+                key: ProgramKey {
+                    project_id: document.id(),
+                    project_instance_id: ProjectInstanceId::generate(),
+                    revision: document.revision(),
+                },
+                frame_rate: Some(RationalRate::new(30, 1).expect("rate")),
+                content_end: Some(duration),
+                video_clips: Vec::new(),
+                text_clips: vec![TextClip {
+                    text: "A".to_owned(),
+                    formatting: TextFormatting::DEFAULT,
+                    timeline_start: RationalTime::ZERO,
+                    duration,
+                    transform: Transform::IDENTITY,
+                    crop: Crop::NONE,
+                    opacity: Opacity::OPAQUE,
+                    blend: BlendMode::Normal,
+                    mask: None,
+                    chroma_key: None,
+                    curves: None,
+                    wheels: None,
+                    lut: None,
+                    animation: ClipAnimation::default(),
+                    effects: Vec::new(),
+                    bypassed: 0,
+                    transition_in: None,
+                    transition_out: None,
+                }],
+                audio_clips: Vec::new(),
+                audio_tracks: Vec::new(),
+                master: or_core::MasterBus::UNITY,
+                buses: Vec::new(),
+            }
+        }
+
+        fn resources() -> RenderResources {
+            RenderResources {
+                budgets: RuntimeBudgets::new(
+                    BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
+                    BudgetLimits::new(8, 32 * 1024 * 1024).expect("audio budget"),
+                    BudgetLimits::new(16, 256 * 1024 * 1024).expect("decode budget"),
+                ),
+                text_rasterizer: Mutex::new(TextRasterizer::new()),
+                video_sessions: Mutex::new(VecDeque::new()),
+            }
+        }
+
+        /// The alpha channel of the first frame on disk, decoded back.
+        fn first_frame_alphas(destination: &std::path::Path) -> Vec<u8> {
+            let path = destination.join("frame_000001.png");
+            let file = std::fs::File::open(&path)
+                .unwrap_or_else(|error| panic!("{} is readable: {error}", path.display()));
+            let decoder = png::Decoder::new(file);
+            let mut reader = decoder.read_info().expect("the frame is a PNG");
+            let mut buffer = vec![0_u8; reader.output_buffer_size()];
+            let info = reader.next_frame(&mut buffer).expect("the frame decodes");
+            assert_eq!(
+                info.color_type,
+                png::ColorType::Rgba,
+                "a matte pass without an alpha channel is a picture, not a matte"
+            );
+            // The decoder's buffer is exactly as long as the header says, so the
+            // remainder `as_chunks` reports is always empty; taking the tuple's
+            // first half is what the constant-size split is for.
+            buffer
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|pixel| pixel[3])
+                .collect()
+        }
+
+        /// A sequence is a matte pass, so the pixels no layer covers must be absent.
+        ///
+        /// The export used to composite over opaque black like a delivery, so every
+        /// frame came back fully opaque whatever the project held — a PNG sequence
+        /// that could not be laid over anything, which is the one thing it is for.
+        /// This lane renders a single letter on an otherwise empty frame and asks
+        /// the file itself, because a claim about what a writer stores cannot be
+        /// checked anywhere but the bytes it wrote.
+        #[test]
+        fn a_png_sequence_keeps_the_alpha_of_the_pixels_nothing_covered() {
+            let directory = std::env::temp_dir().join(format!(
+                "or-alpha-sequence-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|value| value.as_nanos())
+                    .unwrap_or(0)
+            ));
+            let destination = directory.join("frames");
+            let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
+            let cancellation = CancellationToken::new();
+            let resources = resources();
+            let programme = programme();
+            let target = destination.clone();
+            let finished = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let slot = std::sync::Arc::clone(&finished);
+            jobs.submit(JobKind::Export, move |job| {
+                let result = export_png_sequence(
+                    &programme,
+                    target,
+                    (WIDTH, HEIGHT),
+                    1,
+                    RationalRate::new(30, 1).expect("rate"),
+                    &resources,
+                    0,
+                    job,
+                    &cancellation,
+                );
+                *slot.lock().expect("outcome slot") = Some(result);
+                Ok(())
+            })
+            .expect("the export job submits");
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+            while finished.lock().expect("outcome slot").is_none() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the sequence export did not finish"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let outcome = finished
+                .lock()
+                .expect("outcome slot")
+                .take()
+                .expect("the export ran");
+            jobs.shutdown();
+            outcome.expect("the sequence export succeeds");
+
+            let alphas = first_frame_alphas(&destination);
+            assert_eq!(
+                alphas.len(),
+                (WIDTH * HEIGHT) as usize,
+                "the decoder must hand back one alpha per pixel"
+            );
+            let transparent = alphas.iter().filter(|alpha| **alpha == 0).count();
+            let opaque = alphas.iter().filter(|alpha| **alpha == 255).count();
+            assert!(
+                transparent > 0,
+                "a letter on an empty frame covers a small part of it, so most pixels must \
+                 be absent rather than black"
+            );
+            assert!(
+                opaque > 0,
+                "the glyph itself must be opaque, or the frame holds nothing at all"
+            );
+            assert!(
+                transparent + opaque < alphas.len(),
+                "an anti-aliased glyph has soft edges; a frame with only 0 and 255 has lost \
+                 the coverage that makes text read at a small size"
+            );
+            let _ = std::fs::remove_dir_all(&directory);
         }
     }
 }
