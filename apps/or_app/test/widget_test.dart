@@ -4782,6 +4782,142 @@ void main() {
     },
   );
 
+  testWidgets('a background export belongs to its own tab, not to the one in '
+      'front', (tester) async {
+    // One flow for the whole shell meant a background export disabled the
+    // export button of whichever project was in front and made the top bar's
+    // cancel button cancel a job belonging to a project the person could not
+    // see. Both are cross-project writes, which the multi-project model exists
+    // to prevent.
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/busy.orproj'
+      ..exportPath = '/tmp/busy.mkv';
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      editorSettingsStore: _editorSettings(),
+    );
+    await _createProject(tester, 'Busy project');
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+    // The advanced dialog is the default for a full-size window, so the formats
+    // are listed directly rather than behind the "what is this for" tiles.
+    await tester.ensureVisible(find.text('Matroska lossless'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Matroska lossless'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pump();
+    await tester.pump();
+    expect(gateway.exportCalls, 1);
+    expect(
+      find.byKey(const ValueKey('cancel-export')),
+      findsOneWidget,
+      reason: 'the project being exported shows its own cancel button',
+    );
+
+    // A second project opens and takes the front. `pumpAndSettle` cannot be used
+    // from here on: the running export polls every 400 ms and each poll
+    // schedules a frame, so "settled" never arrives. Pumping a fixed span is
+    // what a person does while something is encoding — the app keeps drawing.
+    picker.openPath = '/tmp/other.orproj';
+    await tester.tap(find.byKey(const ValueKey('or-brand-home')));
+    await _pumpSpan(tester);
+    await tester.tap(find.byKey(const ValueKey('home-open-project')));
+    await _pumpSpan(tester);
+    expect(gateway.openCalls, 1);
+
+    // The project in front is NOT exporting, so it can export and has nothing
+    // to cancel. The busy project keeps both facts on its own tab.
+    expect(
+      find.byKey(const ValueKey('cancel-export')),
+      findsNothing,
+      reason: 'the editor must not offer to cancel another project\'s export',
+    );
+    expect(
+      find.byKey(const ValueKey('export-project')),
+      findsOneWidget,
+      reason: 'a project that is idle can export while another one encodes',
+    );
+    expect(
+      find.byKey(const ValueKey('project-tab-activity')),
+      findsOneWidget,
+      reason: 'the strip is the only place a background export is visible',
+    );
+
+    // Switching back shows the job the shell still holds for that project.
+    await tester.tap(
+      find.byKey(const ValueKey('project-tab-/tmp/busy.orproj')),
+    );
+    await _pumpSpan(tester);
+    expect(
+      find.byKey(const ValueKey('cancel-export')),
+      findsOneWidget,
+      reason: 'the job belongs to the project that started it',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('closing a background tab that is exporting is refused rather '
+      'than silently dropping the file', (tester) async {
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/busy-close.orproj'
+      ..exportPath = '/tmp/busy-close.mkv';
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      editorSettingsStore: _editorSettings(),
+    );
+    await _createProject(tester, 'Busy to close');
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Matroska lossless'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Matroska lossless'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pump();
+    await tester.pump();
+    expect(gateway.exportCalls, 1);
+
+    // A second project takes the front, so the busy one becomes a background
+    // tab whose close button is the only way to reach it.
+    picker.openPath = '/tmp/other-close.orproj';
+    await tester.tap(find.byKey(const ValueKey('or-brand-home')));
+    await _pumpSpan(tester);
+    await tester.tap(find.byKey(const ValueKey('home-open-project')));
+    await _pumpSpan(tester);
+    expect(gateway.openCalls, 1);
+
+    await tester.tap(
+      find.byKey(const ValueKey('project-tab-close-/tmp/busy-close.orproj')),
+    );
+    await _pumpSpan(tester);
+    expect(
+      gateway.closeCalls,
+      0,
+      reason: 'a tab whose export is still writing must not close',
+    );
+    expect(
+      find.textContaining('still exporting'),
+      findsOneWidget,
+      reason: 'the refusal has to say why it refused',
+    );
+    // Its tab is still there, with the job still on it.
+    expect(
+      find.byKey(const ValueKey('project-tab-/tmp/busy-close.orproj')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('project-tab-activity')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('attached-session invalidations refresh from summary', (
     tester,
   ) async {
@@ -9253,7 +9389,10 @@ void main() {
       find.byKey(const ValueKey('export-destination-hint')),
       findsOneWidget,
     );
-    expect(find.text('Next you choose the folder the frames go into.'), findsOneWidget);
+    expect(
+      find.text('Next you choose the folder the frames go into.'),
+      findsOneWidget,
+    );
     await tester.tap(find.text('Continue'));
     await tester.pump();
     await tester.pump();
@@ -10019,6 +10158,17 @@ EditorSettingsStore _editorSettings({bool simpleMode = false}) {
   );
 }
 
+/// Draws a short, fixed span instead of settling.
+///
+/// A running export polls on a timer, and every poll schedules a frame, so
+/// `pumpAndSettle` has nothing to settle on and times out. The span stays under
+/// the poll interval so the job is still running when the assertions read it.
+Future<void> _pumpSpan(WidgetTester tester) async {
+  for (var frame = 0; frame < 10; frame++) {
+    await tester.pump(const Duration(milliseconds: 30));
+  }
+}
+
 Future<void> _createProject(WidgetTester tester, String name) async {
   await tester.tap(find.byKey(const ValueKey('home-new-project')));
   await tester.pumpAndSettle();
@@ -10199,9 +10349,9 @@ class _FakeProjectPicker implements ProjectFilePicker {
     return savePath;
   }
 
-  @override
   String? lastExportSuggestedName;
 
+  @override
   Future<String?> saveExportPath({
     required String suggestedName,
     required ExportProfile profile,

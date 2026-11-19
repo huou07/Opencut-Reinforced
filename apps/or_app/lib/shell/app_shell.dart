@@ -604,7 +604,52 @@ class _AppShellState extends State<AppShell> {
   String? _pendingMotionStarterId;
   String? get _autosaveStatus => _autosave.status.label;
   bool get _autosaveFailed => _autosave.status.failed;
-  late final ExportFlow _export;
+
+  /// One export flow per open project.
+  ///
+  /// A single flow meant the shell could describe exactly one export, so a
+  /// project exporting in the background disabled the export button of whichever
+  /// project was in front, and the top bar's cancel button cancelled a job
+  /// belonging to a project the person could not see. Keyed by SESSION, not by
+  /// tab id: a tab's id becomes the project id once a summary arrives, and
+  /// re-keying a flow mid-export would lose the job it is tracking.
+  final Map<ProjectSessionHandle, ExportFlow> _exports = {};
+
+  /// The export flow of the project in front, if it has one.
+  ExportFlow? get _export {
+    final session = _activeSession;
+    return session == null ? null : _exports[session];
+  }
+
+  /// The flow of [session], made on first use.
+  ExportFlow _exportFor(ProjectSessionHandle session) {
+    final existing = _exports[session];
+    if (existing != null) return existing;
+    final flow = ExportFlow(
+      gateway: widget.projectGateway,
+      picker: widget.projectFilePicker,
+      chooseOptions: _chooseExportOptions,
+      chooseFrameRate: _chooseExportFrameRate,
+      onProjectSummary: (current) {
+        // A background project's summary must not replace the editor's view of
+        // the project in front.
+        if (!mounted || !identical(session, _activeSession)) return;
+        setState(() => _activeProject = current);
+      },
+      onExported: (path, detail) {
+        if (mounted) {
+          setState(() {
+            if (identical(session, _activeSession)) {
+              _exportedProjectInstance = _activeProject?.projectInstanceId;
+            }
+          });
+        }
+        unawaited(_showExportReceipt(path, detail));
+      },
+    )..addListener(() => _handleExportChanged(session));
+    _exports[session] = flow;
+    return flow;
+  }
 
   /// Non-null only while a batch import is running. It owns the top bar's
   /// transient slot so a slow import reports its own progress instead of an
@@ -676,23 +721,6 @@ class _AppShellState extends State<AppShell> {
   void initState() {
     super.initState();
     _ownsAssistant = widget.assistantController == null;
-    _export = ExportFlow(
-      gateway: widget.projectGateway,
-      picker: widget.projectFilePicker,
-      chooseOptions: _chooseExportOptions,
-      chooseFrameRate: _chooseExportFrameRate,
-      onProjectSummary: (current) {
-        if (mounted) setState(() => _activeProject = current);
-      },
-      onExported: (path, detail) {
-        if (mounted) {
-          setState(
-            () => _exportedProjectInstance = _activeProject?.projectInstanceId,
-          );
-        }
-        unawaited(_showExportReceipt(path, detail));
-      },
-    )..addListener(_handleExportChanged);
     FocusManager.instance.addListener(_handleFocusChange);
     _autosave = AutosaveController(
       attempt: _autosaveAttempt,
@@ -745,7 +773,10 @@ class _AppShellState extends State<AppShell> {
     FocusManager.instance.removeListener(_handleFocusChange);
     _shellFocus.dispose();
     _autosave.stop();
-    _export.dispose();
+    for (final flow in _exports.values) {
+      flow.dispose();
+    }
+    _exports.clear();
     _lifecycleListener.dispose();
     unawaited(_eventSubscription?.cancel());
     unawaited(_mediaArtifactSubscription?.cancel());
@@ -1006,7 +1037,7 @@ class _AppShellState extends State<AppShell> {
                       !_textInputFocused &&
                       _activeSession != null &&
                       widget.projectFilePicker.supportsExport &&
-                      !_export.isActive) {
+                      !(_export?.isActive ?? false)) {
                     unawaited(_startExport());
                   }
                   return null;
@@ -1031,7 +1062,7 @@ class _AppShellState extends State<AppShell> {
                     editor &&
                     _activeSession != null &&
                     widget.projectFilePicker.supportsExport &&
-                    !_export.isActive,
+                    !(_export?.isActive ?? false),
                 canEditProject: editor && _activeSession != null,
                 canImport:
                     editor && widget.projectFilePicker.supportsMediaImport,
@@ -1116,12 +1147,12 @@ class _AppShellState extends State<AppShell> {
                           statusLabel:
                               _importStatus ??
                               (editor
-                                  ? (_export.status ?? _autosaveStatus)
+                                  ? (_export?.status ?? _autosaveStatus)
                                   : null),
                           statusIsError: _importStatus != null
                               ? false
-                              : (_export.status != null
-                                    ? _export.failed
+                              : (_export?.status != null
+                                    ? (_export?.failed ?? false)
                                     : _autosaveFailed),
                           statusIcon: _importStatus != null
                               ? Icons.download_outlined
@@ -1145,13 +1176,13 @@ class _AppShellState extends State<AppShell> {
                               editor &&
                                   _activeSession != null &&
                                   widget.projectFilePicker.supportsExport &&
-                                  !_export.isActive
+                                  !(_export?.isActive ?? false)
                               ? _startExport
                               : null,
-                          onCancelExport: _export.isActive
+                          onCancelExport: (_export?.isActive ?? false)
                               ? _cancelExport
                               : null,
-                          exportIsActive: _export.isActive,
+                          exportIsActive: (_export?.isActive ?? false),
                           onHome: () => _select(AppDestination.home),
                           onOpenCommandPalette: _openCommandPalette,
                           onExitEditorPreview: editor
@@ -3139,7 +3170,7 @@ class _AppShellState extends State<AppShell> {
   Future<bool> _leaveCurrentProject({
     Future<bool> Function()? beforeClose,
   }) async {
-    if (_export.isActive) {
+    if ((_export?.isActive ?? false)) {
       _showUnavailable(
         'Wait for the export to finish, or cancel it from the top bar, before '
         'closing the project.',
@@ -3579,7 +3610,7 @@ class _AppShellState extends State<AppShell> {
   Future<void> _startExport() async {
     final session = _activeSession;
     if (session == null) return;
-    await _export.start(session);
+    await _exportFor(session).start(session);
   }
 
   /// Asks for the sequence rate a project needs before it can be exported.
@@ -3594,16 +3625,21 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
-  void _handleExportChanged() {
+  void _handleExportChanged(ProjectSessionHandle session) {
     if (!mounted) return;
+    // The tab strip is the only place that says which project is busy, and a
+    // background project's export is exactly the work a person cannot otherwise
+    // see: without this the strip showed nothing while three encoders ran.
+    _syncTabActivity(session);
     setState(() {});
+    if (!identical(session, _activeSession)) return;
     // A failed export's message is the whole answer — it names the folder the
     // system refused and what to do next — but the top bar only keeps a short
     // line (and drops the text entirely on a compact layout). The same text is
     // repeated as a notice so the explanation is readable when the export is
     // the only thing on screen.
-    final status = _export.status;
-    if (_export.failed && status != null) {
+    final status = _export?.status;
+    if ((_export?.failed ?? false) && status != null) {
       if (status != _lastExportFailure) {
         _lastExportFailure = status;
         OrSnackBar.show(context, status, duration: const Duration(seconds: 12));
@@ -3613,11 +3649,32 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  /// Puts the flow's state on its tab.
+  ///
+  /// `null` when the project is idle, so the strip draws no spinner for a
+  /// project that finished — the marker means "work right now", not "has
+  /// exported at some point".
+  void _syncTabActivity(ProjectSessionHandle session) {
+    final flow = _exports[session];
+    final busy = flow?.isActive ?? false;
+    final tab = _tabs.tabs
+        .where((candidate) => identical(candidate.session, session))
+        .firstOrNull;
+    if (tab == null) return;
+    if (busy == (tab.activity != null)) return;
+    _tabs = _tabs.update(
+      tab.id,
+      (current) => busy
+          ? current.copyWith(activity: 'exporting')
+          : current.copyWith(clearActivity: true),
+    );
+  }
+
   /// The last failed-export message already shown, so a rebuild does not stack
   /// another notice on top of the one the owner is reading.
   String? _lastExportFailure;
 
-  Future<void> _cancelExport() => _export.cancel();
+  Future<void> _cancelExport() async => _export?.cancel();
 
   /// A finished export is a file, not a message: name it, size it, and let the
   /// owner take the path without hunting through a file manager.
@@ -6896,6 +6953,18 @@ class _AppShellState extends State<AppShell> {
       await _closeProject();
       return;
     }
+    // A background project can be mid-export, and closing it would discard the
+    // file without saying so. The editor refuses to close while an export runs;
+    // a background tab has to refuse for the same reason, or the same action
+    // silently loses different amounts of work depending on which tab is in
+    // front.
+    if (_exports[tab.session]?.isActive ?? false) {
+      _showUnavailable(
+        'That project is still exporting. Cancel it from the top bar after '
+        'switching to it, or wait for it to finish.',
+      );
+      return;
+    }
     // A background tab is not the editor's project, so it is closed through the
     // gateway directly. Its unsaved state is reported rather than silently
     // dropped, because closing a tab a person cannot see is the case where work
@@ -6917,6 +6986,9 @@ class _AppShellState extends State<AppShell> {
       discardRecoveryCheckpoint: true,
     );
     if (!mounted) return;
+    // The exchange closed the session, so its flow can go: keeping it would hold
+    // a handle to a project nobody can reach and a timer polling a dead job.
+    _exports.remove(tab.session)?.dispose();
     setState(() {
       _tabs = _tabs.close(id);
       _projectIdsByPath.remove(tab.path);
@@ -6964,6 +7036,8 @@ class _AppShellState extends State<AppShell> {
 
   void _clearActiveProject(ProjectSessionHandle session) {
     if (!identical(session, _activeSession)) return;
+    final flow = _exports.remove(session);
+    flow?.dispose();
     for (final tab in _tabs.tabs) {
       if (identical(tab.session, session)) {
         _tabs = _tabs.close(tab.id);
@@ -6971,7 +7045,7 @@ class _AppShellState extends State<AppShell> {
       }
     }
     _mediaRefreshGeneration++;
-    _export.detach();
+    _export?.detach();
     unawaited(_eventSubscription?.cancel());
     unawaited(_mediaArtifactSubscription?.cancel());
     _mediaPreviewQueue.reset();
