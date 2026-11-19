@@ -355,6 +355,12 @@ class ExportFlow extends ChangeNotifier {
 /// The one-line label the workspace shows for [job].
 String exportJobLabel(ProjectExportJob job) {
   if (!job.succeeded) {
+    // A refusal because the machine is already encoding is not a failure to fix:
+    // the same button works once a slot frees. Saying so is the difference
+    // between "try again in a minute" and "this file format is broken".
+    if (job.errorCode == 'EXPORT_GATE_BUSY') {
+      return 'Another export is using the machine — try again when it finishes';
+    }
     return job.message.isEmpty ? 'Export failed' : job.message;
   }
   return switch (job.state) {

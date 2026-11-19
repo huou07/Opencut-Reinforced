@@ -140,6 +140,14 @@ rendering.
   the export writer links its own FFmpeg, so a table printed from a `PATH` helper
   describes a different build, and reading its codec rows as this product's
   capabilities is a false claim about what it can export.
+- **R23** Concurrent exports MUST be bounded per MACHINE, not per project. Each
+  project runtime owns its own scheduler, which is right for fairness and wrong for
+  capacity: three open projects are three encoders on one machine. `or_core::ExportGate`
+  admits `export_slot_count()` (2) concurrent exports process-wide, a start that cannot
+  take a slot is REFUSED with `EXPORT_GATE_BUSY` rather than queued, the slot is held
+  for the life of the encode and released however the job ends (success, failure,
+  cancel, drop), and the refusal is retryable — the same request must succeed once a
+  slot frees.
 
 
 ## Data model and invariants
@@ -273,6 +281,7 @@ rendering.
 | R15 | `crates/or_app_bridge/src/preview.rs::direct_frame_requires_an_identity_full_size_uncomposited_video` (an animated clip is refused by the direct path even when its static values are the identity), `::an_animated_title_paints_the_whole_layer_instead_of_its_rest_pose` (a title whose keyframes move it is not scissored to its rest-pose ink rectangle), `::a_rotated_source_exports_through_the_nv12_path` (a display-rotated clip exports through the NV12-requesting path, where the decoder returns packed frames) | unit |
 | R20 | `crates/or_cli/tests/commands.rs::{a_receipt_says_what_a_delivered_file_rendered_and_whether_the_project_moved_on, a_receipt_from_another_project_is_refused_rather_than_read_as_agreement}` — a real project, the sidecar written and read back, one clip moved, and the same receipt offered to a different project. **Proven red** by deleting the project-id check: `a receipt for another project must be refused, not reported as a match` | cli |
 | R22 | `crates/or_core/src/media_helpers.rs::{the_provenance_names_where_the_helper_came_from, an_empty_override_is_not_an_override}`, `crates/or_cli/tests/commands.rs::export_formats_says_which_program_answered_and_warns_when_it_is_not_the_packaged_one`, `crates/or_cli/tests/semantic_cli.rs::export_formats_reports_what_the_ffmpeg_helper_actually_says`. **Proven red** by making `is_packaged()` answer `true` for every variant: `a PATH answer must never be reported as packaged` | unit, cli |
+| R23 | `crates/or_core/src/jobs.rs::{the_export_gate_admits_exactly_its_capacity, an_export_slot_is_released_by_drop_and_by_hand_and_never_below_zero, acquiring_a_held_slot_times_out_then_succeeds_once_it_frees, a_zero_capacity_gate_still_admits_one_export, every_runtime_shares_one_gate}`, `crates/or_app_bridge/src/preview.rs::{a_full_machine_refuses_an_export_instead_of_queueing_it, two_runtimes_share_one_gate_instead_of_one_pool_each, a_full_machine_makes_the_submit_path_refuse_with_a_retryable_code}`, `apps/or_app/test/export_flow_test.dart::a busy machine says so, and the next attempt is not blocked`. **Proven red** three ways: a capacity off by one, a `Drop` that releases nothing, and a submit path that takes a slot from a private gate when the real one is full (`left: "SEQUENCE_FRAME_RATE_REQUIRED" right: "EXPORT_GATE_BUSY"`) | unit, widget |
 | AC9 | `crates/or_render/tests/preview_export_parity.rs::preview_rgba_and_export_nv12_agree_on_one_composition` | integration |
 | AC10 | `crates/or_media/src/encoder.rs` prep-pipeline tests; decoded-hash tables in [2026-11-11-webm-writer.md](../../../reference/performance/2026-11-11-webm-writer.md) | unit + measurement |
 | AC1, AC4 end to end | `scripts/ui_scenarios/export-encode.json`, `export-text.json`, `export-formats.json` | journey |

@@ -96,9 +96,10 @@ pub use hardware::{
     plan_h264_encoding,
 };
 pub use jobs::{
-    JobCancelError, JobCancelOutcome, JobContext, JobFailure, JobId, JobKind, JobManager,
-    JobManagerConfig, JobManagerConfigError, JobOwnerId, JobPriority, JobProgress, JobSnapshot,
-    JobState, JobSubmitError, artifact_worker_count, artifact_worker_count_for,
+    EXPORT_SLOTS, ExportGate, ExportSlot, JobCancelError, JobCancelOutcome, JobContext, JobFailure,
+    JobId, JobKind, JobManager, JobManagerConfig, JobManagerConfigError, JobOwnerId, JobPriority,
+    JobProgress, JobSnapshot, JobState, JobSubmitError, artifact_worker_count,
+    artifact_worker_count_for, export_gate, export_slot_count,
 };
 pub use lut::{Lut, LutError, MAX_LUT_RAMP, MAX_LUT_SIZE, MIN_LUT_SIZE};
 pub use lut_library::{

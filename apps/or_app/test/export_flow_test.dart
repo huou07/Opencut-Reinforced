@@ -37,6 +37,7 @@ class _FakeGateway implements ProjectGateway {
   String? lastPerformanceProfile;
   String? lastPreferredH264Encoder;
   ProjectExportJob status = _job('succeeded');
+  ProjectExportJob? startResult;
   int statusFailuresRemaining = 0;
   ProjectRationalRate? sequenceFrameRate = const ProjectRationalRate(30, 1);
   int frameRateSetCalls = 0;
@@ -64,7 +65,7 @@ class _FakeGateway implements ProjectGateway {
     lastShortSide = shortSide;
     lastPerformanceProfile = performanceProfile;
     lastPreferredH264Encoder = preferredH264Encoder;
-    return _job('running');
+    return startResult ?? _job('running');
   }
 
   @override
@@ -239,6 +240,37 @@ void main() {
       flow.dispose();
     },
   );
+
+  test('a busy machine says so, and the next attempt is not blocked', () async {
+    final gateway = _FakeGateway();
+    final picker = _FakePicker();
+    final flow = _flow(gateway: gateway, picker: picker);
+    // The host refuses because this machine is already encoding another project's
+    // export. That is a machine-wide limit, not a broken request, so the flow must
+    // report a reason the person can act on and leave the button usable.
+    gateway.startResult = const ProjectExportJob(
+      succeeded: false,
+      errorCode: 'EXPORT_GATE_BUSY',
+      message: 'this machine is already encoding',
+      jobId: '',
+      state: 'idle',
+    );
+    await flow.start(_Session());
+    expect(flow.failed, isTrue);
+    expect(flow.isActive, isFalse, reason: 'a refusal holds no slot');
+    expect(
+      flow.status,
+      'Another export is using the machine — try again when it finishes',
+    );
+    // Retrying after the machine frees up must actually reach the gateway again:
+    // a flow that latched the refusal would tell the person to retry forever.
+    gateway.startResult = _job('running');
+    final callsBefore = gateway.startCalls;
+    await flow.start(_Session());
+    expect(gateway.startCalls, callsBefore + 1);
+    expect(flow.isActive, isTrue);
+    flow.dispose();
+  });
 
   test('starting publishes the finished file and reports it once', () async {
     final gateway = _FakeGateway();

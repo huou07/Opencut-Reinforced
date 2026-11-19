@@ -259,6 +259,13 @@ mod desktop {
         generation: AtomicU64,
         render_resources: Arc<RenderResources>,
         export_jobs: JobManager,
+        /// The machine-wide slot gate this runtime's exports contend for.
+        ///
+        /// A FIELD rather than a call to the process-wide accessor at the submit
+        /// point, so a lane can hand a runtime its own gate and ask precise
+        /// questions about capacity without the answer depending on what another
+        /// test in the same process happens to be doing.
+        export_gate: Arc<or_core::ExportGate>,
         pending: Mutex<Option<PreparedFrame>>,
         preparation_sequence: AtomicU64,
         preparation_lock: Mutex<()>,
@@ -292,6 +299,15 @@ mod desktop {
 
     impl PreviewRuntime {
         pub fn new() -> Self {
+            Self::with_export_gate(or_core::export_gate())
+        }
+
+        /// A runtime contending for a specific gate.
+        ///
+        /// Production always passes the process-wide gate ([`or_core::export_gate`]);
+        /// a lane passes its own so the answer it observes cannot depend on what
+        /// another test in the same process is encoding.
+        fn with_export_gate(export_gate: std::sync::Arc<or_core::ExportGate>) -> Self {
             let budgets = RuntimeBudgets::new(
                 BudgetLimits::new(4, 256 * 1024 * 1024).expect("nonzero render budget"),
                 BudgetLimits::new(AUDIO_DECODE_QUEUE_CAPACITY, 32 * 1024 * 1024)
@@ -311,6 +327,7 @@ mod desktop {
                 export_jobs: JobManager::new(
                     JobManagerConfig::new(1, 1, 32).expect("valid bounded export jobs"),
                 ),
+                export_gate,
                 pending: Mutex::new(None),
                 preparation_sequence: AtomicU64::new(0),
                 preparation_lock: Mutex::new(()),
@@ -318,6 +335,33 @@ mod desktop {
                 completing_prepared: AtomicBool::new(false),
                 completion_lock: Mutex::new(()),
             }
+        }
+
+        /// The machine-wide export gate this runtime's exports contend for.
+        ///
+        /// Read by `export_gate_tests` so a lane can ask precise capacity questions
+        /// without widening the field. Not used in production: the submit path holds
+        /// the gate itself, and one reader nothing calls is cheaper than a public
+        /// field anybody could replace.
+        #[cfg(test)]
+        pub(super) fn gate_for_testing(&self) -> std::sync::Arc<or_core::ExportGate> {
+            std::sync::Arc::clone(&self.export_gate)
+        }
+
+        #[cfg(test)]
+        pub(super) fn using_gate(gate: std::sync::Arc<or_core::ExportGate>) -> Self {
+            Self::with_export_gate(gate)
+        }
+
+        /// Drives the real submit path from a lane, so a refusal can be observed
+        /// where production produces it rather than where a helper could.
+        #[cfg(test)]
+        pub(super) fn submit_export_for_testing(
+            &self,
+            session: &ProjectSession,
+            request: ExportRequest,
+        ) -> ExportResponse {
+            self.handle_export_request(session, None, request)
         }
 
         fn handle_export_request(
@@ -351,6 +395,28 @@ mod desktop {
                             "the project changed before export started; refresh and retry",
                         );
                     }
+                    // THE MACHINE-WIDE GATE. Taken before anything expensive — the
+                    // program load, the frame count, the encoder probe — because an
+                    // export that cannot run must not do the work of one first, and
+                    // because a submitter answering "busy" after a second of scanning
+                    // reads as a broken button.
+                    //
+                    // The slot moves INTO the job, so it is held for exactly as long
+                    // as the encoder runs and released however the job ends: success,
+                    // failure, cancellation, or a queue refusal that drops the
+                    // closure. Every project runtime contends for these same slots,
+                    // which is the point — one pool per project is three encoders
+                    // writing three files on one machine.
+                    let slot = match self.export_gate.try_acquire() {
+                        Some(slot) => slot,
+                        None => {
+                            return ExportResponse::failure(
+                                "EXPORT_GATE_BUSY",
+                                "this machine is already encoding as many exports as it can; the \
+                                 export was not queued — try again when a running export finishes",
+                            );
+                        }
+                    };
                     self.quiesce_for_export();
                     let destination = std::path::PathBuf::from(destination);
                     let (extension, format_name) = match profile {
@@ -465,6 +531,9 @@ mod desktop {
                         JobPriority::Interactive,
                         JobKind::Export,
                         move |job| {
+                            // Held for the life of the encode. Named `_slot` so the
+                            // binding is obviously owned here rather than borrowed.
+                            let _slot = slot;
                             let cancellation = CancellationToken::new();
                             let watcher_cancellation = cancellation.clone();
                             let watcher_job = job.clone();
@@ -10893,6 +10962,147 @@ mod source_time_tests {
         )
         .expect("reversed mapping");
         assert_eq!(mapped, seconds(1), "the last offset maps back to the start");
+    }
+}
+
+#[cfg(test)]
+mod export_gate_tests {
+    use super::desktop::PreviewRuntime;
+    use std::sync::Arc;
+
+    /// The gate refuses a start once the machine's slots are gone, and the refusal
+    /// is a code a caller can retry on rather than a queue that silently grows.
+    ///
+    /// Driven through `ExportGate` directly because the refusal happens before any
+    /// request is parsed: asking the whole `handle_export_request` path would need a
+    /// real session, a real destination and a real profile to prove a decision that
+    /// is taken from the counter alone. Whether the SUBMIT path actually takes the
+    /// gate is the separate question
+    /// `a_full_machine_makes_the_submit_path_refuse_with_a_retryable_code` answers.
+    #[test]
+    fn a_full_machine_refuses_an_export_instead_of_queueing_it() {
+        let gate = Arc::new(or_core::ExportGate::new(1));
+        let held = gate.try_acquire().expect("the one slot");
+        assert!(
+            gate.try_acquire().is_none(),
+            "with every slot taken the gate must refuse, not wait"
+        );
+        assert_eq!(
+            gate.capacity(),
+            1,
+            "a refusal must not invent a second slot to keep the answer cheerful"
+        );
+        drop(held);
+        assert!(
+            gate.try_acquire().is_some(),
+            "the slot must come back, or an app that hit the gate stops exporting"
+        );
+    }
+
+    /// The SUBMIT path takes the gate, and a full machine gets a retryable refusal.
+    ///
+    /// This is the lane the two above cannot be: they ask the gate directly, so they
+    /// would stay green if the submit path never called it — the exact shape of the
+    /// defect being fixed, since every project already had a working `JobManager` and
+    /// a green suite while three of them encoded at once.
+    #[test]
+    fn a_full_machine_makes_the_submit_path_refuse_with_a_retryable_code() {
+        let gate = Arc::new(or_core::ExportGate::new(1));
+        let held = gate.try_acquire().expect("the machine's only slot");
+        let runtime = PreviewRuntime::using_gate(Arc::clone(&gate));
+        let session = or_core::ProjectSession::open(or_core::ProjectDocument::new("gate"));
+        let destination = std::env::temp_dir()
+            .join(format!("or-gate-{}.mkv", std::process::id()))
+            .to_string_lossy()
+            .into_owned();
+        let response = runtime.submit_export_for_testing(
+            &session,
+            or_core::ExportRequest::Start {
+                project_id: session.project_id(),
+                project_instance_id: session.project_instance_id(),
+                expected_project_revision: session.project_revision(),
+                destination,
+                profile: or_core::ExportProfile::MatroskaFfv1PcmS16le,
+                quality: or_core::ExportQuality::Quality,
+                short_side: None,
+                performance: or_core::ExportPerformance::default(),
+            },
+        );
+        assert!(
+            !response.succeeded,
+            "a full machine must not accept an export"
+        );
+        assert_eq!(
+            response.error_code, "EXPORT_GATE_BUSY",
+            "the refusal needs a stable code a caller can retry on: {}",
+            response.message
+        );
+        assert!(
+            response.job.is_none(),
+            "a refused export must not hand back a job id nothing will run"
+        );
+        assert_eq!(
+            gate.in_flight(),
+            1,
+            "the refusal must not take a slot of its own"
+        );
+        // The refusal is retryable: freeing the machine lets the same request through
+        // to the next check, so a caller that waits and resubmits makes progress.
+        drop(held);
+        let again = runtime.submit_export_for_testing(
+            &session,
+            or_core::ExportRequest::Start {
+                project_id: session.project_id(),
+                project_instance_id: session.project_instance_id(),
+                expected_project_revision: session.project_revision(),
+                destination: std::env::temp_dir()
+                    .join(format!("or-gate-again-{}.mkv", std::process::id()))
+                    .to_string_lossy()
+                    .into_owned(),
+                profile: or_core::ExportProfile::MatroskaFfv1PcmS16le,
+                quality: or_core::ExportQuality::Quality,
+                short_side: None,
+                performance: or_core::ExportPerformance::default(),
+            },
+        );
+        assert_ne!(
+            again.error_code, "EXPORT_GATE_BUSY",
+            "once a slot is free the gate must not be what refuses the export: {}",
+            again.message
+        );
+    }
+
+    /// Two runtimes in one process contend for the same slots.
+    ///
+    /// This is the whole defect the slice exists for: a per-runtime pool let three
+    /// open projects run three encoders. The assertion is that a slot taken by one
+    /// runtime's gate is refused by another runtime's gate.
+    #[test]
+    fn two_runtimes_share_one_gate_instead_of_one_pool_each() {
+        let first = PreviewRuntime::new();
+        let second = PreviewRuntime::new();
+        assert!(
+            Arc::ptr_eq(&first.gate_for_testing(), &second.gate_for_testing()),
+            "each runtime must hold the machine-wide gate, not a fresh one"
+        );
+        let mut held = Vec::new();
+        while let Some(slot) = first.gate_for_testing().try_acquire() {
+            held.push(slot);
+        }
+        assert!(
+            !held.is_empty(),
+            "the machine must admit at least one export"
+        );
+        assert_eq!(held.len(), or_core::export_slot_count());
+        assert!(
+            second.gate_for_testing().try_acquire().is_none(),
+            "a second project must not encode while the machine is already at its limit"
+        );
+        held.clear();
+        assert!(
+            second.gate_for_testing().try_acquire().is_some(),
+            "the slot taken by one project must be usable by another"
+        );
     }
 }
 
