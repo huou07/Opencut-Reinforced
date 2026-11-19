@@ -6,15 +6,16 @@ use or_core::{
     ExportRequest, ExportResponse, FontIdentity, ImportedCaption, JobId, JobSnapshot, JobState,
     Keyframe, KeyframeEasing, KeyframeTrack, MAX_TIMELINE_CLIP_PAGE_SIZE,
     MAX_TIMELINE_MARKER_PAGE_SIZE, MarkerId, Mask, MaskShape, MediaId, MediaItem,
-    MotionMaterializeRequest, Opacity, OperationError, ProjectFileMediaImportError,
-    ProjectFileMediaRelinkError, ProjectFileSession, ProjectFileSessionError, QueryEnvelope,
-    QueryResult, RationalRate, RationalTime, RecoveryApplyOutcome, RecoveryConflictReason,
-    RecoveryInspection, ReverbSettings, SequenceCanvas, TextAlignment, TextBackground, TextColor,
-    TextFormatting, TextVerticalAnchor, TextWeight, TimelineClipState, TrackId, TrackKind,
-    TrackState, TranscriptionRequest, TranscriptionResponse, TransitionKind, TransitionReference,
-    VisualSettings, VoiceEnhanceSettings, apply_project_recovery, command_catalog,
-    discard_project_recovery, encode_caption_file, inspect_project_recovery, load_ledger,
-    parse_caption_file, prepare_media_import, query_catalog, save_ledger, stored_source_path,
+    MotionMaterializeRequest, Opacity, OperationError, PitchShiftSettings,
+    ProjectFileMediaImportError, ProjectFileMediaRelinkError, ProjectFileSession,
+    ProjectFileSessionError, QueryEnvelope, QueryResult, RationalRate, RationalTime,
+    RecoveryApplyOutcome, RecoveryConflictReason, RecoveryInspection, ReverbSettings,
+    SequenceCanvas, TextAlignment, TextBackground, TextColor, TextFormatting, TextVerticalAnchor,
+    TextWeight, TimelineClipState, TrackId, TrackKind, TrackState, TranscriptionRequest,
+    TranscriptionResponse, TransitionKind, TransitionReference, VisualSettings,
+    VoiceEnhanceSettings, apply_project_recovery, command_catalog, discard_project_recovery,
+    encode_caption_file, inspect_project_recovery, load_ledger, parse_caption_file,
+    prepare_media_import, query_catalog, save_ledger, stored_source_path,
 };
 use or_ipc::{
     ApplicationSuccess, DescribeResponse, IpcErrorCode, IpcProtocolError, LocalIpcClient,
@@ -4792,6 +4793,8 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--chorus-depth",
                     "--chorus-mix",
                     "--chorus-voices",
+                    "--pitch-semitones",
+                    "--pitch-mix",
                     "--gain-curve",
                     "--pan-curve",
                 ],
@@ -4800,6 +4803,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--clear-voice-enhance",
                     "--clear-reverb",
                     "--clear-chorus",
+                    "--clear-pitch",
                     "--clear-eq",
                     "--clear-compressor",
                     "--clear-echo",
@@ -4981,6 +4985,43 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 } else {
                     Some(chorus)
                 };
+            }
+            if options.flag("--clear-pitch") {
+                audio.pitch = None;
+            } else if options.value("--pitch-semitones").is_some()
+                || options.value("--pitch-mix").is_some()
+            {
+                // A partial write never resets the field it did not name, the same
+                // rule every other stage follows. Semitones arrive as a whole number
+                // and are stored in hundredths, so `--pitch-semitones 12` is an
+                // octave and `--pitch-cents 7` would be a finer nudge the CLI does
+                // not offer: an agent shifting a music bed needs semitones, and the
+                // cents arithmetic belongs in the domain type.
+                let mut pitch = audio.pitch.unwrap_or(PitchShiftSettings::DEFAULT);
+                if let Some(value) = options.value("--pitch-semitones") {
+                    let semitones = value
+                        .to_str()
+                        .and_then(|text| text.trim().parse::<i16>().ok());
+                    let semitones = semitones.filter(|value| {
+                        (*value as i32) * 100
+                            <= i32::from(PitchShiftSettings::MAX_SEMITONES_HUNDREDTHS)
+                            && (*value as i32) * 100
+                                >= -i32::from(PitchShiftSettings::MAX_SEMITONES_HUNDREDTHS)
+                    });
+                    let Some(semitones) = semitones else {
+                        return Err(CliError::usage(
+                            json,
+                            "--pitch-semitones must be a whole number of semitones between -24 and 24",
+                        ));
+                    };
+                    pitch.semitones_hundredths = semitones.saturating_mul(100);
+                }
+                if let Some(value) = optional_u16(&options, "--pitch-mix", json)? {
+                    pitch.mix_hundredths = value;
+                }
+                // A shift of nothing is no stage: storing one would make every clip
+                // run two read heads that do nothing at all.
+                audio.pitch = if pitch.is_silent() { None } else { Some(pitch) };
             }
             if options.flag("--clear-reverb") {
                 audio.reverb = None;

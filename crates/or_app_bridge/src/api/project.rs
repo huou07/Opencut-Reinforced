@@ -3130,6 +3130,9 @@ pub(crate) fn audio_settings_view(settings: AudioSettings) -> ProjectTimelineAud
             .damping_hundredths,
         update_reverb: false,
         chorus_present: settings.chorus.is_some(),
+        pitch_present: settings.pitch.is_some(),
+        pitch_semitones_hundredths: settings.pitch.map_or(0, |pitch| pitch.semitones_hundredths),
+        pitch_mix_hundredths: settings.pitch.map_or(0, |pitch| pitch.mix_hundredths),
         chorus_rate_millihertz: settings
             .chorus
             .unwrap_or(or_core::ChorusSettings::DEFAULT)
@@ -3147,6 +3150,7 @@ pub(crate) fn audio_settings_view(settings: AudioSettings) -> ProjectTimelineAud
             .unwrap_or(or_core::ChorusSettings::DEFAULT)
             .voices,
         update_chorus: false,
+        update_pitch: false,
         compressor_present: settings.compressor.is_some(),
         compressor_threshold_millidecibels: compressor.threshold_millidecibels,
         compressor_ratio_hundredths: compressor.ratio_hundredths,

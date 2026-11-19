@@ -1195,6 +1195,14 @@ class ProjectTimelineAudioSettingsView {
   final int chorusVoices;
   final bool updateChorus;
 
+  /// Whether the clip carries a pitch shift.
+  final bool pitchPresent;
+
+  /// How far the pitch sits from the recorded one, in hundredths of a semitone.
+  final int pitchSemitonesHundredths;
+  final int pitchMixHundredths;
+  final bool updatePitch;
+
   const ProjectTimelineAudioSettingsView({
     required this.gainMillidecibels,
     required this.panBasisPoints,
@@ -1246,6 +1254,10 @@ class ProjectTimelineAudioSettingsView {
     required this.chorusMixHundredths,
     required this.chorusVoices,
     required this.updateChorus,
+    required this.pitchPresent,
+    required this.pitchSemitonesHundredths,
+    required this.pitchMixHundredths,
+    required this.updatePitch,
   });
 
   @override
@@ -1299,7 +1311,11 @@ class ProjectTimelineAudioSettingsView {
       chorusDepthHundredthsMs.hashCode ^
       chorusMixHundredths.hashCode ^
       chorusVoices.hashCode ^
-      updateChorus.hashCode;
+      updateChorus.hashCode ^
+      pitchPresent.hashCode ^
+      pitchSemitonesHundredths.hashCode ^
+      pitchMixHundredths.hashCode ^
+      updatePitch.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1358,7 +1374,11 @@ class ProjectTimelineAudioSettingsView {
           chorusDepthHundredthsMs == other.chorusDepthHundredthsMs &&
           chorusMixHundredths == other.chorusMixHundredths &&
           chorusVoices == other.chorusVoices &&
-          updateChorus == other.updateChorus;
+          updateChorus == other.updateChorus &&
+          pitchPresent == other.pitchPresent &&
+          pitchSemitonesHundredths == other.pitchSemitonesHundredths &&
+          pitchMixHundredths == other.pitchMixHundredths &&
+          updatePitch == other.updatePitch;
 }
 
 class ProjectTimelineClipPageView {

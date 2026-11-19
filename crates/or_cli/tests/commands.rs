@@ -1407,6 +1407,149 @@ fn enhance_audio_sets_a_recipe_on_a_clip_and_a_zero_strength_clears_it() {
     assert!(cleared["voice_enhance"].is_null());
 }
 
+/// A pitch shift is written, read back, kept across an unrelated write, and cleared.
+///
+/// Through the VERB on purpose: the reverb and the chorus both stored nothing at all
+/// while their own unit lanes passed, because a value flag was wired into the
+/// boolean-flag list. A lane that builds the settings directly cannot see that.
+#[test]
+fn a_pitch_shift_is_written_read_back_kept_and_cleared_through_the_verb() {
+    let project = AuditScratch::new("pitch-shift");
+    let root = &project.0;
+    std::fs::create_dir_all(root).expect("scratch");
+    let file = root.join("episode.orproj");
+    assert!(
+        run(&[
+            "project",
+            "create",
+            "--file",
+            file.to_str().unwrap(),
+            "--name",
+            "Pitch",
+            "--json"
+        ])
+        .status
+        .success()
+    );
+    let wav = root.join("bed.wav");
+    write_test_wav(&wav, 1);
+    let media_id = json(&[
+        "media",
+        "add",
+        "--project",
+        file.to_str().unwrap(),
+        "--source",
+        wav.to_str().unwrap(),
+        "--json",
+    ])["media"]["id"]
+        .as_str()
+        .expect("a media id")
+        .to_owned();
+    let track_id = json(&[
+        "timeline",
+        "add-track",
+        "--project",
+        file.to_str().unwrap(),
+        "--kind",
+        "audio",
+        "--json",
+    ])["command"]["change_set"]["changes"][0]["track_id"]
+        .as_str()
+        .expect("a track id")
+        .to_owned();
+    let clip_id = json(&[
+        "timeline",
+        "insert-clip",
+        "--project",
+        file.to_str().unwrap(),
+        "--track",
+        &track_id,
+        "--media",
+        &media_id,
+        "--at",
+        "0/1",
+        "--source-start",
+        "0/1",
+        "--duration",
+        "1/1",
+        "--json",
+    ])["clip_id"]
+        .as_str()
+        .expect("a clip id")
+        .to_owned();
+
+    let write = |extra: &[&str]| -> Value {
+        let mut arguments = vec![
+            "timeline",
+            "set-clip-audio",
+            "--project",
+            file.to_str().unwrap(),
+            "--clip",
+            &clip_id,
+        ];
+        arguments.extend_from_slice(extra);
+        arguments.push("--json");
+        let output = run(&arguments);
+        assert!(
+            output.status.success(),
+            "set-clip-audio failed: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).expect("JSON")
+            ["command"]["change_set"]["changes"][0]["after"]["settings"]["value"]
+            .clone()
+    };
+
+    let shifted = write(&["--pitch-semitones", "-7", "--pitch-mix", "8000"]);
+    assert_eq!(
+        shifted["pitch"]["semitones_hundredths"],
+        serde_json::json!(-700),
+        "a fifth down is -7 semitones: {shifted}"
+    );
+    assert_eq!(shifted["pitch"]["mix_hundredths"], serde_json::json!(8_000));
+
+    // An unrelated write must not reset the pitch: a partial write never clears a
+    // field it did not name.
+    let after_gain = write(&["--gain-millidecibels", "-300"]);
+    assert_eq!(
+        after_gain["pitch"]["semitones_hundredths"],
+        serde_json::json!(-700),
+        "a gain write must not clear the shift"
+    );
+
+    // Clearing removes the stage rather than storing a shift of nothing.
+    let cleared = write(&["--clear-pitch"]);
+    assert!(
+        cleared["pitch"].is_null(),
+        "clearing must remove the stage: {cleared}"
+    );
+
+    // Zero semitones is no stage at all, the same rule the chorus and the reverb
+    // follow: a clip must not pay for two read heads that do nothing.
+    let zero = write(&["--pitch-semitones", "0"]);
+    assert!(
+        zero["pitch"].is_null(),
+        "a shift of zero semitones must store no stage: {zero}"
+    );
+
+    // Out of range is refused with a usage error, not clamped to silence.
+    let refused = run(&[
+        "timeline",
+        "set-clip-audio",
+        "--project",
+        file.to_str().unwrap(),
+        "--clip",
+        &clip_id,
+        "--pitch-semitones",
+        "25",
+        "--json",
+    ]);
+    assert!(
+        !refused.status.success(),
+        "25 semitones is past the engine's two octaves and must be refused"
+    );
+}
+
 /// A captions-free, dependency-free hinge for the sound fixtures.
 fn write_test_wav(path: &std::path::Path, seconds: u32) {
     use std::io::Write;

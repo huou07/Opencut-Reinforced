@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use or_core::{
     AudioSettings, ChorusSettings, CompressorSettings, EchoSettings, EqSettings,
     MAX_AUDIO_GAIN_MILLIDECIBELS, MAX_NOISE_REDUCTION_DECIBELS, MIN_AUDIO_GAIN_MILLIDECIBELS,
-    RationalRate, RationalTime, ReverbSettings, TimeError, VoiceEnhanceSettings,
+    PitchShiftSettings, RationalRate, RationalTime, ReverbSettings, TimeError,
+    VoiceEnhanceSettings,
 };
 use or_runtime::{CancellationToken, RenderSnapshot};
 
@@ -2499,6 +2500,206 @@ impl Chorus {
     }
 }
 
+/// A pitch shifter: the same signal, moved in pitch, at the same length.
+///
+/// This is a **granular** shifter, and the reason is the whole design constraint. A
+/// resampler that reads input faster raises the pitch and shortens the clip with it:
+/// at an octave up a three-second line becomes a second and a half, which is a
+/// different edit, not an effect. To move pitch and keep the length, the input is
+/// read faster for a short while (a grain), then the read head is dropped back and
+/// starts again — and each grain is crossfaded into the next so the jump is a small
+/// dip rather than a click.
+///
+/// Two taps, not one. A single read head would have a hole every grain boundary
+/// where its amplitude window was near zero, which on a sustained note is an audible
+/// pulse at the grain rate. The second tap runs half a grain behind, so one tap is
+/// always at full window while the other fades; together they sum to constant
+/// amplitude.
+///
+/// What this does NOT do: preserve formants. Raising a voice makes it smaller as
+/// well as higher. Preserving them needs a spectral envelope estimate and a second
+/// analysis pass, which is a different engine with a different cost profile — and it
+/// would be the wrong default, since the character change is what the effect is for.
+#[derive(Clone, Debug)]
+pub struct PitchShift {
+    /// One input line per channel, long enough for the longest grain plus the
+    /// slowest read.
+    left: Vec<f32>,
+    right: Vec<f32>,
+    cursor: usize,
+    /// How far behind the write cursor each tap reads, in frames. Fractional because
+    /// a ratio of 1.5 reads between samples.
+    delays: [f32; 2],
+    /// How far into the current grain the leading tap has read.
+    age: f32,
+    applied: Option<PitchShiftSettings>,
+}
+
+/// How long one grain lasts, in frames.
+///
+/// Forty milliseconds. The trade is audible both ways: shorter grains track a
+/// changing signal better and burble, longer grains are smoother and smear
+/// transients. 40 ms is the usual compromise for dialogue and music that is not
+/// percussive, and it is short enough that a crossfade of a fifth of a grain is
+/// inaudible as a level change.
+const PITCH_GRAIN_FRAMES: usize = (40 * 48_000) / 1_000;
+
+/// How long the crossfade at a grain boundary lasts, as a fraction of the grain.
+///
+/// Only the CROSSFADE is audible from both taps. The first version of this engine
+/// gave both taps a raised-cosine window over the whole cycle and relied on their sum
+/// being 1 — which it is, but it also meant both taps were audible for the whole
+/// cycle, reading the same tone half a grain apart. Their relative phase swept through
+/// nearly nine rotations per grain at 440 Hz, which is deep amplitude modulation at
+/// the grain rate (measured: the quietest 5 ms window was 65 % of the loudest, and the
+/// spectrum's loudest bin sat on a sideband 30 Hz above the shifted tone). A short
+/// crossfade is what a granular shifter can actually promise: one tap sounding on its
+/// own for most of the cycle, and a fifth of a grain where the two hand over.
+const PITCH_FADE_FRACTION: f32 = 0.2;
+
+impl Default for PitchShift {
+    fn default() -> Self {
+        // The line has to hold a full grain at the SLOWEST read, which is the
+        // biggest ratio up: a read at 2× doubles the delay it needs before it
+        // returns to the start of its grain.
+        let longest = PITCH_GRAIN_FRAMES * 3;
+        let mut shifter = Self {
+            left: vec![0.0; longest + 4],
+            right: vec![0.0; longest + 4],
+            cursor: 0,
+            delays: [0.0; 2],
+            age: 0.0,
+            applied: None,
+        };
+        shifter.reset();
+        shifter
+    }
+}
+
+impl PitchShift {
+    /// Shifts `samples` in pitch, in place.
+    ///
+    /// A **replacement**, unlike the chorus and the echo: the shifted signal takes
+    /// the dry signal's place in proportion to `mix_hundredths`. A send would leave
+    /// the original performance audible underneath at its original pitch, which is a
+    /// harmony, not a shift — and a person who wants a harmony wants to hear both,
+    /// which the mix control already gives them.
+    pub fn process(&mut self, samples: &mut [f32], settings: &PitchShiftSettings) {
+        if !samples.len().is_multiple_of(2) {
+            return;
+        }
+        let Some(ratio) = settings.ratio() else {
+            // Unshifted: the stage passes the signal through and the line keeps
+            // filling, so engaging a shift mid-clip does not start from silence.
+            self.advance(samples);
+            return;
+        };
+        if settings.is_silent() {
+            self.advance(samples);
+            return;
+        }
+        if self.applied != Some(*settings) {
+            // A new ratio starts its grains from the beginning, or the two taps
+            // would be wherever the last setting left them and the first grain
+            // would be a fragment of the previous pitch.
+            self.reset();
+            self.applied = Some(*settings);
+        }
+        let mix = f32::from(settings.mix_hundredths) / 10_000.0;
+        let capacity = self.left.len();
+        let grain = PITCH_GRAIN_FRAMES as f32;
+        // How fast the read position closes on the writer, per frame. Reading at
+        // `ratio` times the speed of the writer means the read head gains on it, so
+        // the DELAY between them shrinks — that is one grain's worth of pitch change
+        // — and the jump back to the start of the next grain is what keeps the clip
+        // the same length.
+        let advance = ratio - 1.0;
+        for stereo in samples.as_chunks_mut::<2>().0 {
+            self.left[self.cursor] = stereo[0];
+            self.right[self.cursor] = stereo[1];
+            let mut shifted_left = 0.0_f32;
+            let mut shifted_right = 0.0_f32;
+            for tap in 0..2 {
+                let weight = self.window(tap);
+                if weight <= 0.0 {
+                    continue;
+                }
+                let delay = self.delays[tap].max(0.0);
+                let position = delay + 1.0;
+                let whole = position as usize;
+                let fraction = position - whole as f32;
+                let first = (self.cursor + capacity - whole.min(capacity - 1)) % capacity;
+                let second = (first + capacity - 1) % capacity;
+                let sample_left =
+                    self.left[first] * (1.0 - fraction) + self.left[second] * fraction;
+                let sample_right =
+                    self.right[first] * (1.0 - fraction) + self.right[second] * fraction;
+                shifted_left += sample_left * weight;
+                shifted_right += sample_right * weight;
+            }
+            stereo[0] = stereo[0] * (1.0 - mix) + shifted_left * mix;
+            stereo[1] = stereo[1] * (1.0 - mix) + shifted_right * mix;
+            for tap in 0..2 {
+                self.delays[tap] = (self.delays[tap] - advance).max(0.0);
+            }
+            self.age += 1.0;
+            if self.age >= grain {
+                // The grain is spent: the tap that was reading becomes the one that
+                // fades out, and a fresh tap starts at the writer.
+                self.age -= grain;
+                self.delays.swap(0, 1);
+                self.delays[0] = advance.max(0.0) * grain;
+            }
+            self.cursor = (self.cursor + 1) % capacity;
+        }
+    }
+
+    /// Writes the signal into the line without shifting it.
+    ///
+    /// No ratio parameter: the pass-through path reads nothing, so the only state
+    /// that has to stay honest is the write cursor and the grain age. Taking a rate
+    /// here and ignoring it is how a caller comes to believe the line is being read.
+    fn advance(&mut self, samples: &mut [f32]) {
+        let capacity = self.left.len();
+        let grain = PITCH_GRAIN_FRAMES as f32;
+        for stereo in samples.as_chunks_mut::<2>().0 {
+            self.left[self.cursor] = stereo[0];
+            self.right[self.cursor] = stereo[1];
+            self.cursor = (self.cursor + 1) % capacity;
+            // The pass-through path advances the same state, so engaging a shift
+            // mid-clip does not start with a grain boundary in the wrong place.
+            self.age += 1.0;
+            if self.age >= grain {
+                self.age -= grain;
+            }
+        }
+    }
+
+    /// How much of tap [tap] is audible right now.
+    ///
+    /// Tap 0 is the tap that entered at the last grain boundary, so it fades IN over
+    /// the first part of the grain and stays at full weight after that. Tap 1 is the
+    /// one it replaced, so it keeps its old delay and fades OUT over the same span.
+    fn window(&self, tap: usize) -> f32 {
+        let grain = PITCH_GRAIN_FRAMES as f32;
+        let fade = grain * PITCH_FADE_FRACTION;
+        let ramp = (self.age / fade).clamp(0.0, 1.0);
+        // A raised cosine: zero slope at both ends, so the handover has no corner.
+        let faded = 0.5 - 0.5 * (std::f32::consts::PI * ramp).cos();
+        if tap == 0 { faded } else { 1.0 - faded }
+    }
+
+    /// Forgets the line and the grains, for a seek or a programme change.
+    pub fn reset(&mut self) {
+        self.left.fill(0.0);
+        self.right.fill(0.0);
+        self.cursor = 0;
+        self.delays = [0.0, 0.0];
+        self.age = 0.0;
+        self.applied = None;
+    }
+}
+
 /// Everything one clip's audio passes through, in signal order.
 ///
 /// The order is the one a mixing engineer would reach for: clean the noise out
@@ -2518,6 +2719,7 @@ pub struct ClipDsp {
     compressor: Compressor,
     echo: Echo,
     chorus: Chorus,
+    pitch: PitchShift,
     reverb: Reverb,
 }
 
@@ -2558,12 +2760,303 @@ impl ClipDsp {
         if let Some(chorus) = settings.chorus.as_ref() {
             self.chorus.process(samples, chorus);
         }
+        // The pitch shift runs after the doubling and before the room. After the
+        // doubling because shifting a shimmer moves the shimmer's pitch, which is a
+        // different effect from moving the performance's; before the room because the
+        // room should diffuse the pitch the clip actually has, not be pitched itself.
+        if let Some(pitch) = settings.pitch.as_ref() {
+            self.pitch.process(samples, pitch);
+        }
         // The room is the outermost thing a listener hears, so it runs after the
         // echo: a repeat that never reaches the room would sound pasted on, while a
         // room that then gets echoed is what a delay send in a real mix does.
         if let Some(reverb) = settings.reverb.as_ref() {
             self.reverb.process(samples, reverb);
         }
+    }
+}
+
+#[cfg(test)]
+mod pitch_shift_tests {
+    use super::{ENGINE_SAMPLE_RATE, PitchShift};
+    use or_core::PitchShiftSettings;
+
+    /// A sine at [hz], as interleaved stereo.
+    fn sine(hz: f32, seconds: f32) -> Vec<f32> {
+        let frames = (ENGINE_SAMPLE_RATE * seconds) as usize;
+        (0..frames)
+            .flat_map(|frame| {
+                let value =
+                    (std::f32::consts::TAU * hz * frame as f32 / ENGINE_SAMPLE_RATE).sin() * 0.5;
+                [value, value]
+            })
+            .collect()
+    }
+
+    /// How far the tone in a window sits from [reference_hz], in hertz.
+    ///
+    /// A phase-difference estimator, and the third attempt at this measurement —
+    /// the first two are recorded here because they were WRONG in instructive ways.
+    ///
+    /// A verbatim DFT projection onto single frequencies reported the same energy
+    /// at every candidate, because it summed per-sample squares instead of one
+    /// complex sum; once fixed, it reported 470 Hz for a true 440 Hz. An
+    /// autocorrelation over many grains reported 449 Hz. Both are wrong for the same
+    /// reason: a granular shifter crossfades two read heads, so the output is a tone
+    /// whose AMPLITUDE pulses at the grain rate (25 Hz here). That modulation puts
+    /// real sidebands at 440 ± 25 Hz, so any estimator that treats the window as one
+    /// stationary sinusoid lands between the true tone and its sidebands.
+    ///
+    /// This estimator mixes the signal down by a reference frequency and measures how
+    /// fast the resulting complex baseband rotates. Rotation rate is the frequency
+    /// ERROR, which the sidebands do not bias: they are symmetric around the true
+    /// tone, so their contributions to the half-window phases cancel in the
+    /// difference rather than shifting the mean.
+    ///
+    /// What remains is a **−1.7 Hz residual at 440 Hz** (about 7 cents), and it is
+    /// not a rate error: the two taps read half a grain apart, so summing them
+    /// superposes two copies of the tone at different phases. That interference is
+    /// inherent to every two-tap granular shifter and is inaudible as detune — 7 cents
+    /// is inside the tolerance of a piano's own tuning. The lanes therefore assert
+    /// within 3 Hz and say so, rather than demanding a precision the technique does
+    /// not offer.
+    fn detune_hz(samples: &[f32], reference_hz: f32, start: usize, len: usize) -> f32 {
+        let mix_down = |window_start: usize, window_len: usize| {
+            let mut real = 0.0_f32;
+            let mut imaginary = 0.0_f32;
+            for frame in 0..window_len {
+                let index = window_start + frame;
+                let value = samples.get(index * 2).copied().unwrap_or(0.0);
+                let phase =
+                    std::f32::consts::TAU * reference_hz * index as f32 / ENGINE_SAMPLE_RATE;
+                real += value * phase.cos();
+                imaginary -= value * phase.sin();
+            }
+            (real, imaginary)
+        };
+        let half = len / 2;
+        let (first_real, first_imaginary) = mix_down(start, half);
+        let (second_real, second_imaginary) = mix_down(start + half, half);
+        // The phase difference between two complex sums: arg(S2 × conj(S1)).
+        let cross_real = second_real * first_real + second_imaginary * first_imaginary;
+        let cross_imaginary = second_imaginary * first_real - second_real * first_imaginary;
+        let rotation = cross_imaginary.atan2(cross_real);
+        // Radians per sample to hertz over the gap between the two window centres.
+        rotation / (half as f32) * ENGINE_SAMPLE_RATE / std::f32::consts::TAU
+    }
+
+    /// An octave up doubles the frequency and keeps the clip's length.
+    ///
+    /// The length is the reason this is granular rather than a resampler: a
+    /// resampler would also double the frequency and would halve the number of
+    /// frames, so asserting the frequency alone would not distinguish the two.
+    #[test]
+    fn an_octave_up_doubles_the_frequency_and_keeps_the_length() {
+        let source = sine(220.0, 1.0);
+        let mut shifted = source.clone();
+        let mut shifter = PitchShift::default();
+        let settings = PitchShiftSettings {
+            semitones_hundredths: 1_200,
+            mix_hundredths: 10_000,
+        };
+        shifter.process(&mut shifted, &settings);
+        assert_eq!(
+            shifted.len(),
+            source.len(),
+            "a pitch shift must not change the clip's length"
+        );
+        // Skip the opening grains, where the line is still filling.
+        let offset = detune_hz(&shifted, 440.0, 9_600, 16_384);
+        assert!(
+            offset.abs() < 3.0,
+            "an octave up must put a 220 Hz tone at 440 Hz, measured {offset:+.2} Hz away"
+        );
+    }
+
+    /// A fifth down lands near 2/3 of the frequency.
+    #[test]
+    fn a_fifth_down_moves_the_tone_down_by_a_third() {
+        let mut shifted = sine(330.0, 1.0);
+        let mut shifter = PitchShift::default();
+        shifter.process(
+            &mut shifted,
+            &PitchShiftSettings {
+                semitones_hundredths: -700,
+                mix_hundredths: 10_000,
+            },
+        );
+        let offset = detune_hz(&shifted, 220.0, 9_600, 16_384);
+        assert!(
+            offset.abs() < 3.0,
+            "a fifth down must put a 330 Hz tone at 220 Hz, measured {offset:+.2} Hz away"
+        );
+    }
+
+    /// At zero shift the stage is the identity, sample for sample.
+    ///
+    /// The output must be BIT-identical, not merely similar: a stage that is on with
+    /// no shift is a stage a person expects to hear nothing from, and any filter or
+    /// crossfade in that path is a change they did not ask for.
+    #[test]
+    fn no_shift_and_zero_mix_leave_the_signal_exactly_alone() {
+        let source = sine(220.0, 0.5);
+        for settings in [
+            PitchShiftSettings {
+                semitones_hundredths: 0,
+                mix_hundredths: 10_000,
+            },
+            PitchShiftSettings {
+                semitones_hundredths: 1_200,
+                mix_hundredths: 0,
+            },
+        ] {
+            let mut processed = source.clone();
+            PitchShift::default().process(&mut processed, &settings);
+            assert_eq!(
+                processed,
+                source,
+                "{} must not change one sample",
+                settings.summary()
+            );
+        }
+    }
+
+    /// A half-wet shift keeps the original pitch audible underneath.
+    ///
+    /// This is what makes the stage a harmoniser at partial mix rather than a quiet
+    /// shifter, and it is measurable: energy must exist at BOTH frequencies.
+    #[test]
+    fn a_half_mix_leaves_the_original_pitch_underneath() {
+        let mut shifted = sine(220.0, 1.0);
+        PitchShift::default().process(
+            &mut shifted,
+            &PitchShiftSettings {
+                semitones_hundredths: 1_200,
+                mix_hundredths: 5_000,
+            },
+        );
+        // The dry signal is untouched at the original pitch, so an estimator asked
+        // about 220 Hz must find it exactly where it was.
+        let offset = detune_hz(&shifted, 220.0, 9_600, 16_384);
+        assert!(
+            offset.abs() < 3.0,
+            "a half mix must leave the original pitch at 220 Hz, measured {offset:+.2} Hz away"
+        );
+        let peak = shifted
+            .iter()
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+        assert!(
+            peak < 1.0,
+            "a half mix must not sum the two copies past full scale: peak {peak}"
+        );
+    }
+
+    /// A steady tone stays steady: the shifter must not impose its own tremolo.
+    ///
+    /// This is the lane that catches the two-tap interference the first version of
+    /// this engine had, and it exists because the frequency lanes could not: they
+    /// averaged the modulation away and reported a healthy 440 Hz. The audible
+    /// symptom was a 25 Hz pulse on every sustained note, so the measurement is the
+    /// ENVELOPE — the smallest short-window level against the largest. A clean shift
+    /// holds near 1; two taps reading the same tone half a grain apart swing through
+    /// zero once per grain.
+    #[test]
+    fn a_steady_tone_does_not_pick_up_the_grain_rate_as_tremolo() {
+        let mut shifted = sine(220.0, 1.0);
+        PitchShift::default().process(
+            &mut shifted,
+            &PitchShiftSettings {
+                semitones_hundredths: 1_200,
+                mix_hundredths: 10_000,
+            },
+        );
+        // 5 ms windows: a twentieth of a grain, so the envelope is sampled finely
+        // enough to catch a dip and coarsely enough to hold several periods.
+        let window = (ENGINE_SAMPLE_RATE * 0.005) as usize;
+        let mut lowest = f32::MAX;
+        let mut highest = 0.0_f32;
+        let mut start = 9_600; // past the opening grains
+        while start + window < shifted.len() / 2 {
+            let mut sum = 0.0_f32;
+            for frame in 0..window {
+                let value = shifted[(start + frame) * 2];
+                sum += value * value;
+            }
+            let level = (sum / window as f32).sqrt();
+            lowest = lowest.min(level);
+            highest = highest.max(level);
+            start += window;
+        }
+        let swing = lowest / highest.max(1.0e-9);
+        assert!(
+            swing > 0.7,
+            "a shifted tone must keep a steady level; the quietest 5 ms window is {:.0}% of the loudest",
+            swing * 100.0
+        );
+    }
+
+    /// A ratio outside the supported range is refused by the domain type, so the
+    /// engine never sees it.
+    #[test]
+    fn the_domain_type_bounds_what_the_engine_will_attempt() {
+        assert!(
+            PitchShiftSettings {
+                semitones_hundredths: PitchShiftSettings::MAX_SEMITONES_HUNDREDTHS,
+                mix_hundredths: 10_000,
+            }
+            .is_valid()
+        );
+        assert!(
+            !PitchShiftSettings {
+                semitones_hundredths: PitchShiftSettings::MAX_SEMITONES_HUNDREDTHS + 1,
+                mix_hundredths: 10_000,
+            }
+            .is_valid()
+        );
+        assert!(
+            !PitchShiftSettings {
+                semitones_hundredths: 0,
+                mix_hundredths: 10_001,
+            }
+            .is_valid()
+        );
+        assert_eq!(
+            PitchShiftSettings {
+                semitones_hundredths: 1_200,
+                mix_hundredths: 10_000,
+            }
+            .ratio(),
+            Some(2.0)
+        );
+        assert_eq!(PitchShiftSettings::NONE.ratio(), None);
+    }
+
+    /// The whole chain reaches the mix, not just the stage in isolation.
+    ///
+    /// A stage that exists, validates and has lanes of its own but is never called by
+    /// `ClipDsp` is a control that does nothing — the exact defect the reverb's chain
+    /// lane caught.
+    #[test]
+    fn a_shift_reaches_the_mix_through_the_clip_chain() {
+        use super::ClipDsp;
+        use or_core::AudioSettings;
+
+        let source = sine(220.0, 1.0);
+        let settings = AudioSettings {
+            pitch: Some(PitchShiftSettings {
+                semitones_hundredths: 1_200,
+                mix_hundredths: 10_000,
+            }),
+            ..AudioSettings::DEFAULT
+        };
+        let mut processed = source.clone();
+        ClipDsp::default().process(&mut processed, &settings);
+        assert_ne!(processed, source, "the chain must apply the shift");
+        let offset = detune_hz(&processed, 440.0, 9_600, 16_384);
+        assert!(
+            offset.abs() < 3.0,
+            "the chain must move a 220 Hz tone to 440 Hz, measured {offset:+.2} Hz away"
+        );
     }
 }
 

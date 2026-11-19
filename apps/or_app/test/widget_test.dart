@@ -5970,6 +5970,114 @@ void main() {
     },
   );
 
+  testWidgets(
+    'the pitch section reaches the clip with a signed shift and can be cleared',
+    (tester) async {
+      _setViewport(tester, const Size(1280, 800));
+      final clip = ProjectTimelineClip(
+        clipId: 'pitch-clip',
+        mediaId: 'pitch-media',
+        timelineStart: ProjectRationalTime(BigInt.zero, 1),
+        sourceStart: ProjectRationalTime(BigInt.zero, 1),
+        timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+      );
+      final gateway = _FakeProjectGateway()
+        ..initialTimelineTracks = const [
+          ProjectTimelineTrack(
+            trackId: 'pitch-track',
+            kind: ProjectTimelineTrackKind.audio,
+            clipCount: 1,
+          ),
+        ]
+        ..initialTimelineClips = {
+          'pitch-track': [clip],
+        };
+      final picker = _FakeProjectPicker()..savePath = '/tmp/pitch.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Pitch section');
+
+      await tester.tap(find.byKey(const ValueKey('timeline-clip-pitch-clip')));
+      await tester.pumpAndSettle();
+      final scrollable = find
+          .descendant(
+            of: find.byKey(const ValueKey('inspector-scroll')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+
+      // Untouched, the clip keeps its recorded pitch.
+      await _scrollInspectorTo(
+        tester,
+        scrollable,
+        const ValueKey('inspector-audio-apply'),
+      );
+      await tester.tap(find.byKey(const ValueKey('inspector-audio-apply')));
+      await tester.pumpAndSettle();
+      expect(gateway.lastAudioSettings?.pitch, isNull);
+
+      // Switching it on states a shift upward, and applying writes it.
+      await _scrollInspectorTo(
+        tester,
+        scrollable,
+        const ValueKey('inspector-pitch-toggle'),
+      );
+      expect(find.text('PITCH'), findsOneWidget);
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('inspector-pitch-toggle')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('inspector-pitch-toggle')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('inspector-pitch_semitones')),
+        findsOneWidget,
+        reason: 'switching a shift on must reveal its controls',
+      );
+      expect(
+        find.byKey(const ValueKey('inspector-pitch-note')),
+        findsOneWidget,
+        reason: 'the section must say that formants move with the pitch',
+      );
+      await _scrollInspectorTo(
+        tester,
+        scrollable,
+        const ValueKey('inspector-audio-apply'),
+      );
+      await tester.tap(find.byKey(const ValueKey('inspector-audio-apply')));
+      await tester.pumpAndSettle();
+      final pitch = gateway.lastAudioSettings?.pitch;
+      expect(pitch, isNotNull, reason: 'an engaged shift must reach the clip');
+      expect(
+        pitch!.semitonesHundredths,
+        greaterThan(0),
+        reason: 'switching the section on states a shift upward',
+      );
+      expect(pitch.mixHundredths, greaterThan(0));
+
+      // And switching it off clears it rather than storing a shift of nothing.
+      await _scrollInspectorTo(
+        tester,
+        scrollable,
+        const ValueKey('inspector-pitch-toggle'),
+      );
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('inspector-pitch-toggle')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('inspector-pitch-toggle')));
+      await tester.pumpAndSettle();
+      await _scrollInspectorTo(
+        tester,
+        scrollable,
+        const ValueKey('inspector-audio-apply'),
+      );
+      await tester.tap(find.byKey(const ValueKey('inspector-audio-apply')));
+      await tester.pumpAndSettle();
+      expect(gateway.lastAudioSettings?.pitch, isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('audio inspector writes gain, pan, and exact fades', (
     tester,
   ) async {

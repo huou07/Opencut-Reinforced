@@ -2794,6 +2794,101 @@ pub struct AudioSettings {
     /// The doubled voices added to this clip, or `None` when it is dry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chorus: Option<ChorusSettings>,
+    /// Where this clip's own pitch sits, or `None` when it is where it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch: Option<PitchShiftSettings>,
+}
+
+/// A pitch shift: the same performance, higher or lower.
+///
+/// Distinct from [`ChorusSettings`] on purpose. A chorus adds a slowly detuned
+/// COPY and leaves the dry signal where it was, so the result is one voice plus a
+/// shimmer. A pitch shift moves the signal itself: the dry signal is replaced, not
+/// accompanied, and it is the whole signal — dialogue raised a semitone, a music bed
+/// dropped a fifth, a sound effect dropped an octave to sound enormous.
+///
+/// The cents field is signed and in hundredths of a semitone, so `-1200` is an
+/// octave down and `700` is a fifth up. Hundredths rather than semitones because
+/// tuning a musical bed needs finer resolution than a semitone: a bed that is 20
+/// cents flat next to a tuned instrument is audible as beating, and a semitone field
+/// could not express the correction.
+///
+/// **Formants are not preserved.** This is a shifting engine, not a
+/// voice-preserving one: raising a voice makes it sound smaller as well as higher,
+/// which is what the effect is for but is not neutral. Documented here because a
+/// person reaching for "make the voice higher" is entitled to know.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PitchShiftSettings {
+    /// How far to move the pitch, in hundredths of a semitone.
+    pub semitones_hundredths: i16,
+    /// How much of the shifted signal replaces the dry one, in hundredths of a
+    /// percent. At `10_000` the dry signal is gone; below that the two are mixed,
+    /// which turns the stage into a harmoniser.
+    pub mix_hundredths: u16,
+}
+
+impl PitchShiftSettings {
+    /// The setting that does nothing, which is what a disengaged stage is.
+    pub const NONE: Self = Self {
+        semitones_hundredths: 0,
+        mix_hundredths: 0,
+    };
+
+    /// The default an enabled stage starts from: fully wet, at no shift.
+    ///
+    /// Unshifted on purpose. A stage that started at an audible interval would
+    /// change a clip the moment somebody opened the section, and the first thing a
+    /// person does with a pitch control is choose an interval, not discover one.
+    pub const DEFAULT: Self = Self {
+        semitones_hundredths: 0,
+        mix_hundredths: 10_000,
+    };
+
+    /// The furthest this engine will shift, in hundredths of a semitone.
+    ///
+    /// Two octaves each way. Past that a granular shifter is being asked for
+    /// something it cannot do without its grains becoming audible as separate
+    /// events, and a person wanting three octaves down is usually reaching for a
+    /// different effect.
+    pub const MAX_SEMITONES_HUNDREDTHS: i16 = 2_400;
+
+    /// True when this stage would be the identity, which is when it is omitted.
+    pub const fn is_silent(&self) -> bool {
+        self.mix_hundredths == 0 || self.semitones_hundredths == 0
+    }
+
+    /// The playback ratio this shift reads at, or `None` when unshifted.
+    ///
+    /// A ratio of 2 is an octave up (read twice as fast), 0.5 an octave down. The
+    /// engine works in ratios rather than semitones because the read head needs a
+    /// number, and doing the exponentiation once in the domain type keeps it out of
+    /// the per-sample loop.
+    pub fn ratio(&self) -> Option<f32> {
+        if self.semitones_hundredths == 0 {
+            return None;
+        }
+        let semitones = f32::from(self.semitones_hundredths) / 100.0;
+        Some((semitones / 12.0).exp2())
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.semitones_hundredths >= -Self::MAX_SEMITONES_HUNDREDTHS
+            && self.semitones_hundredths <= Self::MAX_SEMITONES_HUNDREDTHS
+            && self.mix_hundredths <= 10_000
+    }
+
+    /// How a person reads this setting, for a summary line.
+    pub fn summary(&self) -> String {
+        if self.is_silent() {
+            return "no shift".to_owned();
+        }
+        let semitones = f32::from(self.semitones_hundredths) / 100.0;
+        format!(
+            "{semitones:+.2} st at {}%",
+            f32::from(self.mix_hundredths) / 100.0
+        )
+    }
 }
 
 /// A three-band EQ: low shelf, peaking mid, high shelf.
@@ -3080,6 +3175,7 @@ impl AudioSettings {
         voice_enhance: None,
         reverb: None,
         chorus: None,
+        pitch: None,
     };
 
     fn is_valid_for_duration(&self, duration: RationalTime) -> bool {
@@ -3101,6 +3197,7 @@ impl AudioSettings {
                 .is_none_or(|voice| voice.is_valid() || voice.is_none())
             && self.reverb.is_none_or(|reverb| reverb.is_valid())
             && self.chorus.is_none_or(|chorus| chorus.is_valid())
+            && self.pitch.is_none_or(|pitch| pitch.is_valid())
     }
 
     /// These audio settings as a piece `duration` long keeps them.

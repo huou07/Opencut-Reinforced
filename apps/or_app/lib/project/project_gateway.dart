@@ -1796,6 +1796,7 @@ class ProjectTimelineAudioSettings {
     this.voiceEnhance,
     this.reverb,
     this.chorus,
+    this.pitch,
   });
 
   static final identity = ProjectTimelineAudioSettings(
@@ -1861,6 +1862,12 @@ class ProjectTimelineAudioSettings {
   /// The doubled voices added to this clip, or null when it is dry.
   final ProjectTimelineChorus? chorus;
 
+  /// How far this clip's pitch sits from the recorded one, or null for untransposed.
+  ///
+  /// Same rule as [reverb]: stating a shift IS the write, and clearing it is
+  /// `copyWith(clearPitch: true)`. A shift of zero semitones is no stage at all.
+  final ProjectTimelinePitch? pitch;
+
   ProjectTimelineAudioSettings copyWith({
     int? gainMilliDecibels,
     int? panBasisPoints,
@@ -1885,6 +1892,8 @@ class ProjectTimelineAudioSettings {
     bool clearReverb = false,
     ProjectTimelineChorus? chorus,
     bool clearChorus = false,
+    ProjectTimelinePitch? pitch,
+    bool clearPitch = false,
   }) => ProjectTimelineAudioSettings(
     gainMilliDecibels: gainMilliDecibels ?? this.gainMilliDecibels,
     panBasisPoints: panBasisPoints ?? this.panBasisPoints,
@@ -1913,6 +1922,7 @@ class ProjectTimelineAudioSettings {
         : (voiceEnhance ?? this.voiceEnhance),
     reverb: clearReverb ? null : (reverb ?? this.reverb),
     chorus: clearChorus ? null : (chorus ?? this.chorus),
+    pitch: clearPitch ? null : (pitch ?? this.pitch),
   );
 }
 
@@ -1959,6 +1969,45 @@ class ProjectTimelineChorus {
     depthHundredthsMs: depthHundredthsMs ?? this.depthHundredthsMs,
     mixHundredths: mixHundredths ?? this.mixHundredths,
     voices: voices ?? this.voices,
+  );
+}
+
+/// How far a clip's pitch sits from the recorded one.
+///
+/// A granular transposition: the clip keeps its length (an octave up is not half
+/// a clip) and its formants move with the pitch, because nothing separates them.
+/// The pair is the shift and how much of the shifted copy is mixed in, which is
+/// what lets a small correction sit under the original rather than replace it.
+class ProjectTimelinePitch {
+  const ProjectTimelinePitch({
+    this.semitonesHundredths = 0,
+    this.mixHundredths = 10000,
+  });
+
+  /// The shift in hundredths of a semitone: -700 is a fifth down.
+  final int semitonesHundredths;
+  final int mixHundredths;
+
+  /// True when the stage adds nothing, which is stored as no stage at all.
+  bool get isSilent => mixHundredths == 0 || semitonesHundredths == 0;
+
+  /// The shift as a signed semitone count, for a field a person types into.
+  double get semitones => semitonesHundredths / 100;
+
+  /// A one-line statement for the panel and for a tooltip.
+  String get summary {
+    if (isSilent) return 'untransposed';
+    final shift = semitones;
+    final sign = shift > 0 ? '+' : '';
+    return '$sign${shift.toStringAsFixed(2)} st · mix ${mixHundredths ~/ 100}%';
+  }
+
+  ProjectTimelinePitch copyWith({
+    int? semitonesHundredths,
+    int? mixHundredths,
+  }) => ProjectTimelinePitch(
+    semitonesHundredths: semitonesHundredths ?? this.semitonesHundredths,
+    mixHundredths: mixHundredths ?? this.mixHundredths,
   );
 }
 

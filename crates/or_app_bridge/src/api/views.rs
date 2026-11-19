@@ -981,6 +981,12 @@ pub struct ProjectTimelineAudioSettingsView {
     pub chorus_mix_hundredths: u16,
     pub chorus_voices: u8,
     pub update_chorus: bool,
+    /// Whether the clip carries a pitch shift.
+    pub pitch_present: bool,
+    /// How far the pitch sits from the recorded one, in hundredths of a semitone.
+    pub pitch_semitones_hundredths: i16,
+    pub pitch_mix_hundredths: u16,
+    pub update_pitch: bool,
 }
 
 #[derive(Clone, Debug)]

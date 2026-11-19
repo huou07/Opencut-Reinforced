@@ -5,11 +5,11 @@ use crate::{
     MAX_MEDIA_FORMAT_NAME_BYTES, MAX_MEDIA_FORMAT_NAMES, MAX_MEDIA_SOURCE_URI_BYTES,
     MAX_MEDIA_STREAMS, MAX_TIMELINE_CLIPS_PER_TRACK, MAX_TIMELINE_MARKER_LABEL_BYTES,
     MAX_TIMELINE_MARKERS, MAX_TIMELINE_TRACKS, MarkerId, Mask, MasterBus, MediaId, MediaItem,
-    MediaMetadata, MediaSourceRef, MediaStreamMetadata, Opacity, OtherStreamMetadata, ProjectId,
-    ProjectRevision, ProjectTimeline, RationalRate, RationalTime, ReverbSettings, SequenceCanvas,
-    TimeRange, TimelineClip, TimelineMarker, TimelineTrack, ToneCurves, TrackId, TrackKind,
-    TrackState, Transform, TransitionReference, VideoStreamMetadata, VisualSettings,
-    VoiceEnhanceSettings,
+    MediaMetadata, MediaSourceRef, MediaStreamMetadata, Opacity, OtherStreamMetadata,
+    PitchShiftSettings, ProjectId, ProjectRevision, ProjectTimeline, RationalRate, RationalTime,
+    ReverbSettings, SequenceCanvas, TimeRange, TimelineClip, TimelineMarker, TimelineTrack,
+    ToneCurves, TrackId, TrackKind, TrackState, Transform, TransitionReference,
+    VideoStreamMetadata, VisualSettings, VoiceEnhanceSettings,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
@@ -960,6 +960,8 @@ struct DurableAudioSettings {
     reverb: Option<ReverbSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     chorus: Option<ChorusSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pitch: Option<PitchShiftSettings>,
 }
 
 impl DurableClipSettings {
@@ -1048,6 +1050,7 @@ impl DurableAudioSettings {
             voice_enhance: self.voice_enhance,
             reverb: self.reverb,
             chorus: self.chorus,
+            pitch: self.pitch,
         }
     }
 }
@@ -1068,6 +1071,7 @@ impl From<&AudioSettings> for DurableAudioSettings {
             voice_enhance: settings.voice_enhance,
             chorus: settings.chorus,
             reverb: settings.reverb,
+            pitch: settings.pitch,
         }
     }
 }

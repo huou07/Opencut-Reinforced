@@ -2402,6 +2402,10 @@ class RustProjectGateway implements ProjectGateway {
       chorusMixHundredths: settings.chorus?.mixHundredths ?? 0,
       chorusVoices: settings.chorus?.voices ?? 0,
       updateChorus: true,
+      pitchPresent: settings.pitch != null,
+      pitchSemitonesHundredths: settings.pitch?.semitonesHundredths ?? 0,
+      pitchMixHundredths: settings.pitch?.mixHundredths ?? 0,
+      updatePitch: true,
     );
   }
 
@@ -2471,6 +2475,12 @@ class RustProjectGateway implements ProjectGateway {
             depthHundredthsMs: settings.chorusDepthHundredthsMs,
             mixHundredths: settings.chorusMixHundredths,
             voices: settings.chorusVoices,
+          )
+        : null,
+    pitch: settings.pitchPresent
+        ? ProjectTimelinePitch(
+            semitonesHundredths: settings.pitchSemitonesHundredths,
+            mixHundredths: settings.pitchMixHundredths,
           )
         : null,
   );

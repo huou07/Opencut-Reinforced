@@ -725,6 +725,17 @@ fn audio_stages(
     } else {
         existing.chorus
     };
+    let pitch = if view.update_pitch {
+        // A shift of nothing is no stage: storing one would make a clip run two
+        // read heads that pass the signal through unchanged.
+        let candidate = or_core::PitchShiftSettings {
+            semitones_hundredths: view.pitch_semitones_hundredths,
+            mix_hundredths: view.pitch_mix_hundredths,
+        };
+        (view.pitch_present && !candidate.is_silent()).then_some(candidate)
+    } else {
+        existing.pitch
+    };
     AudioSettings {
         eq,
         compressor,
@@ -734,6 +745,7 @@ fn audio_stages(
         voice_enhance,
         reverb,
         chorus,
+        pitch,
         ..existing
     }
 }
@@ -778,4 +790,147 @@ fn parse_automation_text(text: &str, present: bool) -> Option<KeyframeTrack> {
         return None;
     }
     Some(KeyframeTrack { keyframes })
+}
+
+#[cfg(test)]
+mod pitch_stage_tests {
+    use super::audio_stages;
+    use crate::api::views::ProjectTimelineAudioSettingsView;
+    use or_core::{AudioSettings, PitchShiftSettings};
+
+    /// A view that changes nothing but the fields a lane names.
+    ///
+    /// Built from the SAME struct the bridge hands the writer, so a field added to
+    /// the view without a lane here is a compile error rather than a silent default.
+    fn view() -> ProjectTimelineAudioSettingsView {
+        let settings = AudioSettings::DEFAULT;
+        ProjectTimelineAudioSettingsView {
+            gain_millidecibels: settings.gain_millidecibels,
+            pan_basis_points: settings.pan_basis_points,
+            fade_in: crate::api::views::RationalTimeView {
+                numerator: settings.fade_in.numerator(),
+                denominator: settings.fade_in.denominator(),
+            },
+            fade_out: crate::api::views::RationalTimeView {
+                numerator: settings.fade_out.numerator(),
+                denominator: settings.fade_out.denominator(),
+            },
+            noise_reduction_decibels: settings.noise_reduction_decibels,
+            eq_present: false,
+            eq_low_frequency_hz: 0,
+            eq_low_gain_millidecibels: 0,
+            eq_mid_frequency_hz: 0,
+            eq_mid_gain_millidecibels: 0,
+            eq_mid_q_hundredths: 0,
+            eq_high_frequency_hz: 0,
+            eq_high_gain_millidecibels: 0,
+            update_eq: false,
+            compressor_present: false,
+            compressor_threshold_millidecibels: 0,
+            compressor_ratio_hundredths: 0,
+            compressor_attack_milliseconds: 0,
+            compressor_release_milliseconds: 0,
+            compressor_makeup_millidecibels: 0,
+            update_compressor: false,
+            echo_present: false,
+            echo_delay_milliseconds: 0,
+            echo_feedback_hundredths: 0,
+            echo_mix_hundredths: 0,
+            echo_damping_hz: 0,
+            update_echo: false,
+            gain_curve: String::new(),
+            gain_curve_present: false,
+            update_gain_curve: false,
+            pan_curve: String::new(),
+            pan_curve_present: false,
+            update_pan_curve: false,
+            voice_enhance_present: false,
+            hum_hz: 0,
+            de_ess_hundredths: 0,
+            de_reverb_hundredths: 0,
+            update_voice_enhance: false,
+            reverb_present: false,
+            reverb_decay_milliseconds: 0,
+            reverb_mix_hundredths: 0,
+            reverb_size_hundredths: 0,
+            reverb_damping_hundredths: 0,
+            update_reverb: false,
+            chorus_present: false,
+            chorus_rate_millihertz: 0,
+            chorus_depth_hundredths_ms: 0,
+            chorus_mix_hundredths: 0,
+            chorus_voices: 0,
+            update_chorus: false,
+            pitch_present: false,
+            pitch_semitones_hundredths: 0,
+            pitch_mix_hundredths: 0,
+            update_pitch: false,
+        }
+    }
+
+    /// A view that asks for a shift writes it, and one that says nothing keeps it.
+    #[test]
+    fn a_shift_is_written_when_asked_for_and_kept_when_it_is_not_mentioned() {
+        let mut asked = view();
+        asked.update_pitch = true;
+        asked.pitch_present = true;
+        asked.pitch_semitones_hundredths = -700;
+        asked.pitch_mix_hundredths = 9_000;
+        let written = audio_stages(&asked, AudioSettings::DEFAULT);
+        assert_eq!(
+            written.pitch,
+            Some(PitchShiftSettings {
+                semitones_hundredths: -700,
+                mix_hundredths: 9_000,
+            }),
+            "an asked-for shift must land in the settings"
+        );
+
+        // A view that names other stages must not clear the shift it did not mention.
+        let mut other = view();
+        other.update_reverb = true;
+        other.reverb_present = true;
+        other.reverb_mix_hundredths = 3_000;
+        let kept = audio_stages(&other, written);
+        assert_eq!(
+            kept.pitch.map(|pitch| pitch.semitones_hundredths),
+            Some(-700),
+            "a reverb write must not reset the clip's pitch"
+        );
+    }
+
+    /// Asking for a shift and naming none removes the stage.
+    ///
+    /// `update_pitch` with `pitch_present` false is "remove it", and a shift of zero
+    /// semitones is the same thing: neither should store two read heads that do
+    /// nothing.
+    #[test]
+    fn clearing_removes_the_stage_and_a_zero_shift_is_not_stored() {
+        let existing = AudioSettings {
+            pitch: Some(PitchShiftSettings {
+                semitones_hundredths: 500,
+                mix_hundredths: 10_000,
+            }),
+            ..AudioSettings::DEFAULT
+        };
+        let mut clearing = view();
+        clearing.update_pitch = true;
+        clearing.pitch_present = false;
+        assert_eq!(
+            audio_stages(&clearing, existing.clone()).pitch,
+            None,
+            "clearing must remove the stage"
+        );
+
+        let mut zero = view();
+        zero.update_pitch = true;
+        zero.pitch_present = true;
+        zero.pitch_semitones_hundredths = 0;
+        zero.pitch_mix_hundredths = 10_000;
+        assert_eq!(
+            audio_stages(&zero, existing).pitch,
+            None,
+            "a shift of nothing must store no stage"
+        );
+    }
 }

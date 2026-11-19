@@ -325,6 +325,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   ProjectTimelineVoiceEnhance? _voiceEnhance;
   ProjectTimelineReverb? _reverb;
   ProjectTimelineChorus? _chorus;
+  ProjectTimelinePitch? _pitch;
   final Map<String, TextEditingController> _echoFields = {};
   final Set<String> _echoEditing = {};
   List<AutomationPoint> _gainCurve = const [];
@@ -640,7 +641,10 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         _setFieldText('highlight_recover', _percentText(radiusMilli));
       case 'clarity':
         _setFieldText('clarity_amount', _percentText(amountMilli));
-        _setFieldText('clarity_radius', _plainNumber((radiusMilli ?? 0) / 1000));
+        _setFieldText(
+          'clarity_radius',
+          _plainNumber((radiusMilli ?? 0) / 1000),
+        );
       case 'spin_blur':
         _setFieldText(
           'spin_blur_sweep',
@@ -981,6 +985,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _voiceEnhance = settings.voiceEnhance;
     _reverb = settings.reverb;
     _chorus = settings.chorus;
+    _pitch = settings.pitch;
     _gainCurve = parseAutomationPoints(settings.gainCurve);
     _panCurve = parseAutomationPoints(settings.panCurve);
     _audioFields['gain_db']!.text = (settings.gainMilliDecibels / 1000)
@@ -1400,6 +1405,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     voiceEnhance: _voiceEnhance,
     reverb: _reverb,
     chorus: _chorus,
+    pitch: _pitch,
     gainCurve: formatAutomationPoints(_gainCurve),
     panCurve: formatAutomationPoints(_panCurve),
   );
@@ -2652,6 +2658,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _voiceEnhanceSection(),
     _reverbSection(),
     _chorusSection(),
+    _pitchSection(),
     const SizedBox(height: OrSpacing.x3),
     _eqSection(),
     const SizedBox(height: OrSpacing.x3),
@@ -2957,6 +2964,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
             ' mHz' => '${(value / 1000).toStringAsFixed(2)} Hz',
             ' hundredths_ms' => '${(value / 100).toStringAsFixed(1)}ms',
             ' voices' => '${value ~/ 2500}',
+            ' semitones' => '${((value - 2400) / 100).toStringAsFixed(2)} st',
             _ => '${value ~/ 100}%',
           },
           textAlign: TextAlign.right,
@@ -3056,6 +3064,87 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
             max: 7500,
             step: 2500,
             unit: ' voices',
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// A transposition, off until a person turns it on.
+  ///
+  /// Semitones are a whole semitone per click with a range of two octaves each
+  /// way, because that is the smallest step a musician asks for; the mix is how
+  /// much of the shifted copy is heard, which is what lets a small correction sit
+  /// under the original instead of replacing it. The section says plainly that
+  /// formants move with the pitch: that is the honest cost of a granular shifter,
+  /// and a person choosing it should know before they hear it.
+  Widget _pitchSection() {
+    final pitch = _pitch;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'PITCH',
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            ActionChip(
+              key: const ValueKey('inspector-pitch-toggle'),
+              label: Text(
+                pitch == null ? 'Off' : 'On',
+                style: TextStyle(
+                  color: OrColors.textSecondary,
+                  fontSize: OrType.tinySize,
+                ),
+              ),
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              backgroundColor: OrColors.backgroundRaised,
+              side: const BorderSide(color: OrColors.border),
+              onPressed: () => setState(
+                () => _pitch = pitch == null
+                    ? const ProjectTimelinePitch(semitonesHundredths: 300)
+                    : null,
+              ),
+            ),
+          ],
+        ),
+        if (pitch != null) ...[
+          _reverbSlider(
+            'pitch_semitones',
+            'Shift',
+            // A slider only travels upward, so the two-octave range is stored as
+            // 0..4800 and centred on 2400: subtracting that here is what makes
+            // "no shift" sit in the middle where a person expects it.
+            pitch.semitonesHundredths + 2400,
+            (value) => setState(
+              () => _pitch = pitch.copyWith(semitonesHundredths: value - 2400),
+            ),
+            max: 4800,
+            step: 100,
+            unit: ' semitones',
+          ),
+          _reverbSlider(
+            'pitch_mix',
+            'Mix',
+            pitch.mixHundredths,
+            (value) =>
+                setState(() => _pitch = pitch.copyWith(mixHundredths: value)),
+          ),
+          Text(
+            'Formants move with the pitch: a large shift changes how a voice sounds, not only how high.',
+            key: const ValueKey('inspector-pitch-note'),
+            style: TextStyle(
+              color: OrColors.textMuted,
+              fontSize: OrType.tinySize,
+            ),
           ),
         ],
       ],

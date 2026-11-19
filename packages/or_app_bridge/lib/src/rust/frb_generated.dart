@@ -9405,8 +9405,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_project_timeline_audio_settings_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 50)
-      throw Exception('unexpected arr length: expect 50 but see ${arr.length}');
+    if (arr.length != 54)
+      throw Exception('unexpected arr length: expect 54 but see ${arr.length}');
     return ProjectTimelineAudioSettingsView(
       gainMillidecibels: dco_decode_i_32(arr[0]),
       panBasisPoints: dco_decode_i_16(arr[1]),
@@ -9458,6 +9458,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       chorusMixHundredths: dco_decode_u_16(arr[47]),
       chorusVoices: dco_decode_u_8(arr[48]),
       updateChorus: dco_decode_bool(arr[49]),
+      pitchPresent: dco_decode_bool(arr[50]),
+      pitchSemitonesHundredths: dco_decode_i_16(arr[51]),
+      pitchMixHundredths: dco_decode_u_16(arr[52]),
+      updatePitch: dco_decode_bool(arr[53]),
     );
   }
 
@@ -12486,6 +12490,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_chorusMixHundredths = sse_decode_u_16(deserializer);
     var var_chorusVoices = sse_decode_u_8(deserializer);
     var var_updateChorus = sse_decode_bool(deserializer);
+    var var_pitchPresent = sse_decode_bool(deserializer);
+    var var_pitchSemitonesHundredths = sse_decode_i_16(deserializer);
+    var var_pitchMixHundredths = sse_decode_u_16(deserializer);
+    var var_updatePitch = sse_decode_bool(deserializer);
     return ProjectTimelineAudioSettingsView(
       gainMillidecibels: var_gainMillidecibels,
       panBasisPoints: var_panBasisPoints,
@@ -12537,6 +12545,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       chorusMixHundredths: var_chorusMixHundredths,
       chorusVoices: var_chorusVoices,
       updateChorus: var_updateChorus,
+      pitchPresent: var_pitchPresent,
+      pitchSemitonesHundredths: var_pitchSemitonesHundredths,
+      pitchMixHundredths: var_pitchMixHundredths,
+      updatePitch: var_updatePitch,
     );
   }
 
@@ -15388,6 +15400,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_16(self.chorusMixHundredths, serializer);
     sse_encode_u_8(self.chorusVoices, serializer);
     sse_encode_bool(self.updateChorus, serializer);
+    sse_encode_bool(self.pitchPresent, serializer);
+    sse_encode_i_16(self.pitchSemitonesHundredths, serializer);
+    sse_encode_u_16(self.pitchMixHundredths, serializer);
+    sse_encode_bool(self.updatePitch, serializer);
   }
 
   @protected
