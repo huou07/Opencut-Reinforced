@@ -27,6 +27,65 @@ pub fn packaged_helper_directory() -> Option<PathBuf> {
     env::current_exe().ok()?.parent().map(Path::to_path_buf)
 }
 
+/// Where a resolved helper came from, which is the difference between "this is
+/// the program the product ships" and "this is whatever was on `PATH`".
+///
+/// A capability report that says "this build can write prores" while having
+/// spawned a Homebrew `ffmpeg` describes a program the product does not ship and
+/// cannot use: the export writer links its own FFmpeg at build time. The
+/// provenance is therefore part of the answer, not diagnostics.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HelperProvenance {
+    /// The `OR_FFMPEG_PATH`/`OR_FFPROBE_PATH` developer override.
+    Override,
+    /// The sibling of the running binary — the program the package carries.
+    Packaged,
+    /// A bare name, resolved by the operating system against `PATH` because no
+    /// packaged sibling exists (an unpackaged development run).
+    Path,
+}
+
+impl HelperProvenance {
+    /// The word a report shows.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Override => "override",
+            Self::Packaged => "packaged",
+            Self::Path => "path",
+        }
+    }
+
+    /// Whether this is the program the product actually ships.
+    pub const fn is_packaged(self) -> bool {
+        matches!(self, Self::Packaged)
+    }
+}
+
+/// Where the `ffmpeg` helper would come from, without spawning it.
+pub fn ffmpeg_provenance() -> HelperProvenance {
+    helper_provenance(
+        env::var_os(FFMPEG_PATH_ENVIRONMENT_VARIABLE),
+        packaged_helper_directory().as_deref(),
+    )
+}
+
+/// The provenance rule of [`resolve_helper_executable`], separable so it can be
+/// tested without a filesystem or an environment.
+pub fn helper_provenance(
+    environment_override: Option<ffi::OsString>,
+    packaged_directory: Option<&Path>,
+) -> HelperProvenance {
+    if environment_override.is_some_and(|path| !path.is_empty()) {
+        return HelperProvenance::Override;
+    }
+    if packaged_directory
+        .is_some_and(|directory| directory.join(helper_file_name("ffmpeg")).is_file())
+    {
+        return HelperProvenance::Packaged;
+    }
+    HelperProvenance::Path
+}
+
 /// Resolves one helper executable without touching the environment.
 ///
 /// `environment_override` is the already-read `OR_*_PATH` value. The packaged
@@ -148,5 +207,59 @@ mod tests {
             .unwrap()
             .to_path_buf();
         assert_eq!(packaged_helper_directory(), Some(expected));
+    }
+
+    /// Provenance is what stops a capability report describing another program.
+    ///
+    /// The defect this exists for: `or export formats` answered from a Homebrew
+    /// `ffmpeg` and printed `prores_ks`, `libx264`, `libsvtav1` and `tiff` as if
+    /// this product could export them. The export writer links its own FFmpeg, so
+    /// the table described a different program entirely — and the report said
+    /// nothing about it.
+    #[test]
+    fn the_provenance_names_where_the_helper_came_from() {
+        use super::{HelperProvenance, helper_provenance};
+
+        assert_eq!(
+            helper_provenance(Some("/custom/ffmpeg".into()), None),
+            HelperProvenance::Override,
+            "an explicit override is the override, whatever sits on disk"
+        );
+        assert_eq!(
+            helper_provenance(None, None),
+            HelperProvenance::Path,
+            "with no packaged sibling, the operating system answers from PATH"
+        );
+        assert_eq!(
+            helper_provenance(None, Some(&missing_directory())),
+            HelperProvenance::Path,
+            "a directory with no ffmpeg in it is not a packaged helper"
+        );
+        assert!(
+            HelperProvenance::Packaged.is_packaged(),
+            "only the packaged sibling is the program this product ships"
+        );
+        assert!(
+            !HelperProvenance::Path.is_packaged(),
+            "a PATH answer must never be reported as packaged"
+        );
+        assert!(
+            !HelperProvenance::Override.is_packaged(),
+            "an override is a developer's choice, not proof of packaging"
+        );
+    }
+
+    /// An EMPTY override is not an override.
+    ///
+    /// `resolve_helper_executable` already filters an empty value; the provenance
+    /// rule has to agree with it or the two answer differently about the same
+    /// environment.
+    #[test]
+    fn an_empty_override_is_not_an_override() {
+        use super::{HelperProvenance, helper_provenance};
+        assert_eq!(
+            helper_provenance(Some("".into()), None),
+            HelperProvenance::Path
+        );
     }
 }

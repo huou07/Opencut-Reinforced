@@ -1909,3 +1909,42 @@ fn a_motion_audit_sweeps_the_animation_and_names_when_a_defect_starts() {
     ]);
     assert_eq!(coarse["samples"], 4);
 }
+
+/// `export formats` says WHICH program answered.
+///
+/// The defect this exists for: on a development host with no packaged FFmpeg beside
+/// the binary, the verb resolved `ffmpeg` from `PATH` (a Homebrew build) and printed
+/// `prores_ks`, `libx264`, `libsvtav1` and `tiff` as capabilities of "this build".
+/// The export writer links its OWN FFmpeg at build time, so the table described a
+/// program the product does not ship and cannot use, and nothing in the report said
+/// so — the exact overclaim the mission warns about.
+#[test]
+fn export_formats_says_which_program_answered_and_warns_when_it_is_not_the_packaged_one() {
+    let report = json(&["export", "formats", "--json"]);
+    let provenance = report["provenance"]
+        .as_str()
+        .expect("the report must name where its numbers came from");
+    assert!(
+        ["path", "override", "packaged"].contains(&provenance),
+        "an unknown provenance is a report nobody can act on: {provenance}"
+    );
+    assert_eq!(
+        report["packaged"].as_bool(),
+        Some(provenance == "packaged"),
+        "`packaged` must agree with `provenance`"
+    );
+    if provenance == "packaged" {
+        assert!(
+            report["caution"].is_null(),
+            "the packaged program is what the product ships, so there is nothing to warn about"
+        );
+    } else {
+        let caution = report["caution"]
+            .as_str()
+            .expect("a non-packaged answer must carry a warning");
+        assert!(
+            caution.contains("export writer links"),
+            "the warning must say why the rows do not describe this product: {caution}"
+        );
+    }
+}

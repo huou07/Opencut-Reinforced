@@ -7329,10 +7329,39 @@ fn run_export_formats(args: &[OsString], json: bool) -> Result<String, CliError>
             })
         })
         .collect();
+    // Whether the program that answered is the one this package ships. A report
+    // from a `PATH` helper describes a DIFFERENT build than the export writer
+    // links, and reading its `prores_ks` row as "OR can export ProRes" is exactly
+    // the overclaim this verb exists to prevent.
+    let provenance = capability.provenance;
+    let caution = match provenance {
+        // No packaged sibling exists, so the operating system found some other
+        // `ffmpeg` on `PATH`. Its rows describe a build this product does not
+        // ship and cannot use.
+        or_core::HelperProvenance::Path => Some(format!(
+            "no packaged FFmpeg sits beside this binary, so `{}` on PATH was asked instead. \
+             The export writer links its OWN FFmpeg, so these rows describe a different \
+             build: treat them as a hint about what a packaged release carries, not as \
+             what this program can export",
+            capability.executable.display()
+        )),
+        // A developer named the program explicitly. It might be the packaged
+        // build, but nothing here can prove that, so the rows are labelled rather
+        // than blessed.
+        or_core::HelperProvenance::Override => Some(format!(
+            "OR_FFMPEG_PATH named `{}`. These rows describe that program; whether it is the \
+             one a packaged release ships is not something this verb can check",
+            capability.executable.display()
+        )),
+        or_core::HelperProvenance::Packaged => None,
+    };
     if json {
         let document = json!({
-            "schema_version": 1,
+            "schema_version": 2,
             "executable": capability.executable.display().to_string(),
+            "provenance": provenance.label(),
+            "packaged": provenance.is_packaged(),
+            "caution": caution,
             "muxers": capability.muxers,
             "video_encoders": capability.video_encoders(),
             "audio_encoders": capability.audio_encoders(),
@@ -7341,11 +7370,17 @@ fn run_export_formats(args: &[OsString], json: bool) -> Result<String, CliError>
         return serde_json::to_string_pretty(&document)
             .map_err(|_| CliError::usage(json, "the capability report could not be encoded"));
     }
-    let mut lines = vec![
-        format!("Asked {}", capability.executable.display()),
-        String::new(),
-        "Containers this build can write:".to_owned(),
-    ];
+    let mut lines = vec![format!(
+        "Asked {} ({})",
+        capability.executable.display(),
+        provenance.label()
+    )];
+    if let Some(caution) = &caution {
+        lines.push(String::new());
+        lines.push(format!("WARNING: {caution}"));
+    }
+    lines.push(String::new());
+    lines.push("Containers this build can write:".to_owned());
     for name in &capability.muxers {
         lines.push(format!("  {name}"));
     }

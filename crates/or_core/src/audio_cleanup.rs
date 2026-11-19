@@ -456,6 +456,10 @@ pub fn measure_noise_floor_db(
 pub struct FfmpegBuildCapabilities {
     /// Path of the helper that was asked.
     pub executable: PathBuf,
+    /// Whether that path is the program this package carries, an override, or
+    /// whatever `PATH` answered. A capability report from a `PATH` helper
+    /// describes a DIFFERENT program than the one the export writer links.
+    pub provenance: crate::media_helpers::HelperProvenance,
     /// Muxer names this build reports as `E` (writable), sorted.
     pub muxers: Vec<String>,
     /// Encoder names this build reports, sorted. Includes both audio and video;
@@ -543,6 +547,7 @@ pub fn describe_ffmpeg_build() -> Result<FfmpegBuildCapabilities, AudioCleanupEr
     let encoders = parse_helper_listing(&ask_helper(&executable, "-encoders")?, "Encoders:");
     Ok(FfmpegBuildCapabilities {
         executable,
+        provenance: crate::media_helpers::ffmpeg_provenance(),
         muxers,
         encoders,
     })
@@ -900,6 +905,7 @@ Encoders:
         use std::path::PathBuf;
         let capabilities = FfmpegBuildCapabilities {
             executable: PathBuf::from("ffmpeg"),
+            provenance: crate::media_helpers::HelperProvenance::Path,
             muxers: vec!["matroska".to_owned()],
             encoders: vec![
                 "aac".to_owned(),

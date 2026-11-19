@@ -5407,7 +5407,14 @@ esac
         String::from_utf8_lossy(&output.stderr)
     );
     let report: Value = serde_json::from_slice(&output.stdout).expect("json");
-    assert_eq!(report["schema_version"], 1);
+    // Schema 2 added provenance: a report that does not say WHICH program answered
+    // describes a build nobody can identify.
+    assert_eq!(report["schema_version"], 2);
+    assert_eq!(
+        report["provenance"], "override",
+        "the lane named the helper through OR_FFMPEG_PATH, so that is the provenance"
+    );
+    assert_eq!(report["packaged"], false);
     assert_eq!(
         report["muxers"],
         serde_json::json!(["matroska", "wav"]),

@@ -122,8 +122,9 @@ pub use media_artifacts::{
     ffmpeg_executable_from_environment, fingerprint_media_source,
 };
 pub use media_helpers::{
-    FFMPEG_PATH_ENVIRONMENT_VARIABLE, FFPROBE_PATH_ENVIRONMENT_VARIABLE, ffmpeg_executable,
-    ffprobe_executable, packaged_helper_directory, resolve_helper_executable,
+    FFMPEG_PATH_ENVIRONMENT_VARIABLE, FFPROBE_PATH_ENVIRONMENT_VARIABLE, HelperProvenance,
+    ffmpeg_executable, ffmpeg_provenance, ffprobe_executable, helper_provenance,
+    packaged_helper_directory, resolve_helper_executable,
 };
 pub use media_import::{
     MediaImportError, prepare_media_import, prepare_media_import_from_probe,
