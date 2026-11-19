@@ -9,6 +9,7 @@ import 'effect_library.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'project_animation.dart';
+import 'timeline.dart';
 import 'views.dart';
 
 // These functions are ignored because they are not marked as `pub`: `action_error`, `action_operation_error`, `audio_settings_view`, `cache_artifact_kind`, `cache_unavailable_error`, `caption_time_error`, `clip_in_track`, `command`, `dispatch_command`, `duration_label`, `effect_entries_view`, `effect_from_view`, `effect_kind_code`, `effect_kind_modified`, `effects_from_view`, `ensure_decoders_available`, `ensure_visual_settings_snapshot`, `event_view`, `export_captions_at_revision`, `export_job_view`, `failed`, `find_timeline_clip_state`, `format_automation_curve`, `format_curve`, `forward_events`, `forward_media_artifact_events`, `from_request`, `handle_export_application_request`, `hex_digit`, `host_error`, `invalid_arguments`, `invalid_timeline_id`, `media_artifact_event_view`, `media_display_name`, `media_item_view`, `media_names`, `media_provenance`, `media_with_audio`, `operation_bridge_error`, `operation_error_code`, `parse_curve_text`, `parse_export_identity`, `parse_session_identity`, `percent_decode`, `prepare_import_source`, `probe_import_source`, `project_session_error`, `project_view`, `query`, `rasterize_if_vector`, `rational_rate_view`, `rational_time_millis`, `rational_time_view`, `read_bounded_caption_file`, `recovery_action_error`, `recovery_conflict_name`, `request_identity`, `revision_conflict_error`, `source_is_available`, `stack_from_view`, `start_project_host`, `text_clip_content`, `text_formatting_from_view`, `text_formatting_view`, `time_from_view`, `timeline_arguments_error`, `timeline_clip_page_view`, `timeline_clip_view`, `timeline_command`, `timeline_marker_page_view`, `timeline_marker_query_arguments_error`, `timeline_marker_view`, `timeline_query_arguments_error`, `timeline_snap_view`, `timeline_track_view`, `transcription_failure`, `transcription_job`, `transcription_service_failure`, `transition_from_view`, `transition_kind_code`, `unexpected_response_error`, `unsupported_audio_settings`, `unsupported_visual_settings`, `vector_cache_root`, `view_from_query`, `visual_settings_view`, `write_caption_file_atomically`
@@ -228,6 +229,13 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String text,
     required ProjectTextFormattingView formatting,
   });
+
+  /// The composition links beside this project, with each source's current state.
+  ///
+  /// A missing ledger is an empty list rather than an error: most projects never
+  /// rendered a composition, and a bridge that failed for them would make every
+  /// caller explain a state it does not have.
+  Future<List<ProjectCompositionView>> listCompositions();
 
   /// Every lookup table stored beside this project.
   ///

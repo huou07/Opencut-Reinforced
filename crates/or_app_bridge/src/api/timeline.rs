@@ -1131,3 +1131,25 @@ mod bus_name_tests {
         );
     }
 }
+
+/// The composition links beside one project, with what each source says now.
+///
+/// A bridge method rather than a CLI call because the TIMELINE is where a stale render
+/// misleads: a person looking at a clip has no way to know the code that made it has
+/// moved on, and running `or composition list` is not something a person does while
+/// editing. This is the read half; nothing here renders.
+///
+/// The STATE is computed here, on the way out, rather than stored: a ledger that cached
+/// its own staleness would be wrong the moment somebody edited the source, which is the
+/// only moment the answer matters.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectCompositionView {
+    pub id: String,
+    pub source_kind: String,
+    pub source: String,
+    pub output: String,
+    /// `current`, `stale` or `missing`.
+    pub state: String,
+    /// Why the source could not be read, when it could not.
+    pub detail: String,
+}

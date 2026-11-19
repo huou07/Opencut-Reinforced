@@ -1,0 +1,157 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:or_app/design/or_colors.dart';
+import 'package:or_app/project/project_gateway.dart';
+import 'package:or_app/screens/composition_panel.dart';
+
+/// Wraps the panel the way the Levels tool mounts it: a scroll view inside a
+/// raised column, so an overflow is a real failure rather than a widget the test
+/// gave more room than the product does.
+Widget _host(Widget child) => MaterialApp(
+  home: Scaffold(
+    backgroundColor: OrColors.background,
+    body: SizedBox(
+      width: 320,
+      height: 480,
+      child: ColoredBox(
+        color: OrColors.backgroundRaised,
+        child: SingleChildScrollView(child: child),
+      ),
+    ),
+  ),
+);
+
+ProjectComposition _link({
+  String id = 'link-1',
+  String source = 'scene.json',
+  String state = 'stale',
+  String output = 'clip-1',
+  String detail = '',
+}) => ProjectComposition(
+  id: id,
+  sourceKind: 'scene',
+  source: source,
+  output: output,
+  state: state,
+  detail: detail,
+);
+
+void main() {
+  testWidgets('a project whose renders are current says nothing at all', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [_link(state: 'current')],
+          onRefresh: () {},
+        ),
+      ),
+    );
+    // A panel that reports "all fine" every time teaches people to stop reading
+    // it, and the one time it matters they have already stopped.
+    expect(find.byKey(const ValueKey('composition-explain')), findsNothing);
+    expect(find.byKey(const ValueKey('composition-link-1')), findsNothing);
+    expect(find.byType(CompositionPanel), findsOneWidget);
+  });
+
+  testWidgets('a stale render is named with the source that moved on', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(CompositionPanel(compositions: [_link()], onRefresh: () {})),
+    );
+    expect(find.byKey(const ValueKey('composition-link-1')), findsOneWidget);
+    expect(find.text('scene.json'), findsOneWidget);
+    expect(find.textContaining('Stale'), findsOneWidget);
+    // The header counts what needs attention, not everything it was handed.
+    expect(find.textContaining('Renders (1)'), findsOneWidget);
+  });
+
+  testWidgets('a missing source is not reported as a changed one', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [_link(state: 'missing')],
+          onRefresh: () {},
+        ),
+      ),
+    );
+    // The two want different actions: find the file, or render again. One word
+    // for both sends the person to the wrong one.
+    expect(find.textContaining('Missing'), findsOneWidget);
+    expect(find.textContaining('Stale'), findsNothing);
+    // Colour is decoration; the glyph is the signal a colour-blind person reads,
+    // and the two states ask for different actions.
+    expect(find.byIcon(Icons.help_outline), findsOneWidget);
+    expect(find.byIcon(Icons.update), findsNothing);
+  });
+
+  testWidgets('only the renders that need attention are listed', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [
+            _link(id: 'link-ok', state: 'current'),
+            _link(id: 'link-old', state: 'stale'),
+            _link(id: 'link-gone', state: 'missing', source: 'gone.scene'),
+          ],
+          onRefresh: () {},
+        ),
+      ),
+    );
+    expect(find.byKey(const ValueKey('composition-link-ok')), findsNothing);
+    expect(find.byKey(const ValueKey('composition-link-old')), findsOneWidget);
+    expect(find.byKey(const ValueKey('composition-link-gone')), findsOneWidget);
+    expect(find.textContaining('Renders (2)'), findsOneWidget);
+  });
+
+  testWidgets('refresh is absent rather than inert without a session', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_host(CompositionPanel(compositions: [_link()])));
+    // A Refresh that cannot refresh is the control this panel exists to avoid:
+    // it looks like the answer can be re-asked when it cannot.
+    expect(find.byKey(const ValueKey('composition-refresh')), findsNothing);
+  });
+
+  testWidgets('refresh re-asks the engine', (tester) async {
+    var reloads = 0;
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(compositions: [_link()], onRefresh: () => reloads++),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('composition-refresh')));
+    await tester.pumpAndSettle();
+    expect(reloads, 1);
+  });
+
+  testWidgets('a long source name does not push the row out of the panel', (
+    tester,
+  ) async {
+    // Real scene paths are long; an unbounded Text in a 320 px column is an
+    // overflow, and an overflow in a side panel is invisible until it happens.
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [
+            _link(
+              source: 'scenes/episode-01/intro/camera-push-in-with-a-very-long-name.scene',
+            ),
+          ],
+          onRefresh: () {},
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    // The row still HAS to be there: an absence assertion would pass with the
+    // whole panel deleted, which is the failure mode this lane exists to catch.
+    expect(find.byKey(const ValueKey('composition-link-1')), findsOneWidget);
+    expect(find.textContaining('Stale'), findsOneWidget);
+  });
+}

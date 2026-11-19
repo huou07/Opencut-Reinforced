@@ -2191,6 +2191,11 @@ class _ObservedRustProjectGateway implements ProjectGateway {
   ) => _gateway.removeTimelineTrack(session, current, trackId);
 
   @override
+  Future<List<ProjectComposition>> listCompositions(
+    ProjectSessionHandle session,
+  ) => _gateway.listCompositions(session);
+
+  @override
   Future<ProjectBusResult> addTimelineBus(
     ProjectSessionHandle session,
     ProjectReadModel current, {

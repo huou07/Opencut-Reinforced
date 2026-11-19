@@ -180,6 +180,16 @@ exported — with no executable payload and no model call.
   MUST leave one row — keyed on the media item, not on the digest-derived id, because a
   refresh is exactly the case where the id changes. The link REPORTS; it does not
   re-render, re-import or claim the timeline is showing the new bytes.
+- **R20** The link's answer MUST reach a person WITHOUT a terminal. The editor MUST draw
+  every render whose source has moved on, naming the source and separating STALE from
+  MISSING in something other than colour alone (a glyph and a sentence), and MUST show
+  nothing when every render is current — a panel that always reports "fine" stops being
+  read, and is not read on the day it matters. The state MUST be computed when the list
+  is read, not cached in the ledger, because the only moment it matters is the moment
+  after somebody edited the source. A project with no ledger MUST report no renders
+  rather than an error, and a ledger that exists but will not parse MUST be refused
+  rather than read as empty — reading it as empty hides every render the project has.
+  Refresh MUST be absent, not inert, when there is no session.
 
 ## Test mapping
 
@@ -196,6 +206,7 @@ exported — with no executable payload and no model call.
 | AC9 | `crates/or_app_bridge/src/api/motion.rs` materialisation tests | unit |
 | AC10 | `crates/or_cli` motion verb tests | integration |
 | R19 | `crates/or_core/src/composition_link.rs` (ten lanes: the digest moves with the bytes and with EACH parameter, stale and missing stay apart, a re-record keeps ONE row, a round trip, a hand-edited ledger is refused, a climbing path is refused, a duration comes from its own clock, a source inside the project is stored relative, a malformed link is refused at the door), `crates/or_cli/tests/commands.rs::a_composition_link_reports_a_stale_source_and_a_refresh_keeps_one_row`. **Proven red three ways**: a digest ignoring the render parameters, a staleness test forced to `Current` (`left: Current right: Stale`), and replace-by-id (`composition_count` 1 -> 2) — the last one is why the lane goes through the VERB | unit, cli |
+| R20 | `crates/or_app_bridge/src/api/project.rs::composition_view_tests` (five lanes: no ledger is empty, a broken one is refused, a row carries the CURRENT state, editing the source turns it stale with the ledger untouched, a deleted source is missing WITH a reason), `apps/or_app/test/composition_panel_test.dart` (seven lanes: current draws nothing, stale is named, missing is not stale — by glyph as well as word, only the rows that need attention are listed, Refresh absent without a session, Refresh re-asks, a long source name does not overflow). **Proven red twice**: `unwrap_or_else(|_| CompositionLedger::empty())` (`a broken ledger must not read as empty: []`) and `state: "current"` hardcoded (`left: "current" right: "missing"`). A colour-only mutant SURVIVED, and is recorded as decoration rather than signal — the glyph and the sentence carry it | unit, widget |
 
 Recorded test gaps: no per-version golden-frame comparison is automated beyond
 parse-and-validate; byte-identity across thread counts is asserted by the raster

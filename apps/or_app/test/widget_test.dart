@@ -11191,6 +11191,14 @@ class _FakeProjectGateway implements ProjectGateway {
     return ProjectActionResult(succeeded: true, view: session.view);
   }
 
+  /// Compositions this fake reports, so a lane can drive the stale-render surface.
+  List<ProjectComposition> compositions = const [];
+
+  @override
+  Future<List<ProjectComposition>> listCompositions(
+    ProjectSessionHandle handle,
+  ) async => compositions;
+
   @override
   Future<ProjectBusResult> addTimelineBus(
     ProjectSessionHandle handle,

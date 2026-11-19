@@ -1213,6 +1213,25 @@ class RustProjectGateway implements ProjectGateway {
   );
 
   @override
+  @override
+  Future<List<ProjectComposition>> listCompositions(
+    ProjectSessionHandle session,
+  ) async {
+    final rows = await _host(session).listCompositions();
+    return [
+      for (final row in rows)
+        ProjectComposition(
+          id: row.id,
+          sourceKind: row.sourceKind,
+          source: row.source,
+          output: row.output,
+          state: row.state,
+          detail: row.detail,
+        ),
+    ];
+  }
+
+  @override
   Future<ProjectBusResult> addTimelineBus(
     ProjectSessionHandle session,
     ProjectReadModel current, {

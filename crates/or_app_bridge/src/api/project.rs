@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use super::media_artifact_config::create_media_artifact_service;
 #[cfg(target_os = "android")]
 use crate::android_media_io::capability_for;
+use crate::api::timeline::ProjectCompositionView;
 use crate::frb_generated::StreamSink;
 use crate::preview::PreviewRuntime;
 use crate::transcription::TranscriptionService;
@@ -51,9 +52,48 @@ pub use super::views::*;
 #[frb(opaque)]
 pub struct ProjectHostHandle {
     pub(crate) host: LiveProjectHost,
+    /// The file this handle was opened from, so a surface can read the artefacts
+    /// that live BESIDE it — the composition ledger and the export sidecars. A
+    /// bridge method cannot ask a `LiveProjectHost` for a path: the host speaks
+    /// queries, and a query answers about content rather than about the filesystem.
+    pub(crate) project_path: std::path::PathBuf,
     pub(crate) media_artifact_service: Option<MediaArtifactService>,
     pub(crate) transcription_service: Option<Arc<TranscriptionService>>,
     pub(crate) preview_runtime: Arc<PreviewRuntime>,
+}
+
+/// The composition links beside one project, resolved against its own folder.
+///
+/// A free function rather than a method body so the states are assertable without a
+/// live host: a host owns a project lock, and a lane that needs one to ask "does a
+/// missing source read as missing" tests the host instead of the answer.
+fn compositions_for(
+    project_path: &std::path::Path,
+) -> Result<Vec<ProjectCompositionView>, ProjectBridgeError> {
+    let root = project_path
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let ledger =
+        or_core::load_ledger(&root.join(or_core::COMPOSITION_LEDGER_FILE)).map_err(|error| {
+            ProjectBridgeError {
+                code: "COMPOSITION_LEDGER_UNREADABLE".to_owned(),
+                message: error.message().to_owned(),
+            }
+        })?;
+    Ok(ledger
+        .statuses(root)
+        .into_iter()
+        .filter_map(|status| {
+            ledger.link(&status.id).map(|link| ProjectCompositionView {
+                id: status.id,
+                source_kind: link.source_kind().wire_name().to_owned(),
+                source: link.source().to_owned(),
+                output: link.output().to_owned(),
+                state: status.state.wire_name().to_owned(),
+                detail: status.detail,
+            })
+        })
+        .collect())
 }
 
 pub fn create_project(path: String, name: String) -> Result<ProjectHostHandle, ProjectBridgeError> {
@@ -71,6 +111,9 @@ fn start_project_host(
     session: ProjectFileSession,
 ) -> Result<ProjectHostHandle, ProjectBridgeError> {
     let preview_runtime = Arc::new(PreviewRuntime::new());
+    // Read before the session is consumed by the host: after that the path is gone,
+    // and every artefact beside the project needs it.
+    let project_path = session.project_path().to_path_buf();
     let export_handler: Arc<dyn ExportRequestHandler> = preview_runtime.clone();
     let transcription_service = TranscriptionService::new().map(Arc::new);
     let transcription_handler: Option<Arc<dyn TranscriptionRequestHandler>> =
@@ -100,6 +143,7 @@ fn start_project_host(
     };
     Ok(ProjectHostHandle {
         host,
+        project_path,
         media_artifact_service: create_media_artifact_service(),
         transcription_service,
         preview_runtime,
@@ -692,6 +736,15 @@ impl ProjectHostHandle {
                 .next_offset
                 .map(|offset| u64::try_from(offset).expect("usize fits in u64")),
         })
+    }
+
+    /// The composition links beside this project, with each source's current state.
+    ///
+    /// A missing ledger is an empty list rather than an error: most projects never
+    /// rendered a composition, and a bridge that failed for them would make every
+    /// caller explain a state it does not have.
+    pub fn list_compositions(&self) -> Result<Vec<ProjectCompositionView>, ProjectBridgeError> {
+        compositions_for(&self.project_path)
     }
 
     pub fn list_timeline_tracks(&self) -> Result<ProjectTimelineTracksView, ProjectBridgeError> {
@@ -3577,6 +3630,7 @@ mod tests {
                 ProjectFileSession::create_new(directory.project(), "A").unwrap(),
                 Arc::new(TestExportHandler),
             ),
+            project_path: directory.project(),
             media_artifact_service: None,
             transcription_service: None,
             preview_runtime: Arc::new(PreviewRuntime::new()),
@@ -4640,6 +4694,118 @@ mod effect_kind_table_tests {
                 .iter()
                 .all(|code| (1..=LAST_EFFECT_KIND).contains(code)),
             "a kind is numbered outside the loop's range: {codes:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod composition_view_tests {
+    use super::compositions_for;
+
+    /// A project folder with a ledger beside it, so the bridge reads the same
+    /// arrangement the product produces: `compositions.json` next to `project.orproj`.
+    fn project_with_ledger(
+        label: &str,
+        source_text: &str,
+        ledger: &str,
+    ) -> (std::path::PathBuf, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "or-composition-view-{label}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("a scratch folder");
+        let source = root.join("scene.json");
+        std::fs::write(&source, source_text).expect("the scene source");
+        std::fs::write(root.join("compositions.json"), ledger).expect("the ledger");
+        let project = root.join("project.orproj");
+        std::fs::write(&project, b"{}").expect("a placeholder project file");
+        (root, project)
+    }
+
+    fn ledger_recording(digest: &str) -> String {
+        format!(
+            r#"{{"format":"opencut-reinforced-compositions","schema_version":1,"links":[{{
+                "id":"link-1","source_kind":"scene","source":"scene.json",
+                "media_id":"media-1","output":"clip-1",
+                "render":{{"frame_rate_numerator":30,"frame_rate_denominator":1,"width":1920,"height":1080}},
+                "digest":"{digest}"}}]}}"#
+        )
+    }
+
+    #[test]
+    fn a_project_with_no_ledger_reports_no_renders_rather_than_failing() {
+        let root =
+            std::env::temp_dir().join(format!("or-composition-view-absent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("a scratch folder");
+        let project = root.join("project.orproj");
+        std::fs::write(&project, b"{}").expect("a placeholder project file");
+        // Most projects never rendered a composition. A bridge that failed for them
+        // would make every caller write an error branch for a state that is normal.
+        let rows = compositions_for(&project).expect("an empty list, not an error");
+        assert!(rows.is_empty(), "expected no rows, got {rows:?}");
+    }
+
+    #[test]
+    fn a_broken_ledger_is_reported_rather_than_read_as_empty() {
+        let (_root, project) = project_with_ledger("broken", "original", "{\"format\":\"nope\"}");
+        // Empty and unreadable are different: one means nothing was rendered, the
+        // other means the file cannot be trusted, and pretending it is empty hides
+        // every render the project has.
+        let error = compositions_for(&project).expect_err("a broken ledger must not read as empty");
+        assert_eq!(error.code, "COMPOSITION_LEDGER_UNREADABLE");
+    }
+
+    #[test]
+    fn a_ledger_row_carries_the_state_the_source_is_in_right_now() {
+        let digest = {
+            // Record what the CURRENT bytes hash to, so the row starts current.
+            let root = std::env::temp_dir().join(format!(
+                "or-composition-view-current-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).expect("a scratch folder");
+            or_core::CompositionLink::digest_of(b"original", or_core::CompositionRender::DEFAULT)
+        };
+        let (_root, project) =
+            project_with_ledger("current", "original", &ledger_recording(&digest));
+        let rows = compositions_for(&project).expect("the row");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "link-1");
+        assert_eq!(rows[0].state, "current");
+        assert_eq!(rows[0].source_kind, "scene");
+        assert_eq!(rows[0].source, "scene.json");
+    }
+
+    #[test]
+    fn editing_the_source_turns_the_row_stale_without_the_ledger_changing() {
+        let digest =
+            or_core::CompositionLink::digest_of(b"original", or_core::CompositionRender::DEFAULT);
+        let (root, project) = project_with_ledger("stale", "original", &ledger_recording(&digest));
+        // Exactly what a person does: edit the scene, save, come back.
+        std::fs::write(root.join("scene.json"), b"edited").expect("the edit");
+        let rows = compositions_for(&project).expect("the row");
+        // NOTHING rewrote the ledger: the state is computed on the way out, which is
+        // the only way it can be true at the moment somebody asks.
+        assert_eq!(rows[0].state, "stale");
+    }
+
+    #[test]
+    fn deleting_the_source_reports_missing_and_says_why() {
+        let digest =
+            or_core::CompositionLink::digest_of(b"original", or_core::CompositionRender::DEFAULT);
+        let (root, project) =
+            project_with_ledger("missing", "original", &ledger_recording(&digest));
+        std::fs::remove_file(root.join("scene.json")).expect("the delete");
+        let rows = compositions_for(&project).expect("the row");
+        assert_eq!(rows[0].state, "missing");
+        // The detail is the sentence a person acts on: a row reading only "missing"
+        // sends them looking for a render that is not the problem.
+        assert!(
+            !rows[0].detail.is_empty(),
+            "a missing source must say why it could not be read"
         );
     }
 }

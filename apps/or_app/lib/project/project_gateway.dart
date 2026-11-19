@@ -364,6 +364,46 @@ class ProjectReadModel {
   final String descriptorPath;
 }
 
+/// One rendered composition and whether its source has moved on.
+///
+/// A stale render is invisible in the timeline today: the clip holds bytes, and the
+/// code that made them is not part of what a person sees. This is the row that says
+/// so, and the STATE is computed by the engine rather than cached, because the only
+/// moment the answer matters is the moment somebody edited the source.
+class ProjectComposition {
+  const ProjectComposition({
+    required this.id,
+    required this.sourceKind,
+    required this.source,
+    required this.output,
+    required this.state,
+    this.detail = '',
+  });
+
+  final String id;
+
+  /// `code` or `scene`.
+  final String sourceKind;
+  final String source;
+  final String output;
+
+  /// `current`, `stale` or `missing`.
+  final String state;
+
+  /// Why the source could not be read, when it could not.
+  final String detail;
+
+  /// Whether this render no longer matches what produced it.
+  bool get needsAttention => state != 'current';
+
+  /// One line a person reads: what it is and what happened to it.
+  String get label => switch (state) {
+    'stale' => 'Stale — $source changed since this was rendered',
+    'missing' => 'Missing — $source cannot be read',
+    _ => 'Current — matches $source',
+  };
+}
+
 /// The answer to creating a group.
 class ProjectBusResult {
   const ProjectBusResult({
@@ -949,7 +989,11 @@ class ProjectTimelineTrack {
 /// louder and thicker than the room anybody asked for. A bus runs its stages ONCE
 /// on the summed feeds, which is the whole point of grouping them.
 class ProjectAudioBus {
-  const ProjectAudioBus({required this.id, required this.name, this.summary = ''});
+  const ProjectAudioBus({
+    required this.id,
+    required this.name,
+    this.summary = '',
+  });
 
   final String id;
   final String name;
@@ -2589,6 +2633,10 @@ abstract interface class ProjectGateway {
     ProjectReadModel current,
     String trackId,
   );
+  Future<List<ProjectComposition>> listCompositions(
+    ProjectSessionHandle session,
+  );
+
   Future<ProjectBusResult> addTimelineBus(
     ProjectSessionHandle session,
     ProjectReadModel current, {

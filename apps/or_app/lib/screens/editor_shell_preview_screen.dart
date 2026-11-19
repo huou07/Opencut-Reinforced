@@ -18,6 +18,7 @@ import 'editor_panel_header.dart';
 import 'editor_timeline_dialogs.dart';
 import 'editor_guided_bar.dart';
 import 'editor_timeline_panel.dart';
+import 'composition_panel.dart';
 import 'meter_panel.dart';
 import 'scopes_panel.dart';
 import 'editor_tool_actions.dart';
@@ -897,6 +898,27 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   int _masterGain = 0;
   int? _masterCeiling;
 
+  /// Rendered compositions whose source moved on.
+  ///
+  /// Read when the panel opens rather than on every frame: it answers a question
+  /// about FILES, and a file does not change between two frames.
+  List<ProjectComposition> _compositions = const [];
+
+  Future<void> _loadCompositions() async {
+    final gateway = widget.projectGateway;
+    final session = widget.projectSession;
+    if (gateway == null || session == null) return;
+    try {
+      final rows = await gateway.listCompositions(session);
+      if (!mounted) return;
+      setState(() => _compositions = rows);
+    } catch (_) {
+      // A ledger that cannot be read is not a render that is wrong: leaving the
+      // list as it was keeps the last true answer on screen instead of claiming
+      // every render is fine.
+    }
+  }
+
   Future<void> _loadMasterSettings() async {
     final gateway = widget.projectGateway;
     final session = widget.projectSession;
@@ -1329,7 +1351,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                     // The Levels panel states the master's real setting, so the
                     // read happens when the panel that shows it opens rather than
                     // on every frame.
-                    if (picked == 'Levels') unawaited(_loadMasterSettings());
+                    if (picked == 'Levels') {
+                      unawaited(_loadMasterSettings());
+                      unawaited(_loadCompositions());
+                    }
                   },
                   // Null when there is no session, so the reset is absent
                   // rather than a button that cannot reset.
@@ -1337,6 +1362,12 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                       widget.projectGateway != null &&
                           widget.projectSession != null
                       ? _resetMeterHolds
+                      : null,
+                  compositions: _compositions,
+                  onReloadCompositions:
+                      widget.projectGateway != null &&
+                          widget.projectSession != null
+                      ? _loadCompositions
                       : null,
                   masterGainMillidecibels: _masterGain,
                   masterCeilingMillidecibels: _masterCeiling,
@@ -2149,6 +2180,8 @@ class _EditorToolPanel extends StatelessWidget {
     required this.onNotice,
     this.onClose,
     this.onResetMeterHolds,
+    this.compositions = const [],
+    this.onReloadCompositions,
     this.masterGainMillidecibels,
     this.masterCeilingMillidecibels,
     this.onSetMaster,
@@ -2159,6 +2192,14 @@ class _EditorToolPanel extends StatelessWidget {
 
   /// Forgets every track's held level; null when there is no session.
   final Future<void> Function()? onResetMeterHolds;
+
+  /// Rendered compositions whose source has moved on. Shown beside the levels
+  /// because that is the panel a person has open while watching a picture, and a
+  /// stale render is a thing about the picture.
+  final List<ProjectComposition> compositions;
+
+  /// Re-reads the links after a source was edited or a render was recorded.
+  final Future<void> Function()? onReloadCompositions;
 
   /// The master gain, in millidecibels. Zero is unity.
   final int? masterGainMillidecibels;
@@ -2359,20 +2400,32 @@ class _EditorToolPanel extends StatelessWidget {
               child: SingleChildScrollView(
                 key: const ValueKey('levels-scroll'),
                 padding: const EdgeInsets.all(OrSpacing.x2),
-                child: MeterPanel(
-                  levels: previewState?.trackLevels ?? const [],
-                  master: previewState?.masterLevels,
-                  loudness: previewState?.loudness,
-                  spectrumDb: previewState?.spectrumDb ?? const [],
-                  spectrumEdgesHz: previewState?.spectrumEdgesHz ?? const [],
-                  masterGainMillidecibels: masterGainMillidecibels ?? 0,
-                  masterCeilingMillidecibels: masterCeilingMillidecibels,
-                  onSetMaster: onSetMaster,
-                  labels: tracks,
-                  // Absent rather than inert when there is no session: a Reset
-                  // button that cannot reset is the control this round exists to
-                  // remove.
-                  onReset: onResetMeterHolds,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    CompositionPanel(
+                      compositions: compositions,
+                      onRefresh: onReloadCompositions == null
+                          ? null
+                          : () => onReloadCompositions!(),
+                    ),
+                    MeterPanel(
+                      levels: previewState?.trackLevels ?? const [],
+                      master: previewState?.masterLevels,
+                      loudness: previewState?.loudness,
+                      spectrumDb: previewState?.spectrumDb ?? const [],
+                      spectrumEdgesHz:
+                          previewState?.spectrumEdgesHz ?? const [],
+                      masterGainMillidecibels: masterGainMillidecibels ?? 0,
+                      masterCeilingMillidecibels: masterCeilingMillidecibels,
+                      onSetMaster: onSetMaster,
+                      labels: tracks,
+                      // Absent rather than inert when there is no session: a Reset
+                      // button that cannot reset is the control this round exists to
+                      // remove.
+                      onReset: onResetMeterHolds,
+                    ),
+                  ],
                 ),
               ),
             ),

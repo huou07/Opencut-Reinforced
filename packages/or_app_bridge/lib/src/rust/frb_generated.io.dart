@@ -11,6 +11,7 @@ import 'api/motion_library.dart';
 import 'api/performance.dart';
 import 'api/project.dart';
 import 'api/project_animation.dart';
+import 'api/timeline.dart';
 import 'api/views.dart';
 import 'api/workspace.dart';
 import 'api/workspace_session.dart';
@@ -294,6 +295,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ProjectCompositionView> dco_decode_list_project_composition_view(
+    dynamic raw,
+  );
+
+  @protected
   List<ProjectKeyframeView> dco_decode_list_project_keyframe_view(dynamic raw);
 
   @protected
@@ -511,6 +517,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectClipAnimationView dco_decode_project_clip_animation_view(dynamic raw);
+
+  @protected
+  ProjectCompositionView dco_decode_project_composition_view(dynamic raw);
 
   @protected
   ProjectExportJobView dco_decode_project_export_job_view(dynamic raw);
@@ -1032,6 +1041,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ProjectCompositionView> sse_decode_list_project_composition_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ProjectKeyframeView> sse_decode_list_project_keyframe_view(
     SseDeserializer deserializer,
   );
@@ -1317,6 +1331,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectClipAnimationView sse_decode_project_clip_animation_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectCompositionView sse_decode_project_composition_view(
     SseDeserializer deserializer,
   );
 
@@ -1972,6 +1991,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_project_composition_view(
+    List<ProjectCompositionView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_project_keyframe_view(
     List<ProjectKeyframeView> self,
     SseSerializer serializer,
@@ -2313,6 +2338,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_clip_animation_view(
     ProjectClipAnimationView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_composition_view(
+    ProjectCompositionView self,
     SseSerializer serializer,
   );
 
