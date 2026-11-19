@@ -136,6 +136,7 @@ fn export_job_requests_share_the_live_application_and_ipc_route_without_mutation
         quality: or_core::ExportQuality::Quality,
         short_side: None,
         performance: or_core::ExportPerformance::default(),
+        transparent_background: None,
     };
 
     let ApplicationResponse::Export(started) = host

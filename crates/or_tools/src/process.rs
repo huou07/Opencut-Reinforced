@@ -947,11 +947,30 @@ mod tests {
         assert!(error.contains("{script}"), "{error}");
     }
 
-    #[test]
-    fn a_staged_script_lands_in_the_companion_folder() {
-        let directory = std::env::temp_dir().join("or-process-stage-script");
+    /// A scratch folder nobody else can be using.
+    ///
+    /// A FIXED path under the temp directory is shared by every process on the
+    /// machine, so two cargo runs at once — or a lane re-run before its
+    /// predecessor's cleanup — delete each other's folder and fail with
+    /// `No such file or directory` in the middle of an assertion about a script
+    /// that was just written. The panic that exposed it here was exactly that,
+    /// in a lane that had nothing to do with the change under test.
+    fn scratch_directory(name: &str) -> PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let directory = std::env::temp_dir().join(format!(
+            "or-process-{name}-{}-{sequence}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&directory);
         fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+
+    #[test]
+    fn a_staged_script_lands_in_the_companion_folder() {
+        let directory = scratch_directory("stage-script");
         let script = or_core::ToolScript {
             file: "render.js",
             contents: "console.log('staged');\n",
@@ -1093,7 +1112,7 @@ mod tests {
 
     #[test]
     fn an_unknown_tool_is_not_started() {
-        let root = std::env::temp_dir().join("or-process-unknown");
+        let root = scratch_directory("unknown");
         let error = start_in(&root, "no-such-tool", &[]).expect_err("unknown tools are rejected");
         assert!(error.contains("unknown companion tool"), "{error}");
     }

@@ -672,6 +672,7 @@ abstract class RustLibApi extends BaseApi {
     String? performanceProfile,
     String? preferredH264Encoder,
     String? profile,
+    bool? transparentBackground,
   });
 
   Future<ProjectTranscriptionJobView>
@@ -4830,6 +4831,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     String? performanceProfile,
     String? preferredH264Encoder,
     String? profile,
+    bool? transparentBackground,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -4848,6 +4850,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_opt_String(performanceProfile, serializer);
           sse_encode_opt_String(preferredH264Encoder, serializer);
           sse_encode_opt_String(profile, serializer);
+          sse_encode_opt_box_autoadd_bool(transparentBackground, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -4871,6 +4874,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           performanceProfile,
           preferredH264Encoder,
           profile,
+          transparentBackground,
         ],
         apiImpl: this,
       ),
@@ -4891,6 +4895,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "performanceProfile",
           "preferredH264Encoder",
           "profile",
+          "transparentBackground",
         ],
       );
 
@@ -17368,6 +17373,7 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     String? performanceProfile,
     String? preferredH264Encoder,
     String? profile,
+    bool? transparentBackground,
   }) => RustLib.instance.api.crateApiProjectProjectHostHandleStartExport(
     that: this,
     projectId: projectId,
@@ -17379,6 +17385,7 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     performanceProfile: performanceProfile,
     preferredH264Encoder: preferredH264Encoder,
     profile: profile,
+    transparentBackground: transparentBackground,
   );
 
   Future<ProjectTranscriptionJobView> startTranscription({

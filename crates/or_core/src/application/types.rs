@@ -2515,6 +2515,17 @@ pub enum ExportRequest {
         /// measured capability. Resolved once when the job starts.
         #[serde(default)]
         performance: ExportPerformance,
+        /// Whether frames are composited over transparency rather than black.
+        ///
+        /// `None` means "this profile's own answer": a folder of matte frames is
+        /// transparent because that is what it is for, and a delivery is opaque
+        /// because a codec that stores no alpha must never be handed a hole.
+        /// `Some(true)` on a profile whose encoder keeps no alpha is refused
+        /// rather than quietly delivering black, because a caller that asked for
+        /// transparency and received black frames reports success for a file
+        /// nobody wanted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transparent_background: Option<bool>,
     },
     Status {
         project_id: ProjectId,
@@ -2587,6 +2598,28 @@ impl ExportProfile {
     /// Whether this profile carries the timeline's audio.
     pub const fn carries_audio(self) -> bool {
         !matches!(self, Self::PngSequence)
+    }
+
+    /// Whether this profile's encoder keeps the picture's alpha channel.
+    ///
+    /// The distinction decides whether a transparent background can reach the
+    /// file at all. The lossless Matroska profile stores BGRA and keeps it; the
+    /// PNG sequence stores RGBA and keeps it; H.264 and VP9 are YUV formats with
+    /// no alpha plane, so a frame composited over transparency and handed to one
+    /// of them arrives black where it should have arrived absent.
+    pub const fn stores_alpha(self) -> bool {
+        matches!(self, Self::MatroskaFfv1PcmS16le | Self::PngSequence)
+    }
+
+    /// Whether frames are composited over transparency when the caller does not
+    /// say otherwise.
+    ///
+    /// A sequence is a matte pass — the one format whose purpose is to be laid
+    /// over something — so it defaults to transparent. Everything else defaults
+    /// to the opaque background it has always had: an export is a finished
+    /// picture, and a hole in it is a defect rather than an option.
+    pub const fn default_transparent_background(self) -> bool {
+        self.writes_directory()
     }
 
     /// The file extension this profile produces.

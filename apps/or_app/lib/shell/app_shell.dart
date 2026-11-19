@@ -4849,6 +4849,10 @@ class _AppShellState extends State<AppShell> {
         var selected = defaultChoice.profile;
         var quality = defaultChoice.quality;
         int? shortSide = defaultChoice.shortSide;
+        // The choice belongs to the profile: a matte pass defaults to
+        // transparent and a delivery to black, and a profile change re-derives
+        // it rather than carrying a selection the new format cannot honour.
+        var transparent = selected.defaultsToTransparent;
         var advanced = !simple;
         _ExportIntent? intent = simple
             ? _intentFor(selected, quality, shortSide, platformDefault)
@@ -4862,6 +4866,7 @@ class _AppShellState extends State<AppShell> {
                 selected = options.profile;
                 quality = options.quality;
                 shortSide = options.shortSide;
+                transparent = selected.defaultsToTransparent;
               });
             }
 
@@ -4886,6 +4891,7 @@ class _AppShellState extends State<AppShell> {
                     onTap: () => setDialogState(() {
                       selected = profile;
                       intent = null;
+                      transparent = profile.defaultsToTransparent;
                     }),
                   ),
                 if (selected.hasQualityChoice) ...[
@@ -5038,6 +5044,36 @@ class _AppShellState extends State<AppShell> {
                         if (advanced) advancedRows(),
                       ] else
                         advancedRows(),
+                      // A background is a question only some formats can
+                      // answer, and the answer changes what the file IS — a
+                      // matte or a finished picture. It sits outside the
+                      // advanced rows for that reason: a choice that decides
+                      // the kind of file must not be hidden behind a
+                      // disclosure.
+                      if (selected.storesAlpha) ...[
+                        const SizedBox(height: OrSpacing.x2),
+                        const ExportDialogSection('Background'),
+                        ExportChoiceTile(
+                          title: 'Transparent',
+                          subtitle:
+                              'Frames carry the alpha the timeline leaves '
+                              'unwritten, for laying over something else.',
+                          selected: transparent,
+                          key: const ValueKey('export-background-transparent'),
+                          onTap: () => setDialogState(() => transparent = true),
+                        ),
+                        ExportChoiceTile(
+                          title: 'Opaque black',
+                          subtitle:
+                              'Frames are finished pictures with nothing '
+                              'missing. Pick this to see them the way a player '
+                              'will.',
+                          selected: !transparent,
+                          key: const ValueKey('export-background-opaque'),
+                          onTap: () =>
+                              setDialogState(() => transparent = false),
+                        ),
+                      ],
                       // The export writes a receipt beside whatever it
                       // produces, and the dialog said nothing about it: a file
                       // appearing in the folder somebody chose, unannounced,
@@ -5087,6 +5123,12 @@ class _AppShellState extends State<AppShell> {
                     shortSide: shortSide,
                     performanceProfile: settings.performanceProfile,
                     preferredH264Encoder: settings.preferredH264Encoder,
+                    // Only a profile whose encoder has an alpha plane can be
+                    // asked; naming it for one that cannot would be a request
+                    // the host refuses.
+                    transparentBackground: selected.storesAlpha
+                        ? transparent
+                        : null,
                   )),
                   child: const Text('Continue'),
                 ),

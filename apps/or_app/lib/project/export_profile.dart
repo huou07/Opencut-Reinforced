@@ -76,6 +76,24 @@ enum ExportProfile {
   /// frame rate is asking about work this profile will not do.
   bool get writesVideo => this != ExportProfile.wavPcmS16le;
 
+  /// Whether this profile's encoder keeps the picture's alpha channel.
+  ///
+  /// The lossless Matroska profile stores BGRA and keeps it; the PNG sequence
+  /// stores RGBA and keeps it. H.264 and VP9 are YUV with no alpha plane, so a
+  /// frame composited over transparency and handed to one of them arrives black
+  /// where it should have arrived absent.
+  bool get storesAlpha =>
+      this == ExportProfile.pngSequence ||
+      this == ExportProfile.matroskaFfv1PcmS16le;
+
+  /// Whether frames composite over transparency when nobody says otherwise.
+  ///
+  /// A sequence is a matte pass — the one format whose purpose is to be laid
+  /// over something — so it defaults to transparent. Everything else defaults to
+  /// the opaque background it has always had: an export is a finished picture,
+  /// and a hole in it is a defect rather than an option.
+  bool get defaultsToTransparent => storesAlpha && writesDirectory;
+
   /// Whether this profile carries the timeline's audio.
   ///
   /// A sequence is pictures alone, so a dialog that offers an audio codec for it

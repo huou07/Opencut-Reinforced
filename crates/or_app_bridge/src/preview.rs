@@ -380,6 +380,7 @@ mod desktop {
                     quality,
                     short_side,
                     performance,
+                    transparent_background,
                 } => {
                     if project_id != session.project_id()
                         || project_instance_id != session.project_instance_id()
@@ -454,6 +455,12 @@ mod desktop {
                             },
                         );
                     }
+                    // What background the frames composite over, decided by one
+                    // function so the rule is assertable without a host.
+                    let transparent = match background_choice(profile, transparent_background) {
+                        Ok(transparent) => transparent,
+                        Err((code, message)) => return ExportResponse::failure(code, message),
+                    };
                     if !*FFMPEG_LICENSE_OK.get_or_init(or_media::verify_ffmpeg_runtime) {
                         let reason = FFMPEG_LICENSE_PROBLEM
                             .get_or_init(|| {
@@ -564,6 +571,7 @@ mod desktop {
                                 job,
                                 &cancellation,
                                 Some(snapshot),
+                                transparent,
                             );
                             watcher_stopped.store(true, Ordering::SeqCst);
                             let _ = watcher.join();
@@ -4610,6 +4618,38 @@ mod desktop {
         std::sync::atomic::AtomicUsize::new(0);
 
     #[allow(clippy::too_many_arguments)]
+    /// Whether frames composite over transparency, and the refusal when the
+    /// caller asked for one the profile cannot store.
+    ///
+    /// A pure function rather than a branch inside the request handler: the
+    /// refusal is the whole point of the rule, and a refusal can only be asserted
+    /// where it can be produced without a session, a destination and an encoder
+    /// probe in front of it.
+    ///
+    /// A profile with no alpha plane handed transparent frames delivers BLACK
+    /// where the caller asked for absence, which is exactly the defect the PNG
+    /// sequence had before it asked for a transparent background. Filling the
+    /// hole with black while reporting success is a worse answer than saying no.
+    pub(super) fn background_choice(
+        profile: ExportProfile,
+        requested: Option<bool>,
+    ) -> Result<bool, (&'static str, String)> {
+        let transparent = requested.unwrap_or_else(|| profile.default_transparent_background());
+        if transparent && !profile.stores_alpha() {
+            return Err((
+                "ALPHA_NOT_SUPPORTED",
+                format!(
+                    "the {} profile stores no alpha channel, so its frames cannot be composited \
+                     over transparency; choose the PNG sequence or the lossless Matroska profile, \
+                     or ask for an opaque background",
+                    profile.extension()
+                ),
+            ));
+        }
+        Ok(transparent)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn export_program(
         program: Arc<PreviewProgram>,
         destination: std::path::PathBuf,
@@ -4626,6 +4666,11 @@ mod desktop {
         // snapshot has to describe the revision the frames were rendered from, and
         // a project read after the encode could already have moved on.
         snapshot: Option<or_core::RenderSnapshot>,
+        // Whether frames composite over transparency. Passed in rather than
+        // derived from the profile a second time, because the caller has already
+        // refused a request the profile cannot honour and two answers to that
+        // question can disagree.
+        transparent: bool,
     ) -> Result<(), String> {
         // The sidecar's path is decided from the destination before the destination
         // is consumed by the writer, which is the last place it is still nameable.
@@ -4789,13 +4834,18 @@ mod desktop {
                         .map_err(|error| error.to_string())
                         .and_then(|time| {
                             render_resources_for_render
-                                .render_with_size(
+                                .render_with_background(
                                     &render_program,
                                     time,
                                     Some(output_size),
                                     None,
                                     true,
                                     render_output,
+                                    if transparent {
+                                        or_render::SyntheticColor::TRANSPARENT
+                                    } else {
+                                        or_render::SyntheticColor::BLACK
+                                    },
                                     cancellation,
                                 )
                                 .map_err(|error| error.to_string())
@@ -9131,6 +9181,7 @@ mod desktop {
                     job,
                     &cancellation,
                     None,
+                    false,
                 );
                 *slot.lock().expect("outcome slot") = Some(result);
                 Ok(())
@@ -9237,6 +9288,7 @@ mod desktop {
                     job,
                     &stop,
                     None,
+                    false,
                 );
                 *slot.lock().expect("outcome slot") = Some(result);
                 Ok(())
@@ -9363,6 +9415,7 @@ mod desktop {
                         job,
                         &stop,
                         None,
+                        false,
                     );
                     *slot.lock().expect("outcome slot") = Some(result);
                     Ok(())
@@ -9464,6 +9517,7 @@ mod desktop {
                     job,
                     &cancellation,
                     None,
+                    false,
                 );
                 *lock(&slot) = Some(result);
                 Ok(())
@@ -9559,6 +9613,7 @@ mod desktop {
                         job,
                         &cancellation,
                         None,
+                        false,
                     );
                     *lock(&slot) = Some(result);
                     Ok(())
@@ -9711,6 +9766,7 @@ mod desktop {
                     job,
                     &cancellation,
                     None,
+                    false,
                 );
                 *lock(&slot) = Some(result);
                 Ok(())
@@ -9841,6 +9897,10 @@ mod desktop {
             let expected_project = snapshot.project.clone();
             let started = Instant::now();
             jobs.submit(JobKind::Export, move |job| {
+                // A transparent request, so the file this lane probes is the
+                // matte the contract promises. The PNG sequence's alpha lane
+                // proved the renderer divides the premultiplied alpha back out;
+                // this proves the CONTAINER keeps the fourth byte.
                 let result = export_program(
                     program,
                     target,
@@ -9854,6 +9914,7 @@ mod desktop {
                     job,
                     &cancellation,
                     Some(snapshot),
+                    true,
                 );
                 *lock(&slot) = Some(result);
                 Ok(())
@@ -10221,6 +10282,7 @@ mod desktop {
                     job,
                     &cancellation,
                     None,
+                    false,
                 );
                 *lock(&slot) = Some(result);
                 Ok(())
@@ -10405,6 +10467,7 @@ mod desktop {
                     job,
                     &cancellation,
                     None,
+                    false,
                 );
                 *lock(&slot) = Some(result);
                 Ok(())
@@ -11192,6 +11255,75 @@ mod source_time_tests {
 }
 
 #[cfg(test)]
+mod alpha_background_tests {
+    use super::desktop::background_choice;
+
+    /// A profile that stores no alpha plane is refused, rather than being handed
+    /// frames composited over transparency and delivering black where the caller
+    /// asked for absence.
+    ///
+    /// This is the failure the PNG sequence had before it asked for a transparent
+    /// background: every frame of every sequence was opaque, and no lane noticed
+    /// because none of them asked what the alpha channel contained.
+    #[test]
+    fn a_profile_without_an_alpha_plane_refuses_a_transparent_request() {
+        let refusal = background_choice(or_core::ExportProfile::Mp4H264Aac, Some(true)).expect_err(
+            "an H.264 encode has no alpha plane and must refuse rather than deliver black",
+        );
+        assert_eq!(
+            refusal.0, "ALPHA_NOT_SUPPORTED",
+            "the refusal needs a stable code a caller can act on"
+        );
+        assert!(
+            refusal.1.contains("PNG sequence"),
+            "the refusal must name a profile that CAN carry it: {}",
+            refusal.1
+        );
+    }
+
+    /// The profiles that do store alpha accept the same request: a refusal here
+    /// would be a feature nobody can reach.
+    #[test]
+    fn the_two_profiles_that_store_alpha_accept_a_transparent_request() {
+        for profile in [
+            or_core::ExportProfile::PngSequence,
+            or_core::ExportProfile::MatroskaFfv1PcmS16le,
+        ] {
+            let chosen = background_choice(profile, Some(true));
+            assert_eq!(
+                chosen,
+                Ok(true),
+                "{} stores alpha and must not refuse one",
+                profile.extension()
+            );
+        }
+    }
+
+    /// An export that says nothing about the background gets each profile's own
+    /// answer: a matte pass is transparent and a delivery is opaque.
+    #[test]
+    fn the_default_background_belongs_to_the_profile() {
+        use or_core::ExportProfile;
+        assert!(
+            ExportProfile::PngSequence.default_transparent_background(),
+            "a folder of frames is a matte pass unless it is told otherwise"
+        );
+        assert!(
+            !ExportProfile::Mp4H264Aac.default_transparent_background(),
+            "an MP4 is a finished picture; a hole in it is a defect"
+        );
+        assert!(
+            ExportProfile::MatroskaFfv1PcmS16le.stores_alpha(),
+            "the lossless profile encodes BGRA and keeps the fourth byte"
+        );
+        assert!(
+            !ExportProfile::WebmVp9Opus.stores_alpha(),
+            "VP9 is a YUV format with no alpha plane in this build"
+        );
+    }
+}
+
+#[cfg(test)]
 mod export_gate_tests {
     use super::desktop::PreviewRuntime;
     use std::sync::Arc;
@@ -11252,6 +11384,7 @@ mod export_gate_tests {
                 quality: or_core::ExportQuality::Quality,
                 short_side: None,
                 performance: or_core::ExportPerformance::default(),
+                transparent_background: None,
             },
         );
         assert!(
@@ -11289,6 +11422,7 @@ mod export_gate_tests {
                 quality: or_core::ExportQuality::Quality,
                 short_side: None,
                 performance: or_core::ExportPerformance::default(),
+                transparent_background: None,
             },
         );
         assert_ne!(

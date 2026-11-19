@@ -4200,6 +4200,18 @@ fn export_verbs_reject_missing_or_malformed_arguments() {
         2,
         "disagree",
     );
+    // Both backgrounds in one command is a contradiction, not a preference: a
+    // caller that asked for both asked for nothing in particular, and taking the
+    // last one would deliver a file whose transparency nobody decided.
+    assert_cli_error(
+        paths_args(
+            &["export", "start"],
+            &[("--attach", &attach), ("--destination", &video)],
+            &["--transparent-background", "--opaque-background", "--json"],
+        ),
+        2,
+        "cannot both be given",
+    );
 }
 
 /// Creation is available headlessly, refuses to replace a file, and produces a

@@ -542,6 +542,7 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     String? performanceProfile,
     String? preferredH264Encoder,
     String? profile,
+    bool? transparentBackground,
   });
 
   Future<ProjectTranscriptionJobView> startTranscription({

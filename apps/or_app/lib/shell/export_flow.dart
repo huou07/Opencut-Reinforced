@@ -14,6 +14,9 @@ typedef ExportOptions = ({
   int? shortSide,
   String? performanceProfile,
   String? preferredH264Encoder,
+
+  /// Whether frames composite over transparency; null leaves it to the profile.
+  bool? transparentBackground,
 });
 
 /// One export: options, the job, its polling timer, the chosen destination and
@@ -108,6 +111,7 @@ class ExportFlow extends ChangeNotifier {
         // Named explicitly: a sequence writes a FOLDER, and a folder carries no
         // extension for the engine to read a profile from.
         profile: choice.profile.wireName,
+        transparentBackground: choice.transparentBackground,
       );
       if (!_isCurrent(session)) {
         await _discard(destination);

@@ -17,6 +17,7 @@ import 'package:or_app/design/or_spacing.dart';
 import 'package:or_app/design/or_theme.dart';
 import 'package:or_app/main.dart';
 import 'package:or_app/screens/workspace_panel.dart';
+import 'package:or_app/shell/export_dialog_parts.dart';
 import 'package:or_app/production/editor_settings.dart';
 import 'package:or_app/shell/job_center.dart';
 import 'package:or_app/project/export_capability.dart';
@@ -9599,6 +9600,58 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'the export dialog offers a background only where it can be kept',
+    (tester) async {
+      _setViewport(tester, const Size(1280, 800));
+      final gateway = _FakeProjectGateway();
+      final picker = _FakeProjectPicker()
+        ..savePath = '/tmp/alpha.orproj'
+        ..exportPath = '/tmp/alpha-frames';
+      await _mount(
+        tester,
+        gateway: gateway,
+        picker: picker,
+        editorSettingsStore: _editorSettings(simpleMode: true),
+      );
+      await _createProject(tester, 'Alpha');
+      await tester.tap(find.byKey(const ValueKey('export-project')));
+      await tester.pumpAndSettle();
+
+      // An MP4 has no alpha plane, so offering a background would be asking a
+      // question the format cannot answer — and the host refuses it outright.
+      expect(
+        find.byKey(const ValueKey('export-background-transparent')),
+        findsNothing,
+        reason: 'H.264 stores no alpha, so the dialog must not offer one',
+      );
+
+      await tester.tap(find.byKey(const ValueKey('export-intent-sequence')));
+      await tester.pumpAndSettle();
+
+      final transparentTile = find.byKey(
+        const ValueKey('export-background-transparent'),
+      );
+      expect(transparentTile, findsOneWidget);
+      // A matte pass is transparent unless somebody says otherwise; the default
+      // is the profile's own answer, so the tile starts selected.
+      final tile = tester.widget<ExportChoiceTile>(transparentTile);
+      expect(tile.selected, isTrue);
+
+      // Asking for a finished picture is a real choice and must reach the host.
+      final opaque = find.byKey(const ValueKey('export-background-opaque'));
+      await tester.ensureVisible(opaque);
+      await tester.pumpAndSettle();
+      await tester.tap(opaque);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Continue'));
+      await tester.pump();
+      await tester.pump();
+      expect(gateway.lastExportTransparentBackground, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('G toggles composition guides and they never reach export', (
     tester,
   ) async {
@@ -10689,6 +10742,7 @@ class _FakeProjectGateway implements ProjectGateway {
   String? lastExportPerformanceProfile;
   String? lastExportPreferredH264Encoder;
   String? lastExportProfile;
+  bool? lastExportTransparentBackground;
   List<ProjectMediaItem> initialMedia = [];
   List<ProjectTimelineTrack> initialTimelineTracks = [];
   Map<String, List<ProjectTimelineClip>> initialTimelineClips = {};
@@ -12633,9 +12687,11 @@ class _FakeProjectGateway implements ProjectGateway {
     String? performanceProfile,
     String? preferredH264Encoder,
     String? profile,
+    bool? transparentBackground,
   }) async {
     exportCalls++;
     lastExportDestination = destination;
+    lastExportTransparentBackground = transparentBackground;
     lastExportQuality = quality;
     lastExportShortSide = shortSide;
     lastExportPerformanceProfile = performanceProfile;

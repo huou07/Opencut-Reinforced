@@ -7475,9 +7475,29 @@ fn run_export_start(args: &[OsString], json: bool) -> Result<String, CliError> {
             "--performance",
             "--encoder",
         ],
-        &["--no-wait"],
+        &[
+            "--no-wait",
+            "--transparent-background",
+            "--opaque-background",
+        ],
         json,
     )?;
+    // Two named flags rather than one with a value: the question is a choice
+    // between two backgrounds, and `--transparent-background false` is a
+    // spelling nobody reads as "opaque".
+    let transparent_background =
+        if options.flag("--transparent-background") && options.flag("--opaque-background") {
+            return Err(CliError::usage(
+                json,
+                "--transparent-background and --opaque-background cannot both be given",
+            ));
+        } else if options.flag("--transparent-background") {
+            Some(true)
+        } else if options.flag("--opaque-background") {
+            Some(false)
+        } else {
+            None
+        };
     let path = required_path(&options, "--attach", json)?;
     let destination = required_path(&options, "--destination", json)?;
     if !destination.is_absolute() {
@@ -7537,6 +7557,7 @@ fn run_export_start(args: &[OsString], json: bool) -> Result<String, CliError> {
             quality,
             short_side,
             performance,
+            transparent_background,
         },
         json,
     )?;

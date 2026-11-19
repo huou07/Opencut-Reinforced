@@ -1312,6 +1312,10 @@ impl ProjectHostHandle {
         performance_profile: Option<String>,
         preferred_h264_encoder: Option<String>,
         profile: Option<String>,
+        // `None` means "this profile's own answer". The argument is optional so
+        // an existing caller keeps the behaviour it had and a caller that asks
+        // for a matte gets one where the container can carry it.
+        transparent_background: Option<bool>,
     ) -> ProjectExportJobView {
         // An optional argument keeps every existing generated caller compiling and
         // gives an old client the quality preference rather than the fastest mode.
@@ -1438,6 +1442,7 @@ impl ProjectHostHandle {
             quality,
             short_side,
             performance,
+            transparent_background,
         })
     }
 
@@ -5009,6 +5014,7 @@ mod export_destination_reach_tests {
             None,
             None,
             Some("png_sequence".to_owned()),
+            None,
         );
         assert_eq!(
             response.error_code, "UNUSED_TEST_HANDLER",
@@ -5037,6 +5043,7 @@ mod export_destination_reach_tests {
             None,
             None,
             Some("png".to_owned()),
+            None,
         );
         assert_eq!(
             response.error_code, "EXPORT_DESTINATION_NOT_WRITABLE",
@@ -5068,6 +5075,7 @@ mod export_destination_reach_tests {
             None,
             None,
             Some("prores".to_owned()),
+            None,
         );
         assert_eq!(response.error_code, "INVALID_EXPORT_PROFILE");
         assert!(

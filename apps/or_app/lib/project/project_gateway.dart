@@ -2980,6 +2980,11 @@ abstract interface class ProjectGateway {
     String? performanceProfile,
     String? preferredH264Encoder,
     String? profile,
+
+    /// Whether frames composite over transparency. `null` leaves it to the
+    /// profile: a PNG sequence is a matte pass, everything else is a finished
+    /// picture.
+    bool? transparentBackground,
   });
   Future<ProjectExportJob> exportStatus(
     ProjectSessionHandle session,

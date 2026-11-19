@@ -37,6 +37,7 @@ class _FakeGateway implements ProjectGateway {
   String? lastPerformanceProfile;
   String? lastPreferredH264Encoder;
   String? lastProfile;
+  bool? lastTransparentBackground;
   ProjectExportJob status = _job('succeeded');
   ProjectExportJob? startResult;
   int statusFailuresRemaining = 0;
@@ -60,8 +61,10 @@ class _FakeGateway implements ProjectGateway {
     String? performanceProfile,
     String? preferredH264Encoder,
     String? profile,
+    bool? transparentBackground,
   }) async {
     startCalls += 1;
+    lastTransparentBackground = transparentBackground;
     this.destination = destination;
     this.quality = quality;
     lastShortSide = shortSide;
@@ -209,6 +212,7 @@ ExportFlow _flow({
         shortSide: null,
         performanceProfile: null,
         preferredH264Encoder: null,
+        transparentBackground: null,
       ),
   chooseFrameRate:
       chooseFrameRate ?? () async => const ProjectRationalRate(30, 1),
@@ -324,6 +328,7 @@ void main() {
         shortSide: null,
         performanceProfile: null,
         preferredH264Encoder: null,
+        transparentBackground: null,
       ),
     );
 
@@ -333,6 +338,13 @@ void main() {
       gateway.lastProfile,
       'png_sequence',
       reason: 'the host reads the profile by name; a folder has no extension',
+    );
+    expect(
+      gateway.lastTransparentBackground,
+      isNull,
+      reason:
+          'the dialog decides the background; a choice that says nothing '
+          'must leave it to the profile rather than claim one',
     );
     expect(gateway.destination, '/tmp/export-frames');
     expect(
@@ -476,4 +488,35 @@ void main() {
     expect(flow.failed, isFalse);
     flow.dispose();
   });
+
+  /// The choice a dialog hands back is passed to the host unchanged, and a
+  /// transparent request reaches a profile that can keep it.
+  ///
+  /// Named rather than inferred: the host refuses a transparent background for a
+  /// profile whose encoder has no alpha plane, so a dialog that promised one and
+  /// sent nothing would produce a black delivery after asking the question.
+  test(
+    'a transparent background reaches the host for a profile that keeps alpha',
+    () async {
+      final gateway = _FakeGateway();
+      final picker = _FakePicker();
+      final flow = _flow(
+        gateway: gateway,
+        picker: picker,
+        choice: (
+          profile: ExportProfile.matroskaFfv1PcmS16le,
+          quality: ExportQuality.defaultChoice,
+          shortSide: null,
+          performanceProfile: null,
+          preferredH264Encoder: null,
+          transparentBackground: true,
+        ),
+      );
+
+      await flow.start(_Session());
+      expect(gateway.startCalls, 1);
+      expect(gateway.lastTransparentBackground, isTrue);
+      expect(gateway.lastProfile, ExportProfile.matroskaFfv1PcmS16le.wireName);
+    },
+  );
 }
