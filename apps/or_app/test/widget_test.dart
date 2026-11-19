@@ -9550,6 +9550,55 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the export dialog says a receipt is written beside the file', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/receipt.orproj'
+      ..exportPath = '/tmp/receipt.mp4';
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      // Simple mode, because the sequence is reachable there by its intent
+      // tile; advanced mode lists formats directly and is covered by its own
+      // lane.
+      editorSettingsStore: _editorSettings(simpleMode: true),
+    );
+    await _createProject(tester, 'Receipt');
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+
+    // The engine writes `<output>.snapshot.json` beside every delivery. A person
+    // who chose that folder is the one who has to explain the extra file, so the
+    // dialog names it before the export starts rather than after.
+    final note = find.byKey(const ValueKey('export-receipt-note'));
+    expect(note, findsOneWidget);
+    expect(
+      find.text(
+        'A receipt named after the file is written beside it, so you can tell '
+        'later which project and which settings produced this.',
+      ),
+      findsOneWidget,
+    );
+
+    // A sequence writes a FOLDER, and its receipt sits beside the folder rather
+    // than among the frames — a different sentence, because it is a different
+    // place.
+    await tester.tap(find.byKey(const ValueKey('export-intent-sequence')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'A receipt named after the folder is written beside it, so you can tell '
+        'later which project and which settings produced these frames.',
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('G toggles composition guides and they never reach export', (
     tester,
   ) async {

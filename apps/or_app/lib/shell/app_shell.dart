@@ -5038,6 +5038,28 @@ class _AppShellState extends State<AppShell> {
                         if (advanced) advancedRows(),
                       ] else
                         advancedRows(),
+                      // The export writes a receipt beside whatever it
+                      // produces, and the dialog said nothing about it: a file
+                      // appearing in the folder somebody chose, unannounced,
+                      // reads as a mistake or as clutter. It sits here rather
+                      // than among the advanced rows because the person who
+                      // meets the extra file is the one who chose the folder,
+                      // not the one who opened the encoder settings.
+                      Text(
+                        selected.writesDirectory
+                            ? 'A receipt named after the folder is written '
+                                  'beside it, so you can tell later which '
+                                  'project and which settings produced these '
+                                  'frames.'
+                            : 'A receipt named after the file is written '
+                                  'beside it, so you can tell later which '
+                                  'project and which settings produced this.',
+                        key: const ValueKey('export-receipt-note'),
+                        style: const TextStyle(
+                          color: OrColors.textMuted,
+                          fontSize: OrType.metadataSize,
+                        ),
+                      ),
                       const SizedBox(height: OrSpacing.x3),
                       Text(
                         selected.writesDirectory
