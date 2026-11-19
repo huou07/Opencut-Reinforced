@@ -1599,3 +1599,186 @@ fn a_tab_group_refuses_a_duplicate_id_and_a_project_that_is_not_open() {
     let text = String::from_utf8_lossy(&refused.stdout);
     assert!(text.contains("INVALID_ARGUMENTS"), "{text}");
 }
+
+/// A delivered file's receipt, read back, and compared against the project.
+///
+/// The export path has written `<output>.snapshot.json` beside every deliverable since
+/// `ca079eed`, and until this verb existed NOTHING could read one — a receipt nobody
+/// can open is not a receipt. The second half is the point: "has this project moved on
+/// since I shipped it" answered in clip ids.
+#[test]
+fn a_receipt_says_what_a_delivered_file_rendered_and_whether_the_project_moved_on() {
+    let directory = AuditScratch::new("receipt");
+    let project = directory.0.join("receipt.orproj");
+    json(&[
+        "project",
+        "create",
+        "--file",
+        project.to_str().unwrap(),
+        "--name",
+        "Receipt fixture",
+        "--json",
+    ]);
+    let media = directory.0.join("tone.wav");
+    write_audit_wav(&media, 1);
+    let added = json(&[
+        "media",
+        "add",
+        "--project",
+        project.to_str().unwrap(),
+        "--source",
+        media.to_str().unwrap(),
+        "--json",
+    ]);
+    let media_id = added["command"]["change_set"]["changes"][0]["item"]["id"]
+        .as_str()
+        .expect("the media item's id")
+        .to_owned();
+    let track = json(&[
+        "timeline",
+        "add-track",
+        "--project",
+        project.to_str().unwrap(),
+        "--kind",
+        "audio",
+        "--json",
+    ]);
+    let track_id = track["track_id"].as_str().unwrap().to_owned();
+    let clip = json(&[
+        "timeline",
+        "insert-clip",
+        "--project",
+        project.to_str().unwrap(),
+        "--track",
+        &track_id,
+        "--media",
+        &media_id,
+        "--at",
+        "0/1",
+        "--source-start",
+        "0/1",
+        "--duration",
+        "1/1",
+        "--json",
+    ]);
+    let clip_id = clip["clip"]["item"]["id"]
+        .as_str()
+        .or_else(|| clip["clip_id"].as_str())
+        .expect("the inserted clip's id")
+        .to_owned();
+
+    // What the export path writes. Produced through `audit` so the lane needs no
+    // encoder, and the FILE is the same one the exporter publishes.
+    let receipt_path = directory.0.join("delivered.mp4.snapshot.json");
+    let receipt = run(&[
+        "project",
+        "audit",
+        "--file",
+        project.to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(receipt.status.success());
+    std::fs::write(&receipt_path, &receipt.stdout).unwrap();
+
+    let read = json(&[
+        "project",
+        "receipt",
+        "--sidecar",
+        receipt_path.to_str().unwrap(),
+        "--project",
+        project.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(read["clips"], 1);
+    assert_eq!(
+        read["comparison"]["matches"], true,
+        "a receipt read against the project that wrote it must agree"
+    );
+
+    // Move one clip and ask again.
+    let changed = run(&[
+        "timeline",
+        "set-clip-audio",
+        "--project",
+        project.to_str().unwrap(),
+        "--clip",
+        &clip_id,
+        "--noise-reduction-db",
+        "12",
+        "--json",
+    ]);
+    assert!(
+        changed.status.success(),
+        "the edit must apply: {}",
+        String::from_utf8_lossy(&changed.stdout)
+    );
+    let after = json(&[
+        "project",
+        "receipt",
+        "--sidecar",
+        receipt_path.to_str().unwrap(),
+        "--project",
+        project.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(after["comparison"]["matches"], false);
+    let differences = after["comparison"]["differences"].as_array().unwrap();
+    assert_eq!(differences.len(), 1);
+    // Named, not counted: "the output looks different" is not actionable, while
+    // "clip e9d5… at track 0 clip 0" is.
+    assert_eq!(differences[0]["clip_id"], clip_id.as_str());
+    assert_eq!(differences[0]["kind"], "settings");
+}
+
+/// A receipt from another project is refused rather than compared.
+///
+/// `differences()` returns an empty list when the project ids disagree — it has to,
+/// since two different projects share no clips — so a comparison that did not check
+/// the id first would report agreement between two files that have nothing to do with
+/// each other. That is the failure this lane exists for.
+#[test]
+fn a_receipt_from_another_project_is_refused_rather_than_read_as_agreement() {
+    let directory = AuditScratch::new("receipt-mismatch");
+    let first = directory.0.join("first.orproj");
+    let second = directory.0.join("second.orproj");
+    for (path, name) in [(&first, "First"), (&second, "Second")] {
+        json(&[
+            "project",
+            "create",
+            "--file",
+            path.to_str().unwrap(),
+            "--name",
+            name,
+            "--json",
+        ]);
+    }
+    let receipt_path = directory.0.join("first.snapshot.json");
+    let receipt = run(&[
+        "project",
+        "audit",
+        "--file",
+        first.to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(receipt.status.success());
+    std::fs::write(&receipt_path, &receipt.stdout).unwrap();
+
+    let refused = run(&[
+        "project",
+        "receipt",
+        "--sidecar",
+        receipt_path.to_str().unwrap(),
+        "--project",
+        second.to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(
+        !refused.status.success(),
+        "a receipt for another project must be refused, not reported as a match"
+    );
+    let text = String::from_utf8_lossy(&refused.stdout);
+    assert!(
+        text.contains("this receipt was written for project"),
+        "{text}"
+    );
+}

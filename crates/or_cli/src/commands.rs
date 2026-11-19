@@ -434,6 +434,12 @@ fn run_project(args: &[OsString], json: bool) -> Result<String, CliError> {
             let baseline = options.value("--baseline").map(PathBuf::from);
             headless_audit(&path, baseline.as_deref(), json)
         }
+        "receipt" => {
+            let options = Options::parse(&args[1..], &["--sidecar", "--project"], &[], json)?;
+            let sidecar = required_path(&options, "--sidecar", json)?;
+            let project = options.optional_path("--project");
+            headless_receipt(&sidecar, project.as_deref(), json)
+        }
         "summary" => {
             let options = Options::parse(&args[1..], &["--file", "--attach"], &[], json)?;
             let (path, attached) = project_path(&options, json)?;
@@ -8993,6 +8999,92 @@ fn headless_create(path: &Path, name: String, json: bool) -> Result<String, CliE
     }
     ProjectFileSession::create_new(path, name).map_err(|error| CliError::file(error, json))?;
     headless_summary(path, json)
+}
+
+/// What a DELIVERED file was rendered with, and whether the project still agrees.
+///
+/// The export path writes `<output>.snapshot.json` beside every file it delivers, and
+/// until this verb existed nothing could read one: a receipt nobody can open is not a
+/// receipt. With `--project` it answers the question a re-delivery asks — "has this
+/// project moved on since the file I shipped" — in clip ids rather than in "the output
+/// looks different".
+fn headless_receipt(
+    sidecar: &Path,
+    project: Option<&Path>,
+    json: bool,
+) -> Result<String, CliError> {
+    let text = std::fs::read_to_string(sidecar).map_err(|error| CliError::io(error, json))?;
+    let receipt: or_core::RenderSnapshot = serde_json::from_str(&text).map_err(|error| {
+        CliError::usage(json, format!("the receipt could not be read: {error}"))
+    })?;
+
+    let comparison = match project {
+        None => None,
+        Some(project) => {
+            let session =
+                ProjectFileSession::open(project).map_err(|error| CliError::file(error, json))?;
+            let current = or_core::RenderSnapshot::of(session.session().project());
+            // A receipt from ANOTHER project compares as "no differences" if the ids
+            // are not checked first, which reads as agreement between two files that
+            // have nothing to do with each other.
+            if current.project != receipt.project {
+                return Err(CliError::usage(
+                    json,
+                    format!(
+                        "this receipt was written for project {}, not {}",
+                        receipt.project, current.project
+                    ),
+                ));
+            }
+            Some(current.differences(&receipt))
+        }
+    };
+
+    if json {
+        let mut payload = json!({
+            "schema_version": receipt.schema_version,
+            "project": receipt.project,
+            "clips": receipt.clips.len(),
+            "digest": receipt.digest,
+        });
+        if let Some(differences) = &comparison {
+            payload["comparison"] = json!({
+                "matches": differences.is_empty(),
+                "differences": differences,
+            });
+        }
+        return Ok(json_string(payload));
+    }
+
+    let mut lines = vec![
+        format!("Receipt for project {}", receipt.project),
+        format!(
+            "{} clip(s) resolved to {} when this file was delivered",
+            receipt.clips.len(),
+            receipt.digest
+        ),
+    ];
+    match &comparison {
+        None => lines.push(
+            "pass --project PROJECT.orproj to see whether the project still agrees".to_owned(),
+        ),
+        Some(differences) if differences.is_empty() => {
+            lines.push("this project would render the same settings as the receipt".to_owned());
+        }
+        Some(differences) => {
+            lines.push(format!(
+                "{} clip(s) have moved since delivery:",
+                differences.len()
+            ));
+            for difference in differences {
+                lines.push(format!(
+                    "  {} ({}) at track {} clip {}",
+                    difference.clip_id, difference.kind, difference.track, difference.clip
+                ));
+            }
+        }
+    }
+    Ok(lines.join("\n"))
 }
 
 /// What this project would render, and whether that moved.

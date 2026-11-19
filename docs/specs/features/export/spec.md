@@ -126,6 +126,14 @@ rendering.
   FFmpeg configure flags, encoder actually opened, and whether the process ran in
   an interactive desktop session. A row that cannot state these MUST NOT be used
   to claim a regression or an improvement.
+- **R20** A delivered file's receipt MUST be readable without writing code:
+  `or project receipt --sidecar PATH` reports the project, the clip count and the
+  digest the file was rendered with, and with `--project` reports whether the project
+  would now render differently, naming the clips that moved rather than saying the
+  output "looks different". A receipt naming ANOTHER project MUST be refused by id
+  rather than compared: the snapshot comparison returns an empty difference list when
+  two project ids disagree, since they share no clips, and reporting that empty list as
+  agreement is a false statement about two unrelated files.
 
 ## Data model and invariants
 
@@ -256,6 +264,7 @@ rendering.
 | AC8 | `crates/or_ipc/tests/live_host.rs::export_job_requests_share_the_live_application_and_ipc_route_without_mutation` | integration |
 | R5a | `crates/or_app_bridge/src/preview.rs` refuses a sequence with no rate (`SEQUENCE_FRAME_RATE_REQUIRED`, `transport_error`); the assembled-production run in [2026-11-15 production workflow](../../../evidence/2026-11-15/production-workflow-end-to-end.md) proves the positive path after `timeline set-frame-rate` and `timeline set-canvas` | unit + measurement |
 | R15 | `crates/or_app_bridge/src/preview.rs::direct_frame_requires_an_identity_full_size_uncomposited_video` (an animated clip is refused by the direct path even when its static values are the identity), `::an_animated_title_paints_the_whole_layer_instead_of_its_rest_pose` (a title whose keyframes move it is not scissored to its rest-pose ink rectangle), `::a_rotated_source_exports_through_the_nv12_path` (a display-rotated clip exports through the NV12-requesting path, where the decoder returns packed frames) | unit |
+| R20 | `crates/or_cli/tests/commands.rs::{a_receipt_says_what_a_delivered_file_rendered_and_whether_the_project_moved_on, a_receipt_from_another_project_is_refused_rather_than_read_as_agreement}` — a real project, the sidecar written and read back, one clip moved, and the same receipt offered to a different project. **Proven red** by deleting the project-id check: `a receipt for another project must be refused, not reported as a match` | cli |
 | AC9 | `crates/or_render/tests/preview_export_parity.rs::preview_rgba_and_export_nv12_agree_on_one_composition` | integration |
 | AC10 | `crates/or_media/src/encoder.rs` prep-pipeline tests; decoded-hash tables in [2026-11-11-webm-writer.md](../../../reference/performance/2026-11-11-webm-writer.md) | unit + measurement |
 | AC1, AC4 end to end | `scripts/ui_scenarios/export-encode.json`, `export-text.json`, `export-formats.json` | journey |
