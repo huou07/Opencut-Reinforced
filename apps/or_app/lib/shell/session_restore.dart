@@ -22,6 +22,7 @@ class RememberedTab {
     this.selectedTrackId,
     this.scrollPixels = 0,
     this.zoomPerMille = 0,
+    this.groupId,
   });
 
   final String projectId;
@@ -33,6 +34,9 @@ class RememberedTab {
   final String? selectedTrackId;
   final int scrollPixels;
   final int zoomPerMille;
+
+  /// The group this tab was put in, when it was in one.
+  final String? groupId;
 
   /// The playhead as a rational time, or null when it is absent or unreadable.
   ProjectRationalTime? get playheadTime {
@@ -73,12 +77,34 @@ class RememberedTab {
   );
 }
 
+/// One remembered tab group.
+///
+/// A group is a label on a tab, not a container, so this carries no list of members:
+/// the members are the tabs whose [RememberedTab.groupId] names it. That is what makes
+/// deleting a group unable to lose a tab.
+class RememberedGroup {
+  const RememberedGroup({
+    required this.id,
+    required this.name,
+    this.collapsed = false,
+  });
+
+  final String id;
+  final String name;
+  final bool collapsed;
+}
+
 /// What the window remembered: its tabs in order, and which one was in front.
 class RememberedSession {
-  const RememberedSession({this.tabs = const [], this.activeProjectId});
+  const RememberedSession({
+    this.tabs = const [],
+    this.activeProjectId,
+    this.groups = const [],
+  });
 
   final List<RememberedTab> tabs;
   final String? activeProjectId;
+  final List<RememberedGroup> groups;
 
   static const RememberedSession empty = RememberedSession();
 
@@ -129,11 +155,20 @@ class PersistentSessionStore implements SessionStore {
               selectedTrackId: tab.selectedTrackId,
               scrollPixels: tab.scrollPixels,
               zoomPerMille: tab.zoomPerMille,
+              groupId: tab.groupId.isEmpty ? null : tab.groupId,
             ),
         ],
         activeProjectId: remembered.activeProjectId.isEmpty
             ? null
             : remembered.activeProjectId,
+        groups: [
+          for (final group in remembered.groups)
+            RememberedGroup(
+              id: group.id,
+              name: group.name,
+              collapsed: group.collapsed,
+            ),
+        ],
       );
     } catch (_) {
       // A tab list is a convenience, never a source of truth: a broken one costs a
@@ -158,9 +193,18 @@ class PersistentSessionStore implements SessionStore {
               selectedTrackId: tab.selectedTrackId,
               scrollPixels: tab.scrollPixels,
               zoomPerMille: tab.zoomPerMille,
+              groupId: tab.groupId ?? '',
             ),
         ],
         activeProjectId: session.activeProjectId ?? '',
+        groups: [
+          for (final group in session.groups)
+            rust.RememberedGroup(
+              id: group.id,
+              name: group.name,
+              collapsed: group.collapsed,
+            ),
+        ],
       );
     } catch (_) {
       // A window that cannot write its tab list must still close cleanly, and a
@@ -240,8 +284,24 @@ RememberedSession rememberedFrom(
   for (final tab in tabs.tabs) {
     final id = projectIdFor(tab.path);
     if (id == null || id.isEmpty) continue;
-    remembered.add(RememberedTab(projectId: id, path: tab.path));
+    remembered.add(
+      RememberedTab(projectId: id, path: tab.path, groupId: tab.groupId),
+    );
     if (tab.id == tabs.activeId) activeProjectId = id;
   }
-  return RememberedSession(tabs: remembered, activeProjectId: activeProjectId);
+  return RememberedSession(
+    tabs: remembered,
+    activeProjectId: activeProjectId,
+    // Only the groups some remembered tab still names: a group whose tabs were all
+    // skipped (a project moved away) would come back as an empty heading.
+    groups: [
+      for (final group in tabs.groups)
+        if (remembered.any((tab) => tab.groupId == group.id))
+          RememberedGroup(
+            id: group.id,
+            name: group.name,
+            collapsed: group.collapsed,
+          ),
+    ],
+  );
 }

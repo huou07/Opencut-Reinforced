@@ -26,6 +26,16 @@ pub struct RememberedTab {
     pub selected_track_id: Option<String>,
     pub scroll_pixels: i64,
     pub zoom_per_mille: i64,
+    /// The group this tab was put in, or empty when it was not.
+    pub group_id: String,
+}
+
+/// One remembered tab group.
+#[derive(Clone, Debug)]
+pub struct RememberedGroup {
+    pub id: String,
+    pub name: String,
+    pub collapsed: bool,
 }
 
 /// What the window remembered: the tabs, in order, and which one was in front.
@@ -35,6 +45,8 @@ pub struct RememberedSession {
     pub tabs: Vec<RememberedTab>,
     /// The project id of the tab that was in front, or empty when none was.
     pub active_project_id: String,
+    /// The groups, in the order they were made.
+    pub groups: Vec<RememberedGroup>,
 }
 
 /// Reads the session file, reporting a broken one rather than silently starting over.
@@ -60,6 +72,16 @@ pub fn load_workspace_session(path: String) -> Result<RememberedSession, Project
                 selected_track_id: tab.view.selected_track.clone(),
                 scroll_pixels: tab.view.scroll_pixels,
                 zoom_per_mille: tab.view.zoom_per_mille,
+                group_id: tab.group.clone().unwrap_or_default(),
+            })
+            .collect(),
+        groups: session
+            .groups
+            .iter()
+            .map(|group| RememberedGroup {
+                id: group.id.clone(),
+                name: group.name.clone(),
+                collapsed: group.collapsed,
             })
             .collect(),
         active_project_id: session
@@ -78,8 +100,16 @@ pub fn save_workspace_session(
     path: String,
     tabs: Vec<RememberedTab>,
     active_project_id: String,
+    groups: Vec<RememberedGroup>,
 ) -> Result<(), ProjectBridgeError> {
     let mut session = or_core::WorkspaceSession::new();
+    // Groups first: a tab names one, and the model refuses a tab naming a group that is
+    // not there, so the reverse order would refuse every grouped tab.
+    for group in &groups {
+        session
+            .restore_group(&group.id, &group.name, group.collapsed)
+            .map_err(session_error)?;
+    }
     for tab in &tabs {
         let project =
             tab.project_id
@@ -93,6 +123,11 @@ pub fn save_workspace_session(
             .map_err(session_error)?;
         if let Some(view) = tab_view(tab)? {
             session.set_view(project, view).map_err(session_error)?;
+        }
+        if !tab.group_id.is_empty() {
+            session
+                .assign_group(project, Some(tab.group_id.as_str()))
+                .map_err(session_error)?;
         }
     }
     if !active_project_id.is_empty() {
@@ -189,6 +224,7 @@ mod tests {
             selected_track_id: None,
             scroll_pixels: 0,
             zoom_per_mille: 0,
+            group_id: String::new(),
         }
     }
 
@@ -202,6 +238,7 @@ mod tests {
             path.to_string_lossy().into_owned(),
             vec![tab(first, "/one.orproj"), tab(second, "/two.orproj")],
             second.to_string(),
+            vec![],
         )
         .expect("the session must save");
         let loaded = load_workspace_session(path.to_string_lossy().into_owned())
@@ -225,6 +262,7 @@ mod tests {
             path.to_string_lossy().into_owned(),
             vec![remembered],
             project.to_string(),
+            vec![],
         )
         .expect("the session must save");
         let loaded = load_workspace_session(path.to_string_lossy().into_owned())
@@ -243,6 +281,7 @@ mod tests {
             path.to_string_lossy().into_owned(),
             vec![tab(project, "/plain.orproj")],
             project.to_string(),
+            vec![],
         )
         .expect("the session must save");
         let text = std::fs::read_to_string(&path).expect("the file must exist");
@@ -284,6 +323,7 @@ mod tests {
             path.to_string_lossy().into_owned(),
             vec![remembered],
             project.to_string(),
+            vec![],
         )
         .expect_err("a malformed playhead must be refused");
         assert_eq!(error.code, "INVALID_PLAYHEAD");
@@ -305,6 +345,7 @@ mod tests {
             path.to_string_lossy().into_owned(),
             vec![tab(open, "/open.orproj")],
             closed.to_string(),
+            vec![],
         )
         .expect("a stale active id is not a save failure");
         let loaded = load_workspace_session(path.to_string_lossy().into_owned())
@@ -314,6 +355,132 @@ mod tests {
             loaded.active_project_id,
             open.to_string(),
             "the active tab must be a tab the session actually holds"
+        );
+    }
+}
+
+#[cfg(test)]
+mod group_bridge_tests {
+    use super::*;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let directory = std::env::temp_dir().join(format!(
+            "or-bridge-groups-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&directory).expect("a scratch directory");
+        directory.join(or_core::SESSION_FILE_NAME)
+    }
+
+    fn tab_with(project: or_core::ProjectId, group: &str) -> RememberedTab {
+        RememberedTab {
+            project_id: project.to_string(),
+            path: format!("/{}.orproj", project),
+            playhead: String::new(),
+            selected_clip_id: None,
+            selected_track_id: None,
+            scroll_pixels: 0,
+            zoom_per_mille: 0,
+            group_id: group.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_group_and_the_tab_that_joined_it_survive_a_save_and_a_load() {
+        let path = scratch("roundtrip");
+        let first = or_core::ProjectId::generate();
+        let second = or_core::ProjectId::generate();
+        save_workspace_session(
+            path.to_string_lossy().into_owned(),
+            vec![tab_with(first, "g-1"), tab_with(second, "")],
+            first.to_string(),
+            vec![RememberedGroup {
+                id: "g-1".to_owned(),
+                name: "Episode 01".to_owned(),
+                collapsed: true,
+            }],
+        )
+        .expect("the session must save");
+        let loaded = load_workspace_session(path.to_string_lossy().into_owned())
+            .expect("the session must load");
+        assert_eq!(loaded.groups.len(), 1);
+        assert_eq!(loaded.groups[0].name, "Episode 01");
+        assert!(
+            loaded.groups[0].collapsed,
+            "a collapsed group must come back collapsed, or tidying the strip is undone \
+             by every relaunch"
+        );
+        assert_eq!(loaded.tabs[0].group_id, "g-1");
+        assert_eq!(
+            loaded.tabs[1].group_id, "",
+            "an ungrouped tab must stay ungrouped"
+        );
+    }
+
+    #[test]
+    fn a_saved_group_keeps_its_id_so_the_shell_can_find_it_again() {
+        let path = scratch("identity");
+        let project = or_core::ProjectId::generate();
+        save_workspace_session(
+            path.to_string_lossy().into_owned(),
+            vec![tab_with(project, "g-kept")],
+            project.to_string(),
+            vec![RememberedGroup {
+                id: "g-kept".to_owned(),
+                name: "Series".to_owned(),
+                collapsed: false,
+            }],
+        )
+        .expect("the session must save");
+        let loaded = load_workspace_session(path.to_string_lossy().into_owned())
+            .expect("the session must load");
+        // The save path rebuilds through the model. Minting a fresh id here would make
+        // every write replace the group with a different group.
+        assert_eq!(loaded.groups[0].id, "g-kept");
+        assert_eq!(loaded.tabs[0].group_id, "g-kept");
+    }
+
+    #[test]
+    fn a_tab_naming_a_group_that_was_not_saved_is_refused() {
+        let path = scratch("dangling");
+        let project = or_core::ProjectId::generate();
+        // The order matters: groups are restored before tabs, so this reaches the model's
+        // own refusal rather than being repaired silently.
+        let error = save_workspace_session(
+            path.to_string_lossy().into_owned(),
+            vec![tab_with(project, "g-missing")],
+            project.to_string(),
+            vec![],
+        )
+        .expect_err("a tab in a group that is not saved must be refused");
+        assert_eq!(error.code, "SESSION_UNREADABLE");
+    }
+
+    #[test]
+    fn a_session_with_no_groups_writes_no_groups_key() {
+        let path = scratch("nokeys");
+        let project = or_core::ProjectId::generate();
+        save_workspace_session(
+            path.to_string_lossy().into_owned(),
+            vec![tab_with(project, "")],
+            project.to_string(),
+            vec![],
+        )
+        .expect("the session must save");
+        let text = std::fs::read_to_string(&path).expect("the file must exist");
+        // An older build refuses a key it did not write, so writing an empty list would
+        // make every pre-group build fail to open this file.
+        assert!(
+            !text.contains("groups"),
+            "an empty group list must not be written: {text}"
+        );
+        assert!(
+            !text.contains("group_id") && !text.contains("\"group\""),
+            "an ungrouped tab must not carry a group key: {text}"
         );
     }
 }

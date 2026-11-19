@@ -440,7 +440,8 @@ class _AppShellState extends State<AppShell> {
     final tree = _workspaceTree;
     if (tree == null) return;
     final separator = Platform.pathSeparator;
-    final path = '${tree.root}$separator${item.path.replaceAll('/', separator)}';
+    final path =
+        '${tree.root}$separator${item.path.replaceAll('/', separator)}';
     if (path == _activeProjectPath) {
       _select(AppDestination.editorPreview);
       return;
@@ -460,6 +461,25 @@ class _AppShellState extends State<AppShell> {
     }
     _sessionRestored = true;
     if (!mounted || remembered.isEmpty) return;
+    // The groups come back FIRST, before the tabs that name them: a tab is drawn as
+    // grouped only when its group exists, so restoring them the other way round would
+    // draw a flat strip that becomes grouped on the next mutation.
+    if (remembered.groups.isNotEmpty) {
+      setState(() {
+        _tabs = ProjectTabs(
+          tabs: _tabs.tabs,
+          activeId: _tabs.activeId,
+          groups: [
+            for (final group in remembered.groups)
+              ProjectTabGroup(
+                id: group.id,
+                name: group.name,
+                collapsed: group.collapsed,
+              ),
+          ],
+        );
+      });
+    }
     for (final tab in remembered.tabs) {
       // A path that no longer opens is skipped with a notice rather than aborting
       // the restore: one moved project must not cost the other tabs.
@@ -469,7 +489,12 @@ class _AppShellState extends State<AppShell> {
         _projectIdsByPath[tab.path] = tab.projectId;
         setState(() {
           _tabs = _tabs.open(
-            ProjectTab(id: tab.path, path: tab.path, session: session),
+            ProjectTab(
+              id: tab.path,
+              path: tab.path,
+              session: session,
+              groupId: tab.groupId,
+            ),
           );
         });
       } catch (_) {
@@ -1061,8 +1086,28 @@ class _AppShellState extends State<AppShell> {
                             tabs: _tabs,
                             onActivate: _activateTab,
                             onClose: _closeTab,
+                            // The destination is a slot among TABS: a collapsed group
+                            // hides rows, and the model translates the visible order
+                            // back onto the full one.
                             onMove: (id, to) => setState(() {
-                              _tabs = _tabs.move(id, to);
+                              _tabs = _tabs.moveWithinVisible(id, to);
+                            }),
+                            onToggleGroup: (groupId, collapsed) => setState(() {
+                              _tabs = _tabs.setGroupCollapsed(
+                                groupId,
+                                collapsed,
+                              );
+                            }),
+                            // Deleting a group must not close a tab: unsaved work in
+                            // a project is not what the person asked to discard.
+                            onDeleteGroup: (groupId) => setState(() {
+                              _tabs = _tabs.deleteGroup(groupId);
+                            }),
+                            onCreateGroup: _tabs.tabs.isEmpty
+                                ? null
+                                : () => _createTabGroup(),
+                            onAssignGroup: (tabId, groupId) => setState(() {
+                              _tabs = _tabs.assignGroup(tabId, groupId);
                             }),
                           ),
                         AppTopBar(
@@ -4912,30 +4957,27 @@ class _AppShellState extends State<AppShell> {
     ProjectAudioBus? created;
     final trimmed = name.trim();
     if (trimmed.isEmpty) return null;
-    await _runProjectActionAtSnapshot(
-      expected,
-      (session, current) async {
-        final result = await widget.projectGateway.addTimelineBus(
-          session,
-          current,
+    await _runProjectActionAtSnapshot(expected, (session, current) async {
+      final result = await widget.projectGateway.addTimelineBus(
+        session,
+        current,
+        name: trimmed,
+        roomDecayMilliseconds: 900,
+        roomMixHundredths: 2500,
+      );
+      if (result.succeeded) {
+        created = ProjectAudioBus(
+          id: result.busId,
           name: trimmed,
-          roomDecayMilliseconds: 900,
-          roomMixHundredths: 2500,
+          summary: 'room 0.9s at 25%',
         );
-        if (result.succeeded) {
-          created = ProjectAudioBus(
-            id: result.busId,
-            name: trimmed,
-            summary: 'room 0.9s at 25%',
-          );
-        }
-        return ProjectActionResult(
-          succeeded: result.succeeded,
-          errorCode: result.errorCode,
-          message: result.message,
-        );
-      },
-    );
+      }
+      return ProjectActionResult(
+        succeeded: result.succeeded,
+        errorCode: result.errorCode,
+        message: result.message,
+      );
+    });
     return created;
   }
 
@@ -6792,6 +6834,31 @@ class _AppShellState extends State<AppShell> {
 
   /// Closes one tab, asking about its own unsaved changes rather than the active
   /// project's.
+  /// Makes a group and puts the tab in front into it.
+  ///
+  /// The tab in front goes in immediately: a group created next to the tabs it was
+  /// made for, holding nothing, is a heading the person then has to fill by hand.
+  /// The name is asked for rather than generated, because a group called "Group 1"
+  /// is a label that says nothing about which projects belong in it.
+  Future<void> _createTabGroup() async {
+    final active = _tabs.activeId;
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => const _TabGroupNameDialog(),
+    );
+    if (!mounted || name == null || name.trim().isEmpty) return;
+    setState(() {
+      final before = _tabs.groups.map((group) => group.id).toSet();
+      _tabs = _tabs.createGroup(name);
+      final created = _tabs.groups
+          .where((group) => !before.contains(group.id))
+          .firstOrNull;
+      if (created != null && active != null) {
+        _tabs = _tabs.assignGroup(active, created.id);
+      }
+    });
+  }
+
   Future<void> _closeTab(String id) async {
     final tab = _tabs.tabFor(id);
     if (tab == null) return;
@@ -7374,6 +7441,66 @@ WorkspaceProjectItem workspaceItemOf(rust.WorkspaceProjectRecord project) =>
       path: project.path,
       name: WorkspaceProjectItem.fileName(project.path),
       parentId: project.forkedFrom.isEmpty ? null : project.forkedFrom,
-      forkedAtRevision:
-          project.forkedAtRevision.isEmpty ? null : project.forkedAtRevision,
+      forkedAtRevision: project.forkedAtRevision.isEmpty
+          ? null
+          : project.forkedAtRevision,
     );
+
+/// Asks for a group's name.
+class _TabGroupNameDialog extends StatefulWidget {
+  const _TabGroupNameDialog();
+
+  @override
+  State<_TabGroupNameDialog> createState() => _TabGroupNameDialogState();
+}
+
+class _TabGroupNameDialogState extends State<_TabGroupNameDialog> {
+  final TextEditingController _name = TextEditingController();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final text = _name.text.trim();
+    if (text.isEmpty) return;
+    Navigator.of(context).pop(text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Name the group'),
+      content: TextField(
+        key: const ValueKey('tab-group-name'),
+        controller: _name,
+        autofocus: true,
+        decoration: const InputDecoration(
+          labelText: 'Group',
+          hintText: 'Episode 01',
+        ),
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('tab-group-cancel'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        // Disabled rather than creating an unnamed group: a heading with no name
+        // cannot be found later, and the model refuses it anyway. A button that is
+        // enabled and then does nothing is worse than one that says why it cannot.
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _name,
+          builder: (context, value, child) => FilledButton(
+            key: const ValueKey('tab-group-create'),
+            onPressed: value.text.trim().isEmpty ? null : _submit,
+            child: const Text('Create'),
+          ),
+        ),
+      ],
+    );
+  }
+}

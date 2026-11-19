@@ -6978,6 +6978,9 @@ fn wire__crate__api__workspace_session__save_workspace_session_impl(
             let api_tabs =
                 <Vec<crate::api::workspace_session::RememberedTab>>::sse_decode(&mut deserializer);
             let api_active_project_id = <String>::sse_decode(&mut deserializer);
+            let api_groups = <Vec<crate::api::workspace_session::RememberedGroup>>::sse_decode(
+                &mut deserializer,
+            );
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::views::ProjectBridgeError>((move || {
@@ -6985,6 +6988,7 @@ fn wire__crate__api__workspace_session__save_workspace_session_impl(
                         api_path,
                         api_tabs,
                         api_active_project_id,
+                        api_groups,
                     )?;
                     std::result::Result::Ok(output_ok)
                 })(
@@ -8042,6 +8046,18 @@ impl SseDecode for Vec<(String, String)> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<(String, String)>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::workspace_session::RememberedGroup> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::workspace_session::RememberedGroup>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -10073,15 +10089,32 @@ impl SseDecode for crate::api::views::RecoveryInspectionView {
     }
 }
 
+impl SseDecode for crate::api::workspace_session::RememberedGroup {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_collapsed = <bool>::sse_decode(deserializer);
+        return crate::api::workspace_session::RememberedGroup {
+            id: var_id,
+            name: var_name,
+            collapsed: var_collapsed,
+        };
+    }
+}
+
 impl SseDecode for crate::api::workspace_session::RememberedSession {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_tabs =
             <Vec<crate::api::workspace_session::RememberedTab>>::sse_decode(deserializer);
         let mut var_activeProjectId = <String>::sse_decode(deserializer);
+        let mut var_groups =
+            <Vec<crate::api::workspace_session::RememberedGroup>>::sse_decode(deserializer);
         return crate::api::workspace_session::RememberedSession {
             tabs: var_tabs,
             active_project_id: var_activeProjectId,
+            groups: var_groups,
         };
     }
 }
@@ -10096,6 +10129,7 @@ impl SseDecode for crate::api::workspace_session::RememberedTab {
         let mut var_selectedTrackId = <Option<String>>::sse_decode(deserializer);
         let mut var_scrollPixels = <i64>::sse_decode(deserializer);
         let mut var_zoomPerMille = <i64>::sse_decode(deserializer);
+        let mut var_groupId = <String>::sse_decode(deserializer);
         return crate::api::workspace_session::RememberedTab {
             project_id: var_projectId,
             path: var_path,
@@ -10104,6 +10138,7 @@ impl SseDecode for crate::api::workspace_session::RememberedTab {
             selected_track_id: var_selectedTrackId,
             scroll_pixels: var_scrollPixels,
             zoom_per_mille: var_zoomPerMille,
+            group_id: var_groupId,
         };
     }
 }
@@ -13436,11 +13471,34 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::views::RecoveryInspectionView
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::workspace_session::RememberedGroup {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
+            self.collapsed.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::workspace_session::RememberedGroup
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::workspace_session::RememberedGroup>
+    for crate::api::workspace_session::RememberedGroup
+{
+    fn into_into_dart(self) -> crate::api::workspace_session::RememberedGroup {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::workspace_session::RememberedSession {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.tabs.into_into_dart().into_dart(),
             self.active_project_id.into_into_dart().into_dart(),
+            self.groups.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -13467,6 +13525,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::workspace_session::Remembered
             self.selected_track_id.into_into_dart().into_dart(),
             self.scroll_pixels.into_into_dart().into_dart(),
             self.zoom_per_mille.into_into_dart().into_dart(),
+            self.group_id.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -14439,6 +14498,16 @@ impl SseEncode for Vec<(String, String)> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <(String, String)>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::workspace_session::RememberedGroup> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::workspace_session::RememberedGroup>::sse_encode(item, serializer);
         }
     }
 }
@@ -15759,11 +15828,21 @@ impl SseEncode for crate::api::views::RecoveryInspectionView {
     }
 }
 
+impl SseEncode for crate::api::workspace_session::RememberedGroup {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.name, serializer);
+        <bool>::sse_encode(self.collapsed, serializer);
+    }
+}
+
 impl SseEncode for crate::api::workspace_session::RememberedSession {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Vec<crate::api::workspace_session::RememberedTab>>::sse_encode(self.tabs, serializer);
         <String>::sse_encode(self.active_project_id, serializer);
+        <Vec<crate::api::workspace_session::RememberedGroup>>::sse_encode(self.groups, serializer);
     }
 }
 
@@ -15777,6 +15856,7 @@ impl SseEncode for crate::api::workspace_session::RememberedTab {
         <Option<String>>::sse_encode(self.selected_track_id, serializer);
         <i64>::sse_encode(self.scroll_pixels, serializer);
         <i64>::sse_encode(self.zoom_per_mille, serializer);
+        <String>::sse_encode(self.group_id, serializer);
     }
 }
 

@@ -8354,11 +8354,12 @@ fn run_workspace(args: &[OsString], json: bool) -> Result<String, CliError> {
             }
         }
         "group" => run_workspace_group(&args[1..], json),
+        "session" => run_workspace_session(&args[1..], json),
         "add" => run_workspace_add(&args[1..], json),
         "fork" => run_workspace_fork(&args[1..], json),
         _ => Err(CliError::usage(
             json,
-            "unknown workspace action; expected inspect, scan, group, add or fork",
+            "unknown workspace action; expected inspect, scan, group, add, fork or session",
         )),
     }
 }
@@ -8394,6 +8395,250 @@ fn workspace_for_write(
         .unwrap_or("Workspace")
         .to_owned();
     Ok(or_core::Workspace::new(name))
+}
+
+/// The window's remembered tab row, read and edited without a GUI.
+///
+/// The groups existed only behind the strip's own controls, which is the gap this
+/// mission keeps closing: a capability an agent cannot reach is not a capability. The
+/// verbs here operate on the SESSION file, not on the workspace manifest — what is
+/// open is machine-local state, and a group of tabs is part of that.
+fn run_workspace_session(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let Some(action) = args.first().and_then(|value| value.to_str()) else {
+        return Err(CliError::usage(
+            json,
+            "expected workspace session show, group-create, group-rename, group-delete, \
+             group-assign, or group-collapse",
+        ));
+    };
+    match action {
+        "show" => {
+            let options = Options::parse(&args[1..], &["--file"], &[], json)?;
+            let path = required_path(&options, "--file", json)?;
+            let session = or_core::load_session(&path).map_err(|error| {
+                CliError::usage(json, format!("the session could not be read: {error}"))
+            })?;
+            if json {
+                Ok(serde_json::to_string(&json!({
+                    "tab_count": session.tabs.len(),
+                    "group_count": session.groups.len(),
+                    "active": session.active.map(|id| id.to_string()),
+                    "tabs": session
+                        .tabs
+                        .iter()
+                        .map(|tab| json!({
+                            "project_id": tab.project.to_string(),
+                            "path": tab.path,
+                            "group": tab.group,
+                        }))
+                        .collect::<Vec<_>>(),
+                    "groups": session
+                        .groups
+                        .iter()
+                        .map(|group| json!({
+                            "id": group.id,
+                            "name": group.name,
+                            "collapsed": group.collapsed,
+                            "tabs": session
+                                .tabs
+                                .iter()
+                                .filter(|tab| tab.group.as_deref() == Some(group.id.as_str()))
+                                .count(),
+                        }))
+                        .collect::<Vec<_>>(),
+                }))
+                .expect("a session summary is serializable"))
+            } else if session.tabs.is_empty() {
+                Ok("No tabs are remembered".to_owned())
+            } else {
+                let mut lines = vec![format!("{} tab(s)", session.tabs.len())];
+                for group in &session.groups {
+                    let count = session
+                        .tabs
+                        .iter()
+                        .filter(|tab| tab.group.as_deref() == Some(group.id.as_str()))
+                        .count();
+                    lines.push(format!(
+                        "Group {} ({}): {} tab(s){}",
+                        group.name,
+                        group.id,
+                        count,
+                        if group.collapsed { ", collapsed" } else { "" }
+                    ));
+                }
+                for tab in &session.tabs {
+                    let active = session.active == Some(tab.project);
+                    lines.push(format!(
+                        "{}{}  {}{}",
+                        if active { "* " } else { "  " },
+                        tab.project,
+                        tab.path,
+                        match &tab.group {
+                            Some(id) => format!("  [group {id}]"),
+                            None => String::new(),
+                        }
+                    ));
+                }
+                Ok(lines.join("\n"))
+            }
+        }
+        "group-create" => {
+            let options = Options::parse(&args[1..], &["--file", "--name"], &[], json)?;
+            let path = required_path(&options, "--file", json)?;
+            let name = required_name(&options, "--name", json)?;
+            let mut session = or_core::load_session(&path).map_err(|error| {
+                CliError::usage(json, format!("the session could not be read: {error}"))
+            })?;
+            let id = session.create_group(&name).map_err(|error| {
+                CliError::usage(json, format!("the group was refused: {error}"))
+            })?;
+            or_core::save_session(&path, &session).map_err(|error| {
+                CliError::usage(json, format!("the session could not be written: {error}"))
+            })?;
+            if json {
+                Ok(
+                    serde_json::to_string(&json!({"created": "group", "id": id, "name": name}))
+                        .expect("a created group is serializable"),
+                )
+            } else {
+                Ok(format!("Created group {name} ({id})"))
+            }
+        }
+        "group-rename" => {
+            let options = Options::parse(&args[1..], &["--file", "--id", "--name"], &[], json)?;
+            let path = required_path(&options, "--file", json)?;
+            let id = required_name(&options, "--id", json)?;
+            let name = required_name(&options, "--name", json)?;
+            let mut session = or_core::load_session(&path).map_err(|error| {
+                CliError::usage(json, format!("the session could not be read: {error}"))
+            })?;
+            session.rename_group(&id, &name).map_err(|error| {
+                CliError::usage(json, format!("the group was refused: {error}"))
+            })?;
+            or_core::save_session(&path, &session).map_err(|error| {
+                CliError::usage(json, format!("the session could not be written: {error}"))
+            })?;
+            if json {
+                Ok(serde_json::to_string(&json!({"renamed": id, "name": name}))
+                    .expect("a rename is serializable"))
+            } else {
+                Ok(format!("Renamed group {id} to {name}"))
+            }
+        }
+        "group-collapse" => {
+            let options = Options::parse(&args[1..], &["--file", "--id"], &["--expand"], json)?;
+            let path = required_path(&options, "--file", json)?;
+            let id = required_name(&options, "--id", json)?;
+            let collapsed = !options.has_flag("--expand");
+            let mut session = or_core::load_session(&path).map_err(|error| {
+                CliError::usage(json, format!("the session could not be read: {error}"))
+            })?;
+            if !session.set_group_collapsed(&id, collapsed) {
+                return Err(CliError::usage(json, format!("no group has the id {id}")));
+            }
+            or_core::save_session(&path, &session).map_err(|error| {
+                CliError::usage(json, format!("the session could not be written: {error}"))
+            })?;
+            if json {
+                Ok(
+                    serde_json::to_string(&json!({"id": id, "collapsed": collapsed}))
+                        .expect("a collapse is serializable"),
+                )
+            } else {
+                Ok(format!(
+                    "Group {id} is now {}",
+                    if collapsed { "collapsed" } else { "expanded" }
+                ))
+            }
+        }
+        "group-assign" => {
+            let options = Options::parse(
+                &args[1..],
+                &["--file", "--project", "--id"],
+                &["--leave"],
+                json,
+            )?;
+            let path = required_path(&options, "--file", json)?;
+            let project = required_name(&options, "--project", json)?;
+            // `--id` is demanded only when the tab is JOINING. Requiring it for
+            // `--leave` as well made the way out demand the name of the thing being
+            // left, which is the flag-list defect this mission keeps finding.
+            let leaving = options.has_flag("--leave");
+            let id = match options.optional_text("--id") {
+                Some(id) => id.to_owned(),
+                None if leaving => String::new(),
+                None => {
+                    return Err(CliError::usage(
+                        json,
+                        "--id is required unless --leave is given",
+                    ));
+                }
+            };
+            let project: or_core::ProjectId = project
+                .parse()
+                .map_err(|_| CliError::usage(json, format!("{project} is not a project id")))?;
+            let mut session = or_core::load_session(&path).map_err(|error| {
+                CliError::usage(json, format!("the session could not be read: {error}"))
+            })?;
+            let target = if options.has_flag("--leave") {
+                None
+            } else {
+                Some(id.as_str())
+            };
+            session.assign_group(project, target).map_err(|error| {
+                CliError::usage(json, format!("the assignment was refused: {error}"))
+            })?;
+            or_core::save_session(&path, &session).map_err(|error| {
+                CliError::usage(json, format!("the session could not be written: {error}"))
+            })?;
+            if json {
+                Ok(serde_json::to_string(&json!({
+                    "project_id": project.to_string(),
+                    "group": target,
+                }))
+                .expect("an assignment is serializable"))
+            } else {
+                Ok(match target {
+                    Some(id) => format!("Put {project} in group {id}"),
+                    None => format!("Took {project} out of its group"),
+                })
+            }
+        }
+        "group-delete" => {
+            let options = Options::parse(&args[1..], &["--file", "--id"], &[], json)?;
+            let path = required_path(&options, "--file", json)?;
+            let id = required_name(&options, "--id", json)?;
+            let mut session = or_core::load_session(&path).map_err(|error| {
+                CliError::usage(json, format!("the session could not be read: {error}"))
+            })?;
+            let open_before = session.tabs.len();
+            if !session.delete_group(&id) {
+                return Err(CliError::usage(json, format!("no group has the id {id}")));
+            }
+            or_core::save_session(&path, &session).map_err(|error| {
+                CliError::usage(json, format!("the session could not be written: {error}"))
+            })?;
+            // Reported so a caller can SEE the promise kept: deleting a group never
+            // closes a tab.
+            if json {
+                Ok(serde_json::to_string(&json!({
+                    "deleted": id,
+                    "open_before": open_before,
+                    "open_after": session.tabs.len(),
+                }))
+                .expect("a delete is serializable"))
+            } else {
+                Ok(format!(
+                    "Deleted group {id}; {} tab(s) stayed open",
+                    session.tabs.len()
+                ))
+            }
+        }
+        other => Err(CliError::usage(
+            json,
+            format!("unknown workspace session action {other}"),
+        )),
+    }
 }
 
 fn run_workspace_group(args: &[OsString], json: bool) -> Result<String, CliError> {

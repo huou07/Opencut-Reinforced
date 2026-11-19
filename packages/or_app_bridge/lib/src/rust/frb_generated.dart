@@ -1042,6 +1042,7 @@ abstract class RustLibApi extends BaseApi {
     required String path,
     required List<RememberedTab> tabs,
     required String activeProjectId,
+    required List<RememberedGroup> groups,
   });
 
   Future<List<WorkspaceFindingView>> crateApiWorkspaceScanWorkspaceView({
@@ -7458,6 +7459,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String path,
     required List<RememberedTab> tabs,
     required String activeProjectId,
+    required List<RememberedGroup> groups,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -7466,6 +7468,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(path, serializer);
           sse_encode_list_remembered_tab(tabs, serializer);
           sse_encode_String(activeProjectId, serializer);
+          sse_encode_list_remembered_group(groups, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -7478,7 +7481,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_project_bridge_error,
         ),
         constMeta: kCrateApiWorkspaceSessionSaveWorkspaceSessionConstMeta,
-        argValues: [path, tabs, activeProjectId],
+        argValues: [path, tabs, activeProjectId, groups],
         apiImpl: this,
       ),
     );
@@ -7487,7 +7490,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiWorkspaceSessionSaveWorkspaceSessionConstMeta =>
       const TaskConstMeta(
         debugName: "save_workspace_session",
-        argNames: ["path", "tabs", "activeProjectId"],
+        argNames: ["path", "tabs", "activeProjectId", "groups"],
       );
 
   @override
@@ -8435,6 +8438,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<(String, String)> dco_decode_list_record_string_string(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_record_string_string).toList();
+  }
+
+  @protected
+  List<RememberedGroup> dco_decode_list_remembered_group(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_remembered_group).toList();
   }
 
   @protected
@@ -9848,14 +9857,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RememberedGroup dco_decode_remembered_group(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return RememberedGroup(
+      id: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      collapsed: dco_decode_bool(arr[2]),
+    );
+  }
+
+  @protected
   RememberedSession dco_decode_remembered_session(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return RememberedSession(
       tabs: dco_decode_list_remembered_tab(arr[0]),
       activeProjectId: dco_decode_String(arr[1]),
+      groups: dco_decode_list_remembered_group(arr[2]),
     );
   }
 
@@ -9863,8 +9886,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RememberedTab dco_decode_remembered_tab(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return RememberedTab(
       projectId: dco_decode_String(arr[0]),
       path: dco_decode_String(arr[1]),
@@ -9873,6 +9896,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       selectedTrackId: dco_decode_opt_String(arr[4]),
       scrollPixels: dco_decode_i_64(arr[5]),
       zoomPerMille: dco_decode_i_64(arr[6]),
+      groupId: dco_decode_String(arr[7]),
     );
   }
 
@@ -11049,6 +11073,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <(String, String)>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_record_string_string(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<RememberedGroup> sse_decode_list_remembered_group(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <RememberedGroup>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_remembered_group(deserializer));
     }
     return ans_;
   }
@@ -13102,15 +13140,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RememberedGroup sse_decode_remembered_group(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_collapsed = sse_decode_bool(deserializer);
+    return RememberedGroup(
+      id: var_id,
+      name: var_name,
+      collapsed: var_collapsed,
+    );
+  }
+
+  @protected
   RememberedSession sse_decode_remembered_session(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_tabs = sse_decode_list_remembered_tab(deserializer);
     var var_activeProjectId = sse_decode_String(deserializer);
+    var var_groups = sse_decode_list_remembered_group(deserializer);
     return RememberedSession(
       tabs: var_tabs,
       activeProjectId: var_activeProjectId,
+      groups: var_groups,
     );
   }
 
@@ -13124,6 +13177,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_selectedTrackId = sse_decode_opt_String(deserializer);
     var var_scrollPixels = sse_decode_i_64(deserializer);
     var var_zoomPerMille = sse_decode_i_64(deserializer);
+    var var_groupId = sse_decode_String(deserializer);
     return RememberedTab(
       projectId: var_projectId,
       path: var_path,
@@ -13132,6 +13186,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       selectedTrackId: var_selectedTrackId,
       scrollPixels: var_scrollPixels,
       zoomPerMille: var_zoomPerMille,
+      groupId: var_groupId,
     );
   }
 
@@ -14247,6 +14302,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_record_string_string(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_remembered_group(
+    List<RememberedGroup> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_remembered_group(item, serializer);
     }
   }
 
@@ -15658,6 +15725,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_remembered_group(
+    RememberedGroup self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_bool(self.collapsed, serializer);
+  }
+
+  @protected
   void sse_encode_remembered_session(
     RememberedSession self,
     SseSerializer serializer,
@@ -15665,6 +15743,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_remembered_tab(self.tabs, serializer);
     sse_encode_String(self.activeProjectId, serializer);
+    sse_encode_list_remembered_group(self.groups, serializer);
   }
 
   @protected
@@ -15677,6 +15756,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.selectedTrackId, serializer);
     sse_encode_i_64(self.scrollPixels, serializer);
     sse_encode_i_64(self.zoomPerMille, serializer);
+    sse_encode_String(self.groupId, serializer);
   }
 
   @protected

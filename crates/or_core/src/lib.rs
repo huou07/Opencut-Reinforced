@@ -192,9 +192,9 @@ pub use workspace::{
     WorkspaceGroup, WorkspaceId, WorkspaceProject, load_workspace, save_workspace, scan_workspace,
 };
 pub use workspace_session::{
-    CURRENT_SESSION_SCHEMA_VERSION, MAX_SESSION_FILE_BYTES, MAX_SESSION_TABS, SESSION_FILE_NAME,
-    SESSION_FORMAT, SessionError, SessionTab, TabViewState, WorkspaceSession, load_session,
-    save_session,
+    CURRENT_SESSION_SCHEMA_VERSION, MAX_GROUP_NAME_BYTES, MAX_SESSION_FILE_BYTES,
+    MAX_SESSION_GROUPS, MAX_SESSION_TABS, SESSION_FILE_NAME, SESSION_FORMAT, SessionError,
+    SessionTab, SessionTabGroup, TabViewState, WorkspaceSession, load_session, save_session,
 };
 
 const APP_NAME: &str = "Opencut Reinforced";

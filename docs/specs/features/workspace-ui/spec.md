@@ -109,6 +109,16 @@ grow in Dart.
   widgets.
 - **R17** An unreadable or missing asset never leaves a blank surface: the Library
   and the guide state what is missing and offer the fix.
+- **R18** Open projects MUST be groupable in the tab strip, and a group MUST be a
+  LABEL on a tab rather than a container of tabs. Collapsing a group MUST change only
+  what is drawn — no tab closes, and its heading MUST remain drawn, or the only control
+  that can expand the group again disappears with it. Deleting a group MUST leave every
+  tab in it OPEN and ungrouped: tidying the strip is not quitting a project. A tab MUST
+  record the group's ID rather than its name, so renaming a group cannot strand its
+  tabs, and a stored session in which a tab names a group that is not there MUST be
+  refused rather than silently repaired. Every group control MUST be absent rather than
+  inert when the shell cannot apply it, and the same operations MUST be reachable from
+  the CLI, because a capability only the GUI has is one an agent cannot use.
 
 ## Data model and invariants
 
@@ -190,6 +200,7 @@ grow in Dart.
 | AC8 | `apps/or_app/test/library_catalog_test.dart::renders a real 16-bit mono PCM WAV at the requested rate`, `::is deterministic and audible but never clips` | widget |
 | AC9 | `apps/or_app/test/guided_steps_test.dart`; `scripts/ui_scenarios` guided journeys | widget + journey |
 | AC10 | Settings resources tests; `scripts/check-repo.sh` staging rules | widget + gate |
+| R18 | `crates/or_core/src/workspace_session.rs::{tab_group_tests, group_restore_tests}` (ten lanes), `crates/or_app_bridge/src/api/workspace_session.rs::group_bridge_tests` (four), `crates/or_cli/tests/commands.rs::{a_tab_group_can_be_made_joined_and_deleted_without_closing_anything, a_tab_group_refuses_a_duplicate_id_and_a_project_that_is_not_open}`, `apps/or_app/test/project_tab_groups_test.dart` (ten), `apps/or_app/test/project_tab_strip_test.dart` (+nine), `apps/or_app/test/session_restore_test.dart` (+four). **Proven red seven ways**: deleting a group closing its tabs (`left: 0 right: 2`), the dangling-group check deleted, a new group id minted on save, a collapsed group's heading not drawn, the assign control offered with no group, a control that can only add, and `--leave` still demanding `--id` | unit + cli + widget |
 
 Recorded test gaps: no automated assertion that every palette entry opens a
 surface (the check is a manual sweep plus the no-dead-control invariant); first-run

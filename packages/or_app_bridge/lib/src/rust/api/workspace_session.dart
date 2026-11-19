@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'views.dart';
 
 // These functions are ignored because they are not marked as `pub`: `session_error`, `tab_view`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
 
 /// Reads the session file, reporting a broken one rather than silently starting over.
 ///
@@ -31,11 +31,38 @@ Future<void> saveWorkspaceSession({
   required String path,
   required List<RememberedTab> tabs,
   required String activeProjectId,
+  required List<RememberedGroup> groups,
 }) => RustLib.instance.api.crateApiWorkspaceSessionSaveWorkspaceSession(
   path: path,
   tabs: tabs,
   activeProjectId: activeProjectId,
+  groups: groups,
 );
+
+/// One remembered tab group.
+class RememberedGroup {
+  final String id;
+  final String name;
+  final bool collapsed;
+
+  const RememberedGroup({
+    required this.id,
+    required this.name,
+    required this.collapsed,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ name.hashCode ^ collapsed.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RememberedGroup &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          collapsed == other.collapsed;
+}
 
 /// What the window remembered: the tabs, in order, and which one was in front.
 class RememberedSession {
@@ -45,10 +72,18 @@ class RememberedSession {
   /// The project id of the tab that was in front, or empty when none was.
   final String activeProjectId;
 
-  const RememberedSession({required this.tabs, required this.activeProjectId});
+  /// The groups, in the order they were made.
+  final List<RememberedGroup> groups;
+
+  const RememberedSession({
+    required this.tabs,
+    required this.activeProjectId,
+    required this.groups,
+  });
 
   @override
-  int get hashCode => tabs.hashCode ^ activeProjectId.hashCode;
+  int get hashCode =>
+      tabs.hashCode ^ activeProjectId.hashCode ^ groups.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -56,7 +91,8 @@ class RememberedSession {
       other is RememberedSession &&
           runtimeType == other.runtimeType &&
           tabs == other.tabs &&
-          activeProjectId == other.activeProjectId;
+          activeProjectId == other.activeProjectId &&
+          groups == other.groups;
 }
 
 /// One remembered tab: which project, which file, and what the person was looking at.
@@ -71,6 +107,9 @@ class RememberedTab {
   final PlatformInt64 scrollPixels;
   final PlatformInt64 zoomPerMille;
 
+  /// The group this tab was put in, or empty when it was not.
+  final String groupId;
+
   const RememberedTab({
     required this.projectId,
     required this.path,
@@ -79,6 +118,7 @@ class RememberedTab {
     this.selectedTrackId,
     required this.scrollPixels,
     required this.zoomPerMille,
+    required this.groupId,
   });
 
   @override
@@ -89,7 +129,8 @@ class RememberedTab {
       selectedClipId.hashCode ^
       selectedTrackId.hashCode ^
       scrollPixels.hashCode ^
-      zoomPerMille.hashCode;
+      zoomPerMille.hashCode ^
+      groupId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -102,5 +143,6 @@ class RememberedTab {
           selectedClipId == other.selectedClipId &&
           selectedTrackId == other.selectedTrackId &&
           scrollPixels == other.scrollPixels &&
-          zoomPerMille == other.zoomPerMille;
+          zoomPerMille == other.zoomPerMille &&
+          groupId == other.groupId;
 }

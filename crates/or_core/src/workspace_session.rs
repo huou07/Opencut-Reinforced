@@ -42,6 +42,15 @@ pub const SESSION_FILE_NAME: &str = "session.json";
 /// does not have.
 pub const MAX_SESSION_TABS: usize = 64;
 
+/// How many tab groups one session may hold.
+///
+/// The same reasoning as the tab bound: a group is a label a person made, and a
+/// strip that claims ten thousand groups is a strip nobody can find anything in.
+pub const MAX_SESSION_GROUPS: usize = 32;
+
+/// The longest group name accepted, in bytes.
+pub const MAX_GROUP_NAME_BYTES: usize = 48;
+
 /// The largest session file accepted, so a damaged or hostile file cannot ask for
 /// unbounded memory before the bound above is even checked.
 pub const MAX_SESSION_FILE_BYTES: u64 = 256 * 1024;
@@ -102,6 +111,57 @@ impl TabViewState {
     }
 }
 
+/// A named set of tabs, so a person can tell which projects belong together.
+///
+/// A group is a LABEL on a tab, **not** a container of tabs. That decision is the
+/// one that matters: a container has to own an order inside itself, so collapsing a
+/// group would have to remember where its tabs sat among the ungrouped ones, and
+/// deleting a group would have to decide what happens to the tabs inside it. As a
+/// label, collapsing changes nothing about order, and **deleting a group cannot
+/// close a tab** — the tabs become ungrouped, which is the only outcome that cannot
+/// lose somebody's unsaved work. Same reasoning as the manifest keeping the workspace
+/// layout and this file keeping what is open.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionTabGroup {
+    /// Stable identity for the group.
+    ///
+    /// Minted here rather than derived from the name: renaming a group is a normal
+    /// thing to do, and every tab that named the old name would be stranded.
+    pub id: String,
+    /// What the person called it.
+    pub name: String,
+    /// Whether the strip draws its tabs.
+    ///
+    /// Collapsed tabs are still OPEN. A collapsed group that closed its projects
+    /// would make hiding a row the same gesture as quitting a project, and the
+    /// person who tidied the strip would lose their decoders and their undo.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub collapsed: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+impl SessionTabGroup {
+    /// A new group with a minted id.
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.into().trim().to_owned(),
+            collapsed: false,
+        }
+    }
+
+    /// Whether this group is usable as stored.
+    pub fn is_valid(&self) -> bool {
+        !self.id.trim().is_empty()
+            && !self.name.trim().is_empty()
+            && self.name.len() <= MAX_GROUP_NAME_BYTES
+    }
+}
+
 /// One open tab.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -117,6 +177,13 @@ pub struct SessionTab {
     /// This tab's own view state.
     #[serde(default, skip_serializing_if = "TabViewState::is_empty")]
     pub view: TabViewState,
+    /// The group this tab was put in, when it was put in one.
+    ///
+    /// Omitted when absent, and the session schema number does NOT move: a build
+    /// that predates groups opens the file unchanged and writes it back without the
+    /// key, which is exactly the compatible addition `workspace.rs` already makes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 /// Everything a relaunch needs to put the window back.
@@ -135,6 +202,9 @@ pub struct WorkspaceSession {
     /// The tab that was in front, by project id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active: Option<ProjectId>,
+    /// The named sets of tabs, in the order the person made them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<SessionTabGroup>,
 }
 
 /// Why a session could not be read or written.
@@ -221,6 +291,7 @@ impl WorkspaceSession {
             project,
             path,
             view: TabViewState::default(),
+            group: None,
         });
         self.active = Some(project);
         Ok(())
@@ -293,6 +364,144 @@ impl WorkspaceSession {
         Ok(())
     }
 
+    /// Makes a group and returns its id.
+    ///
+    /// Refuses a blank name and a name longer than the bound, and refuses to go past
+    /// the group bound rather than silently dropping the request: a strip that ignores
+    /// "make a group" teaches a person their click did nothing.
+    pub fn create_group(&mut self, name: &str) -> Result<String, SessionError> {
+        let group = SessionTabGroup::new(name);
+        if !group.is_valid() {
+            return Err(SessionError::Invalid(format!(
+                "a group needs a name of at most {MAX_GROUP_NAME_BYTES} bytes"
+            )));
+        }
+        if self.groups.len() >= MAX_SESSION_GROUPS {
+            return Err(SessionError::Invalid(format!(
+                "a session holds at most {MAX_SESSION_GROUPS} groups"
+            )));
+        }
+        // A duplicate name is allowed on purpose: two people sharing a workspace may
+        // both have an "Episode" folder, and the ID is what identifies a group.
+        let id = group.id.clone();
+        self.groups.push(group);
+        Ok(id)
+    }
+
+    /// Re-creates a group that already has an id.
+    ///
+    /// For the SAVE path only, which rebuilds a stored session through the model rather
+    /// than writing JSON. Without it every save would mint new group ids and the shell's
+    /// in-memory ids would stop matching the file, so a group would appear to be replaced
+    /// by a different group on each write. `create_group` remains the way a person makes
+    /// one: an id is not something a caller gets to choose for a new group.
+    pub fn restore_group(
+        &mut self,
+        id: &str,
+        name: &str,
+        collapsed: bool,
+    ) -> Result<(), SessionError> {
+        let group = SessionTabGroup {
+            id: id.trim().to_owned(),
+            name: name.trim().to_owned(),
+            collapsed,
+        };
+        if !group.is_valid() {
+            return Err(SessionError::Invalid(format!(
+                "a group needs an id and a name of at most {MAX_GROUP_NAME_BYTES} bytes"
+            )));
+        }
+        if self.groups.len() >= MAX_SESSION_GROUPS {
+            return Err(SessionError::Invalid(format!(
+                "a session holds at most {MAX_SESSION_GROUPS} groups"
+            )));
+        }
+        if self.groups.iter().any(|existing| existing.id == group.id) {
+            return Err(SessionError::Invalid(
+                "that group id is already in this session".to_owned(),
+            ));
+        }
+        self.groups.push(group);
+        Ok(())
+    }
+
+    /// Renames a group, keeping every tab that points at it.
+    pub fn rename_group(&mut self, id: &str, name: &str) -> Result<(), SessionError> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() || trimmed.len() > MAX_GROUP_NAME_BYTES {
+            return Err(SessionError::Invalid(format!(
+                "a group needs a name of at most {MAX_GROUP_NAME_BYTES} bytes"
+            )));
+        }
+        let group = self
+            .groups
+            .iter_mut()
+            .find(|group| group.id == id)
+            .ok_or_else(|| SessionError::Invalid("that group does not exist".to_owned()))?;
+        group.name = trimmed.to_owned();
+        Ok(())
+    }
+
+    /// Deletes a group, leaving its tabs OPEN and ungrouped.
+    ///
+    /// This is the decision the type exists to make possible. Deleting a group must
+    /// never close a tab: the person asked to tidy the STRIP, and closing a project is
+    /// a different gesture that can discard unsaved work.
+    pub fn delete_group(&mut self, id: &str) -> bool {
+        let Some(index) = self.groups.iter().position(|group| group.id == id) else {
+            return false;
+        };
+        self.groups.remove(index);
+        for tab in &mut self.tabs {
+            if tab.group.as_deref() == Some(id) {
+                tab.group = None;
+            }
+        }
+        true
+    }
+
+    /// Puts one open tab in a group, or takes it out with `None`.
+    pub fn assign_group(
+        &mut self,
+        project: ProjectId,
+        group: Option<&str>,
+    ) -> Result<(), SessionError> {
+        if let Some(id) = group
+            && !self.groups.iter().any(|group| group.id == id)
+        {
+            return Err(SessionError::Invalid(
+                "that group does not exist".to_owned(),
+            ));
+        }
+        let tab = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.project == project)
+            .ok_or_else(|| {
+                SessionError::Invalid("that project is not open in this session".to_owned())
+            })?;
+        tab.group = group.map(str::to_owned);
+        Ok(())
+    }
+
+    /// Collapses or expands a group.
+    ///
+    /// Collapsing changes only what the strip DRAWS; every tab in the group stays open
+    /// with its own view state.
+    pub fn set_group_collapsed(&mut self, id: &str, collapsed: bool) -> bool {
+        let Some(group) = self.groups.iter_mut().find(|group| group.id == id) else {
+            return false;
+        };
+        group.collapsed = collapsed;
+        true
+    }
+
+    /// The group one tab belongs to, when it belongs to one that still exists.
+    pub fn group_of(&self, project: ProjectId) -> Option<&SessionTabGroup> {
+        let id = self.tab(project)?.group.as_deref()?;
+        self.groups.iter().find(|group| group.id == id)
+    }
+
     /// Checks every rule a stored session must hold.
     ///
     /// Run on both read and write, so a hand-edited file is refused at open rather
@@ -319,6 +528,37 @@ impl WorkspaceSession {
             if !tab.view.is_valid() {
                 return Err(SessionError::Invalid(
                     "a tab carries a playhead with no positive denominator".to_owned(),
+                ));
+            }
+        }
+        if self.groups.len() > MAX_SESSION_GROUPS {
+            return Err(SessionError::Invalid(format!(
+                "a session holds at most {MAX_SESSION_GROUPS} groups"
+            )));
+        }
+        let mut group_ids: HashMap<&str, &str> = HashMap::new();
+        for group in &self.groups {
+            if !group.is_valid() {
+                return Err(SessionError::Invalid(
+                    "a group has no id or no usable name".to_owned(),
+                ));
+            }
+            if let Some(previous) = group_ids.insert(group.id.as_str(), group.name.as_str()) {
+                return Err(SessionError::Invalid(format!(
+                    "two groups share one id ({previous} and {})",
+                    group.name
+                )));
+            }
+        }
+        // A tab naming a group that is not there is the state that makes a strip draw
+        // a group heading with no way to remove it, so it is refused rather than
+        // repaired: silently ungrouping would be a file edit the person did not make.
+        for tab in &self.tabs {
+            if let Some(id) = tab.group.as_deref()
+                && !group_ids.contains_key(id)
+            {
+                return Err(SessionError::Invalid(
+                    "a tab names a group that is not in the session".to_owned(),
                 ));
             }
         }
@@ -568,6 +808,7 @@ mod tests {
             project: id,
             path: "/a-again.orproj".to_owned(),
             view: TabViewState::default(),
+            group: None,
         });
         let error = session.encode().expect_err("a duplicate must be refused");
         assert!(error.to_string().contains("open twice"), "{error}");
@@ -644,5 +885,180 @@ mod tests {
         assert!(path.is_file(), "a saved session writes a file");
         assert!(load_session(&path).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&directory);
+    }
+}
+
+#[cfg(test)]
+mod tab_group_tests {
+    use super::*;
+
+    fn session_with_two() -> (WorkspaceSession, ProjectId, ProjectId) {
+        let first = ProjectId::generate();
+        let second = ProjectId::generate();
+        let mut session = WorkspaceSession::new();
+        session.open(first, "/a.orproj").unwrap();
+        session.open(second, "/b.orproj").unwrap();
+        (session, first, second)
+    }
+
+    #[test]
+    fn deleting_a_group_leaves_its_tabs_open_and_ungrouped() {
+        let (mut session, first, second) = session_with_two();
+        let id = session.create_group("Episode 01").unwrap();
+        session.assign_group(first, Some(&id)).unwrap();
+        session.assign_group(second, Some(&id)).unwrap();
+        assert!(session.delete_group(&id));
+        // The gesture was "tidy the strip". Closing a project is a different gesture,
+        // and a delete that closed two of them would discard unsaved work nobody
+        // asked to discard.
+        assert_eq!(
+            session.tabs.len(),
+            2,
+            "deleting a group must not close a tab"
+        );
+        assert!(session.tab(first).unwrap().group.is_none());
+        assert!(session.tab(second).unwrap().group.is_none());
+        assert!(
+            session.validate().is_ok(),
+            "and the result must be a valid session"
+        );
+    }
+
+    #[test]
+    fn collapsing_a_group_hides_it_without_closing_anything() {
+        let (mut session, first, _second) = session_with_two();
+        let id = session.create_group("Episode 01").unwrap();
+        session.assign_group(first, Some(&id)).unwrap();
+        assert!(session.set_group_collapsed(&id, true));
+        // A collapsed group that closed its projects would make hiding a row the same
+        // gesture as quitting a project.
+        assert_eq!(session.tabs.len(), 2);
+        assert_eq!(session.active, Some(session.tabs[1].project));
+        assert_eq!(session.group_of(first).unwrap().name, "Episode 01");
+    }
+
+    #[test]
+    fn renaming_a_group_keeps_every_tab_pointing_at_it() {
+        let (mut session, first, _second) = session_with_two();
+        let id = session.create_group("untitled").unwrap();
+        session.assign_group(first, Some(&id)).unwrap();
+        session.rename_group(&id, "  Episode 01  ").unwrap();
+        // Renaming is a normal thing to do, which is why the tab stores the ID: a tab
+        // that named the old NAME would be stranded by the rename.
+        assert_eq!(
+            session.tab(first).unwrap().group.as_deref(),
+            Some(id.as_str())
+        );
+        assert_eq!(session.group_of(first).unwrap().name, "Episode 01");
+    }
+
+    #[test]
+    fn a_blank_or_oversized_name_is_refused() {
+        let mut session = WorkspaceSession::new();
+        assert!(session.create_group("   ").is_err());
+        assert!(
+            session
+                .create_group(&"x".repeat(MAX_GROUP_NAME_BYTES + 1))
+                .is_err()
+        );
+        assert!(
+            session.groups.is_empty(),
+            "a refused name must not leave a group"
+        );
+    }
+
+    #[test]
+    fn a_tab_cannot_be_put_in_a_group_that_is_not_there() {
+        let (mut session, first, _second) = session_with_two();
+        // Reading this as "no group" would silently ignore a click; reading it as an
+        // error says the group is gone, which is what happened.
+        assert!(session.assign_group(first, Some("no-such-group")).is_err());
+        assert!(session.assign_group(first, None).is_ok());
+    }
+
+    #[test]
+    fn the_group_bound_is_a_bound_and_the_last_one_fits() {
+        let mut session = WorkspaceSession::new();
+        for index in 0..MAX_SESSION_GROUPS {
+            session
+                .create_group(&format!("Group {index}"))
+                .expect("the last group that fits must be allowed");
+        }
+        assert!(
+            session.create_group("One too many").is_err(),
+            "a group past the bound must be refused, not silently dropped"
+        );
+    }
+
+    #[test]
+    fn groups_round_trip_and_a_tab_naming_a_missing_group_is_refused() {
+        let (mut session, first, second) = session_with_two();
+        let id = session.create_group("Episode 01").unwrap();
+        session.assign_group(first, Some(&id)).unwrap();
+        session.set_group_collapsed(&id, true);
+        let bytes = session.encode().unwrap();
+        let decoded = WorkspaceSession::decode(&bytes).unwrap();
+        assert_eq!(
+            decoded, session,
+            "a group and its tab assignment must survive the file"
+        );
+        assert_eq!(decoded.group_of(first).unwrap().name, "Episode 01");
+        assert!(decoded.tab(second).unwrap().group.is_none());
+
+        // Now break it the way a hand edit would.
+        let mut broken: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        broken["session"]["groups"] = serde_json::json!([]);
+        let refused = WorkspaceSession::decode(&serde_json::to_vec(&broken).unwrap());
+        assert!(
+            refused.is_err(),
+            "a tab naming a group that is not in the file must be refused, or the strip \
+             draws a heading nobody can remove"
+        );
+    }
+
+    #[test]
+    fn a_session_written_before_groups_existed_still_opens() {
+        let (session, first, _second) = session_with_two();
+        let bytes = session.encode().unwrap();
+        let mut old: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        // Exactly what a build predating groups wrote: no `groups`, no `group`.
+        old["session"].as_object_mut().unwrap().remove("groups");
+        for tab in old["session"]["tabs"].as_array_mut().unwrap() {
+            tab.as_object_mut().unwrap().remove("group");
+        }
+        let decoded = WorkspaceSession::decode(&serde_json::to_vec(&old).unwrap())
+            .expect("an older session must open");
+        assert_eq!(decoded.tabs.len(), 2);
+        assert!(decoded.groups.is_empty());
+        assert!(decoded.tab(first).unwrap().group.is_none());
+        assert_eq!(
+            serde_json::to_value(&decoded).unwrap()["groups"],
+            serde_json::Value::Null,
+            "an empty group list must not be written, or every older build refuses this file"
+        );
+    }
+}
+
+#[cfg(test)]
+mod group_restore_tests {
+    use super::*;
+
+    #[test]
+    fn a_restored_group_keeps_its_id_and_a_second_one_with_it_is_refused() {
+        let mut session = WorkspaceSession::new();
+        session.restore_group("g-1", "Episode 01", true).unwrap();
+        assert_eq!(session.groups[0].id, "g-1");
+        assert!(session.groups[0].collapsed);
+        // The save path rebuilds through this, so a duplicated id would be written and
+        // then refused on the next read — a session that saves and will not open.
+        assert!(session.restore_group("g-1", "Another", false).is_err());
+        assert_eq!(session.groups.len(), 1);
+    }
+
+    #[test]
+    fn an_empty_id_or_name_is_refused_by_the_restore_path_too() {
+        let mut session = WorkspaceSession::new();
+        assert!(session.restore_group("", "Episode", false).is_err());
+        assert!(session.restore_group("g-1", "   ", false).is_err());
     }
 }

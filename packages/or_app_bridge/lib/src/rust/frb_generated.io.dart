@@ -337,6 +337,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
 
   @protected
+  List<RememberedGroup> dco_decode_list_remembered_group(dynamic raw);
+
+  @protected
   List<RememberedTab> dco_decode_list_remembered_tab(dynamic raw);
 
   @protected
@@ -650,6 +653,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RecoveryInspectionView dco_decode_recovery_inspection_view(dynamic raw);
+
+  @protected
+  RememberedGroup dco_decode_remembered_group(dynamic raw);
 
   @protected
   RememberedSession dco_decode_remembered_session(dynamic raw);
@@ -1091,6 +1097,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<RememberedGroup> sse_decode_list_remembered_group(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<RememberedTab> sse_decode_list_remembered_tab(
     SseDeserializer deserializer,
   );
@@ -1502,6 +1513,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RecoveryInspectionView sse_decode_recovery_inspection_view(
     SseDeserializer deserializer,
   );
+
+  @protected
+  RememberedGroup sse_decode_remembered_group(SseDeserializer deserializer);
 
   @protected
   RememberedSession sse_decode_remembered_session(SseDeserializer deserializer);
@@ -2051,6 +2065,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_remembered_group(
+    List<RememberedGroup> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_remembered_tab(
     List<RememberedTab> self,
     SseSerializer serializer,
@@ -2545,6 +2565,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_recovery_inspection_view(
     RecoveryInspectionView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_remembered_group(
+    RememberedGroup self,
     SseSerializer serializer,
   );
 

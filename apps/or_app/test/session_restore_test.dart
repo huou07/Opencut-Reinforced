@@ -161,6 +161,90 @@ void main() {
       expect(store.saves, 1);
     });
   });
+
+  group('groups are remembered', () {
+    ProjectTab tabOf(String id) => ProjectTab(
+      id: id,
+      path: '/projects/$id.orproj',
+      session: _FakeSession(),
+      name: id,
+    );
+
+    test('a group and the tabs in it survive the round trip', () {
+      var tabs = ProjectTabs.empty
+          .open(tabOf('a'))
+          .open(tabOf('b'))
+          .createGroup('Episode 01');
+      final groupId = tabs.groups.single.id;
+      tabs = tabs.assignGroup('a', groupId).setGroupCollapsed(groupId, true);
+      final remembered = rememberedFrom(
+        tabs,
+        projectIdFor: (path) => 'project-${path.split('/').last}',
+      );
+      expect(remembered.groups.length, 1);
+      expect(remembered.groups.single.name, 'Episode 01');
+      expect(remembered.groups.single.collapsed, isTrue);
+      expect(
+        remembered.tabs
+            .firstWhere((tab) => tab.path.endsWith('a.orproj'))
+            .groupId,
+        groupId,
+      );
+      expect(
+        remembered.tabs
+            .firstWhere((tab) => tab.path.endsWith('b.orproj'))
+            .groupId,
+        isNull,
+      );
+    });
+
+    test('a group whose every tab was skipped is not remembered', () {
+      var tabs = ProjectTabs.empty
+          .open(tabOf('a'))
+          .open(tabOf('b'))
+          .createGroup('Episode 01');
+      final groupId = tabs.groups.single.id;
+      // ONLY 'b' is in the group, and only 'a' keeps a known id — so the group has no
+      // remembered tab left at all.
+      tabs = tabs.assignGroup('b', groupId);
+      final remembered = rememberedFrom(
+        tabs,
+        // A project moved away: its tab is skipped, which is the whole reason the ids
+        // are looked up rather than stored on the tab.
+        projectIdFor: (path) => path.contains('a.orproj') ? 'project-a' : null,
+      );
+      expect(remembered.tabs.length, 1);
+      // Remembering it would restore an EMPTY heading: a group in the strip with no
+      // way to put anything in it, left over from a project that is gone.
+      expect(remembered.groups, isEmpty);
+    });
+
+    test('an ungrouped session remembers no groups at all', () {
+      final tabs = ProjectTabs.empty.open(tabOf('a'));
+      final remembered = rememberedFrom(
+        tabs,
+        projectIdFor: (path) => 'project-${path.split('/').last}',
+      );
+      expect(remembered.groups, isEmpty);
+    });
+
+    test('the memory store keeps the groups it was given', () async {
+      final store = MemorySessionStore();
+      const remembered = RememberedSession(
+        tabs: [
+          RememberedTab(projectId: 'p', path: '/p.orproj', groupId: 'g-1'),
+        ],
+        groups: [
+          RememberedGroup(id: 'g-1', name: 'Episode 01', collapsed: true),
+        ],
+      );
+      await store.save(remembered);
+      final loaded = await store.load();
+      expect(loaded.groups.single.name, 'Episode 01');
+      expect(loaded.groups.single.collapsed, isTrue);
+      expect(loaded.tabs.single.groupId, 'g-1');
+    });
+  });
 }
 
 /// A session handle placeholder.

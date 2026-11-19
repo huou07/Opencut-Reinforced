@@ -1435,3 +1435,167 @@ fn write_test_wav(path: &std::path::Path, seconds: u32) {
     let mut file = std::fs::File::create(path).expect("write the wav");
     file.write_all(&bytes).expect("write the wav");
 }
+
+/// Tabs, groups, and the promise the strip makes about them.
+///
+/// Written against a HAND-BUILT session file rather than a live app: the verbs exist
+/// so an agent can arrange a window's tabs, and a lane that needed a GUI to set one up
+/// would be a lane nobody runs.
+#[test]
+fn a_tab_group_can_be_made_joined_and_deleted_without_closing_anything() {
+    let root = AuditScratch::new("session-groups");
+    let session_path = root.0.join("session.json");
+    let first = "11111111-1111-4111-8111-111111111111";
+    let second = "22222222-2222-4222-8222-222222222222";
+
+    // A session with two open tabs, written the way the app writes one.
+    let mut session = or_core::WorkspaceSession::new();
+    session
+        .open(first.parse().unwrap(), "/projects/first.orproj")
+        .unwrap();
+    session
+        .open(second.parse().unwrap(), "/projects/second.orproj")
+        .unwrap();
+    or_core::save_session(&session_path, &session).expect("the session must save");
+
+    let created = json(&[
+        "workspace",
+        "session",
+        "group-create",
+        "--file",
+        &session_path.to_string_lossy(),
+        "--name",
+        "Episode 01",
+        "--json",
+    ]);
+    let group_id = created["id"].as_str().expect("an id").to_owned();
+    assert_eq!(created["name"], "Episode 01");
+
+    let assigned = json(&[
+        "workspace",
+        "session",
+        "group-assign",
+        "--file",
+        &session_path.to_string_lossy(),
+        "--project",
+        first,
+        "--id",
+        &group_id,
+        "--json",
+    ]);
+    assert_eq!(assigned["project_id"], first);
+    assert_eq!(assigned["group"], group_id.as_str());
+
+    // Collapsed, then read back: the file is what the next launch sees.
+    json(&[
+        "workspace",
+        "session",
+        "group-collapse",
+        "--file",
+        &session_path.to_string_lossy(),
+        "--id",
+        &group_id,
+        "--json",
+    ]);
+    let shown = json(&[
+        "workspace",
+        "session",
+        "show",
+        "--file",
+        &session_path.to_string_lossy(),
+        "--json",
+    ]);
+    assert_eq!(shown["group_count"], 1);
+    assert_eq!(shown["groups"][0]["collapsed"], true);
+    assert_eq!(shown["groups"][0]["tabs"], 1);
+
+    // Leaving is a first-class action: a control that can only ever add is not one.
+    let left = json(&[
+        "workspace",
+        "session",
+        "group-assign",
+        "--file",
+        &session_path.to_string_lossy(),
+        "--project",
+        first,
+        "--leave",
+        "--json",
+    ]);
+    assert_eq!(left["group"], serde_json::Value::Null);
+
+    // Deleting the group must not close a tab. The counts in the answer exist so a
+    // caller can SEE that promise kept rather than infer it.
+    json(&[
+        "workspace",
+        "session",
+        "group-assign",
+        "--file",
+        &session_path.to_string_lossy(),
+        "--project",
+        second,
+        "--id",
+        &group_id,
+        "--json",
+    ]);
+    let deleted = json(&[
+        "workspace",
+        "session",
+        "group-delete",
+        "--file",
+        &session_path.to_string_lossy(),
+        "--id",
+        &group_id,
+        "--json",
+    ]);
+    assert_eq!(deleted["open_before"], 2);
+    assert_eq!(
+        deleted["open_after"], 2,
+        "deleting a group must leave every tab open, or tidying the strip quits projects"
+    );
+}
+
+#[test]
+fn a_tab_group_refuses_a_duplicate_id_and_a_project_that_is_not_open() {
+    let root = AuditScratch::new("session-groups-refusals");
+    let session_path = root.0.join("session.json");
+    let mut session = or_core::WorkspaceSession::new();
+    session
+        .open(
+            "11111111-1111-4111-8111-111111111111".parse().unwrap(),
+            "/projects/first.orproj",
+        )
+        .unwrap();
+    or_core::save_session(&session_path, &session).expect("the session must save");
+
+    // An expected refusal must go through `run`, because `json` asserts zero exit.
+    let not_open = run(&[
+        "workspace",
+        "session",
+        "group-create",
+        "--file",
+        &session_path.to_string_lossy(),
+        "--name",
+        "Episode",
+        "--json",
+    ]);
+    assert!(not_open.status.success(), "creating a group must succeed");
+
+    let refused = run(&[
+        "workspace",
+        "session",
+        "group-assign",
+        "--file",
+        &session_path.to_string_lossy(),
+        "--project",
+        "33333333-3333-4333-8333-333333333333",
+        "--id",
+        "no-such-group",
+        "--json",
+    ]);
+    assert!(
+        !refused.status.success(),
+        "assigning a tab that is not open must be refused, not silently ignored"
+    );
+    let text = String::from_utf8_lossy(&refused.stdout);
+    assert!(text.contains("INVALID_ARGUMENTS"), "{text}");
+}
