@@ -2341,6 +2341,15 @@ class RustProjectGateway implements ProjectGateway {
               clippedSamples: level.clippedSamples,
             ),
         ],
+        busLevels: [
+          for (final level in value.busLevels)
+            ProjectTrackLevel(
+              trackId: level.trackId,
+              peakDb: level.peakDb,
+              rmsDb: level.rmsDb,
+              clippedSamples: level.clippedSamples,
+            ),
+        ],
         spectrumDb: value.spectrumDb.toList(),
         spectrumEdgesHz: value.spectrumEdgesHz.toList(),
         loudness: value.loudness == null

@@ -235,6 +235,7 @@ class ProjectPreviewState {
     this.errorMessage,
     this.scopes,
     this.trackLevels = const [],
+    this.busLevels = const [],
     this.masterLevels,
     this.loudness,
     this.spectrumDb = const [],
@@ -263,6 +264,15 @@ class ProjectPreviewState {
   /// reading a silent track.
   final List<ProjectTrackLevel> trackLevels;
 
+  /// The held levels of every named audio bus, in the project's own order.
+  ///
+  /// A group owns a fader, a pan and its stages, so it is a strip of its own: a
+  /// group pulled down 10 dB reads 10 dB below the tracks feeding it. Empty
+  /// until a bus has received something, because a group nothing feeds has no
+  /// contribution to report.
+  final List<ProjectTrackLevel> busLevels;
+
+  /// The held level of the summed output, or null before any block played.
   /// The held level of the summed output, or null before any block played.
   ///
   /// Every track can read under full scale while the sum clips, so this is the

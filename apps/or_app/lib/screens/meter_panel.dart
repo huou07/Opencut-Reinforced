@@ -27,6 +27,7 @@ class MeterPanel extends StatelessWidget {
   const MeterPanel({
     super.key,
     required this.levels,
+    this.buses = const [],
     this.master,
     this.labels = const {},
     this.compact = false,
@@ -40,6 +41,14 @@ class MeterPanel extends StatelessWidget {
   });
 
   final List<ProjectTrackLevel> levels;
+
+  /// The held level of every named audio bus, after its own fader.
+  ///
+  /// A group is its own strip: the tracks feeding it are metered BEFORE its
+  /// gain, pan and stages, so a group pulled down 10 dB reads 10 dB lower here
+  /// and the tracks above keep their own readings. Without this row a person
+  /// who grouped five tracks had no way to see what the group did.
+  final List<ProjectTrackLevel> buses;
 
   /// The summed output, drawn apart from the tracks because it answers a
   /// different question: not "is this track too loud" but "is the mix over".
@@ -93,7 +102,7 @@ class MeterPanel extends StatelessWidget {
     // measured but with no per-track row yet. A programme-level reading does not
     // depend on a track row existing, so the early return now only covers the
     // case where there is nothing at all to say.
-    if (levels.isEmpty && master == null && loudness == null) {
+    if (levels.isEmpty && buses.isEmpty && master == null && loudness == null) {
       return Padding(
         key: const ValueKey('meter-empty'),
         padding: const EdgeInsets.symmetric(vertical: OrSpacing.x4),
@@ -148,9 +157,24 @@ class MeterPanel extends StatelessWidget {
           _row(level),
           const SizedBox(height: OrSpacing.x2),
         ],
+        // The groups, under the tracks that feed them and above nothing: a bus
+        // summarises what several tracks became together, so it belongs below
+        // them and beside the master.
+        for (final level in buses) ...[
+          _row(level, overrideLabel: busLabel(level.trackId)),
+          const SizedBox(height: OrSpacing.x2),
+        ],
       ],
     );
   }
+
+  /// What a bus row is called.
+  ///
+  /// The bridge sends `bus:<name>` so one meter list can carry both kinds
+  /// without a second type; the row shows the group's own name, because that is
+  /// the word the person typed in the mixer.
+  static String busLabel(String trackId) =>
+      trackId.startsWith('bus:') ? trackId.substring(4) : trackId;
 
   /// How the programme's peak is stated.
   ///

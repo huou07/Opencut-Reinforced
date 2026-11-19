@@ -9791,6 +9791,7 @@ impl SseDecode for crate::api::views::ProjectPreviewStateView {
             <Vec<crate::api::views::TrackLevelView>>::sse_decode(deserializer);
         let mut var_masterLevels =
             <Option<crate::api::views::TrackLevelView>>::sse_decode(deserializer);
+        let mut var_busLevels = <Vec<crate::api::views::TrackLevelView>>::sse_decode(deserializer);
         let mut var_loudness = <Option<crate::api::views::LoudnessView>>::sse_decode(deserializer);
         let mut var_spectrumDb = <Vec<f32>>::sse_decode(deserializer);
         let mut var_spectrumEdgesHz = <Vec<f32>>::sse_decode(deserializer);
@@ -9809,6 +9810,7 @@ impl SseDecode for crate::api::views::ProjectPreviewStateView {
             scopes: var_scopes,
             track_levels: var_trackLevels,
             master_levels: var_masterLevels,
+            bus_levels: var_busLevels,
             loudness: var_loudness,
             spectrum_db: var_spectrumDb,
             spectrum_edges_hz: var_spectrumEdgesHz,
@@ -13393,6 +13395,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectPreviewStateVie
             self.scopes.into_into_dart().into_dart(),
             self.track_levels.into_into_dart().into_dart(),
             self.master_levels.into_into_dart().into_dart(),
+            self.bus_levels.into_into_dart().into_dart(),
             self.loudness.into_into_dart().into_dart(),
             self.spectrum_db.into_into_dart().into_dart(),
             self.spectrum_edges_hz.into_into_dart().into_dart(),
@@ -16234,6 +16237,7 @@ impl SseEncode for crate::api::views::ProjectPreviewStateView {
         <Option<crate::api::views::PreviewScopesView>>::sse_encode(self.scopes, serializer);
         <Vec<crate::api::views::TrackLevelView>>::sse_encode(self.track_levels, serializer);
         <Option<crate::api::views::TrackLevelView>>::sse_encode(self.master_levels, serializer);
+        <Vec<crate::api::views::TrackLevelView>>::sse_encode(self.bus_levels, serializer);
         <Option<crate::api::views::LoudnessView>>::sse_encode(self.loudness, serializer);
         <Vec<f32>>::sse_encode(self.spectrum_db, serializer);
         <Vec<f32>>::sse_encode(self.spectrum_edges_hz, serializer);

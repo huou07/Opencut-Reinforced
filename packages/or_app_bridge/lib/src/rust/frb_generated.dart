@@ -9827,8 +9827,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectPreviewStateView dco_decode_project_preview_state_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 17)
-      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
+    if (arr.length != 18)
+      throw Exception('unexpected arr length: expect 18 but see ${arr.length}');
     return ProjectPreviewStateView(
       position: dco_decode_rational_time_view(arr[0]),
       presentedTime: dco_decode_opt_box_autoadd_rational_time_view(arr[1]),
@@ -9844,9 +9844,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       scopes: dco_decode_opt_box_autoadd_preview_scopes_view(arr[11]),
       trackLevels: dco_decode_list_track_level_view(arr[12]),
       masterLevels: dco_decode_opt_box_autoadd_track_level_view(arr[13]),
-      loudness: dco_decode_opt_box_autoadd_loudness_view(arr[14]),
-      spectrumDb: dco_decode_list_prim_f_32_strict(arr[15]),
-      spectrumEdgesHz: dco_decode_list_prim_f_32_strict(arr[16]),
+      busLevels: dco_decode_list_track_level_view(arr[14]),
+      loudness: dco_decode_opt_box_autoadd_loudness_view(arr[15]),
+      spectrumDb: dco_decode_list_prim_f_32_strict(arr[16]),
+      spectrumEdgesHz: dco_decode_list_prim_f_32_strict(arr[17]),
     );
   }
 
@@ -13024,6 +13025,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_masterLevels = sse_decode_opt_box_autoadd_track_level_view(
       deserializer,
     );
+    var var_busLevels = sse_decode_list_track_level_view(deserializer);
     var var_loudness = sse_decode_opt_box_autoadd_loudness_view(deserializer);
     var var_spectrumDb = sse_decode_list_prim_f_32_strict(deserializer);
     var var_spectrumEdgesHz = sse_decode_list_prim_f_32_strict(deserializer);
@@ -13042,6 +13044,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       scopes: var_scopes,
       trackLevels: var_trackLevels,
       masterLevels: var_masterLevels,
+      busLevels: var_busLevels,
       loudness: var_loudness,
       spectrumDb: var_spectrumDb,
       spectrumEdgesHz: var_spectrumEdgesHz,
@@ -16140,6 +16143,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_preview_scopes_view(self.scopes, serializer);
     sse_encode_list_track_level_view(self.trackLevels, serializer);
     sse_encode_opt_box_autoadd_track_level_view(self.masterLevels, serializer);
+    sse_encode_list_track_level_view(self.busLevels, serializer);
     sse_encode_opt_box_autoadd_loudness_view(self.loudness, serializer);
     sse_encode_list_prim_f_32_strict(self.spectrumDb, serializer);
     sse_encode_list_prim_f_32_strict(self.spectrumEdgesHz, serializer);

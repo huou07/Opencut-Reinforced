@@ -354,6 +354,18 @@ pub struct ProjectPreviewStateView {
     /// -6 dBFS are each fine and together they are over. This is the only reading
     /// that says so.
     pub master_levels: Option<TrackLevelView>,
+    /// The held levels of every named audio bus, in the project's own order.
+    ///
+    /// A group has its own fader, pan and stages between its tracks and the
+    /// mix, so a group pulled down 10 dB must read 10 dB below the tracks that
+    /// feed it. Measuring the tracks and calling it the group would accuse a
+    /// bus its own fader already fixed, which is why these are taken after the
+    /// fader in `BusMixer::finish_block`.
+    ///
+    /// Empty until a bus has received something: a group nothing feeds has no
+    /// contribution to report, and a row reading 0 dBFS would be a claim about
+    /// a measurement nobody made.
+    pub bus_levels: Vec<TrackLevelView>,
     /// The programme's integrated loudness, or `None` before any audio.
     pub loudness: Option<LoudnessView>,
     /// The summed output's spectrum, in dB, lowest band first.

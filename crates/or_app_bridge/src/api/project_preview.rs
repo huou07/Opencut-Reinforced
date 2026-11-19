@@ -174,6 +174,7 @@ fn preview_state_view(snapshot: PreviewSnapshot) -> ProjectPreviewStateView {
         error_message: snapshot.error_message,
         scopes: snapshot.scopes,
         track_levels: snapshot.track_levels,
+        bus_levels: snapshot.bus_levels,
         master_levels: snapshot.master_levels,
         loudness: snapshot.loudness,
         spectrum_db: snapshot.spectrum_db,
@@ -244,6 +245,7 @@ mod snapshot_cost_tests {
                 )
             }),
             track_levels: Vec::new(),
+            bus_levels: Vec::new(),
             master_levels: None,
             loudness: None,
             spectrum_db: Vec::new(),

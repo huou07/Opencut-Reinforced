@@ -2418,6 +2418,7 @@ class _EditorToolPanel extends StatelessWidget {
                     ),
                     MeterPanel(
                       levels: previewState?.trackLevels ?? const [],
+                      buses: previewState?.busLevels ?? const [],
                       master: previewState?.masterLevels,
                       loudness: previewState?.loudness,
                       spectrumDb: previewState?.spectrumDb ?? const [],

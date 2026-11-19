@@ -26,6 +26,12 @@ pub(crate) struct PreviewSnapshot {
     /// reading the first evidence of that is a distorted export, which is what
     /// shipped before it existed.
     pub master_levels: Option<crate::api::views::TrackLevelView>,
+    /// The held levels of every named audio bus, taken after its own fader.
+    ///
+    /// A group is a strip of its own: the tracks feeding it are metered before
+    /// the bus's gain, pan and stages, so a group pulled down 10 dB would look
+    /// untouched if its row read the tracks instead.
+    pub bus_levels: Vec<crate::api::views::TrackLevelView>,
     /// The programme's integrated loudness, or `None` before anything passed the
     /// gate.
     ///
@@ -721,6 +727,9 @@ mod desktop {
                 meter.reset();
             }
             lock(&master).reset();
+            for meter in lock(&Arc::clone(&lock(&self.state).bus_meters)).values_mut() {
+                meter.reset();
+            }
             lock(&Arc::clone(&lock(&self.state).loudness_meter)).reset();
             *lock(&Arc::clone(&lock(&self.state).spectrum)) = or_audio::SpectrumAnalyser::new();
             Ok(self.snapshot())
@@ -866,6 +875,7 @@ mod desktop {
             };
             let meters = Arc::clone(&lock(&self.state).track_meters);
             let master_meter = Arc::clone(&lock(&self.state).master_meter);
+            let bus_meters = Arc::clone(&lock(&self.state).bus_meters);
             let loudness_meter = Arc::clone(&lock(&self.state).loudness_meter);
             let spectrum = Arc::clone(&lock(&self.state).spectrum);
             let (audio_playback, audio_error) =
@@ -878,6 +888,7 @@ mod desktop {
                         self.render_resources.budgets.clone(),
                         Arc::clone(&meters),
                         Arc::clone(&master_meter),
+                        Arc::clone(&bus_meters),
                         Arc::clone(&loudness_meter),
                         Arc::clone(&spectrum),
                     )
@@ -1124,6 +1135,12 @@ mod desktop {
                 // the old red.
                 lock(&state.track_meters).clear();
                 lock(&state.master_meter).reset();
+                lock(&state.bus_meters).clear();
+                state.bus_order = program
+                    .buses
+                    .iter()
+                    .map(|bus| (bus.id(), bus.name().to_owned()))
+                    .collect();
                 // Every audio track is metered, including one that is muted or
                 // un-soloed: a row that disappears when a track is muted leaves a
                 // person unable to tell "muted" from "gone".
@@ -1253,6 +1270,7 @@ mod desktop {
             if frame.start_audio_after_registration {
                 let meters = Arc::clone(&lock(&self.state).track_meters);
                 let master_meter = Arc::clone(&lock(&self.state).master_meter);
+                let bus_meters = Arc::clone(&lock(&self.state).bus_meters);
                 let loudness_meter = Arc::clone(&lock(&self.state).loudness_meter);
                 let spectrum = Arc::clone(&lock(&self.state).spectrum);
                 let origin = lock(&self.state).transport.snapshot().position;
@@ -1262,6 +1280,7 @@ mod desktop {
                     self.render_resources.budgets.clone(),
                     Arc::clone(&meters),
                     Arc::clone(&master_meter),
+                    Arc::clone(&bus_meters),
                     Arc::clone(&loudness_meter),
                     Arc::clone(&spectrum),
                 );
@@ -2480,6 +2499,14 @@ mod desktop {
         /// The meter for the summed output: what the device plays and what the
         /// encoder writes, rather than what any one track contributed.
         master_meter: Arc<std::sync::Mutex<Meter>>,
+        /// One meter per named audio bus, taken after its own fader.
+        ///
+        /// A group is a strip of its own: the tracks feeding it are metered
+        /// before the bus's gain, pan and stages, so a group pulled down 10 dB
+        /// would look untouched if its row read the tracks instead.
+        bus_meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::BusId, Meter>>>,
+        /// The buses to report rows for, in the project's own order.
+        bus_order: Vec<(or_core::BusId, String)>,
         /// Integrated loudness for the programme: one reading for the file, not
         /// one per block, because that is what a delivery spec asks for.
         loudness_meter: Arc<std::sync::Mutex<or_audio::LoudnessMeter>>,
@@ -2506,6 +2533,8 @@ mod desktop {
                 track_meters: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
                 track_order: Vec::new(),
                 master_meter: Arc::new(std::sync::Mutex::new(Meter::new())),
+                bus_meters: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+                bus_order: Vec::new(),
                 loudness_meter: Arc::new(std::sync::Mutex::new(or_audio::LoudnessMeter::new())),
                 spectrum: Arc::new(std::sync::Mutex::new(or_audio::SpectrumAnalyser::new())),
             }
@@ -2558,6 +2587,24 @@ mod desktop {
                         rms_db: meter.hold_rms_db(),
                         clipped_samples: meter.clipped_samples(),
                     })
+                },
+                bus_levels: {
+                    let meters = lock(&self.bus_meters);
+                    self.bus_order
+                        .iter()
+                        // Only a bus that has heard something gets a row: a group
+                        // nothing feeds has no contribution to report, and a bar
+                        // reading silence would be a measurement nobody made.
+                        .filter_map(|(bus_id, name)| {
+                            let meter = meters.get(bus_id)?;
+                            Some(crate::api::views::TrackLevelView {
+                                track_id: format!("bus:{name}"),
+                                peak_db: meter.hold_peak_db(),
+                                rms_db: meter.hold_rms_db(),
+                                clipped_samples: meter.clipped_samples(),
+                            })
+                        })
+                        .collect()
                 },
                 spectrum_db: {
                     let mut analyser = lock(&self.spectrum);
@@ -3631,6 +3678,13 @@ mod desktop {
         buses: Vec<or_core::AudioBus>,
         states: HashMap<or_core::BusId, ClipDsp>,
         scratch: HashMap<or_core::BusId, Vec<f32>>,
+        /// What each bus contributed to the block just finished.
+        ///
+        /// Measured here rather than on the tracks feeding it, because a bus's
+        /// own fader, pan and stages sit between the two: a group pulled down
+        /// 10 dB must read 10 dB lower than the tracks that feed it, and a
+        /// group's room must not be metered as if the clips still carried it.
+        levels: HashMap<or_core::BusId, Levels>,
     }
 
     impl BusMixer {
@@ -3639,7 +3693,17 @@ mod desktop {
                 buses,
                 states: HashMap::new(),
                 scratch: HashMap::new(),
+                levels: HashMap::new(),
             }
+        }
+
+        /// The levels the block just finished left on each bus, drained.
+        ///
+        /// Drained because a hold is the caller's to keep: a mixer that kept its
+        /// own history would report a block that is over rather than the one the
+        /// meter is asked about.
+        fn take_levels(&mut self) -> HashMap<or_core::BusId, Levels> {
+            std::mem::take(&mut self.levels)
         }
 
         /// Empties every bus buffer at the start of a block.
@@ -3687,6 +3751,24 @@ mod desktop {
                 let state = self.states.entry(bus.id()).or_default();
                 state.process(buffer, &bus.stages().to_settings());
                 apply_track_mix(buffer, bus.gain_millidecibels(), bus.pan_basis_points());
+                // Measured AFTER the fader and pan, because that is what the
+                // group contributes to the mix: metering the pre-fader sum would
+                // accuse a bus that its own fader already fixed.
+                let measured = measure_levels(buffer);
+                self.levels
+                    .entry(bus.id())
+                    .and_modify(|current| {
+                        if measured.peak_db > current.peak_db {
+                            current.peak_db = measured.peak_db;
+                        }
+                        if measured.rms_db > current.rms_db {
+                            current.rms_db = measured.rms_db;
+                        }
+                        current.clipped_samples = current
+                            .clipped_samples
+                            .saturating_add(measured.clipped_samples);
+                    })
+                    .or_insert(measured);
                 for (destination, sample) in output.iter_mut().zip(buffer.iter()) {
                     *destination += sample;
                 }
@@ -5773,12 +5855,14 @@ mod desktop {
     }
 
     impl AudioPlayback {
+        #[allow(clippy::too_many_arguments)]
         fn start(
             program: Arc<PreviewProgram>,
             origin: RationalTime,
             budgets: RuntimeBudgets,
             meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>>,
             master_meter: Arc<std::sync::Mutex<Meter>>,
+            bus_meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::BusId, Meter>>>,
             loudness_meter: Arc<std::sync::Mutex<or_audio::LoudnessMeter>>,
             spectrum: Arc<std::sync::Mutex<or_audio::SpectrumAnalyser>>,
         ) -> Result<Self, PreviewError> {
@@ -5824,6 +5908,7 @@ mod desktop {
                         ready_sender,
                         meters,
                         master_meter,
+                        bus_meters,
                         loudness_meter,
                         spectrum,
                         master,
@@ -5893,12 +5978,14 @@ mod desktop {
         PreviewError::new("AUDIO_OUTPUT_UNAVAILABLE", error.to_string())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn start_audio_playback(
         program: Arc<PreviewProgram>,
         origin: RationalTime,
         budgets: RuntimeBudgets,
         meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>>,
         master_meter: Arc<std::sync::Mutex<Meter>>,
+        bus_meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::BusId, Meter>>>,
         loudness_meter: Arc<std::sync::Mutex<or_audio::LoudnessMeter>>,
         spectrum: Arc<std::sync::Mutex<or_audio::SpectrumAnalyser>>,
     ) -> (Option<AudioPlayback>, Option<String>) {
@@ -5908,6 +5995,7 @@ mod desktop {
             budgets,
             meters,
             master_meter,
+            bus_meters,
             loudness_meter,
             spectrum,
         ) {
@@ -6069,6 +6157,7 @@ mod desktop {
         ready: mpsc::SyncSender<()>,
         meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>>,
         master_meter: Arc<std::sync::Mutex<Meter>>,
+        bus_meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::BusId, Meter>>>,
         loudness_meter: Arc<std::sync::Mutex<or_audio::LoudnessMeter>>,
         spectrum: Arc<std::sync::Mutex<or_audio::SpectrumAnalyser>>,
         master: or_core::MasterBus,
@@ -6178,6 +6267,15 @@ mod desktop {
                 };
             }
             observe_track_levels(&meters, &track_levels);
+            // A group's own strip, measured after its fader in the mixer: a bus
+            // the person pulled down must read lower than the tracks feeding it,
+            // or the meter sends them to the wrong control.
+            for (bus_id, levels) in bus_mixer.take_levels() {
+                lock(&bus_meters)
+                    .entry(bus_id)
+                    .or_default()
+                    .observe_levels(levels);
+            }
             loop {
                 match producer.try_push(&samples, cancellation) {
                     Ok(()) => {
@@ -7450,6 +7548,115 @@ mod desktop {
                 ratio > 3.0,
                 "the room must hear the SUM of both feeds (about 4x the energy), not \
                  two rooms (about 2x): {two} against {one}, ratio {ratio}"
+            );
+        }
+
+        /// A bus's meter reads what the GROUP contributes, not what its tracks sent.
+        ///
+        /// The two values are different on purpose: the bus owns a fader and a
+        /// pan between its feeds and the mix, so a group pulled down 10 dB must
+        /// read 10 dB lower even though the tracks feeding it are untouched. A
+        /// meter that read the tracks would send a person to lower a clip that is
+        /// already fine.
+        #[test]
+        fn a_bus_meter_reads_after_its_own_fader_not_after_its_feeds() {
+            let frames = (AUDIO_SAMPLE_RATE / 2) as usize;
+            let build_clip = |bus: Option<or_core::BusId>| {
+                let mut samples = vec![0.0_f32; frames * 2];
+                for frame in 0..frames {
+                    let value = if frame % 2 == 0 { 0.5 } else { -0.5 };
+                    samples[frame * 2] = value;
+                    samples[frame * 2 + 1] = value;
+                }
+                let clip = AudioClip {
+                    id: "metered".to_owned(),
+                    source: MediaSourceRef::local_file("file:///tmp/metered.wav").unwrap(),
+                    timeline_start: RationalTime::ZERO,
+                    source_start: RationalTime::ZERO,
+                    duration: audio_time_for_frames(frames as u64).unwrap(),
+                    playback_rate: RationalRate::new(1, 1).unwrap(),
+                    settings: AudioSettings::DEFAULT,
+                    track_gain_millidecibels: 0,
+                    track_pan_basis_points: 0,
+                    track_id: or_core::TrackId::generate(),
+                    bus,
+                };
+                let cached = CachedAudioClip {
+                    chunks: vec![CachedAudioChunk {
+                        timestamp: RationalTime::ZERO,
+                        end: audio_time_for_frames(frames as u64).unwrap(),
+                        samples,
+                    }],
+                };
+                (clip, cached)
+            };
+            // The same feed into a bus at unity and a bus pulled down 10 dB.
+            let run = |gain_millidecibels: i32| -> f32 {
+                let bus_id = or_core::BusId::generate();
+                let bus = or_core::AudioBus::new(
+                    bus_id,
+                    "group".to_owned(),
+                    or_core::AudioBusStages::default(),
+                    gain_millidecibels,
+                    0,
+                );
+                let (clip, cached) = build_clip(Some(bus_id));
+                let mut output = vec![0.0_f32; frames * 2];
+                let mut levels = std::collections::HashMap::new();
+                let mut mixer = BusMixer::new(vec![bus]);
+                mix_audio_window_cached_bussed(
+                    &mut output,
+                    &[clip],
+                    &[cached],
+                    RationalTime::ZERO,
+                    &mut levels,
+                    &mut mixer,
+                )
+                .unwrap();
+                let measured = mixer.take_levels();
+                let reported = measured
+                    .get(&bus_id)
+                    .expect("a bus that received samples must be measured");
+                reported.peak_db
+            };
+            let unity = run(0);
+            let quiet = run(-10_000);
+            assert!(
+                unity > -12.0,
+                "a half-scale square wave must read near -6 dBFS, not {unity}"
+            );
+            let drop = unity - quiet;
+            assert!(
+                (drop - 10.0).abs() < 0.5,
+                "a bus at -10 dB must read 10 dB below the same feed at unity: \
+                 {unity} against {quiet}, a drop of {drop}"
+            );
+            // And the level is DRAINED, so a second block does not inherit the
+            // first: a hold belongs to whoever keeps it.
+            let bus_id = or_core::BusId::generate();
+            let mut mixer = BusMixer::new(vec![or_core::AudioBus::new(
+                bus_id,
+                "empty".to_owned(),
+                or_core::AudioBusStages::default(),
+                0,
+                0,
+            )]);
+            let mut output = vec![0.0_f32; frames * 2];
+            let mut levels = std::collections::HashMap::new();
+            let (clip, cached) = build_clip(Some(bus_id));
+            mix_audio_window_cached_bussed(
+                &mut output,
+                &[clip],
+                &[cached],
+                RationalTime::ZERO,
+                &mut levels,
+                &mut mixer,
+            )
+            .unwrap();
+            assert_eq!(mixer.take_levels().len(), 1, "one bus, one reading");
+            assert!(
+                mixer.take_levels().is_empty(),
+                "a drained mixer must not report the same block twice"
             );
         }
 

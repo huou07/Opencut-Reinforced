@@ -29,6 +29,63 @@ void main() {
     home: Scaffold(body: SingleChildScrollView(child: panel)),
   );
 
+  testWidgets('a group reads below the tracks that feed it', (tester) async {
+    // The whole reason a bus owns a fader: its row must report what the group
+    // contributes to the mix, which is NOT what any track above it reports.
+    const quietGroup = ProjectTrackLevel(
+      trackId: 'bus:Room',
+      peakDb: -16.0,
+      rmsDb: -22.0,
+      clippedSamples: 0,
+    );
+    await tester.pumpWidget(
+      host(
+        const MeterPanel(levels: [trackRow], buses: [quietGroup]),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('meter-track-bus:Room')),
+      findsOneWidget,
+      reason: 'a bus needs a row of its own, or a group cannot be read',
+    );
+    expect(
+      find.text('Room'),
+      findsOneWidget,
+      reason: 'the row must say the group\'s name, not the bridge\'s prefix',
+    );
+    expect(
+      find.text('Room'),
+      findsOneWidget,
+      reason: 'the bus: prefix is a wire detail and must not be drawn',
+    );
+    expect(
+      find.byKey(const ValueKey('meter-value-bus:Room')),
+      findsOneWidget,
+    );
+    // Both rows are present and they disagree: the track reads -3, the group
+    // reads -16, so a person can see that the group's fader is what is quiet.
+    expect(find.text('-3.0 dBFS'), findsOneWidget);
+    expect(find.text('-16.0 dBFS'), findsOneWidget);
+  });
+
+  testWidgets('the wire prefix a bus id carries is never drawn', (tester) async {
+    // A group nothing feeds has no contribution to report, so the panel must
+    // draw no row rather than a bar at silence.
+    // `bus:` is how one meter list carries both kinds; a row printing it would
+    // show a person a word they never typed.
+    expect(MeterPanel.busLabel('bus:Room'), 'Room');
+    expect(MeterPanel.busLabel('track-a'), 'track-a');
+    await tester.pumpWidget(host(const MeterPanel(levels: [trackRow])));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('meter-track-bus:Room')),
+      findsNothing,
+      reason: 'a panel given no bus rows must not invent one',
+    );
+  });
+
   testWidgets('the master states its gain and ceiling as values', (tester) async {
     await tester.pumpWidget(
       host(
