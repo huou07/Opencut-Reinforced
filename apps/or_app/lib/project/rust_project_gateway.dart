@@ -1844,6 +1844,25 @@ class RustProjectGateway implements ProjectGateway {
   ) async => _action(await _host(session).autosaveCheckpoint());
 
   @override
+  Future<BigInt?> exportSizeBound({
+    required String profile,
+    required int width,
+    required int height,
+    required String quality,
+    required BigInt frames,
+    required BigInt frameRateNumerator,
+    required BigInt frameRateDenominator,
+  }) async => rust.exportSizeBound(
+    profile: profile,
+    width: width,
+    height: height,
+    quality: quality,
+    frames: frames,
+    frameRateNumerator: frameRateNumerator,
+    frameRateDenominator: frameRateDenominator,
+  );
+
+  @override
   Future<ProjectExportJob> startExport(
     ProjectSessionHandle session,
     ProjectReadModel current,

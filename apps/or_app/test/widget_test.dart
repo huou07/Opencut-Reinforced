@@ -9600,6 +9600,93 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the export dialog estimates the size it is about to write', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..lastSequenceCanvas = const ProjectSequenceCanvas(1920, 1080)
+      ..preview = ProjectPreviewState(
+        position: ProjectRationalTime(BigInt.zero, 1),
+        playing: false,
+        generation: BigInt.zero,
+        frameSequence: BigInt.zero,
+        width: 1920,
+        height: 1080,
+        sequenceFrameRate: const ProjectRationalRate(30, 1),
+        contentEnd: ProjectRationalTime(BigInt.from(600), 1),
+      );
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/size.orproj'
+      ..exportPath = '/tmp/size.mp4';
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      editorSettingsStore: _editorSettings(simpleMode: true),
+    );
+    await _createProject(tester, 'Size');
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+
+    // Ten minutes of 1080p H.264 is tens of megabytes, and the row says
+    // "about" because that is what it is.
+    final row = find.byKey(const ValueKey('export-size-estimate'));
+    expect(row, findsOneWidget);
+    final text = tester.widget<Text>(row).data!;
+    // A BOUND, and the words say so: a measured 600 s MP4 of this project came
+    // out at 170 MB where the target bitrate allows about 680 MB, so a dialog
+    // that promised "about" would be wrong by a factor of four.
+    expect(text, startsWith('At most about '));
+    expect(
+      text,
+      matches(RegExp(r'\d+(\.\d)? (MB|GB)')),
+      reason: 'a size a person can read, not a byte count: $text',
+    );
+
+    // Lossless Matroska of the same timeline is a different order of
+    // magnitude, so the estimate must follow the profile rather than the
+    // resolution alone.
+    await tester.tap(find.byKey(const ValueKey('export-intent-lossless')));
+    await tester.pumpAndSettle();
+    final lossless = tester.widget<Text>(row).data!;
+    // Compared as MAGNITUDES, not as two different strings: the intent also
+    // changes the resolution, so an implementation that ignored the profile
+    // would still print a different number and pass an inequality.
+    BigInt bytesOf(String words) {
+      final match = RegExp(r'(\d+(?:\.\d)?) (GB|MB|kB|bytes)').firstMatch(words)!;
+      final value = double.parse(match.group(1)!);
+      final unit = match.group(2)!;
+      final factor = switch (unit) {
+        'GB' => 1024 * 1024 * 1024,
+        'MB' => 1024 * 1024,
+        'kB' => 1024,
+        _ => 1,
+      };
+      return BigInt.from((value * factor).round());
+    }
+
+    // The three shapes have to stay in their measured order: a PNG sequence of
+    // 1080p frames measured 198 838 bytes per frame, FFV1/PCM 67 153, and a
+    // 9.33 Mbps MP4 target works out at about 39 000. So the bound must rise
+    // with the bytes per frame, not merely change.
+    expect(
+      bytesOf(lossless),
+      greaterThan(bytesOf(text)),
+      reason:
+          'a lossless export writes whole frames and must bound larger than a '
+          'rate-controlled one: $lossless against $text',
+    );
+    await tester.tap(find.byKey(const ValueKey('export-intent-sequence')));
+    await tester.pumpAndSettle();
+    expect(
+      bytesOf(tester.widget<Text>(row).data!),
+      greaterThan(bytesOf(lossless) * BigInt.from(2)),
+      reason: 'a sequence of PNG frames is several times a lossless video',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'the export dialog offers a background only where it can be kept',
     (tester) async {
@@ -12678,6 +12765,58 @@ class _FakeProjectGateway implements ProjectGateway {
   }
 
   @override
+  Future<BigInt?> exportSizeBound({
+    required String profile,
+    required int width,
+    required int height,
+    required String quality,
+    required BigInt frames,
+    required BigInt frameRateNumerator,
+    required BigInt frameRateDenominator,
+  }) async {
+    // Mirrors `or_core::export_size_bound`: a rate-controlled profile is
+    // bounded by its TARGET bitrate over the duration, a sequence by a tenth of
+    // a byte per pixel per frame, a lossless encode by three hundredths (both
+    // figures come from this tree's own measured exports), and a stem by its
+    // PCM rate. A fake that answered one number for every profile would let a
+    // dialog that ignored the profile pass.
+    if (frames <= BigInt.zero ||
+        frameRateNumerator <= BigInt.zero ||
+        frameRateDenominator <= BigInt.zero) {
+      return null;
+    }
+    final raw = BigInt.from(width) * BigInt.from(height);
+    final seconds = frames * frameRateDenominator ~/ frameRateNumerator;
+    // One branch per shape of the answer, mirroring `export_size_bound`:
+    // a sequence and a lossless encode count frames, a rate-controlled one
+    // counts seconds against a bitrate, and a stem counts seconds of PCM. A
+    // fake that answered the same number for every profile would let a dialog
+    // that ignored the profile pass.
+    if (profile == 'png_sequence') {
+      return raw ~/ BigInt.from(10) * frames;
+    }
+    if (profile == 'wav_pcm_s16le' || profile == 'wav' || profile == 'audio') {
+      return BigInt.from(48_000 * 2 * 16) * seconds ~/ BigInt.from(8);
+    }
+    if (profile == 'matroska_ffv1_pcm_s16le' ||
+        profile == 'ffv1' ||
+        profile == 'mkv') {
+      return raw * BigInt.from(4) ~/ BigInt.from(100) * frames +
+          BigInt.from(48_000 * 2 * 16) * seconds ~/ BigInt.from(8);
+    }
+    final scaled = raw * BigInt.from(3);
+    final base = scaled < BigInt.from(500_000)
+        ? BigInt.from(500_000)
+        : (scaled > BigInt.from(12_000_000)
+              ? BigInt.from(12_000_000)
+              : scaled);
+    final bits = quality == 'speed' ? base : base + base ~/ BigInt.from(2);
+    final audio = profile == 'webm' || profile == 'webm_vp9_opus'
+        ? BigInt.from(128_000)
+        : BigInt.from(192_000);
+    return (bits + audio) * seconds ~/ BigInt.from(8);
+  }
+
   Future<ProjectExportJob> startExport(
     ProjectSessionHandle handle,
     ProjectReadModel current,

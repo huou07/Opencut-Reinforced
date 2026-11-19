@@ -170,6 +170,29 @@ rendering.
   folder rather than among its frames. It MUST be visible without opening the
   advanced rows: the person who meets the extra file is the one who chose the
   folder, not the one who opened the encoder settings.
+- **R26** The export dialog MUST state, before the export starts, the largest
+  the output is expected to be, and MUST present it as a BOUND ("at most
+  about"), never as the size (see the measurements below). It MUST derive the
+  figure from the same bitrates and per-frame rules the encoder uses rather than
+  from a second table in the UI. A rate-controlled profile is bounded by its
+  target video and audio bitrates over the timeline's duration; a lossless
+  profile and an image sequence are bounded per frame, because neither targets a
+  bitrate at all; a stem is bounded by its PCM rate alone and MUST NOT change
+  with the canvas. The row MUST follow the chosen format, quality and
+  resolution, and MUST be absent rather than zero when the project cannot supply
+  a duration or a frame rate — a bound of 0 bytes is a claim nobody made. A
+  project whose sequence settings or preview cannot be read MUST still export:
+  the bound is a courtesy, not a precondition.
+
+  The word "about" alone is NOT acceptable, and that is a measured conclusion,
+  not a style choice: on `17.orproj` a 1080p Quality MP4 was given a 9.33 Mbps
+  target and delivered 1.82 Mbps (912 334 bytes for 120 frames), and the 600 s
+  export of the same project came out at 170 607 474 bytes where the target
+  allows about 680 MB. The bound's per-frame constants MUST sit ABOVE the tree's
+  own measured exports (8 058 353 bytes for 120 FFV1 frames, 23 860 620 for 120
+  PNG frames) and below twenty times them, or the figure is either an undersell
+  or a shrug.
+
 - **R25c** An export MUST composite over a background the caller can name, and a
   profile whose encoder stores no alpha plane MUST refuse a transparent request
   rather than delivering black where the caller asked for absence. A profile that
@@ -325,6 +348,7 @@ rendering.
 | R15 | `crates/or_app_bridge/src/preview.rs::direct_frame_requires_an_identity_full_size_uncomposited_video` (an animated clip is refused by the direct path even when its static values are the identity), `::an_animated_title_paints_the_whole_layer_instead_of_its_rest_pose` (a title whose keyframes move it is not scissored to its rest-pose ink rectangle), `::a_rotated_source_exports_through_the_nv12_path` (a display-rotated clip exports through the NV12-requesting path, where the decoder returns packed frames) | unit |
 | R20 | `crates/or_cli/tests/commands.rs::{a_receipt_says_what_a_delivered_file_rendered_and_whether_the_project_moved_on, a_receipt_from_another_project_is_refused_rather_than_read_as_agreement}` — a real project, the sidecar written and read back, one clip moved, and the same receipt offered to a different project. **Proven red** by deleting the project-id check: `a receipt for another project must be refused, not reported as a match` | cli |
 | R22 | `crates/or_core/src/media_helpers.rs::{the_provenance_names_where_the_helper_came_from, an_empty_override_is_not_an_override}`, `crates/or_cli/tests/commands.rs::export_formats_says_which_program_answered_and_warns_when_it_is_not_the_packaged_one`, `crates/or_cli/tests/semantic_cli.rs::export_formats_reports_what_the_ffmpeg_helper_actually_says`. **Proven red** by making `is_packaged()` answer `true` for every variant: `a PATH answer must never be reported as packaged` | unit, cli |
+| R26 | `crates/or_core/src/hardware.rs::estimate_tests` (five lanes, each carrying a MEASURED byte count from `17.orproj`: the frame-writing profiles are bounded above their own measurement and below twenty times it, a rate-controlled bound is exactly its target bitrate over the duration, a stem is its PCM rate over the duration and does not move with the canvas, a sequence is per frame not per second, an unknown duration bounds nothing), `apps/or_app/test/widget_test.dart::the export dialog estimates the size it is about to write` (a real dialog; the row says "At most about", the size parses back to bytes, and the three intents stay in their measured order — MP4 below FFV1 below PNG). **Proven red three ways**: the lossless per-frame factor dropped tenfold (`an FFV1 bound must not undersell the tree's own export: 1763280 against 8058353`), the PNG factor dropped tenfold (`a PNG bound must not undersell the tree's own export: 2488320 against 23860620`), and the dialog bounding the default profile instead of the chosen one (`Expected: a value greater than BigInt:<1180172290> Actual: BigInt:<714289971>`) | unit, widget |
 | R25b | `apps/or_app/test/widget_test.dart::the export dialog says a receipt is written beside the file` — a real dialog, the file sentence, then the sequence choice and its folder sentence. **Proven red** by renaming the key: `Found 0 widgets with key [<'export-receipt-note'>]: []` | widget |
 | R25c | `crates/or_app_bridge/src/preview.rs::alpha_background_tests` (three lanes: a profile with no alpha plane refuses, the two that store alpha accept, the default belongs to the profile), `crates/or_media/tests/software_export.rs::a_lossless_matroska_export_keeps_the_alpha_channel_it_was_given` (a real FFV1/MKV encode decoded back — pixel 0 alpha 0, pixel 1 alpha 255), `crates/or_cli/tests/semantic_cli.rs::export_verbs_reject_missing_or_malformed_arguments` (both backgrounds refused), `apps/or_app/test/export_flow_test.dart::{a sequence says nothing about a background it does not choose, a transparent background reaches the host for a profile that keeps alpha}`, `apps/or_app/test/widget_test.dart::the export dialog offers a background only where it can be kept`. **Proven red three ways**: the refusal deleted (`an H.264 encode has no alpha plane and must refuse rather than deliver black: true`), the writer forcing alpha opaque (`left: [255, 255] right: [0, 255]`), the choice not passed on (`Expected: true Actual: <null>`), and the control offered for every profile (`Found 1 widget with key [<'export-background-transparent'>]`) | unit, integration, cli, widget |
 | R25 | `crates/or_render/tests/composite_background.rs` (five lanes: an empty stack on a transparent background is nothing at all, an empty stack on black is still opaque, the pixels a layer does not cover stay transparent, a transparent frame still carries the colour the layer drew, an opaque background is drawn under the layers), `crates/or_app_bridge/src/preview.rs::png_sequence_alpha_tests::a_png_sequence_keeps_the_alpha_of_the_pixels_nothing_covered` — a real sequence export of one letter, decoded back from `frame_000001.png`. **Proven red twice**: the sequence started from `SyntheticColor::BLACK` again (`a letter on an empty frame covers a small part of it, so most pixels must be absent rather than black`), and the premultiplied alpha was not divided out (`a 60 %-covered red pixel must still be red, not a darker red: [63, 13, 13, 81]`) | unit, integration |

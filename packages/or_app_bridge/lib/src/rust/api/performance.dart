@@ -12,6 +12,35 @@ import 'views.dart';
 // These functions are ignored because they are not marked as `pub`: `adapter_columns`, `from_plan`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
+/// The largest an export of this shape is expected to be, for the dialog to say
+/// so before somebody chooses it.
+///
+/// The arithmetic lives in `or_core::export_size_bound` because the encoder
+/// spends the same bitrates it multiplies by; a second table in the UI would
+/// drift the first time one side changed. It is a BOUND rather than a
+/// prediction, and the measurements behind that choice are in the core
+/// function's doc comment: a rate-controlled encoder is given a target and
+/// lands well under it on a simple picture, while a lossless one follows
+/// detail. `None` means the shape cannot support a bound — an unknown
+/// duration — and "looks like 0 bytes" is worse than nothing.
+BigInt? exportSizeBound({
+  required String profile,
+  required int width,
+  required int height,
+  required String quality,
+  required BigInt frames,
+  required BigInt frameRateNumerator,
+  required BigInt frameRateDenominator,
+}) => RustLib.instance.api.crateApiPerformanceExportSizeBound(
+  profile: profile,
+  width: width,
+  height: height,
+  quality: quality,
+  frames: frames,
+  frameRateNumerator: frameRateNumerator,
+  frameRateDenominator: frameRateDenominator,
+);
+
 /// Reports this machine's execution-relevant facts and the plans they imply.
 ///
 /// A missing GPU is reported through `gpu_error` rather than failing the whole

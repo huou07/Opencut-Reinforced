@@ -1134,10 +1134,15 @@ impl FfmpegExportWriter {
         audio_context.set_format(audio_format);
         audio_context.set_ch_layout(ffmpeg::ChannelLayout::STEREO);
         audio_context.set_time_base(audio_time_base);
-        if profile == FfmpegExportProfile::WebmVp9Opus {
-            audio_context.set_bit_rate(128_000);
-        } else if profile == FfmpegExportProfile::Mp4H264Aac {
-            audio_context.set_bit_rate(192_000);
+        let audio_rate = or_core::audio_bitrate(match profile {
+            FfmpegExportProfile::MatroskaFfv1PcmS16le => {
+                or_core::ExportProfile::MatroskaFfv1PcmS16le
+            }
+            FfmpegExportProfile::WebmVp9Opus => or_core::ExportProfile::WebmVp9Opus,
+            FfmpegExportProfile::Mp4H264Aac => or_core::ExportProfile::Mp4H264Aac,
+        });
+        if audio_rate > 0 {
+            audio_context.set_bit_rate(audio_rate as usize);
         }
         if global_header {
             audio_context.set_flags(codec::Flags::GLOBAL_HEADER);
@@ -1745,16 +1750,14 @@ const fn vaapi_quality(quality: ExportQuality) -> u8 {
     }
 }
 
-/// Video bitrate for the hardware H.264 profile, scaled by the quality preference.
+/// Video bitrate for a rate-controlled profile, at a quality.
 ///
-/// The base rate stays inside the bounds the profile always had; `Quality` spends
-/// half again as much on the picture without leaving those bounds.
+/// The rule lives in `or_core` because the export dialog estimates a file size
+/// from the same numbers the encoder spends; a second table here would be a
+/// second answer to one question, and the estimate would drift the first time
+/// one of them changed.
 fn video_bitrate(width: u32, height: u32, quality: ExportQuality) -> u64 {
-    let base = (u64::from(width) * u64::from(height) * 3).clamp(500_000, 12_000_000);
-    match quality {
-        ExportQuality::Quality => (base + base / 2).clamp(500_000, 12_000_000),
-        ExportQuality::Speed => base,
-    }
+    or_core::video_bitrate(width, height, quality)
 }
 
 /// Copies one tightly-packed plane into an FFmpeg frame plane, honouring the

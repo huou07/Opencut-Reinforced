@@ -4,6 +4,7 @@
 //! Nothing in this module runs per frame: the export path calls it before a
 //! file is opened, and the settings panel calls it when the person opens it.
 
+use flutter_rust_bridge::frb;
 use or_core::{
     DecoderCandidate, EncoderCandidate, ExportEncodingPlan, ExportQuality, PerformanceProfile,
     plan_h264_encoding,
@@ -65,6 +66,50 @@ pub struct PerformanceReportView {
     pub decoders: Vec<DecoderProbeView>,
     /// One plan per profile, in the order the profile picker shows them.
     pub plans: Vec<EncodingPlanView>,
+}
+
+/// The largest an export of this shape is expected to be, for the dialog to say
+/// so before somebody chooses it.
+///
+/// The arithmetic lives in `or_core::export_size_bound` because the encoder
+/// spends the same bitrates it multiplies by; a second table in the UI would
+/// drift the first time one side changed. It is a BOUND rather than a
+/// prediction, and the measurements behind that choice are in the core
+/// function's doc comment: a rate-controlled encoder is given a target and
+/// lands well under it on a simple picture, while a lossless one follows
+/// detail. `None` means the shape cannot support a bound — an unknown
+/// duration — and "looks like 0 bytes" is worse than nothing.
+#[frb(sync)]
+pub fn export_size_bound(
+    profile: String,
+    width: u32,
+    height: u32,
+    quality: String,
+    frames: u64,
+    frame_rate_numerator: u64,
+    frame_rate_denominator: u64,
+) -> Option<u64> {
+    let profile = match profile.trim() {
+        "mp4" | "mp4_h264_aac" => or_core::ExportProfile::Mp4H264Aac,
+        "webm" | "webm_vp9_opus" => or_core::ExportProfile::WebmVp9Opus,
+        "ffv1" | "mkv" | "matroska_ffv1_pcm_s16le" => or_core::ExportProfile::MatroskaFfv1PcmS16le,
+        "wav" | "wav_pcm_s16le" | "audio" => or_core::ExportProfile::WavPcmS16le,
+        "png" | "png_sequence" | "sequence" => or_core::ExportProfile::PngSequence,
+        _ => return None,
+    };
+    let quality = match quality.trim() {
+        "speed" => or_core::ExportQuality::Speed,
+        _ => or_core::ExportQuality::Quality,
+    };
+    or_core::export_size_bound(
+        profile,
+        width,
+        height,
+        quality,
+        frames,
+        frame_rate_numerator,
+        frame_rate_denominator,
+    )
 }
 
 /// Reports this machine's execution-relevant facts and the plans they imply.

@@ -4815,6 +4815,45 @@ class _AppShellState extends State<AppShell> {
     return 'This export encodes with ${plan.summary}.';
   }
 
+  /// A byte count the way a person reads one: no decimals above a gigabyte.
+  ///
+  /// Deliberately one decimal place and binary units, because the estimate is
+  /// rough: "about 1.4 GB" is honest, "about 1 437 253 632 bytes" claims a
+  /// precision the arithmetic does not have.
+  static String formatByteSize(BigInt bytes) {
+    final value = bytes.toDouble();
+    if (value >= 1024 * 1024 * 1024) {
+      return '${(value / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
+    }
+    if (value >= 1024 * 1024) {
+      return '${(value / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    if (value >= 1024) {
+      return '${(value / 1024).toStringAsFixed(0)} kB';
+    }
+    return '${bytes.toInt()} bytes';
+  }
+
+  /// How many frames a timeline of this duration holds at this rate.
+  ///
+  /// Rounded UP, the way the exporter counts: a 3.0 s timeline at 30 fps is 90
+  /// frames, and a 3.01 s one is 91 because the last frame has to exist for the
+  /// tail to be drawn at all.
+  static BigInt _frameCount(
+    ProjectRationalTime end,
+    ProjectRationalRate rate,
+  ) {
+    if (end.denominator <= 0 || rate.numerator <= 0 || rate.denominator <= 0) {
+      return BigInt.zero;
+    }
+    final numerator =
+        end.numerator * BigInt.from(rate.numerator) * BigInt.from(rate.denominator);
+    final denominator = BigInt.from(end.denominator) * BigInt.from(rate.denominator);
+    if (denominator == BigInt.zero) return BigInt.zero;
+    final whole = numerator ~/ denominator;
+    return numerator % denominator == BigInt.zero ? whole : whole + BigInt.one;
+  }
+
   Future<ExportOptions?> _chooseExportOptions() async {
     // The preference is read at open time: the dialog is an occasional surface
     // and a second copy of the setting in the shell would be one more thing to
@@ -4828,6 +4867,29 @@ class _AppShellState extends State<AppShell> {
     // shows the outcome of the profile instead of asking the person to trust a
     // label. A failed measurement hides the section rather than blocking export.
     final performance = await _performanceReport();
+    // What the estimate needs: the canvas the frames are shaped to and how many
+    // of them there are. Both come from surfaces that already exist, so the
+    // dialog does not parse a project a second time to guess.
+    final session = _activeSession;
+    ProjectSequenceCanvas? canvas;
+    BigInt frames = BigInt.zero;
+    ProjectRationalRate? frameRate;
+    if (session != null) {
+      try {
+        final sequence = await widget.projectGateway.timelineSequenceSettings(
+          session,
+        );
+        canvas = sequence.sequenceCanvas;
+        frameRate = sequence.sequenceFrameRate;
+        final end = await _previewContentEnd(session);
+        if (end != null && frameRate != null) {
+          frames = _frameCount(end, frameRate);
+        }
+      } catch (_) {
+        // An estimate is a courtesy; a project that cannot answer it must still
+        // export. Both stay at their empty values and the row is not shown.
+      }
+    }
     if (!mounted) return null;
     final simple = settings.simpleMode;
     final profiles = ExportProfile.available
@@ -4854,6 +4916,51 @@ class _AppShellState extends State<AppShell> {
         // it rather than carrying a selection the new format cannot honour.
         var transparent = selected.defaultsToTransparent;
         var advanced = !simple;
+
+        /// The size estimate for the current choices, recomputed whenever one of
+        /// them changes. It asks the ENGINE rather than multiplying a rate table
+        /// here, so the number a person reads is derived from the bitrates the
+        /// encoder actually spends.
+        Future<BigInt?> estimateFor(
+          ExportProfile profile,
+          ExportQuality chosen,
+        ) async {
+          final source = canvas;
+          final rate = frameRate;
+          if (source == null || frames <= BigInt.zero || rate == null) {
+            return null;
+          }
+          // `shortSide` names the SHORTER edge, as the exporter reads it:
+          // 1080 on a 1920x1080 canvas is the canvas, and 1080 on a portrait
+          // 1080x1920 one is its width. Treating it as a width regardless
+          // turned a landscape export into a 1080x608 letterbox, which the
+          // printed size then reported as a smaller file rather than as the
+          // wrong shape.
+          final side = shortSide;
+          final ProjectSequenceCanvas shaped;
+          if (side == null || side >= source.width && side >= source.height) {
+            shaped = source;
+          } else if (source.width >= source.height) {
+            shaped = ProjectSequenceCanvas(
+              (side * source.width / source.height).round(),
+              side,
+            );
+          } else {
+            shaped = ProjectSequenceCanvas(
+              side,
+              (side * source.height / source.width).round(),
+            );
+          }
+          return widget.projectGateway.exportSizeBound(
+            profile: profile.wireName,
+            width: shaped.width,
+            height: shaped.height,
+            quality: chosen.wireName,
+            frames: frames,
+            frameRateNumerator: BigInt.from(rate.numerator),
+            frameRateDenominator: BigInt.from(rate.denominator),
+          );
+        }
         _ExportIntent? intent = simple
             ? _intentFor(selected, quality, shortSide, platformDefault)
             : null;
@@ -5095,6 +5202,33 @@ class _AppShellState extends State<AppShell> {
                           color: OrColors.textMuted,
                           fontSize: OrType.metadataSize,
                         ),
+                      ),
+                      // Recomputed from the CURRENT choices rather than stored
+                      // in the dialog's state: an estimate left over from the
+                      // previous profile is a number about a file nobody is
+                      // going to write.
+                      FutureBuilder<BigInt?>(
+                        future: estimateFor(selected, quality),
+                        builder: (context, snapshot) {
+                          final estimateBytes = snapshot.data;
+                          if (estimateBytes == null) {
+                            return const SizedBox.shrink();
+                          }
+                          return Padding(
+                            padding: const EdgeInsets.only(
+                              bottom: OrSpacing.x2,
+                            ),
+                            child: Text(
+                              'At most about ${formatByteSize(estimateBytes)} '
+                              'at this shape, quality and length.',
+                              key: const ValueKey('export-size-estimate'),
+                              style: const TextStyle(
+                                color: OrColors.textSecondary,
+                                fontSize: OrType.metadataSize,
+                              ),
+                            ),
+                          );
+                        },
                       ),
                       const SizedBox(height: OrSpacing.x3),
                       Text(

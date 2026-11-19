@@ -2549,6 +2549,58 @@ class _ObservedRustProjectGateway implements ProjectGateway {
   ) => _gateway.autosaveCheckpoint(session);
 
   @override
+  Future<BigInt?> exportSizeBound({
+    required String profile,
+    required int width,
+    required int height,
+    required String quality,
+    required BigInt frames,
+    required BigInt frameRateNumerator,
+    required BigInt frameRateDenominator,
+  }) async {
+    // Mirrors `or_core::export_size_bound`: a rate-controlled profile is
+    // bounded by its TARGET bitrate over the duration, a sequence by a tenth of
+    // a byte per pixel per frame, a lossless encode by three hundredths (both
+    // figures come from this tree's own measured exports), and a stem by its
+    // PCM rate. A fake that answered one number for every profile would let a
+    // dialog that ignored the profile pass.
+    if (frames <= BigInt.zero ||
+        frameRateNumerator <= BigInt.zero ||
+        frameRateDenominator <= BigInt.zero) {
+      return null;
+    }
+    final raw = BigInt.from(width) * BigInt.from(height);
+    final seconds = frames * frameRateDenominator ~/ frameRateNumerator;
+    // One branch per shape of the answer, mirroring `export_size_bound`:
+    // a sequence and a lossless encode count frames, a rate-controlled one
+    // counts seconds against a bitrate, and a stem counts seconds of PCM. A
+    // fake that answered the same number for every profile would let a dialog
+    // that ignored the profile pass.
+    if (profile == 'png_sequence') {
+      return raw ~/ BigInt.from(10) * frames;
+    }
+    if (profile == 'wav_pcm_s16le' || profile == 'wav' || profile == 'audio') {
+      return BigInt.from(48_000 * 2 * 16) * seconds ~/ BigInt.from(8);
+    }
+    if (profile == 'matroska_ffv1_pcm_s16le' ||
+        profile == 'ffv1' ||
+        profile == 'mkv') {
+      return raw * BigInt.from(4) ~/ BigInt.from(100) * frames +
+          BigInt.from(48_000 * 2 * 16) * seconds ~/ BigInt.from(8);
+    }
+    final scaled = raw * BigInt.from(3);
+    final base = scaled < BigInt.from(500_000)
+        ? BigInt.from(500_000)
+        : (scaled > BigInt.from(12_000_000)
+              ? BigInt.from(12_000_000)
+              : scaled);
+    final bits = quality == 'speed' ? base : base + base ~/ BigInt.from(2);
+    final audio = profile == 'webm' || profile == 'webm_vp9_opus'
+        ? BigInt.from(128_000)
+        : BigInt.from(192_000);
+    return (bits + audio) * seconds ~/ BigInt.from(8);
+  }
+
   Future<ProjectExportJob> startExport(
     ProjectSessionHandle session,
     ProjectReadModel current,

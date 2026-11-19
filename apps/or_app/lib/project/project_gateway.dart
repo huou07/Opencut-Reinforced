@@ -2971,6 +2971,23 @@ abstract interface class ProjectGateway {
   );
   Future<ProjectActionResult> save(ProjectSessionHandle session);
   Future<ProjectActionResult> autosaveCheckpoint(ProjectSessionHandle session);
+  /// The largest an export of this shape is expected to be, or null when the
+  /// shape cannot support a bound.
+  ///
+  /// Asked through the gateway rather than by calling the bridge from the
+  /// dialog, for the same reason every other engine question is: a build whose
+  /// bridge is not loaded (a widget test, a stub platform) must draw a dialog
+  /// without an estimate, not throw while one is being built.
+  Future<BigInt?> exportSizeBound({
+    required String profile,
+    required int width,
+    required int height,
+    required String quality,
+    required BigInt frames,
+    required BigInt frameRateNumerator,
+    required BigInt frameRateDenominator,
+  });
+
   Future<ProjectExportJob> startExport(
     ProjectSessionHandle session,
     ProjectReadModel current,

@@ -93,7 +93,7 @@ pub use external_tools::{
 };
 pub use hardware::{
     DecoderCandidate, EncoderCandidate, ExportEncodingPlan, PerformanceProfile, apply_canvas_floor,
-    plan_h264_encoding,
+    audio_bitrate, export_size_bound, plan_h264_encoding, video_bitrate,
 };
 pub use jobs::{
     EXPORT_SLOTS, ExportGate, ExportSlot, JobCancelError, JobCancelOutcome, JobContext, JobFailure,
