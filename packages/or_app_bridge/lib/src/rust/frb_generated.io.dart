@@ -4,6 +4,7 @@
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
 import 'api.dart';
+import 'api/asset_library.dart';
 import 'api/effect_library.dart';
 import 'api/external_tools.dart';
 import 'api/motion.dart';
@@ -78,7 +79,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppInfo dco_decode_app_info(dynamic raw);
 
   @protected
+  AssetEntryView dco_decode_asset_entry_view(dynamic raw);
+
+  @protected
+  AssetQuery dco_decode_asset_query(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
+
+  @protected
+  AssetEntryView dco_decode_box_autoadd_asset_entry_view(dynamic raw);
+
+  @protected
+  AssetQuery dco_decode_box_autoadd_asset_query(dynamic raw);
 
   @protected
   bool dco_decode_box_autoadd_bool(dynamic raw);
@@ -226,6 +239,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<AssetEntryView> dco_decode_list_asset_entry_view(dynamic raw);
 
   @protected
   List<Capability> dco_decode_list_capability(dynamic raw);
@@ -417,6 +433,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  AssetEntryView? dco_decode_opt_box_autoadd_asset_entry_view(dynamic raw);
 
   @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
@@ -780,7 +799,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppInfo sse_decode_app_info(SseDeserializer deserializer);
 
   @protected
+  AssetEntryView sse_decode_asset_entry_view(SseDeserializer deserializer);
+
+  @protected
+  AssetQuery sse_decode_asset_query(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  AssetEntryView sse_decode_box_autoadd_asset_entry_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AssetQuery sse_decode_box_autoadd_asset_query(SseDeserializer deserializer);
 
   @protected
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
@@ -962,6 +995,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<AssetEntryView> sse_decode_list_asset_entry_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<Capability> sse_decode_list_capability(SseDeserializer deserializer);
@@ -1207,6 +1245,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  AssetEntryView? sse_decode_opt_box_autoadd_asset_entry_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
@@ -1663,7 +1706,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_app_info(AppInfo self, SseSerializer serializer);
 
   @protected
+  void sse_encode_asset_entry_view(
+    AssetEntryView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_asset_query(AssetQuery self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_asset_entry_view(
+    AssetEntryView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_asset_query(
+    AssetQuery self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
@@ -1889,6 +1953,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_asset_entry_view(
+    List<AssetEntryView> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_capability(
@@ -2201,6 +2271,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_asset_entry_view(
+    AssetEntryView? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);

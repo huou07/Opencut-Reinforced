@@ -3,6 +3,45 @@ import 'dart:typed_data';
 
 abstract interface class ProjectSessionHandle {}
 
+/// One entry in the bundled asset catalogue, as the library draws it.
+///
+/// The panel reads this rather than a hand-written list, so an asset added to the
+/// catalogue appears without a second edit — and a licence changed in the
+/// catalogue is described by the catalogue.
+class AssetEntry {
+  const AssetEntry({
+    required this.id,
+    required this.label,
+    required this.kind,
+    required this.summary,
+    required this.tags,
+    required this.licence,
+    required this.commercialUse,
+    required this.needsCredit,
+    required this.attribution,
+    required this.generated,
+  });
+
+  final String id;
+  final String label;
+
+  /// The kind's wire name, the same spelling the CLI accepts.
+  final String kind;
+  final String summary;
+  final List<String> tags;
+  final String licence;
+
+  /// Whether a paid video may use this asset.
+  final bool commercialUse;
+
+  /// Whether a released video must print [attribution].
+  final bool needsCredit;
+  final String attribution;
+
+  /// Whether the asset is produced by OR rather than fetched.
+  final bool generated;
+}
+
 /// What a session can do about saved looks, when it can do anything.
 ///
 /// A separate interface rather than a method on [ProjectSessionHandle] because

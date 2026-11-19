@@ -138,6 +138,15 @@ grow in Dart.
   drawn only when the engine reported a measurement — a bar pinned at zero claims
   a measurement nobody made — and a cancel control MUST be absent on work that has
   already stopped.
+- **R21** The library MUST list the bundled asset catalogue from the CATALOGUE, not
+  from a second hand-written list in the app: two lists describing one catalogue
+  can disagree, and nothing would notice. A search and a kind filter MUST narrow
+  what the catalogue returns rather than decorate it, an unknown kind MUST narrow
+  nothing rather than everything (a stale spelling must not empty the library), a
+  licence MUST be stated in terms a shipping decision can use — answered from the
+  decomposed fields, because a licence label cannot be acted on — and a FAILED read
+  MUST be reported as a failure rather than drawn as an empty catalogue, since
+  "ships nothing" and "could not be read" are different claims.
 
 ## Data model and invariants
 
@@ -219,6 +228,7 @@ grow in Dart.
 | AC8 | `apps/or_app/test/library_catalog_test.dart::renders a real 16-bit mono PCM WAV at the requested rate`, `::is deterministic and audible but never clips` | widget |
 | AC9 | `apps/or_app/test/guided_steps_test.dart`; `scripts/ui_scenarios` guided journeys | widget + journey |
 | AC10 | Settings resources tests; `scripts/check-repo.sh` staging rules | widget + gate |
+| R21 | `crates/or_app_bridge/src/api/asset_library.rs::tests` (seven lanes), `apps/or_app/test/asset_catalog_panel_test.dart` (seven). **Proven red four ways**: the search ignoring its arguments (three lanes), a thrown read drawn as an empty catalogue, the licence badge saying the same word either way, and `parse_kind` ignoring its argument (two lanes) | unit + widget |
 | R20 | `apps/or_app/test/job_center_test.dart` (seven lanes), `apps/or_app/test/widget_test.dart::the job centre lists work from every project, not only the one in front`. **Proven red five ways**: rows drawing the kind instead of the project (`Found 0 widgets with text "Episode 01"`), a bar drawn for an unmeasured job, cancel iterating every flow (`Actual: <2>`), cancel using the project in front (`Actual: <0>`), and rows keyed by display name | widget |
 | R19 | `apps/or_app/test/widget_test.dart::{a background export belongs to its own tab, not to the one in front, closing a background tab that is exporting is refused rather than silently dropping the file}`. **Proven red three ways**: one flow shared by the window (`Expected: no matching candidates / Actual: Found 1 widget with key [<'cancel-export'>]` — the editor offered to cancel somebody else's job), the tab activity marker never set (`Found 0 widgets with key [<'project-tab-activity'>]`), and the close refusal deleted (`Expected: <0> / Actual: <1>`) | widget |
 | R18 | `crates/or_core/src/workspace_session.rs::{tab_group_tests, group_restore_tests}` (ten lanes), `crates/or_app_bridge/src/api/workspace_session.rs::group_bridge_tests` (four), `crates/or_cli/tests/commands.rs::{a_tab_group_can_be_made_joined_and_deleted_without_closing_anything, a_tab_group_refuses_a_duplicate_id_and_a_project_that_is_not_open}`, `apps/or_app/test/project_tab_groups_test.dart` (ten), `apps/or_app/test/project_tab_strip_test.dart` (+nine), `apps/or_app/test/session_restore_test.dart` (+four). **Proven red seven ways**: deleting a group closing its tabs (`left: 0 right: 2`), the dangling-group check deleted, a new group id minted on save, a collapsed group's heading not drawn, the assign control offered with no group, a control that can only add, and `--leave` still demanding `--id` | unit + cli + widget |

@@ -1366,6 +1366,8 @@ class _AppShellState extends State<AppShell> {
       onAddSoundEffect: _addSoundEffectFromLibrary,
       onOpenEditor: _openWorkspace,
       initialTab: _libraryInitialTab,
+      searchAssets: _searchAssetLibrary,
+      licenceSummary: _assetLicenceSummary,
     ),
     AppDestination.settings => SettingsScreen(
       gateway: widget.gateway,
@@ -1525,6 +1527,36 @@ class _AppShellState extends State<AppShell> {
       _destination = AppDestination.settings;
     });
   }
+
+  /// The bundled asset catalogue, read from the core rather than from a second
+  /// hand-written list in the app.
+  ///
+  /// A failure is reported as an empty answer HERE only because the panel draws
+  /// its own failure line when the call throws; swallowing it would hide the one
+  /// case a person needs to see.
+  Future<List<AssetEntry>> _searchAssetLibrary(String text, String kind) async {
+    final entries = await rust.searchAssetLibrary(
+      query: rust.AssetQuery(text: text, kind: kind, commercialOnly: false),
+    );
+    return [
+      for (final entry in entries)
+        AssetEntry(
+          id: entry.id,
+          label: entry.label,
+          kind: entry.kind,
+          summary: entry.summary,
+          tags: entry.tags,
+          licence: entry.licence,
+          commercialUse: entry.commercialUse,
+          needsCredit: entry.needsCredit,
+          attribution: entry.attribution,
+          generated: entry.generated,
+        ),
+    ];
+  }
+
+  Future<String> _assetLicenceSummary(String id) =>
+      rust.assetLibraryLicenceSummary(id: id);
 
   void _openLibrary() {
     setState(() {

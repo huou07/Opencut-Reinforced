@@ -11,6 +11,7 @@ import '../library/project_templates.dart';
 import '../library/template_previews.dart';
 import '../motion/motion_starters.dart';
 import '../library/content_credits.dart';
+import 'asset_catalog_panel.dart';
 import '../library/sound_library.dart';
 import '../library/text_presets.dart';
 import '../library/usage_guide.dart';
@@ -19,7 +20,7 @@ import '../support/host_platform.dart';
 import '../widgets/or_widgets.dart';
 
 /// The four kinds of content the library holds.
-enum LibraryTab { templates, text, sound, guide }
+enum LibraryTab { templates, text, sound, assets, guide }
 
 /// Where a reusable asset ends up: in a new project, or in the open one.
 ///
@@ -42,6 +43,8 @@ class LibraryScreen extends StatefulWidget {
     this.hostPlatform,
     this.templatePreviews,
     this.myDirections = const [],
+    this.searchAssets,
+    this.licenceSummary,
   });
 
   final bool canPickProjects;
@@ -71,6 +74,15 @@ class LibraryScreen extends StatefulWidget {
 
   /// Directions the person kept themselves, shown with the bundled ones.
   final List<CreativeDirection> myDirections;
+
+  /// Reads the bundled asset catalogue. Null hides the section, which is what a
+  /// build without the Rust bridge does — an empty catalogue would claim the app
+  /// ships nothing.
+  final Future<List<AssetEntry>> Function(String text, String kind)?
+  searchAssets;
+
+  /// The one-sentence licence answer a shipping decision needs.
+  final Future<String> Function(String id)? licenceSummary;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -118,6 +130,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
               onAddSoundEffect: widget.onAddSoundEffect,
               onOpenEditor: widget.onOpenEditor,
             ),
+            LibraryTab.assets => _AssetList(
+              searchAssets: widget.searchAssets,
+              licenceSummary: widget.licenceSummary,
+            ),
             LibraryTab.guide => _GuideList(host: _host),
           },
         ],
@@ -136,6 +152,7 @@ class _LibraryTabs extends StatelessWidget {
     LibraryTab.templates: 'Templates',
     LibraryTab.text: 'Text',
     LibraryTab.sound: 'Sound',
+    LibraryTab.assets: 'Assets',
     LibraryTab.guide: 'Guide',
   };
 
@@ -143,6 +160,7 @@ class _LibraryTabs extends StatelessWidget {
     LibraryTab.templates: Icons.dashboard_customize_outlined,
     LibraryTab.text: Icons.text_fields_outlined,
     LibraryTab.sound: Icons.graphic_eq_outlined,
+    LibraryTab.assets: Icons.inventory_2_outlined,
     LibraryTab.guide: Icons.menu_book_outlined,
   };
 
@@ -1015,6 +1033,39 @@ class _SoundList extends StatelessWidget {
               ),
             ),
           ),
+      ],
+    );
+  }
+}
+
+class _AssetList extends StatelessWidget {
+  const _AssetList({required this.searchAssets, required this.licenceSummary});
+
+  final Future<List<AssetEntry>> Function(String text, String kind)?
+  searchAssets;
+  final Future<String> Function(String id)? licenceSummary;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (searchAssets == null)
+          OrPanel(
+            key: const ValueKey('asset-catalog-unavailable'),
+            title: 'Bundled assets',
+            child: Text(
+              'This build cannot read the asset catalogue, so it is not listed '
+              'here. The credits below still say what ships with the app.',
+              style: OrType.metadata.copyWith(color: OrColors.textSecondary),
+            ),
+          )
+        else
+          AssetCatalogPanel(
+            search: searchAssets!,
+            onShowLicence: licenceSummary,
+          ),
+        const ContentCreditsPanel(),
       ],
     );
   }

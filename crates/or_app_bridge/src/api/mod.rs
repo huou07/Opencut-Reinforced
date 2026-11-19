@@ -65,6 +65,7 @@ mod tests {
     }
 }
 
+pub mod asset_library;
 pub mod effect_library;
 pub mod external_tools;
 mod media_artifact_config;
@@ -82,6 +83,7 @@ pub mod timeline;
 pub mod views;
 pub mod workspace;
 pub mod workspace_session;
+pub use asset_library::*;
 pub use effect_library::*;
 pub use motion::*;
 pub use motion_library::*;
