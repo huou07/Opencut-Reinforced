@@ -1782,3 +1782,106 @@ fn a_receipt_from_another_project_is_refused_rather_than_read_as_agreement() {
         "{text}"
     );
 }
+
+/// A scene audit must check the WHOLE animation, not one instant somebody typed.
+///
+/// The single-time `layout` query answers "what is wrong at 2.5 s", and this scene is
+/// clean at 0 and broken by 0.25 — a sweep that sampled a handful of round timestamps
+/// would miss the onset entirely. The lane asserts the onset because "the title leaves
+/// the frame" is not actionable until it says when; the first draft reported `0/1`,
+/// which was the first SAMPLE, not the first frame the text reached the edge.
+#[test]
+fn a_motion_audit_sweeps_the_animation_and_names_when_a_defect_starts() {
+    let directory = AuditScratch::new("motion-audit");
+    let scene = directory.0.join("walk.ormotion.json");
+    let document = serde_json::json!({
+        "format": "opencut-reinforced-motion-scene",
+        "schema_version": 1,
+        "scene_id": "5b1c9e70-2222-4a5b-8c7d-9e0f1a2b3c4d",
+        "name": "Walk off",
+        "duration": { "numerator": 6, "denominator": 1 },
+        "canvas": { "width": 1920, "height": 1080 },
+        "nodes": [{
+            "node_id": "banner",
+            "kind": "text",
+            "text": "A title that walks off the frame",
+            "position": { "x": 900, "y": 500 },
+            "font_size": 64,
+            "fill": { "red": 245, "green": 245, "blue": 245, "alpha": 255 }
+        }],
+        "animations": [{
+            "node_id": "banner",
+            "property": "translation_x",
+            "keyframes": [
+                { "at": { "numerator": 0, "denominator": 1 }, "value": 0.0 },
+                { "at": { "numerator": 6, "denominator": 1 }, "value": 1700.0 }
+            ]
+        }]
+    });
+    std::fs::write(&scene, serde_json::to_vec(&document).unwrap()).expect("write the scene");
+
+    // At the start the title is inside the frame, so a per-instant query says nothing.
+    let start = json(&[
+        "motion",
+        "layout",
+        "--file",
+        scene.to_str().unwrap(),
+        "--at",
+        "0/1",
+        "--json",
+    ]);
+    assert_eq!(
+        start["findings"].as_array().map(Vec::len),
+        Some(0),
+        "the scene must be clean where the animation starts, or this lane proves nothing"
+    );
+
+    let audited = json(&[
+        "motion",
+        "audit",
+        "--file",
+        scene.to_str().unwrap(),
+        "--json",
+    ]);
+    let findings = audited["findings"].as_array().expect("findings");
+    let clipped = findings
+        .iter()
+        .find(|finding| finding["kind"] == "text_clipped_by_frame")
+        .expect("the sweep must find the title leaving the frame");
+    assert_eq!(clipped["node_id"], "banner");
+    let first = &clipped["first_seen_at"];
+    assert!(
+        first["numerator"].as_i64().unwrap_or(0) > 0,
+        "the onset must be named: {first}"
+    );
+
+    // Sub-second precision: a 6 s scene at the default sample count lands inside the
+    // first second, so the reported onset is not rounded to a whole second.
+    assert!(
+        first["denominator"].as_i64().unwrap_or(1) > 1
+            || (first["numerator"].as_i64().unwrap_or(0) < 1),
+        "a sample grid of whole seconds would skip most of the animation: {first}"
+    );
+
+    // One row per (node, kind), not one per sample.
+    let clipped_rows = findings
+        .iter()
+        .filter(|finding| finding["kind"] == "text_clipped_by_frame")
+        .count();
+    assert_eq!(
+        clipped_rows, 1,
+        "the sweep must report where a defect STARTS, not once per sample"
+    );
+
+    // A coarse sweep with too few samples is still a sweep, and `--samples` is honoured.
+    let coarse = json(&[
+        "motion",
+        "audit",
+        "--file",
+        scene.to_str().unwrap(),
+        "--samples",
+        "4",
+        "--json",
+    ]);
+    assert_eq!(coarse["samples"], 4);
+}

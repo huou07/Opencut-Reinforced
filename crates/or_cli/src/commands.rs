@@ -581,6 +581,7 @@ fn run_motion(args: &[OsString], json: bool) -> Result<String, CliError> {
         "inspect" => run_motion_inspect(&args[1..], json),
         "evaluate" => run_motion_evaluate(&args[1..], json),
         "layout" => run_motion_layout(&args[1..], json),
+        "audit" => run_motion_audit(&args[1..], json),
         "render" => run_motion_render(&args[1..], json),
         "from-code" => run_motion_from_code(&args[1..], json),
         "materialize" => run_motion_materialize(&args[1..], json),
@@ -588,7 +589,7 @@ fn run_motion(args: &[OsString], json: bool) -> Result<String, CliError> {
         "asset" => run_motion_asset(&args[1..], json),
         _ => Err(CliError::usage(
             json,
-            "unknown motion action; expected validate, inspect, evaluate, layout, render, from-code, materialize, publish or asset",
+            "unknown motion action; expected validate, inspect, evaluate, layout, audit, render, from-code, materialize, publish or asset",
         )),
     }
 }
@@ -1546,6 +1547,204 @@ fn scene_ink_at(
     Ok(ink)
 }
 
+/// Where every node's ink lands at one time, and what that says.
+///
+/// Extracted from `run_motion_layout` so the whole-animation sweep and the single-time
+/// query answer from the SAME code. Two copies would drift, and the sweep is the one
+/// anybody acts on — a per-time finding that the sweep cannot reproduce is worse than no
+/// finding at all.
+fn layout_nodes_at(
+    scene: &or_motion::MotionScene,
+    time: RationalTime,
+) -> (Vec<serde_json::Value>, RationalTime, Vec<serde_json::Value>) {
+    let boxes = or_motion::scene_node_boxes_at(scene, time);
+    // Where the ink actually lands, measured from the same rasterizer that draws
+    // the frame. The declared box above is a character-count estimate, so it
+    // cannot answer "does this title leave the frame" or "does it sit in the
+    // subtitle band" — questions a scene audit has to ask.
+    let ink = scene_ink_at(scene, time).unwrap_or_default();
+    let canvas_width = scene.canvas.width;
+    let canvas_height = scene.canvas.height;
+    let nodes: Vec<serde_json::Value> = boxes
+        .into_iter()
+        .map(|node| {
+            let extent = ink.get(&node.node_id).copied();
+            let bounds = extent.and_then(|extent| extent.bounds());
+            // A node entirely outside the canvas can have ink the blend was
+            // never even asked to paint, so `pixels == 0` on its own is both
+            // "invisible" and "off screen". `clipped_pixels` separates them.
+            let clipped = extent.map(|extent| extent.clipped_pixels).unwrap_or(0);
+            let box_outside = node.position.x < 0.0
+                || node.position.y < 0.0
+                || node.position.x + node.size.width > f64::from(canvas_width)
+                || node.position.y + node.size.height > f64::from(canvas_height);
+            let mut value = serde_json::to_value(&node).expect("a node box is serializable");
+            if let Some(object) = value.as_object_mut() {
+                object.insert(
+                    "ink".to_owned(),
+                    match bounds {
+                        Some((left, top, right, bottom)) => json!({
+                            "left": left,
+                            "top": top,
+                            "right": right,
+                            "bottom": bottom,
+                            "pixels": extent.map(|extent| extent.pixels).unwrap_or(0),
+                            "clipped_pixels": clipped,
+                            "inside_canvas": left >= 0
+                                && top >= 0
+                                && right <= canvas_width as i32
+                                && bottom <= canvas_height as i32,
+                        }),
+                        None => serde_json::Value::Null,
+                    },
+                );
+                object.insert("box_outside_canvas".to_owned(), json!(box_outside));
+                // A text node that should be visible and drew nothing is a
+                // defect. An intentionally transparent node is not: opacity
+                // is how a scene hides something, so it is excluded.
+                object.insert(
+                    "draws_nothing".to_owned(),
+                    json!(
+                        bounds.is_none()
+                            && clipped == 0
+                            && node.kind == or_motion::MotionNodeKind::Text
+                            && node.opacity > 0.0
+                            && !node.text.trim().is_empty()
+                    ),
+                );
+            }
+            value
+        })
+        .collect();
+    let findings = scene_findings(&nodes, canvas_width, canvas_height);
+    (nodes, time, findings)
+}
+
+/// A sweep of a scene's WHOLE animation, not one sampled instant.
+///
+/// The single-time `layout` query answers "what is wrong at 2.5 s", and a scene can be
+/// clean at every timestamp somebody happened to type while a title walks off the frame
+/// between two of them. This samples the duration at a stated rate and reports EVERY
+/// finding with the time it first appears, because "the title leaves the frame" is not
+/// actionable until it says when.
+fn run_motion_audit(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(args, &["--file", "--samples"], &[], json)?;
+    let scene = read_motion_scene(&options, json)?;
+    let samples = optional_u32(&options, "--samples", json)?.unwrap_or(24);
+    if samples == 0 || samples > 2_000 {
+        return Err(CliError::usage(
+            json,
+            "--samples must be between 1 and 2000",
+        ));
+    }
+    let times = audit_sample_times(&scene, samples);
+    let mut findings: Vec<serde_json::Value> = Vec::new();
+    let mut seen: std::collections::BTreeSet<(String, String)> = std::collections::BTreeSet::new();
+    for time in &times {
+        let (nodes, _, at_findings) = layout_nodes_at(&scene, *time);
+        let _ = nodes;
+        for finding in at_findings {
+            let key = (
+                finding
+                    .get("node_id")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                finding
+                    .get("kind")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            );
+            // One row per (node, kind): a title that leaves the frame for a second
+            // would otherwise be reported once per sample, and a list of forty
+            // identical rows is a list nobody reads to the end.
+            if !seen.insert(key) {
+                continue;
+            }
+            let mut finding = finding;
+            if let Some(object) = finding.as_object_mut() {
+                object.insert("first_seen_at".to_owned(), rational_value(*time));
+            }
+            findings.push(finding);
+        }
+    }
+    if json {
+        return Ok(json_string(json!({
+            "scene_id": scene.scene_id,
+            "name": scene.name,
+            "duration": scene.duration,
+            "canvas": scene.canvas,
+            "samples": times.len(),
+            "first_seen_at_note": "each finding names the first SAMPLE it appeared at, not the exact instant",
+            "first_sample_at": times.first().map(|time| rational_value(*time)),
+            "last_sample_at": times.last().map(|time| rational_value(*time)),
+            "findings": findings,
+        })));
+    }
+    let mut lines = vec![format!(
+        "{}: {} sample(s) inside 0..{}/{}s",
+        scene.name,
+        times.len(),
+        scene.duration.numerator(),
+        scene.duration.denominator()
+    )];
+    if findings.is_empty() {
+        lines.push("no findings".to_owned());
+    }
+    for finding in &findings {
+        lines.push(format!(
+            "  {} {} first at {}/{}s",
+            finding
+                .get("node_id")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("?"),
+            finding
+                .get("kind")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("?"),
+            finding
+                .get("first_seen_at")
+                .and_then(|value| value.get("numerator"))
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0),
+            finding
+                .get("first_seen_at")
+                .and_then(|value| value.get("denominator"))
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(1)
+        ));
+    }
+    Ok(lines.join("\n"))
+}
+
+/// The times a sweep visits, EVERY one of them strictly inside `[0, duration)`.
+///
+/// The scene's interval excludes its end — `or motion evaluate --at DURATION` is refused
+/// with `MOTION_TIME_OUT_OF_RANGE` — and a sample AT the end is not a frame any renderer
+/// draws. The first version included it, and because the evaluator refused that instant
+/// the ink lookup came back empty, so every text node was reported with a
+/// `draws_nothing` finding that was an artefact of the sampler rather than a fact about
+/// the scene. Dividing by `count` rather than `count - 1` keeps the last sample in.
+fn audit_sample_times(scene: &or_motion::MotionScene, samples: u32) -> Vec<RationalTime> {
+    // A thousand ticks per duration unit: a 6 s scene gets millisecond samples, and the
+    // last one lands at 5.750 s rather than being truncated to a whole second by the
+    // scene's own denominator of 1. Truncating there would make the sweep skip most of
+    // the animation it exists to check.
+    const TICKS: i64 = 1_000;
+    // `RationalTime::new` takes `(i64, u32)`: the numerator is the clock, the
+    // denominator is how finely it is divided.
+    let denominator = scene.duration.denominator().max(1).saturating_mul(1_000);
+    let total = scene.duration.numerator().max(0).saturating_mul(TICKS);
+    let count = i64::from(samples).max(1);
+    (0..count)
+        .map(|index| {
+            let numerator = total.saturating_mul(index) / count;
+            RationalTime::new(numerator, denominator).unwrap_or(RationalTime::ZERO)
+        })
+        .collect()
+}
+
 fn run_motion_layout(args: &[OsString], json: bool) -> Result<String, CliError> {
     let options = Options::parse(args, &["--file", "--at"], &[], json)?;
     let scene = read_motion_scene(&options, json)?;
@@ -1569,77 +1768,19 @@ fn run_motion_layout(args: &[OsString], json: bool) -> Result<String, CliError> 
             ),
         ));
     }
-    let boxes = or_motion::scene_node_boxes_at(&scene, time);
-    // Where the ink actually lands, measured from the same rasterizer that draws
-    // the frame. The declared box above is a character-count estimate, so it
-    // cannot answer "does this title leave the frame" or "does it sit in the
-    // subtitle band" — questions a scene audit has to ask.
-    let ink = scene_ink_at(&scene, time).unwrap_or_default();
-    let canvas_width = scene.canvas.width;
-    let canvas_height = scene.canvas.height;
     if json {
-        let nodes: Vec<serde_json::Value> = boxes
-            .into_iter()
-            .map(|node| {
-                let extent = ink.get(&node.node_id).copied();
-                let bounds = extent.and_then(|extent| extent.bounds());
-                // A node entirely outside the canvas can have ink the blend was
-                // never even asked to paint, so `pixels == 0` on its own is both
-                // "invisible" and "off screen". `clipped_pixels` separates them.
-                let clipped = extent.map(|extent| extent.clipped_pixels).unwrap_or(0);
-                let box_outside = node.position.x < 0.0
-                    || node.position.y < 0.0
-                    || node.position.x + node.size.width > f64::from(canvas_width)
-                    || node.position.y + node.size.height > f64::from(canvas_height);
-                let mut value = serde_json::to_value(&node).expect("a node box is serializable");
-                if let Some(object) = value.as_object_mut() {
-                    object.insert(
-                        "ink".to_owned(),
-                        match bounds {
-                            Some((left, top, right, bottom)) => json!({
-                                "left": left,
-                                "top": top,
-                                "right": right,
-                                "bottom": bottom,
-                                "pixels": extent.map(|extent| extent.pixels).unwrap_or(0),
-                                "clipped_pixels": clipped,
-                                "inside_canvas": left >= 0
-                                    && top >= 0
-                                    && right <= canvas_width as i32
-                                    && bottom <= canvas_height as i32,
-                            }),
-                            None => serde_json::Value::Null,
-                        },
-                    );
-                    object.insert("box_outside_canvas".to_owned(), json!(box_outside));
-                    // A text node that should be visible and drew nothing is a
-                    // defect. An intentionally transparent node is not: opacity
-                    // is how a scene hides something, so it is excluded.
-                    object.insert(
-                        "draws_nothing".to_owned(),
-                        json!(
-                            bounds.is_none()
-                                && clipped == 0
-                                && node.kind == or_motion::MotionNodeKind::Text
-                                && node.opacity > 0.0
-                                && !node.text.trim().is_empty()
-                        ),
-                    );
-                }
-                value
-            })
-            .collect();
-        let findings = scene_findings(&nodes, canvas_width, canvas_height);
+        let (nodes, at, findings) = layout_nodes_at(&scene, time);
         return Ok(json_string(json!({
             "scene_id": scene.scene_id,
             "name": scene.name,
-            "at": rational_value(time),
+            "at": rational_value(at),
             "canvas": scene.canvas,
             "node_count": nodes.len(),
             "nodes": nodes,
             "findings": findings,
         })));
     }
+    let boxes = or_motion::scene_node_boxes_at(&scene, time);
     let mut lines = vec![format!(
         "{} at {}/{}s on {}x{}: {} nodes",
         scene.name,
