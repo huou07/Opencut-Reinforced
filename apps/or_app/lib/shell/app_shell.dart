@@ -53,6 +53,7 @@ import '../screens/settings_screen.dart';
 import '../assistant/assistant_controller.dart';
 import '../widgets/or_widgets.dart';
 import 'app_navigation.dart';
+import 'job_center.dart';
 import 'project_tab_strip.dart';
 import 'project_tabs.dart';
 import 'session_restore.dart';
@@ -1639,6 +1640,11 @@ class _AppShellState extends State<AppShell> {
         label: 'Keyboard Shortcuts',
         onSelected: () => unawaited(showOrShortcutSheet(context)),
       ),
+      if (_exports.isNotEmpty)
+        CommandPaletteAction(
+          label: 'Show Work in Progress',
+          onSelected: () => unawaited(_openJobCenter()),
+        ),
       if (_activeSession != null) ...[
         CommandPaletteAction(label: 'Save Project', onSelected: _saveProject),
         CommandPaletteAction(
@@ -3668,6 +3674,71 @@ class _AppShellState extends State<AppShell> {
           ? current.copyWith(activity: 'exporting')
           : current.copyWith(clearActivity: true),
     );
+  }
+
+  /// Every export the workspace is running, grouped by project.
+  ///
+  /// A dialog rather than a strip because the question it answers — "what is my
+  /// machine doing?" — is asked from anywhere, and there is no project whose
+  /// panel could own the answer. Rows are read from the flows the shell already
+  /// holds, so the centre never asks the engine a second question and cannot
+  /// disagree with the tab strip.
+  Future<void> _openJobCenter() async {
+    await JobCenterDialog.show(
+      context,
+      jobs: _jobEntries(),
+      onRefresh: () {
+        Navigator.of(context).pop();
+        unawaited(_openJobCenter());
+      },
+      onCancel: (job) {
+        // By the tab's own id, never by the displayed name: two projects can be
+        // called the same thing, and a cancel that guessed would stop the wrong
+        // export.
+        final tab = _tabs.tabFor(job.projectId);
+        final flow = tab == null ? null : _exports[tab.session];
+        if (flow != null) unawaited(flow.cancel());
+      },
+    );
+  }
+
+  /// The tab a session is drawn as, which is how a job row names its cancel
+  /// target without trusting a display name to be unique.
+  String? _tabIdFor(ProjectSessionHandle session) {
+    for (final tab in _tabs.tabs) {
+      if (identical(tab.session, session)) return tab.id;
+    }
+    return null;
+  }
+
+  /// The project name a session is shown under, which is what a job row says.
+  String _nameFor(ProjectSessionHandle session) {
+    for (final tab in _tabs.tabs) {
+      if (identical(tab.session, session)) return tab.title;
+    }
+    return 'A project';
+  }
+
+  List<OrJobEntry> _jobEntries() {
+    final entries = <OrJobEntry>[];
+    for (final entry in _exports.entries) {
+      final flow = entry.value;
+      final job = flow.job;
+      if (job == null) continue;
+      entries.add(
+        OrJobEntry(
+          projectId: _tabIdFor(entry.key) ?? '',
+          projectName: _nameFor(entry.key),
+          kind: 'Export',
+          state: job.state,
+          completed: job.progressCompleted,
+          total: job.progressTotal,
+          detail: job.detail,
+          failureMessage: job.failureMessage,
+        ),
+      );
+    }
+    return entries;
   }
 
   /// The last failed-export message already shown, so a rebuild does not stack

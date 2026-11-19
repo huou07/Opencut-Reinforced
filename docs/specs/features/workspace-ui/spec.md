@@ -130,6 +130,14 @@ grow in Dart.
   not lose different amounts of work depending on which tab it is aimed at. A
   background project's summary arriving mid-flight MUST NOT replace the editor's
   view of the project in front.
+- **R20** The workspace MUST be able to list the work it is running, naming the
+  PROJECT each job belongs to, because a background project's job is otherwise
+  visible only as a spinner on its tab. A job row MUST be identified by the tab it
+  belongs to rather than by the project's displayed name: two projects may share a
+  name, and a cancel resolved by name stops the wrong job. A progress bar MUST be
+  drawn only when the engine reported a measurement — a bar pinned at zero claims
+  a measurement nobody made — and a cancel control MUST be absent on work that has
+  already stopped.
 
 ## Data model and invariants
 
@@ -211,6 +219,7 @@ grow in Dart.
 | AC8 | `apps/or_app/test/library_catalog_test.dart::renders a real 16-bit mono PCM WAV at the requested rate`, `::is deterministic and audible but never clips` | widget |
 | AC9 | `apps/or_app/test/guided_steps_test.dart`; `scripts/ui_scenarios` guided journeys | widget + journey |
 | AC10 | Settings resources tests; `scripts/check-repo.sh` staging rules | widget + gate |
+| R20 | `apps/or_app/test/job_center_test.dart` (seven lanes), `apps/or_app/test/widget_test.dart::the job centre lists work from every project, not only the one in front`. **Proven red five ways**: rows drawing the kind instead of the project (`Found 0 widgets with text "Episode 01"`), a bar drawn for an unmeasured job, cancel iterating every flow (`Actual: <2>`), cancel using the project in front (`Actual: <0>`), and rows keyed by display name | widget |
 | R19 | `apps/or_app/test/widget_test.dart::{a background export belongs to its own tab, not to the one in front, closing a background tab that is exporting is refused rather than silently dropping the file}`. **Proven red three ways**: one flow shared by the window (`Expected: no matching candidates / Actual: Found 1 widget with key [<'cancel-export'>]` — the editor offered to cancel somebody else's job), the tab activity marker never set (`Found 0 widgets with key [<'project-tab-activity'>]`), and the close refusal deleted (`Expected: <0> / Actual: <1>`) | widget |
 | R18 | `crates/or_core/src/workspace_session.rs::{tab_group_tests, group_restore_tests}` (ten lanes), `crates/or_app_bridge/src/api/workspace_session.rs::group_bridge_tests` (four), `crates/or_cli/tests/commands.rs::{a_tab_group_can_be_made_joined_and_deleted_without_closing_anything, a_tab_group_refuses_a_duplicate_id_and_a_project_that_is_not_open}`, `apps/or_app/test/project_tab_groups_test.dart` (ten), `apps/or_app/test/project_tab_strip_test.dart` (+nine), `apps/or_app/test/session_restore_test.dart` (+four). **Proven red seven ways**: deleting a group closing its tabs (`left: 0 right: 2`), the dangling-group check deleted, a new group id minted on save, a collapsed group's heading not drawn, the assign control offered with no group, a control that can only add, and `--leave` still demanding `--id` | unit + cli + widget |
 

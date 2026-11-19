@@ -18,6 +18,7 @@ import 'package:or_app/design/or_theme.dart';
 import 'package:or_app/main.dart';
 import 'package:or_app/screens/workspace_panel.dart';
 import 'package:or_app/production/editor_settings.dart';
+import 'package:or_app/shell/job_center.dart';
 import 'package:or_app/project/export_capability.dart';
 import 'package:or_app/project/export_profile.dart';
 import 'package:or_app/project/project_file_picker.dart';
@@ -4915,6 +4916,108 @@ void main() {
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('project-tab-activity')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the job centre lists work from every project, not only the one '
+      'in front', (tester) async {
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/centre-first.orproj'
+      ..exportPath = '/tmp/centre-first.mkv';
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      editorSettingsStore: _editorSettings(),
+    );
+    await _createProject(tester, 'Centre first');
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Matroska lossless'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Matroska lossless'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pump();
+    await tester.pump();
+    expect(gateway.exportCalls, 1);
+
+    // A second project takes the front. The export belongs to the first one, so
+    // the centre has to list a project that is not the one being looked at —
+    // that is the whole reason it exists.
+    picker.openPath = '/tmp/centre-second.orproj';
+    await tester.tap(find.byKey(const ValueKey('or-brand-home')));
+    await _pumpSpan(tester);
+    await tester.tap(find.byKey(const ValueKey('home-open-project')));
+    await _pumpSpan(tester);
+    expect(gateway.openCalls, 1);
+
+    // The project in front exports too, so the centre holds two jobs and its
+    // rows can be told apart.
+    picker.exportPath = '/tmp/centre-second.mkv';
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await _pumpSpan(tester);
+    await tester.ensureVisible(find.text('Matroska lossless'));
+    await _pumpSpan(tester);
+    await tester.tap(find.text('Matroska lossless'));
+    await _pumpSpan(tester);
+    await tester.tap(find.text('Continue'));
+    await _pumpSpan(tester);
+    expect(gateway.exportCalls, 2);
+
+    await tester.tap(find.byKey(const ValueKey('open-command-palette')));
+    await _pumpSpan(tester);
+    await tester.enterText(
+      find.byKey(const ValueKey('command-palette-query')),
+      'Show Work in Progress',
+    );
+    await _pumpSpan(tester);
+    await tester.tap(
+      find.byKey(const ValueKey('command-show-work-in-progress')),
+    );
+    await _pumpSpan(tester);
+
+    expect(find.textContaining('Work ('), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(JobCenterDialog),
+        matching: find.text('Centre first'),
+      ),
+      findsOneWidget,
+      reason: 'the busy project is named even though it is not in front',
+    );
+    expect(
+      find.byKey(
+        const ValueKey('job-center-row-/tmp/centre-first.orproj-Export'),
+      ),
+      findsOneWidget,
+    );
+    // Cancel from the centre reaches the export the row names, while the
+    // project in front has no job of its own — so a cancel aimed at the row
+    // must not touch anything else. Two jobs are running by now, which is what
+    // makes "cancel everything" distinguishable from "cancel this one".
+    final cancelsBefore = gateway.exportCancelCalls;
+    await tester.tap(
+      find.byKey(
+        const ValueKey('job-center-cancel-/tmp/centre-first.orproj-Export'),
+      ),
+    );
+    await _pumpSpan(tester);
+    expect(
+      gateway.exportCancelCalls,
+      cancelsBefore + 1,
+      reason: 'a cancel aimed at a row must reach that row\'s export',
+    );
+    expect(
+      find.byKey(const ValueKey('project-tab-activity')),
+      findsOneWidget,
+      reason: 'cancelling one export must leave the other one running',
+    );
+    expect(find.byKey(const ValueKey('job-center-close')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('job-center-close')));
+    await _pumpSpan(tester);
     expect(tester.takeException(), isNull);
   });
 
