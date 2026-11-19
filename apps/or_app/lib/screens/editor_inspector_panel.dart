@@ -273,6 +273,88 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// of the panel inventing one.
   List<rust.EffectCatalogEntryView> _catalog = const [];
 
+  /// Every saved transition, so the picker can offer the ones a person named
+  /// rather than only the built-in set.
+  ///
+  /// Read through the session's own capability, because the store lives beside
+  /// the project and the panel does not know where that is.
+  List<ProjectTransitionPreset> _savedTransitions = const [];
+
+  /// Whether the last transition save or delete failed, and why.
+  String? _transitionPresetError;
+
+  Future<void> _loadTransitionPresets() async {
+    final capability = widget.session is ProjectTransitionHandle
+        ? widget.session! as ProjectTransitionHandle
+        : null;
+    if (capability == null) return;
+    try {
+      final presets = await capability.listTransitionPresets();
+      if (!mounted) return;
+      setState(() => _savedTransitions = presets);
+    } catch (_) {
+      // A store that cannot be read leaves the built-in kinds usable; it does
+      // not take the transitions section down with it.
+    }
+  }
+
+  /// Saves the cut that is currently on the clip.
+  ///
+  /// Read from the project rather than from the field, because a field that was
+  /// typed but never applied is not a transition the project has.
+  Future<void> _saveTransitionPreset({required bool outgoing}) async {
+    final capability = widget.session is ProjectTransitionHandle
+        ? widget.session! as ProjectTransitionHandle
+        : null;
+    final trackId = widget.trackId;
+    final clipId = widget.clipId;
+    if (capability == null || trackId == null || clipId == null) return;
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => const _TransitionNameDialog(),
+    );
+    if (name == null || !mounted) return;
+    final result = await capability.saveTransitionPreset(
+      trackId: trackId,
+      clipId: clipId,
+      name: name,
+      outgoing: outgoing,
+    );
+    if (!mounted) return;
+    setState(
+      () => _transitionPresetError = result.ok ? null : result.message,
+    );
+    if (result.ok) await _loadTransitionPresets();
+  }
+
+  /// Applies a saved transition by writing its kind AND its own length.
+  ///
+  /// The length is the point of saving one: a preset that wrote only a kind
+  /// would come back half a second long whatever it was saved at, and half a
+  /// second is a different cut.
+  void _applySavedTransition(ProjectTransitionPreset preset) {
+    final kind = ProjectTimelineTransition.values.firstWhere(
+      (transition) => transition.wireName == preset.kind,
+      orElse: () => ProjectTimelineTransition.none,
+    );
+    if (kind == ProjectTimelineTransition.none) {
+      setState(
+        () => _transitionPresetError =
+            'This build cannot draw ${preset.kindLabel}.',
+      );
+      return;
+    }
+    _setFieldText('transition_in_kind', '${kind.code}');
+    _setFieldText(
+      'transition_in_duration',
+      '${preset.duration.numerator}/${preset.duration.denominator}',
+    );
+    setState(() {
+      _updateTransitionIn = true;
+      _transitionPresetError = null;
+    });
+  }
+
   Future<void> _loadCatalog() async {
     if (_catalog.isNotEmpty) return;
     try {
@@ -416,6 +498,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         oldWidget.isVisualTrack != widget.isVisualTrack ||
         oldWidget.isAudioTrack != widget.isAudioTrack) {
       _loadSettings();
+      unawaited(_loadTransitionPresets());
     }
   }
 
@@ -454,6 +537,66 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
           backgroundColor: OrColors.backgroundRaised,
           side: const BorderSide(color: OrColors.border),
           onPressed: () => onPick(id),
+        ),
+    ],
+  );
+
+  /// The transitions a person saved, and the two buttons that make one.
+  ///
+  /// The saved names come first because they are the ones somebody chose for
+  /// this project; the built-in kinds above stay, because a store nobody has
+  /// written to yet must still leave the section usable.
+  Widget _savedTransitionRow() => Column(
+    key: const ValueKey('transition-saved-section'),
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      if (_savedTransitions.isNotEmpty) ...[
+        Wrap(
+          spacing: OrSpacing.x1,
+          runSpacing: OrSpacing.x1,
+          children: [
+            for (final preset in _savedTransitions)
+              ActionChip(
+                key: ValueKey('transition-saved-${preset.slug}'),
+                label: Text(
+                  preset.name,
+                  style: const TextStyle(
+                    color: OrColors.textSecondary,
+                    fontSize: OrType.tinySize,
+                  ),
+                ),
+                tooltip: preset.summary,
+                visualDensity: VisualDensity.compact,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                backgroundColor: OrColors.backgroundRaised,
+                side: const BorderSide(color: OrColors.border),
+                onPressed: () => _applySavedTransition(preset),
+              ),
+          ],
+        ),
+        const SizedBox(height: OrSpacing.x1),
+      ],
+      Wrap(
+        spacing: OrSpacing.x1,
+        runSpacing: OrSpacing.x1,
+        children: [
+          TextButton(
+            key: const ValueKey('transition-save-in'),
+            onPressed: _saving ? null : () => _saveTransitionPreset(outgoing: false),
+            child: const Text('Save in as…'),
+          ),
+          TextButton(
+            key: const ValueKey('transition-save-out'),
+            onPressed: _saving ? null : () => _saveTransitionPreset(outgoing: true),
+            child: const Text('Save out as…'),
+          ),
+        ],
+      ),
+      if (_transitionPresetError != null)
+        Text(
+          _transitionPresetError!,
+          key: const ValueKey('transition-preset-error'),
+          style: TextStyle(color: OrColors.danger, fontSize: OrType.tinySize),
         ),
     ],
   );
@@ -4208,6 +4351,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                     onPick: _applyTransitionPreset,
                   ),
                   const SizedBox(height: OrSpacing.x1),
+                  _savedTransitionRow(),
+                  const SizedBox(height: OrSpacing.x1),
                   _transitionField('transition_in_kind', 'Transition in'),
                   const SizedBox(height: OrSpacing.x1),
                   _visualTimeField('transition_in_duration', 'Duration in (s)'),
@@ -4503,4 +4648,74 @@ class _WheelPainter extends CustomPainter {
   @override
   bool shouldRepaint(_WheelPainter oldDelegate) =>
       oldDelegate.handle != handle || oldDelegate.enabled != enabled;
+}
+
+
+/// Asks for the name a transition will be saved under.
+///
+/// Its own dialog rather than a reuse of the look's, because the two stores hold
+/// different things and the sentence that explains one would be wrong about the
+/// other: a saved transition keeps a kind and an exact length, and nothing about
+/// the clip it came from.
+class _TransitionNameDialog extends StatefulWidget {
+  const _TransitionNameDialog();
+
+  @override
+  State<_TransitionNameDialog> createState() => _TransitionNameDialogState();
+}
+
+class _TransitionNameDialogState extends State<_TransitionNameDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final value = _controller.text.trim();
+    return AlertDialog(
+      key: const ValueKey('transition-preset-name'),
+      title: const Text('Save this transition'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'A saved transition keeps its kind and its exact length. It does not keep which clip it came from, so applying it to another cut gives that cut the same transition.',
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const ValueKey('transition-preset-name-field'),
+            controller: _controller,
+            autofocus: true,
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (text) {
+              if (text.trim().isNotEmpty) Navigator.of(context).pop(text.trim());
+            },
+            decoration: const InputDecoration(
+              labelText: 'Name',
+              hintText: 'Whip third',
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('transition-preset-name-cancel'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('transition-preset-name-save'),
+          onPressed: value.isEmpty
+              ? null
+              : () => Navigator.of(context).pop(value),
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
 }

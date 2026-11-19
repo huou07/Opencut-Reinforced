@@ -2584,6 +2584,7 @@ fn run_effects(args: &[OsString], json: bool) -> Result<String, CliError> {
         "list" => run_effects_list(&args[1..], json),
         "preview" => run_effects_preview(&args[1..], json),
         "presets" => run_effects_presets(&args[1..], json),
+        "transitions" => run_transition_presets(&args[1..], json),
         _ => Err(CliError::usage(
             json,
             "unknown effects action; expected list, preview or presets",
@@ -2699,6 +2700,178 @@ fn run_effects_presets(args: &[OsString], json: bool) -> Result<String, CliError
         _ => Err(CliError::usage(
             json,
             "unknown effects presets action; expected list, save or delete",
+        )),
+    }
+}
+
+/// Saved transitions: list, get, save, delete.
+///
+/// A transition preset is the other half of an effect preset. It is a separate
+/// store rather than a field on the effect preset because the two files carry
+/// different schemas, and a listing that had to guess which one a file is from
+/// its contents would eventually guess wrong.
+fn run_transition_presets(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let Some(action) = args.first().and_then(|value| value.to_str()) else {
+        return Err(CliError::usage(
+            json,
+            "expected effects transitions list, get, save or delete",
+        ));
+    };
+    let store = or_core::TransitionPresetStore::default();
+    match action {
+        "list" => {
+            let presets = store.list();
+            if json {
+                let items: Vec<serde_json::Value> = presets
+                    .iter()
+                    .map(|preset| {
+                        json!({
+                            "name": preset.name,
+                            "slug": preset.slug(),
+                            "version": preset.version,
+                            "kind": preset.kind,
+                            "duration": {
+                                "numerator": preset.duration.numerator,
+                                "denominator": preset.duration.denominator,
+                            },
+                        })
+                    })
+                    .collect();
+                return Ok(json_string(json!({
+                    "root": store.root().display().to_string(),
+                    "count": items.len(),
+                    "transitions": items,
+                })));
+            }
+            if presets.is_empty() {
+                return Ok(format!(
+                    "No transition presets in {}.",
+                    store.root().display()
+                ));
+            }
+            let mut text = String::new();
+            for preset in presets {
+                text.push_str(&format!(
+                    "{} — {} for {}/{}\n",
+                    preset.name,
+                    preset.kind,
+                    preset.duration.numerator,
+                    preset.duration.denominator
+                ));
+            }
+            Ok(text)
+        }
+        "get" => {
+            let options = Options::parse(args[1..].to_vec().as_slice(), &["--name"], &[], json)?;
+            let name = required_name(&options, "--name", json)?;
+            let preset = store.get(&name).ok_or_else(|| {
+                CliError::usage(json, format!("no transition preset named {name}"))
+            })?;
+            let reference = preset
+                .to_reference()
+                .map_err(|error| CliError::usage(json, error.message().to_owned()))?;
+            if json {
+                return Ok(json_string(json!({
+                    "name": preset.name,
+                    "kind": reference.kind.wire_name(),
+                    "duration": {
+                        "numerator": reference.duration.numerator(),
+                        "denominator": reference.duration.denominator(),
+                    },
+                })));
+            }
+            Ok(format!(
+                "{} — {} for {}/{}",
+                preset.name,
+                reference.kind.label(),
+                reference.duration.numerator(),
+                reference.duration.denominator()
+            ))
+        }
+        "save" => {
+            // Captured from a clip, for the same reason an effect preset is: a
+            // transition that was never seen on a cut is a guess. The clip is
+            // read and its incoming transition is what gets stored.
+            let options = Options::parse(
+                args[1..].to_vec().as_slice(),
+                &[
+                    "--from-clip",
+                    "--name",
+                    "--track",
+                    "--project",
+                    "--attach",
+                    "--which",
+                ],
+                &[],
+                json,
+            )?;
+            let name = required_name(&options, "--name", json)?;
+            let clip_id = parse_clip_id(&required_name(&options, "--from-clip", json)?, json)?;
+            let track_id = parse_track_id(&required_name(&options, "--track", json)?, json)?;
+            let outgoing = options
+                .value("--which")
+                .map(|value| value.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "in".to_owned());
+            let (path, attached) = media_project_path(&options, json)?;
+            let clip = find_clip_on_track(&path, attached, track_id, clip_id, json)?;
+            let or_core::ClipSettings::Visual(visual) = clip.settings else {
+                return Err(CliError::usage(
+                    json,
+                    "--from-clip must name a visual clip; a transition joins two pictures",
+                ));
+            };
+            let reference = match outgoing.as_str() {
+                "in" => visual.transition_in,
+                "out" => visual.transition_out,
+                other => {
+                    return Err(CliError::usage(
+                        json,
+                        format!("--which must be in or out, not {other}"),
+                    ));
+                }
+            };
+            let reference = reference.ok_or_else(|| {
+                CliError::usage(
+                    json,
+                    format!("that clip carries no {outgoing} transition to save"),
+                )
+            })?;
+            let preset = or_core::TransitionPreset::from_reference(&name, reference);
+            let written = store
+                .save(&preset)
+                .map_err(|error| CliError::usage(json, error.message().to_owned()))?;
+            if json {
+                return Ok(json_string(json!({
+                    "name": preset.name,
+                    "slug": preset.slug(),
+                    "file": written.display().to_string(),
+                    "kind": preset.kind,
+                    "duration": {
+                        "numerator": preset.duration.numerator,
+                        "denominator": preset.duration.denominator,
+                    },
+                })));
+            }
+            Ok(format!("Saved {} to {}", preset.name, written.display()))
+        }
+        "delete" => {
+            let options = Options::parse(args[1..].to_vec().as_slice(), &["--name"], &[], json)?;
+            let name = required_name(&options, "--name", json)?;
+            let removed = store
+                .delete(&name)
+                .map_err(|error| CliError::usage(json, error.message().to_owned()))?;
+            if json {
+                return Ok(json_string(json!({ "name": name, "removed": removed })));
+            }
+            Ok(if removed {
+                format!("Deleted {name}")
+            } else {
+                format!("No transition preset named {name}")
+            })
+        }
+        _ => Err(CliError::usage(
+            json,
+            "unknown effects transitions action; expected list, get, save or delete",
         )),
     }
 }

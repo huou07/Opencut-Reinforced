@@ -9,8 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'project.dart';
 
-// These functions are ignored because they are not marked as `pub`: `effect_values`, `entry_view`, `failed`, `from_usage`, `known_usage`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `effect_values`, `entry_view`, `failed`, `failed`, `from_usage`, `known_usage`, `transition_preset_view`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// The catalogue, filtered by a query, a category and a target.
 ///
@@ -85,6 +85,52 @@ Future<EffectPresetSaveView> saveEffectPreset({
 /// Removes a saved look.
 Future<bool> deleteEffectPreset({required String name}) =>
     RustLib.instance.api.crateApiEffectLibraryDeleteEffectPreset(name: name);
+
+/// Every saved transition, sorted by name.
+Future<List<TransitionPresetView>> listTransitionPresets() =>
+    RustLib.instance.api.crateApiEffectLibraryListTransitionPresets();
+
+/// Where the transition presets live, so a panel can say it rather than looking
+/// empty.
+Future<String> transitionPresetRoot() =>
+    RustLib.instance.api.crateApiEffectLibraryTransitionPresetRoot();
+
+/// Saves one of a clip's transitions under a name.
+///
+/// `outgoing` selects the cut at the end of the clip instead of the one at its
+/// start. The clip is read from the project rather than from the panel's unsaved
+/// fields, because a preset that captured a transition nobody applied would store
+/// something the project does not have.
+Future<TransitionPresetSaveView> saveTransitionPreset({
+  required ProjectHostHandle handle,
+  required String trackId,
+  required String clipId,
+  required String name,
+  required bool outgoing,
+}) => RustLib.instance.api.crateApiEffectLibrarySaveTransitionPreset(
+  handle: handle,
+  trackId: trackId,
+  clipId: clipId,
+  name: name,
+  outgoing: outgoing,
+);
+
+/// Removes a saved transition.
+Future<bool> deleteTransitionPreset({required String name}) => RustLib
+    .instance
+    .api
+    .crateApiEffectLibraryDeleteTransitionPreset(name: name);
+
+/// The reference a saved transition names, for a caller that means to apply it.
+///
+/// Answers `None` for a name the store does not hold, which a caller must treat
+/// as "nothing to apply" rather than as a cross dissolve: a menu that silently
+/// applied the wrong transition would be worse than one that did nothing.
+Future<TransitionReferenceView?> transitionReferenceFor({
+  required String name,
+}) => RustLib.instance.api.crateApiEffectLibraryTransitionReferenceFor(
+  name: name,
+);
 
 /// One catalogue entry as the browser needs it.
 class EffectCatalogEntryView {
@@ -351,4 +397,113 @@ class ProjectLutView {
           name == other.name &&
           size == other.size &&
           is3D == other.is3D;
+}
+
+/// The result of saving a transition preset.
+class TransitionPresetSaveView {
+  final bool ok;
+  final String code;
+  final String message;
+  final String file;
+
+  const TransitionPresetSaveView({
+    required this.ok,
+    required this.code,
+    required this.message,
+    required this.file,
+  });
+
+  @override
+  int get hashCode =>
+      ok.hashCode ^ code.hashCode ^ message.hashCode ^ file.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TransitionPresetSaveView &&
+          runtimeType == other.runtimeType &&
+          ok == other.ok &&
+          code == other.code &&
+          message == other.message &&
+          file == other.file;
+}
+
+/// One saved transition, in the shape a picker draws.
+///
+/// The duration travels as a numerator and a denominator rather than as a float,
+/// because the number that matters is which FRAME the cut lands on: a transition
+/// stored as 0.333 s is rounded differently by the preview and the encoder, and a
+/// preset that applies a different length than it was saved with is worse than no
+/// preset at all.
+class TransitionPresetView {
+  final String name;
+  final String slug;
+  final String kind;
+
+  /// What the kind is called in a menu, so a picker does not print `whip_pan`.
+  final String kindLabel;
+  final PlatformInt64 durationNumerator;
+  final int durationDenominator;
+
+  /// One line naming the transition and its length, for a list.
+  final String summary;
+
+  const TransitionPresetView({
+    required this.name,
+    required this.slug,
+    required this.kind,
+    required this.kindLabel,
+    required this.durationNumerator,
+    required this.durationDenominator,
+    required this.summary,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      slug.hashCode ^
+      kind.hashCode ^
+      kindLabel.hashCode ^
+      durationNumerator.hashCode ^
+      durationDenominator.hashCode ^
+      summary.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TransitionPresetView &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          slug == other.slug &&
+          kind == other.kind &&
+          kindLabel == other.kindLabel &&
+          durationNumerator == other.durationNumerator &&
+          durationDenominator == other.durationDenominator &&
+          summary == other.summary;
+}
+
+/// A transition a caller can ask the host to write onto a clip.
+class TransitionReferenceView {
+  final String kind;
+  final PlatformInt64 durationNumerator;
+  final int durationDenominator;
+
+  const TransitionReferenceView({
+    required this.kind,
+    required this.durationNumerator,
+    required this.durationDenominator,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^ durationNumerator.hashCode ^ durationDenominator.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TransitionReferenceView &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          durationNumerator == other.durationNumerator &&
+          durationDenominator == other.durationDenominator;
 }

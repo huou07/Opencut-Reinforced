@@ -3717,6 +3717,175 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('saving a transition names the cut it came from', (tester) async {
+    _setViewport(tester, const Size(1280, 800));
+    final clip = ProjectTimelineClip(
+      clipId: 'save-clip',
+      mediaId: 'save-media',
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'save-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'save-track': [clip],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/save.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Save a transition');
+
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-save-clip')));
+    await tester.pumpAndSettle();
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('transition-save-out'),
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('transition-save-out')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('transition-save-out')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('transition-preset-name')),
+      findsOneWidget,
+      reason: 'the name is asked for rather than defaulted',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('transition-preset-name-field')),
+      'Burn out',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('transition-preset-name-save')));
+    await tester.pumpAndSettle();
+
+    // The OUTGOING cut, chosen by which button was pressed: a save that always
+    // took the incoming one would store a transition the clip does not have.
+    expect(gateway.lastSession!.savedTransitions, hasLength(1));
+    final saved = gateway.lastSession!.savedTransitions.single;
+    expect(saved.name, 'Burn out');
+    expect(
+      saved.outgoing,
+      isTrue,
+      reason: 'Save out as… must save the cut at the end of the clip',
+    );
+    expect(saved.clipId, 'save-clip');
+    // The store's answer comes back as a chip, so the next edit can use it.
+    expect(
+      find.byKey(const ValueKey('transition-saved-burn-out')),
+      findsOneWidget,
+      reason: 'a saved transition must appear in the picker without a reload',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a saved transition comes back with its own length, not half a second', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final clip = ProjectTimelineClip(
+      clipId: 'transition-clip',
+      mediaId: 'transition-media',
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'transition-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'transition-track': [clip],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/transition.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Transition presets');
+    gateway.lastSession!.transitionPresets.add(
+      ProjectTransitionPreset(
+        name: 'Whip third',
+        slug: 'whip-third',
+        kind: 'whip_pan',
+        kindLabel: 'Whip pan',
+        duration: ProjectRationalTime(BigInt.one, 3),
+        summary: 'Whip pan for 1/3',
+      ),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-transition-clip')));
+    await tester.pumpAndSettle();
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+
+    // The saved name is offered under the built-in kinds, because a store
+    // nobody has written to yet must leave the section usable.
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('transition-saved-whip-third'),
+    );
+    expect(
+      find.byKey(const ValueKey('transition-saved-whip-third')),
+      findsOneWidget,
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('transition-saved-whip-third')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('transition-saved-whip-third')));
+    await tester.pumpAndSettle();
+
+    // Applying it writes the kind AND the length it was saved at: a preset that
+    // wrote only a kind would come back half a second long.
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-visual-apply'),
+    );
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-apply')));
+    await tester.pumpAndSettle();
+    final applied = gateway.lastVisualSettings;
+    expect(
+      applied?.transitionIn,
+      ProjectTimelineTransition.whipPan,
+      reason: 'the saved kind must be the one that reaches the clip',
+    );
+    expect(
+      applied?.transitionInDuration,
+      isNotNull,
+      reason: 'a transition with no length is refused by validation',
+    );
+    expect(
+      applied!.transitionInDuration!.numerator.toDouble() /
+          applied.transitionInDuration!.denominator,
+      closeTo(1 / 3, 0.0001),
+      reason: 'the length must be the one the preset was saved at',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('timeline selection supports Ctrl+D and zoom stays presentation-only', (
     tester,
   ) async {
@@ -12891,6 +13060,7 @@ class _FakeProjectGateway implements ProjectGateway {
     return (bits + audio) * seconds ~/ BigInt.from(8);
   }
 
+  @override
   Future<ProjectExportJob> startExport(
     ProjectSessionHandle handle,
     ProjectReadModel current,
@@ -13071,7 +13241,7 @@ int _compareRational(ProjectRationalTime left, ProjectRationalTime right) =>
       right.numerator * BigInt.from(left.denominator),
     );
 
-class _FakeSession implements ProjectSessionHandle {
+class _FakeSession implements ProjectSessionHandle, ProjectTransitionHandle {
   _FakeSession(this.path, this.view);
 
   final String path;
@@ -13093,6 +13263,58 @@ class _FakeSession implements ProjectSessionHandle {
       StreamController<ProjectMediaArtifactEvent>.broadcast(sync: true);
   int sequence = 0;
   bool closed = false;
+
+  /// The transitions this session says are saved, in the order it lists them.
+  final List<ProjectTransitionPreset> transitionPresets = [];
+
+  /// Every save the surface asked for, so a lane can assert both the name and
+  /// which cut it meant.
+  final List<({String trackId, String clipId, String name, bool outgoing})>
+  savedTransitions = [];
+
+  @override
+  Future<List<ProjectTransitionPreset>> listTransitionPresets() async =>
+      List.of(transitionPresets);
+
+  @override
+  Future<ProjectTransitionSave> saveTransitionPreset({
+    required String trackId,
+    required String clipId,
+    required String name,
+    required bool outgoing,
+  }) async {
+    savedTransitions.add((
+      trackId: trackId,
+      clipId: clipId,
+      name: name,
+      outgoing: outgoing,
+    ));
+    if (name.trim().isEmpty) {
+      return const ProjectTransitionSave(
+        ok: false,
+        code: 'PRESET_INVALID_NAME',
+        message: 'A saved transition needs a name.',
+      );
+    }
+    transitionPresets.add(
+      ProjectTransitionPreset(
+        name: name.trim(),
+        slug: name.trim().toLowerCase().replaceAll(' ', '-'),
+        kind: 'whip_pan',
+        kindLabel: 'Whip pan',
+        duration: ProjectRationalTime(BigInt.one, 2),
+        summary: 'Whip pan for 1/2',
+      ),
+    );
+    return const ProjectTransitionSave(ok: true, code: '', message: 'Saved');
+  }
+
+  @override
+  Future<bool> deleteTransitionPreset(String name) async {
+    final before = transitionPresets.length;
+    transitionPresets.removeWhere((preset) => preset.name == name);
+    return transitionPresets.length != before;
+  }
 
   void emit(String kind) {
     events.add(

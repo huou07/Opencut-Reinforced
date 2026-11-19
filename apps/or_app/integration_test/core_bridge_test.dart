@@ -2601,6 +2601,7 @@ class _ObservedRustProjectGateway implements ProjectGateway {
     return (bits + audio) * seconds ~/ BigInt.from(8);
   }
 
+  @override
   Future<ProjectExportJob> startExport(
     ProjectSessionHandle session,
     ProjectReadModel current,

@@ -2571,7 +2571,11 @@ class RustProjectGateway implements ProjectGateway {
 }
 
 class _RustProjectSession
-    implements ProjectSessionHandle, ProjectPresetHandle, ProjectLutHandle {
+    implements
+        ProjectSessionHandle,
+        ProjectPresetHandle,
+        ProjectTransitionHandle,
+        ProjectLutHandle {
   const _RustProjectSession(this.host);
 
   final rust.ProjectHostHandle host;
@@ -2600,4 +2604,49 @@ class _RustProjectSession
       message: result.message,
     );
   }
+
+  @override
+  Future<List<ProjectTransitionPreset>> listTransitionPresets() async {
+    final presets = await rust.listTransitionPresets();
+    return presets
+        .map(
+          (preset) => ProjectTransitionPreset(
+            name: preset.name,
+            slug: preset.slug,
+            kind: preset.kind,
+            kindLabel: preset.kindLabel,
+            duration: ProjectRationalTime(
+              BigInt.from(preset.durationNumerator),
+              preset.durationDenominator,
+            ),
+            summary: preset.summary,
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  @override
+  Future<ProjectTransitionSave> saveTransitionPreset({
+    required String trackId,
+    required String clipId,
+    required String name,
+    required bool outgoing,
+  }) async {
+    final result = await rust.saveTransitionPreset(
+      handle: host,
+      trackId: trackId,
+      clipId: clipId,
+      name: name,
+      outgoing: outgoing,
+    );
+    return ProjectTransitionSave(
+      ok: result.ok,
+      code: result.code,
+      message: result.message,
+    );
+  }
+
+  @override
+  Future<bool> deleteTransitionPreset(String name) =>
+      rust.deleteTransitionPreset(name: name);
 }

@@ -31,6 +31,7 @@ mod time;
 mod timeline;
 mod tone_curve;
 mod tool_provenance;
+mod transition_preset;
 mod workspace;
 mod workspace_session;
 
@@ -187,6 +188,11 @@ pub use tone_curve::{
     CurvePoint, MAX_CURVE_POINTS, MIN_CURVE_POINTS, ToneCurve, ToneCurveError, ToneCurves,
 };
 pub use tool_provenance::{PROVENANCE_SCHEMA, ProvenanceError, ToolProvenance};
+pub use transition_preset::{
+    DurationFields, MAX_TRANSITION_SECONDS, MIN_TRANSITION_SECONDS, TRANSITION_PRESET_DIRECTORY,
+    TRANSITION_PRESET_SCHEMA, TRANSITION_PRESET_VERSION, TransitionPreset, TransitionPresetStore,
+    transition_preset_root,
+};
 pub use workspace::{
     CURRENT_WORKSPACE_SCHEMA_VERSION, GroupId, MAX_WORKSPACE_FILE_BYTES, MAX_WORKSPACE_GROUPS,
     MAX_WORKSPACE_NAME_BYTES, MAX_WORKSPACE_PATH_BYTES, MAX_WORKSPACE_PROJECTS,

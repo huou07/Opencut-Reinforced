@@ -163,6 +163,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TrackLevelView dco_decode_box_autoadd_track_level_view(dynamic raw);
 
   @protected
+  TransitionReferenceView dco_decode_box_autoadd_transition_reference_view(
+    dynamic raw,
+  );
+
+  @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
@@ -362,6 +367,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TrackLevelView> dco_decode_list_track_level_view(dynamic raw);
 
   @protected
+  List<TransitionPresetView> dco_decode_list_transition_preset_view(
+    dynamic raw,
+  );
+
+  @protected
   List<WorkspaceFindingView> dco_decode_list_workspace_finding_view(
     dynamic raw,
   );
@@ -494,6 +504,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TrackLevelView? dco_decode_opt_box_autoadd_track_level_view(dynamic raw);
+
+  @protected
+  TransitionReferenceView? dco_decode_opt_box_autoadd_transition_reference_view(
+    dynamic raw,
+  );
 
   @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
@@ -724,6 +739,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TrackLevelView dco_decode_track_level_view(dynamic raw);
 
   @protected
+  TransitionPresetSaveView dco_decode_transition_preset_save_view(dynamic raw);
+
+  @protected
+  TransitionPresetView dco_decode_transition_preset_view(dynamic raw);
+
+  @protected
+  TransitionReferenceView dco_decode_transition_reference_view(dynamic raw);
+
+  @protected
   int dco_decode_u_16(dynamic raw);
 
   @protected
@@ -901,6 +925,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TrackLevelView sse_decode_box_autoadd_track_level_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TransitionReferenceView sse_decode_box_autoadd_transition_reference_view(
     SseDeserializer deserializer,
   );
 
@@ -1150,6 +1179,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<TransitionPresetView> sse_decode_list_transition_preset_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<WorkspaceFindingView> sse_decode_list_workspace_finding_view(
     SseDeserializer deserializer,
   );
@@ -1324,6 +1358,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TrackLevelView? sse_decode_opt_box_autoadd_track_level_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TransitionReferenceView? sse_decode_opt_box_autoadd_transition_reference_view(
     SseDeserializer deserializer,
   );
 
@@ -1618,6 +1657,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TrackLevelView sse_decode_track_level_view(SseDeserializer deserializer);
 
   @protected
+  TransitionPresetSaveView sse_decode_transition_preset_save_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TransitionPresetView sse_decode_transition_preset_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TransitionReferenceView sse_decode_transition_reference_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int sse_decode_u_16(SseDeserializer deserializer);
 
   @protected
@@ -1828,6 +1882,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_track_level_view(
     TrackLevelView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_transition_reference_view(
+    TransitionReferenceView self,
     SseSerializer serializer,
   );
 
@@ -2153,6 +2213,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_transition_preset_view(
+    List<TransitionPresetView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_workspace_finding_view(
     List<WorkspaceFindingView> self,
     SseSerializer serializer,
@@ -2359,6 +2425,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_track_level_view(
     TrackLevelView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_transition_reference_view(
+    TransitionReferenceView? self,
     SseSerializer serializer,
   );
 
@@ -2722,6 +2794,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_track_level_view(
     TrackLevelView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_transition_preset_save_view(
+    TransitionPresetSaveView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_transition_preset_view(
+    TransitionPresetView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_transition_reference_view(
+    TransitionReferenceView self,
     SseSerializer serializer,
   );
 

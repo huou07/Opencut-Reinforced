@@ -4860,6 +4860,169 @@ fn a_saved_preset_carries_the_grade_and_never_the_framing() {
     );
 }
 
+/// A transition preset is saved from a real clip's cut and comes back with its
+/// kind and its exact duration.
+///
+/// A transition is not an effect: it has a kind and a duration and no visual
+/// settings field, so it needs its own store rather than a field on the effect
+/// preset. The claim the lane holds down is that the duration is a RATIONAL: a
+/// third of a second must come back as 1/3 and not as 0.333, which is the
+/// difference between a cut that lands on a frame and one that lands between two.
+#[test]
+fn a_transition_preset_is_saved_from_a_cut_and_comes_back_exact() {
+    let directory = TestDirectory::new();
+    let project_path = directory.project_path();
+    create_project(&project_path, "Transition preset");
+    let presets = directory.0.join("presets");
+
+    let srt_path = directory.0.join("one.srt");
+    fs::write(
+        &srt_path,
+        "1
+00:00:00,000 --> 00:00:06,000\nA caption behind a cut.\n\n",
+    )
+    .unwrap();
+    let (imported, _) = json_success(path_args(
+        &["timeline", "import-captions"],
+        "--project",
+        &project_path,
+        &["--file", srt_path.to_str().unwrap(), "--json"],
+    ));
+    let track = imported["track_id"].as_str().unwrap().to_owned();
+    let (listed, _) = json_success(path_args(
+        &["timeline", "clips"],
+        "--project",
+        &project_path,
+        &["--track", &track, "--json"],
+    ));
+    let clip_id = listed["timeline_clip_page_v2"]["items"][0]["clip_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // A cut with a third of a second of whip pan.
+    let (_, _) = json_success(path_args(
+        &["timeline", "set-clip-visual"],
+        "--project",
+        &project_path,
+        &[
+            "--clip",
+            &clip_id,
+            "--transition-in",
+            "whip_pan:1/3",
+            "--json",
+        ],
+    ));
+    let save_args = path_args(
+        &["effects", "transitions", "save"],
+        "--project",
+        &project_path,
+        &[
+            "--track",
+            &track,
+            "--from-clip",
+            &clip_id,
+            "--name",
+            "Whip third",
+            "--json",
+        ],
+    );
+    let (saved, _) = json_success_with_env(save_args, "OR_PRESET_ROOT", &presets);
+    assert_eq!(saved["kind"], "whip_pan");
+    assert_eq!(saved["duration"]["numerator"], 1);
+    assert_eq!(saved["duration"]["denominator"], 3);
+    let written = PathBuf::from(saved["file"].as_str().unwrap());
+    assert!(
+        written.exists(),
+        "the preset file must exist at {}",
+        written.display()
+    );
+    assert!(
+        written.starts_with(&presets),
+        "the env override decides where it goes"
+    );
+
+    // The listing and the single read agree with what was stored.
+    let (listed, _) = json_success_with_env(
+        words(&["effects", "transitions", "list", "--json"]),
+        "OR_PRESET_ROOT",
+        &presets,
+    );
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["transitions"][0]["kind"], "whip_pan");
+
+    let (got, _) = json_success_with_env(
+        words(&[
+            "effects",
+            "transitions",
+            "get",
+            "--name",
+            "  whip THIRD ",
+            "--json",
+        ]),
+        "OR_PRESET_ROOT",
+        &presets,
+    );
+    assert_eq!(
+        got["duration"],
+        serde_json::json!({"numerator": 1, "denominator": 3}),
+        "a third of a second must come back as a third"
+    );
+
+    // Deleting reports what it did, twice.
+    let (removed, _) = json_success_with_env(
+        words(&[
+            "effects",
+            "transitions",
+            "delete",
+            "--name",
+            "Whip third",
+            "--json",
+        ]),
+        "OR_PRESET_ROOT",
+        &presets,
+    );
+    assert_eq!(removed["removed"], true);
+    let (again, _) = json_success_with_env(
+        words(&[
+            "effects",
+            "transitions",
+            "delete",
+            "--name",
+            "Whip third",
+            "--json",
+        ]),
+        "OR_PRESET_ROOT",
+        &presets,
+    );
+    assert_eq!(again["removed"], false, "there was nothing left to delete");
+
+    // A clip with no transition says so rather than saving an empty one.
+    let refused = cli(path_args(
+        &["effects", "transitions", "save"],
+        "--project",
+        &project_path,
+        &[
+            "--track",
+            &track,
+            "--from-clip",
+            &clip_id,
+            "--name",
+            "Nothing to save",
+            "--which",
+            "out",
+            "--json",
+        ],
+    ));
+    assert!(!refused.status.success());
+    let message = String::from_utf8_lossy(&refused.stdout).into_owned()
+        + &String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        message.contains("carries no out transition"),
+        "the refusal must say which cut is missing: {message}"
+    );
+}
+
 /// A tone curve must reach the frame, and it must reach it as the shape the
 /// caller drew.
 ///

@@ -572,6 +572,176 @@ pub fn delete_effect_preset(name: String) -> bool {
         .unwrap_or(false)
 }
 
+/// One saved transition, in the shape a picker draws.
+///
+/// The duration travels as a numerator and a denominator rather than as a float,
+/// because the number that matters is which FRAME the cut lands on: a transition
+/// stored as 0.333 s is rounded differently by the preview and the encoder, and a
+/// preset that applies a different length than it was saved with is worse than no
+/// preset at all.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TransitionPresetView {
+    pub name: String,
+    pub slug: String,
+    pub kind: String,
+    /// What the kind is called in a menu, so a picker does not print `whip_pan`.
+    pub kind_label: String,
+    pub duration_numerator: i64,
+    pub duration_denominator: u32,
+    /// One line naming the transition and its length, for a list.
+    pub summary: String,
+}
+
+/// Every saved transition, sorted by name.
+pub fn list_transition_presets() -> Vec<TransitionPresetView> {
+    or_core::TransitionPresetStore::default()
+        .list()
+        .into_iter()
+        .filter_map(|preset| transition_preset_view(&preset))
+        .collect()
+}
+
+/// One row of the listing, or nothing when the file names a kind or a duration
+/// this build cannot apply.
+///
+/// A stored file that cannot become a reference is DROPPED rather than drawn,
+/// because a menu entry that fails when chosen is worse than one that is absent:
+/// the store already refuses it, and this is the same rule on the read path.
+fn transition_preset_view(preset: &or_core::TransitionPreset) -> Option<TransitionPresetView> {
+    preset.validate().ok()?;
+    let reference = preset.to_reference().ok()?;
+    Some(TransitionPresetView {
+        name: preset.name.clone(),
+        slug: preset.slug(),
+        kind: reference.kind.wire_name().to_owned(),
+        kind_label: reference.kind.label().to_owned(),
+        duration_numerator: reference.duration.numerator(),
+        duration_denominator: reference.duration.denominator(),
+        summary: format!(
+            "{} for {}/{}",
+            reference.kind.label(),
+            reference.duration.numerator(),
+            reference.duration.denominator()
+        ),
+    })
+}
+
+/// Where the transition presets live, so a panel can say it rather than looking
+/// empty.
+pub fn transition_preset_root() -> String {
+    or_core::TransitionPresetStore::default()
+        .root()
+        .display()
+        .to_string()
+}
+
+/// Saves one of a clip's transitions under a name.
+///
+/// `outgoing` selects the cut at the end of the clip instead of the one at its
+/// start. The clip is read from the project rather than from the panel's unsaved
+/// fields, because a preset that captured a transition nobody applied would store
+/// something the project does not have.
+pub fn save_transition_preset(
+    handle: &ProjectHostHandle,
+    track_id: String,
+    clip_id: String,
+    name: String,
+    outgoing: bool,
+) -> TransitionPresetSaveView {
+    let track = TrackId::from_str(&track_id);
+    let clip = ClipId::from_str(&clip_id);
+    let (Ok(track), Ok(clip)) = (track, clip) else {
+        return TransitionPresetSaveView::failed(
+            "PRESET_INVALID_ID",
+            "That clip could not be read.",
+        );
+    };
+    let Some(state) = handle.clip_in_track(track, clip) else {
+        return TransitionPresetSaveView::failed("PRESET_NO_CLIP", "Select a clip first.");
+    };
+    let or_core::ClipSettings::Visual(visual) = state.settings else {
+        return TransitionPresetSaveView::failed(
+            "PRESET_NOT_VISUAL",
+            "Only a video, text or caption clip has a transition to save.",
+        );
+    };
+    let reference = if outgoing {
+        visual.transition_out
+    } else {
+        visual.transition_in
+    };
+    let Some(reference) = reference else {
+        return TransitionPresetSaveView::failed(
+            "PRESET_NO_TRANSITION",
+            if outgoing {
+                "That clip has no transition on its way out."
+            } else {
+                "That clip has no transition on its way in."
+            },
+        );
+    };
+    let preset = or_core::TransitionPreset::from_reference(&name, reference);
+    match or_core::TransitionPresetStore::default().save(&preset) {
+        Ok(file) => TransitionPresetSaveView {
+            ok: true,
+            code: String::new(),
+            message: format!("Saved {}", preset.name),
+            file: file.display().to_string(),
+        },
+        Err(error) => TransitionPresetSaveView::failed(error.code(), error.message()),
+    }
+}
+
+/// The result of saving a transition preset.
+#[derive(Clone, Debug)]
+pub struct TransitionPresetSaveView {
+    pub ok: bool,
+    pub code: String,
+    pub message: String,
+    pub file: String,
+}
+
+impl TransitionPresetSaveView {
+    fn failed(code: &str, message: &str) -> Self {
+        Self {
+            ok: false,
+            code: code.to_owned(),
+            message: message.to_owned(),
+            file: String::new(),
+        }
+    }
+}
+
+/// Removes a saved transition.
+pub fn delete_transition_preset(name: String) -> bool {
+    or_core::TransitionPresetStore::default()
+        .delete(&name)
+        .unwrap_or(false)
+}
+
+/// The reference a saved transition names, for a caller that means to apply it.
+///
+/// Answers `None` for a name the store does not hold, which a caller must treat
+/// as "nothing to apply" rather than as a cross dissolve: a menu that silently
+/// applied the wrong transition would be worse than one that did nothing.
+pub fn transition_reference_for(name: String) -> Option<TransitionReferenceView> {
+    let preset = or_core::TransitionPresetStore::default().get(&name)?;
+    let reference = preset.to_reference().ok()?;
+    Some(TransitionReferenceView {
+        kind: reference.kind.wire_name().to_owned(),
+        duration_numerator: reference.duration.numerator(),
+        duration_denominator: reference.duration.denominator(),
+    })
+}
+
+/// A transition a caller can ask the host to write onto a clip.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TransitionReferenceView {
+    pub kind: String,
+    pub duration_numerator: i64,
+    pub duration_denominator: u32,
+}
+
 #[cfg(test)]
 mod preset_tests {
     use super::*;
@@ -634,6 +804,56 @@ mod preset_tests {
             views[0].summary.contains("vignette"),
             "{}",
             views[0].summary
+        );
+    }
+    #[test]
+    fn a_saved_transition_is_listed_with_a_line_a_menu_can_show() {
+        // A menu entry reading "Whip third" does not say what it will do, so the
+        // summary names the kind and the length in the same breath.
+        let directory =
+            std::env::temp_dir().join(format!("or-transition-view-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let store = or_core::TransitionPresetStore::at(&directory);
+        let saved = or_core::TransitionPreset::from_reference(
+            "Whip third",
+            or_core::TransitionReference {
+                kind: or_core::TransitionKind::WhipPan,
+                duration: or_core::RationalTime::new(1, 3).unwrap(),
+            },
+        );
+        store.save(&saved).expect("saved");
+
+        let view = transition_preset_view(&saved).expect("a view");
+        assert_eq!(view.kind, "whip_pan");
+        assert_eq!(view.kind_label, "Whip pan");
+        assert_eq!((view.duration_numerator, view.duration_denominator), (1, 3));
+        assert_eq!(
+            view.summary, "Whip pan for 1/3",
+            "the line must name the transition and its length"
+        );
+        std::fs::remove_dir_all(directory).ok();
+    }
+
+    /// A file naming a kind this build cannot draw is DROPPED from the listing.
+    ///
+    /// The store already refuses it on the write path; this is the same rule on
+    /// the read path, because a menu entry that fails when chosen is worse than
+    /// one that is not there.
+    #[test]
+    fn a_transition_this_build_cannot_apply_is_not_offered() {
+        let unknown = or_core::TransitionPreset {
+            schema: or_core::TRANSITION_PRESET_SCHEMA.to_owned(),
+            name: "From the future".to_owned(),
+            version: or_core::TRANSITION_PRESET_VERSION,
+            kind: "warp_drive".to_owned(),
+            duration: or_core::DurationFields {
+                numerator: 1,
+                denominator: 2,
+            },
+        };
+        assert!(
+            transition_preset_view(&unknown).is_none(),
+            "an unappliable preset must not reach a menu"
         );
     }
 }

@@ -62,6 +62,73 @@ abstract interface class ProjectPresetHandle {
   });
 }
 
+/// A saved transition, as a picker shows it.
+///
+/// Its own class rather than the generated `TransitionPresetView`, for the same
+/// reason [ProjectTrackEffect] is: the app's model must not depend on the
+/// bridge's generated types, or a codegen change ripples through the UI.
+class ProjectTransitionPreset {
+  const ProjectTransitionPreset({
+    required this.name,
+    required this.slug,
+    required this.kind,
+    required this.kindLabel,
+    required this.duration,
+    required this.summary,
+  });
+
+  final String name;
+  final String slug;
+
+  /// The engine's wire name, so applying one never has to guess from a label.
+  final String kind;
+
+  /// What the kind is called in a menu, so a list does not print `whip_pan`.
+  final String kindLabel;
+
+  /// The exact length, kept as a rational: a preset stored as 0.333 s is
+  /// rounded differently by the preview and the encoder, and a preset that
+  /// applies a different length than it was saved with is worse than none.
+  final ProjectRationalTime duration;
+
+  /// One line naming the transition and its length.
+  final String summary;
+}
+
+/// The outcome of saving a transition.
+class ProjectTransitionSave {
+  const ProjectTransitionSave({
+    required this.ok,
+    required this.code,
+    required this.message,
+  });
+
+  final bool ok;
+  final String code;
+  final String message;
+}
+
+/// Saving and listing named transitions, when a session can.
+///
+/// A separate capability from [ProjectPresetHandle] because the two stores are
+/// separate directories with separate rules: a session that can save a look is
+/// not automatically a session that can save a cut.
+abstract interface class ProjectTransitionHandle {
+  /// Every saved transition, sorted by name.
+  Future<List<ProjectTransitionPreset>> listTransitionPresets();
+
+  /// Saves one of the clip's transitions under a name.
+  Future<ProjectTransitionSave> saveTransitionPreset({
+    required String trackId,
+    required String clipId,
+    required String name,
+    required bool outgoing,
+  });
+
+  /// Removes a saved transition, answering whether a file went away.
+  Future<bool> deleteTransitionPreset(String name);
+}
+
 /// The outcome of saving a look.
 class ProjectPresetSave {
   const ProjectPresetSave({
@@ -1654,6 +1721,28 @@ extension ProjectTimelineTransitionPresentation on ProjectTimelineTransition {
   /// The compositor's own code, which is also what the bridge carries. The three
   /// original kinds keep 1-3: a saved project stores these.
   int get code => index;
+
+  /// The name a saved transition file uses.
+  ///
+  /// Its own mapping rather than the enum name, because the store is written by
+  /// the engine: a Dart rename must not orphan every file already on disk.
+  String get wireName => switch (this) {
+    ProjectTimelineTransition.none => "none",
+    ProjectTimelineTransition.crossDissolve => "cross_dissolve",
+    ProjectTimelineTransition.fadeThroughBlack => "fade_through_black",
+    ProjectTimelineTransition.wipe => "wipe",
+    ProjectTimelineTransition.fadeThroughWhite => "fade_through_white",
+    ProjectTimelineTransition.wipeDiagonal => "wipe_diagonal",
+    ProjectTimelineTransition.irisCircle => "iris_circle",
+    ProjectTimelineTransition.barnDoor => "barn_door",
+    ProjectTimelineTransition.wipeRadial => "wipe_radial",
+    ProjectTimelineTransition.pushLeft => "push_left",
+    ProjectTimelineTransition.glitch => "glitch",
+    ProjectTimelineTransition.whipPan => "whip_pan",
+    ProjectTimelineTransition.lightLeak => "light_leak",
+    ProjectTimelineTransition.filmBurn => "film_burn",
+    ProjectTimelineTransition.morph => "morph",
+  };
 
   String get label => switch (this) {
     ProjectTimelineTransition.none => 'None',
