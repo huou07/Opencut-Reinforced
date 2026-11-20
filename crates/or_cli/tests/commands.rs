@@ -2532,6 +2532,99 @@ fn the_plan_verb_names_the_clip_a_frame_draws_and_what_draws_nothing() {
     assert_eq!(hidden["clips"][0]["dead"], "track_hidden");
     assert_eq!(hidden["clips"][0]["why"], "the track is hidden");
 
+    // A saved plan plus a grade answers "what must be drawn again". Before the
+    // plan carried each clip's settings digest, this answered "0 of 180 frames
+    // changed" about a picture that had changed — the commonest edit there is.
+    json(&[
+        "timeline",
+        "set-track-state",
+        "--project",
+        project.to_str().unwrap(),
+        "--track",
+        &track_id,
+        "--locked",
+        "false",
+        "--visible",
+        "true",
+        "--muted",
+        "false",
+        "--solo",
+        "false",
+        "--json",
+    ]);
+    let saved = project.with_file_name("before.json");
+    json(&[
+        "timeline",
+        "plan",
+        "--project",
+        project.to_str().unwrap(),
+        "--save",
+        saved.to_str().unwrap(),
+        "--json",
+    ]);
+    let first = json(&[
+        "timeline",
+        "plan",
+        "--project",
+        project.to_str().unwrap(),
+        "--since",
+        saved.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        first["dirty_frame_count"],
+        serde_json::json!(0),
+        "an unchanged project must redo nothing: {first}"
+    );
+    // Grade the SECOND clip, which covers 4..6 s, so the answer can be checked
+    // against a band rather than against "some frames".
+    let clips = json(&[
+        "timeline",
+        "clips",
+        "--project",
+        project.to_str().unwrap(),
+        "--track",
+        &track_id,
+        "--json",
+    ]);
+    let second = clips["timeline_clip_page_v2"]["items"][1]["clip_id"]
+        .as_str()
+        .expect("two clips")
+        .to_owned();
+    json(&[
+        "timeline",
+        "set-clip-visual",
+        "--project",
+        project.to_str().unwrap(),
+        "--clip",
+        &second,
+        "--brightness",
+        "400",
+        "--json",
+    ]);
+    let after = json(&[
+        "timeline",
+        "plan",
+        "--project",
+        project.to_str().unwrap(),
+        "--since",
+        saved.to_str().unwrap(),
+        "--json",
+    ]);
+    let total = after["dirty_frame_count"].as_u64().unwrap_or(0);
+    assert!(total > 0, "a grade must be visible to the plan: {after}");
+    let shown = after["dirty_frames"]["shown"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        shown
+            .iter()
+            .filter_map(serde_json::Value::as_u64)
+            .all(|frame| (120..180).contains(&frame)),
+        "only the graded clip's own frames can differ: {shown:?}"
+    );
+
     // Past the end is a refusal, not a frame clamped onto the last one.
     let past = run(&[
         "timeline",

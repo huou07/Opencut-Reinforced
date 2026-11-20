@@ -355,6 +355,7 @@ rendering.
 | R24 | `crates/or_media/src/sequence_export.rs::sequence_destination_tests` (five lanes: a new folder is accepted, a file at the destination is refused, a folder holding an older export is refused, an empty folder is accepted, the check leaves nothing behind), `crates/or_app_bridge/src/api/project.rs::export_profile_choice_tests` (three lanes: a sequence is named rather than inferred, every profile resolves from its own extension, only the sequence writes a directory) + `::export_destination_reach_tests` (three lanes through the REAL entry point: a named sequence reaches the writer through a folder destination, a sequence aimed at a file is refused before the writer, an unknown profile name is refused instead of guessed), `crates/or_cli/src/commands.rs::export_profile_choice_tests` (three lanes on `resolve_export_profile`), `crates/or_cli/tests/semantic_cli.rs::a_sequence_destination_is_named_rather_than_given_a_dotted_folder`, `apps/or_app/test/export_flow_test.dart::a sequence names its profile and its folder to the host`, `apps/or_app/test/widget_test.dart::the image-sequence choice names its folder and its profile`. **Proven red four ways**: the named profile ignored (`a named sequence must get past the profile and destination checks`), the extension not resolving back to its own profile, the named profile dropped in the CLI (`left: Ok(Mp4H264Aac) right: Ok(PngSequence)`), and the dialog promising a file for a folder (`Found 0 widgets with text "Next you choose the folder the frames go into."`) | unit, cli, widget |
 | R23 | `crates/or_core/src/jobs.rs::{the_export_gate_admits_exactly_its_capacity, an_export_slot_is_released_by_drop_and_by_hand_and_never_below_zero, acquiring_a_held_slot_times_out_then_succeeds_once_it_frees, a_zero_capacity_gate_still_admits_one_export, every_runtime_shares_one_gate}`, `crates/or_app_bridge/src/preview.rs::{a_full_machine_refuses_an_export_instead_of_queueing_it, two_runtimes_share_one_gate_instead_of_one_pool_each, a_full_machine_makes_the_submit_path_refuse_with_a_retryable_code}`, `apps/or_app/test/export_flow_test.dart::a busy machine says so, and the next attempt is not blocked`. **Proven red** three ways: a capacity off by one, a `Drop` that releases nothing, and a submit path that takes a slot from a private gate when the real one is full (`left: "SEQUENCE_FRAME_RATE_REQUIRED" right: "EXPORT_GATE_BUSY"`) | unit, widget |
 | R27 | `crates/or_core/src/application/tests/plan.rs` (fourteen lanes: a frame names only the clips that reach it, the segments cover every frame exactly once, a hidden track is dead and says so, an audio track is dead for its own reason, a change dirties only the frames it can reach, an unchanged project dirties nothing, a project without a frame rate or without content cannot be planned, a frame time comes from the plan's own rate, a plan round-trips through JSON, the frames a clip touches, and more), `crates/or_cli/tests/commands.rs::the_plan_verb_names_the_clip_a_frame_draws_and_what_draws_nothing` (builds a text-clip project through the verbs, asks about frame 30 and about the gap, hides the track and reads the reason, refuses `--at 999`). **Proven red three ways**: dead clips planned into frames (`a dead clip must not be planned into a frame`), every frame dirty when nothing changed (`assertion failed: plan.dirty_frames(&again).is_empty()`), and the past-the-end refusal removed (the CLI lane fails on the complaint text) | unit, cli |
+| R28 | `crates/or_core/src/application/tests/plan.rs::a_grade_change_dirties_the_frames_that_clip_covers` (grades one of two clips, requires the plan digest to move and the dirty list to be confined to the graded clip's frames; **proven red** by emptying the per-clip digest — `a grade must change the plan, or nothing downstream can see it`), `crates/or_cli/tests/commands.rs::the_plan_verb_names_the_clip_a_frame_draws_and_what_draws_nothing` (the `--save`/`--since` half: an unchanged project redoes nothing, a graded clip redoes only frames inside `120..180`). Measured on the ten-minute fixture: one grade answers 317 of 18 000 frames (1.8 %), untouched 0 | unit, cli |
 | AC9 | `crates/or_render/tests/preview_export_parity.rs::preview_rgba_and_export_nv12_agree_on_one_composition` | integration |
 | AC10 | `crates/or_media/src/encoder.rs` prep-pipeline tests; decoded-hash tables in [2026-11-11-webm-writer.md](../../../reference/performance/2026-11-11-webm-writer.md) | unit + measurement |
 | AC1, AC4 end to end | `scripts/ui_scenarios/export-encode.json`, `export-text.json`, `export-formats.json` | journey |
@@ -370,6 +371,21 @@ rendering.
   content. A plan's segments MUST end only where the SET of contributing clips
   changes: a fade or a keyframe changes what a clip looks like, not which clips
   contribute, and splitting there would produce one segment per frame.
+
+- **R28** A clip's SETTINGS MUST be part of what the plan knows, not only its
+  geometry: a grade, a mask or an opacity that moves changes the picture without
+  moving a single frame boundary, so a plan that hashes only identity and span
+  answers "nothing changed" about a picture that changed — the commonest edit
+  there is. The per-clip digest MUST be the same digest a render snapshot uses,
+  because two answers to "did this clip's settings move" is how a re-render skips
+  a frame one of them thinks is stale. `dirty_frames` MUST compare both identity
+  and settings per frame, and MUST return an empty list only when the two plans
+  agree. A saved plan MUST be readable back and compared against a later one, and
+  a file that is not a plan this build wrote MUST be refused BY NAME rather than
+  read as "nothing changed". A dirty answer MUST be reported as frames and as a
+  share of the render, because the number that decides whether a re-render is
+  worth starting is how much of it.
+
 
 ## Non-goals and rejected alternatives
 

@@ -5680,7 +5680,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
         "plan" => {
             let options = Options::parse(
                 action_args,
-                &["--project", "--attach", "--at"],
+                &["--project", "--attach", "--at", "--save", "--since"],
                 &["--dead", "--segments"],
                 json,
             )?;
@@ -5695,6 +5695,46 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 ));
             };
             let _ = attached;
+            // A saved plan is what lets a LATER run answer "what must be drawn
+            // again". Written as the plan's own JSON rather than as the human
+            // report, because a reader that has to re-derive a plan from a
+            // summary is a reader that can disagree with the writer.
+            if let Some(raw) = options.value("--save") {
+                let target = std::path::PathBuf::from(raw);
+                let encoded = serde_json::to_vec_pretty(&plan)
+                    .map_err(|error| CliError::operation_message(json, error.to_string()))?;
+                or_core::atomic_replace_bytes(&target, &encoded)
+                    .map_err(|error| CliError::storage(error, json))?;
+            }
+            // The frames a re-render must redo, when a previous plan is named.
+            // Frames rather than clips: a clip whose settings moved but which is
+            // dead on a frame changes no pixel of it.
+            let dirty: Option<Vec<u64>> = match options.value("--since") {
+                Some(raw) => {
+                    let previous_path = std::path::PathBuf::from(raw);
+                    let encoded = std::fs::read(&previous_path).map_err(|error| {
+                        CliError::usage(
+                            json,
+                            format!(
+                                "--since {} could not be read: {error}",
+                                previous_path.display()
+                            ),
+                        )
+                    })?;
+                    let previous: or_core::RenderPlan =
+                        serde_json::from_slice(&encoded).map_err(|error| {
+                            CliError::usage(
+                                json,
+                                format!(
+                                    "--since {} is not a plan this build wrote: {error}",
+                                    previous_path.display()
+                                ),
+                            )
+                        })?;
+                    Some(previous.dirty_frames(&plan))
+                }
+                None => None,
+            };
             let at = match options.value("--at") {
                 Some(raw) => {
                     let seconds = raw.to_str().and_then(|text| text.parse::<f64>().ok());
@@ -5777,6 +5817,18 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                         serde_json::Value::Null
                     },
                     "digest": plan.digest,
+                    "dirty_frame_count": dirty.as_ref().map(Vec::len),
+                    "dirty_frames": dirty.as_ref().map(|frames| {
+                        // The list can be the whole render, so a large answer is
+                        // capped and says how many it left out rather than
+                        // printing eighteen thousand numbers at a terminal.
+                        let shown = frames.len().min(64);
+                        json!({
+                            "shown": &frames[..shown],
+                            "truncated": frames.len() > shown,
+                            "total": frames.len(),
+                        })
+                    }),
                 }))
             } else {
                 let mut text = format!(
@@ -5815,6 +5867,24 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                             segment.clips.len()
                         ));
                     }
+                }
+                if let Some(frames) = &dirty {
+                    // Said in frames and as a share of the render, because the
+                    // number that decides whether a re-render is worth starting
+                    // is "how much of it", not "how many".
+                    let share = if plan.frame_count == 0 {
+                        "0 %".to_owned()
+                    } else {
+                        format!(
+                            "{:.1} %",
+                            100.0 * frames.len() as f64 / plan.frame_count as f64
+                        )
+                    };
+                    text.push_str(&format!(
+                        "\n{} of {} frames changed since that plan ({share})",
+                        frames.len(),
+                        plan.frame_count
+                    ));
                 }
                 text
             })

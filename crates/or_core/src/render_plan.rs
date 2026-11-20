@@ -119,6 +119,14 @@ pub struct PlannedClip {
     /// Why this clip contributes nothing, when it does not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dead: Option<DeadReason>,
+    /// The digest of the clip's **effective** settings, under the same function a
+    /// render snapshot uses.
+    ///
+    /// Without this the plan described geometry and deadness only, so a grade
+    /// change left the plan's digest identical and `dirty_frames` could never
+    /// report the frames that grade moved — a plan that answers "nothing
+    /// changed" about a picture that changed.
+    pub digest: String,
 }
 
 impl PlannedClip {
@@ -289,15 +297,19 @@ impl RenderPlan {
         }
         let mut dirty = Vec::new();
         for frame in 0..self.frame_count {
-            let before: Vec<&str> = self
+            // A frame changes when the clips DRAWING it change OR when one of
+            // them changes what it looks like. Comparing identifiers alone
+            // reported "nothing to redo" for a grade, a mask or an opacity that
+            // moved, which is the most common edit there is.
+            let before: Vec<(&str, &str)> = self
                 .clips_for(frame)
                 .into_iter()
-                .map(|clip| clip.clip_id.as_str())
+                .map(|clip| (clip.clip_id.as_str(), clip.digest.as_str()))
                 .collect();
-            let after: Vec<&str> = other
+            let after: Vec<(&str, &str)> = other
                 .clips_for(frame)
                 .into_iter()
-                .map(|clip| clip.clip_id.as_str())
+                .map(|clip| (clip.clip_id.as_str(), clip.digest.as_str()))
                 .collect();
             if before != after {
                 dirty.push(frame);
@@ -356,6 +368,7 @@ fn plan_clip(
         first_frame,
         end_frame,
         dead,
+        digest: crate::render_snapshot::clip_settings_digest(clip, defaults),
     })
 }
 
@@ -444,6 +457,7 @@ fn plan_digest(
         hasher.update(clip.clip_id.as_bytes());
         hasher.update(clip.first_frame.to_le_bytes());
         hasher.update(clip.end_frame.to_le_bytes());
+        hasher.update(clip.digest.as_bytes());
         if let Some(reason) = clip.dead {
             hasher.update(reason.wire_name().as_bytes());
         }

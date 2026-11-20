@@ -136,6 +136,74 @@ fn a_change_to_one_clip_dirties_only_the_frames_it_can_reach() {
     );
 }
 
+/// A GRADE is the most common edit there is, and the plan used to be blind to it.
+///
+/// The plan described geometry and deadness and NOT the settings, so changing a
+/// clip's brightness left its digest identical and `dirty_frames` answered
+/// "nothing to redo" about a picture that had changed. Measured on the real
+/// 10-minute fixture: a grade on one clip answered `0 of 18000 frames changed`.
+#[test]
+fn a_grade_change_dirties_the_frames_that_clip_covers() {
+    let mut session = session_with("plan-grade", &[(0, 2), (4, 2)]);
+    let before = RenderPlan::of(&session.project).expect("planned");
+    execute(
+        &mut session,
+        "timeline.clip.update",
+        json!({
+            "clip_id": clip_id(1),
+            "timeline_duration": rational_json(2, 1),
+            "content": {
+                "type": "media",
+                "media_id": MEDIA_A,
+                "source_range": {
+                    "start": rational_json(0, 1),
+                    "duration": rational_json(2, 1),
+                },
+            },
+            "settings": {
+                "kind": "visual",
+                "value": {
+                "transform": {
+                    "x_milli_canvas": 0,
+                    "y_milli_canvas": 0,
+                    "scale_x_milli": 1000,
+                    "scale_y_milli": 1000,
+                    "rotation_milli_degrees": 0,
+                    "anchor_x_basis_points": 5000,
+                    "anchor_y_basis_points": 5000,
+                },
+                "crop": {
+                    "left_basis_points": 0,
+                    "top_basis_points": 0,
+                    "right_basis_points": 0,
+                    "bottom_basis_points": 0,
+                },
+                "opacity": {"basis_points": 10000},
+                "effects": [{ "kind": "brightness", "value": { "amount_milli": 400 } }],
+                "transition_in": null,
+                "transition_out": null,
+                },
+            },
+        }),
+    )
+    .unwrap();
+    let after = RenderPlan::of(&session.project).expect("planned");
+    assert_ne!(
+        before.digest, after.digest,
+        "a grade must change the plan, or nothing downstream can see it"
+    );
+    let dirty = before.dirty_frames(&after);
+    assert!(
+        !dirty.is_empty(),
+        "a graded clip must dirty the frames it covers"
+    );
+    // The graded clip is the one starting at 4 s, so only 120..180 can change.
+    assert!(
+        dirty.iter().all(|frame| (120..180).contains(frame)),
+        "only the graded clip's own frames can differ: {dirty:?}"
+    );
+}
+
 #[test]
 fn an_unchanged_project_dirties_nothing() {
     let session = session_with("plan-clean", &[(0, 2), (4, 2)]);

@@ -174,7 +174,15 @@ something that already ships.
 
 Also named but unstarted: nested sequences, corner pin/perspective, motion
 tracking/stabilization, temporal motion blur, user shader authoring, Rive, plugin
-hosts, a GPU effect path, dirty-region rendering, and a render-plan compiler.
+hosts and a GPU effect path.
+
+**The render-plan compiler and the dirty-frame answer now exist** (`152668f7`,
+and `dirty-frames` on 2026-11-21): `or timeline plan` names what a frame draws,
+why a clip draws nothing, and — with `--save` and `--since` — the FRAMES a
+re-render must redo (measured: 317 of 18 000 for one grade, 0 when nothing
+changed). What is still missing is the consumer: the exporters loop
+`0..frame_count`, so a partial re-render is not yet a shorter export, and no
+rendered frames are cached between runs.
 
 ## Mechanics a new session will need on the first tool call
 

@@ -118,7 +118,7 @@ impl RenderSnapshot {
                     track: track_index,
                     clip: clip_index,
                     clip_id: clip.id().to_string(),
-                    digest: clip_digest(clip, defaults),
+                    digest: clip_settings_digest(clip, defaults),
                 });
             }
         }
@@ -182,7 +182,14 @@ impl RenderSnapshot {
 }
 
 /// The digest of one clip's effective settings.
-fn clip_digest(clip: &TimelineClip, defaults: &RenderDefaults) -> String {
+/// The digest of one clip's **effective** settings.
+///
+/// Public because a render PLAN has to agree with a snapshot about whether a clip
+/// changed: two answers to "did this clip's settings move" is how a re-render skips
+/// a frame one of them thinks is stale. The plan's own digest covered geometry and
+/// deadness and NOT the settings, so a grade change left the plan identical and
+/// `dirty_frames` could never see one.
+pub fn clip_settings_digest(clip: &TimelineClip, defaults: &RenderDefaults) -> String {
     let effective = effective_settings(clip.settings(), &defaults.for_settings(clip.settings()));
     let text = serde_json::to_string(&effective).unwrap_or_default();
     let mut hasher = Sha256::new();
