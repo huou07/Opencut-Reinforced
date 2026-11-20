@@ -2227,3 +2227,154 @@ fn export_formats_says_which_program_answered_and_warns_when_it_is_not_the_packa
         );
     }
 }
+
+/// The plan a render would run, asked of the verb rather than of the library.
+///
+/// The point of this lane is not that `RenderPlan` computes segments — its own
+/// lanes prove that — but that `or timeline plan` reaches it, reads the project's
+/// OWN frame rate, and answers about the frame a person asked for.
+#[test]
+fn the_plan_verb_names_the_clip_a_frame_draws_and_what_draws_nothing() {
+    let directory = AuditScratch::new("plan-verb");
+    let project = directory.0.join("plan.orproj");
+    json(&[
+        "project",
+        "create",
+        "--file",
+        project.to_str().unwrap(),
+        "--name",
+        "Plan fixture",
+        "--json",
+    ]);
+    json(&[
+        "timeline",
+        "set-frame-rate",
+        "--project",
+        project.to_str().unwrap(),
+        "--rate",
+        "30/1",
+        "--json",
+    ]);
+    let track = json(&[
+        "timeline",
+        "add-track",
+        "--project",
+        project.to_str().unwrap(),
+        "--kind",
+        "text",
+        "--json",
+    ]);
+    let track_id = track["command"]["change_set"]["changes"][0]["track_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // Text clips rather than media: a lane must not need a video file on the host,
+    // and a title is a clip that draws.
+    for (at, duration, text) in [("0/1", "2/1", "Opening"), ("4/1", "2/1", "Closing")] {
+        json(&[
+            "timeline",
+            "insert-text",
+            "--project",
+            project.to_str().unwrap(),
+            "--track",
+            &track_id,
+            "--at",
+            at,
+            "--duration",
+            duration,
+            "--text",
+            text,
+            "--json",
+        ]);
+    }
+
+    let plan = json(&[
+        "timeline",
+        "plan",
+        "--project",
+        project.to_str().unwrap(),
+        "--at",
+        "1",
+        "--segments",
+        "--json",
+    ]);
+    assert_eq!(
+        plan["frame_count"], 180,
+        "six seconds at the project's rate"
+    );
+    assert_eq!(
+        plan["draws"].as_array().unwrap().len(),
+        1,
+        "one clip covers the first second"
+    );
+    assert_eq!(plan["segment_count"], 3, "the two clips and the gap");
+    assert_eq!(plan["dead_count"], 0);
+
+    let empty = json(&[
+        "timeline",
+        "plan",
+        "--project",
+        project.to_str().unwrap(),
+        "--at",
+        "3",
+        "--json",
+    ]);
+    assert_eq!(
+        empty["draws"].as_array().unwrap().len(),
+        0,
+        "the gap between the clips draws nothing"
+    );
+
+    // A hidden track draws nothing, and the verb must say WHY rather than report a
+    // shorter render.
+    json(&[
+        "timeline",
+        "set-track-state",
+        "--project",
+        project.to_str().unwrap(),
+        "--track",
+        &track_id,
+        "--locked",
+        "false",
+        "--visible",
+        "false",
+        "--muted",
+        "false",
+        "--solo",
+        "false",
+        "--json",
+    ]);
+    let hidden = json(&[
+        "timeline",
+        "plan",
+        "--project",
+        project.to_str().unwrap(),
+        "--dead",
+        "--json",
+    ]);
+    assert_eq!(hidden["dead_count"], 2);
+    assert_eq!(hidden["clips"][0]["dead"], "track_hidden");
+    assert_eq!(hidden["clips"][0]["why"], "the track is hidden");
+
+    // Past the end is a refusal, not a frame clamped onto the last one.
+    let past = run(&[
+        "timeline",
+        "plan",
+        "--project",
+        project.to_str().unwrap(),
+        "--at",
+        "999",
+        "--json",
+    ]);
+    assert!(!past.status.success());
+    // The message goes to stdout with the rest of a usage error's JSON.
+    let complaint = format!(
+        "{}{}",
+        String::from_utf8_lossy(&past.stdout),
+        String::from_utf8_lossy(&past.stderr)
+    );
+    assert!(
+        complaint.contains("past the end"),
+        "a frame past the end must be refused by name, got: {complaint}"
+    );
+}

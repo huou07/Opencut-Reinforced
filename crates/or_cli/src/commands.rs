@@ -5661,6 +5661,148 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             )?;
             Ok(render_timeline_command(&result, attached, json, None))
         }
+        "plan" => {
+            let options = Options::parse(
+                action_args,
+                &["--project", "--attach", "--at"],
+                &["--dead", "--segments"],
+                json,
+            )?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let document = or_core::load_project_file(&path)
+                .map_err(|error| CliError::storage(error, json))?;
+            let Some(plan) = or_core::RenderPlan::of(&document) else {
+                return Err(CliError::usage(
+                    json,
+                    "this project has no frame rate or no content, so there is nothing to plan"
+                        .to_owned(),
+                ));
+            };
+            let _ = attached;
+            let at = match options.value("--at") {
+                Some(raw) => {
+                    let seconds = raw.to_str().and_then(|text| text.parse::<f64>().ok());
+                    match seconds {
+                        Some(seconds) if seconds >= 0.0 => {
+                            let frames = (seconds * f64::from(plan.frame_rate_numerator)
+                                / f64::from(plan.frame_rate_denominator))
+                            .round();
+                            frames as u64
+                        }
+                        _ => {
+                            return Err(CliError::usage(
+                                json,
+                                "--at takes a number of seconds at or above zero".to_owned(),
+                            ));
+                        }
+                    }
+                }
+                None => 0,
+            };
+            if at >= plan.frame_count {
+                return Err(CliError::usage(
+                    json,
+                    format!(
+                        "--at {at} is past the end of this render ({} frames)",
+                        plan.frame_count
+                    ),
+                ));
+            }
+            let dead_only = options.flag("--dead");
+            let list_segments = options.flag("--segments");
+            let clips: Vec<serde_json::Value> = plan
+                .clips
+                .iter()
+                .filter(|clip| !dead_only || !clip.is_live())
+                .map(|clip| {
+                    json!({
+                        "clip_id": clip.clip_id,
+                        "track": clip.track,
+                        "clip": clip.clip,
+                        "first_frame": clip.first_frame,
+                        "end_frame": clip.end_frame,
+                        "dead": clip.dead.map(|reason| reason.wire_name()),
+                        "why": clip.dead.map(|reason| reason.explanation()),
+                    })
+                })
+                .collect();
+            let draws: Vec<String> = plan
+                .clips_for(at)
+                .into_iter()
+                .map(|clip| clip.clip_id.clone())
+                .collect();
+            Ok(if json {
+                json_string(json!({
+                    "schema_version": or_core::RENDER_PLAN_SCHEMA_VERSION,
+                    "project": plan.project,
+                    "revision": plan.revision,
+                    "frame_rate": {
+                        "numerator": plan.frame_rate_numerator,
+                        "denominator": plan.frame_rate_denominator,
+                    },
+                    "frame_count": plan.frame_count,
+                    "segment_count": plan.segments.len(),
+                    "at": at,
+                    "draws": draws,
+                    "dead_count": plan.dead_clips().len(),
+                    "clips": clips,
+                    "segments": if list_segments {
+                        serde_json::Value::Array(
+                            plan.segments
+                                .iter()
+                                .map(|segment| json!({
+                                    "first_frame": segment.first_frame,
+                                    "end_frame": segment.end_frame,
+                                    "clips": segment.clips.len(),
+                                }))
+                                .collect(),
+                        )
+                    } else {
+                        serde_json::Value::Null
+                    },
+                    "digest": plan.digest,
+                }))
+            } else {
+                let mut text = format!(
+                    "{} frames at {}/{} · {} segments · frame {} draws {} clip(s){}",
+                    plan.frame_count,
+                    plan.frame_rate_numerator,
+                    plan.frame_rate_denominator,
+                    plan.segments.len(),
+                    at,
+                    draws.len(),
+                    if plan.dead_clips().is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · {} clip(s) draw nothing", plan.dead_clips().len())
+                    }
+                );
+                for clip in plan
+                    .clips
+                    .iter()
+                    .filter(|clip| !dead_only || !clip.is_live())
+                {
+                    text.push_str(&format!(
+                        "\n  {} frames {}..{}",
+                        clip.clip_id, clip.first_frame, clip.end_frame
+                    ));
+                    if let Some(reason) = clip.dead {
+                        text.push_str(&format!(" — {}", reason.explanation()));
+                    }
+                }
+                if list_segments {
+                    for segment in &plan.segments {
+                        text.push_str(&format!(
+                            "\n  segment {}..{} — {} clip(s)",
+                            segment.first_frame,
+                            segment.end_frame,
+                            segment.clips.len()
+                        ));
+                    }
+                }
+                text
+            })
+        }
         "buses" => {
             let options = Options::parse(action_args, &["--project", "--attach"], &[], json)?;
             let (path, attached) = media_project_path(&options, json)?;

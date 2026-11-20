@@ -25,6 +25,7 @@ mod project_document;
 mod project_file_session;
 mod project_recovery;
 mod project_storage;
+mod render_plan;
 mod render_snapshot;
 mod subtitle_io;
 mod time;
@@ -156,6 +157,12 @@ pub use project_storage::{
     MAX_PROJECT_FILE_BYTES, ProjectStorageError, TempFileOperation, atomic_replace_bytes,
     load_project_file, replace_published_file, save_project_file_atomic,
 };
+pub use render_plan::{
+    DeadReason, MAX_RENDER_PLAN_CLIPS, MAX_RENDER_PLAN_SEGMENTS, PlanSegment, PlannedClip,
+    RENDER_PLAN_SCHEMA_VERSION, RenderPlan, frame_time, frames_touched_by, plan_of_project,
+    planned_ids, snapshot_matches,
+};
+
 pub use render_snapshot::{
     ClipSnapshot, RENDER_SNAPSHOT_SCHEMA_VERSION, RenderSnapshot, SnapshotDifference,
 };

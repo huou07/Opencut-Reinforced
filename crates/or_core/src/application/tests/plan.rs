@@ -1,0 +1,238 @@
+// What a frame depends on: the plan compiled before any pixel is drawn.
+
+use super::super::*;
+use super::support::*;
+use super::*;
+use crate::render_plan::{DeadReason, RenderPlan, frame_time, frames_touched_by};
+use serde_json::json;
+
+fn clip_id(index: usize) -> String {
+    format!("{index:08}-0000-4000-8000-000000000000")
+}
+
+/// A 30 fps video track holding `spans` as `(start, duration)` seconds, opened
+/// as a session so a lane can edit it further before asking for a plan.
+fn session_with(name: &str, spans: &[(i64, i64)]) -> ProjectSession {
+    let mut session = session_with_state(name, 0);
+    seed_media_and_track(&mut session, MEDIA_A, TRACK_A);
+    execute(
+        &mut session,
+        "timeline.sequence.set_frame_rate",
+        json!({ "sequence_frame_rate": { "numerator": 30, "denominator": 1 } }),
+    )
+    .unwrap();
+    for (index, (start, duration)) in spans.iter().enumerate() {
+        insert_clip(
+            &mut session,
+            &clip_id(index),
+            TRACK_A,
+            MEDIA_A,
+            (*start, 1),
+            (0, 1),
+            (*duration, 1),
+        )
+        .unwrap();
+    }
+    session
+}
+
+fn ids(plan: &RenderPlan, frame: u64) -> Vec<String> {
+    plan.clips_for(frame)
+        .into_iter()
+        .map(|clip| clip.clip_id.clone())
+        .collect()
+}
+
+#[test]
+fn a_frame_names_only_the_clips_that_reach_it() {
+    let session = session_with("plan-frames", &[(0, 2), (4, 2)]);
+    let plan = RenderPlan::of(&session.project).expect("the project can be planned");
+    assert_eq!(
+        plan.frame_count, 180,
+        "the render ends with the last clip, at six seconds"
+    );
+    assert_eq!(ids(&plan, 0), [clip_id(0)]);
+    assert_eq!(
+        plan.clips_for(90).len(),
+        0,
+        "between the clips nothing draws"
+    );
+    assert_eq!(ids(&plan, 130), [clip_id(1)], "two seconds into the second");
+}
+
+#[test]
+fn the_segments_cover_every_frame_exactly_once() {
+    let session = session_with("plan-segments", &[(0, 2), (3, 1), (5, 2)]);
+    let plan = RenderPlan::of(&session.project).expect("the project can be planned");
+    let mut next = 0;
+    for segment in &plan.segments {
+        assert_eq!(segment.first_frame, next, "segments must be contiguous");
+        assert!(segment.frames() > 0, "no empty segment");
+        next = segment.end_frame;
+    }
+    assert_eq!(next, plan.frame_count, "the last segment ends the render");
+}
+
+#[test]
+fn a_hidden_track_is_dead_and_says_so() {
+    let mut session = session_with("plan-dead", &[(0, 2)]);
+    let plan = RenderPlan::of(&session.project).expect("planned");
+    assert!(plan.dead_clips().is_empty(), "nothing is dead yet");
+
+    execute(
+        &mut session,
+        "timeline.track.set_state",
+        json!({
+            "track_id": TRACK_A,
+            "state": { "locked": false, "visible": false, "muted": false, "solo": false },
+        }),
+    )
+    .unwrap();
+    let plan = RenderPlan::of(&session.project).expect("planned");
+    assert_eq!(plan.dead_clips().len(), 1);
+    assert_eq!(plan.dead_clips()[0].dead, Some(DeadReason::TrackHidden));
+    assert_eq!(
+        plan.dead_clips()[0].dead.map(DeadReason::explanation),
+        Some("the track is hidden")
+    );
+    assert_eq!(
+        plan.clips_for(0).len(),
+        0,
+        "a dead clip must not be planned into a frame"
+    );
+}
+
+#[test]
+fn a_change_to_one_clip_dirties_only_the_frames_it_can_reach() {
+    // The third clip pins the render end, so moving the middle one cannot change
+    // the frame count — otherwise every frame differs and the lane would be
+    // measuring the truncation rather than the reach of a change.
+    let mut session = session_with("plan-dirty", &[(0, 1), (5, 1), (9, 1)]);
+    let before = RenderPlan::of(&session.project).expect("planned");
+    execute(
+        &mut session,
+        "timeline.clip.move",
+        json!({
+            "clip_id": clip_id(1),
+            "track_id": TRACK_A,
+            "timeline_start": { "numerator": 2, "denominator": 1 },
+        }),
+    )
+    .unwrap();
+    let after = RenderPlan::of(&session.project).expect("planned");
+    assert_eq!(
+        before.frame_count, after.frame_count,
+        "the fixture must not change how long the render is"
+    );
+    let dirty = before.dirty_frames(&after);
+    assert!(!dirty.is_empty(), "a moved clip must dirty something");
+    // Two bands, and only two: the frames the clip arrived at (2–3 s) and the
+    // ones it left (5–6 s). Anything else means the plan dirtied frames the change
+    // cannot reach.
+    let reached = |frame: &u64| (60..90).contains(frame) || (150..180).contains(frame);
+    assert!(
+        dirty.iter().all(reached),
+        "only the frames the clip left and arrived at can differ: {dirty:?}"
+    );
+}
+
+#[test]
+fn an_unchanged_project_dirties_nothing() {
+    let session = session_with("plan-clean", &[(0, 2), (4, 2)]);
+    let plan = RenderPlan::of(&session.project).expect("planned");
+    let again = RenderPlan::of(&session.project).expect("planned");
+    assert_eq!(plan.digest, again.digest);
+    assert!(plan.dirty_frames(&again).is_empty());
+}
+
+#[test]
+fn a_project_with_no_frame_rate_cannot_be_planned() {
+    let mut session = session_with_state("plan-no-rate", 0);
+    seed_media_and_track(&mut session, MEDIA_A, TRACK_A);
+    assert!(
+        RenderPlan::of(&session.project).is_none(),
+        "a plan without a clock is not an empty plan"
+    );
+}
+
+#[test]
+fn a_project_with_no_end_cannot_be_planned() {
+    let mut session = session_with("plan-no-end", &[(0, 2)]);
+    execute(
+        &mut session,
+        "timeline.clip.delete",
+        json!({ "clip_id": clip_id(0) }),
+    )
+    .unwrap();
+    assert!(RenderPlan::of(&session.project).is_none());
+}
+
+#[test]
+fn a_frame_time_is_derived_from_the_plans_own_rate() {
+    let session = session_with("plan-time", &[(0, 2)]);
+    let plan = RenderPlan::of(&session.project).expect("planned");
+    assert_eq!(frame_time(&plan, 0), Some(RationalTime::ZERO));
+    assert_eq!(frame_time(&plan, 30), RationalTime::new(1, 1).ok());
+}
+
+#[test]
+fn a_plan_round_trips_through_json() {
+    let session = session_with("plan-json", &[(0, 2), (3, 2)]);
+    let plan = RenderPlan::of(&session.project).expect("planned");
+    let text = serde_json::to_string(&plan).expect("serialises");
+    let back: RenderPlan = serde_json::from_str(&text).expect("reads back");
+    assert_eq!(back, plan);
+}
+
+#[test]
+fn the_frames_a_clip_touches_are_the_ones_a_rerender_must_redo() {
+    let session = session_with("plan-touched", &[(0, 2), (4, 2)]);
+    let plan = RenderPlan::of(&session.project).expect("planned");
+    let touched = frames_touched_by(&plan, &clip_id(1));
+    assert_eq!(
+        touched.first(),
+        Some(&120),
+        "the second clip starts at four"
+    );
+    assert_eq!(touched.last(), Some(&179), "and ends at six");
+    assert!(
+        frames_touched_by(&plan, "nothing").is_empty(),
+        "an unknown clip touches nothing rather than everything"
+    );
+}
+
+#[test]
+fn an_audio_track_is_dead_for_its_own_reason_not_because_it_is_hidden() {
+    let mut session = session_with_state("plan-audio", 0);
+    seed_media_and_track(&mut session, MEDIA_A, TRACK_A);
+    execute(
+        &mut session,
+        "timeline.sequence.set_frame_rate",
+        json!({ "sequence_frame_rate": { "numerator": 30, "denominator": 1 } }),
+    )
+    .unwrap();
+    add_track(&mut session, TRACK_B, "audio").unwrap();
+    execute(
+        &mut session,
+        "media.add",
+        json!({ "item": audio_media_item(MEDIA_B, "file:///missing/sound.wav") }),
+    )
+    .unwrap();
+    insert_clip(
+        &mut session,
+        &clip_id(1),
+        TRACK_B,
+        MEDIA_B,
+        (0, 1),
+        (0, 1),
+        (2, 1),
+    )
+    .unwrap();
+    let plan = RenderPlan::of(&session.project).expect("planned");
+    assert_eq!(plan.dead_clips().len(), 1);
+    assert_eq!(
+        plan.dead_clips()[0].dead,
+        Some(DeadReason::NotAVisualTrack),
+        "a VISIBLE audio track draws no picture, and must not be reported as hidden"
+    );
+}

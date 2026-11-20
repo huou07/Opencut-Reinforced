@@ -37,6 +37,7 @@ mod history;
 mod linking;
 mod markers;
 mod media;
+mod plan;
 mod project;
 mod queries;
 mod recut;
