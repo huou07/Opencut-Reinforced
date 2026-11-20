@@ -1520,6 +1520,25 @@ pub enum ProjectChange {
     TimelineClipsLinkedMoved {
         tracks: Vec<TimelineTrackClipsChange>,
     },
+    /// One command deleted a clip that belonged to a link group.
+    ///
+    /// Carries every track that held a member, not only the one the clip was on,
+    /// because deleting a member can change the OTHERS: a group left with a
+    /// single clip is a group of one, which the file refuses to read, so the
+    /// survivor is unlinked in the same gesture. One change means one undo puts
+    /// the clip back AND re-forms the group.
+    TimelineClipDeletedFromGroup {
+        tracks: Vec<TimelineTrackClipsChange>,
+    },
+    /// The same gesture with the gap closed on the clip's own track.
+    ///
+    /// A separate kind rather than a flag on the one above, because the two are
+    /// different edits to a person reading the change: one leaves a hole and one
+    /// closes it. It shares the whole-track staging arm, so undo still restores
+    /// every member of the group in one step.
+    TimelineClipRippleDeletedFromGroup {
+        tracks: Vec<TimelineTrackClipsChange>,
+    },
     /// One ripple trim changed one clip and shifted every later clip on its track.
     ///
     /// Like `TimelineClipsOverwritten` this carries the whole track because a
@@ -1985,7 +2004,9 @@ impl ChangeSet {
                 ))
             }
             ProjectChange::TimelineClipsLinkChanged { tracks }
-            | ProjectChange::TimelineClipsLinkedMoved { tracks } => {
+            | ProjectChange::TimelineClipsLinkedMoved { tracks }
+            | ProjectChange::TimelineClipDeletedFromGroup { tracks }
+            | ProjectChange::TimelineClipRippleDeletedFromGroup { tracks } => {
                 // Each track is checked as a WHOLE before any of it is
                 // staged: a linked move either lands on every track or on none,
                 // and a half-staged gesture would leave a picture beside the

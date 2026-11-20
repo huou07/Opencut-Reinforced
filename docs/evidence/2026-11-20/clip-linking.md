@@ -100,3 +100,40 @@ neither clip naming a group; a third id that does not exist answered
   a caption joining a picture, because the engine has no argument against it.
 - **No merge or conflict reporting** — a group is a move relationship, not a
   branch.
+
+## Deleting one member of a group (found by the real verb, after the slice shipped)
+
+`or timeline delete-clip` on a clip that was in a group answered:
+
+```
+{"error": {"category": "project_file", "code": "STORAGE_FAILURE",
+ "message": "STORAGE_FAILURE: project document is invalid: project schema version 11 data is invalid"}}
+```
+
+Nothing about a link, a clip or a group. The cause is the rule this slice added
+one layer down: a group of ONE is refused when the project is read, and deleting
+one half of a pair leaves the other half naming exactly that. The delete wrote a
+document the encoder will not produce, and the session reported it as a storage
+failure because that is the only code the save path has for "the document it was
+handed is not valid".
+
+Two deletions had the defect — the plain one and the ripple one:
+
+- `or timeline delete-clip` and `or timeline ripple-delete-clip` both route through
+  `apply_grouped_clip_delete` when the named clip holds a link. It removes the
+  clip and clears the group id on every other member in ONE change
+  (`TimelineClipDeletedFromGroup` / `TimelineClipRippleDeletedFromGroup`), which
+  is also what makes one undo put the clip back and re-form the group.
+- The ripple variant closes the gap on the deleted clip's OWN track only. A
+  ripple that pulled the other members earlier would desync the picture from the
+  sound the link exists to keep together.
+- Every affected track must be unlocked, because the change writes all of them.
+
+Measured after the fix on a scratch project: delete of one of a pair answers
+`timeline_clip_deleted_from_group`, the survivor's `link` is `null`, the file
+reopens, and the ripple case moved a later clip from `6 s` to `2 s` while the
+sound stayed at `0`.
+
+Three lanes, proven red twice: removing the routing (`the change must say a group
+lost a member`) and keeping the survivor's group (`the clip left behind must not
+keep a group of one`, `left: Some(LinkId(4cc4426a-…)) right: None`).

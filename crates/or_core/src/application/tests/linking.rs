@@ -278,3 +278,165 @@ fn unlinking_one_of_a_pair_leaves_the_other_in_a_valid_project() {
         "the clip left behind must not keep a group of one"
     );
 }
+
+#[test]
+fn deleting_one_of_a_pair_unlinks_the_other_in_the_same_change() {
+    let (mut session, video, audio) = paired_session("delete-member");
+    execute(
+        &mut session,
+        "timeline.clips.link",
+        json!({ "clip_ids": [CLIP_A, CLIP_B] }),
+    )
+    .unwrap();
+    let link = link_group(&session, CLIP_A).expect("the pair must share a group");
+
+    let deleted = execute(
+        &mut session,
+        "timeline.clip.delete",
+        json!({ "clip_id": CLIP_A }),
+    )
+    .expect("deleting one member must succeed");
+    assert_eq!(
+        deleted.change_set.changes.len(),
+        1,
+        "one gesture is one change, or undo would need two presses"
+    );
+    assert!(
+        matches!(
+            deleted.change_set.changes[0],
+            ProjectChange::TimelineClipDeletedFromGroup { .. }
+        ),
+        "the change must say a group lost a member"
+    );
+
+    // The survivor must not still name the group. A group of one is a document
+    // the file refuses to read, so leaving it would make this delete write a
+    // project nothing can open — measured as `STORAGE_FAILURE: project document
+    // is invalid` from the real verb, which names neither the link nor the clip.
+    assert_eq!(
+        link_group(&session, CLIP_B),
+        None,
+        "the clip left behind must not keep a group of one"
+    );
+    assert!(
+        clip_spans(&session, &video).is_empty(),
+        "the deleted clip's track must be empty"
+    );
+    assert_eq!(
+        clip_spans(&session, &audio).len(),
+        1,
+        "the sound stays where it is"
+    );
+    // And the project it produced is one the encoder accepts, which is the
+    // property the real verb was failing.
+    let encoded = crate::encode_project(&session.project).expect("the file must encode");
+    crate::decode_project(&encoded).expect("and read back");
+
+    // One undo puts the clip back AND re-forms the group.
+    execute(&mut session, "history.undo", json!({})).unwrap();
+    assert_eq!(
+        clip_spans(&session, &video).len(),
+        1,
+        "the deleted clip must come back"
+    );
+    assert_eq!(
+        link_group(&session, CLIP_A),
+        Some(link),
+        "the picture must be in its group again: {link}"
+    );
+    assert_eq!(
+        link_group(&session, CLIP_B),
+        Some(link),
+        "and so must the sound"
+    );
+}
+
+#[test]
+fn a_ripple_delete_of_a_group_member_closes_the_gap_and_unlinks_the_rest() {
+    let (mut session, video, audio) = paired_session("ripple-member");
+    // A second clip on the picture's track, so the gap the ripple closes is
+    // visible: without it, "closed" and "left a hole" look the same.
+    insert_clip(
+        &mut session,
+        CLIP_C,
+        TRACK_A,
+        MEDIA_A,
+        (6, 1),
+        (0, 1),
+        (1, 1),
+    )
+    .unwrap();
+    execute(
+        &mut session,
+        "timeline.clips.link",
+        json!({ "clip_ids": [CLIP_A, CLIP_B] }),
+    )
+    .unwrap();
+    let link = link_group(&session, CLIP_A).expect("the pair must share a group");
+
+    let deleted = execute(
+        &mut session,
+        "timeline.clip.ripple_delete",
+        json!({ "clip_id": CLIP_A }),
+    )
+    .expect("rippling one member out must succeed");
+    assert!(
+        matches!(
+            deleted.change_set.changes[0],
+            ProjectChange::TimelineClipRippleDeletedFromGroup { .. }
+        ),
+        "the change must say a group lost a member to a ripple"
+    );
+
+    // The clip after the hole moved BACK by the deleted clip's length...
+    assert_eq!(
+        start_of(&session, &video, CLIP_C),
+        RationalTime::new(2, 1).expect("two seconds"),
+        "the gap on the picture's own track must close: 6 s minus the 4 s member"
+    );
+    // ...and the sound stayed where it was, because a ripple on one track must
+    // not drag the other half of a group out of sync.
+    assert_eq!(
+        start_of(&session, &audio, CLIP_B),
+        RationalTime::new(0, 1).expect("zero"),
+        "the sound must not be pulled early by the picture's ripple"
+    );
+    assert_eq!(
+        link_group(&session, CLIP_B),
+        None,
+        "the survivor must not keep a group of one"
+    );
+    let _ = link;
+    let encoded = crate::encode_project(&session.project).expect("the file must encode");
+    crate::decode_project(&encoded).expect("and read back");
+}
+
+#[test]
+fn undoing_a_group_delete_puts_the_group_back_with_one_press() {
+    let (mut session, video, _audio) = paired_session("undo-member");
+    execute(
+        &mut session,
+        "timeline.clips.link",
+        json!({ "clip_ids": [CLIP_A, CLIP_B] }),
+    )
+    .unwrap();
+    let link = link_group(&session, CLIP_A).expect("the pair must share a group");
+    execute(
+        &mut session,
+        "timeline.clip.delete",
+        json!({ "clip_id": CLIP_A }),
+    )
+    .unwrap();
+    execute(&mut session, "history.undo", json!({})).unwrap();
+    assert_eq!(
+        link_group(&session, CLIP_A),
+        Some(link),
+        "one undo must put the picture back in its group"
+    );
+    assert_eq!(
+        link_group(&session, CLIP_B),
+        Some(link),
+        "and re-link the sound, or the pair would come back half-joined"
+    );
+    assert_eq!(clip_spans(&session, &video).len(), 1);
+}

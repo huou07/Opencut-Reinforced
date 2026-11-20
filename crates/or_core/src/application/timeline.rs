@@ -897,6 +897,15 @@ impl ProjectSession {
         {
             return Err(OperationError::new(OperationErrorCode::TimelineTrackLocked));
         }
+        // A member of a link group takes its group with it. The group's other
+        // members are unlinked in the SAME change, because a group left with one
+        // clip is a group of one — a document the file refuses to read, so
+        // deleting one half of a pair would fail as a storage error with nothing
+        // written and nothing said about why.
+        let deleting = self.project.timeline().tracks()[track_index].clips()[index].clone();
+        if let Some(link) = deleting.link() {
+            return self.apply_grouped_clip_delete(link, track_index, index, false);
+        }
         let track_id = self.project.timeline().tracks()[track_index].id();
         let clip =
             TimelineClipState::from(&self.project.timeline().tracks()[track_index].clips()[index]);
@@ -1319,6 +1328,12 @@ impl ProjectSession {
         if track.state().locked() {
             return Err(OperationError::new(OperationErrorCode::TimelineTrackLocked));
         }
+        // A ripple delete of a group member closes the gap AND unlinks the
+        // survivor, for the same reason the plain delete does: a group of one is
+        // a document the file refuses to read.
+        if let Some(link) = track.clips()[index].link() {
+            return self.apply_grouped_clip_delete(link, track_index, index, true);
+        }
         let track_id = track.id();
         let deleted_clip = TimelineClipState::from(&track.clips()[index]);
         let shift_duration = deleted_clip.timeline_duration;
@@ -1675,6 +1690,114 @@ impl ProjectSession {
         for (track_index, clips) in indices.into_iter().zip(domains) {
             self.project.replace_timeline_track_clips_for_command(
                 track_index,
+                clips,
+                after_revision,
+            );
+        }
+        self.history.undo.push(history_entry);
+        self.history.redo.clear();
+        Ok(change_set)
+    }
+
+    /// Deletes one member of a link group and unlinks whoever is left.
+    ///
+    /// The survivor must lose its group in the same change. A group of one is
+    /// refused when the file is read, so leaving it would make the delete write a
+    /// document the encoder rejects — the failure the real verb found was
+    /// `STORAGE_FAILURE: project document is invalid`, which names neither the
+    /// link nor the clip.
+    fn apply_grouped_clip_delete(
+        &mut self,
+        link: crate::LinkId,
+        track_index: usize,
+        index: usize,
+        ripple: bool,
+    ) -> Result<ChangeSet, OperationError> {
+        let tracks = self.project.timeline().tracks();
+        let mut changes = Vec::new();
+        let mut domains = Vec::new();
+        let mut indices = Vec::new();
+        for (member_index, track) in tracks.iter().enumerate() {
+            let holds_member = track.clips().iter().any(|clip| clip.link() == Some(link));
+            if !holds_member {
+                continue;
+            }
+            // Every member's track has to be writable, because the change edits
+            // all of them: an unlink on a locked track would be a silent edit of
+            // a track the person froze.
+            if track.state().locked() {
+                return Err(OperationError::new(OperationErrorCode::TimelineTrackLocked));
+            }
+            let before: Vec<TimelineClipState> =
+                track.clips().iter().map(TimelineClipState::from).collect();
+            let removed_duration = if member_index == track_index && ripple {
+                Some(before[index].timeline_duration)
+            } else {
+                None
+            };
+            let mut after = Vec::new();
+            after
+                .try_reserve(before.len())
+                .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
+            for (clip_index, state) in before.iter().enumerate() {
+                if member_index == track_index && clip_index == index {
+                    continue;
+                }
+                let mut kept = state.clone();
+                if kept.link == Some(link) {
+                    kept.link = None;
+                }
+                // Closing the gap only ever moves later clips on the SAME track
+                // backwards. The other members of the group keep their start:
+                // the link exists so that a picture and its sound stay together,
+                // and a ripple that pulled the sound early would be a desync the
+                // person never asked for.
+                if let Some(duration) = removed_duration
+                    && clip_index > index
+                {
+                    kept.timeline_start = kept
+                        .timeline_start
+                        .checked_sub(duration)
+                        .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+                }
+                after.push(kept);
+            }
+            validate_track_states(&self.project, track.kind(), &after)?;
+            domains.push(states_into_domain(after.clone())?);
+            indices.push(member_index);
+            changes.push(crate::application::types::TimelineTrackClipsChange {
+                track_id: track.id(),
+                before,
+                after,
+            });
+        }
+        // The clip that was named must have been in the group, or the group id
+        // is stale and the caller is working from a project that has moved on.
+        let removed = changes
+            .iter()
+            .any(|change| change.after.len() < change.before.len());
+        if !removed {
+            return Err(OperationError::new(
+                OperationErrorCode::TimelineClipNotFound,
+            ));
+        }
+        let after_revision = self
+            .project_revision()
+            .checked_next()
+            .map_err(|_| OperationError::new(OperationErrorCode::RevisionOverflow))?;
+        let change = if ripple {
+            ProjectChange::TimelineClipRippleDeletedFromGroup { tracks: changes }
+        } else {
+            ProjectChange::TimelineClipDeletedFromGroup { tracks: changes }
+        };
+        let (change_set, history_entry) = timeline_change_sets(change)?;
+        self.history
+            .undo
+            .try_reserve(1)
+            .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
+        for (member_index, clips) in indices.into_iter().zip(domains) {
+            self.project.replace_timeline_track_clips_for_command(
+                member_index,
                 clips,
                 after_revision,
             );
