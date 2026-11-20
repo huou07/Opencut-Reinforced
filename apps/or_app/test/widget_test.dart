@@ -3717,6 +3717,133 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a placement puts a picture where its name says it goes', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final clip = ProjectTimelineClip(
+      clipId: 'layout-clip',
+      mediaId: 'layout-media',
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'layout-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'layout-track': [clip],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/layout.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Placement');
+
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-layout-clip')));
+    await tester.pumpAndSettle();
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+
+    // A split screen: half width, full height, on the LEFT of the frame. The
+    // arithmetic a person would have to do is X -25 and width 50 %, because the
+    // layer is scaled about the canvas centre.
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-layout-leftHalf'),
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('inspector-layout-leftHalf')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('inspector-layout-leftHalf')));
+    await tester.pumpAndSettle();
+    // The fields say the numbers, because a chip that wrote hidden state would
+    // leave a person unable to see or adjust what it did. They have to be
+    // scrolled to first: the inspector builds its rows lazily, so a field that
+    // was never in view does not exist to read.
+    // Upwards: the placement chips sit BELOW the transform fields, and the
+    // helper only walks in one direction.
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-visual-x'),
+      step: -300,
+    );
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const ValueKey('inspector-visual-x')))
+          .controller!
+          .text,
+      '-25',
+      reason: 'X must read -25 %',
+    );
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const ValueKey('inspector-visual-scale_x')))
+          .controller!
+          .text,
+      '50',
+      reason: 'width must read 50 %',
+    );
+
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-visual-apply'),
+    );
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-apply')));
+    await tester.pumpAndSettle();
+    final written = gateway.lastVisualSettings;
+    expect(written?.xMilliCanvas, -250, reason: 'a quarter canvas left');
+    expect(written?.scaleXMilli, 500, reason: 'half width');
+    expect(written?.scaleYMilli, 1000, reason: 'full height');
+    expect(
+      written?.yMilliCanvas,
+      0,
+      reason: 'a left half is vertically centred, not nudged',
+    );
+
+    // And the corner a person picks by name is the corner it lands in: Y is
+    // POSITIVE DOWN, so top-left is the only corner with both axes negative.
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-layout-cornerTopLeft'),
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('inspector-layout-cornerTopLeft')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('inspector-layout-cornerTopLeft')),
+    );
+    await tester.pumpAndSettle();
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-visual-apply'),
+    );
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-apply')));
+    await tester.pumpAndSettle();
+    final corner = gateway.lastVisualSettings;
+    expect(corner?.xMilliCanvas, -250);
+    expect(
+      corner?.yMilliCanvas,
+      -250,
+      reason: 'top-left is UP, and Y is positive down',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('saving a transition names the cut it came from', (tester) async {
     _setViewport(tester, const Size(1280, 800));
     final clip = ProjectTimelineClip(

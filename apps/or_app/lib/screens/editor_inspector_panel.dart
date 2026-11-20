@@ -11,6 +11,7 @@ import '../design/or_typography.dart';
 import '../project/project_gateway.dart';
 import '../widgets/or_widgets.dart';
 import 'clip_animation_panel.dart';
+import 'clip_layout_presets.dart';
 import 'editor_frame_rate.dart';
 import 'editor_panel_header.dart';
 import 'curve_editor.dart';
@@ -321,9 +322,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       outgoing: outgoing,
     );
     if (!mounted) return;
-    setState(
-      () => _transitionPresetError = result.ok ? null : result.message,
-    );
+    setState(() => _transitionPresetError = result.ok ? null : result.message);
     if (result.ok) await _loadTransitionPresets();
   }
 
@@ -582,12 +581,16 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         children: [
           TextButton(
             key: const ValueKey('transition-save-in'),
-            onPressed: _saving ? null : () => _saveTransitionPreset(outgoing: false),
+            onPressed: _saving
+                ? null
+                : () => _saveTransitionPreset(outgoing: false),
             child: const Text('Save in as…'),
           ),
           TextButton(
             key: const ValueKey('transition-save-out'),
-            onPressed: _saving ? null : () => _saveTransitionPreset(outgoing: true),
+            onPressed: _saving
+                ? null
+                : () => _saveTransitionPreset(outgoing: true),
             child: const Text('Save out as…'),
           ),
         ],
@@ -905,6 +908,21 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     setState(() {
       _updateTransitionIn = true;
     });
+  }
+
+  /// Writes a named placement into the transform fields and marks them set.
+  ///
+  /// Every number goes through the SAME fields the transform rows edit, so a
+  /// preset and a typed value cannot disagree about what X means — and the four
+  /// fields are marked modified, because an update writes only what the caller
+  /// asked for and a field that changed without its flag never leaves the
+  /// screen.
+  void _applyLayoutPreset(ClipLayout layout) {
+    _setFieldText('x', _percentLabel(layout.xMilliCanvas));
+    _setFieldText('y', _percentLabel(layout.yMilliCanvas));
+    _setFieldText('scale_x', _percentLabel(layout.scaleXMilli));
+    _setFieldText('scale_y', _percentLabel(layout.scaleYMilli));
+    setState(() {});
   }
 
   /// Whether this clip's own media can carry audio worth editing: only a media
@@ -3825,6 +3843,46 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                     'Anchor Y (%)',
                     false,
                   ),
+                  const SizedBox(height: OrSpacing.x2),
+                  // The placements a person asks for by name. The arithmetic is
+                  // not obvious — a half-width picture covering the left half is
+                  // at X -25, not -50, because its own centre has to land a
+                  // quarter of the canvas left of middle — so it is done once,
+                  // here, rather than in every user's head.
+                  Text(
+                    'PLACEMENT',
+                    style: TextStyle(
+                      color: OrColors.textMuted,
+                      fontSize: OrType.tinySize,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  Wrap(
+                    spacing: OrSpacing.x1,
+                    runSpacing: OrSpacing.x1,
+                    children: [
+                      for (final preset in ClipLayoutPreset.values)
+                        ActionChip(
+                          key: ValueKey('inspector-layout-${preset.key}'),
+                          label: Text(
+                            preset.label,
+                            style: const TextStyle(
+                              color: OrColors.textSecondary,
+                              fontSize: OrType.tinySize,
+                            ),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                          backgroundColor: OrColors.backgroundRaised,
+                          side: const BorderSide(color: OrColors.border),
+                          onPressed: widget.trackLocked || _busy
+                              ? null
+                              : () => _applyLayoutPreset(preset.layout),
+                        ),
+                    ],
+                  ),
                   const SizedBox(height: OrSpacing.x3),
                   Text(
                     'CROP',
@@ -4650,7 +4708,6 @@ class _WheelPainter extends CustomPainter {
       oldDelegate.handle != handle || oldDelegate.enabled != enabled;
 }
 
-
 /// Asks for the name a transition will be saved under.
 ///
 /// Its own dialog rather than a reuse of the look's, because the two stores hold
@@ -4693,7 +4750,8 @@ class _TransitionNameDialogState extends State<_TransitionNameDialog> {
             autofocus: true,
             onChanged: (_) => setState(() {}),
             onSubmitted: (text) {
-              if (text.trim().isNotEmpty) Navigator.of(context).pop(text.trim());
+              final trimmed = text.trim();
+              if (trimmed.isNotEmpty) Navigator.of(context).pop(trimmed);
             },
             decoration: const InputDecoration(
               labelText: 'Name',

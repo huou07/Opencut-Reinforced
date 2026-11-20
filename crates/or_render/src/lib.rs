@@ -612,12 +612,21 @@ fn mask_coverage(uv: vec2<f32>, rect: vec4<f32>, params: vec4<f32>) -> f32 {
 
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
-    let positions = array<vec2<f32>, 3>(
+    // A QUAD, not the fullscreen triangle. The triangle's hypotenuse lies
+    // outside the viewport only at full size: scale it to 50 % and the diagonal
+    // runs from (1.5, -0.5) to (-0.5, 1.5), cutting a wedge out of the layer's
+    // bottom-right corner. Every scaled or corner-placed layer was therefore a
+    // triangle with one diagonal edge — the arithmetic below is unchanged, only
+    // the geometry it is applied to.
+    let corners = array<vec2<f32>, 6>(
         vec2<f32>(-1.0, -1.0),
-        vec2<f32>(3.0, -1.0),
-        vec2<f32>(-1.0, 3.0),
+        vec2<f32>(1.0, -1.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, 1.0),
     );
-    let point = positions[index];
+    let point = corners[index];
     let anchor = vec2<f32>(
         settings.rotation_anchor_aspect.y * 2.0 - 1.0,
         1.0 - settings.rotation_anchor_aspect.z * 2.0,
@@ -837,12 +846,21 @@ fn mask_coverage(uv: vec2<f32>, rect: vec4<f32>, params: vec4<f32>) -> f32 {
 
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
-    let positions = array<vec2<f32>, 3>(
+    // A QUAD, not the fullscreen triangle. The triangle's hypotenuse lies
+    // outside the viewport only at full size: scale it to 50 % and the diagonal
+    // runs from (1.5, -0.5) to (-0.5, 1.5), cutting a wedge out of the layer's
+    // bottom-right corner. Every scaled or corner-placed layer was therefore a
+    // triangle with one diagonal edge — the arithmetic below is unchanged, only
+    // the geometry it is applied to.
+    let corners = array<vec2<f32>, 6>(
         vec2<f32>(-1.0, -1.0),
-        vec2<f32>(3.0, -1.0),
-        vec2<f32>(-1.0, 3.0),
+        vec2<f32>(1.0, -1.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, 1.0),
     );
-    let point = positions[index];
+    let point = corners[index];
     let anchor = vec2<f32>(
         settings.rotation_anchor_aspect.y * 2.0 - 1.0,
         1.0 - settings.rotation_anchor_aspect.z * 2.0,
@@ -1122,12 +1140,21 @@ fn mask_coverage(uv: vec2<f32>, rect: vec4<f32>, params: vec4<f32>) -> f32 {
 
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
-    let positions = array<vec2<f32>, 3>(
+    // A QUAD, not the fullscreen triangle. The triangle's hypotenuse lies
+    // outside the viewport only at full size: scale it to 50 % and the diagonal
+    // runs from (1.5, -0.5) to (-0.5, 1.5), cutting a wedge out of the layer's
+    // bottom-right corner. Every scaled or corner-placed layer was therefore a
+    // triangle with one diagonal edge — the arithmetic below is unchanged, only
+    // the geometry it is applied to.
+    let corners = array<vec2<f32>, 6>(
         vec2<f32>(-1.0, -1.0),
-        vec2<f32>(3.0, -1.0),
-        vec2<f32>(-1.0, 3.0),
+        vec2<f32>(1.0, -1.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, 1.0),
     );
-    let point = positions[index];
+    let point = corners[index];
     let anchor = vec2<f32>(
         settings.rotation_anchor_aspect.y * 2.0 - 1.0,
         1.0 - settings.rotation_anchor_aspect.z * 2.0,
@@ -2565,7 +2592,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 continue;
             };
             pass.set_scissor_rect(x, y, width, height);
-            pass.draw(0..3, 0..1);
+            pass.draw(0..6, 0..1);
         }
         Ok(())
     }
@@ -2605,7 +2632,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         pass.set_pipeline(&self.blend_pipeline);
         pass.set_bind_group(0, &bind_group, &[]);
         pass.set_scissor_rect(x, y, width, height);
-        pass.draw(0..3, 0..1);
+        pass.draw(0..6, 0..1);
         Ok(())
     }
 
@@ -2722,7 +2749,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         });
         pass.set_pipeline(&self.video_pipeline);
         pass.set_bind_group(0, &bind_group, &[]);
-        pass.draw(0..3, 0..1);
+        pass.draw(0..6, 0..1);
     }
 
     fn create_layer_bind_group(
