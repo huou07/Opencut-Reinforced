@@ -2647,3 +2647,92 @@ fn the_plan_verb_names_the_clip_a_frame_draws_and_what_draws_nothing() {
         "a frame past the end must be refused by name, got: {complaint}"
     );
 }
+
+/// The loudness correction verb: arithmetic an agent can ask for without a
+/// running endpoint.
+#[test]
+fn a_loudness_correction_names_the_move_and_says_when_a_fader_cannot_make_it() {
+    let measured = json(&[
+        "timeline",
+        "loudness-target",
+        "--measured",
+        "-27.2",
+        "--json",
+    ]);
+    assert_eq!(measured["target"], "broadcast");
+    assert_eq!(measured["gain_millidecibels"], 4_200);
+    assert_eq!(measured["actionable"], true);
+    assert!(
+        measured["summary"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("+4.2 dB"),
+        "the sentence names the move: {measured}"
+    );
+
+    // The other target is a different question, and the verb must not answer the
+    // same number for both.
+    let streaming = json(&[
+        "timeline",
+        "loudness-target",
+        "--measured",
+        "-27.2",
+        "--target",
+        "streaming",
+        "--json",
+    ]);
+    assert_eq!(streaming["gain_millidecibels"], 13_200);
+
+    // A master that is ALREADY pulled down must end at the absolute gain, not at
+    // the distance measured from unity: a relative answer stacked four presses
+    // into +16 dB.
+    let offset = json(&[
+        "timeline",
+        "loudness-target",
+        "--measured",
+        "-27.2",
+        "--gain",
+        "-6000",
+        "--json",
+    ]);
+    assert_eq!(
+        offset["gain_millidecibels"], -1_800,
+        "four LU up from -6 dB"
+    );
+
+    // A master that cannot reach must SAY so rather than quietly stop at +24.
+    let clamped = json(&["timeline", "loudness-target", "--measured", "-83", "--json"]);
+    assert_eq!(clamped["clamped"], true);
+    assert_eq!(clamped["gain_millidecibels"], 24_000);
+    assert!(
+        clamped["summary"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("cannot go further"),
+        "a clamped answer must send the person to the mix: {clamped}"
+    );
+
+    // Below the deadband there is nothing to do, and an Apply that would write
+    // the gain the mix already has is not offered.
+    let settled = json(&[
+        "timeline",
+        "loudness-target",
+        "--measured",
+        "-23.02",
+        "--json",
+    ]);
+    assert_eq!(settled["actionable"], false);
+
+    // A measurement the engine cannot act on is a usage error, not a NaN.
+    let nonsense = run(&["timeline", "loudness-target", "--measured", "abc", "--json"]);
+    assert!(!nonsense.status.success());
+    let complaint = format!(
+        "{}{}",
+        String::from_utf8_lossy(&nonsense.stdout),
+        String::from_utf8_lossy(&nonsense.stderr)
+    );
+    assert!(
+        complaint.contains("integrated loudness"),
+        "the refusal must name what it wanted: {complaint}"
+    );
+}

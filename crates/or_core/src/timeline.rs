@@ -50,6 +50,16 @@ pub const MAX_TEXT_SIZE_MILLI_POINTS: u32 = 256_000;
 pub const MAX_TRANSFORM_POSITION_MILLI_CANVAS: i32 = 100_000;
 pub const MAX_TRANSFORM_SCALE_MILLI: u32 = 100_000;
 pub const MAX_AUDIO_GAIN_MILLIDECIBELS: i32 = 24_000;
+
+/// The master fader's own range, named once.
+///
+/// A loudness correction has to know where the fader STOPS, because a mix 60 dB
+/// below its target cannot be fixed at the master and saying "apply" would be a
+/// promise the control cannot keep. Two copies of `-96..=24` — one in `is_valid`
+/// and one in a correction — is how a control comes to offer a number the model
+/// refuses.
+pub const MIN_MASTER_GAIN_MILLIDECIBELS: i32 = -96_000;
+pub const MAX_MASTER_GAIN_MILLIDECIBELS: i32 = MAX_AUDIO_GAIN_MILLIDECIBELS;
 pub const MIN_AUDIO_GAIN_MILLIDECIBELS: i32 = -96_000;
 /// The loudest noise reduction a clip can ask the mixer for. Beyond about
 /// 24 dB a gate starts cutting breath and room tone between words, so the
@@ -4138,7 +4148,8 @@ impl MasterBus {
         // further than the channels feeding it would be a fader nobody can reason
         // about. The ceiling sits at or below full scale and no lower than −40 dB,
         // because a ceiling under that is silence with a limiter's name on it.
-        (-96_000..=24_000).contains(&self.gain_millidecibels)
+        (MIN_MASTER_GAIN_MILLIDECIBELS..=MAX_MASTER_GAIN_MILLIDECIBELS)
+            .contains(&self.gain_millidecibels)
             && self
                 .ceiling_millidecibels
                 .is_none_or(|ceiling| (-40_000..=0).contains(&ceiling))

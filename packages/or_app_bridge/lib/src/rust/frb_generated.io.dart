@@ -106,6 +106,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_box_autoadd_i_32(dynamic raw);
 
   @protected
+  LoudnessTargetView dco_decode_box_autoadd_loudness_target_view(dynamic raw);
+
+  @protected
   LoudnessView dco_decode_box_autoadd_loudness_view(dynamic raw);
 
   @protected
@@ -120,6 +123,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectClipAnimationView dco_decode_box_autoadd_project_clip_animation_view(
     dynamic raw,
   );
+
+  @protected
+  ProjectLoudnessCorrectionView
+  dco_decode_box_autoadd_project_loudness_correction_view(dynamic raw);
 
   @protected
   ProjectTextBackgroundView dco_decode_box_autoadd_project_text_background_view(
@@ -387,6 +394,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  LoudnessTargetView dco_decode_loudness_target_view(dynamic raw);
+
+  @protected
   LoudnessView dco_decode_loudness_view(dynamic raw);
 
   @protected
@@ -460,6 +470,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? dco_decode_opt_box_autoadd_i_32(dynamic raw);
 
   @protected
+  LoudnessTargetView? dco_decode_opt_box_autoadd_loudness_target_view(
+    dynamic raw,
+  );
+
+  @protected
   LoudnessView? dco_decode_opt_box_autoadd_loudness_view(dynamic raw);
 
   @protected
@@ -471,6 +486,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PreviewScopesView? dco_decode_opt_box_autoadd_preview_scopes_view(
     dynamic raw,
   );
+
+  @protected
+  ProjectLoudnessCorrectionView?
+  dco_decode_opt_box_autoadd_project_loudness_correction_view(dynamic raw);
 
   @protected
   ProjectTextBackgroundView?
@@ -566,6 +585,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectKeyframeView dco_decode_project_keyframe_view(dynamic raw);
+
+  @protected
+  ProjectLoudnessCorrectionView dco_decode_project_loudness_correction_view(
+    dynamic raw,
+  );
 
   @protected
   ProjectLutView dco_decode_project_lut_view(dynamic raw);
@@ -852,6 +876,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_box_autoadd_i_32(SseDeserializer deserializer);
 
   @protected
+  LoudnessTargetView sse_decode_box_autoadd_loudness_target_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   LoudnessView sse_decode_box_autoadd_loudness_view(
     SseDeserializer deserializer,
   );
@@ -868,6 +897,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectClipAnimationView sse_decode_box_autoadd_project_clip_animation_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectLoudnessCorrectionView
+  sse_decode_box_autoadd_project_loudness_correction_view(
     SseDeserializer deserializer,
   );
 
@@ -1199,6 +1234,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  LoudnessTargetView sse_decode_loudness_target_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   LoudnessView sse_decode_loudness_view(SseDeserializer deserializer);
 
   @protected
@@ -1298,6 +1338,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? sse_decode_opt_box_autoadd_i_32(SseDeserializer deserializer);
 
   @protected
+  LoudnessTargetView? sse_decode_opt_box_autoadd_loudness_target_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   LoudnessView? sse_decode_opt_box_autoadd_loudness_view(
     SseDeserializer deserializer,
   );
@@ -1309,6 +1354,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PreviewScopesView? sse_decode_opt_box_autoadd_preview_scopes_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectLoudnessCorrectionView?
+  sse_decode_opt_box_autoadd_project_loudness_correction_view(
     SseDeserializer deserializer,
   );
 
@@ -1444,6 +1495,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectKeyframeView sse_decode_project_keyframe_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectLoudnessCorrectionView sse_decode_project_loudness_correction_view(
     SseDeserializer deserializer,
   );
 
@@ -1796,6 +1852,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_i_32(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_loudness_target_view(
+    LoudnessTargetView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_loudness_view(
     LoudnessView self,
     SseSerializer serializer,
@@ -1816,6 +1878,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_project_clip_animation_view(
     ProjectClipAnimationView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_project_loudness_correction_view(
+    ProjectLoudnessCorrectionView self,
     SseSerializer serializer,
   );
 
@@ -2237,6 +2305,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_loudness_target_view(
+    LoudnessTargetView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_loudness_view(LoudnessView self, SseSerializer serializer);
 
   @protected
@@ -2357,6 +2431,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_i_32(int? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_loudness_target_view(
+    LoudnessTargetView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_loudness_view(
     LoudnessView? self,
     SseSerializer serializer,
@@ -2371,6 +2451,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_preview_scopes_view(
     PreviewScopesView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_project_loudness_correction_view(
+    ProjectLoudnessCorrectionView? self,
     SseSerializer serializer,
   );
 
@@ -2530,6 +2616,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_keyframe_view(
     ProjectKeyframeView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_loudness_correction_view(
+    ProjectLoudnessCorrectionView self,
     SseSerializer serializer,
   );
 

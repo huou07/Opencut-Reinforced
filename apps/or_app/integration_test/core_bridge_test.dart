@@ -1834,6 +1834,12 @@ class _ObservedRustProjectGateway implements ProjectGateway {
   ) => _gateway.previewResetMeters(session);
 
   @override
+  Future<ProjectLoudnessCorrection?> previewLoudnessCorrection(
+    ProjectSessionHandle session, {
+    ProjectLoudnessTarget target = ProjectLoudnessTarget.broadcast,
+  }) => _gateway.previewLoudnessCorrection(session, target: target);
+
+  @override
   Future<ProjectPreviewState> previewPlay(ProjectSessionHandle session) =>
       _gateway.previewPlay(session);
 

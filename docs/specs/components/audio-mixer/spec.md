@@ -197,6 +197,30 @@ the block deadline, the lookup complexity and the evidence required to claim it.
     amplitude, whose crest is exactly 0.5, read **0.56** (−5.03 dBTP against a
     sample peak of −6.02) until the window was primed, which is 3 dB of
     inter-sample peak that does not exist.
+- **R8w** The mixer MUST be able to turn a loudness measurement into the ONE
+  control that acts on it, because a readout that says "−4.2 LU from broadcast"
+  and leaves the correction to the reader is a meter with no knob.
+  - The answer MUST be the **absolute** master gain that lands on the target, not
+    a delta: a surface that sent a delta would have to read the current gain
+    first, and a read between an edit and its write is how two surfaces come to
+    disagree about what the mix is.
+  - Each delivery target's published number MUST live in exactly one place, so the
+    readout and the correction cannot disagree about what "broadcast" means.
+  - The answer MUST say when the master's own range stopped it short, and MUST
+    say that a mix which cannot reach its target needs its LEVELS changed rather
+    than a bigger fader.
+  - With a limiter ceiling set, the answer MUST NOT promise that one application
+    finishes the job: the master is measured after the gain and the limiter, so
+    the move is partly absorbed and the surface MUST re-measure.
+  - Below a deadband the answer MUST be described as already on target, and no
+    Apply MUST be offered — a button that writes the gain a mix already has
+    reports work nobody did.
+  - A programme with nothing above the loudness gate MUST have NO correction:
+    answering 0 dB would claim a silent programme is finished.
+  - The sentence a person reads MUST be written in the domain, not in a widget,
+    so the panel, the CLI and an agent's report cannot describe the same
+    arithmetic three ways.
+
 - **R8q** Voice enhancement MUST be one setting with three stages, applied in the
   order hum → de-ess → de-reverb, and each stage MUST measure what its name
   claims. Hum removal is four narrow notches at a stated mains frequency (50 or
@@ -410,6 +434,7 @@ the block deadline, the lookup complexity and the evidence required to claim it.
 | R8v | `crates/or_audio/src/lib.rs::chorus_tests` (a silent chorus is the identity; a send adds level without turning the voice down; the delay sweeps rather than sitting still — **proven red** by pinning the sweep to zero; the voice count scales the work and past the maximum is refused; the bounds refuse what the engine cannot do; and the stage is reached through `ClipDsp`, **proven red** by deleting the call) and `crates/or_cli/tests/commands.rs::a_chorus_is_written_kept_and_cleared_through_the_verb` (**proven red** by testing the value flags with `Options::flag`, which stored nothing while `or --help` advertised them) and `apps/or_app/test/widget_test.dart::the double section reaches the clip only when it is switched on` (**proven red** by dropping `chorus: _chorus`) |
 | R8p | `crates/or_audio/src/meter.rs::true_peak_tests` (a quarter-rate tone at 45° reports its crest between samples — proven red by returning the sample peak; a tone sampled at its crest gains nothing, which stops the lane passing with a constant +3 dB offset; silence stays silent; a peak split across two blocks is not lost) and `apps/or_app/test/meter_master_test.dart` (both peaks are stated, the spec's one first; an unmeasured true peak is omitted rather than floored) |
 | R8o | `crates/or_audio/src/meter.rs::loudness_tests` (a 1 kHz sine at −20 dBFS reads near −20 LUFS; halving the amplitude moves loudness by ~6 LU; silence has no integrated value; **an 8 s quiet tail does not pull the programme down — proven red by deleting the relative gate: `an 8 s quiet tail moved the integrated loudness by 6.9879155 LU`**; a programme below the absolute gate is not measured; the sample peak is reported independently of the gate; a reset forgets the programme; the distance from a target is signed; the −0.691 offset) and `apps/or_app/test/meter_master_test.dart` (the readout states its value and both distances — proven red by returning `'—'` for every distance; a programme with nothing above the gate says so); `scripts/ui_scenarios/loudness-readout.json` | unit, widget, journey |
+| R8w | `crates/or_core/src/loudness_target.rs` (nine lanes: raise/lower by the published gap; the answer is absolute not relative; the two targets differ by 9 LU; a master that cannot reach sets `clamped`; a ceiling sets `limiter_engaged`; nothing measured has no distance; a mix on target is described as such; a mix inside the 0.05 LU deadband is not actionable; every target round-trips its wire name), `crates/or_app_bridge/src/api/project_preview.rs` (three lanes through `target_core`), `crates/or_cli/tests/commands.rs::a_loudness_correction_names_the_move_and_says_when_a_fader_cannot_make_it` (**proven red** by computing from a gain of zero: `-6 dB` + 4 LU answered `+4200` instead of `-1800`), `apps/or_app/test/meter_master_test.dart::loudnessCorrectionTests` (the sentence on screen, each chip naming its own target, Apply handing the correction back; **proven red** by unmounting the row and by dropping the deadband check from a fixture that OFFERS an `onApply`) | unit, cli, widget |
 | R8n | `crates/or_audio/src/lib.rs::echo_tests` (a repeat arrives at the delay and nowhere earlier — proven red by reading one frame behind the cursor: `the line answered before its delay: 0.92705095`; feedback repeats decay; damping softens later repeats; a reset forgets the line; a silent mix is the identity; the same at any block size; the chain puts the echo last and the buffer is exactly the longest delay); `crates/or_app_bridge/src/preview.rs::echo_seek_tests` (a clip with an echo is primed on a seek — proven red by dropping the echo from the predicate: `a delayed stage must be primed from the clip's own history` — and the priming window covers the longest delay) | unit |
 | R8m | `crates/or_audio/src/lib.rs::limiter_tests` (six lanes: the first sample of a peak is already under the ceiling — proven red by deciding the gain from the previous sample, which left `a sample left the limiter at 0.9 above the ceiling 0.5011872`; a quiet passage is untouched; the reduction holds then recovers; a zero ceiling catches what the converter would truncate; the reduction is linked across channels; a reset opens it again); `crates/or_app_bridge/src/preview.rs::master_bus_tests` (the gain scales the sum, unity is the identity, a ceiling holds a sum that reaches full scale — proven red by deleting the limiter call: `a sample left at 1.6 above the ceiling 0.70794576` — and the gain runs before the ceiling); `apps/or_app/test/meter_master_test.dart` (the master states its gain and ceiling as values, a ceiling chip writes the ceiling it names and leaves the gain alone — proven red by ignoring the argument, and the controls are absent with no session) | unit, widget |
 | R8g | `crates/or_app_bridge/src/preview.rs::a_master_reading_reports_a_sum_that_clips_when_every_track_is_fine` (two tracks at 0.5 amplitude must each read -6.02 dBFS with zero clipped samples while the master reaches full scale — proven red by measuring half the sum: `the sum of two -6 dBFS tracks must reach full scale, got -6.0206003`); `apps/or_app/test/meter_panel_test.dart` "the master sits apart from the tracks and can be over on its own" | unit, widget |

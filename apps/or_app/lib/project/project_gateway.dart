@@ -313,6 +313,58 @@ class ProjectPreviewState {
 }
 
 /// The programme's integrated loudness, measured the way a delivery spec means it.
+/// The delivery level a loudness correction aims at.
+enum ProjectLoudnessTarget {
+  broadcast('Broadcast', -23.0),
+  streaming('Streaming', -14.0);
+
+  const ProjectLoudnessTarget(this.label, this.lufs);
+
+  final String label;
+
+  /// The published integrated loudness for this target, in LUFS.
+  final double lufs;
+}
+
+/// What the master would have to do to land on a delivery target.
+///
+/// The SENTENCE is carried with the numbers rather than built here, so the panel,
+/// the CLI and an agent's report cannot describe the same arithmetic three ways.
+class ProjectLoudnessCorrection {
+  const ProjectLoudnessCorrection({
+    required this.target,
+    required this.measuredLufs,
+    required this.distanceLu,
+    required this.gainMillidecibels,
+    required this.clamped,
+    required this.limiterEngaged,
+    required this.actionable,
+    required this.summary,
+  });
+
+  final ProjectLoudnessTarget target;
+
+  /// What the meter measured when the correction was asked for.
+  final double measuredLufs;
+
+  /// How far the mix has to move. Positive means it is too quiet.
+  final double distanceLu;
+
+  /// The ABSOLUTE master gain that would land on target.
+  final int gainMillidecibels;
+
+  /// Whether the master's own range stopped the answer short.
+  final bool clamped;
+
+  /// Whether a limiter ceiling means the next measurement is the truth.
+  final bool limiterEngaged;
+
+  /// Whether pressing the control would change anything.
+  final bool actionable;
+
+  final String summary;
+}
+
 class ProjectLoudness {
   const ProjectLoudness({
     required this.integratedLufs,
@@ -2707,6 +2759,16 @@ abstract interface class ProjectGateway {
   /// A hold is what a person acts on: they see a track clipping, lower the
   /// fader, and need the meter to stop accusing them.
   Future<ProjectPreviewState> previewResetMeters(ProjectSessionHandle session);
+
+  /// What the master would have to do to land on a delivery target.
+  ///
+  /// Null when nothing has passed the loudness gate: a programme with no audible
+  /// content has no distance from a target, and "already on target" would be a
+  /// claim about a measurement that never happened.
+  Future<ProjectLoudnessCorrection?> previewLoudnessCorrection(
+    ProjectSessionHandle session, {
+    ProjectLoudnessTarget target = ProjectLoudnessTarget.broadcast,
+  });
   Future<ProjectPreviewState> previewPlay(ProjectSessionHandle session);
   Future<ProjectPreviewState> previewPause(ProjectSessionHandle session);
   Future<ProjectPreviewState> previewStep(

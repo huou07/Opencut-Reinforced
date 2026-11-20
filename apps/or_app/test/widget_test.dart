@@ -11719,6 +11719,31 @@ class _FakeProjectGateway implements ProjectGateway {
   }
 
   @override
+  Future<ProjectLoudnessCorrection?> previewLoudnessCorrection(
+    ProjectSessionHandle session, {
+    ProjectLoudnessTarget target = ProjectLoudnessTarget.broadcast,
+  }) async {
+    // The fake answers from the same numbers the Rust lane asserts, so a panel
+    // that ignores the answer cannot pass by accident.
+    final loudness = preview.loudness;
+    final measured = loudness?.integratedLufs;
+    if (measured == null) return null;
+    final gain =
+        ((target.lufs - measured) * 1000).round() +
+        (lastMasterGainMillidecibels ?? 0);
+    return ProjectLoudnessCorrection(
+      target: target,
+      measuredLufs: measured,
+      distanceLu: target.lufs - measured,
+      gainMillidecibels: gain,
+      clamped: false,
+      limiterEngaged: lastMasterCeilingMillidecibels != null,
+      actionable: (target.lufs - measured).abs() > 0.05,
+      summary: 'fake correction for ${target.label}',
+    );
+  }
+
+  @override
   Future<ProjectPreviewState> previewPlay(ProjectSessionHandle session) async {
     previewPlayCalls++;
     return _copyPreview(playing: true, advanceGeneration: true);

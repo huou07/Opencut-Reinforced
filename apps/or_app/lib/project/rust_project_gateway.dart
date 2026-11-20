@@ -127,6 +127,27 @@ class RustProjectGateway implements ProjectGateway {
   }
 
   @override
+  Future<ProjectLoudnessCorrection?> previewLoudnessCorrection(
+    ProjectSessionHandle session, {
+    ProjectLoudnessTarget target = ProjectLoudnessTarget.broadcast,
+  }) async {
+    final view = await _host(session).previewLoudnessCorrection(
+      target: target.toWire(),
+    );
+    if (view == null) return null;
+    return ProjectLoudnessCorrection(
+      target: target,
+      measuredLufs: view.measuredLufs,
+      distanceLu: view.distanceLu,
+      gainMillidecibels: view.gainMillidecibels,
+      clamped: view.clamped,
+      limiterEngaged: view.limiterEngaged,
+      actionable: view.actionable,
+      summary: view.summary,
+    );
+  }
+
+  @override
   Future<ProjectPreviewState> previewPlay(ProjectSessionHandle session) async {
     try {
       if (Platform.isAndroid) {
@@ -2697,4 +2718,12 @@ class _RustProjectSession
   @override
   Future<bool> deleteTransitionPreset(String name) =>
       rust.deleteTransitionPreset(name: name);
+}
+
+/// The bridge's spelling of a delivery target.
+extension ProjectLoudnessTargetWire on ProjectLoudnessTarget {
+  rust.LoudnessTargetView toWire() => switch (this) {
+    ProjectLoudnessTarget.broadcast => rust.LoudnessTargetView.broadcast,
+    ProjectLoudnessTarget.streaming => rust.LoudnessTargetView.streaming,
+  };
 }

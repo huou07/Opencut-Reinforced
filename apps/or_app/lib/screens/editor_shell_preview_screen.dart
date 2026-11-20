@@ -903,6 +903,22 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   int _masterGain = 0;
   int? _masterCeiling;
 
+  /// Whether this screen can write to a project at all.
+  ///
+  /// One name for the three-way check the master controls already made, so the
+  /// new controls cannot be offered where the old ones refuse.
+  bool get _canWrite =>
+      widget.projectGateway != null &&
+      widget.projectSession != null &&
+      widget.project != null;
+
+  /// What the master would have to do to land on a delivery target.
+  ///
+  /// Held rather than recomputed on every build: the measurement moves as the mix
+  /// plays, and a recommendation that changed under a person's finger is a
+  /// recommendation they cannot act on.
+  ProjectLoudnessCorrection? _loudnessCorrection;
+
   /// Rendered compositions whose source moved on.
   ///
   /// Read when the panel opens rather than on every frame: it answers a question
@@ -940,6 +956,47 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       // blocking the meter: the wrong ceiling is recoverable, a panel that will
       // not open is not.
     }
+  }
+
+  /// Asks the engine what the master would have to do, and says so.
+  Future<void> _askLoudnessCorrection(ProjectLoudnessTarget target) async {
+    final gateway = widget.projectGateway;
+    final session = widget.projectSession;
+    if (gateway == null || session == null) return;
+    try {
+      final correction = await gateway.previewLoudnessCorrection(
+        session,
+        target: target,
+      );
+      if (!mounted) return;
+      if (correction == null) {
+        OrSnackBar.show(
+          context,
+          'Nothing has passed the loudness gate yet, so there is no distance to a target.',
+        );
+        return;
+      }
+      setState(() => _loudnessCorrection = correction);
+    } catch (error) {
+      if (!mounted) return;
+      OrSnackBar.show(context, 'The correction could not be measured: $error');
+    }
+  }
+
+  /// Applies a correction, then asks again.
+  ///
+  /// Asking again is the point: with a limiter ceiling set the loudness moves by
+  /// less than the fader, so a correction applied once is not a claim that the
+  /// mix is now on target.
+  Future<void> _applyLoudnessCorrection(
+    ProjectLoudnessCorrection correction,
+  ) async {
+    await _setMaster(
+      gain: correction.gainMillidecibels,
+      ceiling: _masterCeiling,
+    );
+    if (!mounted) return;
+    await _askLoudnessCorrection(correction.target);
   }
 
   Future<void> _setMaster({required int gain, required int? ceiling}) async {
@@ -1376,12 +1433,14 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                       : null,
                   masterGainMillidecibels: _masterGain,
                   masterCeilingMillidecibels: _masterCeiling,
-                  onSetMaster:
-                      widget.projectGateway != null &&
-                          widget.projectSession != null &&
-                          widget.project != null
-                      ? _setMaster
+                  loudnessCorrection: _loudnessCorrection,
+                  onAskLoudnessCorrection: _canWrite
+                      ? _askLoudnessCorrection
                       : null,
+                  onApplyLoudnessCorrection: _canWrite
+                      ? _applyLoudnessCorrection
+                      : null,
+                  onSetMaster: _canWrite ? _setMaster : null,
                   mediaSearchController: _mediaSearchController,
                   isProjectWorkspace: widget.isProjectWorkspace,
                   project: widget.project,
@@ -1827,12 +1886,14 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                     : null,
                 masterGainMillidecibels: _masterGain,
                 masterCeilingMillidecibels: _masterCeiling,
-                onSetMaster:
-                    widget.projectGateway != null &&
-                        widget.projectSession != null &&
-                        widget.project != null
-                    ? _setMaster
+                loudnessCorrection: _loudnessCorrection,
+                onAskLoudnessCorrection: _canWrite
+                    ? _askLoudnessCorrection
                     : null,
+                onApplyLoudnessCorrection: _canWrite
+                    ? _applyLoudnessCorrection
+                    : null,
+                onSetMaster: _canWrite ? _setMaster : null,
                 selectedTool: tool,
                 onSelectedTool: (picked) {
                   setState(() => _selectedTool = picked);
@@ -2191,6 +2252,9 @@ class _EditorToolPanel extends StatelessWidget {
     this.onReloadCompositions,
     this.masterGainMillidecibels,
     this.masterCeilingMillidecibels,
+    this.loudnessCorrection,
+    this.onAskLoudnessCorrection,
+    this.onApplyLoudnessCorrection,
     this.onSetMaster,
   });
 
@@ -2213,6 +2277,17 @@ class _EditorToolPanel extends StatelessWidget {
 
   /// The limiter ceiling below full scale, or null when there is no limiter.
   final int? masterCeilingMillidecibels;
+
+  /// What the master would have to do to land on a delivery target.
+  final ProjectLoudnessCorrection? loudnessCorrection;
+
+  /// Asks the engine for a correction; null when there is no session.
+  final Future<void> Function(ProjectLoudnessTarget target)?
+  onAskLoudnessCorrection;
+
+  /// Applies a correction; null when there is nothing to apply.
+  final Future<void> Function(ProjectLoudnessCorrection correction)?
+  onApplyLoudnessCorrection;
 
   /// Writes both master controls; null when there is no session.
   final Future<void> Function({required int gain, required int? ceiling})?
@@ -2426,6 +2501,9 @@ class _EditorToolPanel extends StatelessWidget {
                           previewState?.spectrumEdgesHz ?? const [],
                       masterGainMillidecibels: masterGainMillidecibels ?? 0,
                       masterCeilingMillidecibels: masterCeilingMillidecibels,
+                      loudnessCorrection: loudnessCorrection,
+                      onAskLoudnessCorrection: onAskLoudnessCorrection,
+                      onApplyLoudnessCorrection: onApplyLoudnessCorrection,
                       onSetMaster: onSetMaster,
                       labels: tracks,
                       // Absent rather than inert when there is no session: a Reset

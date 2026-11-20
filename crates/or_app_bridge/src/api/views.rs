@@ -1193,3 +1193,50 @@ impl std::fmt::Display for ProjectBridgeError {
 }
 
 impl std::error::Error for ProjectBridgeError {}
+
+/// The delivery level a loudness correction aims at, as a wire value.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum LoudnessTargetView {
+    /// EBU R128 / ATSC A/85.
+    #[default]
+    Broadcast,
+    /// What a platform normalises to.
+    Streaming,
+}
+
+/// The domain target a view names.
+///
+/// A FREE function rather than a method: the generator exposes inherent methods
+/// on a bridged enum as async Dart extensions, so `target.core()` would reach the
+/// app as a remote call that maps one enum to another — a round trip across the
+/// bridge to answer a question nobody outside Rust asked.
+pub(crate) const fn target_core(target: LoudnessTargetView) -> or_core::LoudnessTarget {
+    match target {
+        LoudnessTargetView::Broadcast => or_core::LoudnessTarget::Broadcast,
+        LoudnessTargetView::Streaming => or_core::LoudnessTarget::Streaming,
+    }
+}
+
+/// What the master would have to do to land on a delivery target.
+///
+/// The SENTENCE travels with the numbers rather than being built in a widget, so
+/// the panel, a CLI verb and an agent's report cannot describe the same
+/// arithmetic three ways.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectLoudnessCorrectionView {
+    pub target: LoudnessTargetView,
+    /// What the meter measured, in LUFS.
+    pub measured_lufs: f32,
+    /// How far the mix has to move. Positive means it is too quiet.
+    pub distance_lu: f32,
+    /// The ABSOLUTE master gain that would land on target, in millidecibels.
+    pub gain_millidecibels: i32,
+    /// Whether the master's own range stopped the answer short.
+    pub clamped: bool,
+    /// Whether a limiter ceiling means the next measurement is the truth.
+    pub limiter_engaged: bool,
+    /// Whether pressing the control would change anything.
+    pub actionable: bool,
+    /// The one sentence a surface shows before a person presses it.
+    pub summary: String,
+}

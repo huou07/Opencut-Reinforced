@@ -3957,6 +3957,88 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             )?;
             Ok(render_timeline_command(&result, attached, json, None))
         }
+        // The arithmetic behind the comment "the mix is 4.2 LU from broadcast".
+        //
+        // The MEASUREMENT is an argument rather than read here: the integrated
+        // loudness of a project is the sum of its mix, which only the engine can
+        // produce, and a CLI that decided to decode the timeline itself would be a
+        // second mixer. An agent that already has the meter's number — from the
+        // app, or from `ffmpeg ebur128` on a delivered file — can ask what to do
+        // about it without a running endpoint.
+        "loudness-target" => {
+            let options = Options::parse(
+                action_args,
+                &["--measured", "--target", "--gain", "--ceiling"],
+                &[],
+                json,
+            )?;
+            let measured = match options.value("--measured") {
+                Some(raw) => raw
+                    .to_str()
+                    .and_then(|text| text.parse::<f32>().ok())
+                    .filter(|value| value.is_finite())
+                    .ok_or_else(|| {
+                        CliError::usage(json, "--measured takes an integrated loudness in LUFS")
+                    })?,
+                None => {
+                    return Err(CliError::usage(
+                        json,
+                        "--measured is required: this verb does the arithmetic, it does not listen",
+                    ));
+                }
+            };
+            let target = match options.value("--target") {
+                Some(raw) => {
+                    let text = raw
+                        .to_str()
+                        .ok_or_else(|| CliError::usage(json, "--target must be valid UTF-8"))?;
+                    or_core::LoudnessTarget::parse(text).ok_or_else(|| {
+                        CliError::usage(json, "--target must be broadcast or streaming")
+                    })?
+                }
+                None => or_core::LoudnessTarget::Broadcast,
+            };
+            let gain = match options.value("--gain") {
+                Some(raw) => parse_i32(
+                    raw.to_str()
+                        .ok_or_else(|| CliError::usage(json, "--gain must be valid UTF-8"))?,
+                    "--gain",
+                    json,
+                )?,
+                None => 0,
+            };
+            let ceiling = match options.value("--ceiling") {
+                Some(raw) => Some(parse_i32(
+                    raw.to_str()
+                        .ok_or_else(|| CliError::usage(json, "--ceiling must be valid UTF-8"))?,
+                    "--ceiling",
+                    json,
+                )?),
+                None => None,
+            };
+            let correction =
+                or_core::correction_for(measured, target, gain, ceiling).ok_or_else(|| {
+                    CliError::usage(
+                        json,
+                        format!("{measured} LUFS is not a loudness this build can act on"),
+                    )
+                })?;
+            Ok(if json {
+                json_string(json!({
+                    "target": target.wire_name(),
+                    "target_lufs": target.lufs(),
+                    "measured_lufs": measured,
+                    "distance_lu": correction.distance_lu,
+                    "gain_millidecibels": correction.gain_millidecibels,
+                    "clamped": correction.clamped,
+                    "limiter_engaged": correction.limiter_engaged,
+                    "actionable": correction.is_actionable(),
+                    "summary": or_core::correction_summary(correction, target),
+                }))
+            } else {
+                or_core::correction_summary(correction, target)
+            })
+        }
         "set-master" => {
             let options = Options::parse(
                 action_args,

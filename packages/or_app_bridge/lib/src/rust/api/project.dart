@@ -322,6 +322,17 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required BigInt requestId,
   });
 
+  /// What the master would have to do to land on a delivery target.
+  ///
+  /// The measurement is the one the Levels panel already shows, read from the
+  /// SAME meter: a correction computed from a second measurement would be a
+  /// recommendation about a mix nobody is listening to. `None` when nothing has
+  /// passed the loudness gate, because a programme with no audible content has
+  /// no distance from a target and "already on target" would be a lie.
+  Future<ProjectLoudnessCorrectionView?> previewLoudnessCorrection({
+    LoudnessTargetView? target,
+  });
+
   Future<ProjectPreviewStateView> previewPause();
 
   Future<ProjectPreviewStateView> previewPlay();

@@ -8,6 +8,7 @@ import 'package:or_app/screens/meter_panel.dart';
 /// hold the mix under a ceiling.
 void main() {
   group('loudness readout', loudnessReadoutTests);
+  group('loudness correction', loudnessCorrectionTests);
   group('true peak statement', truePeakWordsTests);
   const clipping = ProjectTrackLevel(
     trackId: '',
@@ -258,3 +259,132 @@ void truePeakWordsTests() {
     );
   });
 }
+
+
+/// The one control the loudness readout implies.
+///
+/// The readout already says "-4.2 LU from broadcast"; until now the only way to
+/// act on it was to drag the master fader by an amount the panel never said. The
+/// correction is asked of the ENGINE, not recomputed in the widget, because a
+/// second copy of the arithmetic is a second answer.
+void loudnessCorrectionTests() {
+  Widget host(MeterPanel panel) => MaterialApp(
+    home: Scaffold(body: SingleChildScrollView(child: panel)),
+  );
+
+  testWidgets('a correction says what it will do before it does it', (
+    tester,
+  ) async {
+    final asked = <ProjectLoudnessTarget>[];
+    final applied = <ProjectLoudnessCorrection>[];
+    const correction = ProjectLoudnessCorrection(
+      target: ProjectLoudnessTarget.broadcast,
+      measuredLufs: -27.2,
+      distanceLu: 4.2,
+      gainMillidecibels: 4200,
+      clamped: false,
+      limiterEngaged: false,
+      actionable: true,
+      summary: 'Raise 4.2 LU to reach Broadcast (-23.0 LUFS): master +4.2 dB.',
+    );
+    await tester.pumpWidget(
+      host(
+        MeterPanel(
+          levels: const [],
+          loudness: const ProjectLoudness(
+            integratedLufs: -27.2,
+            peakDbfs: -3.0,
+            measuredBlocks: 40,
+          ),
+          loudnessCorrection: correction,
+          onAskLoudnessCorrection: (target) async => asked.add(target),
+          onApplyLoudnessCorrection: (value) async => applied.add(value),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('meter-loudness-correction')),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'Raise 4.2 LU to reach Broadcast (-23.0 LUFS): master +4.2 dB.',
+      ),
+      findsOneWidget,
+      reason: 'the sentence travels with the numbers, not from a widget',
+    );
+    // Ask for the OTHER target, so the lane proves each button names its own
+    // target rather than re-asking for the one already chosen.
+    await tester.tap(
+      find.byKey(const ValueKey('meter-loudness-target-streaming')),
+    );
+    await tester.pumpAndSettle();
+    expect(asked, [ProjectLoudnessTarget.streaming]);
+    await tester.tap(find.byKey(const ValueKey('meter-loudness-apply')));
+    await tester.pumpAndSettle();
+    expect(applied, hasLength(1));
+  });
+
+  testWidgets('a mix inside the deadband offers no Apply', (tester) async {
+    await tester.pumpWidget(
+      host(
+        const MeterPanel(
+          levels: [],
+          loudness: ProjectLoudness(
+            integratedLufs: -23.02,
+            peakDbfs: -6.0,
+            measuredBlocks: 40,
+          ),
+          loudnessCorrection: ProjectLoudnessCorrection(
+            target: ProjectLoudnessTarget.broadcast,
+            measuredLufs: -23.02,
+            distanceLu: 0.02,
+            gainMillidecibels: 20,
+            clamped: false,
+            limiterEngaged: false,
+            actionable: false,
+            summary: 'Already at Broadcast (-23.0 LUFS).',
+          ),
+          onAskLoudnessCorrection: _ignoreTarget,
+          // An Apply callback is OFFERED, so `actionable` is the only thing that
+          // can hide the button. Without it the lane passes on the missing
+          // callback and proves nothing.
+          onApplyLoudnessCorrection: _ignoreCorrection,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('meter-loudness-apply')),
+      findsNothing,
+      reason: 'a button that writes the gain the mix already has reports work '
+          'nobody did',
+    );
+  });
+
+  testWidgets('no correction control without a session', (tester) async {
+    await tester.pumpWidget(
+      host(
+        const MeterPanel(
+          levels: [],
+          loudness: ProjectLoudness(
+            integratedLufs: -27.0,
+            peakDbfs: -3.0,
+            measuredBlocks: 40,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('meter-loudness-correction')),
+      findsNothing,
+      reason: 'a control that cannot write is absent, not inert',
+    );
+  });
+}
+
+Future<void> _ignoreTarget(ProjectLoudnessTarget target) async {}
+
+Future<void> _ignoreCorrection(ProjectLoudnessCorrection correction) async {}

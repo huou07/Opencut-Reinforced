@@ -1,6 +1,7 @@
 //! Preview transport and preparation commands.
 
 use super::project::*;
+use crate::api::views::target_core;
 use crate::preview::{PreviewError, PreviewPreparationAction, PreviewSnapshot};
 use or_core::{RationalRate, RationalTime};
 
@@ -10,6 +11,50 @@ impl ProjectHostHandle {
             .status(&self.host)
             .map(preview_state_view)
             .map_err(preview_bridge_error)
+    }
+
+    /// What the master would have to do to land on a delivery target.
+    ///
+    /// The measurement is the one the Levels panel already shows, read from the
+    /// SAME meter: a correction computed from a second measurement would be a
+    /// recommendation about a mix nobody is listening to. `None` when nothing has
+    /// passed the loudness gate, because a programme with no audible content has
+    /// no distance from a target and "already on target" would be a lie.
+    pub fn preview_loudness_correction(
+        &self,
+        target: Option<LoudnessTargetView>,
+    ) -> Result<Option<ProjectLoudnessCorrectionView>, ProjectBridgeError> {
+        let target = target.unwrap_or(LoudnessTargetView::Broadcast);
+        let snapshot = self
+            .preview_runtime
+            .status(&self.host)
+            .map_err(preview_bridge_error)?;
+        let measured = snapshot
+            .loudness
+            .and_then(|loudness| loudness.integrated_lufs);
+        let Some(measured) = measured else {
+            return Ok(None);
+        };
+        // The CURRENT master, read from the project rather than remembered here:
+        // the correction is an absolute gain, and a copy of the current value in
+        // this layer is a copy that can be out of date.
+        let settings = self.timeline_sequence_settings()?;
+        Ok(or_core::correction_for(
+            measured,
+            target_core(target),
+            settings.master_gain_millidecibels,
+            settings.master_ceiling_millidecibels,
+        )
+        .map(|correction| ProjectLoudnessCorrectionView {
+            target,
+            measured_lufs: measured,
+            distance_lu: correction.distance_lu,
+            gain_millidecibels: correction.gain_millidecibels,
+            clamped: correction.clamped,
+            limiter_engaged: correction.limiter_engaged,
+            actionable: correction.is_actionable(),
+            summary: or_core::correction_summary(correction, target_core(target)),
+        }))
     }
 
     pub fn preview_seek(
@@ -186,6 +231,56 @@ fn preview_bridge_error(error: PreviewError) -> ProjectBridgeError {
     ProjectBridgeError {
         code: error.code,
         message: error.message,
+    }
+}
+
+#[cfg(test)]
+mod loudness_correction_tests {
+    use crate::api::views::{LoudnessTargetView, target_core};
+
+    /// The correction is arithmetic over a measurement, so the arithmetic is
+    /// asserted on its own and the bridge is asserted to CALL it. A lane that only
+    /// drove a host would need a playing programme to make a loudness meter read
+    /// anything, which is a lane nobody can run on a build machine.
+    #[test]
+    fn a_measured_programme_gets_the_gain_that_reaches_its_target() {
+        let correction =
+            or_core::correction_for(-27.2, target_core(LoudnessTargetView::Broadcast), 0, None)
+                .expect("a measured programme");
+        assert_eq!(correction.gain_millidecibels, 4_200, "+4.2 dB");
+        assert!(correction.is_actionable());
+        let summary =
+            or_core::correction_summary(correction, target_core(LoudnessTargetView::Broadcast));
+        assert!(
+            summary.contains("Broadcast") && summary.contains("+4.2 dB"),
+            "the sentence names the target and the move: {summary}"
+        );
+    }
+
+    #[test]
+    fn the_two_targets_are_not_the_same_question() {
+        let broadcast =
+            or_core::correction_for(-20.0, target_core(LoudnessTargetView::Broadcast), 0, None)
+                .expect("measured");
+        let streaming =
+            or_core::correction_for(-20.0, target_core(LoudnessTargetView::Streaming), 0, None)
+                .expect("measured");
+        assert_eq!(broadcast.gain_millidecibels, -3_000);
+        assert_eq!(streaming.gain_millidecibels, 6_000);
+    }
+
+    #[test]
+    fn a_programme_below_the_gate_has_no_correction_at_all() {
+        assert!(
+            or_core::correction_for(
+                f32::NEG_INFINITY,
+                target_core(LoudnessTargetView::Broadcast),
+                0,
+                None
+            )
+            .is_none(),
+            "answering 0 dB would claim a silent programme is already finished"
+        );
     }
 }
 

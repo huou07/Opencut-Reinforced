@@ -36,6 +36,9 @@ class MeterPanel extends StatelessWidget {
     this.masterCeilingMillidecibels,
     this.onSetMaster,
     this.loudness,
+    this.loudnessCorrection,
+    this.onAskLoudnessCorrection,
+    this.onApplyLoudnessCorrection,
     this.spectrumDb = const [],
     this.spectrumEdgesHz = const [],
   });
@@ -76,6 +79,22 @@ class MeterPanel extends StatelessWidget {
 
   /// The programme's integrated loudness, or null before anything passed the gate.
   final ProjectLoudness? loudness;
+
+  /// What the master would have to do to land on a delivery target.
+  ///
+  /// Asked for rather than computed here: the distance is measured AFTER the
+  /// master gain and the limiter, so only the engine knows what the mix is now.
+  final ProjectLoudnessCorrection? loudnessCorrection;
+
+  /// Asks the engine for a correction against a target. Null when there is no
+  /// session, so the control is absent rather than present and inert.
+  final Future<void> Function(ProjectLoudnessTarget target)?
+  onAskLoudnessCorrection;
+
+  /// Applies the correction the panel was given. Null when there is nothing to
+  /// apply or no session to write with.
+  final Future<void> Function(ProjectLoudnessCorrection correction)?
+  onApplyLoudnessCorrection;
 
   /// The summed output's spectrum in dB, lowest band first, or empty until a full
   /// window has been heard.
@@ -138,6 +157,7 @@ class MeterPanel extends StatelessWidget {
         // master row existing: a measured programme with no live master reading
         // is still a programme with an integrated loudness.
         if (loudness != null) _loudnessRow(loudness!),
+        _loudnessCorrectionRow(),
         // The spectrum sits under the loudness readout because the two answer the
         // same question in different ways: how loud, and loud where.
         SpectrumPanel(
@@ -243,6 +263,80 @@ class MeterPanel extends StatelessWidget {
             style: TextStyle(
               color: OrColors.textMuted,
               fontSize: OrType.tinySize,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The one control the loudness readout implies.
+  ///
+  /// The meter says "-4.2 LU from broadcast" and, until now, the only way to act
+  /// on it was to drag the master fader by an amount the panel never said. The
+  /// correction is asked of the ENGINE rather than recomputed here, because a
+  /// second copy of the arithmetic is a second answer.
+  Widget _loudnessCorrectionRow() {
+    final ask = onAskLoudnessCorrection;
+    if (ask == null) return const SizedBox.shrink();
+    final correction = loudnessCorrection;
+    final apply = onApplyLoudnessCorrection;
+    return Padding(
+      key: const ValueKey('meter-loudness-correction'),
+      padding: const EdgeInsets.only(bottom: OrSpacing.x1),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  correction == null
+                      ? 'Delivery level'
+                      : correction.summary,
+                  key: const ValueKey('meter-loudness-correction-summary'),
+                  style: TextStyle(
+                    color: OrColors.textSecondary,
+                    fontSize: OrType.tinySize,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          SizedBox(
+            height: 30,
+            child: Row(
+              children: [
+                for (final target in ProjectLoudnessTarget.values)
+                  TextButton(
+                    key: ValueKey('meter-loudness-target-${target.name}'),
+                    onPressed:
+                        correction != null && correction.target == target
+                        ? null
+                        : () => ask(target),
+                    child: Text(
+                      target.label,
+                      style: TextStyle(
+                        fontSize: OrType.tinySize,
+                        color: correction?.target == target
+                            ? OrColors.selection
+                            : OrColors.textSecondary,
+                      ),
+                    ),
+                  ),
+                if (correction != null && correction.actionable && apply != null)
+                  TextButton(
+                    key: const ValueKey('meter-loudness-apply'),
+                    onPressed: () => apply(correction),
+                    child: Text(
+                      'Apply',
+                      style: TextStyle(
+                        fontSize: OrType.tinySize,
+                        color: OrColors.selection,
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         ],
