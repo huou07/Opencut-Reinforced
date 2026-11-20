@@ -1005,6 +1005,8 @@ class ProjectTimelineTrackState {
     this.updateEffects = false,
     this.bus,
     this.updateBus = false,
+    this.sendBasisPoints = 0,
+    this.updateSend = false,
   });
 
   static const defaults = ProjectTimelineTrackState(
@@ -1040,6 +1042,20 @@ class ProjectTimelineTrackState {
   /// turns Master into a chip that changes colour and nothing else.
   final bool updateBus;
 
+  /// How much of this track goes through [bus], in basis points of its own signal.
+  ///
+  /// `10000` for a track in a group is "all of it", which is what every project
+  /// written before sends existed expects to hear. The middle values are the
+  /// point: a voice can go through a room while keeping its dry signal in the mix.
+  final int sendBasisPoints;
+
+  /// Whether an update writes [sendBasisPoints].
+  ///
+  /// Same flag rule as [updateBus]: a share left out of a write means "keep the
+  /// share this track has", and writing zero instead would silence a group the
+  /// next time somebody moved a fader.
+  final bool updateSend;
+
   /// Effects this track applies to everything it draws, in evaluation order.
   final List<ProjectTrackEffect> effects;
 
@@ -1061,6 +1077,8 @@ class ProjectTimelineTrackState {
     bool updateEffects = false,
     String? bus,
     bool updateBus = false,
+    int? sendBasisPoints,
+    bool updateSend = false,
   }) => ProjectTimelineTrackState(
     locked: locked ?? this.locked,
     visible: visible ?? this.visible,
@@ -1072,6 +1090,8 @@ class ProjectTimelineTrackState {
     updateEffects: updateEffects || effects != null,
     bus: updateBus ? bus : this.bus,
     updateBus: updateBus || bus != null,
+    sendBasisPoints: updateSend ? (sendBasisPoints ?? 0) : this.sendBasisPoints,
+    updateSend: updateSend || sendBasisPoints != null,
   );
 }
 

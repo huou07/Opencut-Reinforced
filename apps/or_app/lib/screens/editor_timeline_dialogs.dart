@@ -1681,6 +1681,39 @@ Future<void> showTrackMixDialog({
                         ),
                     ],
                   ),
+                  // How much of this track goes through its group. "In the group
+                  // or out of it" was the only choice before this, so a voice
+                  // could not keep its dry signal while joining a room.
+                  if (state.bus != null) ...[
+                    const SizedBox(height: OrSpacing.x3),
+                    Row(
+                      children: [
+                        SizedBox(
+                          width: 74,
+                          child: Text(
+                            'Send ${(state.sendBasisPoints / 100).toStringAsFixed(0)}%',
+                            key: const ValueKey('timeline-track-mix-send-label'),
+                            style: const TextStyle(fontSize: OrType.tinySize),
+                          ),
+                        ),
+                        Expanded(
+                          child: Slider(
+                            key: const ValueKey('timeline-track-mix-send'),
+                            min: 0,
+                            max: 10000,
+                            divisions: 40,
+                            value: state.sendBasisPoints.clamp(0, 10000).toDouble(),
+                            onChanged: (value) => setDialogState(
+                              () => state = state.copyWith(
+                                sendBasisPoints: value.round(),
+                                updateSend: true,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   // What the chosen group DOES, editable where it is chosen. The CLI
                   // could already set a room after the group existed; without this the
                   // GUI could make a group and then never change what it sounds like.

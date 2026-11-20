@@ -1008,6 +1008,182 @@ fn a_bus_groups_tracks_and_refuses_to_vanish_while_one_still_feeds_it() {
     assert_eq!(empty["bus_count"], serde_json::json!(0));
 }
 
+/// A send is a share of the track's signal, and it is written and read back.
+///
+/// Before this, a track was in a group or out of it: "a little of this voice into
+/// the room" had no spelling. The number is a share in basis points, and a track
+/// that joins a group without naming one is fully in — otherwise the group would
+/// hear nothing and the mix would silently lose a track.
+#[test]
+fn a_send_is_a_share_of_the_tracks_signal_and_defaults_to_all_of_it() {
+    let directory = AuditScratch::new("bus-send");
+    let path = directory.0.join("send.orproj");
+    json(&[
+        "project",
+        "create",
+        "--file",
+        path.to_str().unwrap(),
+        "--name",
+        "Send",
+        "--json",
+    ]);
+    let track = json(&[
+        "timeline",
+        "add-track",
+        "--project",
+        path.to_str().unwrap(),
+        "--kind",
+        "audio",
+        "--json",
+    ]);
+    let track_id = track["command"]["change_set"]["changes"][0]["track_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let bus = json(&[
+        "timeline",
+        "add-bus",
+        "--project",
+        path.to_str().unwrap(),
+        "--name",
+        "Room",
+        "--json",
+    ]);
+    let bus_id = bus["command"]["change_set"]["changes"][0]["after"][0]["id"]
+        .as_str()
+        .expect("a bus id")
+        .to_owned();
+
+    // Joining a group with no `--send` is a FULL send: a group hearing nothing is
+    // never what a person meant by routing a track into it.
+    json(&[
+        "timeline",
+        "set-track-state",
+        "--project",
+        path.to_str().unwrap(),
+        "--track",
+        &track_id,
+        "--locked",
+        "false",
+        "--visible",
+        "true",
+        "--muted",
+        "false",
+        "--solo",
+        "false",
+        "--bus",
+        &bus_id,
+        "--json",
+    ]);
+    let joined = json(&[
+        "timeline",
+        "tracks",
+        "--project",
+        path.to_str().unwrap(),
+        "--json",
+    ]);
+    let state = &joined["timeline_tracks_v2"][0]["state"];
+    assert_eq!(state["bus"], serde_json::json!(bus_id));
+    assert_eq!(
+        state["send_basis_points"],
+        serde_json::json!(10_000),
+        "a track joining a group is fully in it: {joined}"
+    );
+
+    // A named share is written, and it survives an unrelated write — a fader move
+    // must not quietly restore the send to full.
+    json(&[
+        "timeline",
+        "set-track-state",
+        "--project",
+        path.to_str().unwrap(),
+        "--track",
+        &track_id,
+        "--locked",
+        "false",
+        "--visible",
+        "true",
+        "--muted",
+        "false",
+        "--solo",
+        "false",
+        "--bus",
+        &bus_id,
+        "--send",
+        "2500",
+        "--json",
+    ]);
+    json(&[
+        "timeline",
+        "set-track-state",
+        "--project",
+        path.to_str().unwrap(),
+        "--track",
+        &track_id,
+        "--locked",
+        "false",
+        "--visible",
+        "true",
+        "--muted",
+        "false",
+        "--solo",
+        "false",
+        "--gain",
+        "-300",
+        "--json",
+    ]);
+    let sent = json(&[
+        "timeline",
+        "tracks",
+        "--project",
+        path.to_str().unwrap(),
+        "--json",
+    ]);
+    let state = &sent["timeline_tracks_v2"][0]["state"];
+    assert_eq!(state["bus"], serde_json::json!(bus_id));
+    assert_eq!(
+        state["send_basis_points"],
+        serde_json::json!(2500),
+        "the share must survive a fader move: {sent}"
+    );
+
+    // Leaving the group sends nothing, so the share goes with it.
+    json(&[
+        "timeline",
+        "set-track-state",
+        "--project",
+        path.to_str().unwrap(),
+        "--track",
+        &track_id,
+        "--locked",
+        "false",
+        "--visible",
+        "true",
+        "--muted",
+        "false",
+        "--solo",
+        "false",
+        "--bus",
+        "none",
+        "--json",
+    ]);
+    let left = json(&[
+        "timeline",
+        "tracks",
+        "--project",
+        path.to_str().unwrap(),
+        "--json",
+    ]);
+    // ABSENT, not zero: the field is omitted at zero so a project written before
+    // sends existed opens unchanged, and a reader that requires the key would be
+    // asking for a value the file is right to leave out.
+    assert_eq!(
+        left["timeline_tracks_v2"][0]["state"]["send_basis_points"],
+        Value::Null,
+        "a track on the master carries no share key: {left}"
+    );
+}
+
 /// A text track cannot feed an audio bus, and the refusal must be the bus check.
 ///
 /// A caption track has no audio stream, so a bus it fed would process silence for

@@ -21,18 +21,20 @@ final _project = ProjectReadModel(
   descriptorPath: '/tmp/project-a.orproj',
 );
 
-ProjectTimelineTrack _track({String? bus}) => ProjectTimelineTrack(
-  trackId: 'track-a',
-  kind: ProjectTimelineTrackKind.audio,
-  clipCount: 2,
-  state: ProjectTimelineTrackState(
-    locked: false,
-    visible: true,
-    muted: false,
-    solo: false,
-    bus: bus,
-  ),
-);
+ProjectTimelineTrack _track({String? bus, int sendBasisPoints = 0}) =>
+    ProjectTimelineTrack(
+      trackId: 'track-a',
+      kind: ProjectTimelineTrackKind.audio,
+      clipCount: 2,
+      state: ProjectTimelineTrackState(
+        locked: false,
+        visible: true,
+        muted: false,
+        solo: false,
+        bus: bus,
+        sendBasisPoints: sendBasisPoints,
+      ),
+    );
 
 const _buses = [
   ProjectAudioBus(
@@ -102,6 +104,82 @@ void main() {
       reason:
           'an update that does not say it is writing the bus would be read as '
           '"leave the grouping alone"',
+    );
+  });
+
+  testWidgets('a share of the track can go to the group', (tester) async {
+    ProjectTimelineTrackState? written;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () => showTrackMixDialog(
+                context: context,
+                project: _project,
+                // FULLY in the group, so a drag has somewhere to go: a fixture
+                // that starts at zero share passes even when the slider writes
+                // nothing, which is how this lane was vacuous the first time.
+                track: _track(bus: 'bus-1', sendBasisPoints: 10000),
+                label: 'Dialogue',
+                buses: _buses,
+                onSetState: (_, _, state) async {
+                  written = state;
+                },
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    // A share only exists inside a group, so the control is drawn because this
+    // track already feeds one.
+    final slider = find.byKey(const ValueKey('timeline-track-mix-send'));
+    await tester.ensureVisible(slider);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('timeline-track-mix-send-label')),
+      findsOneWidget,
+      reason: 'a share with no number beside it is a slider nobody can read',
+    );
+    // Dragging towards the left of the track: the exact pixel is the framework's
+    // business, the WRITE is what this lane is about.
+    await tester.drag(slider, const Offset(-40, 0));
+    await tester.pumpAndSettle();
+    // Read the label BEFORE Apply: Apply pops the dialog, and a widget that has
+    // been popped cannot be asked what it said.
+    final shown = tester
+        .widget<Text>(find.byKey(const ValueKey('timeline-track-mix-send-label')))
+        .data!;
+    final apply = find.byKey(const ValueKey('timeline-track-mix-apply'));
+    await tester.ensureVisible(apply);
+    await tester.pumpAndSettle();
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+    expect(written, isNotNull, reason: 'Apply must write something');
+    // The number the person READ and the number that is WRITTEN must be one
+    // number. Asserting only "less than full" passed a mutant that wrote zero,
+    // because zero is also less than full.
+    expect(
+      shown,
+      'Send ${(written!.sendBasisPoints / 100).toStringAsFixed(0)}%',
+      reason: 'the share on the label must be the share that is written',
+    );
+    expect(
+      written!.sendBasisPoints,
+      inExclusiveRange(0, 10000),
+      reason: 'a drag inside the track must land between the ends, not on one',
+    );
+    expect(
+      written!.updateSend,
+      isTrue,
+      reason:
+          'an update that does not say it is writing the share would be read as '
+          '"keep the share this track has"',
     );
   });
 

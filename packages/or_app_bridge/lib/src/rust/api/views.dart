@@ -1777,6 +1777,18 @@ class ProjectTimelineTrackStateView {
   /// would watch the chip change and hear no difference.
   final bool updateBus;
 
+  /// How much of this track goes through `bus`, in basis points of its own
+  /// signal. `10_000` for a track in a group is "all of it", which is what every
+  /// project written before sends existed expects to hear.
+  final int sendBasisPoints;
+
+  /// Whether an update writes `send_basis_points`.
+  ///
+  /// The same flag rule as `update_bus`: a send left out of a write means "keep
+  /// the share this track has", and writing zero instead would silence a group
+  /// every time somebody moved a fader.
+  final bool updateSend;
+
   const ProjectTimelineTrackStateView({
     required this.locked,
     required this.visible,
@@ -1788,6 +1800,8 @@ class ProjectTimelineTrackStateView {
     required this.updateEffects,
     this.bus,
     required this.updateBus,
+    required this.sendBasisPoints,
+    required this.updateSend,
   });
 
   @override
@@ -1801,7 +1815,9 @@ class ProjectTimelineTrackStateView {
       effects.hashCode ^
       updateEffects.hashCode ^
       bus.hashCode ^
-      updateBus.hashCode;
+      updateBus.hashCode ^
+      sendBasisPoints.hashCode ^
+      updateSend.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1817,7 +1833,9 @@ class ProjectTimelineTrackStateView {
           effects == other.effects &&
           updateEffects == other.updateEffects &&
           bus == other.bus &&
-          updateBus == other.updateBus;
+          updateBus == other.updateBus &&
+          sendBasisPoints == other.sendBasisPoints &&
+          updateSend == other.updateSend;
 }
 
 class ProjectTimelineTrackView {

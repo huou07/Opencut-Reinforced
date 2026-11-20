@@ -212,6 +212,18 @@ pub struct TrackState {
     /// joins the group its track already feeds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bus: Option<BusId>,
+    /// How much of this track stays in the master instead of going through
+    /// `bus`, in basis points of the track's own signal.
+    ///
+    /// A bus with `send_basis_points: 10_000` is the old behaviour: the track
+    /// goes through the group and nothing of it reaches the master directly.
+    /// Zero would mean the opposite — the track ignores its bus — so a state
+    /// naming a bus must send something, and a state sending something must name
+    /// a bus. The middle values are the point: a voice can go through a room
+    /// while keeping its dry signal in the mix, which is the whole reason a
+    /// send exists rather than a single routing switch.
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    send_basis_points: u16,
 }
 
 impl TrackState {
@@ -225,6 +237,7 @@ impl TrackState {
         gain_millidecibels: 0,
         pan_basis_points: 0,
         bus: None,
+        send_basis_points: 0,
     };
 
     pub const fn new(locked: bool, visible: bool, muted: bool, solo: bool) -> Self {
@@ -234,6 +247,7 @@ impl TrackState {
             muted,
             solo,
             bus: None,
+            send_basis_points: 0,
             gain_millidecibels: 0,
             pan_basis_points: 0,
             effects: Vec::new(),
@@ -277,9 +291,37 @@ impl TrackState {
         self.bus
     }
 
+    /// How much of this track goes through that bus, in basis points.
+    ///
+    /// `10_000` for a track that feeds a bus therefore means "all of it", which
+    /// is what every project written before sends existed expects to hear.
+    pub const fn send_basis_points(&self) -> u16 {
+        if self.bus.is_some() {
+            if self.send_basis_points == 0 {
+                10_000
+            } else {
+                self.send_basis_points
+            }
+        } else {
+            0
+        }
+    }
+
     #[must_use]
     pub const fn with_bus(mut self, bus: Option<BusId>) -> Self {
         self.bus = bus;
+        self
+    }
+
+    /// Sets how much of this track goes through its bus.
+    ///
+    /// A send without a bus sends nothing, so a state asked for that is refused
+    /// by `is_valid` rather than silently meaning the master: the two fields
+    /// describe one routing decision and a half-written one is how a mix stops
+    /// matching what the screen says.
+    #[must_use]
+    pub const fn with_send_basis_points(mut self, send: u16) -> Self {
+        self.send_basis_points = send;
         self
     }
 
@@ -305,6 +347,13 @@ impl TrackState {
             // it would silently apply to whatever lands in that slot. The clip
             // stack refuses this and a track stack must refuse it the same way.
             && self.bypassed >> self.effects.len() == 0
+            // A send is a split of a signal that goes somewhere: it needs a bus
+            // to send to, and it cannot exceed the whole signal. Zero is refused
+            // because it reads as "all of it" everywhere else in this file and
+            // a second meaning for one number is how a mix stops matching what
+            // the screen says.
+            && (self.bus.is_none() || self.send_basis_points <= 10_000)
+            && (self.bus.is_some() || self.send_basis_points == 0)
     }
 
     pub const fn locked(&self) -> bool {
@@ -539,6 +588,10 @@ const fn audio_bus_stages_are_default(stages: &AudioBusStages) -> bool {
 }
 
 const fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
+
+const fn is_zero_u16(value: &u16) -> bool {
     *value == 0
 }
 

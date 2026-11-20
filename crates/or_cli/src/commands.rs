@@ -5577,6 +5577,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--saturation",
                     "--blur-radius",
                     "--bus",
+                    "--send",
                 ],
                 // The effect stack flags: naming a track's grade must not require
                 // rewriting the whole state, and clearing it must be one word.
@@ -5651,7 +5652,22 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 optional_i16(&options, "--pan", json)?.unwrap_or(0),
             )
             .with_effects(effects, bypassed)
-            .with_bus(bus);
+            .with_bus(bus)
+            // The send defaults to what the track already had, and to a FULL send
+            // when the track is joining a bus in this same call: a track routed
+            // into a group is normally all the way in, and 0 would mean the group
+            // hears nothing.
+            .with_send_basis_points(
+                optional_u16(&options, "--send", json)?.unwrap_or_else(|| {
+                    if bus.is_none() {
+                        0
+                    } else if existing.bus() == bus {
+                        existing.send_basis_points()
+                    } else {
+                        10_000
+                    }
+                }),
+            );
             let result = timeline_mutation(
                 &path,
                 attached,

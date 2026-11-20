@@ -1347,6 +1347,8 @@ class RustProjectGateway implements ProjectGateway {
         updateEffects: state.updateEffects,
         bus: state.bus,
         updateBus: state.updateBus,
+        sendBasisPoints: state.sendBasisPoints,
+        updateSend: state.updateSend,
       ),
     ),
   );

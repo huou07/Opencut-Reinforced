@@ -2337,6 +2337,8 @@ fn timeline_track_view(track: &TimelineTrackSummaryV2) -> ProjectTimelineTrackVi
             update_effects: false,
             bus: track.state.bus().map(|bus| bus.to_string()),
             update_bus: false,
+            send_basis_points: track.state.send_basis_points(),
+            update_send: false,
         },
         clip_count: u64::try_from(track.clip_count).expect("bounded count fits in u64"),
     }

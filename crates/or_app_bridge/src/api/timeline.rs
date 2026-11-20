@@ -145,10 +145,22 @@ impl ProjectHostHandle {
         } else {
             current.bus()
         };
+        // A send without a bus sends nothing, so the share is derived from the
+        // routing this write produced rather than from the view alone: a track
+        // that moved back to the master must not keep a share it can no longer
+        // express, and a track that joined a group without naming a share is
+        // fully in it.
+        let send = match (bus, state.update_send) {
+            (None, _) => 0,
+            (Some(_), true) => state.send_basis_points,
+            (Some(_), false) if current.bus() == bus => current.send_basis_points(),
+            (Some(_), false) => 10_000,
+        };
         let state = TrackState::new(state.locked, state.visible, state.muted, state.solo)
             .with_mix(state.gain_millidecibels, state.pan_basis_points)
             .with_effects(effects, bypassed)
-            .with_bus(bus);
+            .with_bus(bus)
+            .with_send_basis_points(send);
         self.timeline_command(
             project_id,
             project_instance_id,

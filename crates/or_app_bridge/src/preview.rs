@@ -3665,6 +3665,9 @@ mod desktop {
         /// Carried on the clip because the mixer works clip by clip: it needs to
         /// know where each contribution goes before it knows the block's sum.
         bus: Option<or_core::BusId>,
+        /// How much of the track's signal goes through that bus, in basis points.
+        /// `10 000` is the whole track; the rest stays in the master.
+        bus_send_basis_points: u16,
     }
 
     /// The named channels a programme mixes through.
@@ -3689,6 +3692,11 @@ mod desktop {
         /// 10 dB must read 10 dB lower than the tracks that feed it, and a
         /// group's room must not be metered as if the clips still carried it.
         levels: HashMap<or_core::BusId, Levels>,
+        /// One buffer for a clip whose track sends only PART of its signal to a
+        /// bus. Reused across clips and blocks rather than allocated per clip,
+        /// because a five-hundred-clip project would otherwise allocate five
+        /// hundred of them.
+        send_scratch: Vec<f32>,
     }
 
     impl BusMixer {
@@ -3698,6 +3706,7 @@ mod desktop {
                 states: HashMap::new(),
                 scratch: HashMap::new(),
                 levels: HashMap::new(),
+                send_scratch: Vec::new(),
             }
         }
 
@@ -3719,24 +3728,53 @@ mod desktop {
             }
         }
 
-        /// The buffer a clip's samples belong in.
+        /// Mixes one clip's contribution, routing it where its track sends it.
         ///
         /// A clip feeding no bus gets the output itself, so the common case pays
         /// no extra copy. A clip naming a bus the programme does not hold also
         /// falls back to the output rather than vanishing: silence would be a
         /// worse answer than a slightly wrong mix, and validation refuses the
         /// state anyway.
-        fn destination<'a>(
-            &'a mut self,
+        ///
+        /// A track with a PARTIAL send needs both halves, so its samples land in a
+        /// third buffer, are mixed once, and are then folded twice: `send` of the
+        /// signal into the bus and the rest into the master. Mixing straight into
+        /// the bus and subtracting afterwards would be wrong for anything
+        /// non-linear, and the clip chain is not linear — a gate, a compressor and
+        /// a limiter all depend on the level they are fed.
+        fn mix_into<T>(
+            &mut self,
             bus: Option<or_core::BusId>,
-            output: &'a mut [f32],
-        ) -> &'a mut [f32] {
-            match bus {
-                Some(id) if self.scratch.contains_key(&id) => {
-                    self.scratch.get_mut(&id).expect("checked above")
-                }
-                _ => output,
+            send_basis_points: u16,
+            output: &mut [f32],
+            mix: impl FnOnce(&mut [f32]) -> Result<T, String>,
+        ) -> Result<T, String> {
+            let Some(id) = bus.filter(|id| self.scratch.contains_key(id)) else {
+                return mix(output);
+            };
+            let send = send_basis_points.min(10_000);
+            if send >= 10_000 {
+                let buffer = self.scratch.get_mut(&id).expect("checked above");
+                return mix(buffer);
             }
+            let mut scratch = std::mem::take(&mut self.send_scratch);
+            scratch.clear();
+            scratch.resize(output.len(), 0.0);
+            let result = mix(&mut scratch);
+            if let Ok(()) = result.as_ref().map(|_| ()) {
+                let wet = f32::from(send) / 10_000.0;
+                let dry = 1.0 - wet;
+                for (destination, sample) in output.iter_mut().zip(scratch.iter()) {
+                    *destination += sample * dry;
+                }
+                let buffer = self.scratch.get_mut(&id).expect("checked above");
+                for (destination, sample) in buffer.iter_mut().zip(scratch.iter()) {
+                    *destination += sample * wet;
+                }
+            }
+            scratch.clear();
+            self.send_scratch = scratch;
+            result
         }
 
         /// Runs every bus that received something and folds it into the mix.
@@ -4019,7 +4057,7 @@ mod desktop {
             for clip in std::mem::take(&mut track_clips[index]) {
                 add_clip(
                     track.track_id,
-                    track.state.bus(),
+                    (track.state.bus(), track.state.send_basis_points()),
                     (
                         track.state.gain_millidecibels(),
                         track.state.pan_basis_points(),
@@ -4117,7 +4155,7 @@ mod desktop {
     #[allow(clippy::too_many_arguments)]
     fn add_clip(
         track_id: or_core::TrackId,
-        bus: Option<or_core::BusId>,
+        routing: (Option<or_core::BusId>, u16),
         track_mix: (i32, i16),
         content_end: &mut Option<RationalTime>,
         video_clips: &mut Vec<VideoClip>,
@@ -4172,7 +4210,8 @@ mod desktop {
                     track_gain_millidecibels: track_mix.0,
                     track_pan_basis_points: track_mix.1,
                     track_id,
-                    bus,
+                    bus: routing.0,
+                    bus_send_basis_points: routing.1,
                 });
             }
             return Ok(());
@@ -4242,7 +4281,8 @@ mod desktop {
                         track_gain_millidecibels: track_mix.0,
                         track_pan_basis_points: track_mix.1,
                         track_id,
-                        bus,
+                        bus: routing.0,
+                        bus_send_basis_points: routing.1,
                     });
                 }
             }
@@ -4317,7 +4357,8 @@ mod desktop {
                     track_gain_millidecibels: track_mix.0,
                     track_pan_basis_points: track_mix.1,
                     track_id,
-                    bus,
+                    bus: routing.0,
+                    bus_send_basis_points: routing.1,
                 });
             }
             _ => {
@@ -5483,9 +5524,16 @@ mod desktop {
                 }
                 // A clip feeding a bus writes into that bus's buffer rather than
                 // into the mix, so the bus's room can hear the whole block.
-                let target = buses.destination(clip.bus, output);
                 let levels =
-                    mix_audio_samples(target, clip, block_start, chunk.timestamp, &chunk.samples)?;
+                    buses.mix_into(clip.bus, clip.bus_send_basis_points, output, |target| {
+                        mix_audio_samples(
+                            target,
+                            clip,
+                            block_start,
+                            chunk.timestamp,
+                            &chunk.samples,
+                        )
+                    })?;
                 merge_track_level(track_levels, clip.track_id, levels);
             }
         }
@@ -6396,14 +6444,21 @@ mod desktop {
                         queue.try_pop_current().map_err(|error| error.to_string())?
                     {
                         if !cancellation.is_cancelled() {
-                            let target = buses.destination(clip.bus, output);
-                            match mix_audio_chunk(
-                                target,
-                                clip,
-                                gates,
-                                block_start,
-                                item.into_value(),
-                            ) {
+                            let mixed = buses.mix_into(
+                                clip.bus,
+                                clip.bus_send_basis_points,
+                                output,
+                                |target| {
+                                    mix_audio_chunk(
+                                        target,
+                                        clip,
+                                        gates,
+                                        block_start,
+                                        item.into_value(),
+                                    )
+                                },
+                            );
+                            match mixed {
                                 Ok(levels) => {
                                     merge_track_level(track_levels, clip.track_id, levels);
                                 }
@@ -6877,6 +6932,7 @@ mod desktop {
                 track_pan_basis_points: 0,
                 track_id: or_core::TrackId::generate(),
                 bus: None,
+                bus_send_basis_points: 10_000,
             };
             let source_samples = (0..8)
                 .flat_map(|sample| [sample as f32, sample as f32])
@@ -6904,6 +6960,7 @@ mod desktop {
                 track_pan_basis_points: 0,
                 track_id: or_core::TrackId::generate(),
                 bus: None,
+                bus_send_basis_points: 10_000,
             };
             let slow_source_samples = (0..4)
                 .flat_map(|sample| [sample as f32, sample as f32])
@@ -6946,6 +7003,7 @@ mod desktop {
                 track_pan_basis_points: 0,
                 track_id: or_core::TrackId::generate(),
                 bus: None,
+                bus_send_basis_points: 10_000,
             };
             let frames = AUDIO_SAMPLE_RATE as usize;
             let mut burst = vec![0.0_f32; frames * 2];
@@ -7091,6 +7149,7 @@ mod desktop {
                 track_pan_basis_points: 0,
                 track_id: or_core::TrackId::generate(),
                 bus: None,
+                bus_send_basis_points: 10_000,
             };
             let key = ProgramKey {
                 project_id: or_core::ProjectId::generate(),
@@ -7247,6 +7306,7 @@ mod desktop {
                 track_pan_basis_points: 0,
                 track_id: or_core::TrackId::generate(),
                 bus: None,
+                bus_send_basis_points: 10_000,
             };
             let program = Arc::new(PreviewProgram {
                 canvas: None,
@@ -7361,6 +7421,7 @@ mod desktop {
                 track_pan_basis_points: 0,
                 track_id: or_core::TrackId::generate(),
                 bus: None,
+                bus_send_basis_points: 10_000,
             };
             let source_samples = (0..8)
                 .flat_map(|sample| [sample as f32, sample as f32])
@@ -7508,6 +7569,7 @@ mod desktop {
                     track_pan_basis_points: 0,
                     track_id: or_core::TrackId::generate(),
                     bus,
+                    bus_send_basis_points: 10_000,
                 };
                 let cached = CachedAudioClip {
                     chunks: vec![CachedAudioChunk {
@@ -7566,6 +7628,119 @@ mod desktop {
             );
         }
 
+        /// A partial send keeps the dry signal and adds the room under it.
+        ///
+        /// Without a send a track is in the group or out of it, so "a little of
+        /// this voice into the room" cannot be asked for. The measurement is the
+        /// DRY peak: a half send must leave half the original in the mix, which is
+        /// what a person hears as "still there, with some room on it".
+        #[test]
+        fn a_partial_send_keeps_the_dry_signal_under_the_room() {
+            let frames = (AUDIO_SAMPLE_RATE / 2) as usize;
+            let bus_id = or_core::BusId::generate();
+            let room = or_core::ReverbSettings {
+                decay_milliseconds: 900,
+                mix_hundredths: 3_000,
+                size_hundredths: 5_000,
+                damping_hundredths: 4_000,
+            };
+            let bus = or_core::AudioBus::new(
+                bus_id,
+                "room".to_owned(),
+                or_core::AudioBusStages {
+                    reverb: Some(room),
+                    ..or_core::AudioBusStages::default()
+                },
+                0,
+                0,
+            );
+            let run = |send: u16| -> (f64, f64) {
+                let mut samples = vec![0.0_f32; frames * 2];
+                // A SHORT burst, then silence: what is left at the end of the
+                // block is the room's tail and nothing else. A burst that filled
+                // the block would make "the tail" another name for "the signal",
+                // and the lane would compare the room against itself.
+                for frame in 0..(AUDIO_SAMPLE_RATE as usize / 20) {
+                    let value = if frame % 2 == 0 { 0.5 } else { -0.5 };
+                    samples[frame * 2] = value;
+                    samples[frame * 2 + 1] = value;
+                }
+                let clip = AudioClip {
+                    id: "sent".to_owned(),
+                    source: MediaSourceRef::local_file("file:///tmp/sent.wav").unwrap(),
+                    timeline_start: RationalTime::ZERO,
+                    source_start: RationalTime::ZERO,
+                    duration: audio_time_for_frames(frames as u64).unwrap(),
+                    playback_rate: RationalRate::new(1, 1).unwrap(),
+                    settings: AudioSettings::DEFAULT,
+                    track_gain_millidecibels: 0,
+                    track_pan_basis_points: 0,
+                    track_id: or_core::TrackId::generate(),
+                    bus: Some(bus_id),
+                    bus_send_basis_points: send,
+                };
+                let cached = CachedAudioClip {
+                    chunks: vec![CachedAudioChunk {
+                        timestamp: RationalTime::ZERO,
+                        end: audio_time_for_frames(frames as u64).unwrap(),
+                        samples,
+                    }],
+                };
+                let mut output = vec![0.0_f32; frames * 2];
+                let mut levels = std::collections::HashMap::new();
+                let mut mixer = BusMixer::new(vec![bus.clone()]);
+                mix_audio_window_cached_bussed(
+                    &mut output,
+                    std::slice::from_ref(&clip),
+                    std::slice::from_ref(&cached),
+                    RationalTime::ZERO,
+                    &mut levels,
+                    &mut mixer,
+                )
+                .unwrap();
+                // Two numbers, because the claim has two halves: the dry signal
+                // stays in the mix, and the ROOM gets less of it. A room with a
+                // 30 % mix returns most of what it is given, so total energy is
+                // nearly the same either way — the tail is where the difference
+                // lives.
+                let body = output[..(frames * 2 / 4)]
+                    .iter()
+                    .map(|sample| f64::from(*sample) * f64::from(*sample))
+                    .sum::<f64>()
+                    .sqrt();
+                // An AMPLITUDE, not an energy: the square root makes the two
+                // sends comparable as levels, which is how a person hears the
+                // difference between half and all of something.
+                let tail = output[output.len() - (output.len() / 10)..]
+                    .iter()
+                    .map(|sample| f64::from(*sample) * f64::from(*sample))
+                    .sum::<f64>()
+                    .sqrt();
+                (body, tail)
+            };
+            let (full_body, full_tail) = run(10_000);
+            let (half_body, half_tail) = run(5_000);
+            assert!(
+                full_tail > 0.0 && half_tail > 0.0,
+                "both sends must leave a tail, or the room is not being measured"
+            );
+            // Half the amplitude into a linear room is half the tail's amplitude.
+            // The dry signal is added back on top, so the body barely moves —
+            // which is the point of a send rather than a routing switch.
+            let tail_ratio = half_tail / full_tail;
+            assert!(
+                (0.35..0.65).contains(&tail_ratio),
+                "a half send must put half the room in the mix, got {tail_ratio} \
+                 ({half_tail} against {full_tail})"
+            );
+            let body_ratio = half_body / full_body;
+            assert!(
+                (0.75..1.35).contains(&body_ratio),
+                "a half send must keep the dry signal roughly where it was, got {body_ratio} \
+                 ({half_body} against {full_body})"
+            );
+        }
+
         /// A bus's meter reads what the GROUP contributes, not what its tracks sent.
         ///
         /// The two values are different on purpose: the bus owns a fader and a
@@ -7595,6 +7770,7 @@ mod desktop {
                     track_pan_basis_points: 0,
                     track_id: or_core::TrackId::generate(),
                     bus,
+                    bus_send_basis_points: 10_000,
                 };
                 let cached = CachedAudioClip {
                     chunks: vec![CachedAudioChunk {
@@ -7699,6 +7875,7 @@ mod desktop {
                     track_pan_basis_points: 0,
                     track_id: or_core::TrackId::generate(),
                     bus: None,
+                    bus_send_basis_points: 10_000,
                 };
                 let frames = audio_frames_ceil(duration).unwrap() as usize;
                 let cached = CachedAudioClip {
@@ -7887,6 +8064,7 @@ mod desktop {
                         track_pan_basis_points: 0,
                         track_id,
                         bus: None,
+                        bus_send_basis_points: 10_000,
                     },
                     CachedAudioClip {
                         chunks: vec![CachedAudioChunk {
@@ -8230,6 +8408,7 @@ mod desktop {
                 track_pan_basis_points: 0,
                 track_id,
                 bus: None,
+                bus_send_basis_points: 10_000,
             };
             let cached = CachedAudioClip {
                 chunks: vec![CachedAudioChunk {
@@ -8292,6 +8471,7 @@ mod desktop {
                     track_pan_basis_points: 0,
                     track_id,
                     bus: None,
+                    bus_send_basis_points: 10_000,
                 };
                 let cached = CachedAudioClip {
                     chunks: vec![CachedAudioChunk {
@@ -8354,6 +8534,7 @@ mod desktop {
                 track_pan_basis_points: 0,
                 track_id,
                 bus: None,
+                bus_send_basis_points: 10_000,
             };
             let meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>> =
                 Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
@@ -8410,6 +8591,7 @@ mod desktop {
                     track_pan_basis_points: pan_basis_points,
                     track_id: or_core::TrackId::generate(),
                     bus: None,
+                    bus_send_basis_points: 10_000,
                 };
                 let cached = CachedAudioClip {
                     chunks: vec![CachedAudioChunk {
@@ -8506,6 +8688,7 @@ mod desktop {
                 track_pan_basis_points: 0,
                 track_id: or_core::TrackId::generate(),
                 bus: None,
+                bus_send_basis_points: 10_000,
             };
             let samples = (0..4)
                 .flat_map(|sample| [0.25 + sample as f32, 0.25 + sample as f32])
@@ -8590,6 +8773,7 @@ mod desktop {
                 track_pan_basis_points: 0,
                 track_id: or_core::TrackId::generate(),
                 bus: None,
+                bus_send_basis_points: 10_000,
             };
             let key = ProgramKey {
                 project_id: ProjectId::generate(),
@@ -8649,6 +8833,7 @@ mod desktop {
                 track_pan_basis_points: 0,
                 track_id: or_core::TrackId::generate(),
                 bus: None,
+                bus_send_basis_points: 10_000,
             };
             let first = (0..4)
                 .flat_map(|sample| [sample as f32, sample as f32])

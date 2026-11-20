@@ -565,6 +565,16 @@ pub struct ProjectTimelineTrackStateView {
     /// choosing Master in the mixer would answer "kept what was there" and a person
     /// would watch the chip change and hear no difference.
     pub update_bus: bool,
+    /// How much of this track goes through `bus`, in basis points of its own
+    /// signal. `10_000` for a track in a group is "all of it", which is what every
+    /// project written before sends existed expects to hear.
+    pub send_basis_points: u16,
+    /// Whether an update writes `send_basis_points`.
+    ///
+    /// The same flag rule as `update_bus`: a send left out of a write means "keep
+    /// the share this track has", and writing zero instead would silence a group
+    /// every time somebody moved a fader.
+    pub update_send: bool,
 }
 
 /// The answer to a group being created.

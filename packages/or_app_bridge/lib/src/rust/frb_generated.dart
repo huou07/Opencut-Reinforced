@@ -10217,8 +10217,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 12)
+      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
     return ProjectTimelineTrackStateView(
       locked: dco_decode_bool(arr[0]),
       visible: dco_decode_bool(arr[1]),
@@ -10230,6 +10230,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       updateEffects: dco_decode_bool(arr[7]),
       bus: dco_decode_opt_String(arr[8]),
       updateBus: dco_decode_bool(arr[9]),
+      sendBasisPoints: dco_decode_u_16(arr[10]),
+      updateSend: dco_decode_bool(arr[11]),
     );
   }
 
@@ -13549,6 +13551,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_updateEffects = sse_decode_bool(deserializer);
     var var_bus = sse_decode_opt_String(deserializer);
     var var_updateBus = sse_decode_bool(deserializer);
+    var var_sendBasisPoints = sse_decode_u_16(deserializer);
+    var var_updateSend = sse_decode_bool(deserializer);
     return ProjectTimelineTrackStateView(
       locked: var_locked,
       visible: var_visible,
@@ -13560,6 +13564,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       updateEffects: var_updateEffects,
       bus: var_bus,
       updateBus: var_updateBus,
+      sendBasisPoints: var_sendBasisPoints,
+      updateSend: var_updateSend,
     );
   }
 
@@ -16519,6 +16525,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.updateEffects, serializer);
     sse_encode_opt_String(self.bus, serializer);
     sse_encode_bool(self.updateBus, serializer);
+    sse_encode_u_16(self.sendBasisPoints, serializer);
+    sse_encode_bool(self.updateSend, serializer);
   }
 
   @protected
