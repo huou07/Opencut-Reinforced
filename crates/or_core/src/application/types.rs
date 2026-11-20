@@ -1530,6 +1530,14 @@ pub enum ProjectChange {
     TimelineClipDeletedFromGroup {
         tracks: Vec<TimelineTrackClipsChange>,
     },
+    /// One trim reached a clip that belongs to a link group.
+    ///
+    /// Carries every track holding a member because a link says the clips are one
+    /// take: shortening only the picture leaves its sound running past it. One
+    /// change means one undo puts every member back.
+    TimelineClipsLinkedTrimmed {
+        tracks: Vec<TimelineTrackClipsChange>,
+    },
     /// The same gesture with the gap closed on the clip's own track.
     ///
     /// A separate kind rather than a flag on the one above, because the two are
@@ -2006,7 +2014,8 @@ impl ChangeSet {
             ProjectChange::TimelineClipsLinkChanged { tracks }
             | ProjectChange::TimelineClipsLinkedMoved { tracks }
             | ProjectChange::TimelineClipDeletedFromGroup { tracks }
-            | ProjectChange::TimelineClipRippleDeletedFromGroup { tracks } => {
+            | ProjectChange::TimelineClipRippleDeletedFromGroup { tracks }
+            | ProjectChange::TimelineClipsLinkedTrimmed { tracks } => {
                 // Each track is checked as a WHOLE before any of it is
                 // staged: a linked move either lands on every track or on none,
                 // and a half-staged gesture would leave a picture beside the
@@ -2443,6 +2452,13 @@ pub enum OperationErrorCode {
     /// track feeding one that is gone.
     TimelineBusNotFound,
     TimelineBusInUse,
+    /// A ripple trim was asked for while the clip belongs to a link group.
+    ///
+    /// Refused rather than approximated: closing the gap shifts every later clip
+    /// on the clip's track, and each member of the group sits on a track whose
+    /// neighbours are different, so the gesture would move clips the person never
+    /// selected.
+    TimelineLinkedRippleUnsupported,
     TimelineTrackNotEmpty,
     TimelineTrackLocked,
     TimelineClipIdAlreadyExists,
@@ -2525,6 +2541,9 @@ impl fmt::Display for OperationError {
             OperationErrorCode::TimelineTrackNotFound => "timeline track was not found",
             OperationErrorCode::TimelineBusNotFound => "audio bus was not found",
             OperationErrorCode::TimelineBusInUse => "audio bus is still fed by one or more tracks",
+            OperationErrorCode::TimelineLinkedRippleUnsupported => {
+                "a linked clip cannot be ripple trimmed"
+            }
             OperationErrorCode::TimelineTrackNotEmpty => {
                 "timeline track must be empty before it can be removed"
             }

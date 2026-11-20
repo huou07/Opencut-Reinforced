@@ -440,3 +440,189 @@ fn undoing_a_group_delete_puts_the_group_back_with_one_press() {
     );
     assert_eq!(clip_spans(&session, &video).len(), 1);
 }
+
+#[test]
+fn trimming_one_member_shortens_the_other_to_the_same_edge() {
+    let (mut session, video, audio) = paired_session("link-trim");
+    execute(
+        &mut session,
+        "timeline.clips.link",
+        json!({ "clip_ids": [CLIP_A, CLIP_B] }),
+    )
+    .unwrap();
+
+    // The gesture: drag the picture's end to two seconds. A link says these two
+    // clips are one take, so leaving the sound at four seconds would desync the
+    // very pair the link exists to keep together.
+    execute(
+        &mut session,
+        "timeline.clip.trim",
+        json!({ "clip_id": CLIP_A, "edge": "end", "timeline_time": { "numerator": 2, "denominator": 1 } }),
+    )
+    .unwrap();
+
+    let picture = clip_spans(&session, &video);
+    let sound = clip_spans(&session, &audio);
+    assert_eq!(picture[0].1, RationalTime::ZERO);
+    assert_eq!(picture[0].2, RationalTime::new(2, 1).expect("a valid time"));
+    assert_eq!(
+        sound[0].2,
+        RationalTime::new(2, 1).expect("a valid time"),
+        "the sound must be trimmed to the same end, not left running past it"
+    );
+}
+
+#[test]
+fn undoing_a_linked_trim_restores_every_member_in_one_press() {
+    let (mut session, video, audio) = paired_session("undo-linked-trim");
+    execute(
+        &mut session,
+        "timeline.clips.link",
+        json!({ "clip_ids": [CLIP_A, CLIP_B] }),
+    )
+    .unwrap();
+    execute(
+        &mut session,
+        "timeline.clip.trim",
+        json!({ "clip_id": CLIP_A, "edge": "end", "timeline_time": { "numerator": 3, "denominator": 1 } }),
+    )
+    .unwrap();
+    assert_eq!(
+        clip_spans(&session, &audio)[0].2,
+        RationalTime::new(3, 1).expect("a valid time")
+    );
+    execute(&mut session, "history.undo", json!({})).unwrap();
+    assert_eq!(
+        clip_spans(&session, &video)[0].2,
+        RationalTime::new(4, 1).expect("a valid time"),
+        "one press must put the picture back"
+    );
+    assert_eq!(
+        clip_spans(&session, &audio)[0].2,
+        RationalTime::new(4, 1).expect("a valid time"),
+        "and the sound with it, or undo would leave the pair desynced"
+    );
+}
+
+#[test]
+fn a_linked_trim_lands_on_the_edge_whatever_the_members_started_at() {
+    let (mut session, video, audio) = paired_session("link-trim-absolute");
+    // One member starts a frame late, which is legal for a link: the group claims
+    // they belong together, not that they begin together.
+    execute(
+        &mut session,
+        "timeline.clip.move",
+        json!({ "clip_id": CLIP_B, "track_id": TRACK_B, "timeline_start": { "numerator": 1, "denominator": 30 } }),
+    )
+    .unwrap();
+    execute(
+        &mut session,
+        "timeline.clips.link",
+        json!({ "clip_ids": [CLIP_A, CLIP_B] }),
+    )
+    .unwrap();
+    execute(
+        &mut session,
+        "timeline.clip.trim",
+        json!({ "clip_id": CLIP_A, "edge": "end", "timeline_time": { "numerator": 2, "denominator": 1 } }),
+    )
+    .unwrap();
+    // An ABSOLUTE edge, not a delta: a member that started late must end on the
+    // same frame, or the pair keeps its one-frame offset forever.
+    let picture = clip_spans(&session, &video);
+    let sound = clip_spans(&session, &audio);
+    let end = |(_, start, duration): (String, RationalTime, RationalTime)| {
+        start.checked_add(duration).expect("an end")
+    };
+    assert_eq!(
+        end(picture[0].clone()),
+        RationalTime::new(2, 1).expect("a valid time")
+    );
+    assert_eq!(
+        end(sound[0].clone()),
+        RationalTime::new(2, 1).expect("a valid time"),
+        "a trim names an edge time, so every member must reach it, even one that started late"
+    );
+}
+
+#[test]
+fn a_linked_trim_reaching_a_locked_track_is_refused_rather_than_half_applied() {
+    let (mut session, video, _audio) = paired_session("link-trim-locked");
+    execute(
+        &mut session,
+        "timeline.clips.link",
+        json!({ "clip_ids": [CLIP_A, CLIP_B] }),
+    )
+    .unwrap();
+    execute(
+        &mut session,
+        "timeline.track.set_state",
+        json!({
+            "track_id": TRACK_B,
+            "state": { "locked": true, "visible": true, "muted": false, "solo": false },
+        }),
+    )
+    .unwrap();
+    let refused = execute(
+        &mut session,
+        "timeline.clip.trim",
+        json!({ "clip_id": CLIP_A, "edge": "end", "timeline_time": { "numerator": 2, "denominator": 1 } }),
+    )
+    .expect_err("a group reaching a locked track cannot be edited");
+    assert_eq!(refused.code, OperationErrorCode::TimelineTrackLocked);
+    assert_eq!(
+        clip_spans(&session, &video)[0].2,
+        RationalTime::new(4, 1).expect("a valid time"),
+        "the picture must be untouched when its sound could not move"
+    );
+}
+
+#[test]
+fn a_ripple_trim_of_a_linked_clip_is_refused_rather_than_moving_other_peoples_clips() {
+    let (mut session, video, _audio) = paired_session("link-trim-ripple");
+    execute(
+        &mut session,
+        "timeline.clips.link",
+        json!({ "clip_ids": [CLIP_A, CLIP_B] }),
+    )
+    .unwrap();
+    let refused = execute(
+        &mut session,
+        "timeline.clip.trim",
+        json!({
+            "clip_id": CLIP_A,
+            "edge": "end",
+            "timeline_time": { "numerator": 2, "denominator": 1 },
+            "ripple": true,
+        }),
+    )
+    .expect_err("closing the gap on every member's track is not one gesture");
+    assert_eq!(
+        refused.code,
+        OperationErrorCode::TimelineLinkedRippleUnsupported
+    );
+    assert_eq!(
+        clip_spans(&session, &video)[0].2,
+        RationalTime::new(4, 1).expect("a valid time")
+    );
+}
+
+#[test]
+fn an_unlinked_clip_still_trims_alone() {
+    let (mut session, video, audio) = paired_session("trim-alone");
+    execute(
+        &mut session,
+        "timeline.clip.trim",
+        json!({ "clip_id": CLIP_A, "edge": "end", "timeline_time": { "numerator": 2, "denominator": 1 } }),
+    )
+    .unwrap();
+    assert_eq!(
+        clip_spans(&session, &video)[0].2,
+        RationalTime::new(2, 1).expect("a valid time")
+    );
+    assert_eq!(
+        clip_spans(&session, &audio)[0].2,
+        RationalTime::new(4, 1).expect("a valid time"),
+        "an unlinked clip's neighbour must not move"
+    );
+}

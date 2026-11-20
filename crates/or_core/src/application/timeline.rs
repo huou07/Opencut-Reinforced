@@ -999,6 +999,17 @@ impl ProjectSession {
             }
         };
 
+        if let Some(link) = before.link {
+            return self.apply_linked_clip_trim(
+                link,
+                track_index,
+                index,
+                &after,
+                arguments.edge,
+                arguments.ripple,
+            );
+        }
+
         if arguments.ripple {
             if arguments.edge != TimelineTrimEdge::End {
                 return Err(OperationError::new(OperationErrorCode::InvalidArguments));
@@ -1798,6 +1809,109 @@ impl ProjectSession {
         for (member_index, clips) in indices.into_iter().zip(domains) {
             self.project.replace_timeline_track_clips_for_command(
                 member_index,
+                clips,
+                after_revision,
+            );
+        }
+        self.history.undo.push(history_entry);
+        self.history.redo.clear();
+        Ok(change_set)
+    }
+
+    /// Trims every clip that carries `link` to the SAME edge time.
+    ///
+    /// A link says the clips belong to one take, so a trim that shortened only the
+    /// picture would leave the sound running past it — the desync the link exists
+    /// to prevent, arriving through the one gesture that never went through the
+    /// link. The rule is absolute rather than a delta: the edge lands at the time
+    /// the caller asked for, because two members starting a frame apart would
+    /// otherwise keep that frame forever.
+    ///
+    /// A member that cannot reach that time is refused as a whole (its source may
+    /// be too short to extend, or the result may collide with a neighbour), which
+    /// is the same all-or-nothing rule the linked move follows.
+    ///
+    /// A ripple trim is refused while the clip is linked: closing the gap means
+    /// shifting every later clip on EVERY member's track, and the members' tracks
+    /// hold different neighbours, so the gesture would move clips nobody selected.
+    fn apply_linked_clip_trim(
+        &mut self,
+        link: crate::LinkId,
+        from_track_index: usize,
+        from_index: usize,
+        moved: &TimelineClipState,
+        edge: TimelineTrimEdge,
+        ripple: bool,
+    ) -> Result<ChangeSet, OperationError> {
+        if ripple {
+            return Err(OperationError::new(
+                OperationErrorCode::TimelineLinkedRippleUnsupported,
+            ));
+        }
+        let edge_time = match edge {
+            TimelineTrimEdge::Start => moved.timeline_start,
+            TimelineTrimEdge::End => timeline_clip_end(moved)?,
+        };
+        let mut changes = Vec::new();
+        let mut domains = Vec::new();
+        for (track_index, track) in self.project.timeline().tracks().iter().enumerate() {
+            if !track.clips().iter().any(|clip| clip.link() == Some(link)) {
+                continue;
+            }
+            // The same refusal the move makes: a group whose member sits on a
+            // locked track cannot be edited, because carrying the unlocked
+            // members would separate them from the locked one.
+            if track.state().locked() {
+                return Err(OperationError::new(OperationErrorCode::TimelineTrackLocked));
+            }
+            let before: Vec<TimelineClipState> =
+                track.clips().iter().map(TimelineClipState::from).collect();
+            let mut after = before.clone();
+            for (index, state) in after.iter_mut().enumerate() {
+                if state.link != Some(link) {
+                    continue;
+                }
+                if track_index == from_track_index && index == from_index {
+                    *state = moved.clone();
+                    continue;
+                }
+                *state = trimmed_to_edge(state, edge, edge_time)?;
+            }
+            validate_track_states(&self.project, track.kind(), &after)?;
+            domains.push(states_into_domain(after.clone())?);
+            changes.push(crate::application::types::TimelineTrackClipsChange {
+                track_id: track.id(),
+                before,
+                after,
+            });
+        }
+        if changes.is_empty() {
+            return Ok(ChangeSet::default());
+        }
+        let mut indices = Vec::new();
+        indices
+            .try_reserve(changes.len())
+            .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
+        for change in &changes {
+            indices.push(
+                find_timeline_track_index(&self.project, change.track_id).ok_or_else(|| {
+                    OperationError::new(OperationErrorCode::TimelineTrackNotFound)
+                })?,
+            );
+        }
+        let after_revision = self
+            .project_revision()
+            .checked_next()
+            .map_err(|_| OperationError::new(OperationErrorCode::RevisionOverflow))?;
+        let (change_set, history_entry) =
+            timeline_change_sets(ProjectChange::TimelineClipsLinkedTrimmed { tracks: changes })?;
+        self.history
+            .undo
+            .try_reserve(1)
+            .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
+        for (track_index, clips) in indices.into_iter().zip(domains) {
+            self.project.replace_timeline_track_clips_for_command(
+                track_index,
                 clips,
                 after_revision,
             );
@@ -2993,6 +3107,53 @@ pub(super) fn timeline_clip_end(clip: &TimelineClipState) -> Result<RationalTime
     clip.timeline_start
         .checked_add(clip.timeline_duration)
         .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))
+}
+
+/// One clip trimmed so the given edge lands at `edge_time`.
+///
+/// The arithmetic is the tracing of `apply_timeline_clip_trim` done ONCE, so a
+/// linked trim and a plain trim move a member's content, keyframes, fades and
+/// transitions the same way. It refuses what the plain trim refuses: a start edge
+/// at or past the end, an end edge at or before the start, and a source too short
+/// to reach the requested time.
+pub(super) fn trimmed_to_edge(
+    state: &TimelineClipState,
+    edge: TimelineTrimEdge,
+    edge_time: RationalTime,
+) -> Result<TimelineClipState, OperationError> {
+    let timeline_end = timeline_clip_end(state)?;
+    match edge {
+        TimelineTrimEdge::Start => {
+            if edge_time.is_negative() || edge_time >= timeline_end {
+                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            }
+            let delta = edge_time
+                .checked_sub(state.timeline_start)
+                .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+            let duration = timeline_end
+                .checked_sub(edge_time)
+                .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+            Ok(TimelineClipState {
+                timeline_start: edge_time,
+                ..state.clone().recut(
+                    delta,
+                    duration,
+                    trim_content_start(&state.content, delta, duration)?,
+                    true,
+                    true,
+                )
+            })
+        }
+        TimelineTrimEdge::End => {
+            if edge_time <= state.timeline_start {
+                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            }
+            let duration = edge_time
+                .checked_sub(state.timeline_start)
+                .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+            Ok(state.reflowed(duration, trim_content_end(&state.content, duration)?))
+        }
+    }
 }
 
 pub(super) fn track_states(

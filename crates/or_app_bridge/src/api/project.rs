@@ -3628,6 +3628,7 @@ fn operation_error_code(code: OperationErrorCode) -> &'static str {
         OperationErrorCode::TimelineTrackNotFound => "TIMELINE_TRACK_NOT_FOUND",
         OperationErrorCode::TimelineBusNotFound => "TIMELINE_BUS_NOT_FOUND",
         OperationErrorCode::TimelineBusInUse => "TIMELINE_BUS_IN_USE",
+        OperationErrorCode::TimelineLinkedRippleUnsupported => "TIMELINE_LINKED_RIPPLE_UNSUPPORTED",
         OperationErrorCode::TimelineTrackNotEmpty => "TIMELINE_TRACK_NOT_EMPTY",
         OperationErrorCode::TimelineTrackLocked => "TIMELINE_TRACK_LOCKED",
         OperationErrorCode::TimelineClipIdAlreadyExists => "TIMELINE_CLIP_ID_ALREADY_EXISTS",
