@@ -5723,15 +5723,23 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 Some(value) => Some(parse_bus_id(&value, json)?),
                 None => existing.bus(),
             };
+            // Every switch DEFAULTS TO WHAT THE TRACK ALREADY HAS, for the same
+            // reason the bus does: a command that names one field must not reset
+            // the others. `--gain` used to default to 0, so routing a track into a
+            // group silently returned its fader to unity — a partial write that
+            // discards the rest is the defect, even when the discarded value was
+            // somebody's carefully set level.
             let state = TrackState::new(
-                required_bool(&options, "--locked", json)?,
-                required_bool(&options, "--visible", json)?,
-                required_bool(&options, "--muted", json)?,
-                required_bool(&options, "--solo", json)?,
+                optional_bool(&options, "--locked", json)?.unwrap_or_else(|| existing.locked()),
+                optional_bool(&options, "--visible", json)?.unwrap_or_else(|| existing.visible()),
+                optional_bool(&options, "--muted", json)?.unwrap_or_else(|| existing.muted()),
+                optional_bool(&options, "--solo", json)?.unwrap_or_else(|| existing.solo()),
             )
             .with_mix(
-                optional_i32(&options, "--gain", json)?.unwrap_or(0),
-                optional_i16(&options, "--pan", json)?.unwrap_or(0),
+                optional_i32(&options, "--gain", json)?
+                    .unwrap_or_else(|| existing.gain_millidecibels()),
+                optional_i16(&options, "--pan", json)?
+                    .unwrap_or_else(|| existing.pan_basis_points()),
             )
             .with_effects(effects, bypassed)
             .with_bus(bus)
@@ -10564,6 +10572,15 @@ fn required_name(options: &Options, flag: &str, json: bool) -> Result<String, Cl
         .to_str()
         .map(str::to_owned)
         .ok_or_else(|| CliError::usage(json, "--name must be valid UTF-8"))
+}
+
+/// A boolean flag that was not given answers `None`, so a caller decides the
+/// default instead of receiving one it never asked for.
+fn optional_bool(options: &Options, flag: &str, json: bool) -> Result<Option<bool>, CliError> {
+    match options.value(flag) {
+        None => Ok(None),
+        Some(_) => required_bool(options, flag, json).map(Some),
+    }
 }
 
 fn required_bool(options: &Options, flag: &str, json: bool) -> Result<bool, CliError> {

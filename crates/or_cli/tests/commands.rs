@@ -1189,6 +1189,128 @@ fn a_send_is_a_share_of_the_tracks_signal_and_defaults_to_all_of_it() {
 /// A caption track has no audio stream, so a bus it fed would process silence for
 /// the life of the project. The validation refuses it; this lane proves the
 /// refusal reaches a caller through the verb rather than being swallowed.
+/// Naming one field of a track must not reset the others.
+///
+/// Found by the Part 22 acceptance: routing a track into a bus (`--bus` alone)
+/// returned its fader to unity, because every switch defaulted to a fresh value
+/// instead of to what the track already had. That is data loss dressed as a
+/// convenience: the flag that was given is honoured and the level somebody set is
+/// discarded silently. The bus flag already had this rule; gain, pan and the four
+/// switches did not.
+#[test]
+fn naming_one_field_of_a_track_leaves_the_others_where_they_were() {
+    let project = AuditScratch::new("track-partial-write");
+    let path = project.0.join("project.orproj");
+    let file = path.to_str().unwrap().to_owned();
+    let created = run(&[
+        "project", "create", "--file", &file, "--name", "Partial", "--json",
+    ]);
+    assert!(
+        created.status.success(),
+        "{}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let track = json(&[
+        "timeline",
+        "add-track",
+        "--project",
+        &file,
+        "--kind",
+        "audio",
+        "--json",
+    ])["track_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let bus = json(&[
+        "timeline",
+        "add-bus",
+        "--project",
+        &file,
+        "--name",
+        "Room",
+        "--json",
+    ]);
+    let bus_id = bus["command"]["change_set"]["changes"][0]["after"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Set a level, a pan and a hidden-ness, each in its own call.
+    json(&[
+        "timeline",
+        "set-track-state",
+        "--project",
+        &file,
+        "--track",
+        &track,
+        "--gain",
+        "-6000",
+        "--json",
+    ]);
+    json(&[
+        "timeline",
+        "set-track-state",
+        "--project",
+        &file,
+        "--track",
+        &track,
+        "--pan",
+        "-2500",
+        "--json",
+    ]);
+    json(&[
+        "timeline",
+        "set-track-state",
+        "--project",
+        &file,
+        "--track",
+        &track,
+        "--visible",
+        "false",
+        "--json",
+    ]);
+
+    // Now name ONE field. Everything else must survive.
+    json(&[
+        "timeline",
+        "set-track-state",
+        "--project",
+        &file,
+        "--track",
+        &track,
+        "--bus",
+        &bus_id,
+        "--json",
+    ]);
+
+    let tracks = json(&["timeline", "tracks", "--project", &file, "--json"]);
+    let state = tracks["timeline_tracks_v2"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|candidate| candidate["track_id"] == track.as_str())
+        .unwrap()["state"]
+        .clone();
+    assert_eq!(
+        state["gain_millidecibels"], -6000,
+        "a bus write must not move the fader"
+    );
+    assert_eq!(
+        state["pan_basis_points"], -2500,
+        "a bus write must not re-pan"
+    );
+    assert_eq!(
+        state["visible"], false,
+        "a bus write must not unhide a track somebody hid"
+    );
+    assert_eq!(
+        state["bus"].as_str(),
+        Some(bus_id.as_str()),
+        "the field that WAS named must be the one that changed"
+    );
+}
+
 #[test]
 fn a_text_track_cannot_feed_an_audio_bus() {
     let project = AuditScratch::new("bus-text-track");
