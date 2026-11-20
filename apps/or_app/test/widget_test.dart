@@ -10321,6 +10321,118 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  /// A re-export that will copy most of its frames says so.
+  ///
+  /// The sentence is not decoration. A person who does not know the reuse
+  /// happened reads a two-minute export of a ten-minute project as one that
+  /// skipped work; a person who is promised a reuse that cannot happen reads a
+  /// slow export as a regression.
+  testWidgets('the export dialog promises a reuse only when there is one', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/reuse.orproj'
+      ..exportPath = '/tmp/reuse-frames';
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      editorSettingsStore: _editorSettings(simpleMode: true),
+    );
+    await _createProject(tester, 'Reuse');
+
+    final note = find.byKey(const ValueKey('export-reuse-note'));
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('export-intent-sequence')));
+    await tester.pumpAndSettle();
+    expect(
+      note,
+      findsNothing,
+      reason: 'a project that has never delivered has nothing to copy from, so '
+          'the dialog must not promise a reuse it cannot offer',
+    );
+
+    // Deliver once, so the shell remembers a sequence for this project.
+    await tester.tap(find.text('Continue'));
+    await tester.pump();
+    await tester.pump();
+    gateway.completeExport(detail: '/tmp/reuse-frames');
+    await _pumpSpan(tester);
+    await _pumpSpan(tester);
+    expect(
+      gateway.lastExportReuseFrom,
+      isNull,
+      reason: 'the first delivery has nothing to reuse, and sending a path '
+          'anyway would make the host do work to refuse it',
+    );
+
+    // The second export has one.
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('export-intent-sequence')));
+    await tester.pumpAndSettle();
+    expect(
+      note,
+      findsOneWidget,
+      reason: 'a sequence re-export with an earlier delivery must say the '
+          'unchanged frames are copied',
+    );
+    // A FILE profile cannot reuse anything — an MP4 is one inter-frame stream —
+    // so the promise must not follow the person to another format.
+    await tester.tap(find.byKey(const ValueKey('export-intent-share')));
+    await tester.pumpAndSettle();
+    expect(
+      note,
+      findsNothing,
+      reason: 'only a sequence can copy frames; an encoded delivery cannot',
+    );
+    // A file profile sends nothing: an export that quietly asked to reuse data
+    // it cannot use would make the host do work to refuse it.
+    gateway.lastExportReuseFrom = null;
+    await tester.tap(find.text('Continue'));
+    await tester.pump();
+    await tester.pump();
+    expect(
+      gateway.lastExportReuseFrom,
+      isNull,
+      reason: 'only a sequence can copy frames, and the host must not be told '
+          'otherwise',
+    );
+    await _pumpSpan(tester);
+    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+      await _pumpSpan(tester);
+    }
+
+    // Back to the sequence: the sentence and the request must be the same
+    // decision. A note promising a reuse that was never sent is worse than no
+    // note, because the person waits for a fast path that is not coming.
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('export-intent-sequence')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pump();
+    await tester.pump();
+    // The picker joins the suggested folder to the parent it was given, so the
+    // exact path is the project's name; what this asserts is that the folder the
+    // shell remembered is the one that travelled.
+    expect(
+      gateway.lastExportReuseFrom,
+      contains('frames'),
+      reason: 'the dialog said the unchanged frames would be copied, so the '
+          'folder they come from has to reach the host',
+    );
+    await _pumpSpan(tester);
+    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+      await _pumpSpan(tester);
+    }
+  });
+
   testWidgets(
     'the export dialog offers a background only where it can be kept',
     (tester) async {
@@ -11284,6 +11396,7 @@ class _FakeProjectPicker implements ProjectFilePicker {
   }) async {
     exportPathCalls++;
     lastExportProfile = profile;
+
     lastExportSuggestedName = suggestedName;
     // A sequence asks for a FOLDER, and the real picker answers with the chosen
     // folder joined to the suggested name; returning the recorded file path
@@ -11463,6 +11576,7 @@ class _FakeProjectGateway implements ProjectGateway {
   String? lastExportPerformanceProfile;
   String? lastExportPreferredH264Encoder;
   String? lastExportProfile;
+  String? lastExportReuseFrom;
   bool? lastExportTransparentBackground;
   List<ProjectMediaItem> initialMedia = [];
   List<ProjectTimelineTrack> initialTimelineTracks = [];
@@ -11584,7 +11698,7 @@ class _FakeProjectGateway implements ProjectGateway {
   String? lastExportQuality;
   ProjectExportJob? _exportJob;
 
-  void completeExport() {
+  void completeExport({String? detail}) {
     final current = _exportJob!;
     _exportJob = ProjectExportJob(
       succeeded: true,
@@ -11594,6 +11708,7 @@ class _FakeProjectGateway implements ProjectGateway {
       state: 'succeeded',
       progressCompleted: current.progressTotal,
       progressTotal: current.progressTotal,
+      detail: detail,
     );
   }
 
@@ -13524,6 +13639,7 @@ class _FakeProjectGateway implements ProjectGateway {
     String? preferredH264Encoder,
     String? profile,
     bool? transparentBackground,
+    String? reuseFrom,
   }) async {
     exportCalls++;
     lastExportDestination = destination;
@@ -13533,6 +13649,7 @@ class _FakeProjectGateway implements ProjectGateway {
     lastExportPerformanceProfile = performanceProfile;
     lastExportPreferredH264Encoder = preferredH264Encoder;
     lastExportProfile = profile;
+    lastExportReuseFrom = reuseFrom;
     _exportJob = ProjectExportJob(
       succeeded: true,
       errorCode: '',

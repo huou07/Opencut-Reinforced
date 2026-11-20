@@ -4200,6 +4200,39 @@ fn export_verbs_reject_missing_or_malformed_arguments() {
         2,
         "disagree",
     );
+    // A previous delivery is a folder, and only a sequence can copy from one:
+    // an encoded delivery is a single inter-frame stream, so asking an MP4 to
+    // take part of another is a request that cannot be honoured and must not be
+    // queued as one.
+    let folder = dir.join(format!("earlier-frames-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&folder);
+    assert_cli_error(
+        {
+            let mut args = paths_args(
+                &["export", "start"],
+                &[("--attach", &attach), ("--destination", &video)],
+                &[],
+            );
+            args.push("--profile".into());
+            args.push("mp4".into());
+            args.push("--reuse-from".into());
+            args.push(folder.clone().into_os_string());
+            args.push("--json".into());
+            args
+        },
+        2,
+        "only copy frames into a PNG sequence",
+    );
+    assert_cli_error(
+        paths_args(
+            &["export", "start"],
+            &[("--attach", &attach), ("--destination", &video)],
+            &["--profile", "png", "--reuse-from", "relative", "--json"],
+        ),
+        2,
+        "--reuse-from must be an absolute path",
+    );
+
     // Both backgrounds in one command is a contradiction, not a preference: a
     // caller that asked for both asked for nothing in particular, and taking the
     // last one would deliver a file whose transparency nobody decided.

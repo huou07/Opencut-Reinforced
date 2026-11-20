@@ -17,6 +17,10 @@ typedef ExportOptions = ({
 
   /// Whether frames composite over transparency; null leaves it to the profile.
   bool? transparentBackground,
+
+  /// A previous delivery of this project whose unchanged frames the engine may
+  /// copy instead of re-rendering. Null renders every frame.
+  String? reuseFrom,
 });
 
 /// One export: options, the job, its polling timer, the chosen destination and
@@ -112,6 +116,7 @@ class ExportFlow extends ChangeNotifier {
         // extension for the engine to read a profile from.
         profile: choice.profile.wireName,
         transparentBackground: choice.transparentBackground,
+        reuseFrom: choice.reuseFrom,
       );
       if (!_isCurrent(session)) {
         await _discard(destination);

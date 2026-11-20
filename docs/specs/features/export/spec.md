@@ -356,6 +356,8 @@ rendering.
 | R23 | `crates/or_core/src/jobs.rs::{the_export_gate_admits_exactly_its_capacity, an_export_slot_is_released_by_drop_and_by_hand_and_never_below_zero, acquiring_a_held_slot_times_out_then_succeeds_once_it_frees, a_zero_capacity_gate_still_admits_one_export, every_runtime_shares_one_gate}`, `crates/or_app_bridge/src/preview.rs::{a_full_machine_refuses_an_export_instead_of_queueing_it, two_runtimes_share_one_gate_instead_of_one_pool_each, a_full_machine_makes_the_submit_path_refuse_with_a_retryable_code}`, `apps/or_app/test/export_flow_test.dart::a busy machine says so, and the next attempt is not blocked`. **Proven red** three ways: a capacity off by one, a `Drop` that releases nothing, and a submit path that takes a slot from a private gate when the real one is full (`left: "SEQUENCE_FRAME_RATE_REQUIRED" right: "EXPORT_GATE_BUSY"`) | unit, widget |
 | R27 | `crates/or_core/src/application/tests/plan.rs` (fourteen lanes: a frame names only the clips that reach it, the segments cover every frame exactly once, a hidden track is dead and says so, an audio track is dead for its own reason, a change dirties only the frames it can reach, an unchanged project dirties nothing, a project without a frame rate or without content cannot be planned, a frame time comes from the plan's own rate, a plan round-trips through JSON, the frames a clip touches, and more), `crates/or_cli/tests/commands.rs::the_plan_verb_names_the_clip_a_frame_draws_and_what_draws_nothing` (builds a text-clip project through the verbs, asks about frame 30 and about the gap, hides the track and reads the reason, refuses `--at 999`). **Proven red three ways**: dead clips planned into frames (`a dead clip must not be planned into a frame`), every frame dirty when nothing changed (`assertion failed: plan.dirty_frames(&again).is_empty()`), and the past-the-end refusal removed (the CLI lane fails on the complaint text) | unit, cli |
 | R28 | `crates/or_core/src/application/tests/plan.rs::a_grade_change_dirties_the_frames_that_clip_covers` (grades one of two clips, requires the plan digest to move and the dirty list to be confined to the graded clip's frames; **proven red** by emptying the per-clip digest — `a grade must change the plan, or nothing downstream can see it`), `crates/or_cli/tests/commands.rs::the_plan_verb_names_the_clip_a_frame_draws_and_what_draws_nothing` (the `--save`/`--since` half: an unchanged project redoes nothing, a graded clip redoes only frames inside `120..180`). Measured on the ten-minute fixture: one grade answers 317 of 18 000 frames (1.8 %), untouched 0 | unit, cli |
+| R29 | `crates/or_media/tests/sequence_frame_reuse.rs` — `a_reused_frame_is_the_pixels_it_was_instead_of_a_new_render` (**proven red** by forcing alpha to 255: `a reused frame must carry the alpha it was given, not an opaque copy`), `a_sequence_reports_the_frames_it_holds_by_plan_index` (**proven red twice**: a one-based leak → `left: [1] right: [0]`, and `covers` loosened to `len() >= count` → `a folder holding MORE frames than asked for is from a longer version`), `a_file_that_is_not_png_is_refused…`, `a_reused_frame_of_the_wrong_size_is_refused…`, `a_folder_that_is_not_there_explains_itself…`, `a_stray_entry_is_named_rather_than_ignored` | unit |
+| R30 | `crates/or_media/tests/sequence_frame_reuse.rs` (6 lanes: pixel fidelity **proven red** by forcing alpha to 255, and the inspector's zero-based index and "nothing else" rule **proven red twice**) and `crates/or_app_bridge/src/preview.rs::mod sequence_reuse_tests` (7 lanes: the partial case asserts exactly `[0, 1]` — **proven red** by copying every frame; the shape refusal **proven red** by skipping the check; and `an_export_copies_the_frames_it_does_not_need_to_render` **proven red** by emptying the copy loop) | integration |
 | AC9 | `crates/or_render/tests/preview_export_parity.rs::preview_rgba_and_export_nv12_agree_on_one_composition` | integration |
 | AC10 | `crates/or_media/src/encoder.rs` prep-pipeline tests; decoded-hash tables in [2026-11-11-webm-writer.md](../../../reference/performance/2026-11-11-webm-writer.md) | unit + measurement |
 | AC1, AC4 end to end | `scripts/ui_scenarios/export-encode.json`, `export-text.json`, `export-formats.json` | journey |
@@ -386,6 +388,32 @@ rendering.
   share of the render, because the number that decides whether a re-render is
   worth starting is how much of it.
 
+
+- **R29** Reusing a previous delivery's frames MUST reproduce the PIXELS, not the
+  bytes: the frame MUST be decoded and re-encoded, because a staged sequence was
+  written by whatever writer version produced it and what has to be identical is
+  what a consumer sees. A frame that is not 8-bit RGBA MUST be refused rather than
+  accepted as an opaque one — a matte sequence that silently became opaque is the
+  failure this whole path exists to prevent. Reading a sequence MUST report the
+  frames it holds in the PLAN's index space (zero-based) even though file names
+  start at one, and the conversion MUST happen in exactly one place: an off-by-one
+  reuses the wrong frame for every frame while every frame still looks plausible.
+  A folder MUST NOT be considered usable when it holds MORE frames than the render
+  needs (it came from a longer version of the project), and an absent or unreadable
+  folder MUST be reported as such rather than as an empty one — "I could not look"
+  and "there was nothing to find" lead a caller to opposite decisions.
+
+- **R30** A sequence export MAY copy frames from a previous delivery when the
+  caller names one, and MUST only copy frames the render plan says this revision
+  did not change. A copied frame MUST be reproduced as PIXELS (decoded and
+  re-encoded), never as bytes, and a frame that is not 8-bit RGBA MUST be refused.
+  Every case in which no frame can be copied MUST be reported in the job's own
+  words, naming the cause — no delivery named, no plan for this render, no plan
+  beside the folder, an entry that is not a frame, a different length, a different
+  shape, or every frame differing — because a reuse that degrades silently leaves
+  nobody able to tell a fast export from a broken one. A delivery MUST leave its
+  plan beside itself so a later export has something to compare against, and that
+  plan MUST be written only after the frames are published.
 
 ## Non-goals and rejected alternatives
 

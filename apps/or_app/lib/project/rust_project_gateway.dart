@@ -1926,6 +1926,7 @@ class RustProjectGateway implements ProjectGateway {
     String? preferredH264Encoder,
     String? profile,
     bool? transparentBackground,
+    String? reuseFrom,
   }) async => _exportJob(
     await _host(session).startExport(
       projectId: current.projectId,
@@ -1938,6 +1939,7 @@ class RustProjectGateway implements ProjectGateway {
       preferredH264Encoder: preferredH264Encoder,
       profile: profile,
       transparentBackground: transparentBackground,
+      reuseFrom: reuseFrom,
     ),
   );
 

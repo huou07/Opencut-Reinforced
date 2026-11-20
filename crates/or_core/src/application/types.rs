@@ -2674,6 +2674,16 @@ pub enum ExportRequest {
         /// nobody wanted.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         transparent_background: Option<bool>,
+        /// A previous delivery of the SAME project, whose unchanged frames may be
+        /// copied instead of re-rendered.
+        ///
+        /// Named as a path rather than as "the last export", because the engine
+        /// does not know which of several earlier deliveries a person wants, and
+        /// guessing would reuse frames from a version they did not mean. The
+        /// writer refuses a folder whose shape or frame count does not match, so a
+        /// wrong answer here costs a re-render, never a wrong file.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reuse_from: Option<String>,
     },
     Status {
         project_id: ProjectId,

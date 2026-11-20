@@ -8046,6 +8046,7 @@ fn run_export_start(args: &[OsString], json: bool) -> Result<String, CliError> {
             "--short-side",
             "--performance",
             "--encoder",
+            "--reuse-from",
         ],
         &[
             "--no-wait",
@@ -8114,6 +8115,35 @@ fn run_export_start(args: &[OsString], json: bool) -> Result<String, CliError> {
         None => performance.profile.default_quality(),
     };
     let short_side = optional_u32(&options, "--short-side", json)?;
+    // A previous delivery of this project whose unchanged frames may be copied.
+    // Only a sequence can use it, and the check is here rather than in the engine
+    // so a person reads the refusal before an export is queued.
+    let reuse_from = options
+        .value("--reuse-from")
+        .map(|value| {
+            let path = std::path::PathBuf::from(value);
+            if !path.is_absolute() {
+                return Err(CliError::usage(
+                    json,
+                    "--reuse-from must be an absolute path",
+                ));
+            }
+            if !path.is_dir() {
+                return Err(CliError::usage(
+                    json,
+                    "--reuse-from must name a folder a sequence was delivered to",
+                ));
+            }
+            Ok(path.to_string_lossy().into_owned())
+        })
+        .transpose()?;
+    if reuse_from.is_some() && profile != or_core::ExportProfile::PngSequence {
+        return Err(CliError::usage(
+            json,
+            "--reuse-from can only copy frames into a PNG sequence; an encoded delivery is one \
+             stream and cannot take part of another",
+        ));
+    }
     let client = attached_client(&path, json)?;
     let description = client
         .describe()
@@ -8130,6 +8160,7 @@ fn run_export_start(args: &[OsString], json: bool) -> Result<String, CliError> {
             short_side,
             performance,
             transparent_background,
+            reuse_from,
         },
         json,
     )?;

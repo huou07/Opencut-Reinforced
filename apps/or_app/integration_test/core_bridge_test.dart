@@ -2618,6 +2618,7 @@ class _ObservedRustProjectGateway implements ProjectGateway {
     String? preferredH264Encoder,
     String? profile,
     bool? transparentBackground,
+    String? reuseFrom,
   }) => _gateway.startExport(
     session,
     current,
@@ -2628,6 +2629,7 @@ class _ObservedRustProjectGateway implements ProjectGateway {
     preferredH264Encoder: preferredH264Encoder,
     profile: profile,
     transparentBackground: transparentBackground,
+    reuseFrom: reuseFrom,
   );
 
   @override

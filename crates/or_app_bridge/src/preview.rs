@@ -391,6 +391,7 @@ mod desktop {
                     short_side,
                     performance,
                     transparent_background,
+                    reuse_from,
                 } => {
                     if project_id != session.project_id()
                         || project_instance_id != session.project_instance_id()
@@ -534,6 +535,19 @@ mod desktop {
                     // after the fact from a re-read project could describe a
                     // revision the bytes were not made from.
                     let snapshot = or_core::RenderSnapshot::of(session.project());
+                    // The plan the frames are made from, and the path its sidecar
+                    // will be written to. Compiled HERE, beside the snapshot and
+                    // for the same reason: it has to describe the revision the
+                    // bytes come from, and a plan rebuilt after the encode could
+                    // describe a project that has since been edited.
+                    let plan = or_core::RenderPlan::of(session.project());
+                    let reuse_from = reuse_from
+                        .map(std::path::PathBuf::from)
+                        .filter(|folder| folder.is_dir());
+                    // Captured by the job closure, which outlives this call, so the
+                    // plan travels as an owned value rather than a borrow of a
+                    // document the caller may still be holding.
+                    let plan_for_job = plan.clone();
                     let render_resources = Arc::clone(&self.render_resources);
                     // The export names its OWNER, which is the runtime instance that
                     // asked for it. Submitting as `shared` put every project's export
@@ -582,6 +596,8 @@ mod desktop {
                                 &cancellation,
                                 Some(snapshot),
                                 transparent,
+                                plan_for_job.as_ref(),
+                                reuse_from.as_deref(),
                             );
                             watcher_stopped.store(true, Ordering::SeqCst);
                             let _ = watcher.join();
@@ -4733,6 +4749,46 @@ mod desktop {
         destination.with_file_name(name)
     }
 
+    /// Where an export leaves the plan its frames were made from.
+    ///
+    /// Beside the output for the same reason the snapshot is: it describes the
+    /// delivery, and a later re-render has to be able to ask "which frames of
+    /// that delivery are still the frames I would produce" without a person
+    /// remembering which project revision it came from.
+    fn plan_sidecar_path(destination: &std::path::Path) -> std::path::PathBuf {
+        let mut name = destination
+            .file_name()
+            .map(|value| value.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "export".to_owned());
+        name.push_str(".plan.json");
+        destination.with_file_name(name)
+    }
+
+    /// Writes a plan beside a delivered sequence, atomically.
+    ///
+    /// Atomic for the same reason the snapshot is: a half-written plan parses as
+    /// broken, and a re-render would then quietly give up on the reuse it could
+    /// have had.
+    fn publish_render_plan(
+        path: &std::path::Path,
+        plan: &or_core::RenderPlan,
+    ) -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(plan).map_err(|error| error.to_string())?;
+        or_core::atomic_replace_bytes(path, &bytes).map_err(|error| error.to_string())
+    }
+
+    /// Reads the plan a previous sequence export left beside itself.
+    ///
+    /// `None` for every reason a reuse cannot be trusted — no sidecar, an
+    /// unreadable one, one written by another schema — because a reuse built on a
+    /// guess is a delivery that silently differs from the project. The caller
+    /// re-renders everything instead and says so.
+    fn previous_plan_for(reuse_from: &std::path::Path) -> Option<or_core::RenderPlan> {
+        let path = plan_sidecar_path(reuse_from);
+        let bytes = std::fs::read(&path).ok()?;
+        serde_json::from_slice::<or_core::RenderPlan>(&bytes).ok()
+    }
+
     /// Writes a snapshot next to a delivered output, atomically.
     ///
     /// Atomic because this file is what a later audit compares against: a half-written
@@ -4809,6 +4865,12 @@ mod desktop {
         // refused a request the profile cannot honour and two answers to that
         // question can disagree.
         transparent: bool,
+        // The plan this render is made from. Carried in rather than recompiled
+        // from the project afterwards, because the project may have moved on and
+        // the dirty-frame answer has to describe the revision being written.
+        plan: Option<&or_core::RenderPlan>,
+        // A previous delivery whose unchanged frames may be copied.
+        reuse_from: Option<&std::path::Path>,
     ) -> Result<(), String> {
         // The sidecar's path is decided from the destination before the destination
         // is consumed by the writer, which is the last place it is still nameable.
@@ -4878,6 +4940,8 @@ mod desktop {
                 first_frame,
                 job,
                 cancellation,
+                plan,
+                reuse_from,
             );
         }
         let media_profile = match profile {
@@ -5623,6 +5687,120 @@ mod desktop {
     /// NV12 planes a hardware encoder would take — a sequence that reached for
     /// NV12 would silently lose its alpha, which is the one thing it exists for.
     #[allow(clippy::too_many_arguments)]
+    /// Which frames of a previous delivery can stand in for this render.
+    ///
+    /// A partial re-render is not "render fewer frames": it is "the frames this
+    /// project did not change are the frames that were already delivered". The
+    /// plan a sequence leaves beside itself is the only record of that, so every
+    /// input this function cannot read makes it refuse rather than guess.
+    ///
+    /// A struct rather than a list so the REFUSAL travels with the answer: an
+    /// export that re-renders everything must say why, in one sentence, or a
+    /// person reads "reuse did not happen" as a bug.
+    struct SequenceReuse {
+        /// Frames to copy, ascending, in this render's index space.
+        reused: Vec<u64>,
+        /// The folder the copies come from, when any will be made.
+        source: Option<std::path::PathBuf>,
+        /// Why no frame could be copied, when none can.
+        reason: Option<String>,
+    }
+
+    impl SequenceReuse {
+        fn nothing(reason: impl Into<String>) -> Self {
+            Self {
+                reused: Vec::new(),
+                source: None,
+                reason: Some(reason.into()),
+            }
+        }
+
+        fn refusal(&self) -> Option<&str> {
+            self.reason.as_deref()
+        }
+    }
+
+    /// The reuse decision, as one function so a lane can ask it without an export.
+    ///
+    /// Refuses on every input that cannot be trusted, and each refusal names the
+    /// thing that was wrong: a reuse that silently degrades to a full render
+    /// leaves nobody able to tell a fast export from a broken one.
+    fn reuse_plan(
+        plan: Option<&or_core::RenderPlan>,
+        reuse_from: Option<&std::path::Path>,
+        output_size: (u32, u32),
+        frame_count: u64,
+    ) -> SequenceReuse {
+        let Some(folder) = reuse_from else {
+            return SequenceReuse::nothing(
+                "No earlier delivery was named, so every frame is rendered.",
+            );
+        };
+        let Some(plan) = plan else {
+            return SequenceReuse::nothing(format!(
+                "{} is not a plan this build can compare against, so every frame is rendered.",
+                folder.display()
+            ));
+        };
+        let Some(previous) = previous_plan_for(folder) else {
+            return SequenceReuse::nothing(format!(
+                "{} holds no plan beside it, so there is nothing to say which of its frames still \
+                 match this project; every frame is rendered.",
+                folder.display()
+            ));
+        };
+        let contents = or_media::inspect_sequence(folder);
+        if !contents.unreadable.is_empty() {
+            return SequenceReuse::nothing(format!(
+                "{} holds {} entr{} that cannot be read as a frame, so nothing is reused.",
+                folder.display(),
+                contents.unreadable.len(),
+                if contents.unreadable.len() == 1 {
+                    "y"
+                } else {
+                    "ies"
+                }
+            ));
+        }
+        if !contents.covers(frame_count) {
+            return SequenceReuse::nothing(format!(
+                "{} holds {} frames and this render needs {}, so nothing is reused.",
+                folder.display(),
+                contents.present.len(),
+                frame_count
+            ));
+        }
+        if !contents.same_shape_as(output_size) {
+            return SequenceReuse::nothing(format!(
+                "{} holds {}x{} frames and this render is {}x{}, so nothing is reused.",
+                folder.display(),
+                contents.size.map(|size| size.0).unwrap_or_default(),
+                contents.size.map(|size| size.1).unwrap_or_default(),
+                output_size.0,
+                output_size.1
+            ));
+        }
+        let dirty: std::collections::HashSet<u64> =
+            plan.dirty_frames(&previous).into_iter().collect();
+        let reused: Vec<u64> = (0..frame_count)
+            .filter(|frame| !dirty.contains(frame))
+            .collect();
+        if reused.is_empty() {
+            return SequenceReuse::nothing(format!(
+                "every frame differs from {}, so nothing is reused.",
+                folder.display()
+            ));
+        }
+        SequenceReuse {
+            reused,
+            source: Some(folder.to_path_buf()),
+            reason: None,
+        }
+    }
+
+    // Nine of these are the programme, the destination and the clock; the last
+    // two are the reuse decision, which is why the count grew past clippy's line.
+    #[allow(clippy::too_many_arguments)]
     fn export_png_sequence(
         program: &PreviewProgram,
         destination: std::path::PathBuf,
@@ -5633,7 +5811,38 @@ mod desktop {
         first_frame: u64,
         job: &JobContext,
         cancellation: &CancellationToken,
+        plan: Option<&or_core::RenderPlan>,
+        reuse_from: Option<&std::path::Path>,
     ) -> Result<(), String> {
+        // Which frames can be copied from a previous delivery, and why the rest
+        // cannot. Decided BEFORE the writer opens, so a reuse that turns out to be
+        // impossible costs no rendered frame and a person is told once, in the job
+        // detail, rather than after ten minutes of work.
+        let reuse = reuse_plan(plan, reuse_from, output_size, frame_count);
+        if let Some(reason) = reuse.refusal() {
+            job.report_detail(format!(
+                "Writing {} PNG frames at {}x{} into {}. {reason}",
+                frame_count,
+                output_size.0,
+                output_size.1,
+                destination.display()
+            ));
+        } else {
+            job.report_detail(format!(
+                "Writing {} PNG frames at {}x{} into {}: {} copied from {}, {} re-rendered.",
+                frame_count,
+                output_size.0,
+                output_size.1,
+                destination.display(),
+                reuse.reused.len(),
+                reuse
+                    .source
+                    .as_ref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default(),
+                frame_count as usize - reuse.reused.len()
+            ));
+        }
         let mut writer =
             or_media::PngSequenceExportWriter::create(&destination, output_size.0, output_size.1)
                 .map_err(|error| error.to_string())?;
@@ -5645,11 +5854,35 @@ mod desktop {
             destination.display()
         ));
         job.report_progress(0, frame_count);
+        // A frame the previous delivery already holds the right pixels for is
+        // COPIED, which is what a partial re-render means in practice: on a
+        // ten-minute project one graded clip dirties 317 of 18 000 frames, so the
+        // other 17 683 should cost a decode and an encode rather than a composite
+        // of every layer in the frame.
+        let mut copies: std::collections::HashSet<u64> = std::collections::HashSet::new();
+        if let Some(source) = reuse.source.as_deref() {
+            for frame_index in &reuse.reused {
+                if job.is_cancelled() || cancellation.is_cancelled() {
+                    return Err("export was cancelled".to_owned());
+                }
+                let previous = source.join(format!("frame_{:06}.png", frame_index + 1));
+                writer
+                    .reuse_video_frame(&previous, *frame_index)
+                    .map_err(|error| error.to_string())?;
+                copies.insert(*frame_index);
+                job.report_progress(copies.len() as u64, frame_count);
+            }
+        }
         for frame_index in 0..frame_count {
             if job.is_cancelled() || cancellation.is_cancelled() {
                 // Not finishing drops the staging folder, so a cancelled export
                 // leaves nothing where a person would look for a sequence.
                 return Err("export was cancelled".to_owned());
+            }
+            if copies.contains(&frame_index) {
+                // Already written from the previous delivery; re-rendering it
+                // would produce the same pixels at full cost.
+                continue;
             }
             let time = frame_rate
                 .frame_time(first_frame.saturating_add(frame_index))
@@ -5679,6 +5912,13 @@ mod desktop {
             job.report_progress(frame_index + 1, frame_count);
         }
         writer.finish().map_err(|error| error.to_string())?;
+        // Beside the delivered folder, and AFTER the rename: the frames are
+        // published and correct, so a plan that could not be written must not turn
+        // a delivered sequence into a failure — but it must not claim one either.
+        if let Some(plan) = plan {
+            let path = plan_sidecar_path(&destination);
+            let _ = publish_render_plan(&path, plan);
+        }
         Ok(())
     }
 
@@ -9589,6 +9829,8 @@ mod desktop {
                     &cancellation,
                     None,
                     false,
+                    None,
+                    None,
                 );
                 *slot.lock().expect("outcome slot") = Some(result);
                 Ok(())
@@ -9696,6 +9938,8 @@ mod desktop {
                     &stop,
                     None,
                     false,
+                    None,
+                    None,
                 );
                 *slot.lock().expect("outcome slot") = Some(result);
                 Ok(())
@@ -9823,6 +10067,8 @@ mod desktop {
                         &stop,
                         None,
                         false,
+                        None,
+                        None,
                     );
                     *slot.lock().expect("outcome slot") = Some(result);
                     Ok(())
@@ -9925,6 +10171,8 @@ mod desktop {
                     &cancellation,
                     None,
                     false,
+                    None,
+                    None,
                 );
                 *lock(&slot) = Some(result);
                 Ok(())
@@ -10021,6 +10269,8 @@ mod desktop {
                         &cancellation,
                         None,
                         false,
+                        None,
+                        None,
                     );
                     *lock(&slot) = Some(result);
                     Ok(())
@@ -10174,6 +10424,8 @@ mod desktop {
                     &cancellation,
                     None,
                     false,
+                    None,
+                    None,
                 );
                 *lock(&slot) = Some(result);
                 Ok(())
@@ -10322,6 +10574,8 @@ mod desktop {
                     &cancellation,
                     Some(snapshot),
                     true,
+                    None,
+                    None,
                 );
                 *lock(&slot) = Some(result);
                 Ok(())
@@ -10690,6 +10944,8 @@ mod desktop {
                     &cancellation,
                     None,
                     false,
+                    None,
+                    None,
                 );
                 *lock(&slot) = Some(result);
                 Ok(())
@@ -10875,6 +11131,8 @@ mod desktop {
                     &cancellation,
                     None,
                     false,
+                    None,
+                    None,
                 );
                 *lock(&slot) = Some(result);
                 Ok(())
@@ -11358,6 +11616,484 @@ mod desktop {
     /// `cfg(test)` because the lane decodes the frame it checks and the decoder
     /// is a dev-only dependency: a reader in the shipping binary would be a
     /// second PNG implementation nothing in the product calls.
+    /// The reuse decision, which is where a partial re-render is made or refused.
+    ///
+    /// These lanes drive `reuse_plan` directly: a full partial-render export needs
+    /// a real project, a real previous delivery and a real encode, so the decision
+    /// is tested where it is decided and the export path is proven by the alpha
+    /// lane above. Every lane below names the REFUSAL it expects, because a reuse
+    /// that quietly becomes a full render is the failure this whole path exists to
+    /// avoid.
+    #[cfg(test)]
+    mod sequence_reuse_tests {
+        use super::*;
+
+        const SIZE: (u32, u32) = (64, 36);
+        // Named for the export lanes below, which share the alpha module's frame
+        // size so a rendered frame and a copied one are the same shape.
+        const WIDTH: u32 = SIZE.0;
+        const HEIGHT: u32 = SIZE.1;
+
+        /// A programme that draws one letter, so a rendered frame and a copied
+        /// one are visibly different.
+        fn programme() -> PreviewProgram {
+            let document = or_core::ProjectDocument::new("reuse sequence");
+            let duration = RationalTime::new(1, 1).expect("a second");
+            PreviewProgram {
+                canvas: None,
+                key: ProgramKey {
+                    project_id: document.id(),
+                    project_instance_id: ProjectInstanceId::generate(),
+                    revision: document.revision(),
+                },
+                frame_rate: Some(RationalRate::new(30, 1).expect("rate")),
+                content_end: Some(duration),
+                video_clips: Vec::new(),
+                text_clips: vec![TextClip {
+                    text: "A".to_owned(),
+                    formatting: TextFormatting::DEFAULT,
+                    timeline_start: RationalTime::ZERO,
+                    duration,
+                    transform: Transform::IDENTITY,
+                    crop: Crop::NONE,
+                    opacity: Opacity::OPAQUE,
+                    blend: BlendMode::Normal,
+                    mask: None,
+                    chroma_key: None,
+                    curves: None,
+                    wheels: None,
+                    lut: None,
+                    animation: ClipAnimation::default(),
+                    effects: Vec::new(),
+                    bypassed: 0,
+                    transition_in: None,
+                    transition_out: None,
+                }],
+                audio_clips: Vec::new(),
+                audio_tracks: Vec::new(),
+                master: or_core::MasterBus::UNITY,
+                buses: Vec::new(),
+            }
+        }
+
+        /// Budgets of its own, so these lanes can run beside the alpha lane.
+        fn resources() -> RenderResources {
+            RenderResources {
+                budgets: RuntimeBudgets::new(
+                    BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
+                    BudgetLimits::new(8, 32 * 1024 * 1024).expect("audio budget"),
+                    BudgetLimits::new(16, 256 * 1024 * 1024).expect("decode budget"),
+                ),
+                text_rasterizer: Mutex::new(TextRasterizer::new()),
+                video_sessions: Mutex::new(VecDeque::new()),
+            }
+        }
+
+        /// A plan with a stated frame count and a stated set of dirty frames.
+        ///
+        /// Built by construction rather than by compiling a project, because what
+        /// is under test is the COMPARISON: a lane that had to fabricate a timeline
+        /// edit to make three frames differ would be testing the plan compiler.
+        /// A plan whose clips are `(clip_id, digest, first_frame, end_frame)`.
+        ///
+        /// The frame range matters to the comparison: a clip that covers only part
+        /// of the render is what makes "some frames changed" a possible answer, and
+        /// a fixture where every clip spans everything can only ever answer all or
+        /// nothing.
+        fn plan_spans(frame_count: u64, clips: &[(&str, &str, u64, u64)]) -> or_core::RenderPlan {
+            let mut segments = Vec::new();
+            let covers = |frame: u64| -> Vec<usize> {
+                clips
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, _, first, end))| (*first..*end).contains(&frame))
+                    .map(|(index, _)| index)
+                    .collect()
+            };
+            let mut first = 0;
+            let mut current = covers(0);
+            for frame in 1..frame_count {
+                let next = covers(frame);
+                if next != current {
+                    segments.push(or_core::PlanSegment {
+                        first_frame: first,
+                        end_frame: frame,
+                        clips: current,
+                    });
+                    first = frame;
+                    current = next;
+                }
+            }
+            segments.push(or_core::PlanSegment {
+                first_frame: first,
+                end_frame: frame_count,
+                clips: current,
+            });
+            or_core::RenderPlan {
+                schema_version: 1,
+                project: "project".to_owned(),
+                revision: 1,
+                frame_rate_numerator: 30,
+                frame_rate_denominator: 1,
+                frame_count,
+                clips: clips
+                    .iter()
+                    .enumerate()
+                    .map(
+                        |(index, (clip_id, digest, first, end))| or_core::PlannedClip {
+                            track: 0,
+                            clip: index,
+                            clip_id: (*clip_id).to_owned(),
+                            first_frame: *first,
+                            end_frame: *end,
+                            dead: None,
+                            digest: (*digest).to_owned(),
+                        },
+                    )
+                    .collect(),
+                segments,
+                digest: {
+                    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+                    for (clip_id, digest, first, end) in clips {
+                        for byte in clip_id
+                            .bytes()
+                            .chain(digest.bytes())
+                            .chain(first.to_le_bytes())
+                            .chain(end.to_le_bytes())
+                        {
+                            hash ^= u64::from(byte);
+                            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                        }
+                    }
+                    format!("{hash:016x}")
+                },
+            }
+        }
+
+        fn plan(frame_count: u64, digests: &[(&str, &str)]) -> or_core::RenderPlan {
+            or_core::RenderPlan {
+                schema_version: 1,
+                project: "project".to_owned(),
+                revision: 1,
+                frame_rate_numerator: 30,
+                frame_rate_denominator: 1,
+                frame_count,
+                clips: digests
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (clip_id, digest))| or_core::PlannedClip {
+                        track: 0,
+                        clip: index,
+                        clip_id: (*clip_id).to_owned(),
+                        first_frame: 0,
+                        end_frame: frame_count,
+                        dead: None,
+                        digest: (*digest).to_owned(),
+                    })
+                    .collect(),
+                segments: vec![or_core::PlanSegment {
+                    first_frame: 0,
+                    end_frame: frame_count,
+                    clips: (0..digests.len()).collect(),
+                }],
+                // The plan digest has to FOLLOW the clip digests, because
+                // `dirty_frames` short-circuits on it: a fixture whose two plans
+                // shared a digest would report "nothing changed" about a plan
+                // whose clips differ, and the lane would then be measuring the
+                // short circuit rather than the comparison.
+                digest: {
+                    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+                    for (clip_id, digest) in digests {
+                        for byte in clip_id.bytes().chain(digest.bytes()).chain([0]) {
+                            hash ^= u64::from(byte);
+                            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                        }
+                    }
+                    format!("{hash:016x}")
+                },
+            }
+        }
+
+        /// A folder no other lane can name.
+        ///
+        /// The counter matters: these lanes run in parallel threads of one
+        /// process, and two deliveries that landed on the same path would delete
+        /// each other's staging folder — a lane failing for a reason unrelated to
+        /// what it measures.
+        fn scratch(name: &str) -> std::path::PathBuf {
+            static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::env::temp_dir().join(format!(
+                "or-sequence-reuse-plan-{name}-{}-{sequence}",
+                std::process::id()
+            ))
+        }
+
+        /// A delivered sequence of `frames` frames, with the plan beside it.
+        fn delivery(
+            frames: u64,
+            size: (u32, u32),
+            delivered: &or_core::RenderPlan,
+        ) -> std::path::PathBuf {
+            let folder = scratch("delivery");
+            let mut writer = or_media::PngSequenceExportWriter::create(&folder, size.0, size.1)
+                .expect("the delivery opens");
+            let pixels = vec![7_u8; (size.0 * size.1 * 4) as usize];
+            for index in 0..frames {
+                writer
+                    .write_video_frame(&pixels, size.0, size.1, index)
+                    .expect("a frame");
+            }
+            writer.finish().expect("the delivery publishes");
+            let plan_path = plan_sidecar_path(&folder);
+            let bytes = serde_json::to_vec_pretty(delivered).expect("a plan");
+            std::fs::write(&plan_path, bytes).expect("the plan is written");
+            folder
+        }
+
+        #[test]
+        fn the_frames_the_project_did_not_change_are_the_frames_that_are_reused() {
+            // The case a partial re-render exists for: clip "b" draws only the
+            // second half of the render, and only ITS settings moved. The first
+            // half is untouched, so the first half is copyable — and the lane
+            // asserts exactly that, because an all-or-nothing answer would pass a
+            // lane that only asked whether ANY frame was reused.
+            let before = plan_spans(4, &[("a", "1", 0, 4), ("b", "1", 2, 4)]);
+            let folder = delivery(4, SIZE, &before);
+            let after = plan_spans(4, &[("a", "1", 0, 4), ("b", "2", 2, 4)]);
+            let reuse = reuse_plan(Some(&after), Some(&folder), SIZE, 4);
+            assert!(
+                reuse.refusal().is_none(),
+                "a readable delivery must be usable: {:?}",
+                reuse.refusal()
+            );
+            assert_eq!(
+                reuse.reused,
+                vec![0, 1],
+                "only the frames the changed clip does not draw can be copied"
+            );
+            let _ = std::fs::remove_dir_all(&folder);
+        }
+
+        /// A real sequence export that copied a frame instead of rendering it.
+        ///
+        /// The proof is deliberately not "it was faster" or "the helper was
+        /// called": the previous delivery's first frame is OVERWRITTEN with a
+        /// colour the renderer cannot produce from this programme, and the second
+        /// export's first frame is then read back. If it is magenta, the frame came
+        /// from the folder; if it is the letter the programme draws, nothing was
+        /// copied and every other lane in this module would still be green.
+        #[test]
+        fn an_export_copies_the_frames_it_does_not_need_to_render() {
+            let directory = scratch("end-to-end");
+            let first = directory.join("first");
+            let second = directory.join("second");
+            std::fs::create_dir_all(&directory).expect("the scratch folder");
+            let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
+            // Shared rather than borrowed: the job closure outlives this scope, and
+            // an `Arc` is how the alpha lane hands its programme over too.
+            let resources = std::sync::Arc::new(resources());
+            let programme = std::sync::Arc::new(programme());
+            // One frame, so the whole export is one copy or one render.
+            let plan = or_core::RenderPlan {
+                schema_version: 1,
+                project: "alpha sequence".to_owned(),
+                revision: 1,
+                frame_rate_numerator: 30,
+                frame_rate_denominator: 1,
+                frame_count: 1,
+                clips: Vec::new(),
+                segments: vec![or_core::PlanSegment {
+                    first_frame: 0,
+                    end_frame: 1,
+                    clips: Vec::new(),
+                }],
+                digest: "the-only-plan".to_owned(),
+            };
+            let run = |destination: std::path::PathBuf,
+                       plan: Option<or_core::RenderPlan>,
+                       reuse: Option<std::path::PathBuf>| {
+                let cancellation = CancellationToken::new();
+                let resource_ref = std::sync::Arc::clone(&resources);
+                let programme_ref = std::sync::Arc::clone(&programme);
+                let finished = std::sync::Arc::new(std::sync::Mutex::new(None));
+                let slot = std::sync::Arc::clone(&finished);
+                let plan_clone = plan.clone();
+                jobs.submit(JobKind::Export, move |job| {
+                    let result = export_png_sequence(
+                        &programme_ref,
+                        destination,
+                        (WIDTH, HEIGHT),
+                        1,
+                        RationalRate::new(30, 1).expect("rate"),
+                        &resource_ref,
+                        0,
+                        job,
+                        &cancellation,
+                        plan_clone.as_ref(),
+                        reuse.as_deref(),
+                    );
+                    *slot.lock().expect("outcome slot") = Some(result);
+                    Ok(())
+                })
+                .expect("the export job submits");
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+                while finished.lock().expect("outcome slot").is_none() {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "the sequence export did not finish"
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                finished
+                    .lock()
+                    .expect("outcome slot")
+                    .take()
+                    .expect("the export ran")
+            };
+            run(first.clone(), Some(plan.clone()), None).expect("the first delivery");
+            let sidecar = plan_sidecar_path(&first);
+            assert!(
+                sidecar.is_file(),
+                "a delivered sequence must leave the plan a re-render compares against: {}",
+                sidecar.display()
+            );
+            // A colour this programme cannot draw, written over the delivered
+            // frame so a copy is visible in the output.
+            let marker = directory.join("marker.png");
+            {
+                let mut writer = or_media::PngSequenceExportWriter::create(&marker, WIDTH, HEIGHT)
+                    .expect("the marker opens");
+                let magenta = [255_u8, 0, 255, 255].repeat((WIDTH * HEIGHT) as usize);
+                writer
+                    .write_video_frame(&magenta, WIDTH, HEIGHT, 0)
+                    .expect("the marker frame");
+                writer.finish().expect("the marker publishes");
+            }
+            std::fs::copy(
+                marker.join("frame_000001.png"),
+                first.join("frame_000001.png"),
+            )
+            .expect("the delivered frame is replaced");
+
+            run(second.clone(), Some(plan), Some(first.clone())).expect("the second delivery");
+            let pixels = read_first_frame(&second);
+            assert_eq!(
+                &pixels[..4],
+                &[255, 0, 255, 255],
+                "the second export must carry the frame it was told to reuse, not a fresh render \
+                 of the same programme"
+            );
+            let _ = std::fs::remove_dir_all(&directory);
+        }
+
+        /// The first frame of a delivered sequence, decoded back.
+        fn read_first_frame(destination: &std::path::Path) -> Vec<u8> {
+            let path = destination.join("frame_000001.png");
+            let file = std::fs::File::open(&path)
+                .unwrap_or_else(|error| panic!("{} is readable: {error}", path.display()));
+            let decoder = png::Decoder::new(file);
+            let mut reader = decoder.read_info().expect("the frame is a PNG");
+            let mut buffer = vec![0_u8; reader.output_buffer_size()];
+            let info = reader.next_frame(&mut buffer).expect("the frame decodes");
+            buffer.truncate(info.buffer_size());
+            buffer
+        }
+
+        #[test]
+        fn an_unchanged_project_reuses_every_frame() {
+            let before = plan(4, &[("a", "1")]);
+            let folder = delivery(4, SIZE, &before);
+            let reuse = reuse_plan(Some(&before), Some(&folder), SIZE, 4);
+            assert!(reuse.refusal().is_none());
+            assert_eq!(
+                reuse.reused,
+                vec![0, 1, 2, 3],
+                "nothing changed, so nothing needs rendering again"
+            );
+            assert_eq!(reuse.source.as_deref(), Some(folder.as_path()));
+            let _ = std::fs::remove_dir_all(&folder);
+        }
+
+        #[test]
+        fn a_delivery_with_no_plan_beside_it_is_refused_rather_than_guessed() {
+            let folder = scratch("no-plan");
+            let mut writer = or_media::PngSequenceExportWriter::create(&folder, SIZE.0, SIZE.1)
+                .expect("the delivery opens");
+            writer
+                .write_video_frame(
+                    &vec![7_u8; (SIZE.0 * SIZE.1 * 4) as usize],
+                    SIZE.0,
+                    SIZE.1,
+                    0,
+                )
+                .expect("a frame");
+            writer.finish().expect("the delivery publishes");
+            let after = plan(1, &[("a", "1")]);
+            let reuse = reuse_plan(Some(&after), Some(&folder), SIZE, 1);
+            let reason = reuse.refusal().expect("a delivery with no plan is refused");
+            assert!(
+                reason.contains("no plan") || reason.contains("nothing to say"),
+                "the refusal must name what is missing: {reason}"
+            );
+            assert!(reuse.reused.is_empty());
+            let _ = std::fs::remove_dir_all(&folder);
+        }
+
+        #[test]
+        fn a_delivery_of_another_shape_or_length_is_refused() {
+            let before = plan(4, &[("a", "1")]);
+            let folder = delivery(4, SIZE, &before);
+            let wrong_shape = reuse_plan(Some(&before), Some(&folder), (32, 18), 4);
+            let reason = wrong_shape
+                .refusal()
+                .expect("a folder of another shape is refused");
+            assert!(
+                reason.contains("64x36") && reason.contains("32x18"),
+                "the refusal must name both shapes: {reason}"
+            );
+            let wrong_length = reuse_plan(Some(&before), Some(&folder), SIZE, 5);
+            let reason = wrong_length
+                .refusal()
+                .expect("a folder of another length is refused");
+            assert!(
+                reason.contains('4') && reason.contains('5'),
+                "the refusal must name both lengths: {reason}"
+            );
+            let _ = std::fs::remove_dir_all(&folder);
+        }
+
+        #[test]
+        fn naming_no_delivery_renders_every_frame_without_complaint() {
+            let after = plan(4, &[("a", "1")]);
+            let reuse = reuse_plan(Some(&after), None, SIZE, 4);
+            assert!(reuse.reused.is_empty());
+            assert!(
+                reuse.refusal().is_some(),
+                "an export that renders everything says so, so nobody reads a full render as a                  reuse that failed"
+            );
+        }
+
+        #[test]
+        fn every_frame_differing_is_refused_in_words_rather_than_silently() {
+            let before = plan(4, &[("a", "1")]);
+            let folder = delivery(4, SIZE, &before);
+            let after = plan(4, &[("a", "2")]);
+            let reuse = reuse_plan(Some(&after), Some(&folder), SIZE, 4);
+            let reason = reuse.refusal().expect("nothing to reuse is said out loud");
+            assert!(
+                reason.contains("every frame differs"),
+                "the refusal must say that nothing could be reused: {reason}"
+            );
+            let _ = std::fs::remove_dir_all(&folder);
+        }
+    }
+
+    /// A matte pass is the one export whose alpha channel is the product.
+    ///
+    /// `cfg(test)` because the lane decodes the frame it checks and the decoder
+    /// is a dev-only dependency: a reader in the shipping binary would be a
+    /// second PNG implementation nothing in the product calls.
     #[cfg(test)]
     mod png_sequence_alpha_tests {
         use super::*;
@@ -11479,6 +12215,8 @@ mod desktop {
                     0,
                     job,
                     &cancellation,
+                    None,
+                    None,
                 );
                 *slot.lock().expect("outcome slot") = Some(result);
                 Ok(())
@@ -11915,6 +12653,7 @@ mod export_gate_tests {
                 short_side: None,
                 performance: or_core::ExportPerformance::default(),
                 transparent_background: None,
+                reuse_from: None,
             },
         );
         assert!(
@@ -11953,6 +12692,7 @@ mod export_gate_tests {
                 short_side: None,
                 performance: or_core::ExportPerformance::default(),
                 transparent_background: None,
+                reuse_from: None,
             },
         );
         assert_ne!(

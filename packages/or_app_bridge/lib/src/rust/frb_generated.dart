@@ -689,6 +689,7 @@ abstract class RustLibApi extends BaseApi {
     String? preferredH264Encoder,
     String? profile,
     bool? transparentBackground,
+    String? reuseFrom,
   });
 
   Future<ProjectTranscriptionJobView>
@@ -4992,6 +4993,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     String? preferredH264Encoder,
     String? profile,
     bool? transparentBackground,
+    String? reuseFrom,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -5011,6 +5013,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_opt_String(preferredH264Encoder, serializer);
           sse_encode_opt_String(profile, serializer);
           sse_encode_opt_box_autoadd_bool(transparentBackground, serializer);
+          sse_encode_opt_String(reuseFrom, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -5035,6 +5038,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           preferredH264Encoder,
           profile,
           transparentBackground,
+          reuseFrom,
         ],
         apiImpl: this,
       ),
@@ -5056,6 +5060,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "preferredH264Encoder",
           "profile",
           "transparentBackground",
+          "reuseFrom",
         ],
       );
 
@@ -18345,6 +18350,7 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     String? preferredH264Encoder,
     String? profile,
     bool? transparentBackground,
+    String? reuseFrom,
   }) => RustLib.instance.api.crateApiProjectProjectHostHandleStartExport(
     that: this,
     projectId: projectId,
@@ -18357,6 +18363,7 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     preferredH264Encoder: preferredH264Encoder,
     profile: profile,
     transparentBackground: transparentBackground,
+    reuseFrom: reuseFrom,
   );
 
   Future<ProjectTranscriptionJobView> startTranscription({

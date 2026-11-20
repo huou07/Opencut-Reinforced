@@ -23,7 +23,9 @@ pub use encoder::{
     SoftwareExportProfile, check_export_destination, describe_export_capability,
     probe_h264_encoders,
 };
-pub use sequence_export::{PngSequenceExportWriter, check_sequence_destination};
+pub use sequence_export::{
+    PngSequenceExportWriter, SequenceContents, check_sequence_destination, inspect_sequence,
+};
 pub use snapshot_queue::{SnapshotItem, SnapshotQueue, SnapshotQueueSendError};
 
 pub use probe::probe_media_path;

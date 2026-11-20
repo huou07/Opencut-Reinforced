@@ -37,6 +37,7 @@ class _FakeGateway implements ProjectGateway {
   String? lastPerformanceProfile;
   String? lastPreferredH264Encoder;
   String? lastProfile;
+  String? lastReuseFrom;
   bool? lastTransparentBackground;
   ProjectExportJob status = _job('succeeded');
   ProjectExportJob? startResult;
@@ -62,6 +63,7 @@ class _FakeGateway implements ProjectGateway {
     String? preferredH264Encoder,
     String? profile,
     bool? transparentBackground,
+    String? reuseFrom,
   }) async {
     startCalls += 1;
     lastTransparentBackground = transparentBackground;
@@ -71,6 +73,8 @@ class _FakeGateway implements ProjectGateway {
     lastPerformanceProfile = performanceProfile;
     lastPreferredH264Encoder = preferredH264Encoder;
     lastProfile = profile;
+    lastReuseFrom = reuseFrom;
+
     return startResult ?? _job('running');
   }
 
@@ -212,6 +216,7 @@ ExportFlow _flow({
         shortSide: null,
         performanceProfile: null,
         preferredH264Encoder: null,
+        reuseFrom: null,
         transparentBackground: null,
       ),
   chooseFrameRate:
@@ -328,6 +333,7 @@ void main() {
         shortSide: null,
         performanceProfile: null,
         preferredH264Encoder: null,
+        reuseFrom: null,
         transparentBackground: null,
       ),
     );
@@ -495,6 +501,34 @@ void main() {
   /// Named rather than inferred: the host refuses a transparent background for a
   /// profile whose encoder has no alpha plane, so a dialog that promised one and
   /// sent nothing would produce a black delivery after asking the question.
+  /// A sequence can copy the frames a project has not changed, so the folder it
+  /// may copy from has to reach the host rather than be dropped on the way.
+  test('a sequence names the delivery it may copy frames from', () async {
+    final gateway = _FakeGateway();
+    final picker = _FakePicker();
+    final flow = _flow(
+      gateway: gateway,
+      picker: picker,
+      choice: (
+        profile: ExportProfile.pngSequence,
+        quality: ExportQuality.defaultChoice,
+        shortSide: null,
+        performanceProfile: null,
+        preferredH264Encoder: null,
+        reuseFrom: '/tmp/earlier-frames',
+        transparentBackground: true,
+      ),
+    );
+
+    await flow.start(_Session());
+    expect(
+      gateway.lastReuseFrom,
+      '/tmp/earlier-frames',
+      reason: 'the host decides whether a folder is usable; the flow must not '
+          'decide for it by dropping the answer',
+    );
+  });
+
   test(
     'a transparent background reaches the host for a profile that keeps alpha',
     () async {
@@ -509,6 +543,7 @@ void main() {
           shortSide: null,
           performanceProfile: null,
           preferredH264Encoder: null,
+          reuseFrom: null,
           transparentBackground: true,
         ),
       );

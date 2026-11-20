@@ -137,6 +137,9 @@ fn export_job_requests_share_the_live_application_and_ipc_route_without_mutation
         short_side: None,
         performance: or_core::ExportPerformance::default(),
         transparent_background: None,
+        // A first export renders every frame; a re-render may name a
+        // previous delivery here and copy what the project has not changed.
+        reuse_from: None,
     };
 
     let ApplicationResponse::Export(started) = host

@@ -643,6 +643,13 @@ class _AppShellState extends State<AppShell> {
             if (identical(session, _activeSession)) {
               _exportedProjectInstance = _activeProject?.projectInstanceId;
             }
+            // Remembered per PROJECT, not per window: two projects open at once
+            // each have their own last delivery, and reusing one project's frames
+            // for another would be a file made of two different edits.
+            final id = _activeProject?.projectId;
+            if (id != null && id.isNotEmpty) {
+              _lastDeliveries[id] = path;
+            }
           });
         }
         unawaited(_showExportReceipt(path, detail));
@@ -655,6 +662,36 @@ class _AppShellState extends State<AppShell> {
   /// Non-null only while a batch import is running. It owns the top bar's
   /// transient slot so a slow import reports its own progress instead of an
   /// unrelated autosave line or nothing at all.
+  /// The last sequence a project delivered, so a later export can copy the
+  /// frames the project has not changed.
+  ///
+  /// A PNG sequence only: an MP4 is one inter-frame stream, and copying part of
+  /// it would mean re-encoding source frames, which is a different mechanism with
+  /// its own correctness story. Keyed by project id so two open projects cannot
+  /// reuse each other's frames.
+  final Map<String, String> _lastDeliveries = {};
+
+  /// The delivery an export of `profile` may copy frames from, if any.
+  ///
+  /// ONE function for the sentence the dialog shows and the request it sends,
+  /// because two expressions of the same rule drift: a note promising a reuse the
+  /// request never asked for makes the person wait for a fast path that is not
+  /// coming, and a request the dialog did not announce is a silent surprise.
+  String? _exportReuseFor(ExportProfile profile) =>
+      profile == ExportProfile.pngSequence ? _exportReuseFrom : null;
+
+  /// The reuse this export may use: the active project's last sequence, when it
+  /// delivered to a DIFFERENT folder than the one being asked for.
+  ///
+  /// A destination cannot also be the source — the writer refuses a folder that
+  /// is not empty — so re-exporting to the same place renders every frame, and
+  /// saying so is better than a refusal the person did not ask for.
+  String? get _exportReuseFrom {
+    final id = _activeProject?.projectId;
+    if (id == null) return null;
+    return _lastDeliveries[id];
+  }
+
   String? _importStatus;
 
   /// Set by the top bar's stop button and read by the import loop before each
@@ -5181,6 +5218,23 @@ class _AppShellState extends State<AppShell> {
                               setDialogState(() => transparent = false),
                         ),
                       ],
+                      // A re-export that will copy most of its frames is worth
+                      // saying out loud: it is the difference between a minute
+                      // and ten, and a person who does not know it happened
+                      // reads a fast export as one that skipped work.
+                      if (_exportReuseFor(selected) != null) ...[
+                        const SizedBox(height: OrSpacing.x2),
+                        Text(
+                          'Frames this project has not changed are copied from '
+                          'the last sequence it delivered, so only the edited '
+                          'part is rendered again.',
+                          key: const ValueKey('export-reuse-note'),
+                          style: const TextStyle(
+                            color: OrColors.textMuted,
+                            fontSize: OrType.metadataSize,
+                          ),
+                        ),
+                      ],
                       // The export writes a receipt beside whatever it
                       // produces, and the dialog said nothing about it: a file
                       // appearing in the folder somebody chose, unannounced,
@@ -5263,6 +5317,10 @@ class _AppShellState extends State<AppShell> {
                     transparentBackground: selected.storesAlpha
                         ? transparent
                         : null,
+                    // Only a sequence can reuse a delivery: an MP4 is one
+                    // inter-frame stream. The engine checks the folder itself,
+                    // so a stale answer costs a full render, never a wrong file.
+                    reuseFrom: _exportReuseFor(selected),
                   )),
                   child: const Text('Continue'),
                 ),

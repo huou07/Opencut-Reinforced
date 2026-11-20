@@ -1318,6 +1318,10 @@ impl ProjectHostHandle {
         // an existing caller keeps the behaviour it had and a caller that asks
         // for a matte gets one where the container can carry it.
         transparent_background: Option<bool>,
+        // A previous delivery of this project whose unchanged frames may be copied
+        // instead of re-rendered. Optional so every existing caller keeps the
+        // behaviour it had.
+        reuse_from: Option<String>,
     ) -> ProjectExportJobView {
         // An optional argument keeps every existing generated caller compiling and
         // gives an old client the quality preference rather than the fastest mode.
@@ -1445,6 +1449,7 @@ impl ProjectHostHandle {
             short_side,
             performance,
             transparent_background,
+            reuse_from,
         })
     }
 
@@ -5139,6 +5144,7 @@ mod export_destination_reach_tests {
             None,
             Some("png_sequence".to_owned()),
             None,
+            None,
         );
         assert_eq!(
             response.error_code, "UNUSED_TEST_HANDLER",
@@ -5167,6 +5173,7 @@ mod export_destination_reach_tests {
             None,
             None,
             Some("png".to_owned()),
+            None,
             None,
         );
         assert_eq!(
@@ -5199,6 +5206,7 @@ mod export_destination_reach_tests {
             None,
             None,
             Some("prores".to_owned()),
+            None,
             None,
         );
         assert_eq!(response.error_code, "INVALID_EXPORT_PROFILE");

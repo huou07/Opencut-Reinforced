@@ -85,6 +85,106 @@ pub fn check_sequence_destination(destination: &Path) -> Result<(), ExportEncode
 
 static SEQUENCE_CHECKS: AtomicU64 = AtomicU64::new(0);
 
+/// The frames one sequence folder can hand to a re-render.
+///
+/// Read once, before anything is written, so a plan can be compared against a
+/// delivery without opening eighteen thousand files one at a time and without
+/// discovering a missing frame halfway through an export.
+///
+/// A MISSING frame is reported by name rather than skipped: a plan that reuses
+/// 17 683 frames and silently leaves one black hole is a file nobody can send.
+pub fn inspect_sequence(folder: &Path) -> SequenceContents {
+    let mut present = Vec::new();
+    let mut unreadable = Vec::new();
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) => {
+            return SequenceContents {
+                present,
+                unreadable: vec![format!("{}: {error}", folder.display())],
+                size: None,
+            };
+        }
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with(FRAME_PREFIX) || !name.ends_with(".png") {
+            continue;
+        }
+        let number = name
+            .trim_start_matches(FRAME_PREFIX)
+            .trim_end_matches(".png");
+        match number.parse::<u64>() {
+            // The stored number is one-based, because every tool that reads a
+            // sequence starts at 1; the index a plan uses is zero-based.
+            Ok(number) if number > 0 => present.push(number - 1),
+            _ => unreadable.push(name),
+        }
+    }
+    present.sort_unstable();
+    let size = present.first().and_then(|index| {
+        // The header only: a caller weighing up a reuse needs the SHAPE of the
+        // frames, not their pixels, and reading one header beats decoding one
+        // frame of every candidate.
+        let path = folder.join(format!(
+            "{FRAME_PREFIX}{:0FRAME_DIGITS$}.png",
+            index.saturating_add(1)
+        ));
+        let header = fs::read(&path).ok()?;
+        png_header_size(&header)
+    });
+    SequenceContents {
+        present,
+        unreadable,
+        size,
+    }
+}
+
+/// The width and height in a PNG's IHDR, without decoding the image.
+fn png_header_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    // 8 signature bytes, 4 length, 4 type ("IHDR"), then width and height.
+    if bytes.len() < 24 || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    // A header that will not convert is a file no decoder could open either.
+    let width = u32::from_be_bytes(bytes.get(16..20)?.try_into().ok()?);
+    let height = u32::from_be_bytes(bytes.get(20..24)?.try_into().ok()?);
+    Some((width, height))
+}
+
+/// What a sequence folder holds, as frame indices.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SequenceContents {
+    /// Frame indices found, ascending. Zero-based, whatever the file names say.
+    pub present: Vec<u64>,
+    /// Entries that look like frames but could not be read as one, by name.
+    pub unreadable: Vec<String>,
+    /// The pixel size of the frames, when a header could be read.
+    ///
+    /// Carried because a reuse is only possible between two sequences of the
+    /// same shape: asking `write_video_frame` would answer by refusing, but it
+    /// would refuse AFTER an export had already rendered its first frame.
+    pub size: Option<(u32, u32)>,
+}
+
+impl SequenceContents {
+    /// Whether these frames can stand in for a render of `size`.
+    pub fn same_shape_as(&self, size: (u32, u32)) -> bool {
+        self.size == Some(size)
+    }
+
+    /// Whether every frame of `count` is present and nothing else is.
+    ///
+    /// "Nothing else" matters: a folder holding more frames than the render
+    /// needs is a folder from a LONGER version of the project, and reusing from
+    /// it would deliver frames the plan did not ask for.
+    pub fn covers(&self, count: u64) -> bool {
+        self.unreadable.is_empty()
+            && self.present.len() as u64 == count
+            && self.present.last().copied() == count.checked_sub(1)
+    }
+}
+
 /// Writes a numbered PNG sequence into a directory.
 pub struct PngSequenceExportWriter {
     destination: PathBuf,
@@ -242,6 +342,53 @@ impl PngSequenceExportWriter {
             .checked_add(1)
             .ok_or_else(|| ExportEncodeError::from_message("the frame count overflowed"))?;
         Ok(())
+    }
+
+    /// Copies one frame from a previous sequence instead of writing a new one.
+    ///
+    /// The reason a partial re-render is worth having: a grade on one clip of a
+    /// ten-minute project dirties 317 of 18 000 frames, and re-rendering the
+    /// other 17 683 produces bytes nobody asked for. A COPY is not a re-render
+    /// with a shortcut — the source file already holds exactly the pixels the
+    /// previous delivery held, so copying cannot drift from it.
+    ///
+    /// The frame is read back through the PNG codec rather than copied as bytes,
+    /// because a sequence staged here was written by a different writer version
+    /// in the general case and the pixel data is what has to be identical.
+    pub fn reuse_video_frame(
+        &mut self,
+        source: &Path,
+        frame_index: u64,
+    ) -> Result<(), ExportEncodeError> {
+        let file = fs::read(source).map_err(|error| {
+            ExportEncodeError::from_message(format!(
+                "could not read the frame to reuse, {}: {error}",
+                source.display()
+            ))
+        })?;
+        let decoder = png::Decoder::new(std::io::Cursor::new(file));
+        let mut reader = decoder.read_info().map_err(|error| {
+            ExportEncodeError::from_message(format!(
+                "{} is not a PNG this build can read: {error}",
+                source.display()
+            ))
+        })?;
+        let mut buffer = vec![0; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buffer).map_err(|error| {
+            ExportEncodeError::from_message(format!(
+                "could not decode {}: {error}",
+                source.display()
+            ))
+        })?;
+        if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+            return Err(ExportEncodeError::from_message(format!(
+                "the frame to reuse at {} is not 8-bit RGBA, so it cannot be reused in a \
+                 matte sequence",
+                source.display()
+            )));
+        }
+        let rgba = &buffer[..info.buffer_size()];
+        self.write_video_frame(rgba, info.width, info.height, frame_index)
     }
 
     /// The path one frame will be written to.

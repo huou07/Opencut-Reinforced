@@ -3263,6 +3263,10 @@ abstract interface class ProjectGateway {
     /// profile: a PNG sequence is a matte pass, everything else is a finished
     /// picture.
     bool? transparentBackground,
+
+    /// A previous delivery of this project, whose frames the engine may copy
+    /// where the project has not changed them. `null` renders every frame.
+    String? reuseFrom,
   });
   Future<ProjectExportJob> exportStatus(
     ProjectSessionHandle session,
