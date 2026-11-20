@@ -263,6 +263,7 @@ impl ProjectHostHandle {
             visual.transition_in = match transition_from_view(
                 settings.transition_in_kind,
                 settings.transition_in_duration,
+                settings.transition_in_easing,
             ) {
                 Ok(transition) => transition,
                 Err(error) => return action_error(error),
@@ -272,6 +273,7 @@ impl ProjectHostHandle {
             visual.transition_out = match transition_from_view(
                 settings.transition_out_kind,
                 settings.transition_out_duration,
+                settings.transition_out_easing,
             ) {
                 Ok(transition) => transition,
                 Err(error) => return action_error(error),

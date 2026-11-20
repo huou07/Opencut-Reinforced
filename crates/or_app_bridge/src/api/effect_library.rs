@@ -588,7 +588,13 @@ pub struct TransitionPresetView {
     pub kind_label: String,
     pub duration_numerator: i64,
     pub duration_denominator: u32,
-    /// One line naming the transition and its length, for a list.
+    /// How the join spends its time, as the same code the visual view uses, so
+    /// applying a preset reproduces the curve it was saved with instead of the
+    /// one the engine happens to default to.
+    pub easing: u8,
+    /// The curve's word, for a list that has no chip to draw.
+    pub easing_label: String,
+    /// One line naming the transition, its length and its curve.
     pub summary: String,
 }
 
@@ -617,11 +623,14 @@ fn transition_preset_view(preset: &or_core::TransitionPreset) -> Option<Transiti
         kind_label: reference.kind.label().to_owned(),
         duration_numerator: reference.duration.numerator(),
         duration_denominator: reference.duration.denominator(),
+        easing: crate::api::project::transition_easing_code(reference.easing),
+        easing_label: reference.easing.label().to_owned(),
         summary: format!(
-            "{} for {}/{}",
+            "{} for {}/{} ({})",
             reference.kind.label(),
             reference.duration.numerator(),
-            reference.duration.denominator()
+            reference.duration.denominator(),
+            reference.easing.label().to_lowercase()
         ),
     })
 }
@@ -819,6 +828,7 @@ mod preset_tests {
             or_core::TransitionReference {
                 kind: or_core::TransitionKind::WhipPan,
                 duration: or_core::RationalTime::new(1, 3).unwrap(),
+                easing: or_core::TransitionEasing::EaseOut,
             },
         );
         store.save(&saved).expect("saved");
@@ -827,9 +837,15 @@ mod preset_tests {
         assert_eq!(view.kind, "whip_pan");
         assert_eq!(view.kind_label, "Whip pan");
         assert_eq!((view.duration_numerator, view.duration_denominator), (1, 3));
+        // The curve travels with the preset: applying one must reproduce the join
+        // it was captured from, not the engine's default.
+        assert_eq!(view.easing, 2, "settling");
+        assert_eq!(view.easing_label, "Settling");
         assert_eq!(
-            view.summary, "Whip pan for 1/3",
-            "the line must name the transition and its length"
+            view.summary, "Whip pan for 1/3 (settling)",
+            "the line must name the transition, its length AND its curve: a menu \
+             entry that says only the kind and the length does not say how the \
+             join moves, which is now a thing the person chose"
         );
         std::fs::remove_dir_all(directory).ok();
     }
@@ -850,6 +866,7 @@ mod preset_tests {
                 numerator: 1,
                 denominator: 2,
             },
+            easing: or_core::TransitionEasing::Linear,
         };
         assert!(
             transition_preset_view(&unknown).is_none(),

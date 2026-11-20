@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::effect_preset::{MAX_PRESET_NAME_CHARS, MAX_PRESETS, PresetError, slugify};
 use crate::time::RationalTime;
-use crate::timeline::{TransitionKind, TransitionReference};
+use crate::timeline::{TransitionEasing, TransitionKind, TransitionReference};
 
 /// The schema tag written into every transition preset file.
 pub const TRANSITION_PRESET_SCHEMA: &str = "or.transition-preset/1";
@@ -55,6 +55,18 @@ pub struct TransitionPreset {
     /// The kind's wire name, so a rename of the enum does not strand a file.
     pub kind: String,
     pub duration: DurationFields,
+    /// How the join spends its time, by wire name.
+    ///
+    /// Saved WITH the transition, because a preset that applied somebody's whip
+    /// pan at somebody else's speed would be a preset that does not reproduce
+    /// what they saved. Omitted for `linear`, so a preset written before easing
+    /// existed still reads.
+    #[serde(default, skip_serializing_if = "easing_is_linear")]
+    pub easing: TransitionEasing,
+}
+
+const fn easing_is_linear(easing: &TransitionEasing) -> bool {
+    matches!(easing, TransitionEasing::Linear)
 }
 
 /// The duration as a numerator and denominator, which is how the rest of the
@@ -78,6 +90,7 @@ impl TransitionPreset {
                 numerator: reference.duration.numerator(),
                 denominator: reference.duration.denominator(),
             },
+            easing: reference.easing,
         }
     }
 
@@ -91,7 +104,11 @@ impl TransitionPreset {
         let kind = TransitionKind::parse(&self.kind).ok_or(PresetError::Unreadable)?;
         let duration = RationalTime::new(self.duration.numerator, self.duration.denominator)
             .map_err(|_| PresetError::InvalidSettings)?;
-        Ok(TransitionReference { kind, duration })
+        Ok(TransitionReference {
+            kind,
+            duration,
+            easing: self.easing,
+        })
     }
 
     /// Checks the name, the schema, the kind and the duration.
@@ -271,6 +288,7 @@ mod tests {
                 numerator,
                 denominator,
             },
+            easing: TransitionEasing::Linear,
         }
     }
 
@@ -278,6 +296,7 @@ mod tests {
         TransitionReference {
             kind,
             duration: RationalTime::new(numerator, denominator).expect("a valid duration"),
+            easing: TransitionEasing::Linear,
         }
     }
 
@@ -302,6 +321,48 @@ mod tests {
             applied.duration,
             RationalTime::new(1, 3).unwrap(),
             "a third of a second comes back as a third, not as 0.333"
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// A preset keeps the easing it was saved with.
+    ///
+    /// Without this a person saves a settling whip pan and applies a steady one,
+    /// which is the defect a preset exists to prevent: the preset reproduced the
+    /// kind and the length but not the thing that makes the join read the way they
+    /// tuned it.
+    #[test]
+    fn a_preset_remembers_the_easing_it_was_saved_with() {
+        let (store, root) = scratch("easing");
+        let mut saved = TransitionPreset::from_reference(
+            "Settling whip",
+            reference(TransitionKind::WhipPan, 1, 3),
+        );
+        saved.easing = TransitionEasing::EaseOut;
+        store.save(&saved).expect("stored");
+
+        let found = store.get("settling whip").expect("found by name");
+        assert_eq!(
+            found.easing,
+            TransitionEasing::EaseOut,
+            "the curve survives the file"
+        );
+        let applied = found.to_reference().expect("a reference");
+        assert_eq!(
+            applied.easing,
+            TransitionEasing::EaseOut,
+            "and reaches the clip"
+        );
+        // A steady preset writes no key, so a store written before easing existed
+        // reads as steady rather than as a missing field.
+        let steady = TransitionPreset::from_reference(
+            "Plain cut",
+            reference(TransitionKind::CrossDissolve, 1, 2),
+        );
+        let encoded = serde_json::to_value(&steady).expect("serialisable");
+        assert!(
+            encoded.get("easing").is_none(),
+            "a steady preset writes no easing key: {encoded}"
         );
         std::fs::remove_dir_all(root).ok();
     }

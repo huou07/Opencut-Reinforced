@@ -919,8 +919,13 @@ pub struct ProjectTimelineVisualSettingsView {
     pub update_motion_blur: bool,
     pub transition_in_kind: u8,
     pub transition_in_duration: RationalTimeView,
+    /// How the incoming join spends its time: `0` steady, `1` accelerating,
+    /// `2` settling, `3` deliberate. A number rather than a string because the
+    /// panel selects it from a fixed list, and a code cannot be misspelled.
+    pub transition_in_easing: u8,
     pub transition_out_kind: u8,
     pub transition_out_duration: RationalTimeView,
+    pub transition_out_easing: u8,
     pub update_transition_in: bool,
     pub update_transition_out: bool,
     /// Audio settings of the clip's own media. `None` on an update means "leave

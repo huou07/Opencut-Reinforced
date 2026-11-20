@@ -12,7 +12,7 @@ use or_core::{
     RecoveryApplyOutcome, RecoveryConflictReason, RecoveryInspection, ReverbSettings,
     SequenceCanvas, TextAlignment, TextBackground, TextColor, TextFormatting, TextVerticalAnchor,
     TextWeight, TimelineClipState, TrackId, TrackKind, TrackState, TranscriptionRequest,
-    TranscriptionResponse, TransitionKind, TransitionReference, VisualSettings,
+    TranscriptionResponse, TransitionEasing, TransitionKind, TransitionReference, VisualSettings,
     VoiceEnhanceSettings, apply_project_recovery, command_catalog, discard_project_recovery,
     encode_caption_file, inspect_project_recovery, load_ledger, parse_caption_file,
     prepare_media_import, query_catalog, save_ledger, stored_source_path,
@@ -2734,6 +2734,10 @@ fn run_transition_presets(args: &[OsString], json: bool) -> Result<String, CliEr
                                 "numerator": preset.duration.numerator,
                                 "denominator": preset.duration.denominator,
                             },
+                            // Always written, including for a steady one: a listing
+                            // is read by a program that decides what to draw, and a
+                            // missing key would make it guess.
+                            "easing": preset.easing.wire_name(),
                         })
                     })
                     .collect();
@@ -2752,11 +2756,12 @@ fn run_transition_presets(args: &[OsString], json: bool) -> Result<String, CliEr
             let mut text = String::new();
             for preset in presets {
                 text.push_str(&format!(
-                    "{} — {} for {}/{}\n",
+                    "{} — {} for {}/{} ({})\n",
                     preset.name,
                     preset.kind,
                     preset.duration.numerator,
-                    preset.duration.denominator
+                    preset.duration.denominator,
+                    preset.easing.label().to_lowercase()
                 ));
             }
             Ok(text)
@@ -2778,14 +2783,16 @@ fn run_transition_presets(args: &[OsString], json: bool) -> Result<String, CliEr
                         "numerator": reference.duration.numerator(),
                         "denominator": reference.duration.denominator(),
                     },
+                    "easing": reference.easing.wire_name(),
                 })));
             }
             Ok(format!(
-                "{} — {} for {}/{}",
+                "{} — {} for {}/{} ({})",
                 preset.name,
                 reference.kind.label(),
                 reference.duration.numerator(),
-                reference.duration.denominator()
+                reference.duration.denominator(),
+                reference.easing.label().to_lowercase()
             ))
         }
         "save" => {
@@ -2850,6 +2857,7 @@ fn run_transition_presets(args: &[OsString], json: bool) -> Result<String, CliEr
                         "numerator": preset.duration.numerator,
                         "denominator": preset.duration.denominator,
                     },
+                    "easing": preset.easing.wire_name(),
                 })));
             }
             Ok(format!("Saved {} to {}", preset.name, written.display()))
@@ -7255,8 +7263,33 @@ fn parse_transition_reference(
             .join(", ");
         CliError::usage(json, format!("{flag} kind must be one of {names}, or none"))
     })?;
+    // `KIND:NUM/DEN[:EASING]` — the easing is optional so every command written
+    // before easing existed still parses, and absent means steady rather than a
+    // default nobody chose.
+    let (duration, easing) = match duration.split_once(':') {
+        Some((duration, easing)) => {
+            let easing =
+                TransitionEasing::parse(&easing.to_ascii_lowercase()).ok_or_else(|| {
+                    let names = TransitionEasing::ALL
+                        .iter()
+                        .map(|easing| easing.wire_name())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    CliError::usage(
+                        json,
+                        format!("{flag} easing must be one of {names}, or gone"),
+                    )
+                })?;
+            (duration, easing)
+        }
+        None => (duration, TransitionEasing::Linear),
+    };
     let duration = parse_cli_rational(duration, flag, json)?;
-    Ok(Some(TransitionReference { kind, duration }))
+    Ok(Some(TransitionReference {
+        kind,
+        duration,
+        easing,
+    }))
 }
 
 /// Locates one clip without the caller naming its track.

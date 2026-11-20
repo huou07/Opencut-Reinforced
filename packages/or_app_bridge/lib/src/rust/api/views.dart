@@ -2078,8 +2078,14 @@ class ProjectTimelineVisualSettingsView {
   final bool updateMotionBlur;
   final int transitionInKind;
   final RationalTimeView transitionInDuration;
+
+  /// How the incoming join spends its time: `0` steady, `1` accelerating,
+  /// `2` settling, `3` deliberate. A number rather than a string because the
+  /// panel selects it from a fixed list, and a code cannot be misspelled.
+  final int transitionInEasing;
   final int transitionOutKind;
   final RationalTimeView transitionOutDuration;
+  final int transitionOutEasing;
   final bool updateTransitionIn;
   final bool updateTransitionOut;
 
@@ -2192,8 +2198,10 @@ class ProjectTimelineVisualSettingsView {
     required this.updateMotionBlur,
     required this.transitionInKind,
     required this.transitionInDuration,
+    required this.transitionInEasing,
     required this.transitionOutKind,
     required this.transitionOutDuration,
+    required this.transitionOutEasing,
     required this.updateTransitionIn,
     required this.updateTransitionOut,
     this.audio,
@@ -2304,8 +2312,10 @@ class ProjectTimelineVisualSettingsView {
       updateMotionBlur.hashCode ^
       transitionInKind.hashCode ^
       transitionInDuration.hashCode ^
+      transitionInEasing.hashCode ^
       transitionOutKind.hashCode ^
       transitionOutDuration.hashCode ^
+      transitionOutEasing.hashCode ^
       updateTransitionIn.hashCode ^
       updateTransitionOut.hashCode ^
       audio.hashCode;
@@ -2418,8 +2428,10 @@ class ProjectTimelineVisualSettingsView {
           updateMotionBlur == other.updateMotionBlur &&
           transitionInKind == other.transitionInKind &&
           transitionInDuration == other.transitionInDuration &&
+          transitionInEasing == other.transitionInEasing &&
           transitionOutKind == other.transitionOutKind &&
           transitionOutDuration == other.transitionOutDuration &&
+          transitionOutEasing == other.transitionOutEasing &&
           updateTransitionIn == other.updateTransitionIn &&
           updateTransitionOut == other.updateTransitionOut &&
           audio == other.audio;

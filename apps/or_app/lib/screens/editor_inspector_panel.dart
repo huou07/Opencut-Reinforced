@@ -349,6 +349,10 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       '${preset.duration.numerator}/${preset.duration.denominator}',
     );
     setState(() {
+      // The curve comes back with the kind and the length: a preset that
+      // reproduced two of the three things it saved would apply a join nobody
+      // tuned.
+      _transitionInEasing = preset.easing;
       _updateTransitionIn = true;
       _transitionPresetError = null;
     });
@@ -422,6 +426,13 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   final Set<String> _compressorEditing = {};
   bool _updateTransitionIn = false;
   bool _updateTransitionOut = false;
+
+  /// How each end of the transition spends its time. Held as the enum rather
+  /// than a text field: a curve is a choice from four, not a number.
+  ProjectTimelineTransitionEasing _transitionInEasing =
+      ProjectTimelineTransitionEasing.steady;
+  ProjectTimelineTransitionEasing _transitionOutEasing =
+      ProjectTimelineTransitionEasing.steady;
 
   /// The mode the inspector will write. It starts as whatever the clip holds,
   /// so a cosmetic edit elsewhere never silently resets it.
@@ -1087,6 +1098,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         mask.featherBasisPoints,
       );
     }
+    _transitionInEasing = settings.transitionInEasing;
+    _transitionOutEasing = settings.transitionOutEasing;
     _fields['transition_in_kind']!.text = '${settings.transitionIn.index}';
     _fields['transition_in_duration']!.text =
         settings.transitionInDuration == null
@@ -1389,8 +1402,10 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       pixelateSizeMilli: pixelateSize,
       transitionIn: ProjectTimelineTransition.values[transitionInKind],
       transitionInDuration: transitionInDuration,
+      transitionInEasing: _transitionInEasing,
       transitionOut: ProjectTimelineTransition.values[transitionOutKind],
       transitionOutDuration: transitionOutDuration,
+      transitionOutEasing: _transitionOutEasing,
       modifiedEffects: Set.unmodifiable(_modifiedEffects),
       bypassedEffects: _bypassedEffects,
       updateEffectBypass: _updateEffectBypass,
@@ -2475,6 +2490,45 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
               },
         decoration: InputDecoration(labelText: label, isDense: true),
       );
+
+  /// The curve a transition spends its time on.
+  ///
+  /// Its own control rather than a text field because the set is closed: a curve
+  /// spelled wrong would be a curve the engine refuses, and the same four are the
+  /// only ones it can draw.
+  Widget _transitionEasingField({
+    required String key,
+    required String label,
+    required ProjectTimelineTransitionEasing value,
+    required ValueChanged<ProjectTimelineTransitionEasing> onChanged,
+  }) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      DropdownButtonFormField<ProjectTimelineTransitionEasing>(
+        isExpanded: true,
+        key: ValueKey('inspector-transition-$key'),
+        initialValue: value,
+        items: [
+          for (final easing in ProjectTimelineTransitionEasing.values)
+            DropdownMenuItem(value: easing, child: Text(easing.label)),
+        ],
+        onChanged: widget.busy || _saving || _loading || widget.trackLocked
+            ? null
+            : (easing) {
+                if (easing != null) {
+                  onChanged(easing);
+                }
+              },
+        decoration: InputDecoration(labelText: label, isDense: true),
+      ),
+      const SizedBox(height: OrSpacing.x1),
+      Text(
+        value.explanation,
+        key: ValueKey('inspector-transition-$key-note'),
+        style: const TextStyle(color: OrColors.textMuted, fontSize: OrType.tinySize),
+      ),
+    ],
+  );
 
   Widget _audioNumberField(
     String key,
@@ -4415,11 +4469,31 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   const SizedBox(height: OrSpacing.x1),
                   _visualTimeField('transition_in_duration', 'Duration in (s)'),
                   const SizedBox(height: OrSpacing.x1),
+                  _transitionEasingField(
+                    key: 'transition_in_easing',
+                    label: 'Pace in',
+                    value: _transitionInEasing,
+                    onChanged: (easing) => setState(() {
+                      _transitionInEasing = easing;
+                      _updateTransitionIn = true;
+                    }),
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
                   _transitionField('transition_out_kind', 'Transition out'),
                   const SizedBox(height: OrSpacing.x1),
                   _visualTimeField(
                     'transition_out_duration',
                     'Duration out (s)',
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  _transitionEasingField(
+                    key: 'transition_out_easing',
+                    label: 'Pace out',
+                    value: _transitionOutEasing,
+                    onChanged: (easing) => setState(() {
+                      _transitionOutEasing = easing;
+                      _updateTransitionOut = true;
+                    }),
                   ),
                   const SizedBox(height: OrSpacing.x3),
                   if (widget.gateway != null &&

@@ -587,9 +587,15 @@ class RustProjectGateway implements ProjectGateway {
         transitionInDuration: _projectRationalTime(
           settings.transitionInDuration,
         ),
+        transitionInEasing: _projectTransitionEasing(
+          settings.transitionInEasing,
+        ),
         transitionOut: _projectTransition(settings.transitionOutKind),
         transitionOutDuration: _projectRationalTime(
           settings.transitionOutDuration,
+        ),
+        transitionOutEasing: _projectTransitionEasing(
+          settings.transitionOutEasing,
         ),
         audio: settings.audio == null
             ? null
@@ -762,11 +768,13 @@ class RustProjectGateway implements ProjectGateway {
         transitionInDuration: _rustTime(
           settings.transitionInDuration ?? ProjectRationalTime(BigInt.zero, 1),
         ),
+        transitionInEasing: settings.transitionInEasing.code,
         updateTransitionIn: settings.updateTransitionIn,
         transitionOutKind: _rustTransition(settings.transitionOut),
         transitionOutDuration: _rustTime(
           settings.transitionOutDuration ?? ProjectRationalTime(BigInt.zero, 1),
         ),
+        transitionOutEasing: settings.transitionOutEasing.code,
         updateTransitionOut: settings.updateTransitionOut,
         audio: settings.audio == null
             ? null
@@ -2558,6 +2566,17 @@ class RustProjectGateway implements ProjectGateway {
         _ => ProjectTimelineTransition.none,
       };
 
+  static ProjectTimelineTransitionEasing projectTransitionEasing(int code) =>
+      _projectTransitionEasing(code);
+
+  static ProjectTimelineTransitionEasing _projectTransitionEasing(int code) =>
+      switch (code) {
+        1 => ProjectTimelineTransitionEasing.accelerating,
+        2 => ProjectTimelineTransitionEasing.settling,
+        3 => ProjectTimelineTransitionEasing.deliberate,
+        _ => ProjectTimelineTransitionEasing.steady,
+      };
+
   static int _rustTransition(ProjectTimelineTransition value) =>
       switch (value) {
         ProjectTimelineTransition.none => 0,
@@ -2646,6 +2665,7 @@ class _RustProjectSession
               preset.durationDenominator,
             ),
             summary: preset.summary,
+            easing: RustProjectGateway._projectTransitionEasing(preset.easing),
           ),
         )
         .toList(growable: false);

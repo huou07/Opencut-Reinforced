@@ -3953,7 +3953,8 @@ void main() {
         kind: 'whip_pan',
         kindLabel: 'Whip pan',
         duration: ProjectRationalTime(BigInt.one, 3),
-        summary: 'Whip pan for 1/3',
+        summary: 'Whip pan for 1/3 (settling)',
+        easing: ProjectTimelineTransitionEasing.settling,
       ),
     );
 
@@ -4009,6 +4010,122 @@ void main() {
           applied.transitionInDuration!.denominator,
       closeTo(1 / 3, 0.0001),
       reason: 'the length must be the one the preset was saved at',
+    );
+    expect(
+      applied.transitionInEasing,
+      ProjectTimelineTransitionEasing.settling,
+      reason:
+          'the curve must be the one the preset was saved at: a preset that '
+          'reproduced its kind and its length but not its pacing applies a join '
+          'nobody tuned',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the pace of a transition reaches the clip, and can be left alone', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final clip = ProjectTimelineClip(
+      clipId: 'pace-clip',
+      mediaId: 'pace-media',
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'pace-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'pace-track': [clip],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/pace.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Pace');
+
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-pace-clip')));
+    await tester.pumpAndSettle();
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+
+    // The control says what the curve does, not only what it is called: a
+    // dropdown reading "Settling" alone does not tell a person whether the join
+    // starts fast.
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-transition-transition_in_easing'),
+    );
+    expect(
+      find.byKey(const ValueKey('inspector-transition-transition_in_easing')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(
+        const ValueKey('inspector-transition-transition_in_easing-note'),
+      ),
+      findsOneWidget,
+    );
+
+    // Untouched, the control must not write a curve: a section nobody opened
+    // cannot report itself as an edit.
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-visual-apply'),
+    );
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-apply')));
+    await tester.pumpAndSettle();
+    expect(
+      gateway.lastVisualSettings?.updateTransitionIn,
+      isFalse,
+      reason: 'an untouched pace is not a write',
+    );
+
+    // Choosing a curve forces the incoming transition to be written, because a
+    // curve with no transition to shape has nothing to say.
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-transition-transition_in_easing'),
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('inspector-transition-transition_in_easing')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('inspector-transition-transition_in_easing')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Settling').last);
+    await tester.pumpAndSettle();
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-visual-apply'),
+    );
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-apply')));
+    await tester.pumpAndSettle();
+    final written = gateway.lastVisualSettings;
+    expect(
+      written?.transitionInEasing,
+      ProjectTimelineTransitionEasing.settling,
+      reason: 'the curve the person chose must reach the clip',
+    );
+    expect(
+      written?.updateTransitionIn,
+      isTrue,
+      reason:
+          'a curve is part of the transition, so choosing one is a write to it',
     );
     expect(tester.takeException(), isNull);
   });

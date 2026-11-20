@@ -21,10 +21,10 @@ use or_core::{
     TimelineClipState, TimelineMarkerPage, TimelineMarkerState, TimelineSnapMovingAnchor,
     TimelineSnapOperation, TimelineSnapResult, TimelineSnapTargetKind, TimelineTrackSummaryV2,
     TrackId, TrackKind, TranscriptionFailure, TranscriptionJobView, TranscriptionProposalView,
-    TranscriptionRequest, TranscriptionResponse, TranscriptionSegmentView, TransitionKind,
-    TransitionReference, VisualSettings, apply_project_recovery, discard_project_recovery,
-    encode_caption_file, inspect_project_recovery, parse_caption_file, prepare_media_import,
-    prepare_media_import_with_probe,
+    TranscriptionRequest, TranscriptionResponse, TranscriptionSegmentView, TransitionEasing,
+    TransitionKind, TransitionReference, VisualSettings, apply_project_recovery,
+    discard_project_recovery, encode_caption_file, inspect_project_recovery, parse_caption_file,
+    prepare_media_import, prepare_media_import_with_probe,
 };
 #[cfg(target_os = "android")]
 use or_core::{MediaSourceRef, prepare_media_import_from_probe};
@@ -2821,11 +2821,17 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
         update_hue_rotate: false,
         update_motion_blur: false,
         transition_in_kind: transition_kind_code(settings.transition_in),
+        transition_in_easing: settings
+            .transition_in
+            .map_or(0, |transition| transition_easing_code(transition.easing)),
         transition_in_duration: settings
             .transition_in
             .map(|transition| rational_time_view(transition.duration))
             .unwrap_or_else(|| rational_time_view(RationalTime::ZERO)),
         transition_out_kind: transition_kind_code(settings.transition_out),
+        transition_out_easing: settings
+            .transition_out
+            .map_or(0, |transition| transition_easing_code(transition.easing)),
         transition_out_duration: settings
             .transition_out
             .map(|transition| rational_time_view(transition.duration))
@@ -3102,6 +3108,17 @@ fn effect_from_view(
     }
 }
 
+/// The stable code for an easing. `0` is steady and MUST keep its number: a
+/// view saved before easing existed carries it.
+pub(crate) fn transition_easing_code(easing: TransitionEasing) -> u8 {
+    match easing {
+        TransitionEasing::Linear => 0,
+        TransitionEasing::EaseIn => 1,
+        TransitionEasing::EaseOut => 2,
+        TransitionEasing::EaseInOut => 3,
+    }
+}
+
 /// The stable code for a transition kind. Codes 1-3 are the original three and
 /// MUST keep their numbers: a saved view carries them.
 fn transition_kind_code(transition: Option<TransitionReference>) -> u8 {
@@ -3127,6 +3144,7 @@ fn transition_kind_code(transition: Option<TransitionReference>) -> u8 {
 pub(crate) fn transition_from_view(
     kind: u8,
     duration: RationalTimeView,
+    easing: u8,
 ) -> Result<Option<TransitionReference>, ProjectBridgeError> {
     if kind == 0 {
         return Ok(None);
@@ -3154,7 +3172,23 @@ pub(crate) fn transition_from_view(
         }
     };
     let duration = time_from_view(duration)?;
-    Ok(Some(TransitionReference { kind, duration }))
+    let easing = match easing {
+        0 => TransitionEasing::Linear,
+        1 => TransitionEasing::EaseIn,
+        2 => TransitionEasing::EaseOut,
+        3 => TransitionEasing::EaseInOut,
+        _ => {
+            return Err(ProjectBridgeError {
+                code: "INVALID_TRANSITION_EASING".to_owned(),
+                message: "The selected transition easing is not supported.".to_owned(),
+            });
+        }
+    };
+    Ok(Some(TransitionReference {
+        kind,
+        duration,
+        easing,
+    }))
 }
 
 pub(crate) fn audio_settings_view(settings: AudioSettings) -> ProjectTimelineAudioSettingsView {
@@ -3788,10 +3822,12 @@ mod tests {
             transition_in: Some(TransitionReference {
                 kind: TransitionKind::CrossDissolve,
                 duration: RationalTime::new(1, 2).unwrap(),
+                easing: or_core::TransitionEasing::Linear,
             }),
             transition_out: Some(TransitionReference {
                 kind: TransitionKind::Wipe,
                 duration: RationalTime::new(1, 3).unwrap(),
+                easing: or_core::TransitionEasing::Linear,
             }),
             ..VisualSettings::default()
         };

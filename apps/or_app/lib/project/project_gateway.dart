@@ -75,6 +75,7 @@ class ProjectTransitionPreset {
     required this.kindLabel,
     required this.duration,
     required this.summary,
+    this.easing = ProjectTimelineTransitionEasing.steady,
   });
 
   final String name;
@@ -91,8 +92,12 @@ class ProjectTransitionPreset {
   /// applies a different length than it was saved with is worse than none.
   final ProjectRationalTime duration;
 
-  /// One line naming the transition and its length.
+  /// One line naming the transition, its length and its curve.
   final String summary;
+
+  /// How the join spends its time. Applying the preset writes this too, so a
+  /// settling whip pan comes back settling instead of steady.
+  final ProjectTimelineTransitionEasing easing;
 }
 
 /// The outcome of saving a transition.
@@ -1271,8 +1276,10 @@ class ProjectTimelineVisualSettings {
     this.pixelateSizeMilli = 8000,
     this.transitionIn = ProjectTimelineTransition.none,
     this.transitionInDuration,
+    this.transitionInEasing = ProjectTimelineTransitionEasing.steady,
     this.transitionOut = ProjectTimelineTransition.none,
     this.transitionOutDuration,
+    this.transitionOutEasing = ProjectTimelineTransitionEasing.steady,
     this.modifiedEffects = const {},
     this.bypassedEffects = 0,
     this.updateEffectBypass = false,
@@ -1498,8 +1505,13 @@ class ProjectTimelineVisualSettings {
   final ProjectTimelineAudioSettings? audio;
   final ProjectTimelineTransition transitionIn;
   final ProjectRationalTime? transitionInDuration;
+
+  /// How the incoming join spends its time. Steady is the engine's default, so a
+  /// clip whose settings were never opened keeps whatever curve it has.
+  final ProjectTimelineTransitionEasing transitionInEasing;
   final ProjectTimelineTransition transitionOut;
   final ProjectRationalTime? transitionOutDuration;
+  final ProjectTimelineTransitionEasing transitionOutEasing;
   final Set<ProjectTimelineEffectKind> modifiedEffects;
 
   /// One bit per entry of the clip's effect stack, set when that entry is
@@ -1718,6 +1730,46 @@ class ProjectTimelineChromaKey {
     smoothnessBasisPoints,
     spillBasisPoints,
   );
+}
+
+/// How a transition spends its time between its two ends.
+///
+/// A kind says what the join looks like; this says how fast it gets there. The
+/// engine stores it on the transition and shapes the progress with it BEFORE the
+/// kind draws, so the same curve applies to every kind.
+enum ProjectTimelineTransitionEasing { steady, accelerating, settling, deliberate }
+
+extension ProjectTimelineTransitionEasingPresentation
+    on ProjectTimelineTransitionEasing {
+  /// The bridge's own code. `0` is steady and MUST keep its number: a view saved
+  /// before easing existed carries it.
+  int get code => switch (this) {
+    ProjectTimelineTransitionEasing.steady => 0,
+    ProjectTimelineTransitionEasing.accelerating => 1,
+    ProjectTimelineTransitionEasing.settling => 2,
+    ProjectTimelineTransitionEasing.deliberate => 3,
+  };
+
+  /// The word the panel puts on the control.
+  String get label => switch (this) {
+    ProjectTimelineTransitionEasing.steady => "Steady",
+    ProjectTimelineTransitionEasing.accelerating => "Accelerating",
+    ProjectTimelineTransitionEasing.settling => "Settling",
+    ProjectTimelineTransitionEasing.deliberate => "Deliberate",
+  };
+
+  /// One line saying what changes on screen, because "Settling" alone does not
+  /// tell a person whether the join starts fast.
+  String get explanation => switch (this) {
+    ProjectTimelineTransitionEasing.steady =>
+      "The join changes at the same rate throughout.",
+    ProjectTimelineTransitionEasing.accelerating =>
+      "Starts slowly and picks up speed into the end.",
+    ProjectTimelineTransitionEasing.settling =>
+      "Starts fast and slows as it arrives.",
+    ProjectTimelineTransitionEasing.deliberate =>
+      "Slow at both ends, quicker through the middle.",
+  };
 }
 
 enum ProjectTimelineTransition {

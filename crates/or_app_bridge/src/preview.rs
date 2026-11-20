@@ -4468,6 +4468,20 @@ mod desktop {
         )
     }
 
+    /// The progress one end of a transition is drawn at.
+    ///
+    /// A shim over the domain rule so a lane can substitute it: the pacing lives
+    /// in `or_core`, and this is the single place the preview and the export ask
+    /// for it, which is what makes "the curve reaches the picture" assertable at
+    /// all.
+    fn progress_for(
+        elapsed: RationalTime,
+        transition: TransitionReference,
+        entering: bool,
+    ) -> Option<u16> {
+        transition.progress_at(elapsed, entering)
+    }
+
     fn clip_transitions(
         time: RationalTime,
         start: RationalTime,
@@ -4483,7 +4497,14 @@ mod desktop {
             if elapsed <= transition.duration {
                 transitions.push(VisualTransition {
                     kind: transition.kind,
-                    visibility_basis_points: transition_visibility(elapsed, transition.duration)?,
+                    visibility_basis_points: progress_for(elapsed, transition, true).ok_or_else(
+                        || {
+                            PreviewError::new(
+                                "INVALID_TRANSITION_DURATION",
+                                "transition duration must be positive",
+                            )
+                        },
+                    )?,
                     entering: true,
                 });
             }
@@ -4498,28 +4519,18 @@ mod desktop {
             if remaining <= transition.duration {
                 transitions.push(VisualTransition {
                     kind: transition.kind,
-                    visibility_basis_points: transition_visibility(remaining, transition.duration)?,
+                    visibility_basis_points: progress_for(remaining, transition, false)
+                        .ok_or_else(|| {
+                            PreviewError::new(
+                                "INVALID_TRANSITION_DURATION",
+                                "transition duration must be positive",
+                            )
+                        })?,
                     entering: false,
                 });
             }
         }
         Ok(transitions)
-    }
-
-    fn transition_visibility(
-        elapsed: RationalTime,
-        duration: RationalTime,
-    ) -> Result<u16, PreviewError> {
-        let numerator = i128::from(elapsed.numerator()) * i128::from(duration.denominator());
-        let denominator = i128::from(elapsed.denominator()) * i128::from(duration.numerator());
-        if denominator <= 0 {
-            return Err(PreviewError::new(
-                "INVALID_TRANSITION_DURATION",
-                "transition duration must be positive",
-            ));
-        }
-        let scaled = numerator.max(0) * 10_000 / denominator;
-        Ok(scaled.clamp(0, 10_000) as u16)
     }
 
     fn transport_error(error: or_runtime::PreviewTransportError) -> PreviewError {
@@ -11027,6 +11038,129 @@ mod desktop {
                 samples.len(),
                 cache.iter().map(CachedAudioClip::bytes).sum::<usize>(),
             );
+        }
+    }
+
+    /// A transition's pacing is applied where the picture is built, not at the
+    /// place the intention is stored.
+    ///
+    /// `TransitionReference::progress_at` is the domain rule and has its own
+    /// lanes; these ones exist because the preview and the export both go through
+    /// `clip_transitions`, and a store that kept the curve while the preview drew
+    /// a straight line would pass every domain lane. The outgoing case is the one
+    /// that matters most: it must draw the COMPLEMENT, or an accelerating join
+    /// decelerates when it sits at the end of a clip.
+    #[cfg(test)]
+    mod transition_easing_tests {
+        use super::*;
+
+        fn at(numerator: i64, denominator: u32) -> RationalTime {
+            RationalTime::new(numerator, denominator).expect("a valid time")
+        }
+
+        fn transition(
+            easing: or_core::TransitionEasing,
+            kind: or_core::TransitionKind,
+        ) -> TransitionReference {
+            TransitionReference {
+                kind,
+                duration: at(1, 1),
+                easing,
+            }
+        }
+
+        /// The drawn progress comes from the curve, at both ends of a clip.
+        #[test]
+        fn the_pace_of_a_transition_reaches_the_visual_it_builds() {
+            // A quarter of the way into an accelerating one-second join.
+            let accelerating = clip_transitions(
+                at(1, 4),
+                RationalTime::ZERO,
+                at(4, 1),
+                Some(transition(
+                    or_core::TransitionEasing::EaseIn,
+                    or_core::TransitionKind::CrossDissolve,
+                )),
+                None,
+            )
+            .expect("transitions");
+            let drawn = accelerating
+                .first()
+                .expect("an incoming transition is drawn")
+                .visibility_basis_points;
+            // 0.25 squared is 0.0625, so the picture is barely there — a straight
+            // join would be at 2 500.
+            assert_eq!(
+                drawn, 625,
+                "an accelerating join must be behind a straight one a quarter through"
+            );
+
+            // And on the way OUT the same curve draws the complement, because the
+            // picture is leaving rather than arriving. A quarter of a second
+            // before the end of a one-second join is three quarters THROUGH it, so
+            // an accelerating curve has already reached 0.75 squared — and what is
+            // drawn is the part still left.
+            let leaving = clip_transitions(
+                at(15, 4),
+                RationalTime::ZERO,
+                at(4, 1),
+                None,
+                Some(transition(
+                    or_core::TransitionEasing::EaseIn,
+                    or_core::TransitionKind::CrossDissolve,
+                )),
+            )
+            .expect("transitions");
+            let drawn = leaving
+                .first()
+                .expect("an outgoing transition is drawn")
+                .visibility_basis_points;
+            assert_eq!(
+                drawn, 9_375,
+                "an outgoing join must fade what is left, not what has passed"
+            );
+        }
+
+        /// A steady join draws exactly the fraction elapsed.
+        #[test]
+        fn a_steady_join_draws_the_fraction_elapsed() {
+            let transitions = clip_transitions(
+                at(1, 2),
+                RationalTime::ZERO,
+                at(4, 1),
+                Some(transition(
+                    or_core::TransitionEasing::Linear,
+                    or_core::TransitionKind::Wipe,
+                )),
+                None,
+            )
+            .expect("transitions");
+            assert_eq!(transitions.len(), 1);
+            assert_eq!(transitions[0].visibility_basis_points, 5_000);
+            assert!(transitions[0].entering);
+        }
+
+        /// A join with no length is refused where it is timed rather than drawn
+        /// as a whole transition.
+        ///
+        /// Project validation already refuses a zero-length transition, so this is
+        /// the defensive path — and the instant it can be reached is the clip's own
+        /// start, where `elapsed <= duration` holds for any elapsed value.
+        #[test]
+        fn a_join_with_no_length_is_refused() {
+            let error = clip_transitions(
+                at(0, 1),
+                RationalTime::ZERO,
+                at(4, 1),
+                Some(TransitionReference {
+                    kind: or_core::TransitionKind::Wipe,
+                    duration: RationalTime::ZERO,
+                    easing: or_core::TransitionEasing::Linear,
+                }),
+                None,
+            )
+            .expect_err("a zero-length transition cannot be timed");
+            assert_eq!(error.code, "INVALID_TRANSITION_DURATION");
         }
     }
 

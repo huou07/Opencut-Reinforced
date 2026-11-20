@@ -1832,11 +1832,112 @@ impl TransitionKind {
     ];
 }
 
+/// How a transition spends its time between its two ends.
+///
+/// A kind says WHAT the join looks like; the easing says how fast it gets there.
+/// A cross dissolve that spends most of its length already half-done reads as a
+/// late cut, and a whip pan that starts slowly does not read as a whip at all —
+/// which is why a transition is not fully described by its kind and its length.
+///
+/// The curve is applied to the progress a transition is drawn at, BEFORE the
+/// kind sees it, so every kind is shaped by the same one function. Easing MUST
+/// leave both ENDS exact — `0` maps to `0` and `1` to `1` — because a
+/// transition's arrival state (`TransitionArrival`) is a contract with the
+/// renderer and a curve that moved its endpoints would change what a cut starts
+/// from.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransitionEasing {
+    /// Constant speed: the picture changes at the same rate throughout.
+    #[default]
+    Linear,
+    /// Starts slowly and accelerates into the end — the pace of something being
+    /// pulled away.
+    EaseIn,
+    /// Starts fast and settles — the pace of something arriving and stopping.
+    EaseOut,
+    /// Both ends slowed, which is the curve that reads as "deliberate" rather
+    /// than as a mechanism.
+    EaseInOut,
+}
+
+impl TransitionEasing {
+    pub const ALL: [Self; 4] = [Self::Linear, Self::EaseIn, Self::EaseOut, Self::EaseInOut];
+
+    /// The wire name, which is also what the CLI and a preset store.
+    pub const fn wire_name(self) -> &'static str {
+        match self {
+            Self::Linear => "linear",
+            Self::EaseIn => "ease_in",
+            Self::EaseOut => "ease_out",
+            Self::EaseInOut => "ease_in_out",
+        }
+    }
+
+    /// The word a picker puts on the control.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Linear => "Steady",
+            Self::EaseIn => "Accelerating",
+            Self::EaseOut => "Settling",
+            Self::EaseInOut => "Deliberate",
+        }
+    }
+
+    /// Parses a wire name, accepting the hyphenated spelling a person types.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "linear" | "steady" | "none" => Some(Self::Linear),
+            "ease_in" | "ease-in" | "in" | "accelerate" => Some(Self::EaseIn),
+            "ease_out" | "ease-out" | "out" | "settle" => Some(Self::EaseOut),
+            "ease_in_out" | "ease-in-out" | "in_out" | "both" => Some(Self::EaseInOut),
+            _ => None,
+        }
+    }
+
+    /// The progress a transition is drawn at, from the linear fraction elapsed.
+    ///
+    /// Quadratic rather than cubic: at a quarter-second a third-order curve is
+    /// indistinguishable from a second-order one on screen, and the quadratic
+    /// pair composes to an ease-in-out that is exactly the two halves of the
+    /// same curve — which is the property a lane can check.
+    ///
+    /// Both ends are exact for every variant, which is the invariant the
+    /// arrival contract depends on.
+    pub fn shape(self, progress: f32) -> f32 {
+        let progress = progress.clamp(0.0, 1.0);
+        match self {
+            Self::Linear => progress,
+            Self::EaseIn => progress * progress,
+            Self::EaseOut => {
+                let remaining = 1.0 - progress;
+                1.0 - remaining * remaining
+            }
+            Self::EaseInOut => {
+                if progress <= 0.5 {
+                    2.0 * progress * progress
+                } else {
+                    let remaining = 1.0 - progress;
+                    1.0 - 2.0 * remaining * remaining
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TransitionReference {
     pub kind: TransitionKind,
     pub duration: RationalTime,
+    /// How the join spends its time. Omitted from the file when steady, so a
+    /// project written before easing existed opens and draws exactly as it did.
+    #[serde(default, skip_serializing_if = "is_linear_easing")]
+    pub easing: TransitionEasing,
+}
+
+const fn is_linear_easing(easing: &TransitionEasing) -> bool {
+    matches!(easing, TransitionEasing::Linear)
 }
 
 /// A lookup table applied to a layer.
@@ -1967,6 +2068,30 @@ impl TransitionReference {
             duration: self.duration.min(duration),
             ..self
         }
+    }
+}
+
+impl TransitionReference {
+    /// The progress a transition is drawn at, given how far into it the playhead
+    /// is.
+    ///
+    /// One function for both ends, because an easing means the same thing on
+    /// screen whichever edge it sits on: `elapsed / duration` is the fraction of
+    /// the transition that has HAPPENED, the easing shapes that fraction, and an
+    /// outgoing transition draws the complement because its picture is on its way
+    /// out. Without the complement an "accelerating" outgoing join would decelerate
+    /// — the same curve read backwards.
+    pub fn progress_at(&self, elapsed: RationalTime, entering: bool) -> Option<u16> {
+        let numerator = i128::from(elapsed.numerator()) * i128::from(self.duration.denominator());
+        let denominator = i128::from(elapsed.denominator()) * i128::from(self.duration.numerator());
+        if denominator <= 0 {
+            return None;
+        }
+        let elapsed = numerator.max(0) as f64 / denominator as f64;
+        let elapsed = elapsed.clamp(0.0, 1.0);
+        let shaped = f64::from(self.easing.shape(elapsed as f32));
+        let drawn = if entering { shaped } else { 1.0 - shaped };
+        Some((drawn * 10_000.0).round().clamp(0.0, 10_000.0) as u16)
     }
 }
 
@@ -6016,5 +6141,207 @@ mod audio_bus_tests {
             round.to_settings().reverb,
             with_room.stages().to_settings().reverb
         );
+    }
+}
+
+#[cfg(test)]
+mod transition_easing_tests {
+    use super::*;
+
+    fn reference(easing: TransitionEasing, seconds: (i64, u32)) -> TransitionReference {
+        TransitionReference {
+            kind: TransitionKind::CrossDissolve,
+            duration: RationalTime::new(seconds.0, seconds.1).expect("a positive duration"),
+            easing,
+        }
+    }
+
+    fn at(numerator: i64, denominator: u32) -> RationalTime {
+        RationalTime::new(numerator, denominator).expect("a non-negative time")
+    }
+
+    /// Every curve starts at nothing and ends at everything.
+    ///
+    /// This is the invariant the arrival contract rests on: `TransitionArrival`
+    /// says what a transition STARTS as, so a curve that moved either endpoint
+    /// would change what a cut begins from and a fade through black would begin
+    /// somewhere other than black.
+    #[test]
+    fn every_curve_leaves_both_ends_where_they_were() {
+        for easing in TransitionEasing::ALL {
+            assert_eq!(
+                easing.shape(0.0),
+                0.0,
+                "{} must start at 0",
+                easing.wire_name()
+            );
+            assert_eq!(
+                easing.shape(1.0),
+                1.0,
+                "{} must end at 1",
+                easing.wire_name()
+            );
+            // And clamping keeps it true outside the interval, which is what a
+            // frame landing a hair past the end of a transition asks for.
+            assert_eq!(
+                easing.shape(-0.5),
+                0.0,
+                "{} below the start",
+                easing.wire_name()
+            );
+            assert_eq!(
+                easing.shape(1.5),
+                1.0,
+                "{} past the end",
+                easing.wire_name()
+            );
+        }
+    }
+
+    /// A curve is monotonic and moves through the whole interval.
+    ///
+    /// A curve that went backwards would make a transition un-wipe and re-wipe,
+    /// and a curve that flattened would leave part of the transition with nothing
+    /// happening in it.
+    #[test]
+    fn every_curve_only_moves_forward_and_covers_the_range() {
+        for easing in TransitionEasing::ALL {
+            let mut previous = 0.0;
+            for step in 0..=100 {
+                let shaped = easing.shape(step as f32 / 100.0);
+                assert!(
+                    shaped >= previous - 1e-6,
+                    "{} went backwards at {step}%: {shaped} after {previous}",
+                    easing.wire_name()
+                );
+                previous = shaped;
+            }
+            assert_eq!(previous, 1.0, "{} must arrive at 1", easing.wire_name());
+        }
+    }
+
+    /// The half-way shapes are what the names claim, so a panel's words are true.
+    #[test]
+    fn each_curve_shapes_the_middle_the_way_its_name_says() {
+        let half = |easing: TransitionEasing| easing.shape(0.5);
+        assert!((half(TransitionEasing::Linear) - 0.5).abs() < 1e-6);
+        assert!(
+            half(TransitionEasing::EaseIn) < 0.3,
+            "accelerating is behind at half: {}",
+            half(TransitionEasing::EaseIn)
+        );
+        assert!(
+            half(TransitionEasing::EaseOut) > 0.7,
+            "settling is ahead at half: {}",
+            half(TransitionEasing::EaseOut)
+        );
+        assert!(
+            (half(TransitionEasing::EaseInOut) - 0.5).abs() < 1e-6,
+            "deliberate is symmetric"
+        );
+        // Symmetry at the middle is NOT enough to tell a deliberate curve from a
+        // straight one — the linear curve is 0.5 there too, and a mutant that made
+        // `EaseInOut` linear survived every lane until this one existed. What a
+        // deliberate curve actually does is lag at BOTH ends: behind at a quarter,
+        // ahead at three quarters.
+        let quarter = 0.25;
+        let three_quarters = 0.75;
+        assert!(
+            TransitionEasing::EaseInOut.shape(quarter) < quarter,
+            "a deliberate join must still be behind a quarter through: {} against {quarter}",
+            TransitionEasing::EaseInOut.shape(quarter)
+        );
+        assert!(
+            TransitionEasing::EaseInOut.shape(three_quarters) > three_quarters,
+            "a deliberate join must be ahead three quarters through: {} against {three_quarters}",
+            TransitionEasing::EaseInOut.shape(three_quarters)
+        );
+    }
+
+    /// The two ends of a transition read the SAME curve, from their own side.
+    ///
+    /// An outgoing transition draws the complement of the shaped fraction: at
+    /// half way through its length the picture is half gone whatever the curve.
+    /// Without the complement an accelerating outgoing join would decelerate,
+    /// which is the same curve read backwards.
+    #[test]
+    fn an_outgoing_transition_draws_the_complement_of_the_same_curve() {
+        for easing in TransitionEasing::ALL {
+            let incoming = reference(easing, (1, 1));
+            let quarter = incoming.progress_at(at(1, 4), true).expect("in range");
+            let outgoing = incoming.progress_at(at(1, 4), false).expect("in range");
+            assert_eq!(
+                u32::from(quarter) + u32::from(outgoing),
+                10_000,
+                "{} must answer the same picture from both sides",
+                easing.wire_name()
+            );
+        }
+        // And the shape is actually applied: an accelerating entrance is behind a
+        // straight one at the same instant.
+        let straight = reference(TransitionEasing::Linear, (1, 1))
+            .progress_at(at(1, 4), true)
+            .unwrap();
+        let accelerating = reference(TransitionEasing::EaseIn, (1, 1))
+            .progress_at(at(1, 4), true)
+            .unwrap();
+        assert!(
+            accelerating < straight,
+            "an accelerating join must be behind at a quarter: {accelerating} against {straight}"
+        );
+    }
+
+    /// Outside the transition nothing is drawn, and a nonsensical duration says so.
+    #[test]
+    fn a_progress_is_bounded_by_its_own_duration() {
+        let transition = reference(TransitionEasing::EaseInOut, (1, 2));
+        assert_eq!(transition.progress_at(at(0, 1), true), Some(0));
+        assert_eq!(transition.progress_at(at(1, 2), true), Some(10_000));
+        // Past the end the fraction clamps rather than reporting an error: a frame
+        // that lands a hair outside a transition is a rounding question, not a
+        // broken project.
+        assert_eq!(transition.progress_at(at(1, 1), true), Some(10_000));
+        let broken = TransitionReference {
+            kind: TransitionKind::Wipe,
+            duration: RationalTime::ZERO,
+            easing: TransitionEasing::Linear,
+        };
+        assert_eq!(broken.progress_at(at(1, 2), true), None);
+    }
+
+    /// A steady transition is what an older file means, and it is not written.
+    #[test]
+    fn a_steady_easing_is_the_absent_one() {
+        let steady = reference(TransitionEasing::Linear, (1, 2));
+        let encoded = serde_json::to_value(steady).expect("serialisable");
+        assert!(
+            encoded.get("easing").is_none(),
+            "a steady join writes no easing key, so an older build opens the file: {encoded}"
+        );
+        let shaped = reference(TransitionEasing::EaseOut, (1, 2));
+        let encoded = serde_json::to_value(shaped).expect("serialisable");
+        assert_eq!(encoded["easing"], serde_json::json!("ease_out"));
+        let back: TransitionReference = serde_json::from_value(encoded).expect("readable");
+        assert_eq!(back, shaped);
+        // And a file that never mentioned easing reads as steady.
+        let older: TransitionReference = serde_json::from_value(serde_json::json!({
+            "kind": "cross_dissolve",
+            "duration": { "numerator": 1, "denominator": 2 }
+        }))
+        .expect("an older file still reads");
+        assert_eq!(older.easing, TransitionEasing::Linear);
+    }
+
+    /// Every name a person might type is accepted, and a wrong one is not.
+    #[test]
+    fn the_wire_names_round_trip_and_a_wrong_one_is_refused() {
+        for easing in TransitionEasing::ALL {
+            assert_eq!(TransitionEasing::parse(easing.wire_name()), Some(easing));
+        }
+        assert_eq!(
+            TransitionEasing::parse("ease-in-out"),
+            Some(TransitionEasing::EaseInOut)
+        );
+        assert_eq!(TransitionEasing::parse("elastic"), None);
     }
 }

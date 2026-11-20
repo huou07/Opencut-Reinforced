@@ -4909,7 +4909,7 @@ fn a_transition_preset_is_saved_from_a_cut_and_comes_back_exact() {
             "--clip",
             &clip_id,
             "--transition-in",
-            "whip_pan:1/3",
+            "whip_pan:1/3:ease_out",
             "--json",
         ],
     ));
@@ -4931,6 +4931,12 @@ fn a_transition_preset_is_saved_from_a_cut_and_comes_back_exact() {
     assert_eq!(saved["kind"], "whip_pan");
     assert_eq!(saved["duration"]["numerator"], 1);
     assert_eq!(saved["duration"]["denominator"], 3);
+    // The easing is part of what a preset is: a settling whip pan saved as a
+    // steady one is a preset that does not reproduce the cut it came from.
+    assert_eq!(
+        saved["easing"], "ease_out",
+        "the easing travels with the transition it was captured from"
+    );
     let written = PathBuf::from(saved["file"].as_str().unwrap());
     assert!(
         written.exists(),

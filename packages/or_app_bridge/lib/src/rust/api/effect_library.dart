@@ -445,7 +445,15 @@ class TransitionPresetView {
   final PlatformInt64 durationNumerator;
   final int durationDenominator;
 
-  /// One line naming the transition and its length, for a list.
+  /// How the join spends its time, as the same code the visual view uses, so
+  /// applying a preset reproduces the curve it was saved with instead of the
+  /// one the engine happens to default to.
+  final int easing;
+
+  /// The curve's word, for a list that has no chip to draw.
+  final String easingLabel;
+
+  /// One line naming the transition, its length and its curve.
   final String summary;
 
   const TransitionPresetView({
@@ -455,6 +463,8 @@ class TransitionPresetView {
     required this.kindLabel,
     required this.durationNumerator,
     required this.durationDenominator,
+    required this.easing,
+    required this.easingLabel,
     required this.summary,
   });
 
@@ -466,6 +476,8 @@ class TransitionPresetView {
       kindLabel.hashCode ^
       durationNumerator.hashCode ^
       durationDenominator.hashCode ^
+      easing.hashCode ^
+      easingLabel.hashCode ^
       summary.hashCode;
 
   @override
@@ -479,6 +491,8 @@ class TransitionPresetView {
           kindLabel == other.kindLabel &&
           durationNumerator == other.durationNumerator &&
           durationDenominator == other.durationDenominator &&
+          easing == other.easing &&
+          easingLabel == other.easingLabel &&
           summary == other.summary;
 }
 

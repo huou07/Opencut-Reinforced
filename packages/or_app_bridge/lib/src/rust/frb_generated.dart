@@ -10223,9 +10223,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_project_timeline_visual_settings_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 108)
+    if (arr.length != 110)
       throw Exception(
-        'unexpected arr length: expect 108 but see ${arr.length}',
+        'unexpected arr length: expect 110 but see ${arr.length}',
       );
     return ProjectTimelineVisualSettingsView(
       xMilliCanvas: dco_decode_i_32(arr[0]),
@@ -10331,12 +10331,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       updateMotionBlur: dco_decode_bool(arr[100]),
       transitionInKind: dco_decode_u_8(arr[101]),
       transitionInDuration: dco_decode_rational_time_view(arr[102]),
-      transitionOutKind: dco_decode_u_8(arr[103]),
-      transitionOutDuration: dco_decode_rational_time_view(arr[104]),
-      updateTransitionIn: dco_decode_bool(arr[105]),
-      updateTransitionOut: dco_decode_bool(arr[106]),
+      transitionInEasing: dco_decode_u_8(arr[103]),
+      transitionOutKind: dco_decode_u_8(arr[104]),
+      transitionOutDuration: dco_decode_rational_time_view(arr[105]),
+      transitionOutEasing: dco_decode_u_8(arr[106]),
+      updateTransitionIn: dco_decode_bool(arr[107]),
+      updateTransitionOut: dco_decode_bool(arr[108]),
       audio: dco_decode_opt_box_autoadd_project_timeline_audio_settings_view(
-        arr[107],
+        arr[109],
       ),
     );
   }
@@ -10670,8 +10672,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TransitionPresetView dco_decode_transition_preset_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return TransitionPresetView(
       name: dco_decode_String(arr[0]),
       slug: dco_decode_String(arr[1]),
@@ -10679,7 +10681,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       kindLabel: dco_decode_String(arr[3]),
       durationNumerator: dco_decode_i_64(arr[4]),
       durationDenominator: dco_decode_u_32(arr[5]),
-      summary: dco_decode_String(arr[6]),
+      easing: dco_decode_u_8(arr[6]),
+      easingLabel: dco_decode_String(arr[7]),
+      summary: dco_decode_String(arr[8]),
     );
   }
 
@@ -13658,8 +13662,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_updateMotionBlur = sse_decode_bool(deserializer);
     var var_transitionInKind = sse_decode_u_8(deserializer);
     var var_transitionInDuration = sse_decode_rational_time_view(deserializer);
+    var var_transitionInEasing = sse_decode_u_8(deserializer);
     var var_transitionOutKind = sse_decode_u_8(deserializer);
     var var_transitionOutDuration = sse_decode_rational_time_view(deserializer);
+    var var_transitionOutEasing = sse_decode_u_8(deserializer);
     var var_updateTransitionIn = sse_decode_bool(deserializer);
     var var_updateTransitionOut = sse_decode_bool(deserializer);
     var var_audio =
@@ -13770,8 +13776,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       updateMotionBlur: var_updateMotionBlur,
       transitionInKind: var_transitionInKind,
       transitionInDuration: var_transitionInDuration,
+      transitionInEasing: var_transitionInEasing,
       transitionOutKind: var_transitionOutKind,
       transitionOutDuration: var_transitionOutDuration,
+      transitionOutEasing: var_transitionOutEasing,
       updateTransitionIn: var_updateTransitionIn,
       updateTransitionOut: var_updateTransitionOut,
       audio: var_audio,
@@ -14178,6 +14186,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_kindLabel = sse_decode_String(deserializer);
     var var_durationNumerator = sse_decode_i_64(deserializer);
     var var_durationDenominator = sse_decode_u_32(deserializer);
+    var var_easing = sse_decode_u_8(deserializer);
+    var var_easingLabel = sse_decode_String(deserializer);
     var var_summary = sse_decode_String(deserializer);
     return TransitionPresetView(
       name: var_name,
@@ -14186,6 +14196,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       kindLabel: var_kindLabel,
       durationNumerator: var_durationNumerator,
       durationDenominator: var_durationDenominator,
+      easing: var_easing,
+      easingLabel: var_easingLabel,
       summary: var_summary,
     );
   }
@@ -16597,8 +16609,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.updateMotionBlur, serializer);
     sse_encode_u_8(self.transitionInKind, serializer);
     sse_encode_rational_time_view(self.transitionInDuration, serializer);
+    sse_encode_u_8(self.transitionInEasing, serializer);
     sse_encode_u_8(self.transitionOutKind, serializer);
     sse_encode_rational_time_view(self.transitionOutDuration, serializer);
+    sse_encode_u_8(self.transitionOutEasing, serializer);
     sse_encode_bool(self.updateTransitionIn, serializer);
     sse_encode_bool(self.updateTransitionOut, serializer);
     sse_encode_opt_box_autoadd_project_timeline_audio_settings_view(
@@ -16916,6 +16930,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.kindLabel, serializer);
     sse_encode_i_64(self.durationNumerator, serializer);
     sse_encode_u_32(self.durationDenominator, serializer);
+    sse_encode_u_8(self.easing, serializer);
+    sse_encode_String(self.easingLabel, serializer);
     sse_encode_String(self.summary, serializer);
   }
 

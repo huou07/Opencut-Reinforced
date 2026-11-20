@@ -205,10 +205,12 @@ fn a_split_keeps_the_transitions_and_fades_each_half_still_owns() {
         transition_in: Some(TransitionReference {
             kind: TransitionKind::CrossDissolve,
             duration: RationalTime::new(1, 2).unwrap(),
+            easing: crate::TransitionEasing::Linear,
         }),
         transition_out: Some(TransitionReference {
             kind: TransitionKind::FadeThroughBlack,
             duration: RationalTime::new(1, 2).unwrap(),
+            easing: crate::TransitionEasing::Linear,
         }),
         audio: AudioSettings {
             fade_in: RationalTime::new(1, 2).unwrap(),
@@ -251,6 +253,7 @@ fn a_split_near_the_edge_shrinks_a_transition_that_no_longer_fits() {
         transition_in: Some(TransitionReference {
             kind: TransitionKind::Wipe,
             duration: time(1),
+            easing: crate::TransitionEasing::Linear,
         }),
         ..VisualSettings::default()
     };
