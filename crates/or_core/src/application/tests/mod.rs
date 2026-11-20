@@ -34,6 +34,7 @@ const MARKER_C: &str = "55555555-5555-4555-8555-555555555555";
 mod clips;
 mod ducking;
 mod history;
+mod linking;
 mod markers;
 mod media;
 mod project;

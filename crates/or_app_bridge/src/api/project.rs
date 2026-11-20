@@ -657,6 +657,7 @@ impl ProjectHostHandle {
                 });
             };
             clips.push(TimelineClipState {
+                link: None,
                 clip_id: ClipId::generate(),
                 timeline_start,
                 timeline_duration,
@@ -1189,6 +1190,7 @@ impl ProjectHostHandle {
             .captions
             .into_iter()
             .map(|caption| TimelineClipState {
+                link: None,
                 clip_id: ClipId::generate(),
                 timeline_start: caption.start,
                 timeline_duration: caption.duration,
@@ -2401,6 +2403,7 @@ fn timeline_clip_view(
     };
     ProjectTimelineClipView {
         clip_id: clip.clip_id.to_string(),
+        link: clip.link.map(|link| link.to_string()),
         content_kind,
         media_name: media_id
             .as_deref()
@@ -4018,6 +4021,7 @@ mod tests {
             items: vec![
                 TimelineClipState {
                     clip_id,
+                    link: None,
                     timeline_start: RationalTime::new(3003, 1001).unwrap(),
                     timeline_duration: RationalTime::new(5, 2).unwrap(),
                     content: ClipContent::Media {
@@ -4035,6 +4039,7 @@ mod tests {
                 },
                 TimelineClipState {
                     clip_id: text_clip_id,
+                    link: None,
                     timeline_start: RationalTime::new(1, 3).unwrap(),
                     timeline_duration: RationalTime::new(7, 3).unwrap(),
                     content: ClipContent::Text {
@@ -4045,6 +4050,7 @@ mod tests {
                 },
                 TimelineClipState {
                     clip_id: caption_clip_id,
+                    link: None,
                     timeline_start: RationalTime::new(3, 2).unwrap(),
                     timeline_duration: RationalTime::new(1, 2).unwrap(),
                     content: ClipContent::Caption {
@@ -4804,6 +4810,76 @@ mod effect_kind_table_tests {
                 .all(|code| (1..=LAST_EFFECT_KIND).contains(code)),
             "a kind is numbered outside the loop's range: {codes:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod clip_link_view_tests {
+    use super::tests::{TestHostDirectory, handle_without_artifact_service};
+    use super::timeline_clip_view;
+    use or_core::{
+        ClipContent, ClipId, ClipSettings, LinkId, RationalTime, TimeRange, TimelineClipState,
+        VisualSettings,
+    };
+    use std::collections::{HashMap, HashSet};
+
+    fn media_clip(link: Option<LinkId>) -> TimelineClipState {
+        TimelineClipState {
+            clip_id: ClipId::generate(),
+            timeline_start: RationalTime::new(0, 1).expect("zero"),
+            timeline_duration: RationalTime::new(2, 1).expect("two seconds"),
+            content: ClipContent::Media {
+                media_id: or_core::MediaId::generate(),
+                source_range: TimeRange::new(
+                    RationalTime::new(0, 1).expect("zero"),
+                    RationalTime::new(2, 1).expect("two seconds"),
+                )
+                .expect("a range"),
+                playback_rate: or_core::RationalRate::new(1, 1).expect("unity"),
+                reversed: false,
+                frozen: false,
+            },
+            link,
+            settings: ClipSettings::Visual(VisualSettings::default()),
+        }
+    }
+
+    #[test]
+    fn a_clip_in_a_group_says_which_group_it_is_in() {
+        let link = LinkId::generate();
+        let grouped = media_clip(Some(link));
+        let alone = media_clip(None);
+        let names = HashMap::new();
+        let with_audio = HashSet::new();
+
+        assert_eq!(
+            timeline_clip_view(&grouped, &names, &with_audio).link,
+            Some(link.to_string()),
+            "the timeline draws the joins from this, and a drag reads it to know \
+             what it will carry"
+        );
+        assert_eq!(
+            timeline_clip_view(&alone, &names, &with_audio).link,
+            None,
+            "a clip nobody linked must not claim a group"
+        );
+    }
+
+    #[test]
+    fn linking_refuses_a_clip_id_the_engine_cannot_parse() {
+        // The refusal happens before the host is asked anything, which is why an
+        // id that never existed is still a usage answer rather than a not-found.
+        let directory = TestHostDirectory::new();
+        let handle = handle_without_artifact_service(&directory);
+        let result = handle.link_timeline_clips(
+            "01234567-89ab-4def-8123-456789abcdef".to_owned(),
+            "fedcba98-7654-4cba-8fed-cba987654321".to_owned(),
+            0,
+            vec!["not-a-clip".to_owned()],
+            false,
+        );
+        assert!(!result.succeeded);
+        assert_eq!(result.error_code, "INVALID_CLIP_ID");
     }
 }
 

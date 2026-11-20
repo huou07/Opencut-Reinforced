@@ -169,7 +169,7 @@ pub use timeline::{
     AudioBus, AudioBusStages, AudioSettings, BlendMode, BusId, ChorusSettings, ChromaKey,
     ClipAnimation, ClipContent, ClipId, ClipSettings, CompressorSettings, Crop,
     DEFAULT_TEXT_LINE_HEIGHT_PERMILLE, EchoSettings, EffectReference, EqSettings, FontIdentity,
-    GLOW_THRESHOLD_BASIS_POINTS, Keyframe, KeyframeEasing, KeyframeTrack, LutReference,
+    GLOW_THRESHOLD_BASIS_POINTS, Keyframe, KeyframeEasing, KeyframeTrack, LinkId, LutReference,
     MAX_AUDIO_GAIN_MILLIDECIBELS, MAX_CLIP_EFFECTS, MAX_KEYFRAMES_PER_CHANNEL,
     MAX_MOTION_BLUR_DISTANCE_MILLI, MAX_NOISE_REDUCTION_DECIBELS,
     MAX_TEXT_LETTER_SPACING_MILLI_POINTS, MAX_TEXT_LINE_HEIGHT_PERMILLE,

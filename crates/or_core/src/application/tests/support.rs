@@ -598,6 +598,7 @@ pub(super) fn caption_clip_state(
             text: text.to_owned(),
             formatting: crate::TextFormatting::DEFAULT,
         },
+        link: None,
         settings: ClipSettings::Visual(crate::VisualSettings::default()),
     }
 }

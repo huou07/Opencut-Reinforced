@@ -57,6 +57,22 @@ impl ProjectSession {
                     clips.len() - self.project.timeline().tracks()[*track_index].clips().len(),
                 )
             }
+            StagedHistoryChange::ReplaceTimelineTracks { tracks } => {
+                // Reserving is a capacity hint, not a correctness gate: a linked
+                // move keeps every track's clip count, so nothing needs reserving
+                // and a failure here would refuse an undo the project can hold.
+                for (track_index, clips) in tracks {
+                    let current = self.project.timeline().tracks()[*track_index].clips().len();
+                    if clips.len() > current {
+                        self.project
+                            .try_reserve_timeline_track_clips(*track_index, clips.len() - current)
+                            .map_err(|_| {
+                                OperationError::new(OperationErrorCode::HistoryStorageFailure)
+                            })?;
+                    }
+                }
+                Ok(())
+            }
             _ => Ok(()),
         }
         .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
@@ -165,6 +181,18 @@ impl ProjectSession {
             StagedHistoryChange::ReplaceTimelineTrack { track_index, clips } => self
                 .project
                 .replace_timeline_track_clips_for_command(track_index, clips, after_revision),
+            StagedHistoryChange::ReplaceTimelineTracks { tracks } => {
+                // One revision for the whole gesture: a linked move is one edit,
+                // and stamping a revision per track would let a reader observe a
+                // project whose picture moved and whose sound has not.
+                for (track_index, clips) in tracks {
+                    self.project.replace_timeline_track_clips_for_command(
+                        track_index,
+                        clips.clone(),
+                        after_revision,
+                    );
+                }
+            }
             StagedHistoryChange::InsertTimelineMarker { index, marker } => self
                 .project
                 .insert_timeline_marker_for_command(index, marker.into_domain(), after_revision),

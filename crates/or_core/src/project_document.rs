@@ -1,7 +1,7 @@
 use crate::{
     AudioBus, AudioSettings, AudioStreamMetadata, BlendMode, ChorusSettings, ChromaKey,
     ClipAnimation, ClipContent, ClipId, ClipSettings, ColourWheels, CompressorSettings, Crop,
-    EchoSettings, EffectReference, EqSettings, KeyframeTrack, LutReference,
+    EchoSettings, EffectReference, EqSettings, KeyframeTrack, LinkId, LutReference,
     MAX_MEDIA_FORMAT_NAME_BYTES, MAX_MEDIA_FORMAT_NAMES, MAX_MEDIA_SOURCE_URI_BYTES,
     MAX_MEDIA_STREAMS, MAX_TIMELINE_CLIPS_PER_TRACK, MAX_TIMELINE_MARKER_LABEL_BYTES,
     MAX_TIMELINE_MARKERS, MAX_TIMELINE_TRACKS, MarkerId, Mask, MasterBus, MediaId, MediaItem,
@@ -1086,6 +1086,11 @@ struct TimelineClipV6 {
     /// The frozen on-disk shape, not the live `ClipSettings`: see
     /// `DurableClipSettings` for why those are two types.
     settings: DurableClipSettings,
+    /// The group this clip moves with. Absent from a file written before links
+    /// existed and from one whose clips are unlinked, so adding the key cannot
+    /// change how an older project reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    link: Option<LinkId>,
 }
 
 fn deserialize_v6_clips<'de, D>(deserializer: D) -> Result<Vec<TimelineClipV6>, D::Error>
@@ -1269,7 +1274,8 @@ impl ProjectTimelineV7 {
                                 .map_err(|_| crate::timeline::TimelineValidationError)?,
                             clip.content,
                             clip.settings.into_domain(),
-                        ))
+                        )
+                        .with_link_for_command(clip.link))
                     })
                     .collect::<Result<Vec<_>, crate::timeline::TimelineValidationError>>()?;
                 Ok(TimelineTrack::from_parts_with_state_for_codec(
@@ -1334,7 +1340,8 @@ impl ProjectTimelineV6 {
                                 .map_err(|_| crate::timeline::TimelineValidationError)?,
                             clip.content,
                             clip.settings.into_domain(),
-                        ))
+                        )
+                        .with_link_for_command(clip.link))
                     })
                     .collect::<Result<Vec<_>, crate::timeline::TimelineValidationError>>()?;
                 Ok(TimelineTrack::from_parts_with_state_for_codec(
@@ -1922,6 +1929,7 @@ impl From<&ProjectDocument> for ProjectFileV8 {
                                     ),
                                     content: clip.content().clone(),
                                     settings: DurableClipSettings::from_domain(clip.settings()),
+                                    link: clip.link(),
                                 })
                                 .collect(),
                         })
@@ -1981,6 +1989,7 @@ impl From<&ProjectDocument> for ProjectFileV11 {
                                     ),
                                     content: clip.content().clone(),
                                     settings: DurableClipSettings::from_domain(clip.settings()),
+                                    link: clip.link(),
                                 })
                                 .collect(),
                         })

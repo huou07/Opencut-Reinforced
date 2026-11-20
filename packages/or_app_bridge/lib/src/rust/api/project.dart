@@ -229,6 +229,19 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required ProjectTextFormattingView formatting,
   });
 
+  /// Puts the named clips in one group, or takes them out of any.
+  ///
+  /// A group is what makes a picture and its sound one gesture on the timeline.
+  /// Unlinking clears the whole group rather than the named clips, because a
+  /// clip left behind naming a group of one is a project validation refuses.
+  Future<ProjectActionResult> linkTimelineClips({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required List<String> clipIds,
+    required bool unlink,
+  });
+
   /// The composition links beside this project, with each source's current state.
   ///
   /// A missing ledger is an empty list rather than an error: most projects never

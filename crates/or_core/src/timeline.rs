@@ -107,6 +107,7 @@ macro_rules! timeline_id {
 
 timeline_id!(TrackId);
 timeline_id!(BusId);
+timeline_id!(LinkId);
 timeline_id!(ClipId);
 timeline_id!(MarkerId);
 
@@ -3334,6 +3335,15 @@ pub struct TimelineClip {
     timeline_duration: RationalTime,
     content: ClipContent,
     settings: ClipSettings,
+    /// The clips this one moves and trims with.
+    ///
+    /// A LINK is a label, not a container: there is no group table, and the
+    /// group is whichever clips carry the same id. That is deliberate — a table
+    /// would have to be kept in step with every clip that is split, deleted or
+    /// pasted, and the one thing a link must never do is outlive the clips it
+    /// names. Omitting the key means unlinked, so a project written before
+    /// links existed opens with nothing linked.
+    link: Option<LinkId>,
 }
 
 impl TimelineClip {
@@ -3351,6 +3361,16 @@ impl TimelineClip {
 
     pub const fn settings(&self) -> &ClipSettings {
         &self.settings
+    }
+
+    /// The group this clip moves with, when it belongs to one.
+    pub const fn link(&self) -> Option<LinkId> {
+        self.link
+    }
+
+    pub(crate) fn with_link_for_command(mut self, link: Option<LinkId>) -> Self {
+        self.link = link;
+        self
     }
 
     pub const fn media_id(&self) -> Option<MediaId> {
@@ -3410,6 +3430,7 @@ impl TimelineClip {
             timeline_duration,
             content,
             settings,
+            link: None,
         }
     }
 
@@ -3426,6 +3447,7 @@ impl TimelineClip {
             timeline_duration,
             content,
             settings,
+            link: None,
         }
     }
 
@@ -4231,6 +4253,11 @@ impl ProjectTimeline {
 
         let mut track_ids = HashSet::with_capacity(self.tracks.len());
         let mut clip_ids = HashSet::new();
+        // Every link a clip names must be carried by at least one OTHER clip.
+        // A link on its own is a group of one, which moves and trims nothing and
+        // is the state a hand-edited file or a half-finished delete leaves
+        // behind; it is refused here so no later command has to reason about it.
+        let mut link_counts: HashMap<LinkId, usize> = HashMap::new();
         let mut total_clips = 0usize;
         for track in &self.tracks {
             if !track_ids.insert(track.id) || track.clips.len() > max_clips_per_track {
@@ -4254,6 +4281,9 @@ impl ProjectTimeline {
             let mut previous_start = None;
             let mut previous_end = None;
             for clip in &track.clips {
+                if let Some(link) = clip.link {
+                    *link_counts.entry(link).or_insert(0) += 1;
+                }
                 if !clip_ids.insert(clip.id) || clip.timeline_start.is_negative() {
                     return Err(TimelineValidationError);
                 }
@@ -4280,6 +4310,10 @@ impl ProjectTimeline {
                 previous_start = Some(clip.timeline_start);
                 previous_end = Some(timeline_end);
             }
+        }
+
+        if link_counts.values().any(|count| *count < 2) {
+            return Err(TimelineValidationError);
         }
 
         let mut marker_ids = HashSet::with_capacity(self.markers.len());

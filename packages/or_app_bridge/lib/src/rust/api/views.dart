@@ -1450,6 +1450,13 @@ class ProjectTimelineClipPageView {
 
 class ProjectTimelineClipView {
   final String clipId;
+
+  /// The group this clip moves with, or `None` when it moves alone.
+  ///
+  /// The id is carried so the timeline can draw the joins between a picture
+  /// and its sound, and so an inspector can say what a drag will take with it.
+  /// It is not drawn: a group id is an internal identifier.
+  final String? link;
   final TimelineClipContentKindView contentKind;
 
   /// The media file's own name, e.g. `mo1.wav`, for a media clip.
@@ -1488,6 +1495,7 @@ class ProjectTimelineClipView {
 
   const ProjectTimelineClipView({
     required this.clipId,
+    this.link,
     required this.contentKind,
     this.mediaName,
     required this.playbackRate,
@@ -1506,6 +1514,7 @@ class ProjectTimelineClipView {
   @override
   int get hashCode =>
       clipId.hashCode ^
+      link.hashCode ^
       contentKind.hashCode ^
       mediaName.hashCode ^
       playbackRate.hashCode ^
@@ -1526,6 +1535,7 @@ class ProjectTimelineClipView {
       other is ProjectTimelineClipView &&
           runtimeType == other.runtimeType &&
           clipId == other.clipId &&
+          link == other.link &&
           contentKind == other.contentKind &&
           mediaName == other.mediaName &&
           playbackRate == other.playbackRate &&

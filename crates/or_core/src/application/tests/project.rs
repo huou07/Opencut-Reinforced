@@ -227,6 +227,12 @@ fn catalogs_are_exact_unique_and_deterministic() {
                 mutates_project: true,
                 allowed_in_transaction: false,
             },
+            CommandDescriptor {
+                id: "timeline.clips.link",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
         ]
     );
     assert_eq!(

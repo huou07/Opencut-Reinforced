@@ -705,6 +705,12 @@ pub struct ExportCapabilityView {
 #[derive(Clone, Debug)]
 pub struct ProjectTimelineClipView {
     pub clip_id: String,
+    /// The group this clip moves with, or `None` when it moves alone.
+    ///
+    /// The id is carried so the timeline can draw the joins between a picture
+    /// and its sound, and so an inspector can say what a drag will take with it.
+    /// It is not drawn: a group id is an internal identifier.
+    pub link: Option<String>,
     pub content_kind: TimelineClipContentKindView,
     /// The media file's own name, e.g. `mo1.wav`, for a media clip.
     ///

@@ -1125,6 +1125,24 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   widget.gateway != null &&
                   widget.session != null)
                 TextButton.icon(
+                  key: const ValueKey('timeline-selection-link'),
+                  onPressed: widget.busy ? null : () => unawaited(_linkSelection()),
+                  icon: const Icon(Icons.link, size: 15),
+                  label: const Text('Link'),
+                ),
+              if (_selectedClipIds.length > 1 &&
+                  widget.gateway != null &&
+                  widget.session != null)
+                TextButton.icon(
+                  key: const ValueKey('timeline-selection-unlink'),
+                  onPressed: widget.busy ? null : () => unawaited(_unlinkSelection()),
+                  icon: const Icon(Icons.link_off, size: 15),
+                  label: const Text('Unlink'),
+                ),
+              if (_selectedClipIds.length > 1 &&
+                  widget.gateway != null &&
+                  widget.session != null)
+                TextButton.icon(
                   key: const ValueKey('timeline-selection-stagger'),
                   onPressed: widget.busy || _staggering
                       ? null
@@ -1563,6 +1581,58 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
   /// Opens the stagger dialog for the current selection (the `A` shortcut).
   void openStaggerSelection() {
     unawaited(_staggerSelection());
+  }
+
+  /// Asks the engine to make the selected clips one group.
+  ///
+  /// The engine decides whether the group is legal — a locked track refuses it,
+  /// a clip id the project has lost refuses it — and its refusal is shown rather
+  /// than swallowed, because a link that silently did nothing is a drag that
+  /// later moves one clip and leaves the other, which is the bug links exist to
+  /// prevent.
+  Future<void> _linkSelection() async {
+    await _writeSelectionLink(unlink: false);
+  }
+
+  /// Asks the engine to take the selected clips out of their groups.
+  Future<void> _unlinkSelection() async {
+    await _writeSelectionLink(unlink: true);
+  }
+
+  Future<void> _writeSelectionLink({required bool unlink}) async {
+    final gateway = widget.gateway;
+    final session = widget.session;
+    final project = widget.project;
+    if (gateway == null || session == null || project == null) return;
+    final ids = _selectedClipIds.toList(growable: false);
+    if (ids.length < 2 && !unlink) {
+      OrSnackBar.show(context, 'Select two or more clips to link.');
+      return;
+    }
+    final result = await gateway.linkTimelineClips(
+      session,
+      project,
+      clipIds: ids,
+      unlink: unlink,
+    );
+    if (!mounted) return;
+    if (!result.succeeded) {
+      OrSnackBar.show(
+        context,
+        result.message.isEmpty
+            ? 'The clips could not be ${unlink ? 'unlinked' : 'linked'}.'
+            : result.message,
+      );
+      widget.onTimelineEditError?.call(result.message);
+      return;
+    }
+    OrSnackBar.show(
+      context,
+      unlink
+          ? 'Unlinked ${ids.length} clips.'
+          : 'Linked ${ids.length} clips: they move together now.',
+    );
+    widget.onRefresh?.call();
   }
 
   /// Writes one entrance across the selection, each clip a little later.

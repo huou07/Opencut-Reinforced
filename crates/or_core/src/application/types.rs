@@ -27,7 +27,7 @@ pub struct QueryDescriptor {
     pub schema_version: u64,
 }
 
-pub(super) const COMMANDS: [CommandDescriptor; 32] = [
+pub(super) const COMMANDS: [CommandDescriptor; 33] = [
     CommandDescriptor {
         id: PROJECT_RENAME_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -220,6 +220,12 @@ pub(super) const COMMANDS: [CommandDescriptor; 32] = [
         mutates_project: true,
         allowed_in_transaction: false,
     },
+    CommandDescriptor {
+        id: TIMELINE_CLIPS_LINK_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
 ];
 
 pub(super) const QUERIES: [QueryDescriptor; 8] = [
@@ -375,6 +381,29 @@ impl CommandEnvelope {
             project_instance_id,
             expected_project_revision,
             arguments: serde_json::json!({ "track_id": track_id, "state": state }),
+        }
+    }
+
+    /// Links the named clips, or takes them out of whatever group they are in.
+    pub fn set_timeline_clips_link(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        clip_ids: Vec<ClipId>,
+        link: Option<crate::LinkId>,
+        unlink: bool,
+    ) -> Self {
+        Self {
+            command_id: TIMELINE_CLIPS_LINK_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({
+                "clip_ids": clip_ids,
+                "link": link,
+                "unlink": unlink,
+            }),
         }
     }
 
@@ -1178,6 +1207,11 @@ pub struct TimelineClipState {
     pub timeline_duration: RationalTime,
     pub content: ClipContent,
     pub settings: ClipSettings,
+    /// The group this clip moves with, when it belongs to one. Absent from a
+    /// serialized clip that is not linked, so a payload written before links
+    /// existed still decodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<crate::LinkId>,
 }
 
 impl From<&TimelineClip> for TimelineClipState {
@@ -1188,6 +1222,7 @@ impl From<&TimelineClip> for TimelineClipState {
             timeline_duration: clip.timeline_duration(),
             content: clip.content().clone(),
             settings: clip.settings().clone(),
+            link: clip.link(),
         }
     }
 }
@@ -1209,6 +1244,7 @@ impl TimelineClipState {
             self.content,
             self.settings,
         )
+        .with_link_for_command(self.link)
     }
 
     /// This clip as a piece of an edit that re-cuts it at `head` from its own
@@ -1238,6 +1274,11 @@ impl TimelineClipState {
             timeline_start: self.timeline_start,
             timeline_duration: duration,
             content,
+            // A piece of a linked clip stays in the same group: splitting a
+            // picture away from its sound is exactly what a link exists to
+            // prevent, and the pieces are the ones that must move together
+            // afterwards.
+            link: self.link,
             settings: self
                 .settings
                 .clone()
@@ -1256,6 +1297,20 @@ impl TimelineClipState {
     pub(super) fn reflowed(&self, duration: RationalTime, content: ClipContent) -> Self {
         self.recut(RationalTime::ZERO, duration, content, true, true)
     }
+}
+
+/// One track's clips before and after a move that touched more than one track.
+///
+/// A linked move changes several tracks at once, and a history entry must be
+/// exactly ONE change (`ChangeSet::stage_history_change` refuses a set of two),
+/// so the several tracks travel together in one value instead of being recorded
+/// as separate moves that undo would have to be pressed twice to reverse.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimelineTrackClipsChange {
+    pub track_id: TrackId,
+    pub before: Vec<TimelineClipState>,
+    pub after: Vec<TimelineClipState>,
 }
 
 /// Schema-v1 media-only timeline page retained for the existing Flutter bridge.
@@ -1449,6 +1504,21 @@ pub enum ProjectChange {
         track_id: TrackId,
         before: Vec<TimelineClipState>,
         after: Vec<TimelineClipState>,
+    },
+    /// One command linked or unlinked the named clips.
+    ///
+    /// Whole tracks rather than a set of clip ids because undo must restore the
+    /// list a track had, and a group is edited across tracks.
+    TimelineClipsLinkChanged {
+        tracks: Vec<TimelineTrackClipsChange>,
+    },
+    /// One move carried every clip linked to the one that was dragged.
+    ///
+    /// Present only when the moved clip belongs to a link group, because an
+    /// unlinked move is `TimelineClipMoved` and a reader that treats the two
+    /// alike would report one drag as two different kinds of edit.
+    TimelineClipsLinkedMoved {
+        tracks: Vec<TimelineTrackClipsChange>,
     },
     /// One ripple trim changed one clip and shifted every later clip on its track.
     ///
@@ -1914,6 +1984,40 @@ impl ChangeSet {
                     })?,
                 ))
             }
+            ProjectChange::TimelineClipsLinkChanged { tracks }
+            | ProjectChange::TimelineClipsLinkedMoved { tracks } => {
+                // Each track is checked as a WHOLE before any of it is
+                // staged: a linked move either lands on every track or on none,
+                // and a half-staged gesture would leave a picture beside the
+                // sound it no longer matches.
+                let mut staged = Vec::new();
+                staged
+                    .try_reserve(tracks.len())
+                    .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
+                for track in tracks {
+                    let track_index = find_timeline_track_index(project, track.track_id)
+                        .ok_or_else(history_conflict)?;
+                    let (expected, target) = if reverse {
+                        (&track.after, &track.before)
+                    } else {
+                        (&track.before, &track.after)
+                    };
+                    if track_states(project, track_index)? != *expected {
+                        return Err(history_conflict());
+                    }
+                    validate_track_states(
+                        project,
+                        project.timeline().tracks()[track_index].kind(),
+                        target,
+                    )
+                    .map_err(|_| history_conflict())?;
+                    staged.push((track_index, states_into_domain(target.clone())?));
+                }
+                Ok((
+                    StagedHistoryChange::ReplaceTimelineTracks { tracks: staged },
+                    Self::try_single(change.clone())?,
+                ))
+            }
             ProjectChange::TimelineClipRippleDeleted {
                 track_id,
                 index,
@@ -2072,6 +2176,10 @@ pub(super) enum StagedHistoryChange {
     ReplaceTimelineTrack {
         track_index: usize,
         clips: Vec<TimelineClip>,
+    },
+    /// Several whole tracks at once, for the one change a linked move is.
+    ReplaceTimelineTracks {
+        tracks: Vec<(usize, Vec<TimelineClip>)>,
     },
     InsertTimelineMarker {
         index: usize,

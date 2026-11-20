@@ -24,6 +24,7 @@ const TIMELINE_CLIP_INSERT_ID: &str = "timeline.clip.insert";
 const TIMELINE_CLIP_INSERT_CONTENT_ID: &str = "timeline.clip.insert_content";
 const TIMELINE_CAPTIONS_IMPORT_ID: &str = "timeline.captions.import";
 const TIMELINE_CLIP_MOVE_ID: &str = "timeline.clip.move";
+const TIMELINE_CLIPS_LINK_ID: &str = "timeline.clips.link";
 const TIMELINE_CLIPS_MOVE_ID: &str = "timeline.clips.move";
 const TIMELINE_CLIP_UPDATE_ID: &str = "timeline.clip.update";
 const TIMELINE_CLIP_DELETE_ID: &str = "timeline.clip.delete";
@@ -588,6 +589,7 @@ impl ProjectSession {
             TIMELINE_CLIP_UPDATE_ID => self.apply_timeline_clip_update(envelope.arguments)?,
             TIMELINE_CLIP_DELETE_ID => self.apply_timeline_clip_delete(envelope.arguments)?,
             TIMELINE_CLIP_TRIM_ID => self.apply_timeline_clip_trim(envelope.arguments)?,
+            TIMELINE_CLIPS_LINK_ID => self.apply_timeline_clips_link(envelope.arguments)?,
             TIMELINE_CLIP_SPLIT_ID => self.apply_timeline_clip_split(envelope.arguments)?,
             TIMELINE_CLIP_DUCK_ID => self.apply_timeline_clip_duck(envelope.arguments)?,
             TIMELINE_CLIP_SLIP_ID => self.apply_timeline_clip_slip(envelope.arguments)?,

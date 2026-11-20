@@ -165,6 +165,52 @@ impl ProjectHostHandle {
         )
     }
 
+    /// Puts the named clips in one group, or takes them out of any.
+    ///
+    /// A group is what makes a picture and its sound one gesture on the timeline.
+    /// Unlinking clears the whole group rather than the named clips, because a
+    /// clip left behind naming a group of one is a project validation refuses.
+    pub fn link_timeline_clips(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        clip_ids: Vec<String>,
+        unlink: bool,
+    ) -> ProjectActionResult {
+        let mut parsed = Vec::new();
+        parsed
+            .try_reserve(clip_ids.len())
+            .expect("a bounded clip list fits in memory");
+        for raw in &clip_ids {
+            match ClipId::from_str(raw) {
+                Ok(clip_id) => parsed.push(clip_id),
+                Err(error) => return invalid_timeline_id("INVALID_CLIP_ID", error.to_string()),
+            }
+        }
+        if parsed.is_empty() {
+            return invalid_timeline_id(
+                "INVALID_ARGUMENTS",
+                "at least one clip must be named".to_owned(),
+            );
+        }
+        self.timeline_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            |project_id, project_instance_id, revision| {
+                CommandEnvelope::set_timeline_clips_link(
+                    project_id,
+                    project_instance_id,
+                    revision,
+                    parsed,
+                    None,
+                    unlink,
+                )
+            },
+        )
+    }
+
     /// Appends a named bus, or replaces one of the same id.
     ///
     /// The whole set is written, so this READ-modify-writes the buses the project

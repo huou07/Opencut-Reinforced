@@ -4,7 +4,7 @@ use or_core::{
     CommandResult, CompositionLedger, CompositionLink, CompositionRender, CompositionSourceKind,
     CompressorSettings, EchoSettings, EffectReference, EqSettings, ExportProfile, ExportQuality,
     ExportRequest, ExportResponse, FontIdentity, ImportedCaption, JobId, JobSnapshot, JobState,
-    Keyframe, KeyframeEasing, KeyframeTrack, MAX_TIMELINE_CLIP_PAGE_SIZE,
+    Keyframe, KeyframeEasing, KeyframeTrack, LinkId, MAX_TIMELINE_CLIP_PAGE_SIZE,
     MAX_TIMELINE_MARKER_PAGE_SIZE, MarkerId, Mask, MaskShape, MediaId, MediaItem,
     MotionMaterializeRequest, Opacity, OperationError, PitchShiftSettings,
     ProjectFileMediaImportError, ProjectFileMediaRelinkError, ProjectFileSession,
@@ -3810,6 +3810,7 @@ fn format_caption_time(milliseconds: u64) -> String {
 /// error both name the same list so a caller never sees a partial surface.
 const TIMELINE_ACTIONS: &[&str] = &[
     "tracks",
+    "link",
     "clips",
     "markers",
     "settings",
@@ -4937,6 +4938,49 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 or_core::recipe_summary(recipe)
             ))
         }
+        "link" => {
+            let options = Options::parse_with(
+                action_args,
+                &["--project", "--attach", "--id"],
+                &["--clip"],
+                &["--unlink"],
+                json,
+            )?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let clip_ids: Vec<ClipId> = options
+                .all("--clip")
+                .iter()
+                .map(|raw| {
+                    raw.to_str()
+                        .ok_or_else(|| CliError::usage(json, "--clip must be valid UTF-8"))
+                        .and_then(|text| parse_clip_id(text, json))
+                })
+                .collect::<Result<_, _>>()?;
+            if clip_ids.is_empty() {
+                return Err(CliError::usage(
+                    json,
+                    "--clip must name at least one clip to link or unlink",
+                ));
+            }
+            let mut arguments = json!({ "clip_ids": clip_ids });
+            if let Some(link) = options.value("--id") {
+                let link = link
+                    .to_str()
+                    .ok_or_else(|| CliError::usage(json, "--id must be valid UTF-8"))?;
+                let map = arguments.as_object_mut().expect("an object");
+                map.insert(
+                    "link".to_owned(),
+                    serde_json::to_value(parse_link_id(link, json)?).expect("a link id serialises"),
+                );
+            }
+            if options.flag("--unlink") {
+                let map = arguments.as_object_mut().expect("an object");
+                map.insert("unlink".to_owned(), serde_json::Value::Bool(true));
+            }
+            let result =
+                timeline_mutation(&path, attached, "timeline.clips.link", arguments, json)?;
+            Ok(render_timeline_command(&result, attached, json, None))
+        }
         "set-clip-audio" => {
             let options = Options::parse(
                 action_args,
@@ -5988,6 +6032,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                         text: caption.text,
                         formatting: TextFormatting::default(),
                     },
+                    link: None,
                     settings: ClipSettings::Visual(VisualSettings::default()),
                 })
                 .collect::<Vec<_>>();
@@ -8100,6 +8145,15 @@ fn parse_media_id(value: &str, json: bool) -> Result<MediaId, CliError> {
         .map_err(|_| CliError::usage(json, "media ID must be a canonical lowercase UUIDv4"))
 }
 
+fn parse_link_id(value: &str, json: bool) -> Result<LinkId, CliError> {
+    value.parse::<LinkId>().map_err(|_| {
+        CliError::usage(
+            json,
+            format!("--id must be a link id this build wrote, not `{value}`"),
+        )
+    })
+}
+
 fn parse_track_id(value: &str, json: bool) -> Result<TrackId, CliError> {
     value
         .parse()
@@ -10137,6 +10191,12 @@ fn without_json_flag(args: Vec<OsString>, json: bool) -> Result<Vec<OsString>, C
 struct Options {
     values: HashMap<String, OsString>,
     flags: HashSet<String>,
+    /// Flags that may be given more than once, in the order given.
+    ///
+    /// `--clip a --clip b` is how a person names a pair. Storing one value per
+    /// flag (the single-valued map above) would answer "duplicate option" to the
+    /// only spelling a group has, so the repeated flags live here instead.
+    repeated: HashMap<String, Vec<OsString>>,
 }
 
 impl Options {
@@ -10146,9 +10206,24 @@ impl Options {
         boolean_flags: &[&str],
         json: bool,
     ) -> Result<Self, CliError> {
+        Self::parse_with(args, value_flags, &[], boolean_flags, json)
+    }
+
+    /// Like [`Self::parse`], with flags that may be repeated.
+    ///
+    /// A repeated flag keeps every value in order. Nothing is duplicated-checked:
+    /// giving `--clip` twice is the point.
+    fn parse_with(
+        args: &[OsString],
+        value_flags: &[&str],
+        repeated_flags: &[&str],
+        boolean_flags: &[&str],
+        json: bool,
+    ) -> Result<Self, CliError> {
         let mut options = Self {
             values: HashMap::new(),
             flags: HashSet::new(),
+            repeated: HashMap::new(),
         };
         let mut index = 0;
         while index < args.len() {
@@ -10160,6 +10235,18 @@ impl Options {
                     return Err(CliError::usage(json, format!("duplicate option: {key}")));
                 }
                 index += 1;
+                continue;
+            }
+            if repeated_flags.contains(&key) {
+                let value = args
+                    .get(index + 1)
+                    .ok_or_else(|| CliError::usage(json, format!("{key} requires a value")))?;
+                options
+                    .repeated
+                    .entry(key.to_owned())
+                    .or_default()
+                    .push(value.clone());
+                index += 2;
                 continue;
             }
             if value_flags.contains(&key) {
@@ -10186,6 +10273,11 @@ impl Options {
 
     fn value(&self, flag: &str) -> Option<&OsStr> {
         self.values.get(flag).map(OsString::as_os_str)
+    }
+
+    /// Every value given for a repeatable flag, in the order given.
+    fn all(&self, flag: &str) -> &[OsString] {
+        self.repeated.get(flag).map_or(&[], Vec::as_slice)
     }
 
     /// Whether a flag declared with no value was given.

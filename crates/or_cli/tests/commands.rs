@@ -2073,6 +2073,131 @@ fn a_motion_audit_sweeps_the_animation_and_names_when_a_defect_starts() {
 /// program the product does not ship and cannot use, and nothing in the report said
 /// so — the exact overclaim the mission warns about.
 #[test]
+fn linking_two_clips_writes_one_group_across_both_tracks() {
+    let project = AuditScratch::new("clip-link");
+    let root = &project.0;
+    std::fs::create_dir_all(root).expect("scratch");
+    let file = root.join("linked.orproj");
+    assert!(
+        run(&[
+            "project",
+            "create",
+            "--file",
+            file.to_str().unwrap(),
+            "--name",
+            "Linked",
+            "--json"
+        ])
+        .status
+        .success()
+    );
+    let wav = root.join("voice.wav");
+    write_test_wav(&wav, 1);
+    let media_id = json(&[
+        "media",
+        "add",
+        "--project",
+        file.to_str().unwrap(),
+        "--source",
+        wav.to_str().unwrap(),
+        "--json",
+    ])["media"]["id"]
+        .as_str()
+        .expect("a media id")
+        .to_owned();
+    let add_track = || -> String {
+        json(&[
+            "timeline",
+            "add-track",
+            "--project",
+            file.to_str().unwrap(),
+            "--kind",
+            "audio",
+            "--json",
+        ])["command"]["change_set"]["changes"][0]["track_id"]
+            .as_str()
+            .expect("a track id")
+            .to_owned()
+    };
+    let first = add_track();
+    let second = add_track();
+    let insert = |track: &str| -> String {
+        json(&[
+            "timeline",
+            "insert-clip",
+            "--project",
+            file.to_str().unwrap(),
+            "--track",
+            track,
+            "--media",
+            &media_id,
+            "--at",
+            "0/1",
+            "--source-start",
+            "0/1",
+            "--duration",
+            "1/1",
+            "--json",
+        ])["clip_id"]
+            .as_str()
+            .expect("a clip id")
+            .to_owned()
+    };
+    let picture = insert(&first);
+    let sound = insert(&second);
+
+    let linked = json(&[
+        "timeline",
+        "link",
+        "--project",
+        file.to_str().unwrap(),
+        "--clip",
+        &picture,
+        "--clip",
+        &sound,
+        "--json",
+    ]);
+    let change = &linked["command"]["change_set"]["changes"][0];
+    assert_eq!(change["kind"], "timeline_clips_link_changed");
+    let tracks = change["tracks"].as_array().expect("both tracks travel");
+    assert_eq!(
+        tracks.len(),
+        2,
+        "one change must carry both tracks, or undo would have to be pressed twice"
+    );
+    let group = tracks[0]["after"][0]["link"]
+        .as_str()
+        .expect("the first clip names its group");
+    assert_eq!(
+        tracks[1]["after"][0]["link"].as_str(),
+        Some(group),
+        "both clips must name the same group: {change}"
+    );
+
+    // Unlinking clears the WHOLE group, so neither clip is left naming a group
+    // of one — a state the engine refuses to load.
+    let unlinked = json(&[
+        "timeline",
+        "link",
+        "--project",
+        file.to_str().unwrap(),
+        "--clip",
+        &picture,
+        "--unlink",
+        "--json",
+    ]);
+    let tracks = unlinked["command"]["change_set"]["changes"][0]["tracks"]
+        .as_array()
+        .expect("both tracks travel");
+    for track in tracks {
+        assert!(
+            track["after"][0].get("link").is_none_or(Value::is_null),
+            "an unlinked clip must not keep a group: {track}"
+        );
+    }
+}
+
+#[test]
 fn export_formats_says_which_program_answered_and_warns_when_it_is_not_the_packaged_one() {
     let report = json(&["export", "formats", "--json"]);
     let provenance = report["provenance"]

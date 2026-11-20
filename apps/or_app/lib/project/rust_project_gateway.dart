@@ -463,6 +463,7 @@ class RustProjectGateway implements ProjectGateway {
                 reversed: clip.reversed,
                 hasAudio: clip.hasAudio,
                 animated: clip.animated,
+                link: clip.link,
                 frozen: clip.frozen,
                 timelineStart: _projectRationalTime(clip.timelineStart),
                 timelineDuration: _projectRationalTime(clip.timelineDuration),
@@ -1289,6 +1290,22 @@ class RustProjectGateway implements ProjectGateway {
       busId: result.busId,
     );
   }
+
+  @override
+  Future<ProjectActionResult> linkTimelineClips(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required List<String> clipIds,
+    bool unlink = false,
+  }) async => _action(
+    await _host(session).linkTimelineClips(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      clipIds: clipIds,
+      unlink: unlink,
+    ),
+  );
 
   @override
   Future<ProjectActionResult> setTimelineTrackState(

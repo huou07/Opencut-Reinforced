@@ -5540,6 +5540,96 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('linking two selected clips names both to the engine', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    ProjectTimelineClip clip(String id, int start) => ProjectTimelineClip(
+      clipId: id,
+      timelineStart: ProjectRationalTime(BigInt.from(start), 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(1), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'link-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 2,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'link-track': [clip('link-a', 0), clip('link-b', 1)],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/link.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Link clips');
+
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-link-a')));
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-link-b')));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('timeline-selection-link')),
+    );
+    await tester.tap(find.byKey(const ValueKey('timeline-selection-link')));
+    await tester.pumpAndSettle();
+
+    // Both ids, and not one: a link that carried only the clip that was tapped
+    // would leave the other moving alone, which is the bug a group prevents.
+    expect(gateway.lastLinkedClips, ['link-a', 'link-b']);
+    expect(gateway.lastLinkedUnlink, isFalse);
+    expect(find.text('Linked 2 clips: they move together now.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('unlinking a selection asks for the group to be cleared', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    ProjectTimelineClip clip(String id, int start) => ProjectTimelineClip(
+      clipId: id,
+      timelineStart: ProjectRationalTime(BigInt.from(start), 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(1), 1),
+      link: 'a-group',
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'unlink-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 2,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'unlink-track': [clip('unlink-a', 0), clip('unlink-b', 1)],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/unlink.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Unlink clips');
+
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-unlink-a')));
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-unlink-b')));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('timeline-selection-unlink')),
+    );
+    await tester.tap(find.byKey(const ValueKey('timeline-selection-unlink')));
+    await tester.pumpAndSettle();
+
+    expect(gateway.lastLinkedUnlink, isTrue);
+    expect(gateway.fakeLinkGroup, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('command I imports media without the mouse', (tester) async {
     _setViewport(tester, const Size(1440, 900));
     final gateway = _FakeProjectGateway();
@@ -12265,6 +12355,43 @@ class _FakeProjectGateway implements ProjectGateway {
     return ProjectActionResult(succeeded: true, view: session.view);
   }
 
+  /// The last group the app asked for, so a lane can name what it carried.
+  List<String>? lastLinkedClips;
+  bool lastLinkedUnlink = false;
+  String? _linkGroup;
+
+  @override
+  Future<ProjectActionResult> linkTimelineClips(
+    ProjectSessionHandle handle,
+    ProjectReadModel current, {
+    required List<String> clipIds,
+    bool unlink = false,
+  }) async {
+    lastLinkedClips = List.of(clipIds);
+    lastLinkedUnlink = unlink;
+    final session = _session(handle);
+    final failure = _timelineFailure();
+    if (failure != null) return failure;
+    if (current.revision != session.view.revision) return _revisionConflict();
+    // The fake keeps one group id per session so a lane can assert that both
+    // clips really came back in the same group, not merely that a call happened.
+    if (unlink) {
+      _linkGroup = null;
+    } else {
+      _linkGroup ??= 'fake-link-group';
+    }
+    // The fake does not model clip lists, so the group is remembered on the
+    // session and the strip reads it back through [linkedClipIds].
+    session.linkedClipIds
+      ..clear()
+      ..addAll(unlink ? const <String>[] : clipIds);
+    _timelineChanged(session);
+    return ProjectActionResult(succeeded: true, view: session.view);
+  }
+
+  /// The group id the fake reports on every clip it was told about.
+  String? get fakeLinkGroup => _linkGroup;
+
   @override
   Future<ProjectActionResult> insertTimelineClip(
     ProjectSessionHandle handle,
@@ -13377,6 +13504,9 @@ class _FakeSession implements ProjectSessionHandle, ProjectTransitionHandle {
   List<ProjectTimelineTrack> tracks = [];
   final List<ProjectTimelineMarker> markers = [];
   final Map<String, List<ProjectTimelineClip>> clips = {};
+  /// The clips the app asked to be one group, so a lane can read what a drag
+  /// would carry without modelling the whole link rule in the fake.
+  final List<String> linkedClipIds = [];
   final Map<String, ProjectTimelineVisualSettings> visualSettings = {};
   final Map<String, ProjectTimelineAudioSettings> audioSettings = {};
   int nextTrackId = 1;

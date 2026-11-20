@@ -1171,6 +1171,7 @@ class ProjectTimelineClip {
     required this.timelineDuration,
     this.sourceStart,
     this.animated = false,
+    this.link,
   });
 
   final String clipId;
@@ -1211,6 +1212,16 @@ class ProjectTimelineClip {
 
   /// Whether the clip carries keyframes on a transform or opacity channel.
   final bool animated;
+
+  /// The group this clip moves with, or null when it moves alone.
+  ///
+  /// The strip draws a join beside a linked clip and the inspector says what a
+  /// drag will take with it. The id itself is never drawn: it is an internal
+  /// identifier, and two clips may share one without being the same thing.
+  final String? link;
+
+  /// Whether this clip travels with others when it is moved.
+  bool get isLinked => link != null;
 
   ProjectRationalTime get timelineEnd => timelineStart.add(timelineDuration);
 }
@@ -2866,6 +2877,18 @@ abstract interface class ProjectGateway {
     ProjectReadModel current, {
     required String trackId,
     required ProjectTimelineTrackState state,
+  });
+
+  /// Puts [clipIds] in one group, or takes them out of whatever group they are in.
+  ///
+  /// A group is what makes a picture and its sound one gesture: moving either
+  /// moves both, in one undo step. Unlinking clears the whole group, so a clip
+  /// cannot be left naming a group of one.
+  Future<ProjectActionResult> linkTimelineClips(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required List<String> clipIds,
+    bool unlink = false,
   });
 
   /// Inserts a clip. [mode] is `insert` (default) or `overwrite`; in overwrite

@@ -844,6 +844,7 @@ impl ProjectSession {
             timeline_duration,
             content: arguments.content,
             settings,
+            link: before.link,
         };
         if before == after {
             return Ok(ChangeSet::default());
@@ -1464,6 +1465,20 @@ impl ProjectSession {
             return Ok(ChangeSet::default());
         }
 
+        // A linked clip takes its group with it, and it does so in ONE change so
+        // that one undo puts the picture and its sound back together. This runs
+        // before the single-clip path because a move that only carried the clip
+        // that was dragged is exactly the edit a link exists to prevent.
+        if let Some(link) = current.link {
+            return self.apply_linked_clip_move(
+                link,
+                from_track_index,
+                from_index,
+                &current,
+                &moved,
+            );
+        }
+
         if from_track_index != to_track_index {
             ensure_timeline_clip_capacity(
                 &self.project,
@@ -1510,6 +1525,255 @@ impl ProjectSession {
             moved.timeline_start,
             after_revision,
         );
+        self.history.undo.push(history_entry);
+        self.history.redo.clear();
+        Ok(change_set)
+    }
+
+    /// Puts the named clips in one link group, or takes them out of any.
+    ///
+    /// Links are recorded on the CLIPS rather than in a table, so linking is a
+    /// write to each named clip and unlinking is a write of `None`. The group id
+    /// is minted here when one is not supplied, and a caller that names an id is
+    /// joining an existing group — which is how two clips become a pair without
+    /// a second command.
+    ///
+    /// A group may hold more than one clip from the same track: two adjacent
+    /// takes moved together is a real edit, and a link that refused it would be
+    /// refusing the case a person reaches for when they have cut a scene in two.
+    pub(super) fn apply_timeline_clips_link(
+        &mut self,
+        arguments: Value,
+    ) -> Result<ChangeSet, OperationError> {
+        let arguments: TimelineClipsLinkArguments = serde_json::from_value(arguments)
+            .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        if arguments.clip_ids.is_empty() {
+            return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+        }
+        // Unlinking clears the WHOLE group the named clips belong to, not only
+        // the clips that were named. A link is carried by every member, so
+        // clearing one of a pair would leave the other naming a group of one —
+        // which validation refuses, and which would make half a group silently
+        // keep a promise nothing else keeps.
+        let links: Vec<crate::LinkId> = if arguments.unlink {
+            let mut found: Vec<crate::LinkId> = Vec::new();
+            for track in self.project.timeline().tracks() {
+                for clip in track.clips() {
+                    if let Some(link) = clip.link()
+                        && arguments.link.is_some_and(|named| named == link)
+                    {
+                        found.push(link);
+                    }
+                    if let (Some(link), true) =
+                        (clip.link(), arguments.clip_ids.contains(&clip.id()))
+                        && !found.contains(&link)
+                    {
+                        found.push(link);
+                    }
+                }
+            }
+            found
+        } else {
+            Vec::new()
+        };
+        let link = if arguments.unlink {
+            None
+        } else {
+            Some(arguments.link.unwrap_or_else(crate::LinkId::generate))
+        };
+        let joins = |state: &TimelineClipState| -> bool {
+            if !arguments.unlink {
+                return arguments.clip_ids.contains(&state.clip_id);
+            }
+            state.link.is_some_and(|held| links.contains(&held))
+        };
+        let tracks = self.project.timeline().tracks();
+        let mut changes = Vec::new();
+        let mut domains = Vec::new();
+        let mut found = 0usize;
+        let mut members = 0usize;
+        for track in tracks {
+            if !track
+                .clips()
+                .iter()
+                .any(|clip| joins(&TimelineClipState::from(clip)))
+            {
+                continue;
+            }
+            if track.state().locked() {
+                return Err(OperationError::new(OperationErrorCode::TimelineTrackLocked));
+            }
+            found += track
+                .clips()
+                .iter()
+                .filter(|clip| arguments.clip_ids.contains(&clip.id()))
+                .count();
+            if arguments.unlink {
+                members += track
+                    .clips()
+                    .iter()
+                    .filter(|clip| clip.link().is_some_and(|held| links.contains(&held)))
+                    .count();
+            }
+            let before: Vec<TimelineClipState> =
+                track.clips().iter().map(TimelineClipState::from).collect();
+            let mut after = before.clone();
+            for state in &mut after {
+                if !joins(state) {
+                    continue;
+                }
+                state.link = link;
+            }
+            if after == before {
+                continue;
+            }
+            validate_track_states(&self.project, track.kind(), &after)?;
+            domains.push(states_into_domain(after.clone())?);
+            changes.push(crate::application::types::TimelineTrackClipsChange {
+                track_id: track.id(),
+                before,
+                after,
+            });
+        }
+        // Every named clip must have been found. A link that silently omitted
+        // one would leave two clips believing they are a pair while the third
+        // moves alone, which is worse than refusing.
+        if found != arguments.clip_ids.len() {
+            return Err(OperationError::new(
+                OperationErrorCode::TimelineClipNotFound,
+            ));
+        }
+        // Unlinking a clip nobody linked is a no-op, not an error: the caller
+        // asked for a state the project is already in.
+        if arguments.unlink && members == 0 {
+            return Ok(ChangeSet::default());
+        }
+        if changes.is_empty() {
+            return Ok(ChangeSet::default());
+        }
+        let mut indices = Vec::new();
+        indices
+            .try_reserve(changes.len())
+            .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
+        for change in &changes {
+            indices.push(
+                find_timeline_track_index(&self.project, change.track_id).ok_or_else(|| {
+                    OperationError::new(OperationErrorCode::TimelineTrackNotFound)
+                })?,
+            );
+        }
+        let after_revision = self
+            .project_revision()
+            .checked_next()
+            .map_err(|_| OperationError::new(OperationErrorCode::RevisionOverflow))?;
+        let (change_set, history_entry) =
+            timeline_change_sets(ProjectChange::TimelineClipsLinkChanged { tracks: changes })?;
+        self.history
+            .undo
+            .try_reserve(1)
+            .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
+        for (track_index, clips) in indices.into_iter().zip(domains) {
+            self.project.replace_timeline_track_clips_for_command(
+                track_index,
+                clips,
+                after_revision,
+            );
+        }
+        self.history.undo.push(history_entry);
+        self.history.redo.clear();
+        Ok(change_set)
+    }
+
+    /// Moves every clip that carries `link` by the same delta as the one dragged.
+    ///
+    /// The delta comes from the dragged clip, not from a target per member: a
+    /// group is a set of clips claiming they are in sync, so a move that put one
+    /// of them somewhere its own delta does not explain would break the claim it
+    /// was created to assert. Each member's track must be unlocked and every
+    /// track's new list must validate, so a group that no longer fits is refused
+    /// as a whole rather than landing halfway.
+    fn apply_linked_clip_move(
+        &mut self,
+        link: crate::LinkId,
+        from_track_index: usize,
+        from_index: usize,
+        current: &TimelineClipState,
+        moved: &TimelineClipState,
+    ) -> Result<ChangeSet, OperationError> {
+        let delta = moved
+            .timeline_start
+            .checked_sub(current.timeline_start)
+            .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        let tracks = self.project.timeline().tracks();
+        let mut changes = Vec::new();
+        let mut domains = Vec::new();
+        for (track_index, track) in tracks.iter().enumerate() {
+            if !track.clips().iter().any(|clip| clip.link() == Some(link)) {
+                continue;
+            }
+            // A group that reaches a locked track cannot move at all: carrying
+            // the unlocked members and leaving the rest would separate them.
+            if track.state().locked() {
+                return Err(OperationError::new(OperationErrorCode::TimelineTrackLocked));
+            }
+            let before: Vec<TimelineClipState> =
+                track.clips().iter().map(TimelineClipState::from).collect();
+            let mut after = before.clone();
+            for (index, state) in after.iter_mut().enumerate() {
+                if state.link != Some(link) {
+                    continue;
+                }
+                // The dragged clip lands exactly where the caller asked, so a
+                // rounding difference between its own target and the group's
+                // delta cannot leave it a frame off from its group.
+                state.timeline_start = if track_index == from_track_index && index == from_index {
+                    moved.timeline_start
+                } else {
+                    state
+                        .timeline_start
+                        .checked_add(delta)
+                        .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?
+                };
+            }
+            validate_track_states(&self.project, track.kind(), &after)?;
+            domains.push(states_into_domain(after.clone())?);
+            changes.push(crate::application::types::TimelineTrackClipsChange {
+                track_id: track.id(),
+                before,
+                after,
+            });
+        }
+        if changes.is_empty() {
+            return Ok(ChangeSet::default());
+        }
+        let mut indices = Vec::new();
+        indices
+            .try_reserve(changes.len())
+            .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
+        for change in &changes {
+            indices.push(
+                find_timeline_track_index(&self.project, change.track_id).ok_or_else(|| {
+                    OperationError::new(OperationErrorCode::TimelineTrackNotFound)
+                })?,
+            );
+        }
+        let after_revision = self
+            .project_revision()
+            .checked_next()
+            .map_err(|_| OperationError::new(OperationErrorCode::RevisionOverflow))?;
+        let (change_set, history_entry) =
+            timeline_change_sets(ProjectChange::TimelineClipsLinkedMoved { tracks: changes })?;
+        self.history
+            .undo
+            .try_reserve(1)
+            .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
+        for (track_index, clips) in indices.into_iter().zip(domains) {
+            self.project.replace_timeline_track_clips_for_command(
+                track_index,
+                clips,
+                after_revision,
+            );
+        }
         self.history.undo.push(history_entry);
         self.history.redo.clear();
         Ok(change_set)
@@ -2079,6 +2343,18 @@ struct TimelineClipsMoveArguments {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct TimelineClipsLinkArguments {
+    clip_ids: Vec<ClipId>,
+    /// Join an existing group instead of minting a new one.
+    #[serde(default)]
+    link: Option<crate::LinkId>,
+    /// Take the named clips out of whatever group they are in.
+    #[serde(default)]
+    unlink: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TimelineClipDeleteArguments {
     clip_id: ClipId,
 }
@@ -2257,6 +2533,7 @@ impl TimelineClipInsertArguments {
                 frozen: false,
             },
             settings: ClipSettings::default_for(track_kind),
+            link: None,
         })
     }
 }
@@ -2269,6 +2546,7 @@ impl TimelineClipInsertContentArguments {
             timeline_duration: self.timeline_duration.into_time()?,
             content: self.content,
             settings: self.settings,
+            link: None,
         })
     }
 }
