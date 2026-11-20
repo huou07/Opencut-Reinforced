@@ -41,6 +41,10 @@ impl TestDirectory {
         Self(path)
     }
 
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
     fn project_path(&self) -> PathBuf {
         self.0.join("project with spaces.orproj")
     }
@@ -5550,6 +5554,80 @@ fn a_group_holds_a_master_and_two_branches_that_stay_independent() {
         moved_scan["finding_count"], 0,
         "a moved workspace must still find its projects, got {}",
         moved_scan["findings"]
+    );
+}
+
+/// A group is reachable by every name this program gives it.
+///
+/// Found by an acceptance run: `workspace group --name "Geometry Series"` prints
+/// `path: groups/geometry-series`, and `workspace add --group geometry-series` then
+/// answered "no group called geometry-series". The program handed out an identifier
+/// and refused it one command later. A person holding either string must be able to
+/// proceed, and a refusal must name what exists so the next attempt is not a guess.
+#[test]
+fn a_group_answers_to_the_folder_and_the_id_it_was_printed_with() {
+    let directory = TestDirectory::new();
+    let root = directory.path();
+    json_success(path_args(
+        &["workspace", "group", "--name", "Geometry Series"],
+        "--root",
+        root,
+        &["--json"],
+    ));
+    let (inspect, _) = json_success(path_args(
+        &["workspace", "inspect"],
+        "--root",
+        root,
+        &["--json"],
+    ));
+    let folder = inspect["groups"][0]["path"].as_str().unwrap().to_owned();
+    let id = inspect["groups"][0]["id"].as_str().unwrap().to_owned();
+    let name = inspect["groups"][0]["name"].as_str().unwrap().to_owned();
+
+    for spelling in [folder.clone(), name.clone(), id.clone()] {
+        let project = root
+            .join(&folder)
+            .join("projects")
+            .join(format!("{}.orproj", spelling.replace([' ', '/'], "-")));
+        std::fs::create_dir_all(project.parent().unwrap()).unwrap();
+        json_success(path_args(
+            &["project", "create", "--name", "P"],
+            "--file",
+            &project,
+            &["--json"],
+        ));
+        let (added, _) = json_success(paths_args(
+            &["workspace", "add", "--group", &spelling],
+            &[("--file", &project), ("--root", root)],
+            &["--json"],
+        ));
+        assert_eq!(
+            added["added"], "project",
+            "a group printed as {spelling:?} must be usable as {spelling:?}"
+        );
+    }
+
+    // A name nobody has must say what does exist, or the next attempt is a guess.
+    let missing = cli(paths_args(
+        &["workspace", "add", "--group", "No Such Group"],
+        &[
+            (
+                "--file",
+                &root.join(&folder).join("projects").join("P.orproj"),
+            ),
+            ("--root", root),
+        ],
+        &["--json"],
+    ));
+    assert!(
+        !missing.status.success(),
+        "an unknown group must be refused"
+    );
+    let text = String::from_utf8_lossy(&missing.stdout).to_string()
+        + &String::from_utf8_lossy(&missing.stderr);
+    assert!(
+        text.contains("Geometry Series") && text.contains(&folder),
+        "a refusal must name the groups that exist, got {text}"
     );
 }
 

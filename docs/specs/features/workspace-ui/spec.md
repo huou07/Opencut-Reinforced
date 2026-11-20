@@ -147,7 +147,15 @@ grow in Dart.
   decomposed fields, because a licence label cannot be acted on — and a FAILED read
   MUST be reported as a failure rather than drawn as an empty catalogue, since
   "ships nothing" and "could not be read" are different claims.
-- **R22** The runtime's memory ceilings MUST belong to the MACHINE, not to a
+- **R23** A group MUST be addressable by every identifier this program prints
+  for it: its display name, its folder (relative to the workspace root), the
+  folder's last segment, and its id. A verb MUST NOT print an identifier that a
+  later verb refuses — the workspace's own output is the documentation a person
+  follows. Resolution MUST live in ONE place shared by `workspace add` and
+  `workspace fork`, so the two cannot disagree about which spellings work, and a
+  refusal MUST list the groups that exist rather than only the one that does not.
+
+**R22** The runtime's memory ceilings MUST belong to the MACHINE, not to a
   project: every `PreviewRuntime` in one process MUST charge one shared set of
   counters, because the GPU device is already process-global and three open
   projects each claiming a full allowance is a bound on nothing. A budget MUST be
@@ -238,6 +246,7 @@ grow in Dart.
 | AC9 | `apps/or_app/test/guided_steps_test.dart`; `scripts/ui_scenarios` guided journeys | widget + journey |
 | AC10 | Settings resources tests; `scripts/check-repo.sh` staging rules | widget + gate |
 | R21 | `crates/or_app_bridge/src/api/asset_library.rs::tests` (seven lanes), `apps/or_app/test/asset_catalog_panel_test.dart` (seven). **Proven red four ways**: the search ignoring its arguments (three lanes), a thrown read drawn as an empty catalogue, the licence badge saying the same word either way, and `parse_kind` ignoring its argument (two lanes) | unit + widget |
+| R23 | `crates/or_cli/tests/semantic_cli.rs::a_group_answers_to_the_folder_and_the_id_it_was_printed_with` adds a project through the display name, the folder and the id, then asserts an unknown name is refused WITH the list of groups that exist. **Proven red** by restoring the display-name-only match (`a group printed as "groups/geometry-series" must be usable as "groups/geometry-series"`) | CLI |
 | R22 | `crates/or_runtime/src/lib.rs::{the_machine_budgets_are_one_allowance_not_many, explicit_budgets_are_independent_of_the_machine}`, `crates/or_app_bridge/src/preview.rs::export_gate_tests::two_runtimes_share_one_memory_allowance_instead_of_one_each`. **Proven red twice**: `machine_budgets` returning a fresh set each call (`left: 0 right: 1024`, "a second handle must see the bytes the first one charged") and the original inline-limits constructor restored in `PreviewRuntime::with_export_gate` ("the second project must see the memory the first one is holding") | unit |
 | R20 | `apps/or_app/test/job_center_test.dart` (seven lanes), `apps/or_app/test/widget_test.dart::the job centre lists work from every project, not only the one in front`. **Proven red five ways**: rows drawing the kind instead of the project (`Found 0 widgets with text "Episode 01"`), a bar drawn for an unmeasured job, cancel iterating every flow (`Actual: <2>`), cancel using the project in front (`Actual: <0>`), and rows keyed by display name | widget |
 | R19 | `apps/or_app/test/widget_test.dart::{a background export belongs to its own tab, not to the one in front, closing a background tab that is exporting is refused rather than silently dropping the file}`. **Proven red three ways**: one flow shared by the window (`Expected: no matching candidates / Actual: Found 1 widget with key [<'cancel-export'>]` — the editor offered to cancel somebody else's job), the tab activity marker never set (`Found 0 widgets with key [<'project-tab-activity'>]`), and the close refusal deleted (`Expected: <0> / Actual: <1>`) | widget |

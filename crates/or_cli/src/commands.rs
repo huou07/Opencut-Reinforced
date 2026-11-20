@@ -9614,14 +9614,7 @@ fn run_workspace_add(args: &[OsString], json: bool) -> Result<String, CliError> 
         CliError::usage(json, format!("workspace could not be created: {error}"))
     })?;
     let group = match group_name {
-        Some(name) => Some(
-            workspace
-                .groups
-                .iter()
-                .find(|group| group.name.eq_ignore_ascii_case(&name))
-                .map(|group| group.id)
-                .ok_or_else(|| CliError::usage(json, format!("no group called {name}")))?,
-        ),
+        Some(name) => Some(resolve_group(&workspace, &name, json)?),
         None => None,
     };
     let canonical_root = root
@@ -9741,14 +9734,7 @@ fn run_workspace_fork(args: &[OsString], json: bool) -> Result<String, CliError>
         .ok_or_else(|| CliError::usage(json, "fork path is not valid UTF-8".to_owned()))?
         .replace('\\', "/");
     let group = match group_name {
-        Some(name) => Some(
-            workspace
-                .groups
-                .iter()
-                .find(|group| group.name.eq_ignore_ascii_case(&name))
-                .map(|group| group.id)
-                .ok_or_else(|| CliError::usage(json, format!("no group called {name}")))?,
-        ),
+        Some(name) => Some(resolve_group(&workspace, &name, json)?),
         None => None,
     };
     workspace
@@ -9783,6 +9769,60 @@ fn run_workspace_fork(args: &[OsString], json: bool) -> Result<String, CliError>
 }
 
 /// A folder-safe form of a group name.
+/// The group a person named, however they named it.
+///
+/// `workspace group --name "Geometry Series"` prints `path: groups/geometry-series`,
+/// so the folder name is an identifier this program ITSELF hands out. Matching only
+/// the display name made the printed identifier unusable: the first command of a
+/// workspace answered with a path the second command refused. A group is found by
+/// display name, by its folder, or by its id — the three things a caller can hold —
+/// and the refusal names the groups that exist, because "no group called X" with no
+/// list sends a person back to read a file.
+fn resolve_group(
+    workspace: &or_core::Workspace,
+    wanted: &str,
+    json: bool,
+) -> Result<or_core::GroupId, CliError> {
+    let trimmed = wanted.trim();
+    if trimmed.is_empty() {
+        return Err(CliError::usage(
+            json,
+            "a group name cannot be empty".to_owned(),
+        ));
+    }
+    let wanted_slug = slug(trimmed);
+    if let Some(group) = workspace.groups.iter().find(|group| {
+        group.name.eq_ignore_ascii_case(trimmed)
+            || group.path.eq_ignore_ascii_case(trimmed)
+            || group
+                .path
+                .rsplit('/')
+                .next()
+                .is_some_and(|folder| folder.eq_ignore_ascii_case(trimmed))
+            || slug(&group.name) == wanted_slug
+            || group.id.to_string().eq_ignore_ascii_case(trimmed)
+    }) {
+        return Ok(group.id);
+    }
+    let known = if workspace.groups.is_empty() {
+        "this workspace has no groups yet".to_owned()
+    } else {
+        format!(
+            "known groups: {}",
+            workspace
+                .groups
+                .iter()
+                .map(|group| format!("{} ({})", group.name, group.path))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    Err(CliError::usage(
+        json,
+        format!("no group called {trimmed}; {known}"),
+    ))
+}
+
 fn slug(name: &str) -> String {
     let mut slug = String::with_capacity(name.len());
     let mut last_dash = true;
