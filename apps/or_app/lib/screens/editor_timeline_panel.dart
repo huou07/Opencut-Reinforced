@@ -3912,7 +3912,8 @@ class _TimelineTrackLane extends StatelessWidget {
               '$title, starts ${clip.timelineStart.canonical}, duration $durationLabel, '
               'spans ${clip.timelineStart.canonical} to ${clip.timelineEnd.canonical}'
               '${clip.sourceStart == null ? '' : ', source ${clip.sourceStart!.canonical}'}'
-              '${clip.animated ? ', animated' : ''}',
+              '${clip.animated ? ', animated' : ''}'
+              '${clip.isLinked ? ', moves with its group' : ''}',
           hint: 'Drag to move. Right-click or use Clip actions for more.',
           child: Tooltip(
             key: ValueKey('timeline-clip-tooltip-${clip.clipId}'),
@@ -3959,6 +3960,33 @@ class _TimelineTrackLane extends StatelessWidget {
                               fontSize: OrType.tinySize,
                               fontWeight: FontWeight.w600,
                             ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  // A clip in a link group says so on the strip. Without it the
+                  // only way to know a clip will carry its sound along is to
+                  // drag it and watch: the group id lived in the model and in a
+                  // tooltip, and a tooltip is not a strip.
+                  if (clip.isLinked)
+                    Positioned(
+                      left: 3,
+                      bottom: 2,
+                      child: IgnorePointer(
+                        child: Container(
+                          key: ValueKey('timeline-clip-linked-${clip.clipId}'),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 3,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: OrColors.background.withValues(alpha: 0.74),
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                          child: const Icon(
+                            Icons.link,
+                            size: 11,
+                            color: OrColors.selection,
                           ),
                         ),
                       ),

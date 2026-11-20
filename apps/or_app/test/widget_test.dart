@@ -5586,6 +5586,48 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a clip in a group says so on the strip', (tester) async {
+    _setViewport(tester, const Size(1440, 900));
+    ProjectTimelineClip clip(String id, int start, {String? link}) =>
+        ProjectTimelineClip(
+          clipId: id,
+          timelineStart: ProjectRationalTime(BigInt.from(start), 1),
+          sourceStart: ProjectRationalTime(BigInt.zero, 1),
+          timelineDuration: ProjectRationalTime(BigInt.from(1), 1),
+          link: link,
+        );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'badge-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 2,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'badge-track': [
+          clip('badge-linked', 0, link: 'a-group'),
+          clip('badge-alone', 1),
+        ],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/badge.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Badge');
+
+    // The badge is the only thing on the strip that tells a person a clip will
+    // carry its sound along, and a tooltip is not a strip.
+    expect(
+      find.byKey(const ValueKey('timeline-clip-linked-badge-linked')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('timeline-clip-linked-badge-alone')),
+      findsNothing,
+      reason: 'a clip in no group must not claim one',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('unlinking a selection asks for the group to be cleared', (
     tester,
   ) async {

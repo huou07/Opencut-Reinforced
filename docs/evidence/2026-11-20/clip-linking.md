@@ -137,3 +137,12 @@ sound stayed at `0`.
 Three lanes, proven red twice: removing the routing (`the change must say a group
 lost a member`) and keeping the survivor's group (`the clip left behind must not
 keep a group of one`, `left: Some(LinkId(4cc4426a-…)) right: None`).
+
+## The badge on the strip
+
+The model knew a clip was in a group and the only place a person could see it was
+a tooltip, so the way to find out whether a drag would carry a sound along was to
+drag it. A clip in a group now carries a link badge (`timeline-clip-linked-<id>`)
+in its bottom-left corner, and its semantics label says "moves with its group".
+The lane asserts the badge is on the linked clip AND ABSENT from the unlinked one
+— a badge drawn on every clip says nothing — and is proven red by hiding it.
