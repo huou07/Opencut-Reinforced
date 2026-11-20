@@ -147,6 +147,15 @@ grow in Dart.
   decomposed fields, because a licence label cannot be acted on — and a FAILED read
   MUST be reported as a failure rather than drawn as an empty catalogue, since
   "ships nothing" and "could not be read" are different claims.
+- **R22** The runtime's memory ceilings MUST belong to the MACHINE, not to a
+  project: every `PreviewRuntime` in one process MUST charge one shared set of
+  counters, because the GPU device is already process-global and three open
+  projects each claiming a full allowance is a bound on nothing. A budget MUST be
+  a ceiling on bytes HELD rather than a reservation, so one project may use the
+  whole allowance when nothing else runs — a fair-share quota would refuse work to
+  the only project open. Isolation MUST remain available to a caller that asks for
+  its own counters (`RuntimeBudgets::new`), and a bounded one-shot probe MAY keep
+  private counters so an import cannot crowd out a playing preview.
 
 ## Data model and invariants
 
@@ -229,6 +238,7 @@ grow in Dart.
 | AC9 | `apps/or_app/test/guided_steps_test.dart`; `scripts/ui_scenarios` guided journeys | widget + journey |
 | AC10 | Settings resources tests; `scripts/check-repo.sh` staging rules | widget + gate |
 | R21 | `crates/or_app_bridge/src/api/asset_library.rs::tests` (seven lanes), `apps/or_app/test/asset_catalog_panel_test.dart` (seven). **Proven red four ways**: the search ignoring its arguments (three lanes), a thrown read drawn as an empty catalogue, the licence badge saying the same word either way, and `parse_kind` ignoring its argument (two lanes) | unit + widget |
+| R22 | `crates/or_runtime/src/lib.rs::{the_machine_budgets_are_one_allowance_not_many, explicit_budgets_are_independent_of_the_machine}`, `crates/or_app_bridge/src/preview.rs::export_gate_tests::two_runtimes_share_one_memory_allowance_instead_of_one_each`. **Proven red twice**: `machine_budgets` returning a fresh set each call (`left: 0 right: 1024`, "a second handle must see the bytes the first one charged") and the original inline-limits constructor restored in `PreviewRuntime::with_export_gate` ("the second project must see the memory the first one is holding") | unit |
 | R20 | `apps/or_app/test/job_center_test.dart` (seven lanes), `apps/or_app/test/widget_test.dart::the job centre lists work from every project, not only the one in front`. **Proven red five ways**: rows drawing the kind instead of the project (`Found 0 widgets with text "Episode 01"`), a bar drawn for an unmeasured job, cancel iterating every flow (`Actual: <2>`), cancel using the project in front (`Actual: <0>`), and rows keyed by display name | widget |
 | R19 | `apps/or_app/test/widget_test.dart::{a background export belongs to its own tab, not to the one in front, closing a background tab that is exporting is refused rather than silently dropping the file}`. **Proven red three ways**: one flow shared by the window (`Expected: no matching candidates / Actual: Found 1 widget with key [<'cancel-export'>]` — the editor offered to cancel somebody else's job), the tab activity marker never set (`Found 0 widgets with key [<'project-tab-activity'>]`), and the close refusal deleted (`Expected: <0> / Actual: <1>`) | widget |
 | R18 | `crates/or_core/src/workspace_session.rs::{tab_group_tests, group_restore_tests}` (ten lanes), `crates/or_app_bridge/src/api/workspace_session.rs::group_bridge_tests` (four), `crates/or_cli/tests/commands.rs::{a_tab_group_can_be_made_joined_and_deleted_without_closing_anything, a_tab_group_refuses_a_duplicate_id_and_a_project_that_is_not_open}`, `apps/or_app/test/project_tab_groups_test.dart` (ten), `apps/or_app/test/project_tab_strip_test.dart` (+nine), `apps/or_app/test/session_restore_test.dart` (+four). **Proven red seven ways**: deleting a group closing its tabs (`left: 0 right: 2`), the dangling-group check deleted, a new group id minted on save, a collapsed group's heading not drawn, the assign control offered with no group, a control that can only add, and `--leave` still demanding `--id` | unit + cli + widget |

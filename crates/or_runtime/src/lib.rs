@@ -12,7 +12,7 @@ use std::{
     error::Error,
     fmt,
     sync::atomic::{AtomicBool, Ordering},
-    sync::{Arc, Condvar, Mutex, MutexGuard},
+    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock},
     time::Duration,
 };
 
@@ -1152,6 +1152,46 @@ impl fmt::Display for BudgetAcquireError {
 
 impl Error for BudgetAcquireError {}
 
+/// The memory and in-flight ceilings one machine allows across every project.
+///
+/// The render device is already process-global — [`RenderDevice`] is opened once
+/// and shared — but the budgets were not: each [`RuntimeBudgets`] minted its own
+/// counters, so three open projects each believed they had the whole allowance.
+/// That is the same defect shape the export gate fixed for encoders, and it has
+/// the same fix: one process-wide set of counters that every runtime clones.
+///
+/// The numbers are the ones a single project was allowed before, made explicit:
+/// a render may hold four frames of up to 256 MiB in flight, the audio queue is
+/// the ring's own capacity, and decode holds sixteen frames of up to 256 MiB.
+/// They are ceilings, not reservations — a project using none costs none — so
+/// the machine is bounded without an idle project starving an active one.
+pub const MACHINE_RENDER_FRAMES: usize = 4;
+pub const MACHINE_RENDER_BYTES: u64 = 256 * 1024 * 1024;
+pub const MACHINE_DECODE_FRAMES: usize = 16;
+pub const MACHINE_DECODE_BYTES: u64 = 256 * 1024 * 1024;
+pub const MACHINE_AUDIO_BYTES: u64 = 32 * 1024 * 1024;
+pub const MACHINE_AUDIO_IN_FLIGHT: usize = 256;
+
+/// The budgets every runtime in this process shares.
+///
+/// A lane that wants its own counters calls [`RuntimeBudgets::new`] directly, so
+/// nothing about the existing contract changes; production asks for this.
+pub fn machine_budgets() -> RuntimeBudgets {
+    static MACHINE: OnceLock<RuntimeBudgets> = OnceLock::new();
+    MACHINE
+        .get_or_init(|| {
+            RuntimeBudgets::new(
+                BudgetLimits::new(MACHINE_RENDER_FRAMES, MACHINE_RENDER_BYTES)
+                    .expect("nonzero render budget"),
+                BudgetLimits::new(MACHINE_AUDIO_IN_FLIGHT, MACHINE_AUDIO_BYTES)
+                    .expect("nonzero audio budget"),
+                BudgetLimits::new(MACHINE_DECODE_FRAMES, MACHINE_DECODE_BYTES)
+                    .expect("nonzero decode budget"),
+            )
+        })
+        .clone()
+}
+
 /// Separate budgets prevent decode, audio, and render work from consuming one
 /// another's bounded runtime resources.
 #[derive(Clone, Debug)]
@@ -1162,6 +1202,15 @@ pub struct RuntimeBudgets {
 }
 
 impl RuntimeBudgets {
+    /// The one set of counters this process shares.
+    ///
+    /// A second call returns the SAME counters, not a second allowance: the
+    /// proof is that a lease taken through one handle is visible through the
+    /// other, which is what a lane asserts.
+    pub fn machine() -> Self {
+        machine_budgets()
+    }
+
     pub fn new(render: BudgetLimits, audio: BudgetLimits, decode: BudgetLimits) -> Self {
         Self {
             render: ResourceBudget::new(render),
@@ -1754,6 +1803,54 @@ mod tests {
         let consumer = thread::spawn(move || consumer_queue.pop(&consumer_cancellation));
         queue.close();
         assert_eq!(consumer.join().unwrap(), Err(QueueReceiveError::Closed));
+    }
+
+    /// Two handles are ONE set of counters, not two allowances.
+    ///
+    /// The defect this pins: every runtime minted its own budgets, so three open
+    /// projects each believed it had the whole memory allowance. "Shares the
+    /// allowance" is only meaningful if SPENDING is shared, so the assertion is
+    /// that a lease taken through one handle is visible through the other.
+    #[test]
+    fn the_machine_budgets_are_one_allowance_not_many() {
+        let first = RuntimeBudgets::machine();
+        let second = RuntimeBudgets::machine();
+        let lease = first
+            .decode()
+            .try_acquire(1_024)
+            .expect("within the allowance");
+        assert_eq!(
+            second.decode().bytes_in_use(),
+            1_024,
+            "a second handle must see the bytes the first one charged"
+        );
+        lease.release();
+        assert_eq!(second.decode().bytes_in_use(), 0);
+        // One project may use the whole machine when nothing else is running;
+        // the ceiling is the machine's, not a per-project reservation.
+        let whole = second
+            .decode()
+            .try_acquire(MACHINE_DECODE_BYTES)
+            .expect("one project may use the whole machine");
+        assert!(
+            first.decode().try_acquire(1).is_err(),
+            "one more byte must be refused once the machine is full"
+        );
+        whole.release();
+        assert_eq!(first.decode().bytes_in_use(), 0);
+    }
+
+    /// A lane that wants isolation still gets it, which is why `new` stayed.
+    #[test]
+    fn explicit_budgets_are_independent_of_the_machine() {
+        let limits = BudgetLimits::new(2, 1_024).expect("valid limits");
+        let mine = RuntimeBudgets::new(limits, limits, limits);
+        let _held = mine.decode().try_acquire(1_024).expect("within the limit");
+        assert_eq!(
+            RuntimeBudgets::machine().decode().bytes_in_use(),
+            0,
+            "a lane's own budget must not charge the machine"
+        );
     }
 
     #[test]

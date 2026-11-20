@@ -109,8 +109,9 @@ pub fn video_frame_decodes(source: &or_core::MediaSourceRef) -> Result<(), Strin
     // One session and its first frame are two in-flight leases, and the decode
     // itself wants room for a decoded frame, so a single-lease budget refuses
     // its own open. These limits match the decode tests: four leases and 64 MiB
-    // are enough to prove one frame without competing with the preview runtime,
-    // which owns its own budgets.
+    // are enough to prove one frame without charging the machine allowance a
+    // playing preview draws on: an import probe must not crowd out playback,
+    // and a bounded one-shot decode is the right place for private counters.
     let limits = or_runtime::BudgetLimits::new(4, 64 * 1024 * 1024)
         .map_err(|error| format!("decode budget is invalid: {error}"))?;
     let budgets = or_runtime::RuntimeBudgets::new(limits, limits, limits);

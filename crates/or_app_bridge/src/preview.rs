@@ -314,12 +314,10 @@ mod desktop {
         /// a lane passes its own so the answer it observes cannot depend on what
         /// another test in the same process is encoding.
         fn with_export_gate(export_gate: std::sync::Arc<or_core::ExportGate>) -> Self {
-            let budgets = RuntimeBudgets::new(
-                BudgetLimits::new(4, 256 * 1024 * 1024).expect("nonzero render budget"),
-                BudgetLimits::new(AUDIO_DECODE_QUEUE_CAPACITY, 32 * 1024 * 1024)
-                    .expect("nonzero audio budget"),
-                BudgetLimits::new(16, 256 * 1024 * 1024).expect("nonzero decode budget"),
-            );
+            // ONE set of counters for the process. A per-runtime set let three
+            // open projects each claim the whole allowance, which is the same
+            // defect the export gate fixed for encoders.
+            let budgets = RuntimeBudgets::machine();
             Self {
                 state: Mutex::new(SessionState::default()),
                 render_lock: Mutex::new(()),
@@ -357,6 +355,12 @@ mod desktop {
         #[cfg(test)]
         pub(super) fn using_gate(gate: std::sync::Arc<or_core::ExportGate>) -> Self {
             Self::with_export_gate(gate)
+        }
+
+        /// The budgets this runtime charges, cloned so a lane can spend one.
+        #[cfg(test)]
+        pub(super) fn budgets_for_testing(&self) -> RuntimeBudgets {
+            self.render_resources.budgets.clone()
         }
 
         /// Drives the real submit path from a lane, so a refusal can be observed
@@ -11778,6 +11782,30 @@ mod export_gate_tests {
     /// This is the whole defect the slice exists for: a per-runtime pool let three
     /// open projects run three encoders. The assertion is that a slot taken by one
     /// runtime's gate is refused by another runtime's gate.
+    /// Two runtimes spend from ONE memory allowance.
+    ///
+    /// The defect this pins: each runtime minted its own `RuntimeBudgets`, so
+    /// three open projects each believed the machine's whole allowance was
+    /// theirs. The gate above shares encoder SLOTS; this shares the ceiling that
+    /// sits under every preview and decode in the process.
+    #[test]
+    fn two_runtimes_share_one_memory_allowance_instead_of_one_each() {
+        let first = PreviewRuntime::new();
+        let second = PreviewRuntime::new();
+        let lease = first
+            .budgets_for_testing()
+            .decode()
+            .try_acquire(4_096)
+            .expect("within the machine allowance");
+        assert_eq!(
+            second.budgets_for_testing().decode().bytes_in_use(),
+            4_096,
+            "the second project must see the memory the first one is holding"
+        );
+        drop(lease);
+        assert_eq!(second.budgets_for_testing().decode().bytes_in_use(), 0);
+    }
+
     #[test]
     fn two_runtimes_share_one_gate_instead_of_one_pool_each() {
         let first = PreviewRuntime::new();
