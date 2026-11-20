@@ -96,6 +96,44 @@ impl ExportGate {
         *lock(&self.state)
     }
 
+    /// How long a queued export waits between checks of its own cancellation.
+    ///
+    /// Small enough that a cancel feels immediate, large enough that a hundred
+    /// queued exports are not a spin loop.
+    const WAIT_SLICE: std::time::Duration = std::time::Duration::from_millis(50);
+
+    /// Waits for a slot, giving up when `cancelled` says so.
+    ///
+    /// The difference from [`Self::acquire_timeout`] is what makes a QUEUE rather
+    /// than a refusal: a third export waits its turn instead of being turned away,
+    /// and the person can still stop it while it waits. A deadline cannot express
+    /// that — the wait lasts as long as the machine is busy, and the only event
+    /// that should end it early is somebody changing their mind.
+    pub fn acquire_until<F>(self: &Arc<Self>, cancelled: F) -> Option<ExportSlot>
+    where
+        F: Fn() -> bool,
+    {
+        let mut in_flight = lock(&self.state);
+        while *in_flight >= self.capacity {
+            if cancelled() {
+                return None;
+            }
+            let (guard, _) = self
+                .released
+                .wait_timeout(in_flight, Self::WAIT_SLICE)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            in_flight = guard;
+        }
+        if cancelled() {
+            return None;
+        }
+        *in_flight += 1;
+        Some(ExportSlot {
+            gate: Arc::clone(self),
+            held: true,
+        })
+    }
+
     /// Takes a slot, or answers `None` when every slot is busy.
     pub fn try_acquire(self: &Arc<Self>) -> Option<ExportSlot> {
         let mut in_flight = lock(&self.state);

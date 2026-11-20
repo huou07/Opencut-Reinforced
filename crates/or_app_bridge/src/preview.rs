@@ -419,16 +419,11 @@ mod desktop {
                     // closure. Every project runtime contends for these same slots,
                     // which is the point — one pool per project is three encoders
                     // writing three files on one machine.
-                    let slot = match self.export_gate.try_acquire() {
-                        Some(slot) => slot,
-                        None => {
-                            return ExportResponse::failure(
-                                "EXPORT_GATE_BUSY",
-                                "this machine is already encoding as many exports as it can; the \
-                                 export was not queued — try again when a running export finishes",
-                            );
-                        }
-                    };
+                    // The slot is taken INSIDE the job, so a third export waits
+                    // in the queue rather than being refused: "try again later" is
+                    // an instruction to a person, and the queue is the machine's
+                    // job. The submit path stays non-blocking — it answers a job id
+                    // at once and the job reports `queued` until a slot frees.
                     self.quiesce_for_export();
                     let destination = std::path::PathBuf::from(destination);
                     let (extension, format_name) = match profile {
@@ -549,6 +544,10 @@ mod desktop {
                     // document the caller may still be holding.
                     let plan_for_job = plan.clone();
                     let render_resources = Arc::clone(&self.render_resources);
+                    // The gate travels into the job, which waits on it there. A
+                    // submit path that blocked on a slot is a window that stopped
+                    // answering while an unrelated encode ran.
+                    let gate_for_job = Arc::clone(&self.export_gate);
                     // The export names its OWNER, which is the runtime instance that
                     // asked for it. Submitting as `shared` put every project's export
                     // in one fairness bucket, so the owner and priority the scheduler
@@ -562,9 +561,16 @@ mod desktop {
                         JobPriority::Interactive,
                         JobKind::Export,
                         move |job| {
-                            // Held for the life of the encode. Named `_slot` so the
-                            // binding is obviously owned here rather than borrowed.
-                            let _slot = slot;
+                            // Waits here, not in the submit path: a submitter
+                            // that blocks is a window that stopped answering, and a
+                            // job that waits is a job the person can see and
+                            // cancel.
+                            let slot = gate_for_job.acquire_until(|| job.is_cancelled());
+                            let Some(_slot) = slot else {
+                                return Err(JobFailure::with_message(
+                                    "the export was cancelled before it started",
+                                ));
+                            };
                             let cancellation = CancellationToken::new();
                             let watcher_cancellation = cancellation.clone();
                             let watcher_job = job.clone();
@@ -12594,97 +12600,29 @@ mod alpha_background_tests {
 #[cfg(test)]
 mod export_gate_tests {
     use super::desktop::PreviewRuntime;
+    use or_runtime::RuntimeBudgets;
     use std::sync::Arc;
 
-    /// The gate refuses a start once the machine's slots are gone, and the refusal
-    /// is a code a caller can retry on rather than a queue that silently grows.
+    /// A queued export is a job, not a refusal.
     ///
-    /// Driven through `ExportGate` directly because the refusal happens before any
-    /// request is parsed: asking the whole `handle_export_request` path would need a
-    /// real session, a real destination and a real profile to prove a decision that
-    /// is taken from the counter alone. Whether the SUBMIT path actually takes the
-    /// gate is the separate question
-    /// `a_full_machine_makes_the_submit_path_refuse_with_a_retryable_code` answers.
+    /// The gate used to answer "busy, try later", which is an instruction to a
+    /// person about work the machine could queue itself. The submit path now
+    /// accepts the request and the JOB waits for a slot, so a person sees a queued
+    /// export they can cancel instead of a dialog that has to be tried again.
     #[test]
-    fn a_full_machine_refuses_an_export_instead_of_queueing_it() {
-        let gate = Arc::new(or_core::ExportGate::new(1));
-        let held = gate.try_acquire().expect("the one slot");
-        assert!(
-            gate.try_acquire().is_none(),
-            "with every slot taken the gate must refuse, not wait"
-        );
-        assert_eq!(
-            gate.capacity(),
-            1,
-            "a refusal must not invent a second slot to keep the answer cheerful"
-        );
-        drop(held);
-        assert!(
-            gate.try_acquire().is_some(),
-            "the slot must come back, or an app that hit the gate stops exporting"
-        );
-    }
-
-    /// The SUBMIT path takes the gate, and a full machine gets a retryable refusal.
-    ///
-    /// This is the lane the two above cannot be: they ask the gate directly, so they
-    /// would stay green if the submit path never called it — the exact shape of the
-    /// defect being fixed, since every project already had a working `JobManager` and
-    /// a green suite while three of them encoded at once.
-    #[test]
-    fn a_full_machine_makes_the_submit_path_refuse_with_a_retryable_code() {
+    fn a_full_machine_queues_the_export_instead_of_refusing_it() {
         let gate = Arc::new(or_core::ExportGate::new(1));
         let held = gate.try_acquire().expect("the machine's only slot");
         let runtime = PreviewRuntime::using_gate(Arc::clone(&gate));
         let session = or_core::ProjectSession::open(or_core::ProjectDocument::new("gate"));
-        let destination = std::env::temp_dir()
-            .join(format!("or-gate-{}.mkv", std::process::id()))
-            .to_string_lossy()
-            .into_owned();
         let response = runtime.submit_export_for_testing(
             &session,
             or_core::ExportRequest::Start {
                 project_id: session.project_id(),
                 project_instance_id: session.project_instance_id(),
                 expected_project_revision: session.project_revision(),
-                destination,
-                profile: or_core::ExportProfile::MatroskaFfv1PcmS16le,
-                quality: or_core::ExportQuality::Quality,
-                short_side: None,
-                performance: or_core::ExportPerformance::default(),
-                transparent_background: None,
-                reuse_from: None,
-            },
-        );
-        assert!(
-            !response.succeeded,
-            "a full machine must not accept an export"
-        );
-        assert_eq!(
-            response.error_code, "EXPORT_GATE_BUSY",
-            "the refusal needs a stable code a caller can retry on: {}",
-            response.message
-        );
-        assert!(
-            response.job.is_none(),
-            "a refused export must not hand back a job id nothing will run"
-        );
-        assert_eq!(
-            gate.in_flight(),
-            1,
-            "the refusal must not take a slot of its own"
-        );
-        // The refusal is retryable: freeing the machine lets the same request through
-        // to the next check, so a caller that waits and resubmits makes progress.
-        drop(held);
-        let again = runtime.submit_export_for_testing(
-            &session,
-            or_core::ExportRequest::Start {
-                project_id: session.project_id(),
-                project_instance_id: session.project_instance_id(),
-                expected_project_revision: session.project_revision(),
                 destination: std::env::temp_dir()
-                    .join(format!("or-gate-again-{}.mkv", std::process::id()))
+                    .join(format!("or-gate-queued-{}.mkv", std::process::id()))
                     .to_string_lossy()
                     .into_owned(),
                 profile: or_core::ExportProfile::MatroskaFfv1PcmS16le,
@@ -12695,40 +12633,135 @@ mod export_gate_tests {
                 reuse_from: None,
             },
         );
+        // The gate is no longer what answers. This project has no frame rate, so
+        // the next check refuses — and THAT is the proof the busy machine queued
+        // the request instead of turning it away before the project was read.
         assert_ne!(
-            again.error_code, "EXPORT_GATE_BUSY",
-            "once a slot is free the gate must not be what refuses the export: {}",
-            again.message
+            response.error_code, "EXPORT_GATE_BUSY",
+            "a busy machine must queue the export, not turn it away: {}",
+            response.message
+        );
+        assert_eq!(
+            response.error_code, "SEQUENCE_FRAME_RATE_REQUIRED",
+            "the request must reach the next check, which is what queuing means: {}",
+            response.message
+        );
+        // The slot is still the running export's: queueing must not steal it.
+        assert_eq!(
+            gate.in_flight(),
+            1,
+            "a queued export must not take a slot while it waits"
+        );
+        drop(held);
+        // Dropping the runtime stops its job pool; the queued job is cancelled
+        // with it, which is what a person closing a project expects.
+        drop(runtime);
+    }
+
+    /// A queued export does not leak a slot when it is cancelled before it starts.
+    ///
+    /// The queue's whole safety argument is that a waiting job holds NOTHING: if
+    /// cancelling one left a slot charged, the machine would lose capacity every
+    /// time somebody changed their mind.
+    #[test]
+    fn a_cancelled_wait_does_not_charge_the_gate() {
+        let gate = Arc::new(or_core::ExportGate::new(1));
+        let held = gate.try_acquire().expect("the machine's only slot");
+        // A waiter that is already cancelled returns at once and takes nothing.
+        //
+        // Driven on its own thread with a TIMED receive, because the failure this
+        // asserts against is a waiter that never returns: joining it would report
+        // the harness's timeout instead of the defect, and a lane that hangs is a
+        // lane whose red tells nobody anything.
+        let (cancelled_tx, cancelled_rx) = std::sync::mpsc::channel();
+        let cancelled_gate = Arc::clone(&gate);
+        std::thread::spawn(move || {
+            let _ = cancelled_tx.send(cancelled_gate.acquire_until(|| true).is_none());
+        });
+        assert_eq!(
+            cancelled_rx.recv_timeout(std::time::Duration::from_secs(2)),
+            Ok(true),
+            "a waiter cancelled before it starts must give up at once; a wait that \
+             ignores its own cancellation blocks the machine until an unrelated \
+             encode finishes"
+        );
+        assert_eq!(
+            gate.in_flight(),
+            1,
+            "the running export's slot is the only one charged"
+        );
+        // A waiter that is not cancelled gets the slot as soon as it frees, and a
+        // cancel that arrives while it waits is honoured.
+        let waiting = Arc::clone(&gate);
+        // A waiter that ignores cancellation would wait for ever, and a lane that
+        // waits for ever reports a timeout instead of the defect. The deadline is
+        // therefore INSIDE the wait: past it, `cancelled` answers true, so the
+        // assertion below fails with a sentence rather than the harness giving up.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let handles: Vec<_> = (0..3)
+            .map(|index| {
+                let gate = Arc::clone(&waiting);
+                std::thread::spawn(move || {
+                    let slot =
+                        gate.acquire_until(|| index == 2 || std::time::Instant::now() > deadline);
+                    slot.map_or(0, |slot| {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        slot.release();
+                        1
+                    })
+                })
+            })
+            .collect();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        drop(held);
+        let granted: usize = handles
+            .into_iter()
+            .map(|handle| handle.join().expect("the waiter thread"))
+            .sum();
+        assert_eq!(
+            granted, 2,
+            "one waiter cancelled itself, so the other two must each have been admitted \
+             exactly once"
+        );
+        assert_eq!(
+            gate.in_flight(),
+            0,
+            "every admitted waiter releases its slot, or the machine shrinks with use"
         );
     }
 
-    /// Two runtimes in one process contend for the same slots.
+    /// Two open projects share ONE memory allowance, not one each.
     ///
-    /// This is the whole defect the slice exists for: a per-runtime pool let three
-    /// open projects run three encoders. The assertion is that a slot taken by one
-    /// runtime's gate is refused by another runtime's gate.
-    /// Two runtimes spend from ONE memory allowance.
-    ///
-    /// The defect this pins: each runtime minted its own `RuntimeBudgets`, so
-    /// three open projects each believed the machine's whole allowance was
-    /// theirs. The gate above shares encoder SLOTS; this shares the ceiling that
-    /// sits under every preview and decode in the process.
+    /// Lost once when this module was rewritten for the queue, which is why it is
+    /// written down here: a lane deleted alongside the code it lived next to is a
+    /// guard removed by a change that never argued with it. It measures a defect of
+    /// its own — `PreviewRuntime::new` used to mint a fresh `RuntimeBudgets`, so
+    /// three projects each claimed the whole ceiling while `RENDER_DEVICE` was
+    /// already process-global.
     #[test]
     fn two_runtimes_share_one_memory_allowance_instead_of_one_each() {
         let first = PreviewRuntime::new();
         let second = PreviewRuntime::new();
-        let lease = first
-            .budgets_for_testing()
+        let limit = RuntimeBudgets::machine()
             .decode()
-            .try_acquire(4_096)
-            .expect("within the machine allowance");
+            .try_acquire(1024)
+            .expect("the machine has room for a kilobyte");
+        assert_eq!(
+            first.budgets_for_testing().decode().bytes_in_use(),
+            1024,
+            "the lease was taken through the machine's own budgets"
+        );
         assert_eq!(
             second.budgets_for_testing().decode().bytes_in_use(),
-            4_096,
+            1024,
             "the second project must see the memory the first one is holding"
         );
-        drop(lease);
-        assert_eq!(second.budgets_for_testing().decode().bytes_in_use(), 0);
+        drop(limit);
+        assert_eq!(
+            second.budgets_for_testing().decode().bytes_in_use(),
+            0,
+            "releasing through one handle must release for both"
+        );
     }
 
     #[test]

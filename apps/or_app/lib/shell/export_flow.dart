@@ -370,13 +370,22 @@ String exportJobLabel(ProjectExportJob job) {
     // A refusal because the machine is already encoding is not a failure to fix:
     // the same button works once a slot frees. Saying so is the difference
     // between "try again in a minute" and "this file format is broken".
+    //
+    // It is also the OLD answer: a busy machine now queues the export inside the
+    // job, so this branch only fires against a host that predates the queue. It
+    // stays because a stale host is a real thing to be looking at, and reading
+    // "export failed" there would send the person to the format dialog.
     if (job.errorCode == 'EXPORT_GATE_BUSY') {
       return 'Another export is using the machine — try again when it finishes';
     }
     return job.message.isEmpty ? 'Export failed' : job.message;
   }
   return switch (job.state) {
-    'queued' => 'Export queued',
+    // Waiting for a slot on a busy machine. Named rather than folded into
+    // "running", because a person watching a queued export needs to know the
+    // difference between "the encoder is working" and "the encoder is working on
+    // somebody else's file first".
+    'queued' => 'Waiting for the machine to finish another export',
     'running' =>
       job.progressCompleted != null && job.progressTotal != null
           ? 'Export ${job.progressCompleted}/${job.progressTotal}'

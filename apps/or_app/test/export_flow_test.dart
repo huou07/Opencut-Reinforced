@@ -256,6 +256,25 @@ void main() {
     },
   );
 
+  test('a queued export says it is waiting for the machine', () async {
+    final gateway = _FakeGateway();
+    final picker = _FakePicker();
+    final flow = _flow(gateway: gateway, picker: picker);
+    // The host accepts the request and the JOB waits for a slot. Saying "queued"
+    // is the whole point of the queue: a person sees work that will happen and
+    // can cancel it, where a refusal asked them to come back later and hope.
+    gateway.startResult = _job('queued');
+    await flow.start(_Session());
+    expect(flow.failed, isFalse);
+    expect(
+      flow.isActive,
+      isTrue,
+      reason: 'a queued export is running work, and cancelling it must be offered',
+    );
+    expect(flow.status, 'Waiting for the machine to finish another export');
+    flow.dispose();
+  });
+
   test('a busy machine says so, and the next attempt is not blocked', () async {
     final gateway = _FakeGateway();
     final picker = _FakePicker();
