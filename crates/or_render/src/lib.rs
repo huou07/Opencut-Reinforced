@@ -7354,6 +7354,45 @@ pub fn effect_preview(
     }
 }
 
+/// One frame of a transition, drawn by the same pass an export uses.
+///
+/// The picker needs a join it can watch rather than a name it must imagine, and
+/// the only honest way to draw one is to run the renderer's own transition at a
+/// stated progress. A swatch drawn any other way — a hand-authored animation in
+/// the UI, a CSS-like mock — is a promise about a picture nobody rendered.
+///
+/// What this is NOT: a join between two different clips. OR's transitions are a
+/// per-layer visibility pass, not a two-input blend, so the frame returned here
+/// is the **incoming** picture going through the transition. A picker has no
+/// outgoing clip to hand it, and inventing one here would show a behaviour the
+/// export cannot reproduce — which is precisely what this module exists to
+/// avoid.
+///
+/// `progress_basis_points` is the visibility the transition is drawn at, 0
+/// through 10_000, matching [`VisualTransition::visibility_basis_points`].
+pub fn transition_preview(
+    kind: or_core::TransitionKind,
+    progress_basis_points: u16,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, RenderError> {
+    if progress_basis_points > 10_000 {
+        return Err(RenderError::InvalidVideoSettings);
+    }
+    let reference = reference_picture(width, height)?;
+    process_visual_rgba(
+        width,
+        height,
+        &reference,
+        &[],
+        &[VisualTransition {
+            kind,
+            visibility_basis_points: progress_basis_points,
+            entering: true,
+        }],
+    )
+}
+
 /// The picture every preview starts from.
 ///
 /// Deliberately not flat: a flat colour hides a blur, a poster step and a hue

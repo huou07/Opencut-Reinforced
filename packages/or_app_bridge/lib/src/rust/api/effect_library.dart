@@ -30,6 +30,27 @@ Future<List<EffectCatalogEntryView>> listEffects({
 Future<List<(String, String)>> effectCategories() =>
     RustLib.instance.api.crateApiEffectLibraryEffectCategories();
 
+/// One frame of a transition, for a picker that must show the join.
+///
+/// The kind travels as its wire name so a scenario can ask for `whip_pan`
+/// without a second integer table in the app, and an unknown name is REFUSED
+/// rather than defaulted: a picker that silently showed a dissolve when asked
+/// for a burn would be the one surface in this tree that lies about what will be
+/// rendered.
+///
+/// The size is clamped like [`preview_effect`]'s, and for the same reason.
+Future<EffectPreviewView> previewTransition({
+  required String kind,
+  required int progressBasisPoints,
+  required int width,
+  required int height,
+}) => RustLib.instance.api.crateApiEffectLibraryPreviewTransition(
+  kind: kind,
+  progressBasisPoints: progressBasisPoints,
+  width: width,
+  height: height,
+);
+
 /// A swatch for one entry, drawn by the renderer.
 ///
 /// The size is clamped rather than refused: a swatch is a preview, and a caller

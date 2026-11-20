@@ -31,6 +31,7 @@ export 'src/rust/api/effect_library.dart'
         transitionReferenceFor,
         saveTransitionPreset,
         previewEffect,
+        previewTransition,
         recordEffectUse,
         saveEffectPreset,
         toggleEffectFavourite;

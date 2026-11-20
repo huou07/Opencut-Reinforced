@@ -19,6 +19,7 @@ import 'editor_timeline_dialogs.dart';
 import 'effect_browser_panel.dart';
 import 'automation_editor.dart';
 import 'inspector_audio_validation.dart';
+import 'transition_preview.dart';
 
 /// Human-facing unit conversion for the inspector. Canonical state stays in the
 /// engine's milli / basis-point integers; these helpers are the only place the
@@ -2459,6 +2460,43 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   bool _bypassBitSet(int index) =>
       index < 32 && (_bypassedEffects & (1 << index)) != 0;
 
+  /// The engine's spelling of the outgoing transition currently chosen.
+  ///
+  /// Read from the field rather than from a second copy of the state: the
+  /// dropdown writes `_fields['transition_in_kind']`, and a preview that kept its
+  /// own value would show one join while the form held another.
+  String get _transitionInWireName {
+    final code = int.tryParse(_fields['transition_in_kind']?.text ?? '') ?? 0;
+    final kind = code >= 0 && code < ProjectTimelineTransition.values.length
+        ? ProjectTimelineTransition.values[code]
+        : ProjectTimelineTransition.none;
+    if (kind == ProjectTimelineTransition.none) return '';
+    return _transitionWireName(kind);
+  }
+
+  /// One frame of the chosen join, drawn by the renderer's own transition pass.
+  ///
+  /// Returns null rather than throwing: the widget already knows how to say
+  /// "this join could not be drawn", and an exception from a preview would take
+  /// the whole inspector down for a decoration.
+  Future<Uint8List?> _loadTransitionFrame(
+    String kind,
+    int progressBasisPoints,
+  ) async {
+    try {
+      final view = await rust.previewTransition(
+        kind: kind,
+        progressBasisPoints: progressBasisPoints,
+        width: 192,
+        height: 108,
+      );
+      if (!view.ok) return null;
+      return Uint8List.fromList(view.png);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Widget _transitionField(String key, String label) =>
       DropdownButtonFormField<int>(
         isExpanded: true,
@@ -4477,6 +4515,16 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                       _transitionInEasing = easing;
                       _updateTransitionIn = true;
                     }),
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  // The join itself, drawn by the renderer. A row of names
+                  // answers "which one is called Whip pan"; it cannot answer
+                  // "what does a whip pan look like", and that is the question
+                  // a person choosing one is actually asking.
+                  TransitionPreview(
+                    key: const ValueKey('transition-in-preview'),
+                    kind: _transitionInWireName,
+                    loadFrame: _loadTransitionFrame,
                   ),
                   const SizedBox(height: OrSpacing.x1),
                   _transitionField('transition_out_kind', 'Transition out'),

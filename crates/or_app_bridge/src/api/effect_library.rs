@@ -78,6 +78,64 @@ pub fn effect_categories() -> Vec<(String, String)> {
         .collect()
 }
 
+/// One frame of a transition, for a picker that must show the join.
+///
+/// The kind travels as its wire name so a scenario can ask for `whip_pan`
+/// without a second integer table in the app, and an unknown name is REFUSED
+/// rather than defaulted: a picker that silently showed a dissolve when asked
+/// for a burn would be the one surface in this tree that lies about what will be
+/// rendered.
+///
+/// The size is clamped like [`preview_effect`]'s, and for the same reason.
+#[allow(clippy::needless_pass_by_value)]
+pub fn preview_transition(
+    kind: String,
+    progress_basis_points: u16,
+    width: u32,
+    height: u32,
+) -> EffectPreviewView {
+    let width = width.clamp(16, 512);
+    let height = height.clamp(16, 512);
+    let Some(kind) = or_core::TransitionKind::parse(&kind) else {
+        return EffectPreviewView {
+            ok: false,
+            code: "TRANSITION_NOT_FOUND".to_owned(),
+            message: format!("no transition is named {kind}"),
+            png: Vec::new(),
+            width,
+            height,
+        };
+    };
+    match or_render::transition_preview(kind, progress_basis_points, width, height) {
+        Ok(pixels) => match or_render::encode_png(width, height, &pixels) {
+            Ok(png) => EffectPreviewView {
+                ok: true,
+                code: String::new(),
+                message: String::new(),
+                png,
+                width,
+                height,
+            },
+            Err(error) => EffectPreviewView {
+                ok: false,
+                code: error.code().to_owned(),
+                message: format!("{error:?}"),
+                png: Vec::new(),
+                width,
+                height,
+            },
+        },
+        Err(error) => EffectPreviewView {
+            ok: false,
+            code: "TRANSITION_PREVIEW_FAILED".to_owned(),
+            message: format!("{error:?}"),
+            png: Vec::new(),
+            width,
+            height,
+        },
+    }
+}
+
 /// A swatch for one entry, drawn by the renderer.
 ///
 /// The size is clamped rather than refused: a swatch is a preview, and a caller
@@ -284,6 +342,39 @@ mod tests {
         assert!(!missing.ok);
         assert_eq!(missing.code, "EFFECT_NOT_FOUND");
         assert!(missing.png.is_empty());
+    }
+
+    /// A transition preview travels by its wire name and comes back as a PNG.
+    #[test]
+    fn a_transition_preview_encodes_and_an_unknown_kind_reports_itself() {
+        let wipe = preview_transition("wipe".to_owned(), 5_000, 96, 54);
+        assert!(wipe.ok, "{}", wipe.message);
+        assert_eq!(&wipe.png[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!((wipe.width, wipe.height), (96, 54));
+
+        let missing = preview_transition("not_a_transition".to_owned(), 5_000, 96, 54);
+        assert!(
+            !missing.ok,
+            "an unknown kind must not be drawn as something else"
+        );
+        assert_eq!(missing.code, "TRANSITION_NOT_FOUND");
+        assert!(missing.png.is_empty());
+    }
+
+    /// The progress a caller asked for is the progress that was drawn.
+    ///
+    /// Without this, a bridge that dropped its argument would still return a
+    /// plausible picture at every position, and the picker would animate one
+    /// frame forever.
+    #[test]
+    fn the_preview_draws_the_progress_it_was_given() {
+        let almost_nothing = preview_transition("wipe".to_owned(), 100, 96, 54);
+        let almost_everything = preview_transition("wipe".to_owned(), 9_900, 96, 54);
+        assert!(almost_nothing.ok && almost_everything.ok);
+        assert_ne!(
+            almost_nothing.png, almost_everything.png,
+            "a wipe at 1 % and at 99 % are not the same picture"
+        );
     }
 
     /// An absurd size is clamped, not refused: a preview is a preview.

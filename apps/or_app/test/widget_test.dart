@@ -6222,6 +6222,21 @@ void main() {
     await tester.tap(chip);
     await tester.pumpAndSettle();
 
+    // The join itself is drawn under the kind it just chose. The widget is
+    // addressable by its own key, so deleting it from the section fails a lane
+    // rather than quietly leaving a picker of names again.
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('transition-in-preview')),
+      200,
+      scrollable: inspectorScrollable,
+      maxScrolls: 80,
+    );
+    expect(
+      find.byKey(const ValueKey('transition-in-preview')),
+      findsOneWidget,
+      reason: 'choosing a join must show the join',
+    );
+
     await tester.tap(find.byKey(const ValueKey('inspector-visual-apply')));
     await tester.pumpAndSettle();
     final written = gateway.lastVisualSettings;
