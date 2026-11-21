@@ -52,253 +52,9 @@ impl ProjectHostHandle {
         let ClipSettings::Visual(mut visual) = clip.settings else {
             return action_error(unsupported_visual_settings());
         };
-        visual.transform = Transform {
-            x_milli_canvas: settings.x_milli_canvas,
-            y_milli_canvas: settings.y_milli_canvas,
-            scale_x_milli: settings.scale_x_milli,
-            scale_y_milli: settings.scale_y_milli,
-            rotation_milli_degrees: settings.rotation_milli_degrees,
-            anchor_x_basis_points: settings.anchor_x_basis_points,
-            anchor_y_basis_points: settings.anchor_y_basis_points,
-        };
-        visual.crop = Crop {
-            left_basis_points: settings.crop_left_basis_points,
-            top_basis_points: settings.crop_top_basis_points,
-            right_basis_points: settings.crop_right_basis_points,
-            bottom_basis_points: settings.crop_bottom_basis_points,
-        };
-        visual.opacity = Opacity {
-            basis_points: settings.opacity_basis_points,
-        };
-        if settings.update_adjustment {
-            visual.adjustment = settings.adjustment;
-        }
-        if settings.update_blend {
-            visual.blend = match BlendMode::from_shader_code(settings.blend_kind) {
-                Some(mode) => mode,
-                None => {
-                    return action_error(ProjectBridgeError {
-                        code: "INVALID_BLEND_MODE".to_owned(),
-                        message: format!(
-                            "unknown blend mode code {}: expected 0..={}",
-                            settings.blend_kind,
-                            BlendMode::ALL.len() - 1
-                        ),
-                    });
-                }
-            };
-        }
-        if settings.update_mask {
-            visual.mask = match settings.mask_shape_kind {
-                0 => None,
-                1 | 2 => {
-                    let shape = if settings.mask_shape_kind == 2 {
-                        MaskShape::Ellipse
-                    } else {
-                        MaskShape::Rectangle
-                    };
-                    Some(Mask {
-                        shape,
-                        centre_x_basis_points: settings.mask_centre_x_basis_points,
-                        centre_y_basis_points: settings.mask_centre_y_basis_points,
-                        width_basis_points: settings.mask_width_basis_points,
-                        height_basis_points: settings.mask_height_basis_points,
-                        rotation_milli_degrees: settings.mask_rotation_milli_degrees,
-                        feather_basis_points: settings.mask_feather_basis_points,
-                        inverted: settings.mask_inverted,
-                    })
-                }
-                other => {
-                    return action_error(ProjectBridgeError {
-                        code: "INVALID_MASK_SHAPE".to_owned(),
-                        message: format!(
-                            "unknown mask shape code {other}: expected 0 (none), 1 or 2"
-                        ),
-                    });
-                }
-            };
-        }
-        if settings.update_curves {
-            // Each curve is parsed on its own so a typo names the channel that
-            // carries it, and an all-identity set is stored as absent so a
-            // project that never graded pays nothing.
-            let mut curves = or_core::ToneCurves::default();
-            for (text, channel) in [
-                (&settings.curve_master, 0u8),
-                (&settings.curve_red, 1u8),
-                (&settings.curve_green, 2u8),
-                (&settings.curve_blue, 3u8),
-            ] {
-                if text.trim().is_empty() {
-                    continue;
-                }
-                let points = match crate::api::project::parse_curve_text(text) {
-                    Ok(points) => points,
-                    Err(message) => {
-                        return action_error(ProjectBridgeError {
-                            code: "INVALID_CURVE".to_owned(),
-                            message,
-                        });
-                    }
-                };
-                let curve = match or_core::ToneCurve::new(points) {
-                    Ok(curve) => curve,
-                    Err(error) => {
-                        return action_error(ProjectBridgeError {
-                            code: error.code().to_owned(),
-                            message: error.message().to_owned(),
-                        });
-                    }
-                };
-                match channel {
-                    0 => curves.master = curve,
-                    1 => curves.red = curve,
-                    2 => curves.green = curve,
-                    _ => curves.blue = curve,
-                }
-            }
-            visual.curves = (!curves.is_identity()).then_some(curves);
-        }
-        if settings.update_wheels {
-            // The three wheels travel as nine plain numbers rather than as a
-            // nested view, because a wheel is two axes and a slider and the
-            // caller already numbers its fields that way; a nested type would add
-            // a layer to the bindings for no reader's benefit.
-            let wheels = or_core::ColourWheels {
-                shadows: or_core::ColourWheel {
-                    blue_amber: settings.wheel_shadows_blue_amber,
-                    green_magenta: settings.wheel_shadows_green_magenta,
-                    luma_codes: settings.wheel_shadows_luma_codes,
-                },
-                midtones: or_core::ColourWheel {
-                    blue_amber: settings.wheel_midtones_blue_amber,
-                    green_magenta: settings.wheel_midtones_green_magenta,
-                    luma_codes: settings.wheel_midtones_luma_codes,
-                },
-                highlights: or_core::ColourWheel {
-                    blue_amber: settings.wheel_highlights_blue_amber,
-                    green_magenta: settings.wheel_highlights_green_magenta,
-                    luma_codes: settings.wheel_highlights_luma_codes,
-                },
-            };
-            if let Err(error) = wheels.validate() {
-                return action_error(ProjectBridgeError {
-                    code: error.code().to_owned(),
-                    message: error.message().to_owned(),
-                });
-            }
-            visual.wheels = (!wheels.is_neutral()).then_some(wheels);
-        }
-        if settings.update_lut {
-            // A table is stored beside the project and referenced by name, so a
-            // reference to a name the folder does not hold would render ungraded
-            // while the panel showed a name — refused here, where the message can
-            // say where to put the file.
-            let name = settings.lut_name.trim();
-            if name.is_empty() || name == "none" {
-                visual.lut = None;
-            } else {
-                let library =
-                    match self.host.project_path() {
-                        Some(path) => or_core::LutLibrary::beside_project(&path),
-                        None => return action_error(ProjectBridgeError {
-                            code: "LUT_STORAGE".to_owned(),
-                            message:
-                                "this project has no file on disk, so it has no lut folder to read"
-                                    .to_owned(),
-                        }),
-                    };
-                if let Err(error) = library.load(name) {
-                    return action_error(ProjectBridgeError {
-                        code: error.code().to_owned(),
-                        message: error.message(),
-                    });
-                }
-                let reference = or_core::LutReference {
-                    name: name.to_owned(),
-                    amount_basis_points: settings.lut_amount_basis_points,
-                };
-                if !reference.is_valid() {
-                    return action_error(ProjectBridgeError {
-                        code: "INVALID_LUT".to_owned(),
-                        message: "the table intensity must be between 0 and 100%".to_owned(),
-                    });
-                }
-                visual.lut = Some(reference);
-            }
-        }
-        if settings.update_chroma_key {
-            // An inert key (no similarity, no smoothness) is the user asking for
-            // none, which is what clearing it means.
-            let key = ChromaKey {
-                red: settings.key_red,
-                green: settings.key_green,
-                blue: settings.key_blue,
-                similarity_basis_points: settings.key_similarity_basis_points,
-                smoothness_basis_points: settings.key_smoothness_basis_points,
-                spill_basis_points: settings.key_spill_basis_points,
-            };
-            visual.chroma_key =
-                (settings.chroma_key_present && !key.removes_nothing()).then_some(key);
-        }
-        visual.effects = match crate::api::project::stack_from_view(&settings) {
-            Some(stack) => stack,
-            None => effects_from_view(&visual.effects, &settings),
-        };
-        if settings.update_effect_bypass {
-            // The mask is written whole and then trimmed to the stack that
-            // actually survived this update: a bypass bit past the end would
-            // apply to whatever effect lands in that slot next.
-            let mask = settings.effect_bypassed_mask >> visual.effects.len();
-            if mask != 0 {
-                return action_error(ProjectBridgeError {
-                    code: "INVALID_EFFECT_BYPASS".to_owned(),
-                    message: "The effect bypass names an effect this clip does not carry."
-                        .to_owned(),
-                });
-            }
-            visual.bypassed = settings.effect_bypassed_mask;
-        }
-        if settings.update_transition_in {
-            visual.transition_in = match transition_from_view(
-                settings.transition_in_kind,
-                settings.transition_in_duration,
-                settings.transition_in_easing,
-            ) {
-                Ok(transition) => transition,
-                Err(error) => return action_error(error),
-            };
-        }
-        if settings.update_transition_out {
-            visual.transition_out = match transition_from_view(
-                settings.transition_out_kind,
-                settings.transition_out_duration,
-                settings.transition_out_easing,
-            ) {
-                Ok(transition) => transition,
-                Err(error) => return action_error(error),
-            };
-        }
-        // One command carries both halves of a video clip's settings, so a
-        // change that touches picture and sound is still one undo step. A view
-        // without audio leaves the clip's sound untouched.
-        if let Some(audio) = settings.audio {
-            let fade_in = match time_from_view(audio.fade_in) {
-                Ok(time) => time,
-                Err(error) => return action_error(error),
-            };
-            let fade_out = match time_from_view(audio.fade_out) {
-                Ok(time) => time,
-                Err(error) => return action_error(error),
-            };
-            visual.audio = AudioSettings {
-                gain_millidecibels: audio.gain_millidecibels,
-                pan_basis_points: audio.pan_basis_points,
-                fade_in,
-                fade_out,
-                noise_reduction_decibels: audio.noise_reduction_decibels,
-                ..audio_stages(&audio, visual.audio)
-            };
+        let project_path = self.host.project_path();
+        if let Err(error) = apply_visual_settings(&mut visual, &settings, project_path.as_deref()) {
+            return action_error(error);
         }
         self.dispatch_command(CommandEnvelope::update_timeline_clip(
             project_id,
@@ -794,6 +550,274 @@ fn parse_automation_text(text: &str, present: bool) -> Option<KeyframeTrack> {
     Some(KeyframeTrack { keyframes })
 }
 
+/// Applies a settings view to a clip's visual settings.
+///
+/// Every write is guarded by the flag that names it. The guard is the whole
+/// point: the view carries a value for every field the compositor has, and a
+/// caller that only moves the picture fills the rest with defaults. Writing them
+/// unconditionally is what made a drag clear a mask, a blend mode, a chroma key
+/// and every extended grade — the values arrived as defaults and were stored as
+/// if the caller had chosen them.
+///
+/// `project_path` is the file the project lives in, needed only to resolve a
+/// lookup table by name; `None` means this project has no folder to read one
+/// from, which is an error only when the view asks for a table.
+fn apply_visual_settings(
+    visual: &mut VisualSettings,
+    settings: &ProjectTimelineVisualSettingsView,
+    project_path: Option<&std::path::Path>,
+) -> Result<(), ProjectBridgeError> {
+    visual.transform = Transform {
+        x_milli_canvas: settings.x_milli_canvas,
+        y_milli_canvas: settings.y_milli_canvas,
+        scale_x_milli: settings.scale_x_milli,
+        scale_y_milli: settings.scale_y_milli,
+        rotation_milli_degrees: settings.rotation_milli_degrees,
+        anchor_x_basis_points: settings.anchor_x_basis_points,
+        anchor_y_basis_points: settings.anchor_y_basis_points,
+    };
+    visual.crop = Crop {
+        left_basis_points: settings.crop_left_basis_points,
+        top_basis_points: settings.crop_top_basis_points,
+        right_basis_points: settings.crop_right_basis_points,
+        bottom_basis_points: settings.crop_bottom_basis_points,
+    };
+    visual.opacity = Opacity {
+        basis_points: settings.opacity_basis_points,
+    };
+    if settings.update_adjustment {
+        visual.adjustment = settings.adjustment;
+    }
+    if settings.update_blend {
+        visual.blend = match BlendMode::from_shader_code(settings.blend_kind) {
+            Some(mode) => mode,
+            None => {
+                return Err(ProjectBridgeError {
+                    code: "INVALID_BLEND_MODE".to_owned(),
+                    message: format!(
+                        "unknown blend mode code {}: expected 0..={}",
+                        settings.blend_kind,
+                        BlendMode::ALL.len() - 1
+                    ),
+                });
+            }
+        };
+    }
+    if settings.update_mask {
+        visual.mask = match settings.mask_shape_kind {
+            0 => None,
+            1 | 2 => {
+                let shape = if settings.mask_shape_kind == 2 {
+                    MaskShape::Ellipse
+                } else {
+                    MaskShape::Rectangle
+                };
+                Some(Mask {
+                    shape,
+                    centre_x_basis_points: settings.mask_centre_x_basis_points,
+                    centre_y_basis_points: settings.mask_centre_y_basis_points,
+                    width_basis_points: settings.mask_width_basis_points,
+                    height_basis_points: settings.mask_height_basis_points,
+                    rotation_milli_degrees: settings.mask_rotation_milli_degrees,
+                    feather_basis_points: settings.mask_feather_basis_points,
+                    inverted: settings.mask_inverted,
+                })
+            }
+            other => {
+                return Err(ProjectBridgeError {
+                    code: "INVALID_MASK_SHAPE".to_owned(),
+                    message: format!(
+                        "unknown mask shape code {other}: expected 0 (none), 1 or 2"
+                    ),
+                });
+            }
+        };
+    }
+    if settings.update_curves {
+        // Each curve is parsed on its own so a typo names the channel that
+        // carries it, and an all-identity set is stored as absent so a
+        // project that never graded pays nothing.
+        let mut curves = or_core::ToneCurves::default();
+        for (text, channel) in [
+            (&settings.curve_master, 0u8),
+            (&settings.curve_red, 1u8),
+            (&settings.curve_green, 2u8),
+            (&settings.curve_blue, 3u8),
+        ] {
+            if text.trim().is_empty() {
+                continue;
+            }
+            let points = match crate::api::project::parse_curve_text(text) {
+                Ok(points) => points,
+                Err(message) => {
+                    return Err(ProjectBridgeError {
+                        code: "INVALID_CURVE".to_owned(),
+                        message,
+                    });
+                }
+            };
+            let curve = match or_core::ToneCurve::new(points) {
+                Ok(curve) => curve,
+                Err(error) => {
+                    return Err(ProjectBridgeError {
+                        code: error.code().to_owned(),
+                        message: error.message().to_owned(),
+                    });
+                }
+            };
+            match channel {
+                0 => curves.master = curve,
+                1 => curves.red = curve,
+                2 => curves.green = curve,
+                _ => curves.blue = curve,
+            }
+        }
+        visual.curves = (!curves.is_identity()).then_some(curves);
+    }
+    if settings.update_wheels {
+        // The three wheels travel as nine plain numbers rather than as a
+        // nested view, because a wheel is two axes and a slider and the
+        // caller already numbers its fields that way; a nested type would add
+        // a layer to the bindings for no reader's benefit.
+        let wheels = or_core::ColourWheels {
+            shadows: or_core::ColourWheel {
+                blue_amber: settings.wheel_shadows_blue_amber,
+                green_magenta: settings.wheel_shadows_green_magenta,
+                luma_codes: settings.wheel_shadows_luma_codes,
+            },
+            midtones: or_core::ColourWheel {
+                blue_amber: settings.wheel_midtones_blue_amber,
+                green_magenta: settings.wheel_midtones_green_magenta,
+                luma_codes: settings.wheel_midtones_luma_codes,
+            },
+            highlights: or_core::ColourWheel {
+                blue_amber: settings.wheel_highlights_blue_amber,
+                green_magenta: settings.wheel_highlights_green_magenta,
+                luma_codes: settings.wheel_highlights_luma_codes,
+            },
+        };
+        if let Err(error) = wheels.validate() {
+            return Err(ProjectBridgeError {
+                code: error.code().to_owned(),
+                message: error.message().to_owned(),
+            });
+        }
+        visual.wheels = (!wheels.is_neutral()).then_some(wheels);
+    }
+    if settings.update_lut {
+        // A table is stored beside the project and referenced by name, so a
+        // reference to a name the folder does not hold would render ungraded
+        // while the panel showed a name — refused here, where the message can
+        // say where to put the file.
+        let name = settings.lut_name.trim();
+        if name.is_empty() || name == "none" {
+            visual.lut = None;
+        } else {
+            let library =
+                match project_path {
+                    Some(path) => or_core::LutLibrary::beside_project(&path),
+                    None => return Err(ProjectBridgeError {
+                        code: "LUT_STORAGE".to_owned(),
+                        message:
+                            "this project has no file on disk, so it has no lut folder to read"
+                                .to_owned(),
+                    }),
+                };
+            if let Err(error) = library.load(name) {
+                return Err(ProjectBridgeError {
+                    code: error.code().to_owned(),
+                    message: error.message(),
+                });
+            }
+            let reference = or_core::LutReference {
+                name: name.to_owned(),
+                amount_basis_points: settings.lut_amount_basis_points,
+            };
+            if !reference.is_valid() {
+                return Err(ProjectBridgeError {
+                    code: "INVALID_LUT".to_owned(),
+                    message: "the table intensity must be between 0 and 100%".to_owned(),
+                });
+            }
+            visual.lut = Some(reference);
+        }
+    }
+    if settings.update_chroma_key {
+        // An inert key (no similarity, no smoothness) is the user asking for
+        // none, which is what clearing it means.
+        let key = ChromaKey {
+            red: settings.key_red,
+            green: settings.key_green,
+            blue: settings.key_blue,
+            similarity_basis_points: settings.key_similarity_basis_points,
+            smoothness_basis_points: settings.key_smoothness_basis_points,
+            spill_basis_points: settings.key_spill_basis_points,
+        };
+        visual.chroma_key =
+            (settings.chroma_key_present && !key.removes_nothing()).then_some(key);
+    }
+    visual.effects = match crate::api::project::stack_from_view(settings) {
+        Some(stack) => stack,
+        None => effects_from_view(&visual.effects, settings),
+    };
+    if settings.update_effect_bypass {
+        // The mask is written whole and then trimmed to the stack that
+        // actually survived this update: a bypass bit past the end would
+        // apply to whatever effect lands in that slot next.
+        let mask = settings.effect_bypassed_mask >> visual.effects.len();
+        if mask != 0 {
+            return Err(ProjectBridgeError {
+                code: "INVALID_EFFECT_BYPASS".to_owned(),
+                message: "The effect bypass names an effect this clip does not carry."
+                    .to_owned(),
+            });
+        }
+        visual.bypassed = settings.effect_bypassed_mask;
+    }
+    if settings.update_transition_in {
+        visual.transition_in = match transition_from_view(
+            settings.transition_in_kind,
+            settings.transition_in_duration,
+            settings.transition_in_easing,
+        ) {
+            Ok(transition) => transition,
+            Err(error) => return Err(error),
+        };
+    }
+    if settings.update_transition_out {
+        visual.transition_out = match transition_from_view(
+            settings.transition_out_kind,
+            settings.transition_out_duration,
+            settings.transition_out_easing,
+        ) {
+            Ok(transition) => transition,
+            Err(error) => return Err(error),
+        };
+    }
+    // One command carries both halves of a video clip's settings, so a
+    // change that touches picture and sound is still one undo step. A view
+    // without audio leaves the clip's sound untouched.
+    if let Some(audio) = settings.audio.as_ref() {
+        let fade_in = match time_from_view(audio.fade_in) {
+            Ok(time) => time,
+            Err(error) => return Err(error),
+        };
+        let fade_out = match time_from_view(audio.fade_out) {
+            Ok(time) => time,
+            Err(error) => return Err(error),
+        };
+        visual.audio = AudioSettings {
+            gain_millidecibels: audio.gain_millidecibels,
+            pan_basis_points: audio.pan_basis_points,
+            fade_in,
+            fade_out,
+            noise_reduction_decibels: audio.noise_reduction_decibels,
+            ..audio_stages(audio, visual.audio.clone())
+        };
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod pitch_stage_tests {
     use super::audio_stages;
@@ -934,5 +958,113 @@ mod pitch_stage_tests {
             None,
             "a shift of nothing must store no stage"
         );
+    }
+}
+
+#[cfg(test)]
+mod visual_write_tests {
+    use super::apply_visual_settings;
+    use crate::api::project::visual_settings_view;
+    use or_core::{BlendMode, ChromaKey, Mask, MaskShape, VisualSettings};
+
+    /// A view that states every field a caller might send, as a caller that
+    /// rebuilds the value by hand does: the transform it wants, and the default
+    /// in every other slot.
+    fn view_of(visual: &VisualSettings) -> crate::api::views::ProjectTimelineVisualSettingsView {
+        visual_settings_view(visual)
+    }
+
+    /// The settings a person built up: a mask, a key colour, a blend mode and a
+    /// grade, none of which a move gesture mentions.
+    fn graded() -> VisualSettings {
+        VisualSettings {
+            blend: BlendMode::Screen,
+            mask: Some(Mask {
+                shape: MaskShape::Ellipse,
+                centre_x_basis_points: 3_000,
+                centre_y_basis_points: 7_000,
+                width_basis_points: 4_000,
+                height_basis_points: 2_500,
+                rotation_milli_degrees: 15_000,
+                feather_basis_points: 800,
+                inverted: true,
+            }),
+            chroma_key: Some(ChromaKey {
+                red: 12,
+                green: 200,
+                blue: 30,
+                similarity_basis_points: 2_500,
+                smoothness_basis_points: 900,
+                spill_basis_points: 4_000,
+            }),
+            ..VisualSettings::default()
+        }
+    }
+
+    /// Moving the picture must not touch anything the caller did not state.
+    ///
+    /// This is the defect measured on 2026-11-21: the viewer wrote
+    /// `update_blend`, `update_mask` and `update_chroma_key` as `true` and filled
+    /// the fields with the defaults of a hand-written copy, so dragging a clip
+    /// cleared its mask, reset its blend mode to Normal and its key colour to
+    /// green. The values were never wrong on the wire — they were values the
+    /// caller never chose, written because the flag that says "I did not mention
+    /// this" was hardcoded to "write it".
+    #[test]
+    fn a_transform_only_update_keeps_the_mask_the_blend_and_the_key() {
+        let original = graded();
+        let mut visual = original.clone();
+        let mut view = view_of(&original);
+        // Exactly what a move gesture sends: a new position, no flags.
+        view.x_milli_canvas = 250;
+        view.update_blend = false;
+        view.update_mask = false;
+        view.update_chroma_key = false;
+        // The defaults a hand-written copy would carry.
+        view.blend_kind = 0;
+        view.mask_shape_kind = 0;
+        view.chroma_key_present = false;
+
+        apply_visual_settings(&mut visual, &view, None).expect("a transform is always valid");
+
+        assert_eq!(visual.transform.x_milli_canvas, 250, "the move lands");
+        assert_eq!(visual.blend, BlendMode::Screen, "the blend mode survives");
+        assert_eq!(visual.mask, original.mask, "the mask survives");
+        assert_eq!(visual.chroma_key, original.chroma_key, "the key survives");
+    }
+
+    /// The other half: when the caller does say what it wants, all three land.
+    #[test]
+    fn a_stated_mask_a_blend_and_a_key_are_written() {
+        let mut visual = VisualSettings::default();
+        let mut view = view_of(&graded());
+        view.update_blend = true;
+        view.update_mask = true;
+        view.update_chroma_key = true;
+        view.blend_kind = 2;
+
+        apply_visual_settings(&mut visual, &view, None).expect("a stated value is valid");
+
+        assert_eq!(visual.blend, BlendMode::Screen);
+        assert_eq!(visual.mask, graded().mask);
+        assert_eq!(visual.chroma_key, graded().chroma_key);
+    }
+
+    /// And Reset can take them away, which is why it sets the same three flags.
+    #[test]
+    fn a_reset_clears_the_mask_the_blend_and_the_key() {
+        let mut visual = graded();
+        let mut view = view_of(&VisualSettings::default());
+        view.update_blend = true;
+        view.update_mask = true;
+        view.update_chroma_key = true;
+        view.mask_shape_kind = 0;
+        view.chroma_key_present = false;
+
+        apply_visual_settings(&mut visual, &view, None).expect("a reset is valid");
+
+        assert_eq!(visual.blend, BlendMode::Normal);
+        assert_eq!(visual.mask, None);
+        assert_eq!(visual.chroma_key, None);
     }
 }

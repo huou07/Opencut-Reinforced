@@ -1380,6 +1380,9 @@ class ProjectTimelineVisualSettings {
     this.adjustment = false,
     this.updateAdjustment = false,
     this.audio,
+    this.updateBlend = false,
+    this.updateMask = false,
+    this.updateChromaKey = false,
   });
 
   /// Whether the clip grades what is beneath it instead of drawing a picture.
@@ -1415,6 +1418,12 @@ class ProjectTimelineVisualSettings {
     cropBottomBasisPoints: 0,
     opacityBasisPoints: 10000,
     blend: ProjectTimelineBlend.normal,
+    // Reset also drops a mask and a chroma key: both are part of what the clip
+    // looks like, and leaving either behind is a Reset that resets most of the
+    // clip. Writing them is only possible because the flags below say so.
+    updateBlend: true,
+    updateMask: true,
+    updateChromaKey: true,
     brightnessAmountMilli: 0,
     contrastAmountMilli: 1000,
     saturationAmountMilli: 1000,
@@ -1608,6 +1617,201 @@ class ProjectTimelineVisualSettings {
   final bool updateEffectBypass;
   final bool updateTransitionIn;
   final bool updateTransitionOut;
+
+  /// Whether an update writes [blend]. False means "leave the mode alone", so a
+  /// caller that only moves the picture cannot reset the compositing mode the
+  /// user picked. The bridge writes whatever it is told, so a caller that omits
+  /// this flag and still carries a value would be stating a mode it never
+  /// chose — the flag is the difference between "the same mode" and "no
+  /// opinion".
+  final bool updateBlend;
+
+  /// Whether an update writes [mask]. False leaves the existing mask, which is
+  /// also why `null` alone cannot mean "remove the mask": an absent mask and an
+  /// unmentioned one are different requests.
+  final bool updateMask;
+
+  /// Whether an update writes [chromaKey]. The key's colour defaults to green,
+  /// so a caller that omits this flag and carries no key would otherwise ask for
+  /// a green screen it never asked for.
+  final bool updateChromaKey;
+
+  /// A copy of this value with the named fields replaced.
+  ///
+  /// Every field is here on purpose: the viewer gesture and the Reset button
+  /// both used to rebuild this value by hand, and a hand-written rebuild drops
+  /// whatever its author did not think about — a mask, a key colour, a grade —
+  /// on a gesture that only moved the picture. Anything added to this class must
+  /// be added here too, and `inspector_field_registry_test.dart` fails when it is
+  /// not.
+  ProjectTimelineVisualSettings copyWith({
+    bool? adjustment,
+    bool? updateAdjustment,
+    int? xMilliCanvas,
+    int? yMilliCanvas,
+    int? scaleXMilli,
+    int? scaleYMilli,
+    int? rotationMilliDegrees,
+    int? anchorXBasisPoints,
+    int? anchorYBasisPoints,
+    int? cropLeftBasisPoints,
+    int? cropTopBasisPoints,
+    int? cropRightBasisPoints,
+    int? cropBottomBasisPoints,
+    int? opacityBasisPoints,
+    ProjectTimelineBlend? blend,
+    ProjectTimelineMask? mask,
+    ProjectTimelineChromaKey? chromaKey,
+    String? curveMaster,
+    String? curveRed,
+    String? curveGreen,
+    String? curveBlue,
+    bool? updateCurves,
+    int? wheelShadowsBlueAmber,
+    int? wheelShadowsGreenMagenta,
+    int? wheelShadowsLumaCodes,
+    int? wheelMidtonesBlueAmber,
+    int? wheelMidtonesGreenMagenta,
+    int? wheelMidtonesLumaCodes,
+    int? wheelHighlightsBlueAmber,
+    int? wheelHighlightsGreenMagenta,
+    int? wheelHighlightsLumaCodes,
+    bool? updateWheels,
+    String? lutName,
+    int? lutAmountBasisPoints,
+    bool? updateLut,
+    int? brightnessAmountMilli,
+    int? contrastAmountMilli,
+    int? saturationAmountMilli,
+    int? gaussianBlurRadiusMilli,
+    int? exposureStopsMilli,
+    int? temperatureAmountMilli,
+    int? tintAmountMilli,
+    int? vibranceAmountMilli,
+    int? vignetteAmountMilli,
+    int? sharpenAmountMilli,
+    int? sharpenRadiusMilli,
+    int? posterizeLevels,
+    int? hueRotateDegreesMilli,
+    int? motionBlurDistanceMilli,
+    int? motionBlurAngleMilliDegrees,
+    int? spinBlurSweepMilliDegrees,
+    int? zoomBlurAmountBasisPoints,
+    int? glowRadiusMilli,
+    int? glowAmountBasisPoints,
+    int? grainAmountBasisPoints,
+    int? grainSizeHundredths,
+    int? shadowLiftBasisPoints,
+    int? highlightRecoverBasisPoints,
+    int? clarityAmountBasisPoints,
+    int? clarityRadiusMilli,
+    int? pixelateSizeMilli,
+    ProjectTimelineAudioSettings? audio,
+    ProjectTimelineTransition? transitionIn,
+    ProjectRationalTime? transitionInDuration,
+    ProjectTimelineTransitionEasing? transitionInEasing,
+    ProjectTimelineTransition? transitionOut,
+    ProjectRationalTime? transitionOutDuration,
+    ProjectTimelineTransitionEasing? transitionOutEasing,
+    Set<ProjectTimelineEffectKind>? modifiedEffects,
+    int? bypassedEffects,
+    List<int>? effectStack,
+    bool? updateEffectStack,
+    bool? updateEffectBypass,
+    bool? updateTransitionIn,
+    bool? updateTransitionOut,
+    bool? updateBlend,
+    bool? updateMask,
+    bool? updateChromaKey,
+    bool clearMask = false,
+    bool clearChromaKey = false,
+    bool clearAudio = false,
+    bool clearTransitionInDuration = false,
+    bool clearTransitionOutDuration = false,
+  }) => ProjectTimelineVisualSettings(
+    adjustment: adjustment ?? this.adjustment,
+    updateAdjustment: updateAdjustment ?? this.updateAdjustment,
+    xMilliCanvas: xMilliCanvas ?? this.xMilliCanvas,
+    yMilliCanvas: yMilliCanvas ?? this.yMilliCanvas,
+    scaleXMilli: scaleXMilli ?? this.scaleXMilli,
+    scaleYMilli: scaleYMilli ?? this.scaleYMilli,
+    rotationMilliDegrees: rotationMilliDegrees ?? this.rotationMilliDegrees,
+    anchorXBasisPoints: anchorXBasisPoints ?? this.anchorXBasisPoints,
+    anchorYBasisPoints: anchorYBasisPoints ?? this.anchorYBasisPoints,
+    cropLeftBasisPoints: cropLeftBasisPoints ?? this.cropLeftBasisPoints,
+    cropTopBasisPoints: cropTopBasisPoints ?? this.cropTopBasisPoints,
+    cropRightBasisPoints: cropRightBasisPoints ?? this.cropRightBasisPoints,
+    cropBottomBasisPoints: cropBottomBasisPoints ?? this.cropBottomBasisPoints,
+    opacityBasisPoints: opacityBasisPoints ?? this.opacityBasisPoints,
+    blend: blend ?? this.blend,
+    mask: clearMask ? null : (mask ?? this.mask),
+    chromaKey: clearChromaKey ? null : (chromaKey ?? this.chromaKey),
+    curveMaster: curveMaster ?? this.curveMaster,
+    curveRed: curveRed ?? this.curveRed,
+    curveGreen: curveGreen ?? this.curveGreen,
+    curveBlue: curveBlue ?? this.curveBlue,
+    updateCurves: updateCurves ?? this.updateCurves,
+    wheelShadowsBlueAmber: wheelShadowsBlueAmber ?? this.wheelShadowsBlueAmber,
+    wheelShadowsGreenMagenta: wheelShadowsGreenMagenta ?? this.wheelShadowsGreenMagenta,
+    wheelShadowsLumaCodes: wheelShadowsLumaCodes ?? this.wheelShadowsLumaCodes,
+    wheelMidtonesBlueAmber: wheelMidtonesBlueAmber ?? this.wheelMidtonesBlueAmber,
+    wheelMidtonesGreenMagenta: wheelMidtonesGreenMagenta ?? this.wheelMidtonesGreenMagenta,
+    wheelMidtonesLumaCodes: wheelMidtonesLumaCodes ?? this.wheelMidtonesLumaCodes,
+    wheelHighlightsBlueAmber: wheelHighlightsBlueAmber ?? this.wheelHighlightsBlueAmber,
+    wheelHighlightsGreenMagenta: wheelHighlightsGreenMagenta ?? this.wheelHighlightsGreenMagenta,
+    wheelHighlightsLumaCodes: wheelHighlightsLumaCodes ?? this.wheelHighlightsLumaCodes,
+    updateWheels: updateWheels ?? this.updateWheels,
+    lutName: lutName ?? this.lutName,
+    lutAmountBasisPoints: lutAmountBasisPoints ?? this.lutAmountBasisPoints,
+    updateLut: updateLut ?? this.updateLut,
+    brightnessAmountMilli: brightnessAmountMilli ?? this.brightnessAmountMilli,
+    contrastAmountMilli: contrastAmountMilli ?? this.contrastAmountMilli,
+    saturationAmountMilli: saturationAmountMilli ?? this.saturationAmountMilli,
+    gaussianBlurRadiusMilli: gaussianBlurRadiusMilli ?? this.gaussianBlurRadiusMilli,
+    exposureStopsMilli: exposureStopsMilli ?? this.exposureStopsMilli,
+    temperatureAmountMilli: temperatureAmountMilli ?? this.temperatureAmountMilli,
+    tintAmountMilli: tintAmountMilli ?? this.tintAmountMilli,
+    vibranceAmountMilli: vibranceAmountMilli ?? this.vibranceAmountMilli,
+    vignetteAmountMilli: vignetteAmountMilli ?? this.vignetteAmountMilli,
+    sharpenAmountMilli: sharpenAmountMilli ?? this.sharpenAmountMilli,
+    sharpenRadiusMilli: sharpenRadiusMilli ?? this.sharpenRadiusMilli,
+    posterizeLevels: posterizeLevels ?? this.posterizeLevels,
+    hueRotateDegreesMilli: hueRotateDegreesMilli ?? this.hueRotateDegreesMilli,
+    motionBlurDistanceMilli: motionBlurDistanceMilli ?? this.motionBlurDistanceMilli,
+    motionBlurAngleMilliDegrees: motionBlurAngleMilliDegrees ?? this.motionBlurAngleMilliDegrees,
+    spinBlurSweepMilliDegrees: spinBlurSweepMilliDegrees ?? this.spinBlurSweepMilliDegrees,
+    zoomBlurAmountBasisPoints: zoomBlurAmountBasisPoints ?? this.zoomBlurAmountBasisPoints,
+    glowRadiusMilli: glowRadiusMilli ?? this.glowRadiusMilli,
+    glowAmountBasisPoints: glowAmountBasisPoints ?? this.glowAmountBasisPoints,
+    grainAmountBasisPoints: grainAmountBasisPoints ?? this.grainAmountBasisPoints,
+    grainSizeHundredths: grainSizeHundredths ?? this.grainSizeHundredths,
+    shadowLiftBasisPoints: shadowLiftBasisPoints ?? this.shadowLiftBasisPoints,
+    highlightRecoverBasisPoints: highlightRecoverBasisPoints ?? this.highlightRecoverBasisPoints,
+    clarityAmountBasisPoints: clarityAmountBasisPoints ?? this.clarityAmountBasisPoints,
+    clarityRadiusMilli: clarityRadiusMilli ?? this.clarityRadiusMilli,
+    pixelateSizeMilli: pixelateSizeMilli ?? this.pixelateSizeMilli,
+    audio: clearAudio ? null : (audio ?? this.audio),
+    transitionIn: transitionIn ?? this.transitionIn,
+    transitionInDuration: clearTransitionInDuration
+        ? null
+        : (transitionInDuration ?? this.transitionInDuration),
+    transitionInEasing: transitionInEasing ?? this.transitionInEasing,
+    transitionOut: transitionOut ?? this.transitionOut,
+    transitionOutDuration: clearTransitionOutDuration
+        ? null
+        : (transitionOutDuration ?? this.transitionOutDuration),
+    transitionOutEasing: transitionOutEasing ?? this.transitionOutEasing,
+    modifiedEffects: modifiedEffects ?? this.modifiedEffects,
+    bypassedEffects: bypassedEffects ?? this.bypassedEffects,
+    effectStack: effectStack ?? this.effectStack,
+    updateEffectStack: updateEffectStack ?? this.updateEffectStack,
+    updateEffectBypass: updateEffectBypass ?? this.updateEffectBypass,
+    updateTransitionIn: updateTransitionIn ?? this.updateTransitionIn,
+    updateTransitionOut: updateTransitionOut ?? this.updateTransitionOut,
+    updateBlend: updateBlend ?? this.updateBlend,
+    updateMask: updateMask ?? this.updateMask,
+    updateChromaKey: updateChromaKey ?? this.updateChromaKey,
+  );
 }
 
 /// How a layer composites over the picture already in the frame.

@@ -798,6 +798,20 @@ CLI without a second code path.
   stream applies straight away. Cancelling writes nothing, so it moves neither
   the revision nor the history.
 
+- **AC23** A write that names part of a clip's visual settings changes only
+  that part. Moving, scaling or rotating through the viewer — a drag, a handle,
+  or an arrow-key nudge — stores the position it names and leaves the mask, the
+  blend mode, the chroma key, the curves, the wheels, the lookup table, the
+  adjustment and every grade exactly as they were, including when the clip holds
+  all of them at once. The same holds for Reset in the opposite direction: a
+  reset clears everything the clip can hold, so no curve, wheel, table, mask,
+  key, blend or effect survives it. The rule is enforced where the value is
+  derived: `ProjectTimelineVisualSettings.copyWith` is the only way to derive one
+  value from another, a source-scanning lane fails if a field is added to the
+  class without a parameter there, and the bridge's `update_blend`,
+  `update_mask` and `update_chroma_key` flags carry the caller's opinion rather
+  than being asserted by the app.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -810,6 +824,7 @@ CLI without a second code path.
 | AC5 | `crates/or_core/src/timeline.rs::animation_validation_rejects_unsorted_out_of_range_and_oversized_tracks` | unit |
 | AC6 | `scripts/ui_scenarios/keyframes.json` (presets verified 2026-11-07 at `37f39a67`); `crates/or_core/src/application/tests` animation command tests | journey + unit |
 | AC7 | `scripts/ui_scenarios/keyframes.json` stagger path | journey |
+| AC23 | `apps/or_app/test/viewer_transform_overlay_test.dart::a move keeps a mask, a blend, a key and a grade`; `apps/or_app/test/visual_settings_copy_test.dart` (every field in `copyWith`, every clear flag read); `apps/or_app/test/widget_test.dart` "timeline selection supports Ctrl+D and zoom stays presentation-only" (Reset writes all eight `update*` flags, no mask, no key, blend `normal`); `apps/or_app/integration_test/core_bridge_test.dart` (a screen blend, an inverted ellipse, a key and a brightness grade cross a `withTransform` move); `crates/or_app_bridge/src/api/project_clip_settings.rs::visual_write_tests::{a_transform_only_update_keeps_the_mask_the_blend_and_the_key, a_stated_mask_a_blend_and_a_key_are_written, a_reset_clears_the_mask_the_blend_and_the_key} | unit + integration + journey |
 | AC8 | `crates/or_core/src/application/tests/ducking.rs::ducking_splits_and_lowers_overlapping_segments_in_one_undo_entry`, `::ducking_refuses_a_voice_track_that_does_not_overlap` | unit |
 | AC14 | `crates/or_render/src/lib.rs::tests::a_blur_covers_the_same_share_of_the_frame_at_two_render_sizes`, `::a_blur_at_unity_scale_is_the_unscaled_blur`, `::the_scaled_radius_rounds_up_so_a_blur_never_disappears` | unit |
 | AC9 | `crates/or_core/src/application/tests/ducking.rs::a_video_track_voice_ducks_the_music_under_its_own_soundtrack` | unit |

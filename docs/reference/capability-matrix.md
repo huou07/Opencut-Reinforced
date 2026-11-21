@@ -40,7 +40,7 @@ Classification:
 | Capability | Class | Where | Notes |
 |---|---|---|---|
 | Multi-layer compositing, premultiplied alpha | EXISTING_GOOD | `or_render::composite_layers` | one compositor, two readback layouts |
-| Transform: position, scale, rotation, anchor, crop, opacity | EXISTING_GOOD | `from_core::Transform` | WGSL vertex transform |
+| Transform: position, scale, rotation, anchor, crop, opacity | EXISTING_GOOD | `from_core::Transform` | WGSL vertex transform; a gesture states only what it moves, so a drag never clears a mask, a blend, a key or a grade (AC23) |
 | Keyframes on opacity/x/y/scale/rotation, 6 easings | EXISTING_GOOD | `ClipAnimation` | bounded 64/channel |
 | Blend modes (Normal, Multiply, Screen, Overlay, Add, Darken, Lighten, Difference, Hard light, Soft light) | **EXISTING_GOOD** | `crates/or_core/src/timeline.rs::BlendMode`; `crates/or_render/src/lib.rs::BLEND_LAYER_SHADER`; `timeline set-clip-visual --blend`; inspector chip row | Ten typed modes, evaluated by the compositor over the real backdrop; RGBA/NV12 parity lane; a blended layer costs one full-frame copy and refuses the direct paths. Masks, chroma key and adjustment layers remain separate rows |
 | Masks (rectangle, ellipse) with feather, rotation and inversion | **EXISTING_GOOD** | `crates/or_core/src/timeline.rs::Mask`; `crates/or_render/src/lib.rs::mask_coverage`; `timeline set-clip-visual --mask`; inspector MASK row | Geometry in the layer's own space, so the mask follows the picture through every transform. Polygon and bezier paths, matte tracking and keyframed masks remain separate rows |
@@ -58,7 +58,7 @@ Classification:
 | Effect set: brightness, contrast, saturation, gaussian blur | EXISTING_GOOD | `EffectReference`, inspector EFFECTS row | spec R3 |
 | Effects applied CPU-side on RGBA before compositing | EXISTING_GOOD | `process_visual_rgba` | parity-tested |
 | Effect stack ordering | EXISTING_GOOD | `Vec<EffectReference>` | max 16 |
-| Effect presets (chips), apply/reset | EXISTING_GOOD | inspector | Reset clears all twelve plus blend/mask/key |
+| Effect presets (chips), apply/reset | EXISTING_GOOD | inspector | Reset clears all twelve plus blend/mask/key/curves/wheels/lut/effects — it derives from `copyWith`, so nothing the clip holds survives it (AC23) |
 | Exposure, temperature, tint, vibrance, hue rotate | EXISTING_GOOD | `EffectReference`, inspector COLOUR AND LOOKS | multipliers/rotation, never offsets; golden lanes |
 | Vignette, sharpen, posterize | EXISTING_GOOD | `EffectReference`, inspector COLOUR AND LOOKS | posterize lands on 0/85/170/255 |
 | Per-effect enable/bypass | EXISTING_GOOD | `VisualSettings::bypassed`, inspector switch, `--bypass` | a bypassed entry keeps its place and its values |

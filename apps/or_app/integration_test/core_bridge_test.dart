@@ -22,6 +22,7 @@ import 'package:or_app/project/project_file_picker.dart';
 import 'package:or_app/project/project_gateway.dart';
 import 'package:or_app/project/rust_project_gateway.dart';
 import 'package:or_app/rust_core_gateway.dart';
+import 'package:or_app/screens/viewer_transform_overlay.dart' show withTransform;
 import 'package:or_app_bridge/or_app_bridge.dart' show RustLib;
 import 'package:or_viewer_texture/or_viewer_texture.dart';
 
@@ -1176,6 +1177,31 @@ void main() {
         cropRightBasisPoints: 500,
         cropBottomBasisPoints: 1500,
         opacityBasisPoints: 6250,
+        // A compositing mode, a mask and a key: the three fields a viewer move
+        // used to reset, because the gateway wrote them unconditionally with the
+        // defaults a hand-written copy carried.
+        blend: ProjectTimelineBlend.screen,
+        mask: const ProjectTimelineMask(
+          shape: ProjectMaskShape.ellipse,
+          centreXBasisPoints: 3000,
+          centreYBasisPoints: 7000,
+          widthBasisPoints: 4000,
+          heightBasisPoints: 2500,
+          rotationMilliDegrees: 15000,
+          featherBasisPoints: 800,
+          inverted: true,
+        ),
+        chromaKey: const ProjectTimelineChromaKey(
+          red: 12,
+          green: 200,
+          blue: 30,
+          similarityBasisPoints: 2500,
+          smoothnessBasisPoints: 900,
+          spillBasisPoints: 4000,
+        ),
+        updateBlend: true,
+        updateMask: true,
+        updateChromaKey: true,
         brightnessAmountMilli: 500,
         contrastAmountMilli: 1250,
         saturationAmountMilli: 750,
@@ -1249,6 +1275,9 @@ void main() {
       expect(updatedVisual.contrastAmountMilli, 1250);
       expect(updatedVisual.saturationAmountMilli, 750);
       expect(updatedVisual.gaussianBlurRadiusMilli, 1000);
+      expect(updatedVisual.blend, ProjectTimelineBlend.screen);
+      expect(updatedVisual.mask, visualSettings.mask);
+      expect(updatedVisual.chromaKey, visualSettings.chromaKey);
       expect(
         updatedVisual.transitionIn,
         ProjectTimelineTransition.crossDissolve,
@@ -1256,6 +1285,42 @@ void main() {
       expect(updatedVisual.transitionInDuration!.canonical, '1/2');
       expect(updatedVisual.transitionOut, ProjectTimelineTransition.wipe);
       expect(updatedVisual.transitionOutDuration!.canonical, '1/4');
+
+      // A viewer move states a position and nothing else. Until 2026-11-21 it
+      // also stored the mask, the blend mode and the key colour of a value it
+      // rebuilt by hand, so dragging a graded clip cleared its grade. This is the
+      // same command the overlay sends: no `update*` flag, so nothing but the
+      // transform may change.
+      final nudged = await gateway.updateTimelineClipVisualSettings(
+        session,
+        current,
+        trackId: track.trackId,
+        clipId: clip.clipId,
+        settings: withTransform(
+          updatedVisual,
+          xMilliCanvas: updatedVisual.xMilliCanvas + 120,
+        ),
+      );
+      expect(nudged.succeeded, isTrue);
+      current = nudged.view!;
+      expect(current.revision, BigInt.from(14));
+      final movedVisual = await gateway.getTimelineClipVisualSettings(
+        session,
+        current,
+        trackId: track.trackId,
+        clipId: clip.clipId,
+      );
+      expect(movedVisual.xMilliCanvas, updatedVisual.xMilliCanvas + 120);
+      expect(movedVisual.blend, ProjectTimelineBlend.screen);
+      expect(movedVisual.mask, updatedVisual.mask);
+      expect(movedVisual.chromaKey, updatedVisual.chromaKey);
+      expect(movedVisual.brightnessAmountMilli, 500);
+      // The rest of the update is a full statement either way, so the value the
+      // move carried is what the clip holds: the move must not have changed the
+      // transform it was not asked about either.
+      expect(movedVisual.scaleXMilli, updatedVisual.scaleXMilli);
+      expect(movedVisual.rotationMilliDegrees, updatedVisual.rotationMilliDegrees);
+
       final trackState = await gateway.setTimelineTrackState(
         session,
         current,
@@ -1269,7 +1334,7 @@ void main() {
       );
       expect(trackState.succeeded, isTrue);
       current = trackState.view!;
-      expect(current.revision, BigInt.from(14));
+      expect(current.revision, BigInt.from(15));
       final updatedTrack = (await gateway.listTimelineTracks(session))
           .items
           .single;
@@ -1283,7 +1348,7 @@ void main() {
 
       final saved = await gateway.save(session);
       expect(saved.succeeded, isTrue);
-      expect(saved.view?.revision, BigInt.from(14));
+      expect(saved.view?.revision, BigInt.from(15));
       expect(saved.view?.dirty, isFalse);
       await gateway.close(session, discardUnsaved: false);
 
@@ -1291,7 +1356,7 @@ void main() {
       final reopened = await gateway.summary(reopenedSession);
       expect(reopened.projectId, originalProjectId);
       expect(reopened.projectInstanceId, isNot(originalInstanceId));
-      expect(reopened.revision, BigInt.from(14));
+      expect(reopened.revision, BigInt.from(15));
       expect(reopened.dirty, isFalse);
       final reopenedTracks = await gateway.listTimelineTracks(reopenedSession);
       expect(reopenedTracks.items.single.trackId, track.trackId);
@@ -1305,7 +1370,7 @@ void main() {
         trackId: track.trackId,
         clipId: clip.clipId,
       );
-      expect(reopenedVisual.xMilliCanvas, visualSettings.xMilliCanvas);
+      expect(reopenedVisual.xMilliCanvas, visualSettings.xMilliCanvas + 120);
       expect(reopenedVisual.yMilliCanvas, visualSettings.yMilliCanvas);
       expect(reopenedVisual.scaleXMilli, visualSettings.scaleXMilli);
       expect(reopenedVisual.scaleYMilli, visualSettings.scaleYMilli);
@@ -1345,6 +1410,9 @@ void main() {
       expect(reopenedVisual.contrastAmountMilli, 1250);
       expect(reopenedVisual.saturationAmountMilli, 750);
       expect(reopenedVisual.gaussianBlurRadiusMilli, 1000);
+      expect(reopenedVisual.blend, ProjectTimelineBlend.screen);
+      expect(reopenedVisual.mask, visualSettings.mask);
+      expect(reopenedVisual.chromaKey, visualSettings.chromaKey);
       expect(
         reopenedVisual.transitionIn,
         ProjectTimelineTransition.crossDissolve,

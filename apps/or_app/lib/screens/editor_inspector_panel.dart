@@ -1355,6 +1355,13 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       blend: _blend,
       mask: mask,
       chromaKey: chromaKey,
+      // The panel shows all three, so it writes all three: a mode, a mask and a
+      // key are what a person sees in these controls, and a panel that showed
+      // one and did not write it would be lying. The viewer gesture leaves them
+      // false because it never displayed them.
+      updateBlend: true,
+      updateMask: true,
+      updateChromaKey: true,
       adjustment: _adjustment,
       updateAdjustment: _updateAdjustment,
       curveMaster: _curveMaster,
@@ -2678,24 +2685,12 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   ProjectTimelineVisualSettings _resetTarget() {
     final base = ProjectTimelineVisualSettings.identity;
     if (!_showsClipAudio) return base;
-    return ProjectTimelineVisualSettings(
-      xMilliCanvas: base.xMilliCanvas,
-      yMilliCanvas: base.yMilliCanvas,
-      scaleXMilli: base.scaleXMilli,
-      scaleYMilli: base.scaleYMilli,
-      rotationMilliDegrees: base.rotationMilliDegrees,
-      anchorXBasisPoints: base.anchorXBasisPoints,
-      anchorYBasisPoints: base.anchorYBasisPoints,
-      cropLeftBasisPoints: base.cropLeftBasisPoints,
-      cropTopBasisPoints: base.cropTopBasisPoints,
-      cropRightBasisPoints: base.cropRightBasisPoints,
-      cropBottomBasisPoints: base.cropBottomBasisPoints,
-      opacityBasisPoints: base.opacityBasisPoints,
-      modifiedEffects: base.modifiedEffects,
-      updateTransitionIn: base.updateTransitionIn,
-      updateTransitionOut: base.updateTransitionOut,
-      audio: ProjectTimelineAudioSettings.identity,
-    );
+    // The sound half rides along in the visual command, so the whole value is
+    // carried: rebuilding it by hand dropped every flag the Reset target set
+    // (`updateCurves`, `updateWheels`, `updateLut`, the transition writes), and
+    // a Reset on a video clip that shows its audio then left a grade table or a
+    // curve applied.
+    return base.copyWith(audio: ProjectTimelineAudioSettings.identity);
   }
 
   /// What the inspector shows when no clip is selected: the sequence the

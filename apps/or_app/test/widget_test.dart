@@ -4305,6 +4305,21 @@ void main() {
     expect(gateway.lastVisualSettings?.xMilliCanvas, 0);
     expect(gateway.lastVisualSettings?.scaleXMilli, 1000);
     expect(gateway.lastVisualSettings?.opacityBasisPoints, 10000);
+    // Reset is a write of every field the clip can hold, not of the handful a
+    // hand-written copy happened to enumerate: a Reset that leaves a curve, a
+    // wheel, a lookup table, a mask or an effect behind is a clip the person
+    // asked to clear and did not get cleared. The flags are the write.
+    expect(gateway.lastVisualSettings?.updateCurves, isTrue);
+    expect(gateway.lastVisualSettings?.updateWheels, isTrue);
+    expect(gateway.lastVisualSettings?.updateLut, isTrue);
+    expect(gateway.lastVisualSettings?.updateMask, isTrue);
+    expect(gateway.lastVisualSettings?.updateBlend, isTrue);
+    expect(gateway.lastVisualSettings?.updateChromaKey, isTrue);
+    expect(gateway.lastVisualSettings?.updateEffectStack, isTrue);
+    expect(gateway.lastVisualSettings?.updateEffectBypass, isTrue);
+    expect(gateway.lastVisualSettings?.mask, isNull);
+    expect(gateway.lastVisualSettings?.chromaKey, isNull);
+    expect(gateway.lastVisualSettings?.blend, ProjectTimelineBlend.normal);
     expect(gateway.lastVisualSettings?.brightnessAmountMilli, 0);
     expect(
       gateway.lastVisualSettings?.transitionIn,
