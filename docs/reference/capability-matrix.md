@@ -90,7 +90,7 @@ Classification:
 
 | Capability | Class | Where | Notes |
 |---|---|---|---|
-| Timeline audio, per-clip position, sample-accurate mixing | EXISTING_GOOD | `preview.rs` mixers | fixed 2026-11-15 (source/timeline clocks) |
+| Timeline audio, per-clip position, sample-accurate mixing | EXISTING_GOOD | `preview.rs` mixers | fixed 2026-11-15 (source/timeline clocks); the volume slider states one number, so a fader move leaves the pan, fades, gate, EQ, compressor, echo, curves and the four stated stages alone (AC24) |
 | Clip gain, pan, fade in/out | EXISTING_GOOD | `AudioSettings` | |
 | Noise gate / noise reduction | EXISTING_GOOD | `or_audio::NoiseGate` | state carries across blocks. **One-click voice enhancement now sits on top of the whole clip chain**: `or timeline enhance-audio --clip C [--strength 0..100] [--preset voice\|natural] [--mains-hz 0\|50\|60]` maps one strength and one intent onto the gate, the hum/de-ess/de-reverb stage, the EQ and the compressor, writes only those four fields (never gain, pan, fades or automation), and CLEARS them at strength 0 as a reset. The gate is capped below the engine's own limit so full strength is strong rather than destructive (`docs/evidence/2026-11-18/audio-enhance.md`). **No learned model**: the tree has no inference runtime, so no DeepFilterNet/RNNoise/WebRTC path, and no A-B preview, batch, GUI control or measurement — the recipe is settings, not a measured improvement |
 | Ducking (sidechain by voice track) | EXISTING_GOOD | `apply_timeline_clip_duck` | splits the ducked clip |

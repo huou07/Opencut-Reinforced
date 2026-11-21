@@ -74,9 +74,10 @@ write" convention. The rule was written; only the GUI broke it.
 
 ## The fix
 
-The value gained a `copyWith` covering all 75 fields, which is the actual cause:
-neither hand-written rebuild existed for a reason, both existed because there was
-no other way to derive this value. `withTransform` is now one call:
+Neither hand-written rebuild existed for a reason: both existed because there was
+no other way to derive this value. `ProjectTimelineVisualSettings` had 75 fields
+and gained a `copyWith` covering all of them plus the three `update*` flags
+described below — 78 now. `withTransform` is one call:
 
 ```dart
 return base.copyWith(
@@ -110,7 +111,8 @@ Four lanes, each shown to fail before the fix lands:
 | Lane | File | Red form |
 |---|---|---|
 | `a move keeps a mask, a blend, a key and a grade` | `apps/or_app/test/viewer_transform_overlay_test.dart` | the old `withTransform` returns a value with `mask == null` |
-| `copyWith carries every field of the visual settings` | `apps/or_app/test/visual_settings_copy_test.dart` | the pre-fix class has no `copyWith` at all |
+| `every copyWith carries every field of its class` | `apps/or_app/test/visual_settings_copy_test.dart` | the pre-fix class has no `copyWith` at all; later, deleting one line from any of the 16 copied classes names it and the dropped field |
+| `the volume slider leaves the stage rack where it was` | `apps/or_app/test/widget_test.dart` | the pre-fix slider fails `Expected: <2500> / Actual: <null>` on `eq?.midGainMillidecibels` |
 | `inspector-visual-reset` assertions | `apps/or_app/test/widget_test.dart` ("timeline selection supports Ctrl+D and zoom stays presentation-only", :4133) | restoring the hand-built `_resetTarget` fails `Expected: true / Actual: <false>` on `updateCurves` |
 | `a_transform_only_update_keeps_the_mask_the_blend_and_the_key` | `crates/or_app_bridge/src/api/project_clip_settings.rs` `mod visual_write_tests` | changing `if settings.update_mask {` to `if settings.update_mask \|\| true {` fails `assertion left == right failed: the mask survives` (:1032); the sibling lanes "a stated mask…" and "a reset clears…" still pass, which is the point — only the did-not-say lane catches an unconditional write |
 
@@ -134,6 +136,54 @@ carries a screen blend, an inverted elliptical mask, a chroma key and a
 brightness grade through a `withTransform` move and asserts on the way back that
 the mask, the key, the blend and the grade are the values it wrote, that
 `xMilliCanvas` moved by exactly 120, and that scale and rotation did not move.
+
+## The same shape, one path over
+
+The audio value has the identical defect, and one caller had it. The timeline's
+volume slider is the control that only means "louder":
+
+```dart
+// app_shell.dart, before
+settings: ProjectTimelineAudioSettings(
+  gainMilliDecibels: (chosen * 1000).round(),
+  panBasisPoints: current.panBasisPoints,
+  fadeIn: current.fadeIn,
+  fadeOut: current.fadeOut,
+  noiseReductionDecibels: current.noiseReductionDecibels,
+),
+```
+
+`ProjectTimelineAudioSettings` has 21 fields. The five above are the ones that
+dialog shows. The EQ, the compressor, the echo and the gain and pan curves were
+dropped — and, worse, four stages were not dropped but rewritten, because
+`_rustAudioSettings` asserts `updateVoiceEnhance` / `updateReverb` / `updateChorus`
+/ `updatePitch` to `true` on the documented rule that "stating a stage IS the
+write" (`apps/or_app/lib/project/rust_project_gateway.dart:2479-2495`). A value
+built without those stages states their absence, so moving a fader removed the
+clip's voice enhancement, its room, its doubled voices and its shift, and sent
+zeroed EQ and compressor fields under `updateEq: true`.
+
+The fix is the same one line:
+
+```dart
+settings: current.copyWith(gainMilliDecibels: (chosen * 1000).round()),
+```
+
+Lane "the volume slider leaves the stage rack where it was" preloads a clip with
+all seven stages and asserts every one survives a drag, and that the write states
+neither the EQ nor the compressor. **Proven red** before the fix:
+`Expected: <2500> / Actual: <null>` on `written.eq?.midGainMillidecibels`. The
+hosted integration lane sets a room and a shift, moves the fader, saves, reopens
+and finds all three in the file.
+
+The guard grew with it. `visual_settings_copy_test.dart` now scans every class in
+`apps/or_app/lib/project/project_gateway.dart` that has a `copyWith` — 16 of them,
+180 fields — instead of the one class the defect was found in, and the clear-flag
+lane now knows a cleared field may be nullable or may be a value with a companion
+`present` flag (a gain curve is `bool gainCurvePresent` + `String gainCurve`).
+**Proven red** by deleting `voices: voices ?? this.voices` from
+`ProjectTimelineChorus.copyWith`:
+`{ProjectTimelineChorus: {voices}}`.
 
 ## What this is not
 

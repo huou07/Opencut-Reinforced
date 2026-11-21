@@ -483,6 +483,61 @@ void main() {
     expect(updated.succeeded, isTrue);
     current = updated.view!;
 
+    // A fader move is not a settings dialog. The volume slider reads the clip,
+    // changes one number and writes it back, so the stage rack has to survive a
+    // write that never mentioned it: until 2026-11-21 the slider rebuilt the
+    // value from five fields, which cleared the room and the shift.
+    final staged = await gateway.updateTimelineClipAudioSettings(
+      session,
+      current,
+      trackId: track.trackId,
+      clipId: clip.clipId,
+      settings: (await gateway.getTimelineClipAudioSettings(
+        session,
+        current,
+        trackId: track.trackId,
+        clipId: clip.clipId,
+      )).copyWith(
+        reverb: const ProjectTimelineReverb(
+          decayMilliseconds: 1300,
+          mixHundredths: 2200,
+          sizeHundredths: 4200,
+          dampingHundredths: 3600,
+        ),
+        pitch: const ProjectTimelinePitch(
+          semitonesHundredths: -400,
+          mixHundredths: 10000,
+        ),
+      ),
+    );
+    expect(staged.succeeded, isTrue, reason: staged.message);
+    current = staged.view!;
+    final loudness = await gateway.getTimelineClipAudioSettings(
+      session,
+      current,
+      trackId: track.trackId,
+      clipId: clip.clipId,
+    );
+    final quieter = await gateway.updateTimelineClipAudioSettings(
+      session,
+      current,
+      trackId: track.trackId,
+      clipId: clip.clipId,
+      settings: loudness.copyWith(gainMilliDecibels: -8000),
+    );
+    expect(quieter.succeeded, isTrue, reason: quieter.message);
+    current = quieter.view!;
+    final afterFader = await gateway.getTimelineClipAudioSettings(
+      session,
+      current,
+      trackId: track.trackId,
+      clipId: clip.clipId,
+    );
+    expect(afterFader.gainMilliDecibels, -8000);
+    expect(afterFader.panBasisPoints, -3750);
+    expect(afterFader.reverb?.mixHundredths, 2200);
+    expect(afterFader.pitch?.semitonesHundredths, -400);
+
     final rateUpdated = await gateway.updateTimelineClipPlaybackRate(
       session,
       current,
@@ -559,8 +614,13 @@ void main() {
       trackId: reopenedTrack.trackId,
       clipId: reopenedClip.clipId,
     );
-    expect(reopened.gainMilliDecibels, -6250);
+    // The fader moved once more after the room and the shift were set, and the
+    // file holds all three: a slider that clears a stage is visible here, not
+    // only in the widget.
+    expect(reopened.gainMilliDecibels, -8000);
     expect(reopened.panBasisPoints, -3750);
+    expect(reopened.reverb?.mixHundredths, 2200);
+    expect(reopened.pitch?.semitonesHundredths, -400);
     expect(reopened.fadeIn.canonical, '1/8');
     expect(reopened.fadeOut.canonical, '1/16');
     expect(reopenedClip.playbackRate.canonical, '2/1');

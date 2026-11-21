@@ -6394,6 +6394,113 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the volume slider leaves the stage rack where it was', (
+    tester,
+  ) async {
+    // The slider is the one control that only means "louder": it must not be a
+    // settings dialog. Until 2026-11-21 it rebuilt the audio value from five
+    // fields and the gateway states the stages that have no flag of their own, so
+    // moving a fader cleared the clip's room, its doubled voices and its shift.
+    _setViewport(tester, const Size(1280, 800));
+    final clip = ProjectTimelineClip(
+      clipId: 'rack-clip',
+      mediaId: 'rack-media',
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+    );
+    final rack = ProjectTimelineAudioSettings(
+      gainMilliDecibels: -1500,
+      panBasisPoints: -2400,
+      fadeIn: ProjectRationalTime(BigInt.one, 2),
+      fadeOut: ProjectRationalTime(BigInt.zero, 1),
+      noiseReductionDecibels: 9,
+      eq: const ProjectTimelineEq(
+        lowFrequencyHz: 140,
+        lowGainMillidecibels: -3000,
+        midFrequencyHz: 900,
+        midGainMillidecibels: 2500,
+        midQHundredths: 120,
+        highFrequencyHz: 7000,
+        highGainMillidecibels: 1500,
+      ),
+      compressor: const ProjectTimelineCompressor(
+        thresholdMillidecibels: -21000,
+        ratioHundredths: 350,
+        attackMilliseconds: 12,
+        releaseMilliseconds: 240,
+        makeupMillidecibels: 500,
+      ),
+      voiceEnhance: const ProjectTimelineVoiceEnhance(
+        humHz: 50,
+        deEssHundredths: 40,
+        deReverbHundredths: 30,
+      ),
+      reverb: const ProjectTimelineReverb(
+        decayMilliseconds: 1400,
+        mixHundredths: 2500,
+        sizeHundredths: 4000,
+        dampingHundredths: 3500,
+      ),
+      chorus: const ProjectTimelineChorus(
+        rateMillihertz: 900,
+        depthHundredthsMs: 1800,
+        mixHundredths: 3500,
+        voices: 2,
+      ),
+      pitch: const ProjectTimelinePitch(
+        semitonesHundredths: -300,
+        mixHundredths: 10000,
+      ),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'rack-track',
+          kind: ProjectTimelineTrackKind.audio,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'rack-track': [clip],
+      }
+      ..initialAudioSettings = {'rack-clip': rack};
+    final picker = _FakeProjectPicker()..savePath = '/tmp/rack.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Stage rack');
+
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-rack-clip')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('timeline-selection-volume')));
+    await tester.pumpAndSettle();
+    await tester.drag(
+      find.byKey(const ValueKey('timeline-volume-slider')),
+      const Offset(-60, 0),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('timeline-volume-save')));
+    await tester.pumpAndSettle();
+
+    final written = gateway.lastAudioSettings;
+    expect(written, isNotNull);
+    // The fader moved, and only the fader.
+    expect(written!.gainMilliDecibels, lessThan(0));
+    expect(written.panBasisPoints, -2400);
+    expect(written.fadeIn.canonical, '1/2');
+    expect(written.noiseReductionDecibels, 9);
+    expect(written.eq?.midGainMillidecibels, 2500);
+    expect(written.compressor?.ratioHundredths, 350);
+    expect(written.voiceEnhance?.humHz, 50);
+    expect(written.reverb?.mixHundredths, 2500);
+    expect(written.chorus?.voices, 2);
+    expect(written.pitch?.semitonesHundredths, -300);
+    // And it stops there: a fader move states no stage it did not change, so the
+    // engine keeps the EQ and the compressor without being told to rewrite them.
+    expect(written.updateEq, isFalse);
+    expect(written.updateCompressor, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('an adjustment layer explains what its mask means', (
     tester,
   ) async {
@@ -11596,6 +11703,11 @@ class _FakeProjectGateway implements ProjectGateway {
   List<ProjectMediaItem> initialMedia = [];
   List<ProjectTimelineTrack> initialTimelineTracks = [];
   Map<String, List<ProjectTimelineClip>> initialTimelineClips = {};
+
+  /// The audio settings a clip already has when the project is created, so a lane
+  /// can start from a clip that carries a room, doubled voices or a shift and see
+  /// what a partial write leaves behind.
+  Map<String, ProjectTimelineAudioSettings> initialAudioSettings = {};
   List<ProjectTimelineMarker> initialTimelineMarkers = [];
   final Map<String, ProjectMediaArtifactRequest> artifactRequestResponses = {};
   final Map<String, ProjectMediaArtifact> artifactResponses = {};
@@ -11754,7 +11866,8 @@ class _FakeProjectGateway implements ProjectGateway {
       ..clips.addAll({
         for (final entry in initialTimelineClips.entries)
           entry.key: List.of(entry.value),
-      });
+      })
+      ..audioSettings.addAll(initialAudioSettings);
     _sessionsByPath[path] = session;
     _savedByPath[path] = view;
     lastSession = session;

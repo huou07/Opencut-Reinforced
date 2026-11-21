@@ -5620,12 +5620,13 @@ class _AppShellState extends State<AppShell> {
             currentProject,
             trackId: trackId,
             clipId: clipId,
-            settings: ProjectTimelineAudioSettings(
+            // The slider only means "louder", so it derives the value it writes
+            // from the one it read. Rebuilding it by hand carried the five fields
+            // this dialog shows and dropped the rest, and the gateway states the
+            // stages that have no flag of their own — so moving a fader cleared
+            // the clip's room, its doubled voices and its shift.
+            settings: current.copyWith(
               gainMilliDecibels: (chosen * 1000).round(),
-              panBasisPoints: current.panBasisPoints,
-              fadeIn: current.fadeIn,
-              fadeOut: current.fadeOut,
-              noiseReductionDecibels: current.noiseReductionDecibels,
             ),
           ),
     );
