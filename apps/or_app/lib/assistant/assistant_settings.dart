@@ -144,6 +144,12 @@ class AssistantSettings {
 /// Persists assistant preferences in the application support directory.
 ///
 /// Writes are serialized so two quick preference changes cannot interleave.
+///
+/// Two surfaces write this file: the assistant panel's own settings dialog,
+/// through [AssistantController], and the Settings screen's runtime panel,
+/// which pins a harness path. Neither shares an instance with the other, so a
+/// save of a copy read earlier would put that copy back over the other's
+/// change — which is why [update] is the write to use.
 class AssistantSettingsStore {
   AssistantSettingsStore({Future<Directory> Function()? supportDirectory})
     : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
@@ -174,6 +180,20 @@ class AssistantSettingsStore {
   }
 
   AssistantSettings get cached => _lastLoaded;
+
+  /// Applies [change] to what the file holds now and saves the result.
+  ///
+  /// The pending write is awaited first: the file is what the two writers agree
+  /// on, and a read that raced this store's own queued write would see the
+  /// value before it.
+  Future<AssistantSettings> update(
+    AssistantSettings Function(AssistantSettings current) change,
+  ) async {
+    await _writeChain;
+    final next = change(await load());
+    await save(next);
+    return next;
+  }
 
   Future<void> save(AssistantSettings settings) {
     _lastLoaded = settings;

@@ -474,9 +474,11 @@ class ResourceCenterService {
 
   /// Persists a chosen harness path, keeping every other assistant preference.
   Future<void> saveHarnessPath(String path) async {
-    final store = AssistantSettingsStore();
-    final settings = await store.load();
-    await store.save(settings.copyWith(harnessPath: path));
+    // A change to the file, not a replacement of it: the assistant panel writes
+    // the same preferences, and this service may have read them a while ago.
+    await AssistantSettingsStore().update(
+      (current) => current.copyWith(harnessPath: path),
+    );
   }
 
   Future<GithubRelease?> checkForUpdate(String currentVersion) =>

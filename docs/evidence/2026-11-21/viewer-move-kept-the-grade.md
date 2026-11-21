@@ -246,9 +246,10 @@ copying state), and reads only the value the copy builds.
 ### Measured after the fix
 
 - `flutter analyze --no-pub` → `No issues found! (ran in 2.3s)`.
-- `flutter test` in `apps/or_app` → `00:42 +853: All tests passed! EXIT=0`
+- `flutter test` in `apps/or_app` → `00:42 +854: All tests passed! EXIT=0`
   (was `+847` before this increment, `+848` after the fader fix, `+851` after
-  the editor-preference fix, `+853` after the narration one).
+  the editor-preference fix, `+853` after the narration one, `+854` after the
+  assistant one).
 - `cargo test -p or_app_bridge --lib` on Debian with a rebuilt
   `.cargo/config.toml` → `test result: ok. 211 passed; 0 failed; 13 ignored`.
 
@@ -295,10 +296,33 @@ panel's region field had to be `ensureVisible`d before the tap, otherwise the ta
 landed nowhere and the assertion failed with the region still empty — a failure
 that looks like the bug and is not.
 
+### A fifth time, where the value was right and the writer was cached
+
+`assistant/settings.v1.json` has two writers as well: the assistant's own
+settings dialog (through `AssistantController`, which loads the file once in
+`initialize`) and the Settings screen's runtime panel, which pins a harness path
+(`apps/or_app/lib/updates/resource_center.dart` `saveHarnessPath`). The
+controller then saved `_settings` — the copy it read at start-up — so changing
+the workspace mode erased a harness pinned since, and `setModel` /
+`setReasoning` did the same.
+
+`AssistantSettingsStore` gained `update(change)` (which awaits the pending write
+before reading, because the file is what the two writers agree on),
+`AssistantController.updateSettings` takes a change instead of a value, and the
+dialog states only the fields on screen. `setModel` and `setReasoning` write
+through `update` as well and adopt the result.
+
+**Proven red** — restoring the cached-copy save in `updateSettings` makes
+`apps/or_app/test/assistant_workspace_test.dart::a settings change keeps a
+harness path pinned elsewhere` fail with `Expected: '/opt/dsh/bin/dsh' /
+Actual: ''` and the reason line "the harness the runtime panel pinned must
+survive".
+
 ### What this is not
 
-Not a redesign of the preference stores. `welcome.json` and the assistant
-settings each still have one writer, so they keep their plain `save`; `update`
-exists where more than one surface writes one file. The scanning lane does not check the Rust side, which carries
+Not a redesign of the preference stores. `welcome.json` still has one writer, so
+it keeps its plain `save`; `update` exists where more than one surface writes one
+file — `editor-settings.json`, `narration-settings.json` and
+`assistant/settings.v1.json`. The scanning lane does not check the Rust side, which carries
 the same class of defect differently — there the guards are `update_*` flags and
 the lanes in `crates/or_app_bridge` already cover them.

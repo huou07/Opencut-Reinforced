@@ -110,9 +110,8 @@ void main() {
     await controller.initialize();
 
     await controller.updateSettings(
-      controller.settings.copyWith(
-        workspaceMode: AssistantWorkspaceMode.project,
-      ),
+      (current) =>
+          current.copyWith(workspaceMode: AssistantWorkspaceMode.project),
     );
 
     expect(controller.workspaceMode, AssistantWorkspaceMode.project);
@@ -120,5 +119,34 @@ void main() {
     final stored = await store.load();
     expect(stored.workspaceMode, AssistantWorkspaceMode.project);
     expect(stored.workspacePath, '');
+  });
+
+  test('a settings change keeps a harness path pinned elsewhere', () async {
+    final (controller, support) = await controllerWithSupport();
+    await controller.initialize();
+
+    // The Settings screen's runtime panel pins a harness through its own store,
+    // after the controller read the file at start-up.
+    await AssistantSettingsStore(supportDirectory: () async => support)
+        .update((current) => current.copyWith(harnessPath: '/opt/dsh/bin/dsh'));
+
+    await controller.updateSettings(
+      (current) => current.copyWith(
+        workspaceMode: AssistantWorkspaceMode.project,
+        autoApprove: true,
+      ),
+    );
+
+    final stored = await AssistantSettingsStore(
+      supportDirectory: () async => support,
+    ).load();
+    expect(stored.workspaceMode, AssistantWorkspaceMode.project);
+    expect(stored.autoApprove, isTrue);
+    expect(
+      stored.harnessPath,
+      '/opt/dsh/bin/dsh',
+      reason: 'the harness the runtime panel pinned must survive',
+    );
+    expect(controller.settings.harnessPath, '/opt/dsh/bin/dsh');
   });
 }

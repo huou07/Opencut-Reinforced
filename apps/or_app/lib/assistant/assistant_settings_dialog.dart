@@ -158,14 +158,16 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
   }
 
   Future<void> _save() async {
-    final current = widget.controller.settings;
     final customPath = _workspace.text.trim();
     final mode =
         _workspaceMode == AssistantWorkspaceMode.custom && customPath.isEmpty
         ? AssistantWorkspaceMode.agent
         : _workspaceMode;
+    // Applied to what the file holds now: this dialog does not own the model,
+    // the reasoning effort or the harness the runtime panel pins, so it states
+    // only the fields on screen.
     await widget.controller.updateSettings(
-      current.copyWith(
+      (current) => current.copyWith(
         harnessKind: _harnessKind,
         harnessPath: _harness.text.trim(),
         orCliPath: _orCli.text.trim(),
