@@ -53,6 +53,15 @@ $ ffprobe out.mkv   → codec_name=ffv1, 608x1080, pcm_s16le
 
 The headless host rendered the whole 180-frame project and wrote a real FFV1 file.
 
+`motion materialize` was the SAME gap and the same constructor closes it — proven, not
+assumed:
+
+```
+$ or motion materialize --attach d.json --source s2.js --output mat.mkv --json
+{motion_materialization: {bytes_written: 1251317, duration: {numerator: 12, denominator: 5},
+                          frame_count: 72, error_code: "OK", …}}
+```
+
 ## A cost this introduces, stated plainly
 
 `or_cli` now depends on `or_app_bridge`, which brings `or_render`, `or_media`, `or_audio`
