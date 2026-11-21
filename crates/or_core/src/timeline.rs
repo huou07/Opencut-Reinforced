@@ -1555,9 +1555,14 @@ impl EffectReference {
     pub fn changes_the_picture(self) -> bool {
         match self {
             Self::Brightness { amount_milli } => amount_milli != 0,
-            Self::Contrast { amount_milli }
-            | Self::Saturation { amount_milli }
-            | Self::Vignette { amount_milli } => amount_milli != 0,
+            // Contrast and saturation are GAINS: their identity is 1.0, which is
+            // stored as 1_000 milli, not zero. Answering `!= 0` here reported a
+            // neutral grade as work, which cost a full rewrite of every frame and
+            // told a person their grade was doing something it was not.
+            Self::Contrast { amount_milli } | Self::Saturation { amount_milli } => {
+                amount_milli != 1_000
+            }
+            Self::Vignette { amount_milli } => amount_milli != 0,
             Self::GaussianBlur { radius_milli } => radius_milli != 0,
             Self::Exposure { stops_milli } => stops_milli != 0,
             Self::Temperature { amount_milli }
