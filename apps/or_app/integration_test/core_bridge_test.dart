@@ -2323,6 +2323,19 @@ class _ObservedRustProjectGateway implements ProjectGateway {
   ) => _gateway.deleteTimelineClip(session, current, clipId);
 
   @override
+  Future<ProjectActionResult> linkTimelineClips(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required List<String> clipIds,
+    bool unlink = false,
+  }) => _gateway.linkTimelineClips(
+    session,
+    current,
+    clipIds: clipIds,
+    unlink: unlink,
+  );
+
+  @override
   Future<AudioCleanupOutcome> cleanUpAudio(
     ProjectSessionHandle session, {
     required String sourcePath,
