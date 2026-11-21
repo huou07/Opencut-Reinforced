@@ -820,6 +820,15 @@ CLI without a second code path.
   slider read, not asserted by the gateway, so a fader move states none of them.
   A stage the panel no longer shows is still removed, because the panel states
   all four.
+- **AC25** The blur passes MUST be byte-identical to a direct sum over the same
+  window at every radius and frame size, INCLUDING the sizes where a line is too
+  short to have an interior — the form that walks a line in three stretches
+  changes which index each position reads at, so the switch between the stretched
+  and short-line paths is itself a boundary to test at `2r+1`, `2r+2`, `2r+3` and
+  a comfortable width, for several radii. Measured after the change at
+  1920x1080 on the M5: an 8 px gaussian 12.87 → 9.63 ms and clarity
+  18.04 → 13.97 ms, from writing each row and sliding its window in the same
+  traversal rather than in two.
 
 ## Test mapping
 
@@ -833,6 +842,7 @@ CLI without a second code path.
 | AC5 | `crates/or_core/src/timeline.rs::animation_validation_rejects_unsorted_out_of_range_and_oversized_tracks` | unit |
 | AC6 | `scripts/ui_scenarios/keyframes.json` (presets verified 2026-11-07 at `37f39a67`); `crates/or_core/src/application/tests` animation command tests | journey + unit |
 | AC7 | `scripts/ui_scenarios/keyframes.json` stagger path | journey |
+| AC25 | `crates/or_render/src/lib.rs::tests::the_stretched_blur_matches_a_direct_sum_at_every_boundary` (five radii × four widths straddling the short-line switch, against a direct sum), `::the_sliding_window_blur_equals_a_direct_sum_over_the_same_window` (the original guard); `crates/or_render/tests/blur_cost.rs::where_a_blur_spends_its_time` (the measurement that names the number) | unit + measurement |
 | AC24 | `apps/or_app/test/widget_test.dart` "the volume slider leaves the stage rack where it was" (a clip preloaded with an EQ, a compressor, a voice setting, a room, doubled voices and a shift; the fader moves and every stage survives, and the write states no EQ and no compressor); `apps/or_app/integration_test/core_bridge_test.dart` "Rust project bridge saves and reopens audio clip settings" (a room and a shift set, then a fader move, then the saved file reopened: all three are there) | unit + integration |
 | AC23 | `apps/or_app/test/viewer_transform_overlay_test.dart::a move keeps a mask, a blend, a key and a grade`; `apps/or_app/test/visual_settings_copy_test.dart` (every field in `copyWith`, every clear flag read); `apps/or_app/test/widget_test.dart` "timeline selection supports Ctrl+D and zoom stays presentation-only" (Reset writes all eight `update*` flags, no mask, no key, blend `normal`); `apps/or_app/integration_test/core_bridge_test.dart` (a screen blend, an inverted ellipse, a key and a brightness grade cross a `withTransform` move); `crates/or_app_bridge/src/api/project_clip_settings.rs::visual_write_tests::{a_transform_only_update_keeps_the_mask_the_blend_and_the_key, a_stated_mask_a_blend_and_a_key_are_written, a_reset_clears_the_mask_the_blend_and_the_key} | unit + integration + journey |
 | AC8 | `crates/or_core/src/application/tests/ducking.rs::ducking_splits_and_lowers_overlapping_segments_in_one_undo_entry`, `::ducking_refuses_a_voice_track_that_does_not_overlap` | unit |

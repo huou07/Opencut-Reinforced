@@ -67,9 +67,13 @@ identity work was, and removing it took the same stack from 13.62 ms to 0.28 ms.
   changed is that the CPU path now refuses to do work that cannot change a picture.
 - No SIMD. The loops are the same arithmetic with the same `f32` rounding, which is why
   the fused result is byte-identical (`a_fused_run_is_the_same_picture_as_a_pass_for_each`).
-- The blur-class effects (clarity 19 ms, gaussian 16.5 ms) are UNCHANGED and are now
-  the largest cost in a realistic stack. They are multi-pass neighbourhood operations,
-  and a second backend is what they would need — named here, not attempted.
+- The blur-class effects (clarity 19 ms, gaussian 16.5 ms) were UNCHANGED by this slice
+  and were then the largest cost in a realistic stack. A later slice improved them on
+  the CPU rather than with a second backend — 9.6 ms and 14.0 ms — by walking each line
+  in three stretches and fusing the window slide into the same traversal as the write:
+  `docs/evidence/2026-11-22/blur-passes-fused.md`. A second backend is still what a
+  neighbourhood effect would need to go below that, but the number it has to beat is now
+  9.6 ms, not 16.5.
 - `POINTWISE_TILE_PIXELS = 256` was chosen for cache, not tuned per host. A different
   number would move the 4 % by a point or two and not change the shape.
 
