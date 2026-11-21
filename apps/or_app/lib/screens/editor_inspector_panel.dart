@@ -147,6 +147,98 @@ int? _pixelsToMilliPixels(String text) {
   _ => (-1000, 1000),
 };
 
+/// The numeric field labels are percentages, so a milli value becomes text.
+String _percentText(int? milli) =>
+    milli == null ? '0' : _plainNumber(milli / 10);
+
+/// The amount fields that are percentages of a basis-point value: the model
+/// carries 10 000 for 100 %, and the field reads 100.
+String _basisPercentText(int? points) =>
+    points == null ? '0' : _plainNumber(points / 100);
+
+/// The text a catalogue entry's values become in the fields that own them.
+///
+/// One mapper, free-standing so the round trip is checkable without a widget
+/// tree: a catalogue pick must write the number a person would have typed into
+/// that field, in the unit its label names. The entry carries milli-values, so
+/// each arm converts to its own field's unit — pixels here, a percentage there,
+/// degrees in two places.
+///
+/// The pixel arms divide by 1 000. The blur and sharpen arms divided by 100
+/// until this was one function, which made picking "Gaussian blur" from the
+/// effect library fill the field with 40 for a 4 px radius, so applying it wrote
+/// a 40 px blur — a picture nobody asked for, from one tap on a library entry.
+Map<String, String> effectFieldText(
+  String id, {
+  int? amountMilli,
+  int? radiusMilli,
+  int? levels,
+}) {
+  final pixels = _plainNumber((radiusMilli ?? 0) / 1000);
+  final amount = _percentText(amountMilli);
+  switch (id) {
+    case 'brightness':
+      return {'brightness': amount};
+    case 'contrast':
+      return {'contrast': amount};
+    case 'saturation':
+      return {'saturation': amount};
+    case 'gaussian_blur':
+      return {'blur': pixels};
+    case 'exposure':
+      return {'exposure': _plainNumber((amountMilli ?? 0) / 1000)};
+    case 'temperature':
+      return {'temperature': amount};
+    case 'tint':
+      return {'tint': amount};
+    case 'vibrance':
+      return {'vibrance': amount};
+    case 'vignette':
+      return {'vignette': amount};
+    case 'sharpen':
+      return {'sharpen_amount': amount, 'sharpen_radius': pixels};
+    case 'posterize':
+      return {'posterize_levels': '${levels ?? 8}'};
+    case 'hue_rotate':
+      return {'hue_rotate': _plainNumber((amountMilli ?? 0) / 1000)};
+    case 'glow':
+      return {'glow_amount': _basisPercentText(amountMilli), 'glow_radius': pixels};
+    case 'grain':
+      return {
+        'grain_amount': _basisPercentText(amountMilli),
+        'grain_size': '${radiusMilli ?? 2}',
+      };
+    case 'shadow_highlight':
+      // The two slots the catalogue reports are the lift and the recovery, in
+      // that order, which is how `from_wire_values` reads them back.
+      return {
+        'shadow_lift': _basisPercentText(amountMilli),
+        'highlight_recover': _basisPercentText(radiusMilli),
+      };
+    case 'clarity':
+      return {
+        'clarity_amount': _basisPercentText(amountMilli),
+        'clarity_radius': pixels,
+      };
+    // One number, in the radius slot: a size has no percentage form.
+    case 'pixelate':
+      return {'pixelate_size': pixels};
+    case 'spin_blur':
+      return {'spin_blur_sweep': _plainNumber((amountMilli ?? 0) / 1000)};
+    case 'zoom_blur':
+      return {'zoom_blur_amount': _basisPercentText(amountMilli)};
+    case 'motion_blur':
+      // The catalogue carries the distance in milli-pixels and the angle in
+      // milli-degrees; the fields are pixels and degrees.
+      return {
+        'motion_blur_distance': _plainNumber((amountMilli ?? 0) / 1000),
+        'motion_blur_angle': pixels,
+      };
+    default:
+      return const {};
+  }
+}
+
 class EditorInspectorPanel extends StatefulWidget {
   const EditorInspectorPanel({
     super.key,
@@ -761,73 +853,14 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     required int? radiusMilli,
     required int? levels,
   }) {
-    switch (id) {
-      case 'brightness':
-        _setFieldText('brightness', _percentText(amountMilli));
-      case 'contrast':
-        _setFieldText('contrast', _percentText(amountMilli));
-      case 'saturation':
-        _setFieldText('saturation', _percentText(amountMilli));
-      case 'gaussian_blur':
-        _setFieldText('blur', _plainNumber((radiusMilli ?? 0) / 100));
-      case 'exposure':
-        _setFieldText('exposure', _plainNumber((amountMilli ?? 0) / 1000));
-      case 'temperature':
-        _setFieldText('temperature', _percentText(amountMilli));
-      case 'tint':
-        _setFieldText('tint', _percentText(amountMilli));
-      case 'vibrance':
-        _setFieldText('vibrance', _percentText(amountMilli));
-      case 'vignette':
-        _setFieldText('vignette', _percentText(amountMilli));
-      case 'sharpen':
-        _setFieldText('sharpen_amount', _percentText(amountMilli));
-        _setFieldText('sharpen_radius', _plainNumber((radiusMilli ?? 0) / 100));
-      case 'posterize':
-        _setFieldText('posterize_levels', '${levels ?? 8}');
-      case 'hue_rotate':
-        _setFieldText('hue_rotate', _plainNumber((amountMilli ?? 0) / 1000));
-      case 'glow':
-        _setFieldText('glow_amount', _percentText(amountMilli));
-        _setFieldText('glow_radius', _plainNumber((radiusMilli ?? 0) / 1000));
-      case 'grain':
-        _setFieldText('grain_amount', _percentText(amountMilli));
-        _setFieldText('grain_size', '${radiusMilli ?? 2}');
-      case 'shadow_highlight':
-        // The two slots the catalogue reports are the lift and the recovery, in
-        // that order, which is how `from_wire_values` reads them back.
-        _setFieldText('shadow_lift', _percentText(amountMilli));
-        _setFieldText('highlight_recover', _percentText(radiusMilli));
-      case 'clarity':
-        _setFieldText('clarity_amount', _percentText(amountMilli));
-        _setFieldText(
-          'clarity_radius',
-          _plainNumber((radiusMilli ?? 0) / 1000),
-        );
-      // One number, in the radius slot: a size has no percentage form.
-      case 'pixelate':
-        _setFieldText('pixelate_size', _plainNumber((radiusMilli ?? 0) / 1000));
-      case 'spin_blur':
-        _setFieldText(
-          'spin_blur_sweep',
-          _plainNumber((amountMilli ?? 0) / 1000),
-        );
-      case 'zoom_blur':
-        _setFieldText('zoom_blur_amount', _percentText(amountMilli));
-      case 'motion_blur':
-        // The catalogue carries the distance in milli-pixels and the angle in
-        // milli-degrees; the fields are pixels and degrees.
-        _setFieldText(
-          'motion_blur_distance',
-          _plainNumber((amountMilli ?? 0) / 1000),
-        );
-        _setFieldText(
-          'motion_blur_angle',
-          _plainNumber((radiusMilli ?? 0) / 1000),
-        );
-      default:
-        return false;
-    }
+    final fields = effectFieldText(
+      id,
+      amountMilli: amountMilli,
+      radiusMilli: radiusMilli,
+      levels: levels,
+    );
+    if (fields.isEmpty) return false;
+    fields.forEach(_setFieldText);
     return true;
   }
 
@@ -860,10 +893,6 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     'clarity' => ProjectTimelineEffectKind.clarity,
     _ => null,
   };
-
-  /// The numeric field labels are percentages, so a milli value becomes text.
-  String _percentText(int? milli) =>
-      milli == null ? '0' : _plainNumber(milli / 10);
 
   /// Applies whatever the fields currently say, through the same validation and
   /// the same command the Apply button takes.

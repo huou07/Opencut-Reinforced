@@ -830,6 +830,20 @@ CLI without a second code path.
   18.04 → 13.97 ms, from writing each row and sliding its window in the same
   traversal rather than in two.
 
+- **AC26** A catalogue entry writes into the field whose label it names, in
+  that label's unit. The entry carries the model's stored integers
+  (`amount_milli`, `radius_milli`, `levels`) and each field reads back with its
+  own factor — pixels ×1 000, a percentage of a milli amount ×10, a percentage of
+  a basis-point amount ×100, a count as itself — so the mapper is the one place
+  the two units meet and every arm must round-trip to the catalogue's own
+  default. The blur and sharpen radii divided by 100 while their read-back
+  multiplied by 1 000, so picking "Gaussian blur" from the library filled
+  `Blur (px)` with `40` for a 4 px radius and applying it drew a 40 px blur; the
+  five basis-point amounts had the same defect in the other direction, writing a
+  number ten times the label so Apply refused the value as out of range rather
+  than drawing it. An entry with no field of its own (a transition) writes
+  nothing and says so, rather than filling whichever field came first.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -842,6 +856,7 @@ CLI without a second code path.
 | AC5 | `crates/or_core/src/timeline.rs::animation_validation_rejects_unsorted_out_of_range_and_oversized_tracks` | unit |
 | AC6 | `scripts/ui_scenarios/keyframes.json` (presets verified 2026-11-07 at `37f39a67`); `crates/or_core/src/application/tests` animation command tests | journey + unit |
 | AC7 | `scripts/ui_scenarios/keyframes.json` stagger path | journey |
+| AC26 | `apps/or_app/test/inspector_effect_units_test.dart` (every arm of `effectFieldText` held to its field's own read-back factor against the catalogue's real defaults, both defects proven red: the ÷100 radius arms and the ×10 basis-point arms); `apps/or_app/test/inspector_field_registry_test.dart` (every field the panel reads is registered) | unit |
 | AC25 | `crates/or_render/src/lib.rs::tests::the_stretched_blur_matches_a_direct_sum_at_every_boundary` (five radii × four widths straddling the short-line switch, against a direct sum), `::the_sliding_window_blur_equals_a_direct_sum_over_the_same_window` (the original guard); `crates/or_render/tests/blur_cost.rs::where_a_blur_spends_its_time` (the measurement that names the number) | unit + measurement |
 | AC24 | `apps/or_app/test/widget_test.dart` "the volume slider leaves the stage rack where it was" (a clip preloaded with an EQ, a compressor, a voice setting, a room, doubled voices and a shift; the fader moves and every stage survives, and the write states no EQ and no compressor); `apps/or_app/integration_test/core_bridge_test.dart` "Rust project bridge saves and reopens audio clip settings" (a room and a shift set, then a fader move, then the saved file reopened: all three are there) | unit + integration |
 | AC23 | `apps/or_app/test/viewer_transform_overlay_test.dart::a move keeps a mask, a blend, a key and a grade`; `apps/or_app/test/visual_settings_copy_test.dart` (every field in `copyWith`, every clear flag read); `apps/or_app/test/widget_test.dart` "timeline selection supports Ctrl+D and zoom stays presentation-only" (Reset writes all eight `update*` flags, no mask, no key, blend `normal`); `apps/or_app/integration_test/core_bridge_test.dart` (a screen blend, an inverted ellipse, a key and a brightness grade cross a `withTransform` move); `crates/or_app_bridge/src/api/project_clip_settings.rs::visual_write_tests::{a_transform_only_update_keeps_the_mask_the_blend_and_the_key, a_stated_mask_a_blend_and_a_key_are_written, a_reset_clears_the_mask_the_blend_and_the_key} | unit + integration + journey |
