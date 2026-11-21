@@ -241,6 +241,12 @@ grow in Dart.
   untouched, in memory and in `editor-settings.json`. A class that declares a
   field its own `copyWith` does not state fails a source-scanning lane over
   `apps/or_app/lib`.
+- **AC12** A preference file that more than one surface writes carries each
+  change as a change, not as a copy: the Settings screen saving the Azure region
+  leaves the voice the voiceover dialog pinned in the same session, in memory
+  and in `narration-settings.json`. `NarrationSettingsStore` is the authority
+  (`load`, `update`, `lastKnown`), and the cloud-voice panel reports the one
+  field it owns rather than a whole settings value.
 
 ## Test mapping
 
@@ -258,6 +264,7 @@ grow in Dart.
 | AC9 | `apps/or_app/test/guided_steps_test.dart`; `scripts/ui_scenarios` guided journeys | widget + journey |
 | AC10 | Settings resources tests; `scripts/check-repo.sh` staging rules | widget + gate |
 | AC11 | `apps/or_app/test/editor_settings_test.dart::one store is the authority, so a later change keeps an earlier pin`, `::an update without a prior load reads the file first`; `apps/or_app/test/widget_test.dart::a guide toggle leaves the pinned encoder and the backend alone`; `apps/or_app/test/visual_settings_copy_test.dart::every copyWith states every field of its class` | widget |
+| AC12 | `apps/or_app/test/narration_settings_test.dart::an update keeps what another store wrote in between` (two stores over one file: the second pins a voice, the first saves a region, both survive); `apps/or_app/test/widget_test.dart::a region change keeps a voice chosen after the screen opened` (**proven red** by restoring the stale-copy save: `Expected: 'Mai' / Actual: ''`) | widget |
 | R21 | `crates/or_app_bridge/src/api/asset_library.rs::tests` (seven lanes), `apps/or_app/test/asset_catalog_panel_test.dart` (seven). **Proven red four ways**: the search ignoring its arguments (three lanes), a thrown read drawn as an empty catalogue, the licence badge saying the same word either way, and `parse_kind` ignoring its argument (two lanes) | unit + widget |
 | R23 | `crates/or_cli/tests/semantic_cli.rs::a_group_answers_to_the_folder_and_the_id_it_was_printed_with` adds a project through the display name, the folder and the id, then asserts an unknown name is refused WITH the list of groups that exist. **Proven red** by restoring the display-name-only match (`a group printed as "groups/geometry-series" must be usable as "groups/geometry-series"`) | CLI |
 | R22 | `crates/or_runtime/src/lib.rs::{the_machine_budgets_are_one_allowance_not_many, explicit_budgets_are_independent_of_the_machine}`, `crates/or_app_bridge/src/preview.rs::export_gate_tests::two_runtimes_share_one_memory_allowance_instead_of_one_each`. **Proven red twice**: `machine_budgets` returning a fresh set each call (`left: 0 right: 1024`, "a second handle must see the bytes the first one charged") and the original inline-limits constructor restored in `PreviewRuntime::with_export_gate` ("the second project must see the memory the first one is holding") | unit |

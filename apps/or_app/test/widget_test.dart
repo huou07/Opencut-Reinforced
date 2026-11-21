@@ -19,6 +19,7 @@ import 'package:or_app/main.dart';
 import 'package:or_app/screens/workspace_panel.dart';
 import 'package:or_app/shell/export_dialog_parts.dart';
 import 'package:or_app/production/editor_settings.dart';
+import 'package:or_app/production/narration_settings.dart';
 import 'package:or_app/shell/job_center.dart';
 import 'package:or_app/project/export_capability.dart';
 import 'package:or_app/project/export_profile.dart';
@@ -347,6 +348,70 @@ void main() {
     expect(find.text('core.health'), findsOneWidget);
     expect(find.text('core.capabilities'), findsOneWidget);
     expect(find.text('Hardcoded Flutter diagnostics'), findsNothing);
+  });
+
+  testWidgets('a region change keeps a voice chosen after the screen opened', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    // The panel asks the keychain whether a key is configured; an unmocked
+    // channel never answers, so the screen would never settle.
+    const channel = MethodChannel('or_narration');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async => null);
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+    // Fake async: an in-memory store, because a real file read in a
+    // `testWidgets` body never completes.
+    var stored = const NarrationSettings();
+    NarrationSettingsStore inMemory() => NarrationSettingsStore(
+      loader: () async => stored,
+      saver: (settings) async => stored = settings,
+    );
+    final screenStore = inMemory();
+    final voiceoverStore = inMemory();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SettingsScreen(
+            gateway: _FakeCoreGateway(),
+            project: null,
+            onCopyDescriptor: () {},
+            onOpenEditorPreview: () {},
+            initialSection: SettingsSection.general,
+            narrationSettingsStore: screenStore,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // The voiceover dialog pins a voice after this screen has already read the
+    // file, which is what happens when both surfaces are used in one session.
+    await voiceoverStore.update(
+      (current) => current.copyWith(voice: 'Mai', locale: 'vi_VN', rate: 195),
+    );
+
+    await tester.enterText(
+      find.byKey(const ValueKey('cloud-voice-azure-region')),
+      'southeastasia',
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('cloud-voice-azure-save-region')),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('cloud-voice-azure-save-region')),
+    );
+    await tester.pumpAndSettle();
+
+    final saved = await voiceoverStore.load();
+    expect(saved.azureRegion, 'southeastasia');
+    expect(saved.voice, 'Mai');
+    expect(saved.locale, 'vi_VN');
+    expect(saved.rate, 195);
   });
 
   testWidgets(

@@ -45,6 +45,7 @@ class SettingsScreen extends StatefulWidget {
     required this.onCopyDescriptor,
     required this.onOpenEditorPreview,
     this.editorSettingsStore,
+    this.narrationSettingsStore,
     this.initialSection = SettingsSection.appearance,
     this.onManageSpeechModels,
     this.assistant,
@@ -61,6 +62,12 @@ class SettingsScreen extends StatefulWidget {
   /// again; a private store per screen would put two copies of one file behind
   /// one window.
   final EditorSettingsStore? editorSettingsStore;
+
+  /// The window's one store for narration preferences.
+  ///
+  /// Injected so a test can point it at a directory it owns; the app leaves it
+  /// null and gets the store that reads the real file.
+  final NarrationSettingsStore? narrationSettingsStore;
   final VoidCallback onCopyDescriptor;
   final VoidCallback onOpenEditorPreview;
   final SettingsSection initialSection;
@@ -84,7 +91,8 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   SettingsSection _selected = SettingsSection.appearance;
   late Future<_Diagnostics> _diagnostics = _loadDiagnostics();
-  final NarrationSettingsStore _narrationStore = NarrationSettingsStore();
+  late final NarrationSettingsStore _narrationStore =
+      widget.narrationSettingsStore ?? NarrationSettingsStore();
   late final EditorSettingsStore _editorStore =
       widget.editorSettingsStore ?? EditorSettingsStore();
   NarrationSettings? _narration;
@@ -108,10 +116,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (mounted) setState(() => _narration = settings);
   }
 
-  Future<void> _saveNarration(NarrationSettings settings) async {
-    setState(() => _narration = settings);
+  /// Saves a change to the narration preferences, not a whole copy of them.
+  ///
+  /// The voiceover dialog and the installed agent tools write the same file, so
+  /// the value this screen read when it opened is not what the file holds now.
+  /// [NarrationSettingsStore.update] applies the change to the file's value.
+  Future<void> _saveNarration(
+    NarrationSettings Function(NarrationSettings current) change,
+  ) async {
+    setState(
+      () => _narration = change(_narration ?? const NarrationSettings()),
+    );
     try {
-      await _narrationStore.save(settings);
+      final saved = await _narrationStore.update(change);
+      if (mounted) setState(() => _narration = saved);
     } catch (_) {
       if (mounted) {
         OrSnackBar.show(context, 'The narration settings could not be saved.');
@@ -478,7 +496,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: OrSpacing.x2),
           CloudVoiceSettingsPanel(
             settings: narration ?? const NarrationSettings(),
-            onChanged: (settings) => unawaited(_saveNarration(settings)),
+            onAzureRegionChanged: (region) => unawaited(
+              _saveNarration((current) => current.copyWith(azureRegion: region)),
+            ),
           ),
         ],
       ),

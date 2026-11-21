@@ -201,12 +201,31 @@ class NarrationSettings {
 ///
 /// Writes are serialized so two quick changes cannot interleave, and a corrupt
 /// file falls back to the defaults rather than breaking the Audio tool.
+///
+/// Three surfaces write this file — the Settings screen, the voice management
+/// dialog and the voiceover dialog — and the installed agent tools read it, so
+/// a surface that saves the copy it read when it opened would put that copy
+/// back over anything written since. [update] is the write to use: it reads the
+/// file, applies the change and saves, which makes a change to one field a
+/// change to one field even when another writer got there first.
 class NarrationSettingsStore {
-  NarrationSettingsStore({Future<Directory> Function()? supportDirectory})
-    : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
+  /// [loader] and [saver] replace the file with an in-memory value. Widget tests
+  /// need that: a `testWidgets` body runs inside fake async, where a real file
+  /// read never completes, so the store must resolve on a microtask instead.
+  NarrationSettingsStore({
+    Future<Directory> Function()? supportDirectory,
+    this.loader,
+    this.saver,
+  }) : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
 
   final Future<Directory> Function() _supportDirectory;
+  final Future<NarrationSettings> Function()? loader;
+  final Future<void> Function(NarrationSettings settings)? saver;
   Future<void> _pending = Future<void>.value();
+  NarrationSettings? _lastKnown;
+
+  /// The value this store last read or wrote, or null before either.
+  NarrationSettings? get lastKnown => _lastKnown;
 
   Future<File> settingsFile() async {
     final support = await _supportDirectory();
@@ -216,10 +235,21 @@ class NarrationSettingsStore {
   }
 
   Future<NarrationSettings> load() async {
+    final read = loader;
+    if (read != null) {
+      try {
+        return _lastKnown = await read();
+      } catch (_) {
+        return const NarrationSettings();
+      }
+    }
     try {
       final file = await settingsFile();
-      if (!await file.exists()) return const NarrationSettings();
-      return NarrationSettings.fromJson(jsonDecode(await file.readAsString()));
+      final settings = await file.exists()
+          ? NarrationSettings.fromJson(jsonDecode(await file.readAsString()))
+          : const NarrationSettings();
+      _lastKnown = settings;
+      return settings;
     } catch (_) {
       // No platform support (a widget test) or a corrupt file: the caller gets
       // the product defaults instead of a broken Audio tool.
@@ -227,7 +257,27 @@ class NarrationSettingsStore {
     }
   }
 
+  /// Applies [change] to what the file holds now and saves the result.
+  ///
+  /// The value the caller read earlier is not the input: another surface, or an
+  /// installed agent tool, may have written the file since. The read is not
+  /// served from [lastKnown] for that reason — the three writers do not share
+  /// an instance, so the file is the only thing they agree on. Returns the
+  /// saved value so the caller can adopt it.
+  Future<NarrationSettings> update(
+    NarrationSettings Function(NarrationSettings current) change,
+  ) async {
+    final next = change(await load());
+    await save(next);
+    return next;
+  }
+
   Future<void> save(NarrationSettings settings) {
+    _lastKnown = settings;
+    final write0 = saver;
+    if (write0 != null) {
+      return _pending = write0(settings);
+    }
     final write = _pending.then((_) async {
       final file = await settingsFile();
       await file.parent.create(recursive: true);

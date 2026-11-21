@@ -124,6 +124,37 @@ void main() {
     expect(loaded.localCloneAcknowledged, isTrue);
   });
 
+  test('an update keeps what another store wrote in between', () async {
+    final directory = await Directory.systemTemp.createTemp('or-narration-');
+    addTearDown(() => directory.delete(recursive: true));
+    Future<Directory> support() async => directory;
+    // The Settings screen and the voiceover dialog are two stores over one
+    // file; neither sees the other's writes except through the file.
+    final settingsScreen = NarrationSettingsStore(supportDirectory: support);
+    final voiceover = NarrationSettingsStore(supportDirectory: support);
+
+    // The screen read the file when it opened, while it still had no voice.
+    final opening = await settingsScreen.load();
+    expect(opening.voice, isEmpty);
+
+    // The voiceover dialog then pins a voice, through an update.
+    await voiceover.update(
+      (current) => current.copyWith(voice: 'Mai', locale: 'vi_VN'),
+    );
+
+    // The screen saves the Azure region. It owns that one field, so the voice
+    // chosen since must survive.
+    final saved = await settingsScreen.update(
+      (current) => current.copyWith(azureRegion: 'southeastasia'),
+    );
+    expect(saved.voice, 'Mai');
+    expect(saved.locale, 'vi_VN');
+    expect(saved.azureRegion, 'southeastasia');
+    final reopened = await voiceover.load();
+    expect(reopened.voice, 'Mai');
+    expect(reopened.azureRegion, 'southeastasia');
+  });
+
   test('copyWith keeps every field it is not asked to change', () {
     const base = NarrationSettings(
       voice: 'Mai',

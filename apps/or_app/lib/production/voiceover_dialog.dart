@@ -428,14 +428,17 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
     // id it just handed back is the one the next launch must ask for. The
     // acknowledgement is not part of what enrolment learned, so it is carried
     // forward instead of being written as `true` here.
-    final saved = _saved.rememberEnrolment(
-      baseUrl: base,
-      voiceId: id,
-      voiceName: name,
-      referencePath: _localReferencePath,
+    // The change applies to what the file holds now, not to the copy this
+    // dialog read when it opened: the Settings screen writes the same file, so
+    // a voice pinned there since must not be replaced by this enrolment.
+    _saved = await _settings.update(
+      (current) => current.rememberEnrolment(
+        baseUrl: base,
+        voiceId: id,
+        voiceName: name,
+        referencePath: _localReferencePath,
+      ),
     );
-    _saved = saved;
-    await _settings.save(saved);
   }
 
   /// Speaks one local clip and returns its duration in milliseconds.
@@ -576,20 +579,21 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
   /// Built from the stored settings with copyWith so a field this dialog does
   /// not edit is carried forward instead of being rebuilt by hand (a
   /// hand-built instance is how the acknowledgement went missing once).
-  NarrationSettings _draftSettings({String? voice}) => _saved.copyWith(
-    voice: voice ?? _voice ?? _saved.voice,
-    locale: _localeOf(voice ?? _voice) ?? _saved.locale,
-    rate: _rate.round(),
-    gapMs: _gapMs.round(),
-    provider: _provider,
-    cloudVoiceId: _cloudVoiceId,
-    azureRegion: _azureRegion,
-    localBaseUrl: _localBaseUrl,
-    localVoiceId: _localVoiceId,
-    localVoiceName: _localVoiceName.text.trim(),
-    localReferencePath: _localReferencePath,
-    localCloneAcknowledged: _localCloneAcknowledged,
-  );
+  NarrationSettings _draftSettings({String? voice, NarrationSettings? base}) =>
+      (base ?? _saved).copyWith(
+        voice: voice ?? _voice ?? _saved.voice,
+        locale: _localeOf(voice ?? _voice) ?? _saved.locale,
+        rate: _rate.round(),
+        gapMs: _gapMs.round(),
+        provider: _provider,
+        cloudVoiceId: _cloudVoiceId,
+        azureRegion: _azureRegion,
+        localBaseUrl: _localBaseUrl,
+        localVoiceId: _localVoiceId,
+        localVoiceName: _localVoiceName.text.trim(),
+        localReferencePath: _localReferencePath,
+        localCloneAcknowledged: _localCloneAcknowledged,
+      );
 
   /// Opens the full voice surface, then adopts and persists its result.
   Future<void> _openVoiceSettings() async {
@@ -732,7 +736,9 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
     // The inline choices are the next run's defaults; a failed write is not a
     // reason to refuse the narration.
     try {
-      await _settings.save(_draftSettings(voice: voice));
+      await _settings.update(
+        (current) => _draftSettings(voice: voice, base: current),
+      );
     } catch (_) {
       // Persisting a preference is best-effort.
     }

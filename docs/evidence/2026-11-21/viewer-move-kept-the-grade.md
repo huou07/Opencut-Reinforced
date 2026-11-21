@@ -246,16 +246,59 @@ copying state), and reads only the value the copy builds.
 ### Measured after the fix
 
 - `flutter analyze --no-pub` → `No issues found! (ran in 2.3s)`.
-- `flutter test` in `apps/or_app` → `00:40 +851: All tests passed! EXIT=0`
-  (was `+847` before this increment, `+848` after the fader fix).
+- `flutter test` in `apps/or_app` → `00:42 +853: All tests passed! EXIT=0`
+  (was `+847` before this increment, `+848` after the fader fix, `+851` after
+  the editor-preference fix, `+853` after the narration one).
 - `cargo test -p or_app_bridge --lib` on Debian with a rebuilt
   `.cargo/config.toml` → `test result: ok. 211 passed; 0 failed; 13 ignored`.
 
+### The same shape, twice more: two stores over one file
+
+The narration preferences are written by three surfaces — the Settings screen,
+the voice management dialog and the voiceover dialog — and read by the installed
+agent tools. Each built its own `NarrationSettingsStore`, so each had its own
+`_pending` chain and its own idea of the file's contents; the doc comment's
+"writes are serialized so two quick changes cannot interleave" held per
+instance, which is the case that never happens. Saving the copy a surface read
+when it opened put that copy back over anything written since: pin a voice in
+the voiceover dialog, then save the Azure region in Settings, and the voice was
+gone.
+
+The store now has `lastKnown` and `update(change)`, and every writer uses it:
+`apps/or_app/lib/screens/settings_screen.dart` `_saveNarration` takes a change,
+`apps/or_app/lib/production/narration_settings_dialog.dart` `_save` applies its
+four fields to the file's value instead of `widget.initial`, and
+`apps/or_app/lib/production/voiceover_dialog.dart` uses `update` for both
+`rememberEnrolment` and the inline draft. The cloud-voice panel no longer reports
+a whole `NarrationSettings`: `onChanged` became
+`onAzureRegionChanged(String)`, so the one field it owns is the one field it
+states. `update` reads through the file rather than `lastKnown` precisely because
+the three writers do not share an instance.
+
+### Proven red
+
+| Lane | Interference | Failure |
+|---|---|---|
+| `apps/or_app/test/widget_test.dart::a region change keeps a voice chosen after the screen opened` | `_saveNarration` saving the copy the screen read at open | `Expected: 'Mai' / Actual: ''` |
+
+`apps/or_app/test/narration_settings_test.dart::an update keeps what another
+store wrote in between` is the same claim without a widget tree: two stores over
+one temporary directory, the second pins a voice, the first saves a region, and
+both fields survive the reopen.
+
+Two lessons from writing that lane. A `testWidgets` body runs inside fake async,
+so a real file read never completes — the first version of the lane hung until
+the harness killed it (`Shell subprocess crashed with SIGTERM (-15)`,
+`did not complete`). `EditorSettingsStore` already had `loader`/`saver` seams for
+exactly this reason, so `NarrationSettingsStore` gained the same two. And the
+panel's region field had to be `ensureVisible`d before the tap, otherwise the tap
+landed nowhere and the assertion failed with the region still empty — a failure
+that looks like the bug and is not.
+
 ### What this is not
 
-Not a redesign of the preference stores. `welcome.json`,
-`narration-settings.json` and the assistant settings each still have one writer,
-so they keep their plain `save`; `update` exists where more than one surface
-writes one file. The scanning lane does not check the Rust side, which carries
+Not a redesign of the preference stores. `welcome.json` and the assistant
+settings each still have one writer, so they keep their plain `save`; `update`
+exists where more than one surface writes one file. The scanning lane does not check the Rust side, which carries
 the same class of defect differently — there the guards are `update_*` flags and
 the lanes in `crates/or_app_bridge` already cover them.
