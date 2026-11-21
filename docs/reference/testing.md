@@ -1,6 +1,6 @@
 # Test Inventory and Strategy
 
-Last reviewed: 2026-11-21
+Last reviewed: 2026-11-22
 
 Scope: which layer proves which contract, and where the existing suites live.
 Phase-by-phase historical coverage records are in `docs/archive/legacy/TESTING.md`.
@@ -29,22 +29,55 @@ paths without a device run.
 - Focused first: `cargo test -p <crate>`; escalate to the workspace only when the
   change crosses crates.
 - Flutter: `cd apps/or_app && flutter analyze --no-pub && flutter test --no-pub`.
+- Flutter on the lab hosts needs its toolchain on `PATH`; neither has it in a
+  login shell. The commands that work, and the reason each part is there:
+
+  ```sh
+  # Debian: /home/huou07/or-mission
+  export PATH="$HOME/.cargo/bin:$HOME/or-build/flutter/bin:$PATH"
+  cd apps/or_app && flutter pub get && flutter analyze --no-pub && flutter test
+  ```
+
+  ```bat
+  :: Windows: C:\Users\hp\src\or-mission (cmd.exe, not bash)
+  set PATH=C:\Users\hp\AppData\Local\Programs\Python\Python312;C:\Users\hp\.cargo\bin;C:\orb\flutter\bin;C:\msys64\clang64\bin;C:\msys64\usr\bin;C:\orb\tmp\ffmpeg-8.1.3-install\bin;%PATH%
+  set FFMPEG_INSTALL_PREFIX=C:\orb\tmp\ffmpeg-8.1.3-install
+  set LIBCLANG_PATH=C:\msys64\clang64\bin\libclang.dll
+  cd apps\or_app && flutter pub get && flutter analyze --no-pub && flutter test
+  ```
+
+  Two traps: `flutter test` builds `or_app_bridge` through a native-asset hook
+  that shells out to `rustup`, so `~/.cargo/bin` must be on `PATH` or the run
+  dies with `Building native assets failed` and no test line (the hook's own log
+  says `RustBuilder: Ensuring 1.98.0 is installed` last). And `flutter pub get`
+  must have run on that host once, or `flutter analyze` reports tens of thousands
+  of missing-package errors that have nothing to do with the tree — Debian
+  reported `26342 issues found` with `Target of URI doesn't exist:
+  'package:integration_test/integration_test_driver.dart'` before this step.
 - UI behaviour: run the affected scenario with `scripts/or_ui.py`; add a scenario
   for a new journey.
 
 ## Why the Flutter count differs per host
 
-All three hosts discover the same 685 tests. What differs is how many of them
-skip, and the reason is host privilege, not lost assertions. Measured
-2026-11-15 by running the lane on each host and reading its own skip lines:
+All three hosts discover the same tests. What differs is how many of them skip,
+and the reason is host privilege, not lost assertions. Measured 2026-11-22 at
+`6c74204d` by running the lane on each host and reading its own skip lines:
 
 | Host | Discovered | Passed | Skipped | Why |
 |---|---|---|---|---|
-| macOS | 685 | 685 | 0 | — |
-| Debian | 685 | 680 | 5 | the macOS-only file picker and `say` tests |
-| Windows | 685 | 679 | 6 | those five, plus one that needs a privilege Windows withheld — Developer Mode is now present, so the symlink trio runs |
+| macOS | 854 | 854 | 0 | — |
+| Debian | 854 | 848 | 6 | `apps/or_app/test/voiceover_service_test.dart:99,131,140,164` and `project_file_picker_test.dart:61` run the macOS `say` and picker, and `workspace_panel_golden_test.dart:154` compares a golden it can only draw with the platform's own text rasterizer |
+| Windows | 854 | 847 | 7 | those six, plus `agent_workspace_test.dart:224`, whose subject is a POSIX launcher script |
 
-The five platform skips:
+The same table on 2026-11-15 read 685/685/0, 685/680/5 and 685/679/6. The suite
+grew by 169 lanes in a week, and the Windows skip went from six to seven when
+`agent_workspace_test.dart` gained its declared POSIX-launcher skip. Every other
+lane passes on all three hosts, including the symlink trio: Windows Developer
+Mode is present, so `source_path_test.dart:48,63` and `resource_center_test.dart`
+(whose skip is a runtime `markTestSkipped`, and so appears neither as a `Skip:`
+line nor in the runner's `~` count) all run.
+
+The declared skips, and the one reason a platform must be the one under test:
 
 | Test | Skipped unless |
 |---|---|
@@ -53,23 +86,27 @@ The five platform skips:
 | `apps/or_app/test/voiceover_service_test.dart:131` | same |
 | `apps/or_app/test/voiceover_service_test.dart:140` | same |
 | `apps/or_app/test/voiceover_service_test.dart:164` | same |
+| `apps/or_app/test/workspace_panel_golden_test.dart:154` | `Platform.isMacOS` (a golden drawn with another rasterizer is a different picture, not a different result) |
+| `apps/or_app/test/agent_workspace_test.dart:224` | not `Platform.isWindows` (the test writes and runs a POSIX launcher) |
+
+`apps/or_app/test/source_path_test.dart:48,63` skip conditionally on a probe, not
+on a platform: `_symlinkSkipReason` answers `A required privilege is not held by
+the client` when the platform will not create a symlink, which is how the same
+two lanes become visible on a Windows account without Developer Mode.
 
 The three that only a Windows account without Developer Mode or elevation skips
 are `apps/or_app/test/source_path_test.dart:48` and `:63` (declared through
 `_symlinkSkipReason`) and `apps/or_app/test/resource_center_test.dart:249`
 (a runtime `markTestSkipped`), all reporting
-`A required privilege is not held by the client`. They run on macOS and Debian.
+`A required privilege is not held by the client`. They are not in the table above
+because the current Windows host has Developer Mode, so all three run.
 
 Two different mechanisms, so two different reporting shapes: a declared `skip:`
-is counted by the runner as a passing test whose body never runs (`~5` on
-Debian), while a runtime `markTestSkipped` is not (`~8` on Windows, of which
-three are the symlink trio). That is why Debian shows `~5` and Windows `~8` for
-the same suite, and why the totals must not be compared across hosts as if one
-host's number covered another.
-
-`source_path_test.dart`'s symlink couple is therefore *conditionally* skipped,
-not always: on a Windows host with Developer Mode it runs, and the `~8` becomes
-`~6`.
+is counted by the runner as a passing test whose body never runs (Debian's `~6`),
+while a runtime `markTestSkipped` is not (Windows' `~7`). That is why the
+runner's two counts differ for the same suite, and why the totals must not be
+compared across hosts as if one host's number covered another — the passing count
+plus the declared skips is the number that matches.
 
 ### The Rust lane differs per host for a second, separate reason
 
@@ -80,9 +117,50 @@ each host and diffing the sets, not by comparing totals:
 
 | Host | Tests discovered | Passed | Ignored | Source files absent |
 |---|---|---|---|---|
-| macOS | 1 310 | 1 275 | 35 | — |
-| Debian | 1 309 | 1 274 | 35 | 1 Debian-only descriptor test; 2 macOS-only socket-path tests |
-| Windows | 1 289 | 1 254 | 35 | 23 Unix-only tests, 2 Windows-only tests |
+| macOS | 1 694 | 1 655 | 39 | — |
+| Debian | 1 693 | 1 654 | 39 | 1 Debian-only descriptor test; 2 macOS-only socket-path tests |
+| Windows | 1 672 | 1 633 | 39 | 23 Unix-only tests, 2 Windows-only tests |
+
+Re-taken 2026-11-22 at `6c74204d` by passing every `test result:` line through
+the same sum, per host: 69 result lines on each, `failed 0` on each, `ignored 39`
+on each. The 2026-11-16 table read 1 310/1 275/35, 1 309/1 274/35 and
+1 289/1 254/35; the suite grew by 384 and the diff between hosts is unchanged
+(21 fewer on Windows, 22 fewer on Debian — the same `#[cfg]` sets).
+
+`cargo test --workspace` needs one environment variable on macOS and one on each
+remote, or the run dies before a single test:
+
+```sh
+# macOS: the app bridge links FFmpeg from a cache, not from /usr/local
+export DYLD_FALLBACK_LIBRARY_PATH="$HOME/Library/Caches/OpencutReinforced/ffmpeg-8.1.3-macos-image-support/ffmpeg-install/lib"
+# Debian: same idea, the host's own FFmpeg prefix
+export LD_LIBRARY_PATH="$HOME/or-build/ffmpeg-8.1.3-install/lib"
+```
+
+Without it the failure is `error while loading shared libraries:
+libavutil.so.60: cannot open shared object file` (Debian, exit status 127) or
+`dyld[…]: Library not loaded: @rpath/libavutil.60.dylib` → `signal: 6, SIGABRT`
+on macOS. And the prefix `.cargo/config.toml` names must be the one that exists
+on that host: a config copied from another machine carries
+`FFMPEG_DIR = { …, force = true }` and `force` wins over the environment, so the
+build links against a path that is not there. That is a host-configuration
+defect, not a code one — it presented as seven failing bridge lanes
+(`api::motion_library::tests::*` with `MOTION_ENCODER_UNAVAILABLE The software
+encoder is unavailable: Invalid argument`, and
+`preview::desktop::*` with `no usable H.264 encoder for this export`), all of
+which pass once the prefix is right.
+
+The Flutter lane of the same revision, per host, for the same reason — the
+mechanism is different (declared `skip:` and `markTestSkipped`) but the rule is
+identical, so the two tables are read the same way (854 discovered on each host;
+the runner's `~6`/`~7` counts the declared skips only, so the passing column is
+what adds up):
+
+| Host | Flutter tests discovered | Passed | Skipped |
+|---|---|---|---|
+| macOS | 854 | 854 | 0 |
+| Debian | 854 | 848 | 6 |
+| Windows | 854 | 847 | 7 |
 
 Measured at `02840f67` on all three hosts by reading each run's own `test result:`
 lines (not by trusting one host's total), after the loudness round added 9 lanes and
