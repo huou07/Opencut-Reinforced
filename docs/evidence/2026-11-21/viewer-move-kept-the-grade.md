@@ -318,6 +318,45 @@ harness path pinned elsewhere` fail with `Expected: '/opt/dsh/bin/dsh' /
 Actual: ''` and the reason line "the harness the runtime panel pinned must
 survive".
 
+### A sixth time, where the surface was right and the callback carried a value
+
+`editor-settings.json` has three writers in one window: the editor shell, the
+Settings screen and the Performance panel inside it. After the fifth fix all
+three named changes, but the panel's callback still took an `EditorSettings`:
+
+```dart
+final ValueChanged<EditorSettings> onSettingsChanged;   // performance_panel.dart:30
+...
+_save(settings.copyWith(graphicsBackend: value), backend: value);  // :439
+```
+
+`settings` is `widget.settings`, which the Settings screen hands over as
+`_editorSettings` — the copy it read when it opened. The panel merged into that
+copy, and the callback then sent the whole value, so a backend choice wrote back
+the encoder as it had been at open time. The screenshot looked right because the
+panel redrew from the value it had just sent.
+
+The panel now takes `ValueChanged<EditorSettingsChange>`
+(`EditorSettings Function(EditorSettings current)`, declared next to
+`EditorSettings`), `_save` receives a change, and every call site states one
+field: the backend dropdown, the encoder dropdown, Reset, and the
+post-frame fingerprint write. `SettingsScreen._saveEditor` takes a change too
+and goes through `EditorSettingsStore.update`, so the file's value — not the
+screen's copy — is what a change is applied to.
+
+**Proven red twice**, both `Expected: 'h264_vaapi' / Actual: <null>` with the
+reason "the encoder the performance panel pinned must survive":
+
+| Lane | What was restored |
+|---|---|
+| `widget_test.dart::a guide switch keeps a preference the editor pinned` | `SettingsScreen._saveEditor` saving `change(_editorSettings)` instead of `_editorStore.update(change)` |
+| `widget_test.dart::the performance panel keeps a preference the editor pinned` | the panel's `_save(settings.copyWith(graphicsBackend: value))` call site |
+
+Measured after the fix: `flutter analyze --no-pub` → `No issues found!`;
+`flutter test` → `00:42 +856: All tests passed!`; `OR_SKIP_ANDROID=1
+./scripts/check-repo.sh` → `Repository hygiene checks passed (1429 tracked
+files; …)`.
+
 ### What this is not
 
 Not a redesign of the preference stores. `welcome.json` still has one writer, so

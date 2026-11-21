@@ -137,10 +137,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _saveEditor(EditorSettings next) async {
-    setState(() => _editorSettings = next);
+  /// Applies a change to the editor preferences, not a whole copy of them.
+  ///
+  /// The editor and the Performance panel write the same file, so the value
+  /// this screen read when it opened is not what the file holds now.
+  /// [EditorSettingsStore.update] applies the change to the file's value.
+  Future<void> _saveEditor(EditorSettingsChange change) async {
+    setState(() => _editorSettings = change(_editorSettings));
     try {
-      await _editorStore.save(next);
+      final saved = await _editorStore.update(change);
+      if (mounted) setState(() => _editorSettings = saved);
     } catch (_) {
       if (mounted) {
         OrSnackBar.show(context, 'The editor preference could not be saved.');
@@ -149,7 +155,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _setShowInspector(bool show) =>
-      _saveEditor(_editorSettings.copyWith(showInspector: show));
+      _saveEditor((current) => current.copyWith(showInspector: show));
 
   /// The voice surface is app-level, so it is reachable without an open
   /// project; the same file is what `tools/voiceover.mjs` follows.
@@ -528,7 +534,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               value: _editorSettings.simpleMode,
               onChanged: (value) => unawaited(
-                _saveEditor(_editorSettings.copyWith(simpleMode: value)),
+                _saveEditor((current) => current.copyWith(simpleMode: value)),
               ),
             ),
           ),
@@ -546,7 +552,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onChanged: _editorSettings.simpleMode
                   ? (value) => unawaited(
                       _saveEditor(
-                        _editorSettings.copyWith(tipsDismissed: !value),
+                        (current) => current.copyWith(tipsDismissed: !value),
                       ),
                     )
                   : null,
@@ -564,7 +570,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               value: _editorSettings.showGuides,
               onChanged: (value) => unawaited(
-                _saveEditor(_editorSettings.copyWith(showGuides: value)),
+                _saveEditor((current) => current.copyWith(showGuides: value)),
               ),
             ),
           ),

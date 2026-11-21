@@ -28,7 +28,13 @@ class PerformancePanel extends StatefulWidget {
 
   final CoreGateway gateway;
   final EditorSettings settings;
-  final ValueChanged<EditorSettings> onSettingsChanged;
+
+  /// Applies a change to the file's value, not a whole copy of it.
+  ///
+  /// The settings this panel draws came from a read that may be older than the
+  /// file — Settings and the editor write the same preferences — so the panel
+  /// names the one field a person changed and lets the store merge it.
+  final ValueChanged<EditorSettingsChange> onSettingsChanged;
 
   @override
   State<PerformancePanel> createState() => _PerformancePanelState();
@@ -70,8 +76,9 @@ class _PerformancePanelState extends State<PerformancePanel> {
 
   /// Saves first and resolves the plan from the value that was saved, so the
   /// panel never shows a plan for an override another screen already replaced.
-  void _save(EditorSettings next, {String? backend}) {
-    widget.onSettingsChanged(next);
+  void _save(EditorSettingsChange change, {String? backend}) {
+    final next = change(widget.settings);
+    widget.onSettingsChanged(change);
     if (backend != null) {
       // Stored for the next start: the render device is opened once per
       // process, so the panel does not claim a live switch.
@@ -117,7 +124,7 @@ class _PerformancePanelState extends State<PerformancePanel> {
         });
       }
       widget.onSettingsChanged(
-        settings.copyWith(
+        (current) => current.copyWith(
           hardwareFingerprint: fingerprint,
           hardwareCheckedAt: DateTime.now().toUtc(),
         ),
@@ -398,7 +405,7 @@ class _PerformancePanelState extends State<PerformancePanel> {
             key: const ValueKey('performance-reset'),
             onPressed: overridden
                 ? () => _save(
-                    settings
+                    (current) => current
                         .withPreferredH264Encoder(null)
                         .copyWith(graphicsBackend: 'auto'),
                     backend: 'auto',
@@ -436,7 +443,10 @@ class _PerformancePanelState extends State<PerformancePanel> {
           underline: const SizedBox.shrink(),
           onChanged: (value) {
             if (value == null || value == current) return;
-            _save(settings.copyWith(graphicsBackend: value), backend: value);
+            _save(
+              (current) => current.copyWith(graphicsBackend: value),
+              backend: value,
+            );
           },
           items: [
             for (final backend in options)
@@ -560,7 +570,8 @@ class _PerformancePanelState extends State<PerformancePanel> {
                 ),
               ),
           ],
-          onChanged: (value) => _save(settings.withPreferredH264Encoder(value)),
+          onChanged: (value) =>
+              _save((current) => current.withPreferredH264Encoder(value)),
         ),
         Text(
           'A named encoder that cannot open here falls back and says why.',

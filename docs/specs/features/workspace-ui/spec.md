@@ -252,6 +252,14 @@ grow in Dart.
   panel, which pins a harness path. A dialog that changes the workspace mode
   leaves the pinned harness path, the model and the reasoning effort as the file
   holds them, in memory and in `assistant/settings.v1.json`.
+- **AC14** `editor-settings.json` has three writers in one window — the editor
+  shell, the Settings screen and the Performance panel — and each one names a
+  change rather than a whole value: choosing a graphics backend in the panel
+  leaves the H.264 encoder pinned elsewhere, and a guide switch leaves both, in
+  memory and in the file. The panel's callback therefore takes an
+  `EditorSettingsChange` (`EditorSettings Function(EditorSettings current)`),
+  not an `EditorSettings`, because a panel that sends the value it was drawn
+  from can only send a copy older than the file.
 
 ## Test mapping
 
@@ -270,6 +278,7 @@ grow in Dart.
 | AC10 | Settings resources tests; `scripts/check-repo.sh` staging rules | widget + gate |
 | AC11 | `apps/or_app/test/editor_settings_test.dart::one store is the authority, so a later change keeps an earlier pin`, `::an update without a prior load reads the file first`; `apps/or_app/test/widget_test.dart::a guide toggle leaves the pinned encoder and the backend alone`; `apps/or_app/test/visual_settings_copy_test.dart::every copyWith states every field of its class` | widget |
 | AC12 | `apps/or_app/test/narration_settings_test.dart::an update keeps what another store wrote in between` (two stores over one file: the second pins a voice, the first saves a region, both survive); `apps/or_app/test/widget_test.dart::a region change keeps a voice chosen after the screen opened` (**proven red** by restoring the stale-copy save: `Expected: 'Mai' / Actual: ''`) | widget |
+| AC14 | `apps/or_app/test/widget_test.dart::{a guide switch keeps a preference the editor pinned, the performance panel keeps a preference the editor pinned}` (one store over one file: the editor pins an encoder after Settings has read, then a guide switch and a backend choice must each leave it). **Proven red twice**: the stale-copy save restored in `SettingsScreen._saveEditor` (`Expected: 'h264_vaapi' / Actual: <null>`) and the panel's own `settings.copyWith(…)` restored (`Expected: 'h264_vaapi' / Actual: <null>`) | widget |
 | AC13 | `apps/or_app/test/assistant_workspace_test.dart::a settings change keeps a harness path pinned elsewhere` (the runtime panel's store pins a path, the controller then changes the workspace mode, both survive and the controller adopts the stored value). **Proven red** by restoring the cached-copy save: `Expected: '/opt/dsh/bin/dsh' / Actual: ''` | widget |
 | R21 | `crates/or_app_bridge/src/api/asset_library.rs::tests` (seven lanes), `apps/or_app/test/asset_catalog_panel_test.dart` (seven). **Proven red four ways**: the search ignoring its arguments (three lanes), a thrown read drawn as an empty catalogue, the licence badge saying the same word either way, and `parse_kind` ignoring its argument (two lanes) | unit + widget |
 | R23 | `crates/or_cli/tests/semantic_cli.rs::a_group_answers_to_the_folder_and_the_id_it_was_printed_with` adds a project through the display name, the folder and the id, then asserts an unknown name is refused WITH the list of groups that exist. **Proven red** by restoring the display-name-only match (`a group printed as "groups/geometry-series" must be usable as "groups/geometry-series"`) | CLI |

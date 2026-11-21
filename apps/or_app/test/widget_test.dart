@@ -414,6 +414,124 @@ void main() {
     expect(saved.rate, 195);
   });
 
+  testWidgets('a guide switch keeps a preference the editor pinned', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    // The editor and this screen share one store; a `testWidgets` body runs in
+    // fake async, so it is an in-memory one.
+    // The general section asks the keychain whether a key is configured; an
+    // unmocked channel never answers, so the screen would never settle.
+    const channel = MethodChannel('or_narration');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async => null);
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+    var stored = const EditorSettings();
+    final store = EditorSettingsStore(
+      loader: () async => stored,
+      saver: (settings) async => stored = settings,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SettingsScreen(
+            gateway: _FakeCoreGateway(),
+            project: null,
+            onCopyDescriptor: () {},
+            onOpenEditorPreview: () {},
+            initialSection: SettingsSection.general,
+            editorSettingsStore: store,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // The editor pins an encoder after this screen has read the file, which is
+    // what happens when both surfaces are used in one session.
+    await store.update(
+      (current) => current.copyWith(
+        preferredH264Encoder: 'h264_vaapi',
+        graphicsBackend: 'vulkan',
+      ),
+    );
+
+    final guides = find.byKey(const ValueKey('settings-composition-guides'));
+    await tester.ensureVisible(guides);
+    await tester.tap(guides);
+    await tester.pumpAndSettle();
+
+    final saved = await store.load();
+    expect(saved.showGuides, isTrue);
+    expect(
+      saved.preferredH264Encoder,
+      'h264_vaapi',
+      reason: 'the encoder the performance panel pinned must survive',
+    );
+    expect(saved.graphicsBackend, 'vulkan');
+  });
+
+  testWidgets('the performance panel keeps a preference the editor pinned', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    const channel = MethodChannel('or_narration');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async => null);
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+    // One window owns one store, and the shell hands the same instance to
+    // Settings and to the editor, so this lane does too.
+    var stored = const EditorSettings();
+    final store = EditorSettingsStore(
+      loader: () async => stored,
+      saver: (settings) async => stored = settings,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SettingsScreen(
+            gateway: _FakeCoreGateway(),
+            project: null,
+            onCopyDescriptor: () {},
+            onOpenEditorPreview: () {},
+            initialSection: SettingsSection.performance,
+            editorSettingsStore: store,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // The editor pins the encoder after this screen has already read the file.
+    await store.update(
+      (current) => current.copyWith(preferredH264Encoder: 'h264_vaapi'),
+    );
+
+    final backend = find.byKey(const ValueKey('performance-backend'));
+    await tester.ensureVisible(backend);
+    await tester.pumpAndSettle();
+    await tester.tap(backend);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Metal only').last);
+    await tester.pumpAndSettle();
+
+    final saved = await store.load();
+    expect(saved.graphicsBackend, 'metal');
+    expect(
+      saved.preferredH264Encoder,
+      'h264_vaapi',
+      reason: 'the encoder the panel pinned must survive a backend change',
+    );
+  });
+
   testWidgets(
     'settings shows local CLI details only when a descriptor exists',
     (tester) async {

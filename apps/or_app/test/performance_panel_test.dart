@@ -27,9 +27,9 @@ void main() {
               child: PerformancePanel(
                 gateway: gateway,
                 settings: settings,
-                onSettingsChanged: (next) {
+                onSettingsChanged: (change) {
                   saves += 1;
-                  setHostState(() => settings = next);
+                  setHostState(() => settings = change(settings));
                 },
               ),
             ),

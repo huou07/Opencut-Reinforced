@@ -3,6 +3,14 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+/// A change to the editor preferences, applied to the value the file holds.
+///
+/// Surfaces pass a change rather than a whole value: Settings, the Performance
+/// panel and the editor's own switches all write one file, so a surface that
+/// sent the copy it read when it opened would erase whatever another surface
+/// wrote in between. See [EditorSettingsStore.update].
+typedef EditorSettingsChange = EditorSettings Function(EditorSettings current);
+
 /// Presentation preferences for the editor shell.
 ///
 /// These are not project state: hiding a control never changes an edit, and the
@@ -195,9 +203,7 @@ class EditorSettingsStore {
   /// surfaces write this file, so a caller that merged into a copy it read
   /// earlier would overwrite whatever another surface wrote in between. The
   /// change sees the freshest value this store knows and never a partial one.
-  Future<EditorSettings> update(
-    EditorSettings Function(EditorSettings current) change,
-  ) async {
+  Future<EditorSettings> update(EditorSettingsChange change) async {
     final current = _lastKnown ?? await load();
     final next = change(current);
     await save(next);
