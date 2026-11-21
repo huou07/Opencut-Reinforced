@@ -9865,8 +9865,19 @@ fn run_session(args: &[OsString], json: bool) -> Result<CommandOutput, CliError>
             let descriptor_path = options.optional_path("--descriptor");
             let session = ProjectFileSession::open(project_path)
                 .map_err(|error| CliError::file(error, json))?;
-            let server = LocalIpcServer::start(session, descriptor_path.as_deref())
-                .map_err(|error| CliError::ipc(error, json))?;
+            // The handlers the app attaches, so a headless session can EXPORT and
+            // MATERIALISE as well as edit. Without them every `export start
+            // --attach` answered EXPORT_RUNTIME_UNAVAILABLE, which made the
+            // mission's "preview one project while another exports" step
+            // impossible for an agent working over IPC.
+            let (export_handler, motion_handler) = or_app_bridge::host_handlers();
+            let server = LocalIpcServer::start_with_handlers(
+                session,
+                descriptor_path.as_deref(),
+                Some(export_handler),
+                Some(motion_handler),
+            )
+            .map_err(|error| CliError::ipc(error, json))?;
             let descriptor = server.descriptor();
             let descriptor_path = server.descriptor_path().to_string_lossy();
             let startup = if json {

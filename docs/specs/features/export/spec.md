@@ -363,6 +363,7 @@ rendering.
 | R27 | `crates/or_core/src/application/tests/plan.rs` (fourteen lanes: a frame names only the clips that reach it, the segments cover every frame exactly once, a hidden track is dead and says so, an audio track is dead for its own reason, a change dirties only the frames it can reach, an unchanged project dirties nothing, a project without a frame rate or without content cannot be planned, a frame time comes from the plan's own rate, a plan round-trips through JSON, the frames a clip touches, and more), `crates/or_cli/tests/commands.rs::the_plan_verb_names_the_clip_a_frame_draws_and_what_draws_nothing` (builds a text-clip project through the verbs, asks about frame 30 and about the gap, hides the track and reads the reason, refuses `--at 999`). **Proven red three ways**: dead clips planned into frames (`a dead clip must not be planned into a frame`), every frame dirty when nothing changed (`assertion failed: plan.dirty_frames(&again).is_empty()`), and the past-the-end refusal removed (the CLI lane fails on the complaint text) | unit, cli |
 | R28 | `crates/or_core/src/application/tests/plan.rs::a_grade_change_dirties_the_frames_that_clip_covers` (grades one of two clips, requires the plan digest to move and the dirty list to be confined to the graded clip's frames; **proven red** by emptying the per-clip digest — `a grade must change the plan, or nothing downstream can see it`), `crates/or_cli/tests/commands.rs::the_plan_verb_names_the_clip_a_frame_draws_and_what_draws_nothing` (the `--save`/`--since` half: an unchanged project redoes nothing, a graded clip redoes only frames inside `120..180`). Measured on the ten-minute fixture: one grade answers 317 of 18 000 frames (1.8 %), untouched 0 | unit, cli |
 | R29 | `crates/or_media/tests/sequence_frame_reuse.rs` — `a_reused_frame_is_the_pixels_it_was_instead_of_a_new_render` (**proven red** by forcing alpha to 255: `a reused frame must carry the alpha it was given, not an opaque copy`), `a_sequence_reports_the_frames_it_holds_by_plan_index` (**proven red twice**: a one-based leak → `left: [1] right: [0]`, and `covers` loosened to `len() >= count` → `a folder holding MORE frames than asked for is from a longer version`), `a_file_that_is_not_png_is_refused…`, `a_reused_frame_of_the_wrong_size_is_refused…`, `a_folder_that_is_not_there_explains_itself…`, `a_stray_entry_is_named_rather_than_ignored` | unit |
+| R31 | `crates/or_ipc/tests/live_host.rs::a_host_without_handlers_names_the_missing_runtime_instead_of_failing_silently` holds the refusal code; the product-level proof is a real `or session serve` + `or export start --attach` writing a 2 660 469-byte FFV1 file of 180 frames | IPC host, CLI |
 | R30 | `crates/or_media/tests/sequence_frame_reuse.rs` (6 lanes: pixel fidelity **proven red** by forcing alpha to 255, and the inspector's zero-based index and "nothing else" rule **proven red twice**) and `crates/or_app_bridge/src/preview.rs::mod sequence_reuse_tests` (7 lanes: the partial case asserts exactly `[0, 1]` — **proven red** by copying every frame; the shape refusal **proven red** by skipping the check; and `an_export_copies_the_frames_it_does_not_need_to_render` **proven red** by emptying the copy loop) | integration |
 | AC9 | `crates/or_render/tests/preview_export_parity.rs::preview_rgba_and_export_nv12_agree_on_one_composition` | integration |
 | AC10 | `crates/or_media/src/encoder.rs` prep-pipeline tests; decoded-hash tables in [2026-11-11-webm-writer.md](../../../reference/performance/2026-11-11-webm-writer.md) | unit + measurement |
@@ -409,7 +410,15 @@ rendering.
   folder MUST be reported as such rather than as an empty one — "I could not look"
   and "there was nothing to find" lead a caller to opposite decisions.
 
-- **R30** A sequence export MAY copy frames from a previous delivery when the
+- **R31** A host that can receive an export request MUST answer it: an IPC host
+  attached to a project MUST carry the export and motion-materialisation runtimes the
+  app carries; a host started WITHOUT them MUST refuse with a stable code
+  (`EXPORT_RUNTIME_UNAVAILABLE`) so a caller can tell "this host cannot export" from
+  "this export failed". An agent that can edit a project over IPC and cannot deliver it
+  has half a tool. The runtimes MUST be the app's own — a second pipeline in the CLI is
+  two answers to one question, and the two would drift.
+
+**R30** A sequence export MAY copy frames from a previous delivery when the
   caller names one, and MUST only copy frames the render plan says this revision
   did not change. A copied frame MUST be reproduced as PIXELS (decoded and
   re-encoded), never as bytes, and a frame that is not 8-bit RGBA MUST be refused.

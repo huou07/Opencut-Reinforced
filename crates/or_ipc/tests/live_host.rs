@@ -757,3 +757,42 @@ fn a_motion_render_does_not_block_queries() {
     assert!(matches!(response, ApplicationSuccess::MotionMaterialize(_)));
     query.join().unwrap();
 }
+
+/// A host that was given no export handler SAYS SO, with a stable code.
+///
+/// This is the answer a headless `or session serve` used to give every agent: it
+/// could edit a project and could not deliver it, because the server constructor
+/// attached no handlers at all. The code is the contract — a caller has to be able
+/// to tell "this host cannot export" from "this export failed".
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[test]
+fn a_host_without_handlers_names_the_missing_runtime_instead_of_failing_silently() {
+    let directory = TestDirectory::new();
+    let session = ProjectFileSession::create_new(directory.project_path(), "A").unwrap();
+    let host = LiveProjectHost::in_process_with_runtimes(session, None, None, None);
+    let described = host.describe().unwrap();
+    let request = ExportRequest::Start {
+        project_id: described.summary.project_id,
+        project_instance_id: described.summary.project_instance_id,
+        expected_project_revision: described.summary.project_revision,
+        destination: directory
+            .0
+            .join("output.mkv")
+            .to_string_lossy()
+            .into_owned(),
+        profile: or_core::ExportProfile::MatroskaFfv1PcmS16le,
+        quality: or_core::ExportQuality::Quality,
+        short_side: None,
+        performance: or_core::ExportPerformance::default(),
+        transparent_background: None,
+        reuse_from: None,
+    };
+    let ApplicationResponse::Export(answer) = host
+        .handle_application_request(ApplicationRequest::Export(request))
+        .unwrap()
+    else {
+        panic!("expected an export response");
+    };
+    assert!(!answer.succeeded);
+    assert_eq!(answer.error_code, "EXPORT_RUNTIME_UNAVAILABLE");
+}

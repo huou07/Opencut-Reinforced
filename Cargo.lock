@@ -1939,6 +1939,7 @@ dependencies = [
 name = "or_cli"
 version = "0.1.31"
 dependencies = [
+ "or_app_bridge",
  "or_core",
  "or_ipc",
  "or_motion",

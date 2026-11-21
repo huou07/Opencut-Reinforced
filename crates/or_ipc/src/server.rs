@@ -120,6 +120,26 @@ impl LocalIpcServer {
         )
     }
 
+    /// Starts IPC with the runtimes a real host attaches.
+    ///
+    /// Export and motion materialisation are HANDLERS, not protocol, so a host
+    /// started without them answers `EXPORT_RUNTIME_UNAVAILABLE` — which is what a
+    /// headless `or session serve` did before this existed, meaning an agent over
+    /// IPC could edit a project and could not deliver it. The same handlers the app
+    /// attaches are passed here, so there is one export pipeline rather than a
+    /// second one grown inside the CLI.
+    pub fn start_with_handlers(
+        session: ProjectFileSession,
+        descriptor_path: Option<&Path>,
+        export_handler: Option<Arc<dyn crate::ExportRequestHandler>>,
+        motion_handler: Option<Arc<dyn crate::MotionMaterializeHandler>>,
+    ) -> Result<Self, IpcProtocolError> {
+        Self::start_shared(
+            shared_host_state(session, export_handler, motion_handler, None),
+            descriptor_path,
+        )
+    }
+
     pub(crate) fn start_shared(
         shared: Arc<Mutex<LiveProjectHostState>>,
         descriptor_path: Option<&Path>,

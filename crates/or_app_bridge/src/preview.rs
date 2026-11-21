@@ -12384,6 +12384,22 @@ mod desktop {
 
 pub(crate) use desktop::PreviewRuntime;
 
+/// Builds the export and motion handlers a real host attaches.
+///
+/// A headless host (`or session serve`) needs the same runtimes the app has, or an
+/// agent over IPC can edit a project and cannot deliver it. The runtime is returned
+/// as a trait PAIR rather than as its concrete type so the caller cannot reach into
+/// it: a host needs to handle requests through it, not to drive its engine.
+pub fn host_handlers() -> (
+    std::sync::Arc<dyn or_ipc::ExportRequestHandler>,
+    std::sync::Arc<dyn or_ipc::MotionMaterializeHandler>,
+) {
+    let runtime = std::sync::Arc::new(PreviewRuntime::new());
+    let export: std::sync::Arc<dyn or_ipc::ExportRequestHandler> = runtime.clone();
+    let motion: std::sync::Arc<dyn or_ipc::MotionMaterializeHandler> = runtime;
+    (export, motion)
+}
+
 #[cfg(test)]
 mod text_scissor_tests {
     use super::desktop::{TextClip, text_scissor};
