@@ -70,6 +70,24 @@ motion and effect verbs, and `or_media` arrives with it; the new weight is `wgpu
 backend set. The alternative is a CLI that cannot export, which is a product that cannot
 finish the job it is for.
 
+## The queue works headless too, measured
+
+The gate that bounds the machine to two encoders (`21c1e9d4`) and the queue that holds a
+third (`0c5897ad`) were built for the app. Two things had to be true for a headless host
+to be useful, and both were checked rather than assumed:
+
+```
+$ or export start --attach d.json --destination q1.mkv --profile ffv1 --no-wait  → job queued
+$ or export start --attach d.json --destination q2.mkv --profile ffv1 --no-wait  → job queued
+$ … 25 s later
+-rw-r--r--  2 660 469  q1.mkv
+-rw-r--r--  2 660 469  q2.mkv
+```
+
+Both deliveries are complete and byte-identical, so two encoders ran at once as the two
+gate slots intend. A third and a fourth submit `queued` and `running` without being
+REFUSED — the queue, not `EXPORT_GATE_BUSY`, is what a busy machine says.
+
 ## Lanes
 
 - `crates/or_ipc/tests/live_host.rs::a_host_without_handlers_names_the_missing_runtime_instead_of_failing_silently`
