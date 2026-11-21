@@ -844,6 +844,15 @@ CLI without a second code path.
   than drawing it. An entry with no field of its own (a transition) writes
   nothing and says so, rather than filling whichever field came first.
 
+- **AC27** Every effect a clip can be given, a track can be given, and through
+  the same words. The track's CLI surface read four effect flags where the
+  clip's read twenty, so a grade the inspector offered on a track had no way in
+  from a terminal; the two readers now share one ladder
+  (`apply_effect_flags`), which also gives the track `--bypass KIND`. Naming
+  one effect never resets the effects beside it, a switch beside a grade does
+  not reset the stack, and `--clear-effects` has the same position in the read
+  order on both surfaces.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -856,6 +865,7 @@ CLI without a second code path.
 | AC5 | `crates/or_core/src/timeline.rs::animation_validation_rejects_unsorted_out_of_range_and_oversized_tracks` | unit |
 | AC6 | `scripts/ui_scenarios/keyframes.json` (presets verified 2026-11-07 at `37f39a67`); `crates/or_core/src/application/tests` animation command tests | journey + unit |
 | AC7 | `scripts/ui_scenarios/keyframes.json` stagger path | journey |
+| AC27 | `crates/or_cli/tests/semantic_cli.rs::a_track_takes_every_effect_a_clip_takes_and_every_flag_keeps_the_others` (four effects no track flag could reach, a bypass beside a switch, and the clearing rule read on both surfaces; proven red against the four-flag ladder with `unknown option: --vignette`) | unit |
 | AC26 | `apps/or_app/test/inspector_effect_units_test.dart` (every arm of `effectFieldText` held to its field's own read-back factor against the catalogue's real defaults, both defects proven red: the ÷100 radius arms and the ×10 basis-point arms); `apps/or_app/test/inspector_field_registry_test.dart` (every field the panel reads is registered) | unit |
 | AC25 | `crates/or_render/src/lib.rs::tests::the_stretched_blur_matches_a_direct_sum_at_every_boundary` (five radii × four widths straddling the short-line switch, against a direct sum), `::the_sliding_window_blur_equals_a_direct_sum_over_the_same_window` (the original guard); `crates/or_render/tests/blur_cost.rs::where_a_blur_spends_its_time` (the measurement that names the number) | unit + measurement |
 | AC24 | `apps/or_app/test/widget_test.dart` "the volume slider leaves the stage rack where it was" (a clip preloaded with an EQ, a compressor, a voice setting, a room, doubled voices and a shift; the fader moves and every stage survives, and the write states no EQ and no compressor); `apps/or_app/integration_test/core_bridge_test.dart` "Rust project bridge saves and reopens audio clip settings" (a room and a shift set, then a fader move, then the saved file reopened: all three are there) | unit + integration |

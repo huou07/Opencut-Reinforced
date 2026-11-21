@@ -1,11 +1,11 @@
 use or_core::{
     ApplicationRequest, ApplicationResponse, CURRENT_PROJECT_SCHEMA_VERSION, ClipId, ClipSettings,
-    CommandEnvelope, JobId, JobState, KeyframeEasing, MarkerId, MediaId, MotionMaterializeRequest,
-    MotionMaterializeResponse, ProjectDocument, ProjectFileSession, ProjectRevision,
-    ProjectSession, QueryResult, RationalTime, SequenceCanvas, TrackId, TrackKind,
-    TranscriptionJobView, TranscriptionProposalView, TranscriptionRequest, TranscriptionResponse,
-    TranscriptionSegmentView, TransitionKind, load_project_file, save_project_file_atomic,
-    write_recovery_checkpoint,
+    CommandEnvelope, EffectReference, JobId, JobState, KeyframeEasing, MarkerId, MediaId,
+    MotionMaterializeRequest, MotionMaterializeResponse, ProjectDocument, ProjectFileSession,
+    ProjectRevision, ProjectSession, QueryResult, RationalTime, SequenceCanvas, TrackId, TrackKind,
+    TrackState, TranscriptionJobView, TranscriptionProposalView, TranscriptionRequest,
+    TranscriptionResponse, TranscriptionSegmentView, TransitionKind, load_project_file,
+    save_project_file_atomic, write_recovery_checkpoint,
 };
 use or_ipc::{
     LiveProjectHost, MotionMaterializeHandler, ProjectHostEventKind, ProjectSessionIdentity,
@@ -3728,6 +3728,19 @@ fn timeline_args(project: &Path, action: &[&str]) -> Vec<OsString> {
     args
 }
 
+/// Reads a track's state from the saved project, so a lane asserts what reached
+/// the file rather than what a command echoed back.
+fn loaded_track_state(project: &Path, track_id: TrackId) -> TrackState {
+    load_project_file(project)
+        .unwrap()
+        .timeline()
+        .tracks()
+        .iter()
+        .find(|track| track.id() == track_id)
+        .map(|track| track.state().clone())
+        .expect("the track is on the timeline")
+}
+
 fn add_track(project: &Path, kind: &str, track_id: TrackId) {
     let (value, _) = json_success(timeline_args(
         project,
@@ -4709,6 +4722,152 @@ fn removing_a_live_effect_does_not_switch_off_a_different_one() {
     assert_eq!(kinds, vec!["contrast", "saturation"]);
     // Contrast moved from index 1 to index 0, so it is index 0 that is bypassed.
     assert_eq!(visual.bypassed, 0b01);
+}
+
+/// A track's grade reaches every effect a clip's does.
+///
+/// The inspector offers twelve effects on a track and the CLI offered four, so a
+/// person could put a vignette on a clip and not on the track above it, with
+/// nothing in the tree to explain why. The two readers had already drifted in a
+/// second way: the clip reader cleared its stack BEFORE reading the flags beside
+/// `--clear-effects`, so `--clear-effects --vignette 800` kept the vignette,
+/// while the track reader cleared first and threw it away.
+#[test]
+fn a_track_takes_every_effect_a_clip_takes_and_every_flag_keeps_the_others() {
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    create_project(&path, "Track grade");
+    let track_id = TrackId::generate();
+    add_track(&path, "video", track_id);
+
+    // Four effects no track flag could reach before this change, including two
+    // that need a second number to mean anything.
+    let (_, _) = json_success(timeline_args(
+        &path,
+        &[
+            "set-track-state",
+            "--track",
+            &track_id.to_string(),
+            "--vignette",
+            "800",
+            "--pixelate",
+            "24000",
+            "--clarity",
+            "3000",
+            "--clarity-radius",
+            "30000",
+            "--grain-amount",
+            "2000",
+        ],
+    ));
+    let state = loaded_track_state(&path, track_id);
+    let kinds: Vec<&str> = state
+        .effects()
+        .iter()
+        .map(|effect| effect.wire_name())
+        .collect();
+    assert_eq!(
+        kinds,
+        vec!["vignette", "grain", "clarity", "pixelate"],
+        "a track holds the same stack a clip does"
+    );
+    // The second number arrived with the first rather than being defaulted.
+    let clarity = state
+        .effects()
+        .iter()
+        .find_map(|effect| match *effect {
+            EffectReference::Clarity {
+                amount_basis_points,
+                radius_milli,
+            } => Some((amount_basis_points, radius_milli)),
+            _ => None,
+        })
+        .expect("clarity is on the track");
+    assert_eq!(clarity, (3000, 30000));
+
+    // Naming one effect leaves the others alone, and a switch beside it does not
+    // reset the stack: the rule the track reader already followed for gain.
+    let (_, _) = json_success(timeline_args(
+        &path,
+        &[
+            "set-track-state",
+            "--track",
+            &track_id.to_string(),
+            "--bypass",
+            "pixelate",
+            "--muted",
+            "true",
+        ],
+    ));
+    let state = loaded_track_state(&path, track_id);
+    assert_eq!(state.effects().len(), 4, "bypassing one keeps all four");
+    // Pixelate is last, so its bit is the fourth.
+    assert_eq!(state.bypassed(), 0b1000);
+    assert!(state.muted());
+
+    // Clearing is the last word on BOTH surfaces, because a caller who asks for
+    // an empty stack and a grade in one breath meant one of them, and answering
+    // "empty" is what the clip path has always done. The property worth pinning
+    // is that the track and the clip agree, so both are read here.
+    let (_, _) = json_success(timeline_args(
+        &path,
+        &[
+            "set-track-state",
+            "--track",
+            &track_id.to_string(),
+            "--clear-effects",
+            "--saturation",
+            "250",
+        ],
+    ));
+    let state = loaded_track_state(&path, track_id);
+    assert!(
+        state.effects().is_empty(),
+        "a track asked to clear ends with nothing, whatever else it named"
+    );
+    assert_eq!(
+        state.bypassed(),
+        0,
+        "a cleared stack carries no bypass bits"
+    );
+
+    // The clip half of the claim needs a clip, and a video track will not take a
+    // text clip without media behind it.
+    let text_track = TrackId::generate();
+    add_track(&path, "text", text_track);
+    let clip_id = ClipId::generate();
+    insert_text_clip(&path, text_track, clip_id, "0/1", "2/1", "Cleared");
+    let (_, _) = json_success(timeline_args(
+        &path,
+        &[
+            "set-clip-visual",
+            "--clip",
+            &clip_id.to_string(),
+            "--vignette",
+            "500",
+            "--clear-effects",
+            "--saturation",
+            "250",
+        ],
+    ));
+    let project = load_project_file(&path).unwrap();
+    let clip = project
+        .timeline()
+        .tracks()
+        .iter()
+        .find(|track| track.id() == text_track)
+        .unwrap()
+        .clips()
+        .iter()
+        .find(|clip| clip.id() == clip_id)
+        .unwrap();
+    let ClipSettings::Visual(visual) = clip.settings() else {
+        panic!("a text clip has visual settings");
+    };
+    assert!(
+        visual.effects.is_empty(),
+        "a clip asked to clear ends with nothing, exactly as the track does"
+    );
 }
 
 /// A saved look must travel between clips without carrying one clip's framing.

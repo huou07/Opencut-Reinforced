@@ -4296,256 +4296,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             if let Some(value) = optional_u16(&options, "--crop-bottom", json)? {
                 visual.crop.bottom_basis_points = value;
             }
-            if let Some(value) = optional_i16(&options, "--brightness", json)? {
-                upsert_effect(
-                    &mut visual.effects,
-                    &mut visual.bypassed,
-                    EffectReference::Brightness {
-                        amount_milli: value,
-                    },
-                );
-            }
-            if let Some(value) = optional_u16(&options, "--contrast", json)? {
-                upsert_effect(
-                    &mut visual.effects,
-                    &mut visual.bypassed,
-                    EffectReference::Contrast {
-                        amount_milli: value,
-                    },
-                );
-            }
-            if let Some(value) = optional_u16(&options, "--saturation", json)? {
-                upsert_effect(
-                    &mut visual.effects,
-                    &mut visual.bypassed,
-                    EffectReference::Saturation {
-                        amount_milli: value,
-                    },
-                );
-            }
-            if let Some(value) = optional_u32(&options, "--blur-radius", json)? {
-                upsert_effect(
-                    &mut visual.effects,
-                    &mut visual.bypassed,
-                    EffectReference::GaussianBlur {
-                        radius_milli: value,
-                    },
-                );
-            }
-            if let Some(value) = optional_i16(&options, "--exposure", json)? {
-                upsert_effect(
-                    &mut visual.effects,
-                    &mut visual.bypassed,
-                    EffectReference::Exposure { stops_milli: value },
-                );
-            }
-            if let Some(value) = optional_i16(&options, "--temperature", json)? {
-                upsert_effect(
-                    &mut visual.effects,
-                    &mut visual.bypassed,
-                    EffectReference::Temperature {
-                        amount_milli: value,
-                    },
-                );
-            }
-            if let Some(value) = optional_i16(&options, "--tint", json)? {
-                upsert_effect(
-                    &mut visual.effects,
-                    &mut visual.bypassed,
-                    EffectReference::Tint {
-                        amount_milli: value,
-                    },
-                );
-            }
-            if let Some(value) = optional_i16(&options, "--vibrance", json)? {
-                upsert_effect(
-                    &mut visual.effects,
-                    &mut visual.bypassed,
-                    EffectReference::Vibrance {
-                        amount_milli: value,
-                    },
-                );
-            }
-            if let Some(value) = optional_u16(&options, "--vignette", json)? {
-                upsert_effect(
-                    &mut visual.effects,
-                    &mut visual.bypassed,
-                    EffectReference::Vignette {
-                        amount_milli: value,
-                    },
-                );
-            }
-            if let Some(value) = optional_i32(&options, "--hue-rotate", json)? {
-                upsert_effect(
-                    &mut visual.effects,
-                    &mut visual.bypassed,
-                    EffectReference::HueRotate {
-                        degrees_milli: value,
-                    },
-                );
-            }
-            // A streak needs both a length and a direction, so they are read
-            // together: a distance without an angle would silently mean
-            // horizontal, and an angle without a distance would be a no-op the
-            // caller thought they had set.
-            let motion_distance = optional_u32(&options, "--motion-blur-distance", json)?;
-            let motion_angle = optional_i32(&options, "--motion-blur-angle", json)?;
-            if motion_distance.is_some() || motion_angle.is_some() {
-                let distance = motion_distance.unwrap_or(8_000);
-                let angle = motion_angle.unwrap_or(0);
-                upsert_effect(
-                    &mut visual.effects,
-                    &mut visual.bypassed,
-                    EffectReference::MotionBlur {
-                        distance_milli: distance,
-                        angle_milli_degrees: angle,
-                    },
-                );
-            }
-            let glow_radius = optional_u32(&options, "--glow-radius", json)?;
-            let glow_amount = optional_u16(&options, "--glow-amount", json)?;
-            if glow_radius.is_some() || glow_amount.is_some() {
-                upsert_effect(
-                    &mut visual.effects,
-                    &mut visual.bypassed,
-                    EffectReference::Glow {
-                        radius_milli: glow_radius.unwrap_or(12_000),
-                        amount_basis_points: glow_amount.unwrap_or(5_000),
-                    },
-                );
-            }
-            let grain_amount = optional_u16(&options, "--grain-amount", json)?;
-            let grain_size = optional_u8(&options, "--grain-size", json)?;
-            if grain_amount.is_some() || grain_size.is_some() {
-                upsert_effect(
-                    &mut visual.effects,
-                    &mut visual.bypassed,
-                    EffectReference::Grain {
-                        amount_basis_points: grain_amount.unwrap_or(3_000),
-                        size_hundredths: grain_size.unwrap_or(2),
-                    },
-                );
-            }
-            if let Some(value) = optional_i32(&options, "--spin-blur", json)? {
-                upsert_effect(
-                    &mut visual.effects,
-                    &mut visual.bypassed,
-                    EffectReference::SpinBlur {
-                        sweep_milli_degrees: value,
-                    },
-                );
-            }
-            if let Some(value) = optional_u16(&options, "--zoom-blur", json)? {
-                upsert_effect(
-                    &mut visual.effects,
-                    &mut visual.bypassed,
-                    EffectReference::ZoomBlur {
-                        amount_basis_points: value,
-                    },
-                );
-            }
-            if let Some(value) = optional_u8(&options, "--posterize-levels", json)? {
-                upsert_effect(
-                    &mut visual.effects,
-                    &mut visual.bypassed,
-                    EffectReference::Posterize { levels: value },
-                );
-            }
-            // Sharpening is one effect with two numbers, so it is written when
-            // either arrives and takes the other from what the clip already has.
-            let sharpen_amount = optional_u16(&options, "--sharpen-amount", json)?;
-            let sharpen_radius = optional_u32(&options, "--sharpen-radius", json)?;
-            if sharpen_amount.is_some() || sharpen_radius.is_some() {
-                let existing = visual.effects.iter().find_map(|effect| match *effect {
-                    EffectReference::Sharpen {
-                        amount_milli,
-                        radius_milli,
-                    } => Some((amount_milli, radius_milli)),
-                    _ => None,
-                });
-                let (amount_milli, radius_milli) = existing.unwrap_or((0, 2_000));
-                upsert_effect(
-                    &mut visual.effects,
-                    &mut visual.bypassed,
-                    EffectReference::Sharpen {
-                        amount_milli: sharpen_amount.unwrap_or(amount_milli),
-                        radius_milli: sharpen_radius.unwrap_or(radius_milli),
-                    },
-                );
-            }
-            // Shadow lift and highlight recovery are one curve with two numbers,
-            // so either flag writes the effect and takes the other from what the
-            // clip already has — the same rule sharpening follows.
-            let shadow_lift = optional_u16(&options, "--shadow-lift", json)?;
-            let highlight_recover = optional_u16(&options, "--highlight-recover", json)?;
-            if shadow_lift.is_some() || highlight_recover.is_some() {
-                let existing = visual.effects.iter().find_map(|effect| match *effect {
-                    EffectReference::ShadowHighlight {
-                        lift_basis_points,
-                        recover_basis_points,
-                    } => Some((lift_basis_points, recover_basis_points)),
-                    _ => None,
-                });
-                let (lift_basis_points, recover_basis_points) = existing.unwrap_or((0, 0));
-                upsert_effect(
-                    &mut visual.effects,
-                    &mut visual.bypassed,
-                    EffectReference::ShadowHighlight {
-                        lift_basis_points: shadow_lift.unwrap_or(lift_basis_points),
-                        recover_basis_points: highlight_recover.unwrap_or(recover_basis_points),
-                    },
-                );
-            }
-            // Local contrast: two numbers, so either flag writes the effect and
-            // keeps the other from what the clip already carries. A radius given on
-            // its own with no amount would be a control that does nothing, so the
-            // default amount is used only when the effect is being created for the
-            // first time by an amount flag.
-            let clarity_amount = optional_u16(&options, "--clarity", json)?;
-            let clarity_radius = optional_u32(&options, "--clarity-radius", json)?;
-            if clarity_amount.is_some() || clarity_radius.is_some() {
-                let existing = visual.effects.iter().find_map(|effect| match *effect {
-                    EffectReference::Clarity {
-                        amount_basis_points,
-                        radius_milli,
-                    } => Some((amount_basis_points, radius_milli)),
-                    _ => None,
-                });
-                let (amount_basis_points, radius_milli) = existing.unwrap_or((0, 24_000));
-                upsert_effect(
-                    &mut visual.effects,
-                    &mut visual.bypassed,
-                    EffectReference::Clarity {
-                        amount_basis_points: clarity_amount.unwrap_or(amount_basis_points),
-                        radius_milli: clarity_radius.unwrap_or(radius_milli),
-                    },
-                );
-            }
-            // Pixelate: one number, and a block smaller than a pixel is the
-            // no-op a person gets by dragging the slider to its left end.
-            if let Some(size_milli) = optional_u32(&options, "--pixelate", json)? {
-                upsert_effect(
-                    &mut visual.effects,
-                    &mut visual.bypassed,
-                    EffectReference::Pixelate { size_milli },
-                );
-            }
-            // Bypassing names the effect by the same word a caller used to set
-            // it, so "-1" and "bypass-1" address the same entry without the
-            // caller having to learn an index.
-            if let Some(value) = optional_name(&options, "--bypass", json)? {
-                let index = effect_index(&visual.effects, &value).ok_or_else(|| {
-                    CliError::usage(
-                        json,
-                        format!("--bypass kind must name an effect this clip carries: {value}"),
-                    )
-                })?;
-                visual.bypassed ^= 1 << index;
-            }
-            if options.flag("--clear-effects") {
-                visual.effects.clear();
-                visual.bypassed = 0;
-            }
+            apply_effect_flags(&options, &mut visual.effects, &mut visual.bypassed, json)?;
             // A saved look is a grade, so applying one replaces the grade and
             // nothing else: the clip keeps its place, its framing, its mask, its
             // keys and its transitions. It is applied after the individual flags
@@ -5654,12 +5405,37 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--solo",
                     "--gain",
                     "--pan",
+                    "--bus",
+                    "--send",
+                    // The same effect flags a clip takes, because a track can hold
+                    // the same twelve effects the inspector offers.
                     "--brightness",
                     "--contrast",
                     "--saturation",
                     "--blur-radius",
-                    "--bus",
-                    "--send",
+                    "--exposure",
+                    "--temperature",
+                    "--tint",
+                    "--vibrance",
+                    "--vignette",
+                    "--sharpen-amount",
+                    "--sharpen-radius",
+                    "--posterize-levels",
+                    "--hue-rotate",
+                    "--motion-blur-distance",
+                    "--motion-blur-angle",
+                    "--spin-blur",
+                    "--zoom-blur",
+                    "--glow-radius",
+                    "--glow-amount",
+                    "--grain-amount",
+                    "--grain-size",
+                    "--shadow-lift",
+                    "--highlight-recover",
+                    "--clarity",
+                    "--clarity-radius",
+                    "--pixelate",
+                    "--bypass",
                 ],
                 // The effect stack flags: naming a track's grade must not require
                 // rewriting the whole state, and clearing it must be one word.
@@ -5669,52 +5445,12 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             let (path, attached) = media_project_path(&options, json)?;
             let track_id = parse_track_id(&required_name(&options, "--track", json)?, json)?;
             let existing = timeline_track_state(&path, attached, track_id, json)?;
-            let mut effects = if options.flag("--clear-effects") {
-                Vec::new()
-            } else {
-                existing.effects().to_vec()
-            };
-            let mut bypassed = if options.flag("--clear-effects") {
-                0
-            } else {
-                existing.bypassed()
-            };
-            if let Some(value) = optional_i16(&options, "--brightness", json)? {
-                upsert_effect(
-                    &mut effects,
-                    &mut bypassed,
-                    EffectReference::Brightness {
-                        amount_milli: value,
-                    },
-                );
-            }
-            if let Some(value) = optional_u16(&options, "--contrast", json)? {
-                upsert_effect(
-                    &mut effects,
-                    &mut bypassed,
-                    EffectReference::Contrast {
-                        amount_milli: value,
-                    },
-                );
-            }
-            if let Some(value) = optional_u16(&options, "--saturation", json)? {
-                upsert_effect(
-                    &mut effects,
-                    &mut bypassed,
-                    EffectReference::Saturation {
-                        amount_milli: value,
-                    },
-                );
-            }
-            if let Some(value) = optional_u32(&options, "--blur-radius", json)? {
-                upsert_effect(
-                    &mut effects,
-                    &mut bypassed,
-                    EffectReference::GaussianBlur {
-                        radius_milli: value,
-                    },
-                );
-            }
+            // The stack starts as the track's own and `--clear-effects` clears it
+            // in the shared table, at the same point in the order a clip clears
+            // it: clearing first would throw away every flag beside it.
+            let mut effects = existing.effects().to_vec();
+            let mut bypassed = existing.bypassed();
+            apply_effect_flags(&options, &mut effects, &mut bypassed, json)?;
             // The bus defaults to what the track already feeds, so adding a grade
             // does not silently un-group the track. "none" sends it back to the
             // master.
@@ -7209,6 +6945,274 @@ fn render_timeline_snap(result: &QueryResult, json: bool) -> Result<String, CliE
         lines.push(format!("Target marker ID: {marker_id}"));
     }
     Ok(lines.join("\n"))
+}
+
+/// Every effect flag a clip or a track can carry, applied to one stack.
+///
+/// One table, because the inspector offers twelve effects and a track's CLI
+/// surface offered four: a person could put a vignette on a clip and not on the
+/// track above it, with nothing to explain why. The two readers had already
+/// drifted — a track could take `--blur-radius` but not `--pixelate` — and a
+/// second copy of this ladder is how the next effect lands in one place only.
+///
+/// Effects with two numbers read the value the stack already holds, so naming
+/// one number never resets its partner: `--sharpen-radius` on a clip already
+/// sharpened by 20 % keeps the 20 %.
+fn apply_effect_flags(
+    options: &Options,
+    effects: &mut Vec<EffectReference>,
+    bypassed: &mut u32,
+    json: bool,
+) -> Result<(), CliError> {
+    if let Some(value) = optional_i16(&options, "--brightness", json)? {
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::Brightness {
+                amount_milli: value,
+            },
+        );
+    }
+    if let Some(value) = optional_u16(&options, "--contrast", json)? {
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::Contrast {
+                amount_milli: value,
+            },
+        );
+    }
+    if let Some(value) = optional_u16(&options, "--saturation", json)? {
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::Saturation {
+                amount_milli: value,
+            },
+        );
+    }
+    if let Some(value) = optional_u32(&options, "--blur-radius", json)? {
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::GaussianBlur {
+                radius_milli: value,
+            },
+        );
+    }
+    if let Some(value) = optional_i16(&options, "--exposure", json)? {
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::Exposure { stops_milli: value },
+        );
+    }
+    if let Some(value) = optional_i16(&options, "--temperature", json)? {
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::Temperature {
+                amount_milli: value,
+            },
+        );
+    }
+    if let Some(value) = optional_i16(&options, "--tint", json)? {
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::Tint {
+                amount_milli: value,
+            },
+        );
+    }
+    if let Some(value) = optional_i16(&options, "--vibrance", json)? {
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::Vibrance {
+                amount_milli: value,
+            },
+        );
+    }
+    if let Some(value) = optional_u16(&options, "--vignette", json)? {
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::Vignette {
+                amount_milli: value,
+            },
+        );
+    }
+    if let Some(value) = optional_i32(&options, "--hue-rotate", json)? {
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::HueRotate {
+                degrees_milli: value,
+            },
+        );
+    }
+    // A streak needs both a length and a direction, so they are read
+    // together: a distance without an angle would silently mean
+    // horizontal, and an angle without a distance would be a no-op the
+    // caller thought they had set.
+    let motion_distance = optional_u32(&options, "--motion-blur-distance", json)?;
+    let motion_angle = optional_i32(&options, "--motion-blur-angle", json)?;
+    if motion_distance.is_some() || motion_angle.is_some() {
+        let distance = motion_distance.unwrap_or(8_000);
+        let angle = motion_angle.unwrap_or(0);
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::MotionBlur {
+                distance_milli: distance,
+                angle_milli_degrees: angle,
+            },
+        );
+    }
+    let glow_radius = optional_u32(&options, "--glow-radius", json)?;
+    let glow_amount = optional_u16(&options, "--glow-amount", json)?;
+    if glow_radius.is_some() || glow_amount.is_some() {
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::Glow {
+                radius_milli: glow_radius.unwrap_or(12_000),
+                amount_basis_points: glow_amount.unwrap_or(5_000),
+            },
+        );
+    }
+    let grain_amount = optional_u16(&options, "--grain-amount", json)?;
+    let grain_size = optional_u8(&options, "--grain-size", json)?;
+    if grain_amount.is_some() || grain_size.is_some() {
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::Grain {
+                amount_basis_points: grain_amount.unwrap_or(3_000),
+                size_hundredths: grain_size.unwrap_or(2),
+            },
+        );
+    }
+    if let Some(value) = optional_i32(&options, "--spin-blur", json)? {
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::SpinBlur {
+                sweep_milli_degrees: value,
+            },
+        );
+    }
+    if let Some(value) = optional_u16(&options, "--zoom-blur", json)? {
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::ZoomBlur {
+                amount_basis_points: value,
+            },
+        );
+    }
+    if let Some(value) = optional_u8(&options, "--posterize-levels", json)? {
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::Posterize { levels: value },
+        );
+    }
+    // Sharpening is one effect with two numbers, so it is written when
+    // either arrives and takes the other from what the clip already has.
+    let sharpen_amount = optional_u16(&options, "--sharpen-amount", json)?;
+    let sharpen_radius = optional_u32(&options, "--sharpen-radius", json)?;
+    if sharpen_amount.is_some() || sharpen_radius.is_some() {
+        let existing = effects.iter().find_map(|effect| match *effect {
+            EffectReference::Sharpen {
+                amount_milli,
+                radius_milli,
+            } => Some((amount_milli, radius_milli)),
+            _ => None,
+        });
+        let (amount_milli, radius_milli) = existing.unwrap_or((0, 2_000));
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::Sharpen {
+                amount_milli: sharpen_amount.unwrap_or(amount_milli),
+                radius_milli: sharpen_radius.unwrap_or(radius_milli),
+            },
+        );
+    }
+    // Shadow lift and highlight recovery are one curve with two numbers,
+    // so either flag writes the effect and takes the other from what the
+    // clip already has — the same rule sharpening follows.
+    let shadow_lift = optional_u16(&options, "--shadow-lift", json)?;
+    let highlight_recover = optional_u16(&options, "--highlight-recover", json)?;
+    if shadow_lift.is_some() || highlight_recover.is_some() {
+        let existing = effects.iter().find_map(|effect| match *effect {
+            EffectReference::ShadowHighlight {
+                lift_basis_points,
+                recover_basis_points,
+            } => Some((lift_basis_points, recover_basis_points)),
+            _ => None,
+        });
+        let (lift_basis_points, recover_basis_points) = existing.unwrap_or((0, 0));
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::ShadowHighlight {
+                lift_basis_points: shadow_lift.unwrap_or(lift_basis_points),
+                recover_basis_points: highlight_recover.unwrap_or(recover_basis_points),
+            },
+        );
+    }
+    // Local contrast: two numbers, so either flag writes the effect and
+    // keeps the other from what the clip already carries. A radius given on
+    // its own with no amount would be a control that does nothing, so the
+    // default amount is used only when the effect is being created for the
+    // first time by an amount flag.
+    let clarity_amount = optional_u16(&options, "--clarity", json)?;
+    let clarity_radius = optional_u32(&options, "--clarity-radius", json)?;
+    if clarity_amount.is_some() || clarity_radius.is_some() {
+        let existing = effects.iter().find_map(|effect| match *effect {
+            EffectReference::Clarity {
+                amount_basis_points,
+                radius_milli,
+            } => Some((amount_basis_points, radius_milli)),
+            _ => None,
+        });
+        let (amount_basis_points, radius_milli) = existing.unwrap_or((0, 24_000));
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::Clarity {
+                amount_basis_points: clarity_amount.unwrap_or(amount_basis_points),
+                radius_milli: clarity_radius.unwrap_or(radius_milli),
+            },
+        );
+    }
+    // Pixelate: one number, and a block smaller than a pixel is the
+    // no-op a person gets by dragging the slider to its left end.
+    if let Some(size_milli) = optional_u32(&options, "--pixelate", json)? {
+        upsert_effect(effects, bypassed, EffectReference::Pixelate { size_milli });
+    }
+    // Bypassing names the effect by the same word a caller used to set it, so
+    // "-1" and "bypass-1" address the same entry without the caller having to
+    // learn an index.
+    if let Some(value) = optional_name(options, "--bypass", json)? {
+        let index = effect_index(effects, &value).ok_or_else(|| {
+            CliError::usage(
+                json,
+                format!("--bypass kind must name an effect this stack carries: {value}"),
+            )
+        })?;
+        *bypassed ^= 1 << index;
+    }
+    // Clearing is last, so a caller who asks for both gets an empty stack rather
+    // than a stack holding only the flag that happened to be read after the clear.
+    if options.flag("--clear-effects") {
+        effects.clear();
+        *bypassed = 0;
+    }
+    Ok(())
 }
 
 fn optional_i16(options: &Options, flag: &str, json: bool) -> Result<Option<i16>, CliError> {
