@@ -1,6 +1,6 @@
 # Change Workflow
 
-Last reviewed: 2026-11-13
+Last reviewed: 2026-11-21
 
 Scope: the path from a requested outcome to a verified local increment. Read the
 specification, feature and architecture documents that own the area, not all of
@@ -8,8 +8,11 @@ them.
 
 ## Work loop
 
-1. **Inspect the checkout.** Record branch, HEAD, dirty files and worktrees.
-   Preserve unrelated work and user data.
+1. **Inspect the checkout.** One call answers this: `bash scripts/repo_state.sh`
+   prints branch, HEAD, upstream ahead/behind, changed paths, untracked paths
+   and worktrees. Preserve unrelated work and user data; do not spend separate
+   round trips on `git status`, `git log` and `git diff` to learn the same
+   thing.
 2. **Pick the blocker and read its contract.** Use
    [reference/roadmap.md](../reference/roadmap.md) for the owner-selected focus and
    the user's requested journey for the acceptance target. Route from
@@ -68,6 +71,36 @@ acceptance criteria are verified, the important edge cases are covered, no quali
 or behaviour regressed, and the routing and documents are updated. The template,
 status labels and catalogue are in [specs/README.md](../specs/README.md); the
 evidence classes are in [verification.md](verification.md).
+
+## One call per question
+
+Measured over 84 recorded sessions, 99.7% of agent steps carried exactly one
+tool call, and the same evidence was re-derived again and again: 18% of bash
+calls were a file read, 17% a grep, 83-88% of reads hit a file already read in
+the same session, 33% of test runs had no edit between them, and a quarter of
+one session's steps were spent polling a background job. None of that is a
+missing capability; it is work done in more steps than it needs.
+
+- **Batch independent commands into one call.** `git status`, `git log -1` and
+  `git diff --stat` are one `bash` invocation, not three sequential ones. A
+  search loop that needs three greps is one command with three patterns.
+- **Ask once, then wait.** A background job is not progress: prefer a command
+  that finishes inside the call, or wait on the job whose result you actually
+  need. Re-polling a job that has not finished cannot make it finish.
+- **Re-run a gate only after a change it can see.** The gate verdict is a
+  function of the tree; with an unchanged tree it is the same answer at full
+  cost. `scripts/check-repo.sh` already includes the doc, claim and dependency
+  gates, so its output is the answer, not a prelude to running them again.
+- **Keep the last answer instead of re-reading the file.** A file read earlier
+  in the session is in context; a second read of an unchanged file is pure
+  cost. Re-read only when the file changed, or when the earlier answer is
+  genuinely gone.
+- **Start from the index.** `codegraph` answers "where is this and who calls
+  it" in one query, and the domain README tables in `docs/` answer "which
+  document owns this" without a repository-wide grep.
+
+The measure of a step is not whether it produced output but whether it changed
+what the next step will do.
 
 ## Repair discipline
 

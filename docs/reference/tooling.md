@@ -1,6 +1,6 @@
 # Tooling Inventory
 
-Last reviewed: 2026-11-13
+Last reviewed: 2026-11-21
 
 Scope: the scripts and machine-local tools an agent uses, and what each is for.
 Host-specific commands are in [operations/local-macos.md](../operations/local-macos.md).
@@ -9,7 +9,8 @@ Host-specific commands are in [operations/local-macos.md](../operations/local-ma
 
 | Script | Purpose |
 |---|---|
-| `scripts/check-repo.sh` | source gate: required files, whitespace, licence, link/freshness/claim checks, `or_core` dependency boundary, shellcheck. The shell lint is only as broad as the host: with the tool installed it lints every `scripts/*.sh`, without it prints a WARN naming how many went unlinted, and under `OR_REQUIRE_SHELLCHECK` it fails instead of warning, so a hosted lane cannot pass on an unlinted tree. |
+| `scripts/repo_state.sh` | the checkout state the work loop opens with — branch, HEAD subject, upstream ahead/behind, changed paths, untracked paths and worktrees — in one call and ~25 lines; `--json` for a parsing caller. It answers "what is the state of this tree" in one step instead of the `git status` / `git log` / `git diff` round trip |
+| `scripts/check-repo.sh` | source gate: required files, whitespace, licence, link/freshness/claim checks, `or_core` dependency boundary, shellcheck. Prints one line per gate and none per passing document, so a clean run is ~95 lines and ~23 s on a 1,425-file tree; it answers "did anything break" in one call, which is why `check_doc_links.py`, `check_doc_routing.py` and `check_claims.py` do not need to be run again beside it. Android-specific hermetic suites (SAF report, JNI bridge, registration epoch, emulator start, preview runner) sit behind `OR_SKIP_ANDROID=1`: with it set the gate finishes in ~5 s instead of ~23 s and prints one SKIP line naming what went unverified. The default stays "run", so a hosted lane cannot lose Android coverage by forgetting a flag. The shell lint is only as broad as the host: with the tool installed it lints every `scripts/*.sh` (following `source` directives), without it prints a WARN naming how many went unlinted, and under `OR_REQUIRE_SHELLCHECK` it fails instead of warning, so a hosted lane cannot pass on an unlinted tree. |
 | `scripts/acceptance.sh` | source gate plus documented Rust/Flutter lanes and the local performance budget |
 | `scripts/check-locks.sh` | resolve every committed `Cargo.lock` with `cargo metadata --locked --offline`, so a workspace version bump that was not carried into `tools/ffmpeg-link-probe/Cargo.lock` fails here instead of in the hosted Rust lane |
 | `scripts/verify_pinned_assets.py` | check every pinned runtime download against the release it names: it reads the URL, byte count and SHA-256 out of `apps/or_app/lib/updates/resource_center.dart` and streams each archive from GitHub, so a stale constant fails here instead of when a user clicks Install; `--only` narrows to one archive and `--check` prints the recorded values without touching the network |
@@ -32,6 +33,38 @@ Host-specific commands are in [operations/local-macos.md](../operations/local-ma
 | `scripts/windows_installer.iss` | Inno Setup 6 definition for the per-user Windows installer: `{localappdata}\Programs\Opencut Reinforced`, no administrator prompt, close-and-restart support for in-place updates |
 | `scripts/record-hosted-evidence.sh` | record a hosted run for the current commit |
 | `tooling/or-agent-workspace/build.mjs` | pack the installed assistant workspace into its Flutter asset; `node --test` beside it guards drift |
+
+## Acceptance-project builders
+
+Five scripts build one real project each and measure the exported file, rather
+than trusting the timeline. Each prints a `RESULT:` line and exits non-zero when
+a claim fails, so one call answers "does this capability still hold end to end".
+
+| Builder | What it proves |
+|---|---|
+| `scripts/acceptance_compositing.sh` | four layers, six stills, a title, a blend mode, a mask, a grade and a transition survive two export layouts, asserted on the composite's pixels |
+| `scripts/acceptance_cinematic.sh` | cuts, ramps, a freeze, a transition and a sound design hold in the delivered file |
+| `scripts/acceptance_audio.sh` | every cue is audible where it was placed, a bed is continuous, ducking and EQ reach the decoded samples |
+| `scripts/acceptance_code_video.sh` | four code sources become scenes that enter the timeline and still take editing verbs |
+| `scripts/acceptance_full_production.sh` | one project holds every pillar, survives a reopen, and one edit changes only what it touched |
+
+All five share `scripts/acceptance-common.sh` (root, `or`, scratch workdir,
+FFmpeg lookup, `--keep`), so a change to how they locate the CLI or clean up is
+one edit. `OR_ACCEPTANCE_DIR` reuses a workdir, `OR_ACCEPTANCE_OR` points at
+another CLI, `FFMPEG` overrides the encoder. The `*_measure.sh` / `*_check.py`
+halves stay separate so a measurement can be re-run against an existing project.
+
+## Packaging and journey scripts
+
+| Script | Purpose |
+|---|---|
+| `scripts/package_local_macos_app.sh` | package the local app bundle without release signing; omits third-party notices, so it is not a distributable |
+| `scripts/build_macos_dmg.sh` | the distributable Apple Silicon disk image; refuses a non-arm64 host and a missing pinned FFmpeg prefix |
+| `scripts/package_linux_deb.sh` | build the `.deb` around a staged Linux bundle |
+| `scripts/build_desktop_export_codecs.sh` | build the desktop export codec set the bundle ships |
+| `scripts/run_linux_ui_preflight.py` | one bounded Linux editor journey under Xvfb; `--exec` runs one command in the same prepared environment and never claims acceptance |
+| `scripts/run_packaged_desktop_journey.py` | run the desktop product journey twice in a clean helper environment and compare |
+| `scripts/ffmpeg_configure_args.py` | print the FFmpeg configure-argument groups the workflow declares |
 
 ## Machine-local tools
 

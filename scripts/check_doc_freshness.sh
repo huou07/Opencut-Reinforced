@@ -14,7 +14,13 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(git -C "$script_dir/.." rev-parse --show-toplevel)" || exit 1
 cd "$repo_root" || exit 1
 
-max_days="${1:-120}"
+max_days=120
+quiet=0
+case "${1:-}" in
+  --quiet|-q) quiet=1 ;;
+  *) [[ -n "${1:-}" ]] && max_days="$1" ;;
+esac
+[[ "${2:-}" == "--quiet" || "${2:-}" == "-q" ]] && quiet=1
 failed=0
 
 # Documents that assert current product, architecture or process truth. Archival
@@ -155,7 +161,10 @@ for path in "${in_scope[@]}"; do
     printf 'FAIL: %s was last reviewed %s (%d days ago, limit %d)\n' \
       "$path" "$reviewed" "$age_days" "$max_days" >&2
     failed=1
-  else
+  elif (( quiet == 0 )); then
+    # One line per in-scope document is useful when a human is watching and is
+    # pure noise inside the aggregate gate: 89 lines of "ok" bury the single line
+    # that matters. `check-repo.sh` passes --quiet; a direct run stays verbose.
     printf '  ok   %s (reviewed %s, %d days ago)\n' "$path" "$reviewed" "$age_days"
   fi
 done
@@ -164,4 +173,4 @@ if (( failed )); then
   printf 'Doc freshness: FAIL\n' >&2
   exit 1
 fi
-printf 'Doc freshness: PASS (window %d days)\n' "$max_days"
+printf 'Doc freshness: PASS (%d in-scope document(s) within %d days)\n' "${#in_scope[@]}" "$max_days"

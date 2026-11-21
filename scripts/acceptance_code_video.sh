@@ -9,14 +9,8 @@
 #
 # Usage: bash scripts/acceptance_code_video.sh [--keep]
 set -euo pipefail
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-or="$root/target/debug/or"
-work="${OR_ACCEPTANCE_DIR:-$(mktemp -d)}"
-keep=0
-[ "${1:-}" = "--keep" ] && keep=1
-mkdir -p "$work"
-
-[ -x "$or" ] || { echo "FAIL: build the CLI first (cargo build -p or_cli)" >&2; exit 1; }
+# shellcheck source-path=SCRIPTDIR source=acceptance-common.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/acceptance-common.sh"
 
 # Four sources in four languages, each a real file on disk: a scene that OR
 # understands, a Python artifact (tokenised as Python), a plain-text artifact, and

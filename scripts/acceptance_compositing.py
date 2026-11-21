@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import json
 import os
-import time
+import shutil
 import subprocess
 import sys
+import time
 import tempfile
 from pathlib import Path
 
@@ -44,8 +45,14 @@ def benchmark_binary() -> Path:
 def export(project: Path, profile: str, library_path: str | None, keep: Path) -> tuple[Path, str]:
     out_dir = Path(tempfile.gettempdir()) / "or-export-bench"
     if out_dir.exists():
-        for stale in out_dir.glob("*"):
-            stale.unlink()
+        # A stale *directory* in this shared temp path used to abort the run with
+        # PermissionError: the sweep assumed every entry was a file. The path is
+        # shared between runs and hosts, so treat both kinds.
+        for stale in out_dir.iterdir():
+            if stale.is_dir() and not stale.is_symlink():
+                shutil.rmtree(stale)
+            else:
+                stale.unlink()
     environment = dict(os.environ)
     environment["OR_PROJECT_BENCH"] = str(project)
     environment["OR_PROJECT_BENCH_PROFILE"] = profile

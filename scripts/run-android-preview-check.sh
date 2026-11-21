@@ -100,6 +100,12 @@ status=0
 # guest must answer three consecutive probes *quickly*: a settled guest answers
 # in well under a second, a busy one takes seconds. This is a precondition, not a
 # retry: the case still runs once and still fails if the guest never settles.
+# The wait between probes is what makes a starved guest settle, so it stays five
+# seconds on a device. It is overridable because the hermetic runner test drives
+# this script with stub `adb`/`flutter` binaries that answer instantly: 3 probes
+# x 5 s of dead waiting per test case was 26 s of a 71 s repository gate, with
+# nothing under test in that wait.
+probe_interval="${OR_ANDROID_PROBE_INTERVAL:-5}"
 ready=0
 probes=0
 for _ in $(seq 1 36); do
@@ -112,7 +118,7 @@ for _ in $(seq 1 36); do
   else
     ready=0
   fi
-  sleep 5
+  sleep "$probe_interval"
 done
 echo "Android $case_name guest readiness: ready=$ready probes=$probes"
 # A previous case can take the emulator down. Check before launching so the run

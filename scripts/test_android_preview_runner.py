@@ -121,6 +121,10 @@ class AndroidPreviewRunnerTests(unittest.TestCase):
                 executable.chmod(0o755)
 
             env = os.environ | {
+                # The stub adb/flutter answer instantly, so the settle wait the
+                # real runner needs between guest probes would only add dead
+                # time: it was 26 s of a 71 s gate, with nothing under test.
+                "OR_ANDROID_PROBE_INTERVAL": "0",
                 "PATH": f"{binaries}{os.pathsep}{os.environ['PATH']}",
                 "RUNNER_TEMP": str(runner_temp),
                 "GITHUB_WORKSPACE": str(ROOT),
@@ -209,6 +213,10 @@ class AndroidPreviewRunnerTests(unittest.TestCase):
                 executable.chmod(0o755)
 
             env = os.environ | {
+                # The stub adb/flutter answer instantly, so the settle wait the
+                # real runner needs between guest probes would only add dead
+                # time: it was 26 s of a 71 s gate, with nothing under test.
+                "OR_ANDROID_PROBE_INTERVAL": "0",
                 "PATH": f"{binaries}{os.pathsep}{os.environ['PATH']}",
                 "RUNNER_TEMP": str(runner_temp),
                 "GITHUB_WORKSPACE": str(ROOT),

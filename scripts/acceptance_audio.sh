@@ -10,15 +10,9 @@
 # Usage: bash scripts/acceptance_audio.sh [--keep]
 set -euo pipefail
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-or="$root/target/debug/or"
-work="${OR_ACCEPTANCE_DIR:-$(mktemp -d)}"
-ffmpeg="${FFMPEG:-$(command -v ffmpeg)}"
-keep=0
-[ "${1:-}" = "--keep" ] && keep=1
-
-[ -x "$or" ] || { echo "FAIL: build the CLI first (cargo build -p or_cli)" >&2; exit 1; }
-mkdir -p "$work"
+# shellcheck source-path=SCRIPTDIR source=acceptance-common.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/acceptance-common.sh"
+require_ffmpeg
 
 # Eight half-second cues, each a different tone so a wrong placement is visible.
 frequencies=(300 400 500 600 700 800 900 1000)

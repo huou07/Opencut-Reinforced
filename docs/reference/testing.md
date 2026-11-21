@@ -1,6 +1,6 @@
 # Test Inventory and Strategy
 
-Last reviewed: 2026-11-17
+Last reviewed: 2026-11-21
 
 Scope: which layer proves which contract, and where the existing suites live.
 Phase-by-phase historical coverage records are in `docs/archive/legacy/TESTING.md`.
@@ -17,6 +17,12 @@ Phase-by-phase historical coverage records are in `docs/archive/legacy/TESTING.m
 | Real-app semantic journeys | user journeys through the running app | `scripts/ui_scenarios/` via `scripts/or_ui.py` |
 | Render/audio/media integration | exact timing, decode/seek, queue bounds, export output | `crates/or_media/`, `crates/or_render/`, `crates/or_audio/` |
 | Packaged and native journeys | app bundle behaviour, FFmpeg packaging, platform integration | GitHub Actions jobs |
+
+Android coverage is currently paused for product work: the Android hermetic
+suites still exist and still run in CI, but a local increment can pass
+`OR_SKIP_ANDROID=1` to `scripts/check-repo.sh` to leave them out (it prints one
+SKIP line saying so). Do not read that as permission to change Android-only
+paths without a device run.
 
 ## What to run
 
