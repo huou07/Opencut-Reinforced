@@ -535,25 +535,21 @@ back into a layer with its own picture."
 /// Matching is by **whole word**, not by raw prefix: `timeline set-clip-audio`
 /// must not answer for `timeline set-clip-audios`, and `export` must not swallow
 /// `export start`'s line when the person asked about a verb that does not exist.
+/// The usage lines that describe one verb.
+///
+/// Matching has to understand the ALTERNATION the usage block writes, because that is
+/// how a verb with two spellings is advertised: `or timeline insert-text|insert-caption`
+/// is one line, and neither `or timeline insert-text --help` nor
+/// `or timeline insert-caption --help` appeared in the block as a substring. Asking for
+/// help on a verb the program itself printed answered `no help for …`, which is the same
+/// defect as printing a group path and refusing it one command later.
 fn help_lines_for(path: &[String]) -> Option<String> {
     if path.is_empty() {
         return None;
     }
-    let wanted = format!("or {}", path.join(" "));
     let lines: Vec<&str> = usage()
         .lines()
-        .filter(|line| {
-            let trimmed = line.trim_start();
-            let Some(rest) = trimmed.strip_prefix(&wanted) else {
-                return false;
-            };
-            // The next character decides whether this line is the verb itself, a
-            // longer verb that shares the prefix, or a flag description.
-            rest.starts_with(' ')
-                || rest.starts_with('|')
-                || rest.starts_with('>')
-                || rest.is_empty()
-        })
+        .filter(|line| line_describes(line, path))
         .collect();
     if lines.is_empty() {
         return None;
@@ -561,6 +557,31 @@ fn help_lines_for(path: &[String]) -> Option<String> {
     let mut answer = lines.join("\n");
     answer.push_str("\n\nRun `or --help` for every verb.");
     Some(answer)
+}
+
+/// Whether one usage line's first `path.len()` words name `path`.
+///
+/// A word may list spellings separated by `|`, and `>` marks a word that leads into
+/// sub-verbs (`or motion asset <list|validate|…>`), so it is trimmed before the
+/// comparison. Everything after the verb is flags and is ignored.
+fn line_describes(line: &str, path: &[String]) -> bool {
+    let mut words = line.split_whitespace();
+    if words.next() != Some("or") {
+        return false;
+    }
+    for wanted in path {
+        let Some(word) = words.next() else {
+            return false;
+        };
+        let cleaned = word.trim_end_matches('>');
+        let matches = cleaned
+            .split('|')
+            .any(|spelling| spelling.trim_matches('<') == wanted);
+        if !matches {
+            return false;
+        }
+    }
+    true
 }
 
 fn is_semantic_command(value: &OsStr) -> bool {

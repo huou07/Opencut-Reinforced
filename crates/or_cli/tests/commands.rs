@@ -157,6 +157,34 @@ fn a_nested_verb_answers_help_with_its_own_line() {
     }
 }
 
+/// A verb the usage block advertises with an ALTERNATION answers to either spelling.
+///
+/// `or timeline insert-text|insert-caption …` is one line, and the earlier matcher
+/// looked for the whole path as a substring — so asking for help on a spelling the
+/// program itself prints answered `no help for or timeline insert-caption`. This is
+/// the same defect as printing a group path and refusing it one command later: an
+/// identifier the program GIVES AWAY has to be usable.
+#[test]
+fn a_verb_advertised_with_an_alternation_answers_to_both_spellings() {
+    for spelling in ["insert-text", "insert-caption"] {
+        let output = run(&["timeline", spelling, "--help"]);
+        assert!(
+            output.status.success(),
+            "{spelling} was refused: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains("or timeline insert-text|insert-caption"),
+            "{spelling} must describe the line the block writes for it, got:\n{stdout}"
+        );
+        assert!(
+            !stdout.contains("or media clean-audio"),
+            "{spelling} printed the whole usage block instead of its own line"
+        );
+    }
+}
+
 /// A verb that does not exist says so instead of printing the whole block.
 #[test]
 fn help_for_a_verb_the_cli_does_not_have_is_refused() {
