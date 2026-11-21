@@ -192,3 +192,70 @@ lane now knows a cleared field may be nullable or may be a value with a companio
 - Not an audit of the other values rebuilt by hand in the app. The pattern to
   look for is `ProjectTimeline<X>(…)` — a constructor call whose arguments are
   mostly `base.<field>` — next to a value type that has no `copyWith`.
+
+## The same shape, one file over: a preference nobody touched
+
+The third instance of this defect was not an edit at all. `EditorSettings`
+(`apps/or_app/lib/production/editor_settings.dart`) holds nine fields, and three
+surfaces write the one file it lives in. Two of them rebuilt it from the fields
+they happened to draw:
+
+- `apps/or_app/lib/screens/editor_shell_preview_screen.dart:547` `_currentSettings`
+  was `EditorSettings(showInspector: …, simpleMode: …, showGuides: …,
+  tipsDismissed: …)` — a value rebuilt from four booleans. Every guide toggle,
+  every `G` keypress and every guided-row dismissal therefore wrote the file back
+  without `preferredH264Encoder`, `graphicsBackend` or `hardwareFingerprint`.
+- `apps/or_app/lib/production/editor_settings.dart` `EditorSettings.copyWith`
+  listed eight of the nine fields: `preferredH264Encoder` was assigned from
+  itself, not from the parameter. So the Performance panel's own backend choice
+  (`apps/or_app/lib/updates/performance_panel.dart:439`
+  `settings.copyWith(graphicsBackend: value)`) silently cleared the encoder the
+  same panel had just pinned.
+
+And the screen did not even write the file the rest of the window read: it
+constructed its own `EditorSettingsStore()` in `initState`, so Settings, the
+Performance panel and the editor were three stores over one path.
+
+The fix has three parts. `EditorSettings.copyWith` now states every field, with
+`clearPreferredH264Encoder` for the nullable one and
+`withPreferredH264Encoder` re-expressed as `copyWith(...)` so the special case
+cannot drift again. `EditorSettingsStore` remembers `lastKnown` and offers
+`update(change)`, which applies a change to the freshest value it knows — one
+window, one store, one authority. The shell passes its own store to
+`EditorShellPreviewScreen` and `SettingsScreen`, and the editor keeps the whole
+loaded value instead of four booleans, so a change it makes starts from what the
+file actually holds.
+
+### Proven red
+
+| Lane | Interference | Failure |
+|---|---|---|
+| `apps/or_app/test/widget_test.dart::a guide toggle leaves the pinned encoder and the backend alone` | restoring `_currentSettings` as the four-boolean rebuild | `Expected: 'h264_vaapi' / Actual: <null>` |
+| the same lane before the store seam | the screen built its own store | `Expected: true / Actual: <false>` on `saved.showGuides` — the write never reached the injected file |
+| `apps/or_app/test/visual_settings_copy_test.dart::every copyWith states every field of its class` | deleting the `preferredH264Encoder:` line from `EditorSettings.copyWith` | `Actual: {'EditorSettings': Set:['preferredH264Encoder']}` |
+
+The scanning lane earned its place here: it found `EditorSettings.copyWith`
+before any test did, and it had to be rewritten twice to stop being vacuous —
+its first version scanned the `copyWith` parameter list as well as the value it
+builds (so `String? preferredH264Encoder,` counted as "stated"), and its second
+ran past the expression into the methods that follow (so `toJson`'s fields
+counted too). It now scans every `lib/**/*.dart` for classes that declare a
+`copyWith`, skips widgets (Flutter's own `copyWith` refills arguments rather than
+copying state), and reads only the value the copy builds.
+
+### Measured after the fix
+
+- `flutter analyze --no-pub` → `No issues found! (ran in 2.3s)`.
+- `flutter test` in `apps/or_app` → `00:40 +851: All tests passed! EXIT=0`
+  (was `+847` before this increment, `+848` after the fader fix).
+- `cargo test -p or_app_bridge --lib` on Debian with a rebuilt
+  `.cargo/config.toml` → `test result: ok. 211 passed; 0 failed; 13 ignored`.
+
+### What this is not
+
+Not a redesign of the preference stores. `welcome.json`,
+`narration-settings.json` and the assistant settings each still have one writer,
+so they keep their plain `save`; `update` exists where more than one surface
+writes one file. The scanning lane does not check the Rust side, which carries
+the same class of defect differently — there the guards are `update_*` flags and
+the lanes in `crates/or_app_bridge` already cover them.

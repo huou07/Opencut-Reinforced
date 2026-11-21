@@ -10632,6 +10632,42 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a guide toggle leaves the pinned encoder and the backend alone', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()..savePath = '/tmp/prefs.orproj';
+    // The Performance panel wrote these; the editor only means to change a
+    // guide, so it must not have an opinion about any of them.
+    var saved = const EditorSettings(
+      preferredH264Encoder: 'h264_vaapi',
+      graphicsBackend: 'vulkan',
+      hardwareFingerprint: 'cpu=M5; gpu=metal',
+    );
+    final store = EditorSettingsStore(
+      loader: () async => saved,
+      saver: (settings) async => saved = settings,
+    );
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      editorSettingsStore: store,
+    );
+    await _createProject(tester, 'Preferences');
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('preview-guides')));
+    await tester.pumpAndSettle();
+
+    expect(saved.showGuides, isTrue, reason: 'the toggle reached the file');
+    expect(saved.preferredH264Encoder, 'h264_vaapi');
+    expect(saved.graphicsBackend, 'vulkan');
+    expect(saved.hardwareFingerprint, 'cpu=M5; gpu=metal');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the guided bar names the next step and stops after export', (
     tester,
   ) async {

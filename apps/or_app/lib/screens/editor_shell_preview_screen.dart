@@ -35,6 +35,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
   const EditorShellPreviewScreen({
     super.key,
     this.isProjectWorkspace = false,
+    this.editorSettingsStore,
     this.project,
     this.projectGateway,
     this.projectSession,
@@ -131,6 +132,15 @@ class EditorShellPreviewScreen extends StatefulWidget {
   });
 
   final bool isProjectWorkspace;
+
+  /// Where the editor's own presentation preferences live.
+  ///
+  /// The shell owns one store for the whole window: Settings and the
+  /// Performance panel write the same file, so a second store here would let
+  /// this screen rewrite the file from four booleans and drop whatever the
+  /// other surfaces pinned. Tests pass an in-memory store through the same
+  /// seam.
+  final EditorSettingsStore? editorSettingsStore;
   final ProjectReadModel? project;
   final ProjectGateway? projectGateway;
   final ProjectSessionHandle? projectSession;
@@ -445,7 +455,17 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
 
   String _selectedTool = 'Media';
   _RightPanelTab _rightPanelTab = _RightPanelTab.inspector;
-  final EditorSettingsStore _editorSettings = EditorSettingsStore();
+  late final EditorSettingsStore _editorSettings =
+      widget.editorSettingsStore ?? EditorSettingsStore();
+
+  /// The whole preference file as last read or written.
+  ///
+  /// The four booleans below are what the build reads; this value is what the
+  /// file holds. Keeping only the booleans meant every save from this screen
+  /// rewrote the file from four fields and silently dropped the encoder the
+  /// Performance panel pinned, the graphics backend and the hardware
+  /// fingerprint — a preference nobody touched, lost by a guide toggle.
+  EditorSettings _loadedSettings = const EditorSettings();
   bool _showInspectorPreference = false;
   bool _simpleMode = true;
   bool _showGuides = false;
@@ -514,6 +534,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     final settings = await _editorSettings.load();
     if (!mounted) return;
     setState(() {
+      _loadedSettings = settings;
       _showInspectorPreference = settings.showInspector;
       _simpleMode = settings.simpleMode;
       _showGuides = settings.showGuides;
@@ -525,15 +546,15 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   /// header and the guided row itself — so they are written through one method.
   /// A failed write keeps the in-session value and says so; it never silently
   /// pretends the preference stuck.
-  Future<void> _saveEditorSettings(EditorSettings next) async {
-    setState(() {
-      _showInspectorPreference = next.showInspector;
-      _simpleMode = next.simpleMode;
-      _showGuides = next.showGuides;
-      _tipsDismissed = next.tipsDismissed;
-    });
+  Future<void> _saveEditorSettings(
+    EditorSettings Function(EditorSettings current) change,
+  ) async {
+    // The screen follows the click at once, so the guides appear where the
+    // person pointed instead of after a disk write.
+    setState(() => _adoptEditorSettings(change(_currentSettings)));
     try {
-      await _editorSettings.save(next);
+      final saved = await _editorSettings.update(change);
+      if (mounted) setState(() => _adoptEditorSettings(saved));
     } catch (_) {
       if (mounted && context.mounted) {
         OrSnackBar.show(
@@ -544,12 +565,20 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     }
   }
 
-  EditorSettings get _currentSettings => EditorSettings(
-    showInspector: _showInspectorPreference,
-    simpleMode: _simpleMode,
-    showGuides: _showGuides,
-    tipsDismissed: _tipsDismissed,
-  );
+  void _adoptEditorSettings(EditorSettings settings) {
+    _loadedSettings = settings;
+    _showInspectorPreference = settings.showInspector;
+    _simpleMode = settings.simpleMode;
+    _showGuides = settings.showGuides;
+    _tipsDismissed = settings.tipsDismissed;
+  }
+
+  /// The value a preference change starts from.
+  ///
+  /// It is the file as loaded, not a rebuild from the four booleans: a caller
+  /// that only flips a guide must not have an opinion about an encoder, a
+  /// backend or a fingerprint it never read.
+  EditorSettings get _currentSettings => _loadedSettings;
 
   /// The loaded pages can be shorter than the timeline, so a track whose count
   /// is positive but whose clips have not been paged in still counts as filled.
@@ -596,7 +625,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       compact: OrBreakpoints.isCompact(MediaQuery.sizeOf(context).width),
       onAction: () => unawaited(_runGuidedStep(step)),
       onDismiss: () => unawaited(
-        _saveEditorSettings(_currentSettings.copyWith(tipsDismissed: true)),
+        _saveEditorSettings((current) => current.copyWith(tipsDismissed: true)),
       ),
     );
   }
@@ -1358,7 +1387,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   /// The viewer header and the `G` shortcut both flip the same preference, so
   /// the guide overlay and Settings cannot disagree about whether it is on.
   void toggleGuides() => unawaited(
-    _saveEditorSettings(_currentSettings.copyWith(showGuides: !_showGuides)),
+    _saveEditorSettings(
+      (current) => current.copyWith(showGuides: !_showGuides),
+    ),
   );
 
   @override
@@ -1520,7 +1551,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   showGuides: _showGuides,
                   onShowGuidesChanged: (value) => unawaited(
                     _saveEditorSettings(
-                      _currentSettings.copyWith(showGuides: value),
+                      (current) => current.copyWith(showGuides: value),
                     ),
                   ),
                   hasTimelineContent: widget.timelineClipPages.values.any(
@@ -1717,7 +1748,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onCommitTextFormatting: _commitTextFormatting,
             showGuides: _showGuides,
             onShowGuidesChanged: (value) => unawaited(
-              _saveEditorSettings(_currentSettings.copyWith(showGuides: value)),
+              _saveEditorSettings(
+                (current) => current.copyWith(showGuides: value),
+              ),
             ),
           ),
         ),

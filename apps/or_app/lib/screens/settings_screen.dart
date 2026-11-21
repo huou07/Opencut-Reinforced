@@ -44,6 +44,7 @@ class SettingsScreen extends StatefulWidget {
     required this.project,
     required this.onCopyDescriptor,
     required this.onOpenEditorPreview,
+    this.editorSettingsStore,
     this.initialSection = SettingsSection.appearance,
     this.onManageSpeechModels,
     this.assistant,
@@ -52,6 +53,14 @@ class SettingsScreen extends StatefulWidget {
 
   final CoreGateway gateway;
   final ProjectReadModel? project;
+
+  /// The window's one store for editor preferences.
+  ///
+  /// Every surface that reads or writes this file shares this instance, so a
+  /// value saved here is the value the editor starts from when it is shown
+  /// again; a private store per screen would put two copies of one file behind
+  /// one window.
+  final EditorSettingsStore? editorSettingsStore;
   final VoidCallback onCopyDescriptor;
   final VoidCallback onOpenEditorPreview;
   final SettingsSection initialSection;
@@ -76,7 +85,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   SettingsSection _selected = SettingsSection.appearance;
   late Future<_Diagnostics> _diagnostics = _loadDiagnostics();
   final NarrationSettingsStore _narrationStore = NarrationSettingsStore();
-  final EditorSettingsStore _editorStore = EditorSettingsStore();
+  late final EditorSettingsStore _editorStore =
+      widget.editorSettingsStore ?? EditorSettingsStore();
   NarrationSettings? _narration;
   EditorSettings _editorSettings = const EditorSettings();
 

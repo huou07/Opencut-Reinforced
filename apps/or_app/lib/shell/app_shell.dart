@@ -1409,6 +1409,7 @@ class _AppShellState extends State<AppShell> {
     AppDestination.settings => SettingsScreen(
       gateway: widget.gateway,
       project: _activeProject,
+      editorSettingsStore: _editorSettingsStore,
       onCopyDescriptor: _copyDescriptorPath,
       onOpenEditorPreview: () => _select(AppDestination.editorPreview),
       initialSection: _settingsInitialSection,
@@ -1426,11 +1427,13 @@ class _AppShellState extends State<AppShell> {
               assistant: _assistant,
               onRecordVoice: _recordVoice,
               onAdjustClipVolume: _adjustClipVolume,
+              editorSettingsStore: _editorSettingsStore,
             )
           : EditorShellPreviewScreen(
               assistant: _assistant,
               onRecordVoice: _recordVoice,
               onAdjustClipVolume: _adjustClipVolume,
+              editorSettingsStore: _editorSettingsStore,
               key: _editorKey,
               isProjectWorkspace: true,
               project: _activeProject,
@@ -5620,11 +5623,11 @@ class _AppShellState extends State<AppShell> {
             currentProject,
             trackId: trackId,
             clipId: clipId,
-            // The slider only means "louder", so it derives the value it writes
-            // from the one it read. Rebuilding it by hand carried the five fields
-            // this dialog shows and dropped the rest, and the gateway states the
-            // stages that have no flag of their own — so moving a fader cleared
-            // the clip's room, its doubled voices and its shift.
+        // The slider only means "louder", so it derives the value it writes
+        // from the one it read. Rebuilding it by hand carried the five fields
+        // this dialog shows and dropped the rest, and the gateway states the
+        // stages that have no flag of their own — so moving a fader cleared
+        // the clip's room, its doubled voices and its shift.
             settings: current.copyWith(
               gainMilliDecibels: (chosen * 1000).round(),
             ),
