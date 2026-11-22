@@ -1219,6 +1219,11 @@ Future<void> showTrackEffectsDialog({
 }) async {
   if (project == null || onSetState == null) return;
   var state = track.state;
+  // Why the last pick changed nothing, in the person's words. A catalogue read
+  // that fails, or answers with an id the catalogue does not carry, must say so:
+  // a dialog that silently applies a DIFFERENT effect is a picture nobody asked
+  // for and no message to explain it.
+  String? notice;
 
   String summaryOf(List<ProjectTrackEffect> effects) {
     if (effects.isEmpty) return 'No effects on this track';
@@ -1234,9 +1239,13 @@ Future<void> showTrackEffectsDialog({
       builder: (context, setState) => AlertDialog(
         key: const ValueKey('timeline-track-effects'),
         title: Text('Effects on $label'),
+        // Scrollable rather than merely tall: the dialog grows a line when a
+        // pick has to explain itself, and a fixed column would then overflow
+        // the window it is drawn in instead of letting a person scroll.
         content: SizedBox(
           width: 460,
-          child: Column(
+          child: SingleChildScrollView(
+            child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -1248,6 +1257,18 @@ Future<void> showTrackEffectsDialog({
                   fontSize: OrType.metadataSize,
                 ),
               ),
+              if (notice != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: OrSpacing.x1),
+                  child: Text(
+                    notice!,
+                    key: const ValueKey('timeline-track-effects-notice'),
+                    style: TextStyle(
+                      color: OrColors.warning,
+                      fontSize: OrType.metadataSize,
+                    ),
+                  ),
+                ),
               const SizedBox(height: OrSpacing.x2),
               for (final (index, effect) in state.effects.indexed)
                 Row(
@@ -1299,15 +1320,38 @@ Future<void> showTrackEffectsDialog({
                   loadSwatch: loadSwatch,
                   onApply: (id) async {
                     // The catalogue carries each effect's own default, so a pick
-                    // applies something visible rather than the identity.
-                    final entries = await (loadEntries ?? rust.listEffects)(
-                      query: '',
-                      category: null,
-                    );
-                    final entry = entries.firstWhere(
-                      (candidate) => candidate.id == id,
-                      orElse: () => entries.first,
-                    );
+                    // applies something visible rather than the identity. The
+                    // entry is FOUND, never substituted: applying the first row
+                    // because the named one is absent would draw an effect the
+                    // person did not choose, and the track would look graded.
+                    final List<rust.EffectCatalogEntryView> entries;
+                    try {
+                      entries = await (loadEntries ?? rust.listEffects)(
+                        query: '',
+                        category: null,
+                      );
+                    } catch (error) {
+                      setState(
+                        () => notice =
+                            'The effect library could not be read, so nothing '
+                            'was added: $error',
+                      );
+                      return;
+                    }
+                    rust.EffectCatalogEntryView? entry;
+                    for (final candidate in entries) {
+                      if (candidate.id == id) {
+                        entry = candidate;
+                        break;
+                      }
+                    }
+                    if (entry == null) {
+                      setState(
+                        () => notice = 'The library no longer carries "$id", so '
+                            'nothing was added. Refresh the list and pick again.',
+                      );
+                      return;
+                    }
                     final next = [
                       ...state.effects.where((effect) => effect.id != id),
                       ProjectTrackEffect(
@@ -1317,12 +1361,16 @@ Future<void> showTrackEffectsDialog({
                         levels: entry.levels,
                       ),
                     ];
-                    setState(() => state = state.copyWith(effects: next));
+                    setState(() {
+                      state = state.copyWith(effects: next);
+                      notice = null;
+                    });
                   },
                   onApplyTransition: (_) async {},
                 ),
               ),
             ],
+            ),
           ),
         ),
         actions: [

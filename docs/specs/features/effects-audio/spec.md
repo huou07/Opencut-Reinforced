@@ -853,6 +853,16 @@ CLI without a second code path.
   not reset the stack, and `--clear-effects` has the same position in the read
   order on both surfaces.
 
+- **AC28** A pick from the effect library applies the entry the person picked,
+  or nothing — never a different entry. The catalogue is re-read at the moment of
+  the pick (its amount is the catalogue's own default), so the id can be absent
+  from that answer; an id the answer does not carry is refused with a sentence
+  naming it, a read that fails is refused with a sentence naming the failure, and
+  the stack is left exactly as it was. A surface that resolves a catalogue id
+  twice MUST NOT fall back to a neighbouring row, and MUST NOT throw on an empty
+  answer. The dialog scrolls, so a notice line cannot push the library out of the
+  window it is drawn in.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -865,6 +875,7 @@ CLI without a second code path.
 | AC5 | `crates/or_core/src/timeline.rs::animation_validation_rejects_unsorted_out_of_range_and_oversized_tracks` | unit |
 | AC6 | `scripts/ui_scenarios/keyframes.json` (presets verified 2026-11-07 at `37f39a67`); `crates/or_core/src/application/tests` animation command tests | journey + unit |
 | AC7 | `scripts/ui_scenarios/keyframes.json` stagger path | journey |
+| AC28 | `apps/or_app/test/track_effects_dialog_test.dart` (an id the second catalogue read drops is refused, and a write-first assertion shows the old `orElse: () => entries.first` code stored the wrong entry; a read that throws is refused with the error in the sentence; a pick that works writes the catalogue default and marks the stack as written; twelve effects plus a notice fit an 800×600 window, proven red by removing the scroll view — `A RenderFlex overflowed by 544 pixels on the bottom.`) | unit |
 | AC27 | `crates/or_cli/tests/semantic_cli.rs::a_track_takes_every_effect_a_clip_takes_and_every_flag_keeps_the_others` (four effects no track flag could reach, a bypass beside a switch, and the clearing rule read on both surfaces; proven red against the four-flag ladder with `unknown option: --vignette`) | unit |
 | AC26 | `apps/or_app/test/inspector_effect_units_test.dart` (every arm of `effectFieldText` held to its field's own read-back factor against the catalogue's real defaults, both defects proven red: the ÷100 radius arms and the ×10 basis-point arms); `apps/or_app/test/inspector_field_registry_test.dart` (every field the panel reads is registered) | unit |
 | AC25 | `crates/or_render/src/lib.rs::tests::the_stretched_blur_matches_a_direct_sum_at_every_boundary` (five radii × four widths straddling the short-line switch, against a direct sum), `::the_sliding_window_blur_equals_a_direct_sum_over_the_same_window` (the original guard); `crates/or_render/tests/blur_cost.rs::where_a_blur_spends_its_time` (the measurement that names the number) | unit + measurement |
