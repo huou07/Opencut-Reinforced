@@ -241,6 +241,76 @@ fn media_relink_preserves_identity_and_timeline_references_through_history() {
 }
 
 #[test]
+fn media_relink_keeps_the_catalogue_credit_a_new_path_does_not_mention() {
+    let mut session = fixed_session();
+    let catalogued = media_item(
+        "00000000-0000-4000-8000-000000000001",
+        "file:///media/or-sfx-tick.wav",
+    )
+    .with_asset_id("or-sfx-tick")
+    .unwrap();
+    let moved = media_item(
+        "00000000-0000-4000-8000-000000000001",
+        "file:///media/library-sounds/or-sfx-tick.wav",
+    );
+    assert_eq!(moved.asset_id(), None, "a relink states a path, not a credit");
+    session
+        .execute_command(media_add(catalogued.clone(), 0))
+        .unwrap();
+
+    let result = session.execute_command(media_relink(moved, 1)).unwrap();
+    let relinked = &session.project().media_items()[0];
+    assert_eq!(
+        relinked.asset_id(),
+        Some("or-sfx-tick"),
+        "the credit a licence owes must survive a move, not be deleted by silence"
+    );
+    assert_eq!(
+        relinked.source().uri(),
+        "file:///media/library-sounds/or-sfx-tick.wav"
+    );
+    // The change set reports what was actually written, so an undo restores the
+    // credit as well as the path rather than half of it.
+    match result.change_set.changes() {
+        [ProjectChange::MediaRelinked { after, .. }] => {
+            assert_eq!(after.asset_id(), Some("or-sfx-tick"));
+        }
+        other => panic!("unexpected change set: {other:?}"),
+    }
+    session.execute_command(undo(2)).unwrap();
+    assert_eq!(
+        session.project().media_items()[0].asset_id(),
+        Some("or-sfx-tick")
+    );
+}
+
+#[test]
+fn a_relink_that_states_an_asset_id_is_not_overruled_by_the_old_one() {
+    let mut session = fixed_session();
+    let catalogued = media_item(
+        "00000000-0000-4000-8000-000000000001",
+        "file:///media/or-sfx-tick.wav",
+    )
+    .with_asset_id("or-sfx-tick")
+    .unwrap();
+    let different = media_item(
+        "00000000-0000-4000-8000-000000000001",
+        "file:///media/or-sfx-chime.wav",
+    )
+    .with_asset_id("or-sfx-chime")
+    .unwrap();
+    session
+        .execute_command(media_add(catalogued, 0))
+        .unwrap();
+    session.execute_command(media_relink(different, 1)).unwrap();
+    assert_eq!(
+        session.project().media_items()[0].asset_id(),
+        Some("or-sfx-chime"),
+        "a caller that says what it relinked to is the one that knows"
+    );
+}
+
+#[test]
 fn media_relink_rejects_incompatible_or_duplicate_sources_atomically() {
     let mut session = fixed_session();
     let original = media_item(

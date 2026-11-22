@@ -293,10 +293,25 @@ impl ProjectFileSession {
         Ok((item, result))
     }
 
+    /// Points an existing media item at a different file.
+    ///
+    /// `asset_id` restates which catalogue entry the new bytes are. Absent means the
+    /// caller says nothing, and the command keeps the credit the project already
+    /// recorded — a move is not a claim that the file stopped being the same asset.
     pub fn relink_media(
         &mut self,
         media_id: MediaId,
         path: impl AsRef<Path>,
+    ) -> Result<(MediaItem, CommandResult), ProjectFileMediaRelinkError> {
+        self.relink_media_recording(media_id, path, None)
+    }
+
+    /// The same, stating the catalogue asset the new file is.
+    pub fn relink_media_recording(
+        &mut self,
+        media_id: MediaId,
+        path: impl AsRef<Path>,
+        asset_id: Option<&str>,
     ) -> Result<(MediaItem, CommandResult), ProjectFileMediaRelinkError> {
         if !self
             .session
@@ -324,6 +339,12 @@ impl ProjectFileSession {
                 OperationErrorCode::InvalidArguments,
             ))
         })?;
+        let item = match asset_id {
+            Some(asset_id) => item.with_asset_id(asset_id).map_err(|error| {
+                ProjectFileMediaRelinkError::Preparation(MediaImportError::UnusableAsset(error))
+            })?,
+            None => item,
+        };
         let result = self
             .session
             .execute_command(CommandEnvelope::relink_media(

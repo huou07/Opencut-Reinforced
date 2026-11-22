@@ -3776,7 +3776,7 @@ fn run_media_remove(args: &[OsString], json: bool) -> Result<String, CliError> {
 fn run_media_relink(args: &[OsString], json: bool) -> Result<String, CliError> {
     let options = Options::parse(
         args,
-        &["--project", "--attach", "--id", "--source"],
+        &["--project", "--attach", "--id", "--source", "--asset"],
         &[],
         json,
     )?;
@@ -3785,10 +3785,15 @@ fn run_media_relink(args: &[OsString], json: bool) -> Result<String, CliError> {
         .parse::<MediaId>()
         .map_err(|_| CliError::usage(json, "--id must be a UUIDv4 media ID"))?;
     let source = required_path(&options, "--source", json)?;
+    // Omitting `--asset` keeps whatever credit the project recorded: a move is not
+    // a claim that the file stopped being the same catalogue asset.
+    let asset_id = options
+        .value("--asset")
+        .map(|value| value.to_string_lossy().into_owned());
     let (item, result) = if attached {
-        attached_media_relink(&path, id, &source, json)?
+        attached_media_relink(&path, id, &source, asset_id.as_deref(), json)?
     } else {
-        headless_media_relink(&path, id, &source, json)?
+        headless_media_relink(&path, id, &source, asset_id.as_deref(), json)?
     };
     Ok(render_media_relink(&item, &result, attached, json))
 }
@@ -8964,13 +8969,14 @@ fn headless_media_relink(
     project_path: &Path,
     media_id: MediaId,
     source_path: &Path,
+    asset_id: Option<&str>,
     json: bool,
 ) -> Result<(MediaItem, CommandResult), CliError> {
     let mut session =
         ProjectFileSession::open(project_path).map_err(|error| CliError::file(error, json))?;
     let (item, result) =
         session
-            .relink_media(media_id, source_path)
+            .relink_media_recording(media_id, source_path, asset_id)
             .map_err(|error| match error {
                 ProjectFileMediaRelinkError::Preparation(error) => {
                     CliError::media_import(error, json)
@@ -8989,6 +8995,7 @@ fn attached_media_relink(
     descriptor_path: &Path,
     media_id: MediaId,
     source_path: &Path,
+    asset_id: Option<&str>,
     json: bool,
 ) -> Result<(MediaItem, CommandResult), CliError> {
     let client = attached_client(descriptor_path, json)?;
@@ -9016,6 +9023,12 @@ fn attached_media_relink(
         prepared.metadata().clone(),
     )
     .map_err(|error| CliError::operation_message(json, error.to_string()))?;
+    let item = match asset_id {
+        Some(asset_id) => item.with_asset_id(asset_id).map_err(|error| {
+            CliError::media_import(or_core::MediaImportError::UnusableAsset(error), json)
+        })?,
+        None => item,
+    };
     let request = command_request(
         "media.relink",
         description.project_id,

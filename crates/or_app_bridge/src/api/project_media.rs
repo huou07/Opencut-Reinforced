@@ -156,13 +156,24 @@ impl ProjectHostHandle {
     }
 
     /// Re-probes a replacement source without changing the target media identity.
-    pub fn relink_media(
+    ///
+    /// `asset_id` restates which catalogue entry the new bytes are. Absent means the
+    /// app says nothing, and the command keeps whatever credit the project recorded,
+    /// so replacing a moved file with a copy of itself at another path does not
+    /// delete a credit the licence requires.
+    pub fn relink_media(&self, project_id: String, project_instance_id: String, expected_revision: u64, media_id: String, path: String) -> ProjectActionResult {
+        self.relink_media_recording(project_id, project_instance_id, expected_revision, media_id, path, None)
+    }
+
+    /// The same, stating the catalogue asset the replacement file is.
+    pub fn relink_media_recording(
         &self,
         project_id: String,
         project_instance_id: String,
         expected_revision: u64,
         media_id: String,
         path: String,
+        asset_id: Option<String>,
     ) -> ProjectActionResult {
         let (project_id, project_instance_id, revision) =
             match parse_session_identity(&project_id, &project_instance_id, expected_revision) {
@@ -201,6 +212,20 @@ impl ProjectHostHandle {
                     message: error.to_string(),
                 });
             }
+        };
+        let item = match asset_id.as_deref() {
+            Some(asset_id) => match item.with_asset_id(asset_id) {
+                Ok(item) => item,
+                Err(error) => {
+                    return ProjectActionResult {
+                        succeeded: false,
+                        error_code: "INVALID_ASSET".to_owned(),
+                        message: error.invalid_asset_message().to_owned(),
+                        view: None,
+                    };
+                }
+            },
+            None => item,
         };
         self.dispatch_command(CommandEnvelope::relink_media(
             project_id,

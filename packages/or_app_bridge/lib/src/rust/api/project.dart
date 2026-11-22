@@ -391,12 +391,27 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   });
 
   /// Re-probes a replacement source without changing the target media identity.
+  ///
+  /// `asset_id` restates which catalogue entry the new bytes are. Absent means the
+  /// app says nothing, and the command keeps whatever credit the project recorded,
+  /// so replacing a moved file with a copy of itself at another path does not
+  /// delete a credit the licence requires.
   Future<ProjectActionResult> relinkMedia({
     required String projectId,
     required String projectInstanceId,
     required BigInt expectedRevision,
     required String mediaId,
     required String path,
+  });
+
+  /// The same, stating the catalogue asset the replacement file is.
+  Future<ProjectActionResult> relinkMediaRecording({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String mediaId,
+    required String path,
+    String? assetId,
   });
 
   Future<ProjectActionResult> removeMedia({

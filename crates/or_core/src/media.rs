@@ -329,6 +329,23 @@ impl MediaItem {
         self
     }
 
+    /// The same item, keeping the catalogue credit of the item it replaces.
+    ///
+    /// A relink names a new file and says nothing about which catalogue entry the
+    /// bytes are, so a verb that does not restate the credit must not delete it —
+    /// the same rule a transform gesture follows for a grade. A caller that does
+    /// restate an id wins, because it is the one that knows what it relinked to.
+    pub fn inheriting_asset_of(
+        mut self,
+        prior: &Self,
+    ) -> Result<Self, MediaMetadataValidationError> {
+        if self.asset_id.is_none() {
+            self.asset_id.clone_from(&prior.asset_id);
+            self.validate()?;
+        }
+        Ok(self)
+    }
+
     /// The same item with different bytes but the same identity and credit.
     ///
     /// Used when a relink replaces the source: the credit stays, because the file is
