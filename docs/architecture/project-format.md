@@ -30,11 +30,18 @@ What is guaranteed today:
   and actionable. Version 12 exists for exactly this reason: the compositing
   rounds added `blend`, `mask`, `chroma_key`, `curves`, `wheels`, `lut` and
   `adjustment` while the envelope still said 11.
+- **An optional field can still need a version number, when keeping the number
+  would lose it.** Version 13's `asset_id` is `serde(default)` and an older build
+  would read the file without complaint — and then write it back without the field.
+  Silence is the failure mode here, not a refusal, which is why 13 exists despite
+  the field being optional. The two reasons are worth keeping apart: 12 moved
+  because an older build would have called the file damaged, 13 because it would
+  have quietly deleted a fact.
 - The version identifies **which build wrote the file**, not a different structure
-  to migrate between. Version 12's payload is version 11's, because every field
-  the compositing rounds added is `serde(default)` and therefore absent from files
-  that predate it. A future version that needs a real shape change adds a new
-  payload type beside `ProjectFileV12`, as the earlier versions already do.
+  to migrate between. Versions 12 and 13 have version 11's payload, because every
+  field those rounds added is `serde(default)` and therefore absent from files that
+  predate it. A future version that needs a real shape change adds a new payload
+  type beside `ProjectFileV13`, as the earlier versions already do.
 
 ## Envelope
 
@@ -43,7 +50,7 @@ UTF-8 JSON:
 ```json
 {
   "format": "opencut-reinforced-project",
-  "schema_version": 12,
+  "schema_version": 13,
   "project": {
     "id": "01234567-89ab-4def-8123-456789abcdef",
     "revision": 0,
@@ -55,7 +62,7 @@ UTF-8 JSON:
 | Field | Type | Meaning |
 |---|---|---|
 | `format` | string | Always `opencut-reinforced-project` |
-| `schema_version` | integer | Document layout version; current **12** |
+| `schema_version` | integer | Document layout version; current **13** |
 | `project` | object | Project identity and revision |
 
 The authoritative constant is `CURRENT_PROJECT_SCHEMA_VERSION` in
@@ -78,6 +85,7 @@ commit that changes it.
 | 10 | Optional `noise_reduction_decibels` on a clip's audio settings; absent means 0, so every version 9 file opens unchanged |
 | 11 | Optional `audio` block on a clip's visual settings, so a video clip's own soundtrack carries gain, pan, fades and noise reduction; absent means defaults, so every version 9 and 10 file opens unchanged |
 | 12 | `blend`, `mask`, `chroma_key`, `curves`, `wheels`, `lut` and `adjustment` on a clip's visual settings. Payload is version 11's — every added field is optional — and the number moved because `deny_unknown_fields` means an older build would otherwise report the file as damaged |
+| 13 | An optional `asset_id` on a media item, naming the bundled catalogue entry whose bytes the file is. Payload is version 11's; the number moved for a different reason from 12 — not `deny_unknown_fields` (the field is `serde(default)`) but **silent loss**: an older build would accept the file and drop the field at its first save, so the credit a licence requires would vanish with no message. `MediaItem::validate()` refuses an id this build cannot resolve, and `or assets credits --project` reads it |
 
 The codec and migration tests are the authority; if this table and those tests
 disagree, the tests are right.

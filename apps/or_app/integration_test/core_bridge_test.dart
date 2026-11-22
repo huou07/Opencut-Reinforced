@@ -2759,6 +2759,14 @@ class _ObservedRustProjectGateway implements ProjectGateway {
   ) => _gateway.importMedia(session, current, path);
 
   @override
+  Future<ProjectActionResult> importCatalogueAsset(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String path, {
+    required String assetId,
+  }) => _gateway.importCatalogueAsset(session, current, path, assetId: assetId);
+
+  @override
   Future<ProjectActionResult> relinkMedia(
     ProjectSessionHandle session,
     ProjectReadModel current,

@@ -16,7 +16,7 @@ use serde_json::value::RawValue;
 use std::{collections::HashSet, error::Error, fmt, num::NonZeroU32};
 
 const PROJECT_FORMAT_MARKER: &str = "opencut-reinforced-project";
-pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 12;
+pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 13;
 
 /// Canonical persistent state for a project.
 ///
@@ -503,6 +503,23 @@ impl ProjectDocument {
         })
     }
 
+    /// Version 13's payload is version 12's plus an optional asset id on a media
+    /// item, so a version 12 file opens as a version 13 one with no asset recorded.
+    fn from_v13(project: ProjectStateV8) -> Result<Self, ProjectCodecError> {
+        let media = decode_media_library_v7(project.media, ProjectCodecError::InvalidV13Data)?;
+        let timeline = project
+            .timeline
+            .into_domain(&media)
+            .map_err(|_| ProjectCodecError::InvalidV13Data)?;
+        Ok(Self {
+            id: project.id,
+            revision: project.revision,
+            name: project.name,
+            media,
+            timeline,
+        })
+    }
+
     fn from_v7_state(
         project: ProjectStateV7,
         invalid_data: ProjectCodecError,
@@ -548,10 +565,15 @@ fn decode_media_library_v7(
 ) -> Result<Vec<MediaItem>, ProjectCodecError> {
     let mut media = Vec::with_capacity(items.len());
     for item in items {
-        media.push(
-            MediaItem::new(item.id, item.source, item.metadata.into_domain())
-                .map_err(|_| invalid_data.clone())?,
-        );
+        let metadata = item.metadata.into_domain();
+        let mut decoded =
+            MediaItem::new(item.id, item.source, metadata).map_err(|_| invalid_data.clone())?;
+        if let Some(asset_id) = item.asset_id {
+            decoded = decoded
+                .with_asset_id(&asset_id)
+                .map_err(|_| invalid_data.clone())?;
+        }
+        media.push(decoded);
     }
     validate_media_library(&media, invalid_data)?;
     Ok(media)
@@ -730,6 +752,14 @@ struct MediaItemV7 {
     id: MediaId,
     source: MediaSourceRef,
     metadata: MediaMetadataV2,
+    /// The catalogue asset OR produced this file from, when there is one.
+    ///
+    /// Absent for every imported file and for every file written before version 13,
+    /// so a project that uses no catalogue asset reserialises byte for byte. The
+    /// version moved to 13 because this key would otherwise make a version 12 build
+    /// reject the document as damaged rather than tell a person their build is old.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asset_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -780,6 +810,22 @@ struct ProjectFileV10 {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectFileV12 {
+    format: String,
+    schema_version: u32,
+    project: ProjectStateV8,
+}
+
+/// Version 13: a media item can record the catalogue asset its bytes are.
+///
+/// The payload is still `ProjectStateV8`; the one added key is
+/// `MediaItemV7::asset_id`, which is absent unless OR itself produced the file.
+/// The number moved because a version 12 build parses the media item with
+/// `deny_unknown_fields`, so it would report this document as *damaged* rather
+/// than as written by a newer build — and "schema version 13 is not supported" is
+/// the sentence that tells a person what to do.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectFileV13 {
     format: String,
     schema_version: u32,
     project: ProjectStateV8,
@@ -1907,6 +1953,7 @@ impl From<&ProjectDocument> for ProjectFileV8 {
                         id: item.id(),
                         source: item.source().clone(),
                         metadata: MediaMetadataV2::from(item.metadata()),
+                        asset_id: item.asset_id().map(str::to_owned),
                     })
                     .collect(),
                 timeline: ProjectTimelineV6 {
@@ -1967,6 +2014,7 @@ impl From<&ProjectDocument> for ProjectFileV11 {
                         id: item.id(),
                         source: item.source().clone(),
                         metadata: MediaMetadataV2::from(item.metadata()),
+                        asset_id: item.asset_id().map(str::to_owned),
                     })
                     .collect(),
                 timeline: ProjectTimelineV7 {
@@ -2052,7 +2100,8 @@ pub enum ProjectCodecError {
     InvalidV10Data,
     InvalidV11Data,
     InvalidV12Data,
-    /// Version 11 or 12 data that names something this build does not know.
+    InvalidV13Data,
+    /// Version 11 or later data that names something this build does not know.
     ///
     /// A project naming a value the engine has no variant for — an effect, a track
     /// kind, a mask shape — used to fail with the same sentence as a corrupt file,
@@ -2132,6 +2181,9 @@ impl fmt::Display for ProjectCodecError {
             Self::InvalidV12Data => {
                 formatter.write_str("project schema version 12 data is invalid")
             }
+            Self::InvalidV13Data => {
+                formatter.write_str("project schema version 13 data is invalid")
+            }
             Self::UnknownNamedValue(detail) => {
                 write!(
                     formatter,
@@ -2150,11 +2202,11 @@ impl Error for ProjectCodecError {}
 
 /// Encodes canonical project state as readable UTF-8 JSON with a trailing newline.
 pub fn encode_project(document: &ProjectDocument) -> Result<String, ProjectCodecError> {
-    validate_media_library(&document.media, ProjectCodecError::InvalidV11Data)?;
+    validate_media_library(&document.media, ProjectCodecError::InvalidV13Data)?;
     document
         .timeline
         .validate(&document.media)
-        .map_err(|_| ProjectCodecError::InvalidV11Data)?;
+        .map_err(|_| ProjectCodecError::InvalidV13Data)?;
     let mut encoded = serde_json::to_string_pretty(&ProjectFileV11::from(document))
         .map_err(|_| ProjectCodecError::SerializationFailure)?;
     encoded.push('\n');
@@ -2284,6 +2336,15 @@ pub fn decode_project(encoded: &str) -> Result<ProjectDocument, ProjectCodecErro
             }
             ProjectDocument::from_v12(file.project)
         }
+        13 => {
+            let file: ProjectFileV13 = serde_json::from_str(encoded).map_err(|error| {
+                ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV13Data)
+            })?;
+            if file.format != PROJECT_FORMAT_MARKER || file.schema_version != 13 {
+                return Err(ProjectCodecError::InvalidV13Data);
+            }
+            ProjectDocument::from_v13(file.project)
+        }
         _ => Err(ProjectCodecError::UnsupportedSchemaVersion(schema_version)),
     }
 }
@@ -2295,9 +2356,7 @@ fn validate_media_library(
     let mut ids = HashSet::with_capacity(media.len());
     let mut sources = HashSet::with_capacity(media.len());
     for item in media {
-        item.metadata()
-            .validate()
-            .map_err(|_| invalid_data.clone())?;
+        item.validate().map_err(|_| invalid_data.clone())?;
         if !ids.insert(item.id()) || !sources.insert(item.source()) {
             return Err(invalid_data);
         }
@@ -2325,11 +2384,11 @@ mod tests {
     /// reported as "schema version 11 data is invalid". A person reading that would
     /// go looking for a version 11 build that does not exist. A lane caught it.
     #[test]
-    fn a_version_twelve_file_never_reports_itself_as_version_eleven() {
+    fn a_version_thirteen_file_never_reports_itself_as_an_older_version() {
         let encoded = encode_project(&ProjectDocument::new("Version twelve")).expect("encode");
         let value: Value = serde_json::from_str(&encoded).expect("json");
         assert_eq!(value["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
-        assert_eq!(value["schema_version"], 12);
+        assert_eq!(value["schema_version"], 13);
 
         // A known value opens.
         assert!(decode_project(&encoded).is_ok());
@@ -2348,16 +2407,16 @@ mod tests {
             Err(ProjectCodecError::UnknownNamedValue(detail)) => {
                 assert!(detail.contains("sundial"), "{detail}");
             }
-            other => panic!("a v12 file naming an unknown kind must be named: {other:?}"),
+            other => panic!("a v13 file naming an unknown kind must be named: {other:?}"),
         }
 
-        // And damage is damage, in version 12's own words rather than version 11's.
+        // And damage is damage, in version 13's own words rather than an older one's.
         let damaged = encoded.replacen("\"tracks\": []", "\"tracks\": [], \"extra\": 1", 1);
         assert_ne!(damaged, encoded, "the fixture must actually be patched");
         assert_eq!(
             decode_project(&damaged),
-            Err(ProjectCodecError::InvalidV12Data),
-            "a damaged version 12 file must not be reported against version 11"
+            Err(ProjectCodecError::InvalidV13Data),
+            "a damaged version 13 file must not be reported against an older version"
         );
     }
 
@@ -2423,6 +2482,17 @@ mod tests {
             media: Vec::new(),
             timeline: ProjectTimeline::default(),
         }
+    }
+
+    /// One catalogue asset that does have a file, so the lanes below do not have to
+    /// repeat the id. Read from the catalogue itself rather than written out, so a
+    /// renamed entry fails here instead of silently detaching the fixture.
+    fn a_catalogued_sound_id() -> &'static str {
+        crate::ASSETS
+            .iter()
+            .find(|entry| entry.kind == crate::AssetKind::SoundEffect && entry.source.bytes > 0)
+            .expect("the catalogue ships at least one generated sound")
+            .id
     }
 
     fn video_media_item(
@@ -2548,7 +2618,7 @@ mod tests {
 
         let encoded = encode_project(&project).unwrap();
         let value: Value = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(value["schema_version"], 12);
+        assert_eq!(value["schema_version"], 13);
         assert_eq!(
             value["project"]["timeline"]["tracks"][0]["clips"][0]["content"]["playback_rate"],
             json!({"numerator": 3, "denominator": 2})
@@ -2630,7 +2700,7 @@ mod tests {
 
         let encoded = encode_project(&project).unwrap();
         let value: Value = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(value["schema_version"], 12);
+        assert_eq!(value["schema_version"], 13);
         assert_eq!(
             value["project"]["media"][0]["source"]["kind"],
             "android_saf_document_uri"
@@ -2663,7 +2733,7 @@ mod tests {
             value,
             json!({
                 "format": "opencut-reinforced-project",
-                "schema_version": 12,
+                "schema_version": 13,
                 "project": {
                     "id": project.id().to_string(),
                     "revision": 0,
@@ -2679,8 +2749,125 @@ mod tests {
             })
         );
         assert!(encoded.ends_with('\n'));
-        assert_eq!(value["schema_version"], 12);
-        assert_eq!(CURRENT_PROJECT_SCHEMA_VERSION, 12);
+        assert_eq!(value["schema_version"], 13);
+        assert_eq!(CURRENT_PROJECT_SCHEMA_VERSION, 13);
+    }
+
+    /// A catalogue asset id survives a save and a reopen, and an imported file
+    /// records none.
+    ///
+    /// Both halves matter. Without the round trip, a credit is a field nothing
+    /// reads; without the omission, every imported file would serialise a `null`
+    /// key and no older project could be rewritten byte for byte.
+    #[test]
+    fn a_media_item_records_the_catalogue_asset_it_came_from() {
+        let mut project = fixed_project();
+        let imported = video_media_item(
+            "22222222-2222-4222-8222-222222222222",
+            "file:///tmp/recording.mov",
+            None,
+            None,
+        );
+        let asset_id = a_catalogued_sound_id();
+        let catalogued = MediaItem::new(
+            MediaId::generate(),
+            MediaSourceRef::local_file("file:///tmp/or-sfx-tick.wav").unwrap(),
+            MediaMetadata::from_probe(vec!["wav".to_owned()], None, 5_804, Vec::new()),
+        )
+        .unwrap()
+        .with_asset_id(asset_id)
+        .unwrap();
+        project.media.push(imported.clone());
+        project.media.push(catalogued.clone());
+
+        let encoded = encode_project(&project).unwrap();
+        let value: Value = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(
+            value["project"]["media"][0].get("asset_id"),
+            None,
+            "an imported file records no catalogue asset"
+        );
+        assert_eq!(value["project"]["media"][1]["asset_id"], json!(asset_id));
+
+        let decoded = decode_project(&encoded).unwrap();
+        assert_eq!(decoded.media_items()[0], imported);
+        assert_eq!(decoded.media_items()[0].asset_id(), None);
+        assert_eq!(decoded.media_items()[1], catalogued);
+        assert_eq!(decoded.media_items()[1].asset_id(), Some(asset_id));
+    }
+
+    /// The catalogue is the authority for which ids may be recorded.
+    ///
+    /// A project naming an asset this build does not ship, or a template that has
+    /// no file, is refused when the file is read rather than carried as a credit
+    /// nobody can look up.
+    #[test]
+    fn a_media_item_refuses_a_catalogue_id_no_build_can_look_up() {
+        let base = MediaItem::new(
+            MediaId::generate(),
+            MediaSourceRef::local_file("file:///tmp/or-sfx-tick.wav").unwrap(),
+            MediaMetadata::from_probe(vec!["wav".to_owned()], None, 5_804, Vec::new()),
+        )
+        .unwrap();
+
+        assert_eq!(
+            base.clone().with_asset_id("or-sfx-nonexistent").unwrap_err(),
+            crate::MediaMetadataValidationError::UnknownAsset
+        );
+        assert_eq!(
+            base.clone()
+                .with_asset_id("or-template-lower-third")
+                .unwrap_err(),
+            crate::MediaMetadataValidationError::AssetHasNoFile,
+            "a template is a recipe, not bytes this item could be"
+        );
+        assert_eq!(
+            base.clone().with_asset_id("").unwrap_err(),
+            crate::MediaMetadataValidationError::InvalidAsset
+        );
+        assert!(base.with_asset_id(a_catalogued_sound_id()).is_ok());
+
+        // And the same refusal happens on the way in, from a hand-edited file.
+        let mut project = fixed_project();
+        project.media.push(
+            MediaItem::new(
+                MediaId::generate(),
+                MediaSourceRef::local_file("file:///tmp/or-sfx-tick.wav").unwrap(),
+                MediaMetadata::from_probe(vec!["wav".to_owned()], None, 5_804, Vec::new()),
+            )
+            .unwrap(),
+        );
+        let encoded = encode_project(&project).unwrap();
+        let patched = encoded.replacen(
+            "\"source\": {",
+            "\"asset_id\": \"or-sfx-not-a-thing\", \"source\": {",
+            1,
+        );
+        assert_ne!(patched, encoded, "the fixture must actually be patched");
+        assert_eq!(
+            decode_project(&patched),
+            Err(ProjectCodecError::InvalidV13Data)
+        );
+    }
+
+    /// A version 12 file opens as a version 13 one and still writes version 13.
+    #[test]
+    fn a_version_twelve_file_opens_and_rewrites_as_version_thirteen() {
+        let mut project = fixed_project();
+        project.media.push(video_media_item(
+            "22222222-2222-4222-8222-222222222222",
+            "file:///tmp/recording.mov",
+            None,
+            None,
+        ));
+        let encoded = encode_project(&project).unwrap();
+        let mut older: Value = serde_json::from_str(&encoded).unwrap();
+        older["schema_version"] = json!(12);
+
+        let opened = decode_project(&older.to_string()).unwrap();
+        assert_eq!(opened.media_items()[0].asset_id(), None);
+        let rewritten: Value = serde_json::from_str(&encode_project(&opened).unwrap()).unwrap();
+        assert_eq!(rewritten["schema_version"], json!(13));
     }
 
     #[test]
@@ -2726,7 +2913,7 @@ mod tests {
         let decoded = decode_project(&legacy.to_string()).unwrap();
         assert_eq!(decoded, project);
         let rewritten: Value = serde_json::from_str(&encode_project(&decoded).unwrap()).unwrap();
-        assert_eq!(rewritten["schema_version"], 12);
+        assert_eq!(rewritten["schema_version"], 13);
     }
 
     #[test]
@@ -2752,7 +2939,7 @@ mod tests {
 
         let encoded = encode_project(&migrated).unwrap();
         let value: Value = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(value["schema_version"], 12);
+        assert_eq!(value["schema_version"], 13);
         assert_eq!(
             value["project"]["timeline"]["sequence_frame_rate"],
             Value::Null
@@ -2781,7 +2968,7 @@ mod tests {
         assert!(migrated.timeline().tracks().is_empty());
         assert!(migrated.timeline().markers().is_empty());
         let encoded: Value = serde_json::from_str(&encode_project(&migrated).unwrap()).unwrap();
-        assert_eq!(encoded["schema_version"], 12);
+        assert_eq!(encoded["schema_version"], 13);
         assert_eq!(
             encoded["project"]["timeline"]["sequence_frame_rate"],
             Value::Null
@@ -2807,7 +2994,7 @@ mod tests {
         assert_eq!(migrated.timeline().sequence_frame_rate(), None);
 
         let encoded: Value = serde_json::from_str(&encode_project(&migrated).unwrap()).unwrap();
-        assert_eq!(encoded["schema_version"], 12);
+        assert_eq!(encoded["schema_version"], 13);
         assert_eq!(encoded["project"]["revision"], 19);
         assert_eq!(
             encoded["project"]["timeline"]["sequence_frame_rate"],
@@ -2961,7 +3148,7 @@ mod tests {
 
         let encoded = encode_project(&project).unwrap();
         let value: Value = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(value["schema_version"], 12);
+        assert_eq!(value["schema_version"], 13);
         assert_eq!(
             value["project"]["timeline"]["tracks"][0]["state"]["locked"],
             true
@@ -3012,7 +3199,7 @@ mod tests {
             json!(true);
         assert_eq!(
             decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV12Data)
+            Err(ProjectCodecError::InvalidV13Data)
         );
 
         let mut invalid = value;
@@ -3020,7 +3207,7 @@ mod tests {
             json!("x".repeat(MAX_TIMELINE_TEXT_BYTES + 1));
         assert_eq!(
             decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV12Data)
+            Err(ProjectCodecError::InvalidV13Data)
         );
     }
 
@@ -3094,7 +3281,7 @@ mod tests {
         let value: Value = serde_json::from_str(&encoded).unwrap();
         let decoded = decode_project(&encoded).unwrap();
 
-        assert_eq!(value["schema_version"], 12);
+        assert_eq!(value["schema_version"], 13);
         assert_eq!(value["project"]["timeline"]["markers"], json!([]));
         assert_eq!(value["project"]["timeline"]["tracks"][0]["kind"], "video");
         assert_eq!(value["project"]["timeline"]["tracks"][1]["kind"], "audio");
@@ -3376,7 +3563,7 @@ mod tests {
         for case in cases {
             assert_eq!(
                 decode_project(&case.to_string()),
-                Err(ProjectCodecError::InvalidV12Data)
+                Err(ProjectCodecError::InvalidV13Data)
             );
         }
 
@@ -3387,7 +3574,7 @@ mod tests {
         ]);
         assert_eq!(
             decode_project(&out_of_order.to_string()),
-            Err(ProjectCodecError::InvalidV12Data)
+            Err(ProjectCodecError::InvalidV13Data)
         );
 
         let too_many = (0..=crate::MAX_TIMELINE_MARKERS)
@@ -3403,7 +3590,7 @@ mod tests {
         too_many_value["project"]["timeline"]["markers"] = json!(too_many);
         assert_eq!(
             decode_project(&too_many_value.to_string()),
-            Err(ProjectCodecError::InvalidV12Data)
+            Err(ProjectCodecError::InvalidV13Data)
         );
     }
 

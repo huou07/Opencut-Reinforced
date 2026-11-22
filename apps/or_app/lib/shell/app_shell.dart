@@ -3115,7 +3115,15 @@ class _AppShellState extends State<AppShell> {
         );
       }
       setState(() => _activeProject = current);
-      return widget.projectGateway.importMedia(session, current, file.path);
+      // The import records which catalogue entry these bytes are, so the credit a
+      // project owes is answerable from the project rather than from a command line
+      // or from re-hashing the file on every open.
+      return widget.projectGateway.importCatalogueAsset(
+        session,
+        current,
+        file.path,
+        assetId: id,
+      );
     }, onFailure: (message) => failure = message);
     if (updated == null) {
       return failure ?? 'The $kind could not be imported.';

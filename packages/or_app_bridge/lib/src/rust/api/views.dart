@@ -783,6 +783,18 @@ class ProjectMediaItemView {
   /// failed: No such file or directory" — which names neither the cause nor the
   /// one action that fixes it.
   final bool sourceAvailable;
+
+  /// The catalogue asset this file is, when OR produced it.
+  ///
+  /// Absent for an ordinary import. The app uses it to say where a file came from
+  /// and to answer which credit the project owes, without asking a command line.
+  final String? assetId;
+
+  /// The credit line the catalogue owes for `asset_id`, in the catalogue's words.
+  ///
+  /// Resolved here rather than in the app, so a licence corrected in a later build
+  /// reaches every project that already used the asset.
+  final String? assetCredit;
   final RationalTimeView? containerDuration;
   final RationalTimeView? firstVideoDuration;
   final RationalTimeView? firstAudioDuration;
@@ -802,6 +814,8 @@ class ProjectMediaItemView {
     this.provenanceOutput,
     this.provenanceRecord,
     required this.sourceAvailable,
+    this.assetId,
+    this.assetCredit,
     this.containerDuration,
     this.firstVideoDuration,
     this.firstAudioDuration,
@@ -823,6 +837,8 @@ class ProjectMediaItemView {
       provenanceOutput.hashCode ^
       provenanceRecord.hashCode ^
       sourceAvailable.hashCode ^
+      assetId.hashCode ^
+      assetCredit.hashCode ^
       containerDuration.hashCode ^
       firstVideoDuration.hashCode ^
       firstAudioDuration.hashCode;
@@ -846,6 +862,8 @@ class ProjectMediaItemView {
           provenanceOutput == other.provenanceOutput &&
           provenanceRecord == other.provenanceRecord &&
           sourceAvailable == other.sourceAvailable &&
+          assetId == other.assetId &&
+          assetCredit == other.assetCredit &&
           containerDuration == other.containerDuration &&
           firstVideoDuration == other.firstVideoDuration &&
           firstAudioDuration == other.firstAudioDuration;

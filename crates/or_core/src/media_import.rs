@@ -12,6 +12,13 @@ pub enum MediaImportError {
     Probe(MediaProbeError),
     InvalidSourceUri(MediaSourceUriError),
     InvalidMetadata(MediaMetadataValidationError),
+    /// The catalogue asset id named for this import cannot be recorded: this build
+    /// ships no such asset, or the entry is a recipe with no file to be the bytes of.
+    ///
+    /// Separate from `InvalidMetadata` because the probe succeeded — the file is
+    /// fine and the *id* is wrong — and "media probe returned invalid media
+    /// metadata" would send a person looking at the wrong thing.
+    UnusableAsset(MediaMetadataValidationError),
     /// The file passed the import matrix, but this build has no decoder for one
     /// of its streams, so admitting it would create a clip that cannot play.
     DecoderUnavailable {
@@ -45,6 +52,7 @@ impl MediaImportError {
             ) => "INVALID_SOURCE_URI",
             Self::InvalidSourceUri(MediaSourceUriError::TooLong) => "SOURCE_URI_TOO_LONG",
             Self::InvalidMetadata(_) => "INVALID_MEDIA_METADATA",
+            Self::UnusableAsset(_) => "INVALID_ASSET",
             Self::DecoderUnavailable { .. } => "UNSUPPORTED_CODEC",
             Self::DecodeUnavailable { .. } => "DECODE_UNAVAILABLE",
             Self::Vector { .. } => "VECTOR_IMPORT_FAILED",
@@ -65,6 +73,7 @@ impl MediaImportError {
                 "media source URI exceeds the configured byte limit"
             }
             Self::InvalidMetadata(_) => "media probe returned invalid media metadata",
+            Self::UnusableAsset(error) => error.invalid_asset_message(),
             Self::DecoderUnavailable { .. } => {
                 "this build has no decoder for one of the file's media codecs"
             }
@@ -81,6 +90,7 @@ impl MediaImportError {
             Self::DecoderUnavailable { codec } => Some(codec),
             Self::DecodeUnavailable { reason, .. } => Some(reason),
             Self::Vector { reason } => Some(reason),
+            Self::UnusableAsset(error) => Some(error.invalid_asset_message()),
             _ => None,
         }
     }
@@ -113,7 +123,7 @@ impl Error for MediaImportError {
         match self {
             Self::Probe(error) => Some(error),
             Self::InvalidSourceUri(error) => Some(error),
-            Self::InvalidMetadata(error) => Some(error),
+            Self::InvalidMetadata(error) | Self::UnusableAsset(error) => Some(error),
             Self::SourceNotFound
             | Self::SourceUnavailable
             | Self::DecoderUnavailable { .. }

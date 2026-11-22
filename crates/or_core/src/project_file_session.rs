@@ -250,11 +250,36 @@ impl ProjectFileSession {
         &mut self,
         path: impl AsRef<Path>,
     ) -> Result<(MediaItem, CommandResult), ProjectFileMediaImportError> {
+        self.import_media_recording(path, None)
+    }
+
+    /// Imports one file, recording the catalogue asset its bytes are.
+    ///
+    /// The asset id is not decoration: it is what lets `or assets credits` answer
+    /// from the project instead of from a command line, and what lets a licence
+    /// corrected in a later build reach a project that already used the asset.
+    /// An id this build does not ship is refused before the command runs, so a
+    /// project cannot record a credit nobody can look up.
+    pub fn import_media_recording(
+        &mut self,
+        path: impl AsRef<Path>,
+        asset_id: Option<&str>,
+    ) -> Result<(MediaItem, CommandResult), ProjectFileMediaImportError> {
         let project_id = self.session.project_id();
         let project_instance_id = self.session.project_instance_id();
         let expected_revision = self.session.project_revision();
-        let item = prepare_media_import(path.as_ref())
+        let prepared = prepare_media_import(path.as_ref())
             .map_err(ProjectFileMediaImportError::Preparation)?;
+        let item = match asset_id {
+            Some(asset_id) => prepared
+                .with_asset_id(asset_id)
+                .map_err(|error| {
+                    ProjectFileMediaImportError::Preparation(MediaImportError::UnusableAsset(
+                        error,
+                    ))
+                })?,
+            None => prepared,
+        };
         let command = CommandEnvelope::add_media(
             project_id,
             project_instance_id,

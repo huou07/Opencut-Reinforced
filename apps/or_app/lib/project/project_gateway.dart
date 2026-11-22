@@ -805,6 +805,8 @@ class ProjectMediaItem {
     this.provenanceCommand,
     this.provenanceOutput,
     this.provenanceRecord,
+    this.assetId,
+    this.assetCredit,
     this.sourceAvailable = true,
     this.containerDuration,
     this.firstVideoDuration,
@@ -831,6 +833,19 @@ class ProjectMediaItem {
 
   /// The tool's own project file, so the source can be reopened.
   final String? provenanceSourceProject;
+
+  /// The catalogue asset these bytes are, when OR produced them.
+  ///
+  /// Null for an ordinary import. This is what lets a project answer which credit it
+  /// owes without a command line, and it survives a reopen because it is written
+  /// into the project rather than inferred from the path.
+  final String? assetId;
+
+  /// The credit line the catalogue owes for [assetId], in the catalogue's words.
+  ///
+  /// Resolved by the bridge on every read, so a licence corrected in a later build
+  /// applies to a project that already used the asset.
+  final String? assetCredit;
 
   /// A manifest or scene file that describes the result.
   final String? provenanceManifest;
@@ -3439,6 +3454,18 @@ abstract interface class ProjectGateway {
     ProjectReadModel current,
     String source,
   );
+
+  /// Imports one file, recording the catalogue asset its bytes are.
+  ///
+  /// A separate name rather than an optional parameter on [importMedia]: an import
+  /// that credits an asset is a different claim about the file, and every caller of
+  /// [importMedia] is importing something the catalogue did not produce.
+  Future<ProjectActionResult> importCatalogueAsset(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String source, {
+    required String assetId,
+  });
   Future<ProjectActionResult> relinkMedia(
     ProjectSessionHandle session,
     ProjectReadModel current,

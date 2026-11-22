@@ -16,6 +16,11 @@ pub const MAX_MEDIA_CODEC_NAME_BYTES: usize = 256;
 pub const MAX_MEDIA_CODEC_TYPE_BYTES: usize = 128;
 pub const MAX_MEDIA_PIXEL_FORMAT_BYTES: usize = 128;
 pub const MAX_MEDIA_CHANNEL_LAYOUT_BYTES: usize = 256;
+/// Longest catalogue asset id a media item may record.
+///
+/// The catalogue's own ids are short (`or-sfx-whoosh`); the bound exists so a
+/// hand-edited project cannot store a paragraph where an id belongs.
+pub const MAX_MEDIA_ASSET_ID_BYTES: usize = 64;
 
 /// Opaque persistent UUIDv4 identity for an imported project media item.
 ///
@@ -271,6 +276,18 @@ pub struct MediaItem {
     id: MediaId,
     source: MediaSourceRef,
     metadata: MediaMetadata,
+    /// The catalogue asset these bytes came from, when OR produced them.
+    ///
+    /// A project stores the asset **id** rather than the licence text, so a licence
+    /// corrected in a later build applies to every project that already uses the
+    /// asset — which is the right direction for a legal fact, and the reason
+    /// `or assets credits --project` can answer at all.
+    ///
+    /// Absent for an imported file, which names no catalogue entry. Omitted from
+    /// the document when absent, so a project that uses no catalogue asset
+    /// reserialises byte for byte as it did before this field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asset_id: Option<String>,
 }
 
 impl MediaItem {
@@ -284,7 +301,48 @@ impl MediaItem {
             id,
             source,
             metadata,
+            asset_id: None,
         })
+    }
+
+    /// The same item, recording the catalogue asset its bytes are.
+    ///
+    /// Refuses an id this build does not ship, and one whose catalogue entry has no
+    /// file: a template is a recipe the editor applies, so linking it to imported
+    /// bytes would credit a file nobody produced.
+    pub fn with_asset_id(
+        mut self,
+        asset_id: &str,
+    ) -> Result<Self, MediaMetadataValidationError> {
+        self.asset_id = Some(asset_id.to_owned());
+        self.validate()?;
+        Ok(self)
+    }
+
+    /// The same item with no catalogue asset recorded.
+    ///
+    /// A relink points an item at a different file, which is no longer the bytes the
+    /// catalogue vouched for, so this is how that record is dropped rather than
+    /// invented.
+    pub fn without_asset_id(mut self) -> Self {
+        self.asset_id = None;
+        self
+    }
+
+    /// The same item with different bytes but the same identity and credit.
+    ///
+    /// Used when a relink replaces the source: the credit stays, because the file is
+    /// still the same catalogue asset re-rendered to a new place, unless the caller
+    /// says otherwise with `without_asset_id`.
+    pub fn with_source(
+        mut self,
+        source: MediaSourceRef,
+        metadata: MediaMetadata,
+    ) -> Result<Self, MediaMetadataValidationError> {
+        self.source = source;
+        self.metadata = metadata;
+        self.validate()?;
+        Ok(self)
     }
 
     pub const fn id(&self) -> MediaId {
@@ -297,6 +355,36 @@ impl MediaItem {
 
     pub fn metadata(&self) -> &MediaMetadata {
         &self.metadata
+    }
+
+    /// The catalogue asset id these bytes are, when OR produced them.
+    pub fn asset_id(&self) -> Option<&str> {
+        self.asset_id.as_deref()
+    }
+
+    /// Whether every fact this item states is one a build can still read.
+    ///
+    /// `new` and `from_asset` validate, but a decoded document arrives through
+    /// serde, so the project codec calls this on every item it reads. An id this
+    /// build does not ship is refused rather than kept: a credit for an asset
+    /// nobody can look up is a line a person cannot check.
+    pub fn validate(&self) -> Result<(), MediaMetadataValidationError> {
+        self.metadata.validate()?;
+        if let Some(asset_id) = self.asset_id.as_deref() {
+            if asset_id.is_empty()
+                || asset_id.len() > MAX_MEDIA_ASSET_ID_BYTES
+                || !asset_id.is_ascii()
+            {
+                return Err(MediaMetadataValidationError::InvalidAsset);
+            }
+            let Some(entry) = crate::asset_entry(asset_id) else {
+                return Err(MediaMetadataValidationError::UnknownAsset);
+            };
+            if entry.source.bytes == 0 || entry.source.sha256.is_empty() {
+                return Err(MediaMetadataValidationError::AssetHasNoFile);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -557,11 +645,48 @@ fn bounded_optional(value: Option<&str>, max_bytes: usize) -> bool {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MediaMetadataValidationError {
     Invalid,
+    /// The recorded catalogue id is malformed rather than merely unknown.
+    InvalidAsset,
+    /// The recorded catalogue id is not an asset this build ships.
+    UnknownAsset,
+    /// The catalogue entry is a recipe rather than a file.
+    AssetHasNoFile,
 }
 
 impl fmt::Display for MediaMetadataValidationError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("media metadata is invalid or exceeds a configured bound")
+        formatter.write_str(match self {
+            Self::Invalid => "media metadata is invalid or exceeds a configured bound",
+            Self::InvalidAsset => "the catalogue asset id is malformed",
+            Self::UnknownAsset => "this build ships no catalogue asset with that id",
+            Self::AssetHasNoFile => {
+                "that catalogue entry is a recipe with no file, so it cannot be \
+                 recorded as the bytes of an imported file"
+            }
+        })
+    }
+}
+
+impl MediaMetadataValidationError {
+    /// The sentence to print when the problem is a catalogue id rather than the
+    /// probed file: which of the three id faults it is, in words a person can act on.
+    pub const fn invalid_asset_message(self) -> &'static str {
+        match self {
+            Self::InvalidAsset | Self::UnknownAsset | Self::AssetHasNoFile => self.as_str(),
+            Self::Invalid => "media metadata is invalid or exceeds a configured bound",
+        }
+    }
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Invalid => "media metadata is invalid or exceeds a configured bound",
+            Self::InvalidAsset => "the catalogue asset id is malformed",
+            Self::UnknownAsset => "this build ships no catalogue asset with that id",
+            Self::AssetHasNoFile => {
+                "that catalogue entry is a recipe with no file, so it cannot be \
+                 recorded as the bytes of an imported file"
+            }
+        }
     }
 }
 

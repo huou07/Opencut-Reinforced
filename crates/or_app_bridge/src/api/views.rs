@@ -268,6 +268,16 @@ pub struct ProjectMediaItemView {
     /// failed: No such file or directory" — which names neither the cause nor the
     /// one action that fixes it.
     pub source_available: bool,
+    /// The catalogue asset this file is, when OR produced it.
+    ///
+    /// Absent for an ordinary import. The app uses it to say where a file came from
+    /// and to answer which credit the project owes, without asking a command line.
+    pub asset_id: Option<String>,
+    /// The credit line the catalogue owes for `asset_id`, in the catalogue's words.
+    ///
+    /// Resolved here rather than in the app, so a licence corrected in a later build
+    /// reaches every project that already used the asset.
+    pub asset_credit: Option<String>,
     pub container_duration: Option<RationalTimeView>,
     pub first_video_duration: Option<RationalTimeView>,
     pub first_audio_duration: Option<RationalTimeView>,

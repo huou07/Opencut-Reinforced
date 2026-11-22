@@ -12,12 +12,19 @@ use super::project::{
 use super::views::{MediaCleanupResultView, ProjectActionResult};
 
 impl ProjectHostHandle {
-    pub fn import_media(
+    /// Imports one file, optionally recording the catalogue asset its bytes are.
+    ///
+    /// `asset_id` is what makes the credit answerable from the project: a fader, a
+    /// licence correction in a later build, or `or assets credits --project` all
+    /// need to know which entry produced a file, and the file's own bytes are the
+    /// only other witness — a witness the editor would have to hash on every open.
+    pub fn import_media_recording(
         &self,
         project_id: String,
         project_instance_id: String,
         expected_revision: u64,
         path: String,
+        asset_id: Option<String>,
     ) -> ProjectActionResult {
         let (project_id, project_instance_id, revision) =
             match parse_session_identity(&project_id, &project_instance_id, expected_revision) {
@@ -50,12 +57,43 @@ impl ProjectHostHandle {
                 };
             }
         };
+        let item = match asset_id.as_deref() {
+            Some(asset_id) => match item.with_asset_id(asset_id) {
+                Ok(item) => item,
+                Err(error) => {
+                    return ProjectActionResult {
+                        succeeded: false,
+                        error_code: "INVALID_ASSET".to_owned(),
+                        message: error.invalid_asset_message().to_owned(),
+                        view: None,
+                    };
+                }
+            },
+            None => item,
+        };
         self.dispatch_command(CommandEnvelope::add_media(
             project_id,
             project_instance_id,
             revision,
             item,
         ))
+    }
+
+    /// Imports one file as ordinary media, recording no catalogue asset.
+    pub fn import_media(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        path: String,
+    ) -> ProjectActionResult {
+        self.import_media_recording(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            path,
+            None,
+        )
     }
 
     /// Reduces noise in one media file and writes the result to `destination`.

@@ -368,6 +368,8 @@ class RustProjectGateway implements ProjectGateway {
                 provenanceCommand: item.provenanceCommand,
                 provenanceOutput: item.provenanceOutput,
                 provenanceRecord: item.provenanceRecord,
+                assetId: item.assetId,
+                assetCredit: item.assetCredit,
                 containerDuration: item.containerDuration == null
                     ? null
                     : _projectRationalTime(item.containerDuration!),
@@ -1854,6 +1856,22 @@ class RustProjectGateway implements ProjectGateway {
       projectInstanceId: current.projectInstanceId,
       expectedRevision: current.revision,
       path: source,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> importCatalogueAsset(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String source, {
+    required String assetId,
+  }) async => _action(
+    await _host(session).importMediaRecording(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      path: source,
+      assetId: assetId,
     ),
   );
 

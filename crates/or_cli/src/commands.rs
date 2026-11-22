@@ -239,8 +239,13 @@ impl CliError {
 
     fn media_import(error: or_core::MediaImportError, json: bool) -> Self {
         let diagnostic = error.diagnostic().map(str::to_owned);
+        // Only append the diagnostic when it says something the message does not.
+        // An unusable catalogue id answers in the same words either way, and printing
+        // it twice ("X: X") reads like a broken program rather than a refusal.
         let message = match (&diagnostic, json) {
-            (Some(diagnostic), false) => format!("{}: {diagnostic}", error.message()),
+            (Some(diagnostic), false) if diagnostic != error.message() => {
+                format!("{}: {diagnostic}", error.message())
+            }
             _ => error.message().to_owned(),
         };
         Self {
@@ -954,7 +959,7 @@ fn materialize_and_insert_motion(
         ));
     }
 
-    let (item, _) = attached_media_add(attach, output, json)
+    let (item, _) = attached_media_add(attach, output, None, json)
         .map_err(|error| error.with_context("media add"))?;
     let media_id = item.id().to_string();
     let track_id = match track {
@@ -2531,8 +2536,8 @@ fn run_assets_get(args: &[OsString], json: bool) -> Result<String, CliError> {
 /// This is the surface that makes the licence model worth having: a person asks
 /// what they must print, and the answer comes from the entries the project names.
 fn run_assets_credits(args: &[OsString], json: bool) -> Result<String, CliError> {
-    let options = Options::parse(args, &["--id"], &[], json)?;
-    let ids: Vec<String> = options
+    let options = Options::parse(args, &["--id", "--project"], &[], json)?;
+    let mut ids: Vec<String> = options
         .value("--id")
         .map(|value| value.to_string_lossy().into_owned())
         .unwrap_or_default()
@@ -2541,6 +2546,28 @@ fn run_assets_credits(args: &[OsString], json: bool) -> Result<String, CliError>
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
         .collect();
+    // A project records which catalogue asset each imported file is, so the credits
+    // it owes are answerable from the file rather than from a command line a person
+    // has to remember. This is the difference between "credits are written down" and
+    // "credits are written down where the work uses them".
+    let project_path = options.optional_path("--project");
+    if let Some(path) = project_path.as_deref() {
+        if !ids.is_empty() {
+            return Err(CliError::usage(
+                json,
+                "choose either --id or --project: a project already names its assets",
+            ));
+        }
+        let document =
+            or_core::load_project_file(path).map_err(|error| CliError::storage(error, json))?;
+        for item in document.media_items() {
+            if let Some(asset_id) = item.asset_id() {
+                if !ids.contains(&asset_id.to_owned()) {
+                    ids.push(asset_id.to_owned());
+                }
+            }
+        }
+    }
     let mut lines: Vec<&'static str> = Vec::new();
     let mut unknown: Vec<String> = Vec::new();
     for id in &ids {
@@ -2567,6 +2594,7 @@ fn run_assets_credits(args: &[OsString], json: bool) -> Result<String, CliError>
         return Ok(json_string(json!({
             "count": lines.len(),
             "credits": lines,
+            "asset_ids": ids,
         })));
     }
     if lines.is_empty() {
@@ -3712,13 +3740,21 @@ fn run_media_list(args: &[OsString], json: bool) -> Result<String, CliError> {
 }
 
 fn run_media_add(args: &[OsString], json: bool) -> Result<String, CliError> {
-    let options = Options::parse(args, &["--project", "--attach", "--source"], &[], json)?;
+    let options = Options::parse(
+        args,
+        &["--project", "--attach", "--source", "--asset"],
+        &[],
+        json,
+    )?;
     let (path, attached) = media_project_path(&options, json)?;
     let source = required_path(&options, "--source", json)?;
+    let asset_id = options
+        .value("--asset")
+        .map(|value| value.to_string_lossy().into_owned());
     let (item, result) = if attached {
-        attached_media_add(&path, &source, json)?
+        attached_media_add(&path, &source, asset_id.as_deref(), json)?
     } else {
-        headless_media_add(&path, &source, json)?
+        headless_media_add(&path, &source, asset_id.as_deref(), json)?
     };
     Ok(render_media_add(&item, &result, attached, json))
 }
@@ -8864,12 +8900,13 @@ fn attached_media_list(
 fn headless_media_add(
     project_path: &Path,
     source_path: &Path,
+    asset_id: Option<&str>,
     json: bool,
 ) -> Result<(MediaItem, CommandResult), CliError> {
     let mut session =
         ProjectFileSession::open(project_path).map_err(|error| CliError::file(error, json))?;
     let (item, result) = session
-        .import_media(source_path)
+        .import_media_recording(source_path, asset_id)
         .map_err(|error| match error {
             ProjectFileMediaImportError::Preparation(error) => CliError::media_import(error, json),
             ProjectFileMediaImportError::Operation(error) => CliError::operation(error, json),
@@ -8885,6 +8922,7 @@ fn headless_media_add(
 fn attached_media_add(
     descriptor_path: &Path,
     source_path: &Path,
+    asset_id: Option<&str>,
     json: bool,
 ) -> Result<(MediaItem, CommandResult), CliError> {
     let client = attached_client(descriptor_path, json)?;
@@ -8893,8 +8931,18 @@ fn attached_media_add(
         .map_err(|error| CliError::ipc(error, json))?;
 
     // The host request releases its project lock before this local probe begins.
-    let item =
+    let prepared =
         prepare_media_import(source_path).map_err(|error| CliError::media_import(error, json))?;
+    // The asset id is recorded through the same `media.add` command a plain import
+    // uses, because it is part of the item rather than an action beside it: an
+    // import and a credit that arrive separately can disagree.
+    let item = match asset_id {
+        Some(asset_id) => prepared
+            .with_asset_id(asset_id).map_err(|error| {
+                CliError::media_import(or_core::MediaImportError::UnusableAsset(error), json)
+            })?,
+        None => prepared,
+    };
     let request = command_request(
         "media.add",
         description.project_id,

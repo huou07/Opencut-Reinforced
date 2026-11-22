@@ -461,6 +461,13 @@ class EditorMediaLibraryItem extends StatelessWidget {
       if (item.provenanceTool != null)
         'From ${item.provenanceTool}'
             '${item.provenanceVersion == null ? '' : ' ${item.provenanceVersion}'}',
+      // A file OR generated says so where the file is listed, next to the credit
+      // its licence requires — otherwise the only place a person could learn that
+      // a sound came from the bundled catalogue is a project JSON.
+      if (item.assetId != null)
+        item.assetCredit == null
+            ? 'From the bundled catalogue'
+            : 'Catalogued · credit: ${item.assetCredit}',
     ];
     Widget dragHandle() => Tooltip(
       message: 'Drag to Timeline',

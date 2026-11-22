@@ -2203,9 +2203,13 @@ fn media_item_view(item: &MediaItem) -> ProjectMediaItemView {
         _ => None,
     });
     let provenance = media_provenance(item);
+    let asset_id = item.asset_id().map(str::to_owned);
+    let asset_credit = item.asset_id().and_then(or_core::attribution_for).map(str::to_owned);
     ProjectMediaItemView {
         media_id: item.id().to_string(),
         source_uri: item.source().uri().to_owned(),
+        asset_id,
+        asset_credit,
         format_names: metadata.format_names().to_vec(),
         duration: metadata.duration().map(duration_label),
         video_details,

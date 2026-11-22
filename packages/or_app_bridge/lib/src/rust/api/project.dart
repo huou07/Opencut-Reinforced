@@ -175,11 +175,26 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String clipId,
   });
 
+  /// Imports one file as ordinary media, recording no catalogue asset.
   Future<ProjectActionResult> importMedia({
     required String projectId,
     required String projectInstanceId,
     required BigInt expectedRevision,
     required String path,
+  });
+
+  /// Imports one file, optionally recording the catalogue asset its bytes are.
+  ///
+  /// `asset_id` is what makes the credit answerable from the project: a fader, a
+  /// licence correction in a later build, or `or assets credits --project` all
+  /// need to know which entry produced a file, and the file's own bytes are the
+  /// only other witness — a witness the editor would have to hash on every open.
+  Future<ProjectActionResult> importMediaRecording({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String path,
+    String? assetId,
   });
 
   /// Applies user-reviewed caption cues through the same validated project
