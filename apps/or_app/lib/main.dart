@@ -113,6 +113,7 @@ class OrApp extends StatelessWidget {
     this.exportCapabilityCache,
     this.sessionStore,
     this.deliveryMemoryStore,
+    this.deliveryProbe = deliveryLooksReusable,
     this.workspaceRoot,
     this.workspaceReader,
   });
@@ -147,6 +148,10 @@ class OrApp extends StatelessWidget {
   /// a test does not read the developer's own support directory.
   final DeliveryMemoryStore? deliveryMemoryStore;
 
+  /// Whether a remembered delivery folder still looks like one. Injectable for the
+  /// same reason as the store.
+  final Future<bool> Function(String path) deliveryProbe;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -165,6 +170,7 @@ class OrApp extends StatelessWidget {
         exportCapabilityCache: exportCapabilityCache,
         sessionStore: sessionStore,
         deliveryMemoryStore: deliveryMemoryStore,
+        deliveryProbe: deliveryProbe,
         workspaceRoot: workspaceRoot ?? workspaceForProjectPath,
         workspaceReader: workspaceReader ?? readWorkspaceFromBridge,
       ),

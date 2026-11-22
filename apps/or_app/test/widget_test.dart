@@ -10840,6 +10840,12 @@ void main() {
       tester,
       gateway: gateway,
       picker: picker,
+      // This lane is about the NOTE and the REQUEST agreeing, not about a folder
+      // on disk: the probe describes every path as reusable so the only variable
+      // left is whether the shell has an address to promise. The lane below,
+      // "a remembered delivery whose folder is gone is not promised", holds the
+      // other half of that rule.
+      deliveryProbe: (_) async => true,
       editorSettingsStore: _editorSettings(simpleMode: true),
     );
     await _createProject(tester, 'Reuse');
@@ -10955,11 +10961,15 @@ void main() {
         '/tmp/earlier-frames',
       ),
     );
+    // The folder is described rather than created: what this lane is about is that
+    // a delivery from an earlier launch is OFFERED, which needs the address and the
+    // cheap "does it still look like one" answer, not a real sequence on disk.
     await _mount(
       tester,
       gateway: gateway,
       picker: picker,
       deliveryMemoryStore: deliveries,
+      deliveryProbe: (path) async => path == '/tmp/earlier-frames',
       editorSettingsStore: _editorSettings(simpleMode: true),
     );
     await _createProject(tester, 'Restart');
@@ -10986,6 +10996,56 @@ void main() {
           'reuse the host was never told about makes a person wait for a fast '
           'path that is not coming',
     );
+    await _pumpSpan(tester);
+    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+      await _pumpSpan(tester);
+    }
+  });
+
+  /// A remembered address whose folder is gone must not be promised.
+  ///
+  /// Persisting the delivery address was the point of the previous lane, and this
+  /// is the cost: the memory can outlive the folder. The dialog speaks before the
+  /// host is asked, so without the cheap filesystem question it would promise a
+  /// reuse the host refuses — the person waits for a fast path that is not coming.
+  testWidgets('a remembered delivery whose folder is gone is not promised', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/stale.orproj'
+      ..exportPath = '/tmp/stale-frames';
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      deliveryMemoryStore: InMemoryDeliveryMemoryStore(
+        memory: const DeliveryMemory().withDelivery(
+          'project-id',
+          '/tmp/deleted-frames',
+        ),
+      ),
+      deliveryProbe: (_) async => false,
+      editorSettingsStore: _editorSettings(simpleMode: true),
+    );
+    await _createProject(tester, 'Stale');
+
+    final note = find.byKey(const ValueKey('export-reuse-note'));
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('export-intent-sequence')));
+    await tester.pumpAndSettle();
+    expect(
+      note,
+      findsNothing,
+      reason: 'the address is remembered but its folder is not there, so the '
+          'dialog must stay quiet rather than promise a copy that cannot happen',
+    );
+    await tester.tap(find.text('Continue'));
+    await tester.pump();
+    await tester.pump();
     await _pumpSpan(tester);
     if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
       await tester.tap(find.byKey(const ValueKey('cancel-export')));
@@ -11749,6 +11809,11 @@ Future<void> _mount(
   SessionStore? sessionStore,
   DeliveryMemoryStore? deliveryMemoryStore,
 
+  /// Whether a remembered delivery folder still looks like one. Defaults to the
+  /// real question; a lane that describes a delivery without creating one passes
+  /// a stub.
+  Future<bool> Function(String path)? deliveryProbe,
+
   /// Finds the workspace folder a project belongs to. Defaults to "none", so the
   /// existing lanes never read a real folder; a workspace lane passes a stub.
   String? Function(String path)? workspaceRoot,
@@ -11778,6 +11843,7 @@ Future<void> _mount(
       // In memory by default, so no lane writes deliveries into the developer's
       // own support directory.
       deliveryMemoryStore: deliveryMemoryStore ?? InMemoryDeliveryMemoryStore(),
+      deliveryProbe: deliveryProbe ?? deliveryLooksReusable,
       workspaceRoot: workspaceRoot ?? ((_) => null),
       workspaceReader: workspaceReader,
     ),

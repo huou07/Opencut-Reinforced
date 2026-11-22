@@ -1,10 +1,43 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/production/delivery_memory.dart';
 
 void main() {
+  group('deliveryLooksReusable', () {
+    late Directory directory;
+
+    setUp(() async {
+      directory = await Directory.systemTemp.createTemp('or-delivery-live-');
+    });
+
+    tearDown(() async {
+      if (await directory.exists()) await directory.delete(recursive: true);
+    });
+
+    test('a folder with its plan beside it is reusable', () async {
+      final folder = Directory('${directory.path}/frames');
+      await folder.create();
+      await File('${folder.path}.plan.json').writeAsString('{}');
+      expect(await deliveryLooksReusable(folder.path), isTrue);
+    });
+
+    test('a folder nobody kept is not', () async {
+      expect(
+        await deliveryLooksReusable('${directory.path}/gone'),
+        isFalse,
+        reason: 'a deleted delivery must not be promised in the dialog',
+      );
+    });
+
+    test('a folder with no plan beside it is not, because nothing says which '
+        'frames still match', () async {
+      final folder = Directory('${directory.path}/frames-no-plan');
+      await folder.create();
+      expect(await deliveryLooksReusable(folder.path), isFalse);
+    });
+  });
+
   group('DeliveryMemory', () {
     test('a delivery is remembered per project, not per window', () {
       final memory = const DeliveryMemory()

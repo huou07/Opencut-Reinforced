@@ -133,3 +133,27 @@ class InMemoryDeliveryMemoryStore extends DeliveryMemoryStore {
     this.memory = memory;
   }
 }
+
+/// Whether the folder a remembered delivery names still looks like one.
+///
+/// The memory survives a restart now, which means it can outlive the folder: a
+/// person who deletes a delivery, or moves it, still has its address on disk. The
+/// host would refuse that address and render every frame — correctly — but the
+/// dialog has already promised "frames this project has not changed are copied"
+/// by then, and a promise that turns into a slow export is worse than no promise.
+///
+/// Only the cheap question is asked here: does a folder exist at that path and
+/// does it hold a plan sidecar beside it. Whether the FRAMES still match is the
+/// plan's answer, which needs the project and belongs to the host. Answering "no"
+/// or "cannot tell" both mean the dialog says nothing, so a permission error
+/// costs a note rather than a wrong promise.
+Future<bool> deliveryLooksReusable(String path) async {
+  try {
+    final folder = Directory(path);
+    if (!await folder.exists()) return false;
+    final plan = File('$path.plan.json');
+    return await plan.exists();
+  } catch (_) {
+    return false;
+  }
+}

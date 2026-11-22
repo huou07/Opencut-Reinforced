@@ -134,6 +134,7 @@ class AppShell extends StatefulWidget {
     this.templatePreviews,
     this.sessionStore,
     this.deliveryMemoryStore,
+    this.deliveryProbe = deliveryLooksReusable,
     this.workspaceRoot = workspaceForProjectPath,
     this.workspaceReader = readWorkspaceFromBridge,
   });
@@ -191,6 +192,12 @@ class AppShell extends StatefulWidget {
   /// the person's real file, and a build with no writable directory can pass
   /// nothing and still export.
   final DeliveryMemoryStore? deliveryMemoryStore;
+
+  /// Whether a remembered delivery folder still looks like one.
+  ///
+  /// Injected so a widget lane can describe a delivery without creating the folder
+  /// and its plan sidecar, and so the shell has one place that asks.
+  final Future<bool> Function(String path) deliveryProbe;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -700,6 +707,21 @@ class _AppShellState extends State<AppShell> {
   /// coming, and a request the dialog did not announce is a silent surprise.
   String? _exportReuseFor(ExportProfile profile) =>
       profile == ExportProfile.pngSequence ? _exportReuseFrom : null;
+
+  /// The reuse the dialog may PROMISE, which is not the same question.
+  ///
+  /// [_exportReuseFor] answers "which address would I send", and the host decides
+  /// whether it holds a usable delivery. The dialog speaks before the host is
+  /// asked, so a remembered address whose folder has since been deleted would be
+  /// promised and then refused — the person waits for a fast path that is not
+  /// coming, which is the exact failure the one-function rule exists to prevent.
+  /// So the promise asks the cheap filesystem question first; the request still
+  /// sends the address and the host still decides.
+  Future<String?> _exportReusePromise(ExportProfile profile) async {
+    final source = _exportReuseFor(profile);
+    if (source == null) return null;
+    return await widget.deliveryProbe(source) ? source : null;
+  }
 
   /// The reuse this export may use: the active project's last sequence, when it
   /// delivered to a DIFFERENT folder than the one being asked for.
@@ -5040,6 +5062,17 @@ class _AppShellState extends State<AppShell> {
     // and a second copy of the setting in the shell would be one more thing to
     // keep in sync.
     final settings = await _editorSettingsStore.load();
+    // The sequence each profile could copy frames from, resolved BEFORE the
+    // dialog is drawn so the sentence and the request are the same answer. Both
+    // are Futures because the promise asks the filesystem; computing them once
+    // here is also what keeps the dialog's rebuilds from asking again.
+    final reusableSequence = await _exportReusePromise(ExportProfile.pngSequence);
+    // Still keyed by profile: an encoded delivery is one inter-frame stream, so a
+    // sequence's frames are not something an MP4 can copy. Resolving the promise
+    // once and forgetting which profile asked for it was exactly the drift the
+    // one-function rule below exists to prevent, and the lane caught it.
+    String? reuseFor(ExportProfile profile) =>
+        profile == ExportProfile.pngSequence ? reusableSequence : null;
     // What this build can write is measured by the engine, not assumed from the
     // operating system: a package without an H.264 encoder must offer WebM as
     // the default instead of starting an export that cannot run.
@@ -5376,7 +5409,7 @@ class _AppShellState extends State<AppShell> {
                       // saying out loud: it is the difference between a minute
                       // and ten, and a person who does not know it happened
                       // reads a fast export as one that skipped work.
-                      if (_exportReuseFor(selected) != null) ...[
+                      if (reuseFor(selected) != null) ...[
                         const SizedBox(height: OrSpacing.x2),
                         Text(
                           'Frames this project has not changed are copied from '
@@ -5532,7 +5565,7 @@ class _AppShellState extends State<AppShell> {
                     // Only a sequence can reuse a delivery: an MP4 is one
                     // inter-frame stream. The engine checks the folder itself,
                     // so a stale answer costs a full render, never a wrong file.
-                    reuseFrom: _exportReuseFor(selected),
+                    reuseFrom: reuseFor(selected),
                   )),
                   child: const Text('Continue'),
                 ),

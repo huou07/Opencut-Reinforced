@@ -64,6 +64,8 @@ list follows.
 |---|---|
 | `unawaited(_loadDeliveryMemory());` removed from `initState` | `Found 0 widgets with key [<'export-reuse-note'>]` — this window has delivered nothing, and the project's earlier delivery is invisible |
 | a whole value saved instead of a change (`save(memory)` without loading first) | `two records in a row both land` fails: the second record drops the first |
+| the promise answers from the address alone (`_exportReuseFor` in `_chooseExportOptions`) | `Found 1 widget with key [<'export-reuse-note'>]` in "a remembered delivery whose folder is gone is not promised" |
+| the resolved promise is passed to every profile instead of the sequence only | `Expected: null / Actual: '/tmp/Reuse-frames'` in "the export dialog promises a reuse only when there is one" |
 
 The journey lane is `apps/or_app/test/widget_test.dart::a delivery from a previous launch
 still offers its frames`: an injected store carrying `project-id → /tmp/earlier-frames`, a
@@ -72,11 +74,36 @@ decision asserted — the note is drawn, and the path reaches
 `gateway.lastExportReuseFrom`. The existing lane above it (nothing delivered → no note; a
 file profile → no note) still passes, so the question and the answer are still one function.
 
+## The cost of remembering: an address can outlive its folder
+
+Persisting the address created the case the in-memory map could not have: a person
+deletes or moves the delivered folder, and the next launch still holds its path. The
+host would refuse it — `reuse_plan` checks the sequence, the shape and the plan
+sidecar, and says which — but the dialog speaks FIRST. It would print "frames this
+project has not changed are copied" and then start a full render, which is precisely
+the failure the one-function rule exists to prevent.
+
+So the promise and the request now differ in one deliberate way.
+`_exportReusePromise` asks `deliveryLooksReusable(path)` — does a folder exist there,
+and does a `plan.json` sit beside it — before the dialog is drawn; `_exportReuseFor`
+still returns the address, and the request still sends it, so the host remains the
+decider. Answering "cannot tell" (a permission error) means the dialog stays quiet,
+because a missing note costs nothing and a wrong promise costs the person their
+patience. The claim about which FRAMES still match is untouched by this check: that
+needs the project and belongs to `reuse_plan`.
+
+Wiring it in caught a second defect immediately, in my own edit: resolving the promise
+once and passing it to every profile sent `reuseFrom` for an MP4, which cannot copy
+frames. The existing lane "the export dialog promises a reuse only when there is one"
+failed with `Expected: null / Actual: '/tmp/Reuse-frames'` and the fix restored the
+per-profile question. Two lanes, one rule.
+
 ## Measured
 
-`flutter analyze --no-pub` → `No issues found! (ran in 1.5s)`; `flutter test` in `apps/or_app`
-→ **896 passed, EXIT=0** (888 before: seven `delivery_memory_test.dart` lanes and this
-journey).
+`flutter analyze --no-pub` → `No issues found! (ran in 2.4s)`; `flutter test` in `apps/or_app`
+→ **900 passed, EXIT=0** (888 before: ten `delivery_memory_test.dart` lanes, the restart
+journey, the stale-address journey, and the two existing reuse lanes which still hold their
+own direction).
 
 ## What this is not
 
@@ -86,8 +113,9 @@ journey).
 - Not a fix for re-exporting INTO the same folder. `check_sequence_destination` refuses a
   non-empty folder, so the GUI's suggestion for a second export is a NEW folder name — the
   reuse source and the destination are always different folders.
-- Not a validity check on the path. If the folder was moved or deleted, `reuse_plan` refuses
-  with its own sentence and renders everything; this file is an address, not a promise.
+- Not a validity check on the frames. The dialog asks only whether the folder and its plan
+  sidecar are still there; whether the frames still match is `reuse_plan`'s answer, and it
+  still refuses with its own sentence and renders everything.
 - Not a cap. The map grows by one entry per project that has ever delivered a sequence, and
   nothing prunes it. A project deleted from disk keeps its row until the file is edited;
   that is bounded by the number of projects a person has exported, which is why it has not
