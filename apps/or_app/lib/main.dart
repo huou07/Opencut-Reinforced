@@ -11,6 +11,7 @@ import 'project/project_gateway.dart';
 import 'project/recent_projects.dart';
 import 'project/rust_project_gateway.dart';
 import 'rust_core_gateway.dart';
+import 'production/delivery_memory.dart';
 import 'production/editor_settings.dart';
 import 'project/export_capability.dart';
 import 'screens/workspace_panel.dart';
@@ -111,6 +112,7 @@ class OrApp extends StatelessWidget {
     this.editorSettingsStore,
     this.exportCapabilityCache,
     this.sessionStore,
+    this.deliveryMemoryStore,
     this.workspaceRoot,
     this.workspaceReader,
   });
@@ -141,6 +143,10 @@ class OrApp extends StatelessWidget {
   /// workspace without a plugin.
   final SessionStore? sessionStore;
 
+  /// Where a project's last delivered sequence folder is remembered. Injectable so
+  /// a test does not read the developer's own support directory.
+  final DeliveryMemoryStore? deliveryMemoryStore;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -158,6 +164,7 @@ class OrApp extends StatelessWidget {
         editorSettingsStore: editorSettingsStore,
         exportCapabilityCache: exportCapabilityCache,
         sessionStore: sessionStore,
+        deliveryMemoryStore: deliveryMemoryStore,
         workspaceRoot: workspaceRoot ?? workspaceForProjectPath,
         workspaceReader: workspaceReader ?? readWorkspaceFromBridge,
       ),

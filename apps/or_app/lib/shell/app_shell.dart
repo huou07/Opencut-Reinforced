@@ -42,6 +42,7 @@ import '../production/media_preview_plan.dart';
 import '../production/media_preview_queue.dart';
 import '../production/media_preview_reader.dart';
 import '../production/media_preview_kinds.dart';
+import '../production/delivery_memory.dart';
 import '../production/welcome_store.dart';
 import '../screens/creative_direction_editor_dialog.dart';
 import '../screens/edit_style_plan_dialog.dart';
@@ -132,6 +133,7 @@ class AppShell extends StatefulWidget {
     this.exportCapabilityCache,
     this.templatePreviews,
     this.sessionStore,
+    this.deliveryMemoryStore,
     this.workspaceRoot = workspaceForProjectPath,
     this.workspaceReader = readWorkspaceFromBridge,
   });
@@ -181,6 +183,14 @@ class AppShell extends StatefulWidget {
 
   /// Injected in tests so opening the library never calls the renderer.
   final TemplatePreviews? templatePreviews;
+
+  /// Where a project's last delivered sequence folder is remembered between
+  /// launches.
+  ///
+  /// Injectable for the same reason as [sessionStore]: a widget lane must not read
+  /// the person's real file, and a build with no writable directory can pass
+  /// nothing and still export.
+  final DeliveryMemoryStore? deliveryMemoryStore;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -651,6 +661,10 @@ class _AppShellState extends State<AppShell> {
             final id = _activeProject?.projectId;
             if (id != null && id.isNotEmpty) {
               _lastDeliveries[id] = path;
+              // Written through the store so the next launch can ask the same
+              // question, and through a change rather than a whole value so two
+              // exports in flight cannot drop each other's folders.
+              unawaited(_deliveryMemory.record(id, path));
             }
           });
         }
@@ -664,14 +678,19 @@ class _AppShellState extends State<AppShell> {
   /// Non-null only while a batch import is running. It owns the top bar's
   /// transient slot so a slow import reports its own progress instead of an
   /// unrelated autosave line or nothing at all.
-  /// The last sequence a project delivered, so a later export can copy the
+  /// The last sequence each project delivered, so a later export can copy the
   /// frames the project has not changed.
   ///
   /// A PNG sequence only: an MP4 is one inter-frame stream, and copying part of
   /// it would mean re-encoding source frames, which is a different mechanism with
   /// its own correctness story. Keyed by project id so two open projects cannot
   /// reuse each other's frames.
-  final Map<String, String> _lastDeliveries = {};
+  ///
+  /// Loaded from disk at startup, because a ten-minute project re-rendered after
+  /// a restart is the same ten minutes. Only the ADDRESS is remembered: the plan
+  /// beside the delivery is what says which frames still match, and the host
+  /// checks it and falls back to a full render when it cannot.
+  Map<String, String> _lastDeliveries = {};
 
   /// The delivery an export of `profile` may copy frames from, if any.
   ///
@@ -692,6 +711,21 @@ class _AppShellState extends State<AppShell> {
     final id = _activeProject?.projectId;
     if (id == null) return null;
     return _lastDeliveries[id];
+  }
+
+  /// Where the delivery memory lives, made on first use.
+  late final DeliveryMemoryStore _deliveryMemory =
+      widget.deliveryMemoryStore ?? DeliveryMemoryStore();
+
+  /// Reads the deliveries a previous launch recorded.
+  ///
+  /// A failure is not reported: the person loses a fast path they did not know
+  /// about, and an error line about a preferences file would be noise in front of
+  /// the work.
+  Future<void> _loadDeliveryMemory() async {
+    final memory = await _deliveryMemory.load();
+    if (!mounted) return;
+    setState(() => _lastDeliveries = {...memory.deliveries});
   }
 
   String? _importStatus;
@@ -776,6 +810,7 @@ class _AppShellState extends State<AppShell> {
     unawaited(_restoreSession());
     unawaited(_loadDirections());
     unawaited(_loadWelcome());
+    unawaited(_loadDeliveryMemory());
     unawaited(_loadFirstRunCheck());
   }
 

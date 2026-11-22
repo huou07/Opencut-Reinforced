@@ -18,6 +18,7 @@ import 'package:or_app/design/or_theme.dart';
 import 'package:or_app/main.dart';
 import 'package:or_app/screens/workspace_panel.dart';
 import 'package:or_app/shell/export_dialog_parts.dart';
+import 'package:or_app/production/delivery_memory.dart';
 import 'package:or_app/production/editor_settings.dart';
 import 'package:or_app/production/narration_settings.dart';
 import 'package:or_app/shell/job_center.dart';
@@ -10933,6 +10934,65 @@ void main() {
     }
   });
 
+  /// A sequence delivered by a PREVIOUS launch is still a delivery.
+  ///
+  /// The shell used to remember deliveries in a field, so quitting the window threw
+  /// away every one of them: a ten-minute project re-exported after a restart
+  /// rendered every frame again and the dialog could not even say why. The address
+  /// is the only thing stored — the plan beside the delivery is what the host
+  /// checks — so a stale record costs a full render, never a wrong file.
+  testWidgets('a delivery from a previous launch still offers its frames', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/restart.orproj'
+      ..exportPath = '/tmp/restart-frames';
+    final deliveries = InMemoryDeliveryMemoryStore(
+      memory: const DeliveryMemory().withDelivery(
+        'project-id',
+        '/tmp/earlier-frames',
+      ),
+    );
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      deliveryMemoryStore: deliveries,
+      editorSettingsStore: _editorSettings(simpleMode: true),
+    );
+    await _createProject(tester, 'Restart');
+
+    final note = find.byKey(const ValueKey('export-reuse-note'));
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('export-intent-sequence')));
+    await tester.pumpAndSettle();
+    expect(
+      note,
+      findsOneWidget,
+      reason: 'this window has delivered nothing, but the project has: the '
+          'dialog must not pretend its frames have to be rendered again',
+    );
+
+    await tester.tap(find.text('Continue'));
+    await tester.pump();
+    await tester.pump();
+    expect(
+      gateway.lastExportReuseFrom,
+      contains('earlier-frames'),
+      reason: 'the sentence and the request are one decision: a note promising a '
+          'reuse the host was never told about makes a person wait for a fast '
+          'path that is not coming',
+    );
+    await _pumpSpan(tester);
+    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+      await _pumpSpan(tester);
+    }
+  });
+
   testWidgets(
     'the export dialog offers a background only where it can be kept',
     (tester) async {
@@ -11687,6 +11747,7 @@ Future<void> _mount(
   EditorSettingsStore? editorSettingsStore,
   ExportCapabilityCache? exportCapabilityCache,
   SessionStore? sessionStore,
+  DeliveryMemoryStore? deliveryMemoryStore,
 
   /// Finds the workspace folder a project belongs to. Defaults to "none", so the
   /// existing lanes never read a real folder; a workspace lane passes a stub.
@@ -11714,6 +11775,9 @@ Future<void> _mount(
       // An in-memory store by default, so no lane writes a real tab list into the
       // developer's own support directory.
       sessionStore: sessionStore ?? MemorySessionStore(),
+      // In memory by default, so no lane writes deliveries into the developer's
+      // own support directory.
+      deliveryMemoryStore: deliveryMemoryStore ?? InMemoryDeliveryMemoryStore(),
       workspaceRoot: workspaceRoot ?? ((_) => null),
       workspaceReader: workspaceReader,
     ),
