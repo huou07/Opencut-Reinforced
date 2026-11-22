@@ -379,6 +379,24 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String path,
   });
 
+  /// The credits the open project owes, from the catalogue entries its files name.
+  ///
+  /// A project records which catalogue asset each imported file is, and
+  /// `or assets credits --project` answers that from the file on disk. Nothing in
+  /// the window asked, so the one person who needs the answer — somebody about to
+  /// publish a video whose licence obliges a credit — could only get it by
+  /// leaving the app and running a command they would have to know exists.
+  ///
+  /// Read from the SESSION rather than from the file, because the file on disk is
+  /// the last save: a sound imported a minute ago is in the session and not on
+  /// disk, and a credits list that omitted it would be wrong at exactly the
+  /// moment it is being used to decide whether a video may ship.
+  ///
+  /// Deduplicated and resolved by the catalogue rather than here, so the sentence
+  /// a person reads is the one the licence states and a correction in a later
+  /// build reaches this list too.
+  Future<List<String>> projectAssetCredits();
+
   Future<MediaArtifactBytesView?> readMediaArtifact({
     required MediaArtifactKindView kind,
     required String cacheKey,

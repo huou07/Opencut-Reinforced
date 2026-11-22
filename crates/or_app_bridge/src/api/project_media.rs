@@ -3,7 +3,7 @@
 
 use std::str::FromStr;
 
-use or_core::{CommandEnvelope, MediaId, MediaItem};
+use or_core::{CommandEnvelope, MediaId, MediaItem, QueryEnvelope};
 
 use super::project::{
     ProjectBridgeError, ProjectHostHandle, action_error, parse_session_identity,
@@ -235,6 +235,50 @@ impl ProjectHostHandle {
         ))
     }
 
+    /// The credits the open project owes, from the catalogue entries its files name.
+    ///
+    /// A project records which catalogue asset each imported file is, and
+    /// `or assets credits --project` answers that from the file on disk. Nothing in
+    /// the window asked, so the one person who needs the answer — somebody about to
+    /// publish a video whose licence obliges a credit — could only get it by
+    /// leaving the app and running a command they would have to know exists.
+    ///
+    /// Read from the SESSION rather than from the file, because the file on disk is
+    /// the last save: a sound imported a minute ago is in the session and not on
+    /// disk, and a credits list that omitted it would be wrong at exactly the
+    /// moment it is being used to decide whether a video may ship.
+    ///
+    /// Deduplicated and resolved by the catalogue rather than here, so the sentence
+    /// a person reads is the one the licence states and a correction in a later
+    /// build reaches this list too.
+    pub fn project_asset_credits(&self) -> Vec<String> {
+        let Ok(described) = self.host.describe() else {
+            return Vec::new();
+        };
+        let mut ids: Vec<String> = Vec::new();
+        let mut offset = 0usize;
+        loop {
+            let request = QueryEnvelope::media_list(
+                described.summary.project_id,
+                described.summary.project_instance_id,
+                offset,
+                or_core::MAX_MEDIA_PAGE_SIZE,
+            );
+            let Ok(result) = self.query(request) else {
+                break;
+            };
+            let Some(page) = result.media_page else {
+                break;
+            };
+            collect_asset_ids(&page.items, &mut ids);
+            match page.next_offset {
+                Some(next) if next > offset => offset = next,
+                _ => break,
+            }
+        }
+        super::asset_library::asset_library_credits(ids)
+    }
+
     pub fn remove_media(
         &self,
         project_id: String,
@@ -262,5 +306,111 @@ impl ProjectHostHandle {
             revision,
             media_id,
         ))
+    }
+}
+
+/// The catalogue ids a page of media items names, appended without duplicates.
+///
+/// A separate function from the paging so the rule it encodes — one id per asset,
+/// in the order the library holds them, and an item with no `asset_id` contributing
+/// nothing — can be asserted without a session, a project file or an encoder.
+fn collect_asset_ids(items: &[MediaItem], ids: &mut Vec<String>) {
+    for item in items {
+        if let Some(asset_id) = item.asset_id()
+            && !ids.iter().any(|seen| seen == asset_id)
+        {
+            ids.push(asset_id.to_owned());
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod credit_tests {
+    use std::str::FromStr;
+
+    use or_core::{AssetKind, MediaMetadata, MediaSourceRef};
+
+    use super::*;
+
+    /// The first catalogue entry that is a sound this build renders, so the lane
+    /// does not hard-code an id a later catalogue might rename.
+    fn a_catalogued_sound() -> &'static str {
+        or_core::ASSETS
+            .iter()
+            .find(|entry| entry.kind == AssetKind::SoundEffect && entry.source.bytes > 0)
+            .map(|entry| entry.id)
+            .expect("the catalogue ships at least one generated sound")
+    }
+
+    /// A media item with a readable, one-second WAV-shaped metadata block.
+    ///
+    /// Built through the document's own JSON rather than `MediaMetadata::from_probe`,
+    /// which is `pub(crate)` to `or_core`: the shape here is exactly what a saved
+    /// project holds, so a change to the stored representation fails this lane.
+    fn item(id: &str, uri: &str, asset_id: Option<&str>) -> MediaItem {
+        let id = format!("00000000-0000-4000-8000-{:012}", id.bytes().next().unwrap());
+        let metadata: MediaMetadata = serde_json::from_value(serde_json::json!({
+            "format_names": ["wav"],
+            "duration": {"numerator": 1, "denominator": 1},
+            "file_size_bytes": 2048,
+            "streams": [],
+        }))
+        .expect("the stored metadata shape is unchanged");
+        let item = MediaItem::new(
+            MediaId::from_str(&id).unwrap(),
+            MediaSourceRef::local_file(uri).unwrap(),
+            metadata,
+        )
+        .unwrap();
+        match asset_id {
+            Some(asset_id) => item.with_asset_id(asset_id).unwrap(),
+            None => item,
+        }
+    }
+
+    /// One id per asset, in library order, and a file with no catalogue id
+    /// contributing nothing.
+    #[test]
+    fn a_credit_list_names_each_asset_once_and_ignores_an_ordinary_file() {
+        let sound = a_catalogued_sound();
+        let items = vec![
+            item("a", "file:///tmp/a.wav", Some(sound)),
+            item("b", "file:///tmp/b.mp4", None),
+            // The same sound imported twice is one credit, not two.
+            item("c", "file:///tmp/c.wav", Some(sound)),
+        ];
+        let mut ids = Vec::new();
+        collect_asset_ids(&items, &mut ids);
+        assert_eq!(ids, vec![sound.to_owned()]);
+    }
+
+    /// The list is resolved by the catalogue, so what a person reads is the
+    /// licence's own sentence rather than words this file chose.
+    #[test]
+    fn a_collected_id_resolves_to_the_line_the_licence_states() {
+        let sound = a_catalogued_sound();
+        let mut ids = Vec::new();
+        collect_asset_ids(&[item("a", "file:///tmp/a.wav", Some(sound))], &mut ids);
+        let credits = super::super::asset_library::asset_library_credits(ids);
+        let expected = or_core::asset_entry(sound)
+            .and_then(|entry| entry.attribution_line())
+            .expect("a bundled sound states a credit");
+        assert_eq!(credits, vec![expected.to_owned()]);
+    }
+
+    /// A library of ordinary files owes nothing rather than a blank line.
+    #[test]
+    fn a_project_of_ordinary_files_owes_no_credit() {
+        let mut ids = Vec::new();
+        collect_asset_ids(
+            &[
+                item("a", "file:///tmp/a.mp4", None),
+                item("b", "file:///tmp/b.mp4", None),
+            ],
+            &mut ids,
+        );
+        assert!(ids.is_empty());
+        assert!(super::super::asset_library::asset_library_credits(ids).is_empty());
     }
 }

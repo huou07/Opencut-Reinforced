@@ -5017,6 +5017,15 @@ class _AppShellState extends State<AppShell> {
     // of them there are. Both come from surfaces that already exist, so the
     // dialog does not parse a project a second time to guess.
     final session = _activeSession;
+    // The credits the open project owes, read before the dialog is drawn so the
+    // row is a fact rather than a spinner. A project that uses a catalogue sound
+    // obliges a credit its licence names, and the one person who needs that
+    // sentence is the person choosing where to publish — who until now had to
+    // leave the app and run a command they would have to know exists.
+    //
+    // An empty list is the honest answer for a project of ordinary files, and it
+    // draws no row at all rather than a heading over nothing.
+    var credits = const <String>[];
     ProjectSequenceCanvas? canvas;
     BigInt frames = BigInt.zero;
     ProjectRationalRate? frameRate;
@@ -5031,6 +5040,7 @@ class _AppShellState extends State<AppShell> {
         if (end != null && frameRate != null) {
           frames = _frameCount(end, frameRate);
         }
+        credits = await widget.projectGateway.projectAssetCredits(session);
       } catch (_) {
         // An estimate is a courtesy; a project that cannot answer it must still
         // export. Both stay at their empty values and the row is not shown.
@@ -5393,6 +5403,64 @@ class _AppShellState extends State<AppShell> {
                           );
                         },
                       ),
+                      // The credits the finished video owes, in the catalogue's
+                      // own words. Shown at the moment somebody chooses where to
+                      // publish, which is the moment the obligation becomes real,
+                      // and not on a settings page they would have to think to
+                      // visit. A project of ordinary files owes nothing, so it
+                      // draws nothing here.
+                      if (credits.isNotEmpty) ...[
+                        const SizedBox(height: OrSpacing.x2),
+                        Container(
+                          key: const ValueKey('export-credits'),
+                          padding: const EdgeInsets.all(OrSpacing.x2),
+                          decoration: BoxDecoration(
+                            color: OrColors.backgroundRaised,
+                            border: Border.all(color: OrColors.border),
+                            borderRadius: BorderRadius.circular(OrRadii.small),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                credits.length == 1
+                                    ? 'This video owes one credit'
+                                    : 'This video owes ${credits.length} credits',
+                                key: const ValueKey('export-credits-heading'),
+                                style: const TextStyle(
+                                  color: OrColors.text,
+                                  fontSize: OrType.metadataSize,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: OrSpacing.x1),
+                              for (final line in credits)
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                    top: OrSpacing.x1,
+                                  ),
+                                  child: SelectableText(
+                                    line,
+                                    style: const TextStyle(
+                                      color: OrColors.textSecondary,
+                                      fontSize: OrType.metadataSize,
+                                    ),
+                                  ),
+                                ),
+                              const SizedBox(height: OrSpacing.x1),
+                              const Text(
+                                'Publish these lines with the video. They come '
+                                'from the licences of the sounds and templates '
+                                'this project uses.',
+                                style: TextStyle(
+                                  color: OrColors.textMuted,
+                                  fontSize: OrType.metadataSize,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: OrSpacing.x3),
                       Text(
                         selected.writesDirectory

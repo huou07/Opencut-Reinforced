@@ -2196,6 +2196,10 @@ class _ObservedRustProjectGateway implements ProjectGateway {
   }) => _gateway.listMediaPage(session, offset: offset, limit: limit);
 
   @override
+  Future<List<String>> projectAssetCredits(ProjectSessionHandle session) =>
+      _gateway.projectAssetCredits(session);
+
+  @override
   Future<ProjectTimelineTracks> listTimelineTracks(
     ProjectSessionHandle session,
   ) => _gateway.listTimelineTracks(session);

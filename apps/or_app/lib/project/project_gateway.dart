@@ -3054,6 +3054,13 @@ abstract interface class ProjectGateway {
     required int offset,
     required int limit,
   });
+  /// The credits the open project owes, resolved from the catalogue it names.
+  ///
+  /// A project records which catalogue asset each imported file is, so this is
+  /// answerable from the session rather than from a command line a person has to
+  /// remember. The lines are the licence's own sentences, deduplicated, and empty
+  /// when nothing the project uses requires a credit.
+  Future<List<String>> projectAssetCredits(ProjectSessionHandle session);
   Future<ProjectTimelineTracks> listTimelineTracks(
     ProjectSessionHandle session,
   );

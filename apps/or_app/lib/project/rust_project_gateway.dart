@@ -393,6 +393,14 @@ class RustProjectGateway implements ProjectGateway {
   }
 
   @override
+  Future<List<String>> projectAssetCredits(ProjectSessionHandle session) async {
+    // A plain read with no project revision and no command: the bridge answers an
+    // empty list rather than an error when a page cannot be read, so there is no
+    // failure here that would hide a credit a person owes.
+    return _host(session).projectAssetCredits();
+  }
+
+  @override
   Future<ProjectTimelineTracks> listTimelineTracks(
     ProjectSessionHandle session,
   ) async {
