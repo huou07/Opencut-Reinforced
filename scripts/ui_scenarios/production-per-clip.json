@@ -79,7 +79,7 @@
       "name": "saved"
     }
   ],
-  "precondition": "the per-clip production project exists at /tmp/or-real-prod/real317.orproj",
+  "precondition": "the 542-clip production project exists at /tmp/or-real-prod/real317.orproj, built by the 2026-11-15 production workflow (46 rendered scenes in build/renders/, 124 narration cues in build/narration/, the music bed, captions.srt) with 354 `or` calls. That tree is NOT in the repository and does not exist on this machine, so this scenario reports BLOCKED rather than failing on a control that depends on its content",
   "hosts": [
     "macos"
   ]

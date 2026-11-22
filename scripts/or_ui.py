@@ -314,7 +314,21 @@ def stage_fixtures(payload: dict, report_dir: Path) -> None:
                     )
                 staged.append(f"{prefix}{target}")
                 continue
-            print(f"or_ui: fixture not found, passing through: {source}", file=sys.stderr)
+            # A declared fixture that does not exist is BLOCKED, not a pass-through.
+            #
+            # It used to print one stderr line and hand the scenario the missing
+            # path, so the scenario failed on the first control that depended on the
+            # content: `production-export` waits for `542 clips` and reported
+            # `step 3 (wait_label) timeout … no control labelled /542 clips/ appeared
+            # within 60000ms`, which reads as a project-open failure and is a file
+            # that stopped existing. A scenario is a claim about the app; it cannot
+            # be judged on a machine that does not have what it names.
+            raise Blocked(
+                f"a declared fixture is missing: {source}",
+                "recreate it (see the evidence page that first produced it) or run "
+                "this scenario on a host that has it; the app was never asked to "
+                "open it",
+            )
         staged.append(text)
     payload["fixtures"] = staged
 
