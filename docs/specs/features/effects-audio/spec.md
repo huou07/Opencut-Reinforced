@@ -871,6 +871,17 @@ CLI without a second code path.
   name, and a caller that changes one effect's value MUST replace that entry and
   keep its neighbours.
 
+- **AC30** The app's own list of effect kinds is the engine's list, not a copy
+  that may fall behind it. A catalogue id the inspector cannot map to a kind
+  MUST NOT be the reason a pick writes nothing: `modifiedEffects` is the only
+  thing that tells the bridge the caller named an effect, so a pick that marks
+  nothing MUST fail a lane. The two directions — id to kind and kind to id — MUST
+  agree, and the order MUST be the engine's wire order, because the enum's index
+  IS the kind code the bridge numbers. A stack row MUST be labelled with a word
+  and never with a kind code: "Effect 20" names a number nobody chose. A lane
+  reads the engine's `wire_name` out of source, so the next kind added to the
+  engine fails this criterion without anyone remembering to edit the copy.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -883,6 +894,7 @@ CLI without a second code path.
 | AC5 | `crates/or_core/src/timeline.rs::animation_validation_rejects_unsorted_out_of_range_and_oversized_tracks` | unit |
 | AC6 | `scripts/ui_scenarios/keyframes.json` (presets verified 2026-11-07 at `37f39a67`); `crates/or_core/src/application/tests` animation command tests | journey + unit |
 | AC7 | `scripts/ui_scenarios/keyframes.json` stagger path | journey |
+| AC30 | `apps/or_app/test/effect_kind_naming_test.dart` (four lanes: every `wire_name` the engine's own match body declares maps to a kind, proven red by deleting the `pixelate` row → `the engine can send these effects and the inspector cannot mark them, so a pick from the library writes nothing: [pixelate]`; the two directions agree AND `id == wireNames[kind.index]`, so a complete-but-reordered table cannot mark the neighbour; every kind has a label that is not `Effect N`, with `effectKindLabel(99) == 'Effect 99'` for a code a newer build writes; a transition id names no effect); `apps/or_app/test/widget_test.dart` "a stack row names its effect instead of its kind code" (a clip whose stack carries blur and pixelate; the row reads `Pixelate` and never `Effect 20`, proven red by restoring the 12-arm label table → `Found 0 widgets with text "Pixelate"`) | unit |
 | AC29 | `crates/or_app_bridge/src/api/project.rs::effect_kind_table_tests::every_kind_the_writer_knows_is_appended_when_a_caller_names_it` (loops `1..=LAST_EFFECT_KIND` so the next kind is covered without editing the lane; proven red with `kind 20 was named and the append loop produced []`), `crates/or_app_bridge/src/api/project_clip_settings.rs::visual_write_tests::a_caller_that_names_one_effect_ends_with_that_effect_on_the_clip` and `::a_caller_that_changes_one_effect_replaces_only_that_entry` (through `apply_visual_settings`, the function the command body runs; the second keeps a neighbour so "replace only the stated entry" is observable); `apps/or_app/integration_test/core_bridge_test.dart` (a block size applied through the gateway, read back, saved and reopened) | unit + integration |
 | AC28 | `apps/or_app/test/track_effects_dialog_test.dart` (an id the second catalogue read drops is refused, and a write-first assertion shows the old `orElse: () => entries.first` code stored the wrong entry; a read that throws is refused with the error in the sentence; a pick that works writes the catalogue default and marks the stack as written; twelve effects plus a notice fit an 800×600 window, proven red by removing the scroll view — `A RenderFlex overflowed by 544 pixels on the bottom.`) | unit |
 | AC27 | `crates/or_cli/tests/semantic_cli.rs::a_track_takes_every_effect_a_clip_takes_and_every_flag_keeps_the_others` (four effects no track flag could reach, a bypass beside a switch, and the clearing rule read on both surfaces; proven red against the four-flag ladder with `unknown option: --vignette`) | unit |

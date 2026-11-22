@@ -110,6 +110,74 @@ show the entry is in the file rather than only in memory.
   `[{"kind": "pixelate", "value": {"size_milli": 24000}}]`, and
   `--pixelate 1000` clears it, because the CLI does not use this table.
 
+## The same short table, twice more, in the app
+
+The bridge was not the only place a copy of the engine's kind list had stopped
+early. `apps/or_app/lib/screens/editor_inspector_panel.dart` held two more, and
+one of them lost the same effect a second way.
+
+**The id → kind map.** `_effectForCatalogId` was a `switch` with nineteen arms,
+ending `'clarity' => …` and a `_ => null` tail — no `'pixelate'` arm. It decides
+which kind a library pick marks in `_modifiedEffects`, and `modifiedEffects` is
+the only thing that becomes `updatePixelate: true` in
+`apps/or_app/lib/project/rust_project_gateway.dart`. So a person picking
+Pixelate from the library watched the block-size field fill with the catalogue's
+12 px, pressed Apply, and got `Updated timeline clip_id … at revision N` with the
+picture unchanged — the same silence as the bridge defect, reached through the
+panel instead of through the table. The same map is what a saved look states its
+stack with, so a look carrying a pixelate lost it on apply.
+
+**The label table.** `_bypassRow` drew each stack row's name from
+`final labels = {1: 'Brightness', … 12: 'Hue rotate'}` and fell back to
+`labels[kind] ?? 'Effect $kind'`. Every effect from kind 13 (Motion blur) onward
+therefore appeared in the EFFECT STACK list as **"Effect 13"**, "Effect 20" —
+the bridge's internal kind code shown to a person as if it were a name. Ten of
+the twenty kinds were affected, and every one of them is an effect a person can
+have on a clip.
+
+Both tables are now one list, `apps/or_app/lib/production/effect_kind_naming.dart`,
+spelled in the engine's wire order once:
+
+```dart
+const List<(ProjectTimelineEffectKind, String, String)> _kinds = [
+  (ProjectTimelineEffectKind.brightness, 'brightness', 'Brightness'),
+  …
+  (ProjectTimelineEffectKind.pixelate, 'pixelate', 'Pixelate'),
+];
+```
+
+with `effectKindForCatalogId`, `effectKindCatalogId` and `effectKindLabel` as the
+three readings of it. The order is not decoration: the enum's index IS the kind
+code the bridge numbers (`index + 1`), so a list that is complete but reordered
+would mark the neighbouring effect.
+
+### Why a lane reads the engine's source
+
+The lane (`apps/or_app/test/effect_kind_naming_test.dart`) does not restate the
+twenty names. It reads `wire_name`'s match body out of
+`crates/or_core/src/timeline.rs` and compares:
+
+| Lane | Red |
+|---|---|
+| every effect the engine can send has a kind here | deleting the `pixelate` row → `the engine can send these effects and the inspector cannot mark them, so a pick from the library writes nothing: [pixelate]` |
+| the two directions agree for every kind, in the engine's order | the same deletion → `Expected: not null / Actual: <null>`; a reordered table fails the `id == wireNames[kind.index]` clause |
+| every kind has a name in the stack, not a code | the same deletion → `['pixelate']` |
+| a stack row names its effect instead of its kind code (`apps/or_app/test/widget_test.dart`) | restoring the twelve-arm label table → `Expected: exactly one matching candidate / Actual: _TextWidgetFinder:<Found 0 widgets with text "Pixelate": []>` |
+
+Parsing source is the honest guard here because restating the list is exactly how
+the copy fell behind twice. The parse anchors on
+`Self::Brightness { .. } => "brightness"` and walks back to the enclosing
+`wire_name`, because `timeline.rs` declares six `wire_name` functions and the
+first belongs to the frame fit, whose arms are `"normal"` and `"fill"` — the
+first draft of the lane read those two and reported a nineteen-kind mismatch
+that was the lane's own bug.
+
+### Measured after
+
+- `flutter analyze --no-pub` → `No issues found! (ran in 2.1s)`.
+- `flutter test` in `apps/or_app` → **886 passed / EXIT=0** (881 before: four
+  naming lanes and the stack-row journey).
+
 ## What this is not
 
 - **Not a rendering fix.** The block loop, the averaging rule and the alpha
@@ -123,3 +191,11 @@ show the entry is in the file rather than only in memory.
   append nothing for a stated kind — `effect_from_view` returning `None` is
   silently filtered by the `let Some(..)` arm. That shape is not exercised by
   any lane here.
+- **Not a generated table.** The app's list is still hand-written; what changed
+  is that a lane now fails when it disagrees with the engine, which is the part
+  a person cannot be relied on to remember. Generating it from the Rust source
+  would be stronger and is not this increment.
+- **Not the last copy.** `apps/or_app/lib/screens/editor_inspector_panel.dart`
+  still builds its transition ids from `ProjectTimelineTransition` at the point
+  of use, and does not read the engine's `TransitionKind::wire_name`. That list
+  is nine entries and has not drifted yet; it is the same shape one enum over.

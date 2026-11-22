@@ -3963,6 +3963,74 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a stack row names its effect instead of its kind code', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final clip = ProjectTimelineClip(
+      clipId: 'named-clip',
+      mediaId: 'named-media',
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
+    );
+    // Two effects that a short label table used to lose: blur is inside it,
+    // and pixelate is the last kind the engine can send.
+    final blur = ProjectTimelineEffectKind.gaussianBlur.index + 1;
+    final pixelate = ProjectTimelineEffectKind.pixelate.index + 1;
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'named-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'named-track': [clip],
+      }
+      ..initialVisualSettings = {
+        'named-clip': ProjectTimelineVisualSettings.identity.copyWith(
+          effectStack: [blur, pixelate],
+        ),
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/named.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Named stack');
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-named-clip')));
+    await tester.pumpAndSettle();
+
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      ValueKey('inspector-effect-row-$pixelate'),
+    );
+
+    // A row is labelled with a word a person chose, never with the code the
+    // bridge numbers effects by: "Effect 20" is a number nobody can act on.
+    expect(
+      find.text('Pixelate'),
+      findsOneWidget,
+      reason: 'the last kind the engine sends needs a name of its own',
+    );
+    expect(
+      find.text('Effect $pixelate'),
+      findsNothing,
+      reason: 'a kind code is not a name',
+    );
+    expect(
+      find.byKey(ValueKey('inspector-effect-row-$blur')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a placement puts a picture where its name says it goes', (
     tester,
   ) async {
@@ -11990,6 +12058,11 @@ class _FakeProjectGateway implements ProjectGateway {
   /// can start from a clip that carries a room, doubled voices or a shift and see
   /// what a partial write leaves behind.
   Map<String, ProjectTimelineAudioSettings> initialAudioSettings = {};
+
+  /// The visual settings a clip already has when the project is created, so a
+  /// lane can start from a clip whose stack carries kinds the inspector has to
+  /// name rather than from an empty one.
+  Map<String, ProjectTimelineVisualSettings> initialVisualSettings = {};
   List<ProjectTimelineMarker> initialTimelineMarkers = [];
   final Map<String, ProjectMediaArtifactRequest> artifactRequestResponses = {};
   final Map<String, ProjectMediaArtifact> artifactResponses = {};
@@ -12150,7 +12223,8 @@ class _FakeProjectGateway implements ProjectGateway {
         for (final entry in initialTimelineClips.entries)
           entry.key: List.of(entry.value),
       })
-      ..audioSettings.addAll(initialAudioSettings);
+      ..audioSettings.addAll(initialAudioSettings)
+      ..visualSettings.addAll(initialVisualSettings);
     _sessionsByPath[path] = session;
     _savedByPath[path] = view;
     lastSession = session;

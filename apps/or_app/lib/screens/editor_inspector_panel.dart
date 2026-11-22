@@ -8,6 +8,7 @@ import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+import '../production/effect_kind_naming.dart';
 import '../project/project_gateway.dart';
 import '../widgets/or_widgets.dart';
 import 'clip_animation_panel.dart';
@@ -871,28 +872,16 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     return null;
   }
 
-  ProjectTimelineEffectKind? _effectForCatalogId(String id) => switch (id) {
-    'brightness' => ProjectTimelineEffectKind.brightness,
-    'contrast' => ProjectTimelineEffectKind.contrast,
-    'saturation' => ProjectTimelineEffectKind.saturation,
-    'gaussian_blur' => ProjectTimelineEffectKind.gaussianBlur,
-    'exposure' => ProjectTimelineEffectKind.exposure,
-    'temperature' => ProjectTimelineEffectKind.temperature,
-    'tint' => ProjectTimelineEffectKind.tint,
-    'vibrance' => ProjectTimelineEffectKind.vibrance,
-    'vignette' => ProjectTimelineEffectKind.vignette,
-    'sharpen' => ProjectTimelineEffectKind.sharpen,
-    'posterize' => ProjectTimelineEffectKind.posterize,
-    'hue_rotate' => ProjectTimelineEffectKind.hueRotate,
-    'motion_blur' => ProjectTimelineEffectKind.motionBlur,
-    'spin_blur' => ProjectTimelineEffectKind.spinBlur,
-    'zoom_blur' => ProjectTimelineEffectKind.zoomBlur,
-    'glow' => ProjectTimelineEffectKind.glow,
-    'grain' => ProjectTimelineEffectKind.grain,
-    'shadow_highlight' => ProjectTimelineEffectKind.shadowHighlight,
-    'clarity' => ProjectTimelineEffectKind.clarity,
-    _ => null,
-  };
+  /// Which kind a catalogue id names, through the one table that spells the list.
+  ///
+  /// This used to be a second copy of the engine's kind list, and it stopped at
+  /// `clarity`: a Pixelate picked from the effect library filled the block-size
+  /// field and marked nothing, and since `modifiedEffects` is what tells the
+  /// bridge the caller named the effect, Apply wrote nothing while answering
+  /// success. The table lives in `production/effect_kind_naming.dart` now, where
+  /// a lane reads the engine's own `wire_name` and fails when the two disagree.
+  ProjectTimelineEffectKind? _effectForCatalogId(String id) =>
+      effectKindForCatalogId(id);
 
   /// Applies whatever the fields currently say, through the same validation and
   /// the same command the Apply button takes.
@@ -2373,20 +2362,6 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   }
 
   Widget _bypassRow() {
-    final labels = {
-      1: 'Brightness',
-      2: 'Contrast',
-      3: 'Saturation',
-      4: 'Blur',
-      5: 'Exposure',
-      6: 'Temperature',
-      7: 'Tint',
-      8: 'Vibrance',
-      9: 'Vignette',
-      10: 'Sharpen',
-      11: 'Posterize',
-      12: 'Hue rotate',
-    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -2405,7 +2380,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
             children: [
               Expanded(
                 child: Text(
-                  labels[kind] ?? 'Effect $kind',
+                  effectKindLabel(kind),
                   style: TextStyle(
                     color: _bypassBitSet(index)
                         ? OrColors.textMuted
