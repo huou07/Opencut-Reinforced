@@ -21,6 +21,7 @@ import '../library/edit_styles.dart';
 import '../library/project_templates.dart';
 import '../library/sound_library.dart';
 import '../library/asset_bytes_write.dart';
+import '../production/speech_model_choice.dart';
 import '../library/text_presets.dart';
 import '../design/or_spacing.dart';
 import '../production/editor_settings.dart';
@@ -4325,11 +4326,50 @@ class _AppShellState extends State<AppShell> {
       return null;
     }
     var catalog = [...models];
-    var choice = catalog.firstWhere(
-      (candidate) => candidate.active,
-      orElse: () => catalog.first,
-    );
+    // A catalogue that answers no active model still has to name one to draw, so
+    // the initial pick falls back to the first row. Every RE-pick below does not:
+    // silently selecting a different model than the one just downloaded is a
+    // promise about which model will run the captions, and it would be false.
+    ProjectTranscriptionModel? byId(String modelId) =>
+        speechModelById(catalog, modelId);
+
+    ProjectTranscriptionModel? activeOne() => activeSpeechModel(catalog);
+
+    var choice = activeOne()!;
     var errorText = '';
+
+    /// Adopts a refreshed catalogue answer, saying so when the row the person was
+    /// working with is gone from it.
+    ///
+    /// Selecting a neighbour silently is the defect this exists to avoid: after a
+    /// download the selected row must be the model that was downloaded, and after
+    /// a removal it must not become an unrelated model without a word.
+    void adopt(
+      List<ProjectTranscriptionModel> refreshed, {
+      required String? wantedId,
+      required String wantedLabel,
+      required String what,
+    }) {
+      catalog = refreshed;
+      final wanted = wantedId == null ? null : byId(wantedId);
+      final fallback = activeOne();
+      if (wanted != null) {
+        choice = wanted;
+        errorText = '';
+        return;
+      }
+      if (fallback == null) {
+        errorText =
+            'No speech model is left in the catalogue this build reports.';
+        return;
+      }
+      choice = fallback;
+      errorText =
+          'The catalogue this build reports does not carry $wantedLabel after '
+          '$what, so "${
+            fallback.label.isEmpty ? fallback.modelId : fallback.label
+          }" is selected. Check it before using it.';
+    }
     final selected = await showDialog<ProjectTranscriptionModel>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -4428,16 +4468,17 @@ class _AppShellState extends State<AppShell> {
                                               .projectGateway
                                               .transcriptionModels(session);
                                           if (!dialogContext.mounted) return;
-                                          setDialogState(() {
-                                            catalog = refreshed;
-                                            choice = catalog.firstWhere(
-                                              (candidate) =>
-                                                  candidate.modelId ==
-                                                  downloaded.modelId,
-                                              orElse: () => catalog.first,
-                                            );
-                                            errorText = '';
-                                          });
+                                          setDialogState(
+                                            () => adopt(
+                                              refreshed,
+                                              wantedId: downloaded.modelId,
+                                              wantedLabel: downloaded.label
+                                                      .isEmpty
+                                                  ? downloaded.modelId
+                                                  : '"${downloaded.label}"',
+                                              what: 'it was downloaded',
+                                            ),
+                                          );
                                         } on ProjectGatewayException catch (
                                           error
                                         ) {
@@ -4506,14 +4547,16 @@ class _AppShellState extends State<AppShell> {
                                               .projectGateway
                                               .transcriptionModels(session);
                                           if (!dialogContext.mounted) return;
-                                          setDialogState(() {
-                                            catalog = refreshed;
-                                            choice = catalog.firstWhere(
-                                              (candidate) => candidate.active,
-                                              orElse: () => catalog.first,
-                                            );
-                                            errorText = '';
-                                          });
+                                          setDialogState(
+                                            () => adopt(
+                                              refreshed,
+                                              wantedId: choice.modelId,
+                                              wantedLabel: choice.label.isEmpty
+                                                  ? choice.modelId
+                                                  : '"${choice.label}"',
+                                              what: 'it was removed',
+                                            ),
+                                          );
                                         } on ProjectGatewayException catch (
                                           error
                                         ) {

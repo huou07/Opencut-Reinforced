@@ -1004,6 +1004,69 @@ void main() {
     },
   );
 
+  testWidgets(
+    'removing the selected model says so instead of selecting a neighbour',
+    (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+      ProjectTranscriptionModel model(String id, {bool installed = false, bool active = false}) =>
+          ProjectTranscriptionModel(
+            modelId: id,
+            version: '1.0',
+            license: 'MIT',
+            language: 'Vietnamese and English',
+            sizeBytes: BigInt.from(1000),
+            source: 'https://example.invalid/$id',
+            installed: installed,
+            providerAvailable: true,
+            active: active,
+          );
+      final gateway = _FakeProjectGateway()
+        ..transcriptionProviderAvailable = true
+        // The first answer carries the installed row; the answer after the
+        // removal has forgotten it, which is what a catalogue re-read can do.
+        ..transcriptionCatalog = [
+          [model('whisper-tiny', installed: true, active: true), model('whisper-base')],
+          [model('whisper-base')],
+        ];
+      final picker = _FakeProjectPicker()
+        ..savePath = '/tmp/speech-model-remove.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Speech model remove');
+
+      await tester.tap(find.byKey(const ValueKey('editor-tool-audio')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('tool-speech-model')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('tool-speech-model')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('speech-model-remove-whisper-tiny')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove'));
+      await tester.pumpAndSettle();
+
+      // The selected row is no longer in the catalogue. Saying which one is
+      // selected instead of silently adopting it keeps a person from pressing
+      // "Use model" for something they did not pick.
+      expect(
+        find.byKey(const ValueKey('speech-model-error')),
+        findsOneWidget,
+        reason: 'a dropped row must be reported, not substituted silently',
+      );
+      expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('speech-model-error')))
+            .data,
+        allOf(contains('whisper-tiny'), contains('is selected')),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('cleaning a media item imports the result as its own item', (
     tester,
   ) async {
@@ -12836,10 +12899,19 @@ class _FakeProjectGateway implements ProjectGateway {
     providerAvailable: transcriptionProviderAvailable,
   );
 
+  /// A catalogue this lane controls, one entry per call: the speech dialog
+  /// re-reads it after every download and removal, and a lane needs to make the
+  /// answer DROP the model that was just acted on.
+  List<List<ProjectTranscriptionModel>> transcriptionCatalog = [];
+
   @override
   Future<List<ProjectTranscriptionModel>> transcriptionModels(
     ProjectSessionHandle session,
-  ) async => [await transcriptionModel(session)];
+  ) async {
+    if (transcriptionCatalog.isEmpty) return [await transcriptionModel(session)];
+    if (transcriptionCatalog.length == 1) return transcriptionCatalog.first;
+    return transcriptionCatalog.removeAt(0);
+  }
 
   @override
   Future<ProjectTranscriptionModel> selectTranscriptionModel(
