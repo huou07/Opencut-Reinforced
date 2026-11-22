@@ -513,6 +513,8 @@ fn usage() -> &'static str {
   or assets list [--query TEXT] [--kind sound_effect|music|font|model|animation|image|lut|template] [--commercial] [--json]
   or assets get --id ASSET_ID [--json]
   or assets credits --id ID[,ID...] [--json]
+  or assets render --id ASSET_ID --out PATH [--force] [--json]
+  or assets verify [--id ID[,ID...]] [--json]
   or composition list --project PATH [--stale] [--json]
   or composition status --project PATH --id LINK_ID [--json]
   or composition record --project PATH --source PATH --kind code|scene --media MEDIA_ID --output PATH [--id LINK_ID] [--json]

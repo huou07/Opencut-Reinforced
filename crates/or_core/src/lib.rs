@@ -6,6 +6,7 @@ mod audio_cleanup;
 mod audio_enhance;
 mod cache;
 mod colour_wheels;
+mod digest;
 mod composition_link;
 mod effect_catalog;
 mod effect_preset;
@@ -62,6 +63,7 @@ pub use audio_cleanup::{
     window_rms_dbfs,
 };
 pub use audio_enhance::{EnhanceRecipe, VoicePreset, apply_recipe, enhance_recipe, recipe_summary};
+pub use digest::sha256_hex;
 pub use cache::{
     CACHE_INDEX_SCHEMA_VERSION, CACHE_SCHEMA_VERSION, CacheArtifactKind, CacheError, CacheKey,
     CacheKeyParseError, CacheStore, CacheStoreConfig, CacheStoreConfigError, ParametersFingerprint,

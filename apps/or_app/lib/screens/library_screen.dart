@@ -45,6 +45,7 @@ class LibraryScreen extends StatefulWidget {
     this.myDirections = const [],
     this.searchAssets,
     this.licenceSummary,
+    this.addAsset,
   });
 
   final bool canPickProjects;
@@ -83,6 +84,10 @@ class LibraryScreen extends StatefulWidget {
 
   /// The one-sentence licence answer a shipping decision needs.
   final Future<String> Function(String id)? licenceSummary;
+
+  /// Writes an entry's bytes into the open project, answering with what to tell
+  /// the person. Null when this build cannot produce them.
+  final Future<String> Function(AssetEntry entry)? addAsset;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -133,6 +138,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             LibraryTab.assets => _AssetList(
               searchAssets: widget.searchAssets,
               licenceSummary: widget.licenceSummary,
+              addAsset: widget.addAsset,
             ),
             LibraryTab.guide => _GuideList(host: _host),
           },
@@ -1039,11 +1045,16 @@ class _SoundList extends StatelessWidget {
 }
 
 class _AssetList extends StatelessWidget {
-  const _AssetList({required this.searchAssets, required this.licenceSummary});
+  const _AssetList({
+    required this.searchAssets,
+    required this.licenceSummary,
+    required this.addAsset,
+  });
 
   final Future<List<AssetEntry>> Function(String text, String kind)?
   searchAssets;
   final Future<String> Function(String id)? licenceSummary;
+  final Future<String> Function(AssetEntry entry)? addAsset;
 
   @override
   Widget build(BuildContext context) {
@@ -1064,6 +1075,7 @@ class _AssetList extends StatelessWidget {
           AssetCatalogPanel(
             search: searchAssets!,
             onShowLicence: licenceSummary,
+            onAdd: addAsset,
           ),
         const ContentCreditsPanel(),
       ],

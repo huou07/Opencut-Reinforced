@@ -2403,16 +2403,18 @@ fn run_assets(args: &[OsString], json: bool) -> Result<String, CliError> {
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
         return Err(CliError::usage(
             json,
-            "expected assets list, get or credits",
+            "expected assets list, get, credits, render or verify",
         ));
     };
     match action {
         "list" => run_assets_list(&args[1..], json),
         "get" => run_assets_get(&args[1..], json),
         "credits" => run_assets_credits(&args[1..], json),
+        "render" => run_assets_render(&args[1..], json),
+        "verify" => run_assets_verify(&args[1..], json),
         _ => Err(CliError::usage(
             json,
-            "unknown assets action; expected list, get or credits",
+            "unknown assets action; expected list, get, credits, render or verify",
         )),
     }
 }
@@ -2571,6 +2573,169 @@ fn run_assets_credits(args: &[OsString], json: bool) -> Result<String, CliError>
         return Ok("no credits are owed".to_owned());
     }
     Ok(lines.join("\n"))
+}
+
+/// Writes one generated asset to a file, proving it is the asset described.
+///
+/// The catalogue publishes a digest for every asset this build synthesises, so
+/// this is the verb that makes the digest useful: the bytes are rendered, hashed
+/// and compared before anything is written, and a mismatch is an error rather than
+/// a file. A person can then import the result with `or media add`, which means a
+/// generated sound reaches a timeline through the ordinary import path instead of
+/// a special case.
+///
+/// `--out` takes a file path. A path that exists is refused unless `--force` is
+/// given, because overwriting a file a person pointed at by accident is the one
+/// thing a render command must not do.
+fn run_assets_render(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(args, &["--id", "--out"], &["--force"], json)?;
+    let id = options
+        .value("--id")
+        .ok_or_else(|| CliError::usage(json, "expected --id ASSET_ID"))?
+        .to_string_lossy()
+        .into_owned();
+    let destination = options
+        .value("--out")
+        .ok_or_else(|| CliError::usage(json, "expected --out PATH"))?;
+    let rendered = or_app_bridge::render_asset_bytes(id.clone()).ok_or_else(|| {
+        CliError::usage(
+            json,
+            format!(
+                "{id} has no file: it is a recipe the editor applies, or this build does not carry it. Ask `or assets list` what does."
+            ),
+        )
+    })?;
+    if rendered.matches == Some(false) {
+        // The renderer disagreeing with its own catalogue is a build defect, not a
+        // user's mistake, so it says which half is wrong rather than refusing
+        // vaguely.
+        return Err(CliError::usage(
+            json,
+            format!(
+                "{id} rendered bytes the catalogue does not describe: got {}, recorded {}. This is a build defect.",
+                rendered.sha256, rendered.recorded_sha256
+            ),
+        ));
+    }
+    let path = std::path::PathBuf::from(destination);
+    if path.exists() && !options.flag("--force") {
+        return Err(CliError::usage(
+            json,
+            format!("{} exists; pass --force to replace it", path.display()),
+        ));
+    }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+        && !parent.exists()
+    {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            CliError::usage(
+                json,
+                format!("could not create {}: {error}", parent.display()),
+            )
+        })?;
+    }
+    std::fs::write(&path, &rendered.bytes).map_err(|error| {
+        CliError::usage(json, format!("could not write {}: {error}", path.display()))
+    })?;
+    if json {
+        return Ok(json_string(json!({
+            "id": rendered.id,
+            "path": path.display().to_string(),
+            "bytes": rendered.bytes.len(),
+            "sha256": rendered.sha256,
+            "recorded_sha256": rendered.recorded_sha256,
+            "verified": rendered.matches == Some(true),
+        })));
+    }
+    Ok(format!(
+        "wrote {} ({})\n  sha256 {}\n  {}",
+        path.display(),
+        if rendered.bytes.len() == 1 {
+            "1 byte".to_owned()
+        } else {
+            format!("{} bytes", rendered.bytes.len())
+        },
+        rendered.sha256,
+        match rendered.matches {
+            Some(true) => "matches the digest the catalogue records",
+            Some(false) => "does NOT match the digest the catalogue records",
+            None => "the catalogue records no digest for this asset",
+        },
+    ))
+}
+
+/// Renders one asset in memory and reports whether it is the one described.
+///
+/// Separate from `render` on purpose: checking that this build produces the bytes
+/// the catalogue promises needs no file and no permissions, so it is the command a
+/// person runs when something looks wrong, and the one a bundle validation could
+/// run over every sound at once.
+fn run_assets_verify(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(args, &["--id"], &[], json)?;
+    let requested: Vec<String> = options
+        .value("--id")
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let ids: Vec<String> = if requested.is_empty() {
+        // No id means every asset that has a file, so the default answer is the
+        // whole build rather than an error.
+        or_core::ASSETS
+            .iter()
+            .filter(|entry| !entry.source.sha256.is_empty())
+            .map(|entry| entry.id.to_owned())
+            .collect()
+    } else {
+        requested
+    };
+    let mut checked = 0usize;
+    let mut failures: Vec<String> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
+    for id in &ids {
+        let Some(rendered) = or_app_bridge::render_asset_bytes(id.clone()) else {
+            failures.push(format!("{id} has no file to check"));
+            continue;
+        };
+        checked += 1;
+        match rendered.matches {
+            Some(true) => lines.push(format!(
+                "{} ok {} ({} bytes)",
+                rendered.id,
+                rendered.sha256,
+                rendered.bytes.len()
+            )),
+            Some(false) => failures.push(format!(
+                "{} renders {}, the catalogue records {}",
+                rendered.id, rendered.sha256, rendered.recorded_sha256
+            )),
+            None => failures.push(format!(
+                "{} has bytes but the catalogue records no digest",
+                rendered.id
+            )),
+        }
+    }
+    if !failures.is_empty() {
+        return Err(CliError::usage(json, failures.join("\n")));
+    }
+    if json {
+        return Ok(json_string(json!({
+            "checked": checked,
+            "verified": true,
+            "entries": lines,
+        })));
+    }
+    if checked == 1 {
+        return Ok(format!("1 asset matches its recorded digest\n{}", lines[0]));
+    }
+    Ok(format!(
+        "{checked} assets match their recorded digests\n{}",
+        lines.join("\n")
+    ))
 }
 
 fn run_effects(args: &[OsString], json: bool) -> Result<String, CliError> {

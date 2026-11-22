@@ -1,4 +1,4 @@
-import 'dart:typed_data';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/library/project_templates.dart';
@@ -92,39 +92,32 @@ void main() {
       }
     });
 
-    test('renders a real 16-bit mono PCM WAV at the requested rate', () {
+    test('every effect carries a catalogue id this build renders', () {
+      // The bytes are not made here any more: `or_audio::sfx` renders them and
+      // `or_core::asset_catalog` records their digests, which is what lets
+      // `or assets render --id or-sfx-tick` write the same file this tab
+      // inserts. These ids are the contract between the three, so they are
+      // pinned rather than derived — a rename on either side has to reach this
+      // list and fail here, not produce a second sound under a new name.
+      expect(
+        [for (final effect in soundEffects) effect.id],
+        [
+          'or-sfx-tick',
+          'or-sfx-click',
+          'or-sfx-pop',
+          'or-sfx-whoosh',
+          'or-sfx-riser',
+          'or-sfx-impact',
+          'or-sfx-chime',
+        ],
+      );
       for (final effect in soundEffects) {
-        final bytes = renderSoundWav(effect);
-        final data = ByteData.sublistView(bytes);
-        expect(String.fromCharCodes(bytes.sublist(0, 4)), 'RIFF');
-        expect(String.fromCharCodes(bytes.sublist(8, 12)), 'WAVE');
-        expect(String.fromCharCodes(bytes.sublist(12, 16)), 'fmt ');
-        expect(data.getUint16(20, Endian.little), 1, reason: 'PCM');
-        expect(data.getUint16(22, Endian.little), 1, reason: 'mono');
-        expect(data.getUint32(24, Endian.little), 48000);
-        expect(data.getUint16(34, Endian.little), 16, reason: 'bit depth');
-        expect(String.fromCharCodes(bytes.sublist(36, 40)), 'data');
-        final expectedSamples = (48000 * effect.durationMilliseconds / 1000)
-            .round();
-        expect(data.getUint32(40, Endian.little), expectedSamples * 2);
-        expect(bytes.length, 44 + expectedSamples * 2);
-        expect(data.getUint32(4, Endian.little), bytes.length - 8);
-      }
-    });
-
-    test('is deterministic and audible but never clips', () {
-      for (final effect in soundEffects) {
-        final first = renderSoundWav(effect);
-        final second = renderSoundWav(effect);
-        expect(first, second, reason: '${effect.name} must be repeatable');
-        final data = ByteData.sublistView(first);
-        var peak = 0;
-        for (var offset = 44; offset + 1 < first.length; offset += 2) {
-          final sample = data.getInt16(offset, Endian.little).abs();
-          if (sample > peak) peak = sample;
-        }
-        expect(peak, greaterThan(1000), reason: '${effect.name} is silent');
-        expect(peak, lessThan(32767), reason: '${effect.name} clips');
+        expect(
+          effect.fileName,
+          '${effect.id}.wav',
+          reason: 'the file name is derived from the id, so both writers '
+              'agree on one spelling',
+        );
       }
     });
 
@@ -133,6 +126,76 @@ void main() {
         expect(soundEffectById(effect.id)?.id, effect.id);
       }
       expect(soundEffectById('no-such-sound'), isNull);
+    });
+
+    test('the tab and the renderer name the same seven sounds', () {
+      // The bytes are rendered in Rust and the tab is drawn in Dart, so the two
+      // tables are the same list written twice. This lane reads the Rust table
+      // and compares it with the Dart one: a label, a summary or a length that
+      // drifts on one side would otherwise show one thing and insert another,
+      // which is exactly what the deleted second renderer used to do.
+      final source = File(
+        '../../crates/or_audio/src/sfx.rs',
+      ).readAsStringSync();
+      final rust = <String, (String, String, int)>{};
+      for (final match in RegExp(
+        r'id: "(or-sfx-[a-z]+)",\s*'
+        r'label: "([^"]+)",\s*'
+        r'summary: "([^"]+)",\s*'
+        r'tags: &\[[^\]]*\],\s*'
+        r'shape: SfxShape::\w+,\s*'
+        r'duration_milliseconds: ([0-9_]+),',
+      ).allMatches(source)) {
+        rust[match.group(1)!] = (
+          match.group(2)!,
+          match.group(3)!,
+          int.parse(match.group(4)!.replaceAll('_', '')),
+        );
+      }
+      expect(rust.length, soundEffects.length, reason: 'sfx.rs parsed');
+      for (final effect in soundEffects) {
+        final rendered = rust[effect.id];
+        expect(rendered, isNotNull, reason: '${effect.id} is not in sfx.rs');
+        expect(effect.name, rendered!.$1, reason: '${effect.id} label');
+        expect(effect.description, rendered.$2, reason: '${effect.id} summary');
+        expect(
+          effect.durationMilliseconds,
+          rendered.$3,
+          reason: '${effect.id} length',
+        );
+      }
+    });
+
+    test('the catalogue describes every sound this tab inserts', () {
+      // A row that inserts a file the catalogue does not describe would be a
+      // sound with no licence and no digest, so the catalogue is the register
+      // and this tab is a view of it.
+      final source = File(
+        '../../crates/or_core/src/asset_catalog.rs',
+      ).readAsStringSync();
+      final recorded = <String, int>{};
+      for (final match in RegExp(
+        r'id: "(or-sfx-[a-z]+)",[\s\S]*?'
+        r'sha256: "([0-9a-f]{64})",\s*'
+        r'bytes: ([0-9_]+),',
+      ).allMatches(source)) {
+        recorded[match.group(1)!] = int.parse(
+          match.group(3)!.replaceAll('_', ''),
+        );
+      }
+      expect(recorded.length, soundEffects.length, reason: 'catalogue parsed');
+      for (final effect in soundEffects) {
+        expect(
+          recorded.containsKey(effect.id),
+          isTrue,
+          reason: '${effect.id} has no digest in the catalogue',
+        );
+        expect(
+          recorded[effect.id],
+          greaterThan(44),
+          reason: '${effect.id} claims a file shorter than a WAV header',
+        );
+      }
     });
   });
 

@@ -8,6 +8,10 @@ license.workspace = true
 [dependencies]
 or_core = { path = "../or_core" }
 or_runtime = { path = "../or_runtime" }
+# The catalogue records a SHA-256 for every generated effect, so the renderer
+# that produces those bytes has to be able to answer in the same form without
+# dragging the whole of `or_core` into the question.
+sha2 = { version = "0.11.0", default-features = false, features = ["alloc"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]
 cpal = "=0.18.1"

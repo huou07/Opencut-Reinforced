@@ -21,6 +21,7 @@ class AssetCatalogPanel extends StatefulWidget {
     super.key,
     required this.search,
     this.onShowLicence,
+    this.onAdd,
   });
 
   /// The catalogue query, injected so a lane can drive the panel without a Rust
@@ -31,6 +32,14 @@ class AssetCatalogPanel extends StatefulWidget {
   /// Asks for the one-sentence licence answer for an entry.
   final Future<String> Function(String id)? onShowLicence;
 
+  /// Adds an entry's bytes to the open project, answering with what to tell the
+  /// person.
+  ///
+  /// Injected rather than done here for the same reason [search] is: the panel
+  /// must not know how a file is produced or where it is written, and a lane has
+  /// to be able to drive the button without a Rust runtime or a project.
+  final Future<String> Function(AssetEntry entry)? onAdd;
+
   @override
   State<AssetCatalogPanel> createState() => _AssetCatalogPanelState();
 }
@@ -40,6 +49,13 @@ class _AssetCatalogPanelState extends State<AssetCatalogPanel> {
   List<AssetEntry>? _entries;
   String? _failure;
   String _kind = '';
+
+  /// What the last add said, so a person learns where the sound went.
+  String? _notice;
+
+  /// The entry whose bytes are being written, so the row can say so and a second
+  /// press cannot start a second write of the same file.
+  String? _adding;
 
   /// The kinds the catalogue holds, in the order the sections are offered.
   ///
@@ -111,6 +127,26 @@ class _AssetCatalogPanelState extends State<AssetCatalogPanel> {
     );
   }
 
+  Future<void> _add(AssetEntry entry) async {
+    final add = widget.onAdd;
+    if (add == null || _adding != null) return;
+    setState(() {
+      _adding = entry.id;
+      _notice = null;
+    });
+    String notice;
+    try {
+      notice = await add(entry);
+    } catch (error) {
+      notice = 'That asset could not be added: $error';
+    }
+    if (!mounted) return;
+    setState(() {
+      _adding = null;
+      _notice = notice;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final entries = _entries;
@@ -172,8 +208,24 @@ class _AssetCatalogPanelState extends State<AssetCatalogPanel> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (final entry in entries)
-                  _AssetRow(entry: entry, onTap: _showLicence),
+                  _AssetRow(
+                    entry: entry,
+                    onTap: _showLicence,
+                    onAdd: widget.onAdd == null || !entry.hasFile
+                        ? null
+                        : () => _add(entry),
+                    adding: _adding == entry.id,
+                  ),
               ],
+            ),
+          if (_notice != null)
+            Padding(
+              padding: const EdgeInsets.only(top: OrSpacing.x2),
+              child: Text(
+                _notice!,
+                key: const ValueKey('asset-catalog-notice'),
+                style: OrType.metadata.copyWith(color: OrColors.textSecondary),
+              ),
             ),
           const SizedBox(height: OrSpacing.x2),
           Text(
@@ -189,10 +241,21 @@ class _AssetCatalogPanelState extends State<AssetCatalogPanel> {
 }
 
 class _AssetRow extends StatelessWidget {
-  const _AssetRow({required this.entry, required this.onTap});
+  const _AssetRow({
+    required this.entry,
+    required this.onTap,
+    this.onAdd,
+    this.adding = false,
+  });
 
   final AssetEntry entry;
   final void Function(AssetEntry entry) onTap;
+
+  /// Null when this build cannot produce the entry's bytes.
+  final VoidCallback? onAdd;
+
+  /// Whether this row's bytes are being written right now.
+  final bool adding;
 
   @override
   Widget build(BuildContext context) {
@@ -216,6 +279,19 @@ class _AssetRow extends StatelessWidget {
                       color: OrColors.textSecondary,
                     ),
                   ),
+                  const SizedBox(height: 2),
+                  // The size and the first of the digest, so the row shows the
+                  // file the catalogue vouches for rather than only its name.
+                  Text(
+                    entry.hasFile
+                        ? '${_sizeLabel(entry.bytes)} · sha256 '
+                              '${entry.sha256.substring(0, 12)}…'
+                        : 'No file: a recipe the editor applies',
+                    key: ValueKey<String>('asset-catalog-file-${entry.id}'),
+                    style: OrType.metadata.copyWith(
+                      color: OrColors.textSecondary,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -225,9 +301,26 @@ class _AssetRow extends StatelessWidget {
             OrBadge(
               entry.commercialUse ? 'Paid videos OK' : 'Not for paid videos',
             ),
+            if (onAdd != null) ...[
+              const SizedBox(width: OrSpacing.x2),
+              TextButton(
+                key: ValueKey<String>('asset-catalog-add-${entry.id}'),
+                onPressed: adding ? null : onAdd,
+                child: Text(adding ? 'Adding…' : 'Add to project'),
+              ),
+            ],
           ],
         ),
       ),
     );
   }
+}
+
+/// A file size in the unit a person reads it in.
+String _sizeLabel(int bytes) {
+  if (bytes >= 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  if (bytes >= 1024) return '${(bytes / 1024).toStringAsFixed(0)} kB';
+  return '$bytes bytes';
 }

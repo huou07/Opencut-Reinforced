@@ -312,6 +312,69 @@ fn credits_are_derived_from_the_assets_a_project_names() {
     );
 }
 
+/// A generated asset's bytes are the bytes the catalogue records.
+///
+/// The catalogue publishes a SHA-256 for every sound this build synthesises, so
+/// `assets render` has to produce exactly those bytes and `assets verify` has to
+/// be able to say so without a file: a digest that only the renderer agrees with
+/// is a claim, and a digest nobody checks is decoration.
+#[test]
+fn a_generated_asset_renders_the_bytes_the_catalogue_records() {
+    let verified = json(&["assets", "verify", "--json"]);
+    assert!(
+        verified["checked"].as_u64().unwrap_or(0) >= 7,
+        "every sound carries a digest, so at least seven are checked: {verified}"
+    );
+    assert_eq!(verified["verified"], true);
+    let lines = verified["entries"].as_array().expect("entries");
+    assert_eq!(lines.len() as u64, verified["checked"].as_u64().unwrap());
+
+    let directory = AuditScratch::new("asset-render");
+    let out = directory.0.join("tick.wav");
+    let rendered = json(&[
+        "assets",
+        "render",
+        "--id",
+        "or-sfx-tick",
+        "--out",
+        out.to_str().expect("utf-8 path"),
+        "--json",
+    ]);
+    assert_eq!(rendered["id"], "or-sfx-tick");
+    assert_eq!(rendered["verified"], true);
+    let written = std::fs::read(&out).expect("the file was written");
+    assert_eq!(rendered["bytes"].as_u64().unwrap() as usize, written.len());
+    assert_eq!(&written[0..4], b"RIFF", "a sound is a RIFF container");
+    assert_eq!(&written[8..12], b"WAVE");
+    assert_eq!(
+        or_core::sha256_hex(&written),
+        rendered["sha256"].as_str().expect("a digest"),
+        "the file on disk is not the file the catalogue describes"
+    );
+    assert_eq!(
+        rendered["sha256"], rendered["recorded_sha256"],
+        "a verified render is one whose digest the catalogue already holds"
+    );
+
+    // A template is a recipe, so asking for its bytes is refused rather than
+    // answered with an empty file.
+    let title = directory.0.join("title.wav");
+    let template = run(&[
+        "assets",
+        "render",
+        "--id",
+        "or-template-title-card",
+        "--out",
+        title.to_str().expect("utf-8 path"),
+        "--json",
+    ]);
+    assert!(!template.status.success(), "a recipe has no file to write");
+    assert!(
+        !title.exists(),
+        "a refused render must not leave a file behind"
+    );
+}
+
 /// A scratch directory for the audit lanes.
 struct AuditScratch(std::path::PathBuf);
 

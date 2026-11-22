@@ -79,6 +79,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppInfo dco_decode_app_info(dynamic raw);
 
   @protected
+  AssetBytesView dco_decode_asset_bytes_view(dynamic raw);
+
+  @protected
   AssetEntryView dco_decode_asset_entry_view(dynamic raw);
 
   @protected
@@ -86,6 +89,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool dco_decode_bool(dynamic raw);
+
+  @protected
+  AssetBytesView dco_decode_box_autoadd_asset_bytes_view(dynamic raw);
 
   @protected
   AssetEntryView dco_decode_box_autoadd_asset_entry_view(dynamic raw);
@@ -453,6 +459,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  AssetBytesView? dco_decode_opt_box_autoadd_asset_bytes_view(dynamic raw);
 
   @protected
   AssetEntryView? dco_decode_opt_box_autoadd_asset_entry_view(dynamic raw);
@@ -847,6 +856,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppInfo sse_decode_app_info(SseDeserializer deserializer);
 
   @protected
+  AssetBytesView sse_decode_asset_bytes_view(SseDeserializer deserializer);
+
+  @protected
   AssetEntryView sse_decode_asset_entry_view(SseDeserializer deserializer);
 
   @protected
@@ -854,6 +866,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  AssetBytesView sse_decode_box_autoadd_asset_bytes_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   AssetEntryView sse_decode_box_autoadd_asset_entry_view(
@@ -1319,6 +1336,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  AssetBytesView? sse_decode_opt_box_autoadd_asset_bytes_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   AssetEntryView? sse_decode_opt_box_autoadd_asset_entry_view(
@@ -1816,6 +1838,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_app_info(AppInfo self, SseSerializer serializer);
 
   @protected
+  void sse_encode_asset_bytes_view(
+    AssetBytesView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_asset_entry_view(
     AssetEntryView self,
     SseSerializer serializer,
@@ -1826,6 +1854,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_asset_bytes_view(
+    AssetBytesView self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_asset_entry_view(
@@ -2411,6 +2445,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_asset_bytes_view(
+    AssetBytesView? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_asset_entry_view(

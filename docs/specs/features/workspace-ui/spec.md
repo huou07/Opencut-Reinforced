@@ -147,6 +147,16 @@ grow in Dart.
   decomposed fields, because a licence label cannot be acted on — and a FAILED read
   MUST be reported as a failure rather than drawn as an empty catalogue, since
   "ships nothing" and "could not be read" are different claims.
+- **R24** An asset entry that names a file MUST name a file OR can produce: one
+  renderer produces the bytes, the catalogue records their digest and size, and a
+  caller writes a file only when the renderer's own digest matches the recorded
+  one. A second synthesiser in a second language is a second answer to "what does
+  this sound like" — the CLI could not produce the sound the button inserted, and
+  the catalogue could not record a hash for either — so the bytes have exactly one
+  producer. A row MUST show the size and the digest it is vouching for, so a file
+  and a recipe are told apart on the row rather than by pressing a button, and a
+  refusal MUST say which of the four things went wrong rather than writing an
+  unverifiable file into a project.
 - **R23** A group MUST be addressable by every identifier this program prints
   for it: its display name, its folder (relative to the workspace root), the
   folder's last segment, and its id. A verb MUST NOT print an identifier that a
@@ -230,7 +240,13 @@ grow in Dart.
   conditions.
 - **AC7** A template creates a project without media and without asking for a
   frame rate, and its overlays are ordinary text clips.
-- **AC8** A Library sound preset imports as real media through the media command.
+- **AC8** A Library sound preset imports as real media through the media command,
+  and its bytes are the ones the catalogue records: the Sound tab, the bundled
+  asset catalogue and `or assets render` take their bytes from ONE renderer
+  (`or_audio::sfx`), and the app writes a file only when the renderer's own digest
+  matches the catalogue's. An entry whose id this build does not render, whose
+  bytes are empty or answered for another entry, and whose digest does not match,
+  are four different refusals in words, never a silently written file.
 - **AC9** Guided mode toggles only presentation, and composition guides never
   appear in an exported file.
 - **AC10** Removing an optional component deletes only its recorded files, and a
@@ -260,6 +276,13 @@ grow in Dart.
   `EditorSettingsChange` (`EditorSettings Function(EditorSettings current)`),
   not an `EditorSettings`, because a panel that sends the value it was drawn
   from can only send a copy older than the file.
+- **AC15** An asset-catalogue row states the FILE it describes — its size and the
+  head of its digest — so "a sound with bytes" and "a recipe the editor applies"
+  are told apart on the row rather than by pressing a button to find out. Only a
+  row with a file offers an add action, and an add reaches a real project: the
+  bytes are written, imported through the media command like any other audio, and
+  the clip survives save and reopen with the length the catalogue states. A failed
+  add is reported in the panel, not swallowed.
 
 ## Test mapping
 
@@ -273,14 +296,16 @@ grow in Dart.
 | R10a | `apps/or_app/test/widget_test.dart::a shortcut still works when no node owns the keyboard` (unfocuses the tree, then `C` must still arm the blade tool); `scripts/ui_scenarios/blade-cut.json` | widget + journey |
 | AC6 | `apps/or_app/test/platform_copy_test.dart`; menu tests | widget |
 | AC7 | `apps/or_app/test/library_catalog_test.dart::every template has a unique id and a usable canvas`, `::every starter overlay resolves to a text preset`; `library_template_previews_test.dart` (3) | widget |
-| AC8 | `apps/or_app/test/library_catalog_test.dart::renders a real 16-bit mono PCM WAV at the requested rate`, `::is deterministic and audible but never clips` | widget |
+| AC8 | `apps/or_app/test/library_catalog_test.dart::{every effect carries a catalogue id this build renders, the tab and the renderer name the same seven sounds, the catalogue describes every sound this tab inserts}`; `apps/or_app/test/asset_bytes_write_test.dart` (five); `crates/or_audio/src/sfx.rs::{the_catalogue_records_the_bytes_this_renderer_produces, every_recorded_hash_is_reproduced_byte_for_byte, a_render_is_deterministic_so_the_hash_means_something, an_effect_is_audible_and_never_clips}`. **Proven red** by ignoring the catalogue's verdict in the app (`Expected: false / Actual: <true>`) and by breaking a recorded hash on either side | unit + widget |
+| AC15 | `apps/or_app/test/asset_catalog_panel_test.dart::{a row names the file the catalogue vouches for, adding an entry says where its bytes went, a failed add is reported instead of nothing happening, a panel without an add action offers no button}`; `apps/or_app/integration_test/core_bridge_test.dart::a catalogue sound renders, lands on a timeline, and reopens`; `crates/or_cli/tests/commands.rs::a_generated_asset_renders_the_bytes_the_catalogue_records` (real `or assets verify`/`render`, and a refused template render leaving no file). **Proven red** by changing one byte of the tick's recorded digest: `or-sfx-tick renders 9d57e1a1…, the catalogue records ad57e1a1…` | widget + journey + CLI |
 | AC9 | `apps/or_app/test/guided_steps_test.dart`; `scripts/ui_scenarios` guided journeys | widget + journey |
 | AC10 | Settings resources tests; `scripts/check-repo.sh` staging rules | widget + gate |
 | AC11 | `apps/or_app/test/editor_settings_test.dart::one store is the authority, so a later change keeps an earlier pin`, `::an update without a prior load reads the file first`; `apps/or_app/test/widget_test.dart::a guide toggle leaves the pinned encoder and the backend alone`; `apps/or_app/test/visual_settings_copy_test.dart::every copyWith states every field of its class` | widget |
 | AC12 | `apps/or_app/test/narration_settings_test.dart::an update keeps what another store wrote in between` (two stores over one file: the second pins a voice, the first saves a region, both survive); `apps/or_app/test/widget_test.dart::a region change keeps a voice chosen after the screen opened` (**proven red** by restoring the stale-copy save: `Expected: 'Mai' / Actual: ''`) | widget |
 | AC14 | `apps/or_app/test/widget_test.dart::{a guide switch keeps a preference the editor pinned, the performance panel keeps a preference the editor pinned}` (one store over one file: the editor pins an encoder after Settings has read, then a guide switch and a backend choice must each leave it). **Proven red twice**: the stale-copy save restored in `SettingsScreen._saveEditor` (`Expected: 'h264_vaapi' / Actual: <null>`) and the panel's own `settings.copyWith(…)` restored (`Expected: 'h264_vaapi' / Actual: <null>`) | widget |
 | AC13 | `apps/or_app/test/assistant_workspace_test.dart::a settings change keeps a harness path pinned elsewhere` (the runtime panel's store pins a path, the controller then changes the workspace mode, both survive and the controller adopts the stored value). **Proven red** by restoring the cached-copy save: `Expected: '/opt/dsh/bin/dsh' / Actual: ''` | widget |
-| R21 | `crates/or_app_bridge/src/api/asset_library.rs::tests` (seven lanes), `apps/or_app/test/asset_catalog_panel_test.dart` (seven). **Proven red four ways**: the search ignoring its arguments (three lanes), a thrown read drawn as an empty catalogue, the licence badge saying the same word either way, and `parse_kind` ignoring its argument (two lanes) | unit + widget |
+| R21 | `crates/or_app_bridge/src/api/asset_library.rs::tests` (eleven lanes), `apps/or_app/test/asset_catalog_panel_test.dart` (eleven). **Proven red four ways**: the search ignoring its arguments (three lanes), a thrown read drawn as an empty catalogue, the licence badge saying the same word either way, and `parse_kind` ignoring its argument (two lanes) | unit + widget |
+| R24 | `crates/or_audio/src/sfx.rs` (seven lanes, including the cross-crate `the_catalogue_records_the_bytes_this_renderer_produces`), `crates/or_core/src/digest.rs` (two), `crates/or_core/src/asset_catalog.rs::a_recorded_digest_refuses_bytes_it_did_not_describe`, `crates/or_app_bridge/src/api/asset_library.rs::{a_generated_sound_renders_bytes_that_match_its_recorded_digest, every_sound_entry_renders_and_every_template_refuses}`, `apps/or_app/test/asset_bytes_write_test.dart` (five), `apps/or_app/test/library_catalog_test.dart::{the tab and the renderer name the same seven sounds, the catalogue describes every sound this tab inserts}`. **Proven red**: deleting the digest verdict from the app's plan (`Expected: false / Actual: <true>`) and the same seven hashes checked on macOS, Debian and Windows | unit + widget + three hosts |
 | R23 | `crates/or_cli/tests/semantic_cli.rs::a_group_answers_to_the_folder_and_the_id_it_was_printed_with` adds a project through the display name, the folder and the id, then asserts an unknown name is refused WITH the list of groups that exist. **Proven red** by restoring the display-name-only match (`a group printed as "groups/geometry-series" must be usable as "groups/geometry-series"`) | CLI |
 | R22 | `crates/or_runtime/src/lib.rs::{the_machine_budgets_are_one_allowance_not_many, explicit_budgets_are_independent_of_the_machine}`, `crates/or_app_bridge/src/preview.rs::export_gate_tests::two_runtimes_share_one_memory_allowance_instead_of_one_each`. **Proven red twice**: `machine_budgets` returning a fresh set each call (`left: 0 right: 1024`, "a second handle must see the bytes the first one charged") and the original inline-limits constructor restored in `PreviewRuntime::with_export_gate` ("the second project must see the memory the first one is holding") | unit |
 | R20 | `apps/or_app/test/job_center_test.dart` (seven lanes), `apps/or_app/test/widget_test.dart::the job centre lists work from every project, not only the one in front`. **Proven red five ways**: rows drawing the kind instead of the project (`Found 0 widgets with text "Episode 01"`), a bar drawn for an unmeasured job, cancel iterating every flow (`Actual: <2>`), cancel using the project in front (`Actual: <0>`), and rows keyed by display name | widget |

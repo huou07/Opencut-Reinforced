@@ -20,6 +20,7 @@ import '../library/agent_edit_plan.dart';
 import '../library/edit_styles.dart';
 import '../library/project_templates.dart';
 import '../library/sound_library.dart';
+import '../library/asset_bytes_write.dart';
 import '../library/text_presets.dart';
 import '../design/or_spacing.dart';
 import '../production/editor_settings.dart';
@@ -1405,6 +1406,7 @@ class _AppShellState extends State<AppShell> {
       initialTab: _libraryInitialTab,
       searchAssets: _searchAssetLibrary,
       licenceSummary: _assetLicenceSummary,
+      addAsset: _addCatalogueAsset,
     ),
     AppDestination.settings => SettingsScreen(
       gateway: widget.gateway,
@@ -1591,6 +1593,8 @@ class _AppShellState extends State<AppShell> {
           needsCredit: entry.needsCredit,
           attribution: entry.attribution,
           generated: entry.generated,
+          sha256: entry.sha256,
+          bytes: entry.bytes.toInt(),
         ),
     ];
   }
@@ -3031,21 +3035,73 @@ class _AppShellState extends State<AppShell> {
       );
       return;
     }
+    final notice = await _importCatalogueFile(
+      id: effect.id,
+      name: effect.name,
+      kind: 'sound',
+    );
+    if (notice != null) _showUnavailable(notice);
+  }
+
+  /// Adds one catalogue entry's bytes to the open project, answering with what
+  /// to tell the person.
+  ///
+  /// The same path for a sound from the Sound tab and for a row in the bundled
+  /// catalogue: one renderer, one integrity check, one import. A refusal comes
+  /// back as a sentence rather than a silent no-op, because a person who pressed
+  /// "Add" has to learn why nothing appeared.
+  Future<String> _addCatalogueAsset(AssetEntry entry) async {
+    final session = _activeSession;
+    if (session == null || _activeProject == null) {
+      return 'Open a project first: "${entry.label}" is added to the open project.';
+    }
+    if (_busy) {
+      return 'Another project action is still running. Wait for it to finish, '
+          'then try again.';
+    }
+    final refused = await _importCatalogueFile(
+      id: entry.id,
+      name: entry.label,
+      kind: entry.kind == 'sound_effect' ? 'sound' : entry.kind,
+    );
+    if (refused != null) return refused;
+    return '"${entry.label}" added to the media library. Drag it onto a track.';
+  }
+
+  /// Writes one generated file and imports it, or answers why it did not.
+  ///
+  /// Returns null on success and a sentence on refusal, so a caller decides how
+  /// to say it.
+  Future<String?> _importCatalogueFile({
+    required String id,
+    required String name,
+    required String kind,
+  }) async {
+    final session = _activeSession;
+    if (session == null || _activeProject == null) {
+      return 'Open a project first: "$name" is added to the open project.';
+    }
     File file;
     try {
       final directory = await _soundLibraryDirectory();
       await directory.create(recursive: true);
-      file = File(
-        '${directory.path}${Platform.pathSeparator}${effect.fileName}',
+      // The bytes come from the one renderer, which also says whether they are
+      // the bytes the catalogue describes, and which names the file — so the
+      // app, the CLI and the catalogue spell it the same way.
+      final plan = planAssetBytesWrite(
+        id: id,
+        label: name,
+        rendered: await rust.renderAssetBytes(id: id),
       );
+      if (!plan.writes) return plan.refusal;
+      file = File('${directory.path}${Platform.pathSeparator}${plan.fileName}');
       if (!await file.exists() || await file.length() == 0) {
-        await file.writeAsBytes(renderSoundWav(effect), flush: true);
+        await file.writeAsBytes(plan.bytes!, flush: true);
       }
     } catch (_) {
-      _showUnavailable('The sound could not be generated on this machine.');
-      return;
+      return 'The $kind could not be generated on this machine.';
     }
-    if (!mounted) return;
+    if (!mounted) return null;
     String? failure;
     final updated = await _runProjectAction((session, _) async {
       // Probe the file through the same command an imported file takes, with
@@ -3062,15 +3118,14 @@ class _AppShellState extends State<AppShell> {
       return widget.projectGateway.importMedia(session, current, file.path);
     }, onFailure: (message) => failure = message);
     if (updated == null) {
-      if (failure != null) _showUnavailable(failure!);
-      return;
+      return failure ?? 'The $kind could not be imported.';
     }
     setState(
       () => _projectNotice =
-          '${effect.name} added to the media library. Drag it onto an audio '
-          'track.',
+          '$name added to the media library. Drag it onto a track.',
     );
     _select(AppDestination.editorPreview);
+    return null;
   }
 
   Future<Directory> _soundLibraryDirectory() async {

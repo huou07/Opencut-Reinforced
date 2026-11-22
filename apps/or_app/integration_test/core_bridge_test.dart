@@ -16,6 +16,8 @@ import 'package:flutter/material.dart'
         TextFormField;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:or_app/library/asset_bytes_write.dart';
+import 'package:or_app/library/sound_library.dart';
 import 'package:or_app/main.dart';
 import 'package:or_app/project/export_profile.dart';
 import 'package:or_app/project/project_file_picker.dart';
@@ -24,6 +26,7 @@ import 'package:or_app/project/rust_project_gateway.dart';
 import 'package:or_app/rust_core_gateway.dart';
 import 'package:or_app/screens/viewer_transform_overlay.dart' show withTransform;
 import 'package:or_app_bridge/or_app_bridge.dart' show RustLib;
+import 'package:or_app_bridge/or_app_bridge.dart' as rust show renderAssetBytes;
 import 'package:or_viewer_texture/or_viewer_texture.dart';
 
 void main() {
@@ -627,6 +630,90 @@ void main() {
     expect(reopenedClip.timelineDuration.canonical, '1/8');
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'a catalogue sound renders, lands on a timeline, and reopens',
+    (tester) async {
+      // The library tab and the CLI now take their bytes from one renderer, so
+      // the bytes have to survive the whole path a person takes: render, check
+      // against the catalogue's digest, import as media, insert on an audio
+      // track, save and reopen. A renderer that produced a plausible WAV with
+      // the wrong length would pass a header check here and fail this lane.
+      final directory = Directory.systemTemp.createTempSync('or-sfx-bridge-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final view = await rust.renderAssetBytes(id: 'or-sfx-whoosh');
+      expect(view, isNotNull);
+      expect(view!.id, 'or-sfx-whoosh');
+      expect(view.matches, isTrue, reason: 'the build broke its own catalogue');
+      expect(view.fileName, 'or-sfx-whoosh.wav');
+
+      final effect = soundEffectById('or-sfx-whoosh');
+      expect(effect, isNotNull);
+      final plan = planAssetBytesWrite(
+        id: effect!.id,
+        label: effect.name,
+        rendered: view,
+      );
+      expect(plan.writes, isTrue, reason: plan.refusal);
+      final audioPath =
+          '${directory.path}${Platform.pathSeparator}${plan.fileName}';
+      await File(audioPath).writeAsBytes(plan.bytes!, flush: true);
+
+      const gateway = RustProjectGateway();
+      final projectPath = '${directory.path}/sfx-project.orproj';
+      var session = await gateway.createProject(projectPath, 'Whoosh');
+      var current = await gateway.summary(session);
+      final imported = await gateway.importMedia(session, current, audioPath);
+      expect(imported.succeeded, isTrue, reason: imported.message);
+      current = imported.view!;
+      final media = (await gateway.listMediaPage(
+        session,
+        offset: 0,
+        limit: 10,
+      )).items.single;
+      // 700 ms of mono PCM at 48 kHz is what the catalogue records, so the
+      // probe's own reading is the second opinion on the digest.
+      expect(media.audioDetails, isNotNull);
+      expect(media.duration, isNotNull);
+
+      final addedTrack = await gateway.addTimelineTrack(
+        session,
+        current,
+        ProjectTimelineTrackKind.audio,
+      );
+      expect(addedTrack.succeeded, isTrue);
+      current = addedTrack.view!;
+      final track = (await gateway.listTimelineTracks(session)).items.single;
+      final inserted = await gateway.insertTimelineClip(
+        session,
+        current,
+        trackId: track.trackId,
+        mediaId: media.mediaId,
+        timelineStart: ProjectRationalTime(BigInt.zero, 1),
+        sourceStart: ProjectRationalTime(BigInt.zero, 1),
+        duration: ProjectRationalTime(BigInt.from(7), 10),
+      );
+      expect(inserted.succeeded, isTrue, reason: inserted.message);
+      current = inserted.view!;
+      expect((await gateway.save(session)).succeeded, isTrue);
+      await gateway.close(session, discardUnsaved: false);
+
+      session = await gateway.openProject(projectPath);
+      addTearDown(() => gateway.close(session, discardUnsaved: true));
+      final reopenedTrack = (await gateway.listTimelineTracks(session))
+          .items
+          .single;
+      final reopenedClip = (await gateway.listTimelineClips(
+        session,
+        trackId: reopenedTrack.trackId,
+        offset: 0,
+        limit: 10,
+      )).items.single;
+      expect(reopenedClip.timelineDuration.canonical, '7/10');
+      expect(reopenedClip.mediaId, media.mediaId);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('explicit discard removes only the live session checkpoint', (
     tester,

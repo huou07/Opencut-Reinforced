@@ -2,11 +2,13 @@ export 'src/rust/api.dart'
     show AppInfo, Capability, HealthStatus, appInfo, capabilities, health;
 export 'src/rust/api/asset_library.dart'
     show
+        AssetBytesView,
         AssetEntryView,
         AssetQuery,
         assetLibraryCredits,
         assetLibraryEntry,
         assetLibraryLicenceSummary,
+        renderAssetBytes,
         searchAssetLibrary;
 export 'src/rust/api/effect_library.dart'
     show

@@ -9,6 +9,9 @@ AssetEntry _entry({
   String kind = 'sound_effect',
   String summary = 'A very short high blip.',
   bool commercial = true,
+  int bytes = 5804,
+  String sha256 =
+      '9d57e1a1cbd23656a6177b609c1c3431ab5974633c896de5463b0a091ef7cb8a',
 }) {
   return AssetEntry(
     id: id,
@@ -21,6 +24,8 @@ AssetEntry _entry({
     needsCredit: true,
     attribution: 'A credit line.',
     generated: true,
+    sha256: sha256,
+    bytes: bytes,
   );
 }
 
@@ -48,6 +53,7 @@ Future<void> _mount(
   WidgetTester tester, {
   required List<AssetEntry> entries,
   Future<String> Function(String id)? licence,
+  Future<String> Function(AssetEntry entry)? add,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -56,6 +62,7 @@ Future<void> _mount(
           child: AssetCatalogPanel(
             search: _catalogue(entries),
             onShowLicence: licence,
+            onAdd: add,
           ),
         ),
       ),
@@ -196,5 +203,103 @@ void main() {
     await _mount(tester, entries: [_entry(commercial: false)]);
     expect(find.text('Not for paid videos'), findsOneWidget);
     expect(find.text('Paid videos OK'), findsNothing);
+  });
+  testWidgets('a row names the file the catalogue vouches for', (tester) async {
+    await _mount(
+      tester,
+      entries: [
+        _entry(id: 'or-sfx-whoosh', label: 'Whoosh', bytes: 67244),
+        _entry(
+          id: 'or-template-title-card',
+          label: 'Title card',
+          kind: 'template',
+          bytes: 0,
+          sha256: '',
+        ),
+      ],
+      add: (_) async => 'added',
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(const ValueKey('asset-catalog-file-or-sfx-whoosh')),
+          )
+          .data,
+      startsWith('66 kB · sha256 '),
+      reason: 'the size and the digest are what make the row a file',
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(
+              const ValueKey('asset-catalog-file-or-template-title-card'),
+            ),
+          )
+          .data,
+      'No file: a recipe the editor applies',
+    );
+    // A recipe has nothing to write, so it offers no button rather than one
+    // that fails.
+    expect(
+      find.byKey(const ValueKey('asset-catalog-add-or-sfx-whoosh')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(
+        const ValueKey('asset-catalog-add-or-template-title-card'),
+      ),
+      findsNothing,
+    );
+  });
+
+  testWidgets('adding an entry says where its bytes went', (tester) async {
+    final added = <AssetEntry>[];
+    await _mount(
+      tester,
+      entries: [_entry(id: 'or-sfx-tick', label: 'Tick')],
+      add: (entry) async {
+        added.add(entry);
+        return 'Tick added to the media library. Drag it onto an audio track.';
+      },
+    );
+    await tester.tap(find.byKey(const ValueKey('asset-catalog-add-or-sfx-tick')));
+    await tester.pumpAndSettle();
+    expect(added.map((entry) => entry.id), ['or-sfx-tick']);
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('asset-catalog-notice')))
+          .data,
+      contains('Drag it onto an audio track'),
+    );
+  });
+
+  testWidgets('a failed add is reported instead of nothing happening', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      entries: [_entry()],
+      add: (_) async => throw StateError('the file could not be written'),
+    );
+    await tester.tap(find.byKey(const ValueKey('asset-catalog-add-or-sfx-tick')));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('asset-catalog-notice')))
+          .data,
+      contains('the file could not be written'),
+    );
+  });
+
+  testWidgets('a panel without an add action offers no button', (
+    tester,
+  ) async {
+    // The library is also opened by hosts that cannot write a file (no project,
+    // no bridge), and a button that cannot work is worse than no button.
+    await _mount(tester, entries: [_entry()]);
+    expect(
+      find.byKey(const ValueKey('asset-catalog-add-or-sfx-tick')),
+      findsNothing,
+    );
   });
 }

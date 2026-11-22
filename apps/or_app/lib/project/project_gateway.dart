@@ -20,6 +20,8 @@ class AssetEntry {
     required this.needsCredit,
     required this.attribution,
     required this.generated,
+    required this.sha256,
+    required this.bytes,
   });
 
   final String id;
@@ -40,6 +42,20 @@ class AssetEntry {
 
   /// Whether the asset is produced by OR rather than fetched.
   final bool generated;
+
+  /// The content hash the catalogue records, or empty when it describes no file.
+  ///
+  /// The library shows the size and the digest beside a row so a person can see
+  /// that what they are about to add is the thing the catalogue vouched for,
+  /// rather than an entry that names a file nobody produces.
+  final String sha256;
+
+  /// The size the catalogue records for that file, in bytes; zero when it has
+  /// no file.
+  final int bytes;
+
+  /// Whether this entry names a file OR can produce right now.
+  bool get hasFile => bytes > 0 && sha256.isNotEmpty;
 }
 
 /// What a session can do about saved looks, when it can do anything.

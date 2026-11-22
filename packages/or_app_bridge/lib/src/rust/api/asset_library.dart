@@ -39,6 +39,71 @@ Future<List<String>> assetLibraryCredits({required List<String> ids}) =>
 Future<String> assetLibraryLicenceSummary({required String id}) =>
     RustLib.instance.api.crateApiAssetLibraryAssetLibraryLicenceSummary(id: id);
 
+/// Renders one generated asset, or `None` for an asset this build does not produce.
+///
+/// Sounds are the assets with bytes today. A template is a recipe the editor
+/// applies, so asking it for a file returns `None` rather than an empty one: "this
+/// entry has no file" and "the file is empty" are different answers.
+Future<AssetBytesView?> renderAssetBytes({required String id}) =>
+    RustLib.instance.api.crateApiAssetLibraryRenderAssetBytes(id: id);
+
+/// One asset's bytes, and whether they are the bytes the catalogue promised.
+///
+/// The catalogue records a digest for every asset this build synthesises, so the
+/// renderer that produces the bytes can be asked to prove itself: `matches` is the
+/// catalogue's verdict on its own renderer, and a `false` here is a build defect
+/// rather than a user's problem. That check is the whole reason a generated asset
+/// records a hash at all.
+class AssetBytesView {
+  final String id;
+
+  /// The complete file, ready to write: a 16-bit mono WAV for a sound.
+  final Uint8List bytes;
+
+  /// The digest of `bytes`, lowercase hex.
+  final String sha256;
+
+  /// The digest the catalogue records, or empty when the entry describes no file.
+  final String recordedSha256;
+
+  /// `Some(true)` when the bytes are the ones the catalogue describes,
+  /// `Some(false)` when they are not, `None` when the entry describes no file.
+  final bool? matches;
+
+  /// The file name a caller should use, so two writers agree on one spelling.
+  final String fileName;
+
+  const AssetBytesView({
+    required this.id,
+    required this.bytes,
+    required this.sha256,
+    required this.recordedSha256,
+    this.matches,
+    required this.fileName,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      bytes.hashCode ^
+      sha256.hashCode ^
+      recordedSha256.hashCode ^
+      matches.hashCode ^
+      fileName.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AssetBytesView &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          bytes == other.bytes &&
+          sha256 == other.sha256 &&
+          recordedSha256 == other.recordedSha256 &&
+          matches == other.matches &&
+          fileName == other.fileName;
+}
+
 /// One asset entry as the library draws it.
 ///
 /// Owned strings rather than the core's `&'static str` fields: a bridge value has

@@ -992,6 +992,7 @@ impl fmt::Display for AudioProcessError {
 impl Error for AudioProcessError {}
 
 mod meter;
+pub mod sfx;
 mod spectrum;
 
 pub use spectrum::{

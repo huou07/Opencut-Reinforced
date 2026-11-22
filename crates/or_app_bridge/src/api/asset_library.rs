@@ -136,6 +136,48 @@ pub fn asset_library_licence_summary(id: String) -> String {
     format!("{}: {}", licence.name, parts.join(" · "))
 }
 
+/// One asset's bytes, and whether they are the bytes the catalogue promised.
+///
+/// The catalogue records a digest for every asset this build synthesises, so the
+/// renderer that produces the bytes can be asked to prove itself: `matches` is the
+/// catalogue's verdict on its own renderer, and a `false` here is a build defect
+/// rather than a user's problem. That check is the whole reason a generated asset
+/// records a hash at all.
+pub struct AssetBytesView {
+    pub id: String,
+    /// The complete file, ready to write: a 16-bit mono WAV for a sound.
+    pub bytes: Vec<u8>,
+    /// The digest of `bytes`, lowercase hex.
+    pub sha256: String,
+    /// The digest the catalogue records, or empty when the entry describes no file.
+    pub recorded_sha256: String,
+    /// `Some(true)` when the bytes are the ones the catalogue describes,
+    /// `Some(false)` when they are not, `None` when the entry describes no file.
+    pub matches: Option<bool>,
+    /// The file name a caller should use, so two writers agree on one spelling.
+    pub file_name: String,
+}
+
+/// Renders one generated asset, or `None` for an asset this build does not produce.
+///
+/// Sounds are the assets with bytes today. A template is a recipe the editor
+/// applies, so asking it for a file returns `None` rather than an empty one: "this
+/// entry has no file" and "the file is empty" are different answers.
+pub fn render_asset_bytes(id: String) -> Option<AssetBytesView> {
+    let entry = or_core::asset_entry(&id)?;
+    let bytes = or_audio::sfx::render_wav_by_id(&id)?;
+    let sha256 = or_core::sha256_hex(&bytes);
+    let matches = entry.digest_matches(&bytes);
+    Some(AssetBytesView {
+        id: id.clone(),
+        file_name: format!("{id}.wav"),
+        bytes,
+        sha256,
+        recorded_sha256: entry.source.sha256.to_owned(),
+        matches,
+    })
+}
+
 fn entry_view(view: AssetView) -> AssetEntryView {
     AssetEntryView {
         id: view.id.to_owned(),
@@ -186,7 +228,7 @@ mod tests {
 
     #[test]
     fn an_empty_query_lists_the_whole_catalogue() {
-        assert_eq!(search_asset_library(query("", "", false)).len(), 5);
+        assert_eq!(search_asset_library(query("", "", false)).len(), 9);
     }
 
     #[test]
@@ -210,7 +252,7 @@ mod tests {
         // A kind nobody spells that way must not empty the library.
         assert_eq!(
             search_asset_library(query("", "templatez", false)).len(),
-            5,
+            9,
             "an unknown kind narrows nothing rather than everything"
         );
     }
@@ -245,6 +287,44 @@ mod tests {
             asset_library_credits(vec!["no-such-asset".to_owned(), "or-sfx-tick".to_owned()]);
         assert_eq!(mixed, once);
         assert!(asset_library_credits(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn a_generated_sound_renders_bytes_that_match_its_recorded_digest() {
+        let rendered = render_asset_bytes("or-sfx-tick".to_owned()).expect("the tick is generated");
+        assert_eq!(&rendered.bytes[0..4], b"RIFF");
+        assert_eq!(rendered.file_name, "or-sfx-tick.wav");
+        assert_eq!(rendered.sha256, rendered.recorded_sha256);
+        assert_eq!(
+            rendered.matches,
+            Some(true),
+            "a renderer must reproduce the bytes its own catalogue describes"
+        );
+    }
+
+    #[test]
+    fn every_sound_entry_renders_and_every_template_refuses() {
+        for entry in or_core::ASSETS {
+            let rendered = render_asset_bytes(entry.id.to_owned());
+            match entry.kind {
+                or_core::AssetKind::SoundEffect => {
+                    let rendered = rendered
+                        .unwrap_or_else(|| panic!("{} is a sound, so it must render", entry.id));
+                    assert_eq!(
+                        rendered.matches,
+                        Some(true),
+                        "{} renders bytes the catalogue does not describe",
+                        entry.id
+                    );
+                }
+                _ => assert!(
+                    rendered.is_none(),
+                    "{} describes no file, so it must not render one",
+                    entry.id
+                ),
+            }
+        }
+        assert!(render_asset_bytes("no-such-asset".to_owned()).is_none());
     }
 
     #[test]
