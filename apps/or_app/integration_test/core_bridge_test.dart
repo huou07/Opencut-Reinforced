@@ -1507,6 +1507,45 @@ void main() {
       expect(movedVisual.scaleXMilli, updatedVisual.scaleXMilli);
       expect(movedVisual.rotationMilliDegrees, updatedVisual.rotationMilliDegrees);
 
+      // A pixelate applied to a clip that does not carry one yet is the append
+      // arm of the same command. Until 2026-11-22 the bridge's table of "which
+      // effect did this caller name" stopped one kind short of the last one it
+      // could build, so this call answered success and stored nothing: the size
+      // was in the view, the clip was unchanged, and the only symptom was a
+      // picture that never changed.
+      final pixelated = await gateway.updateTimelineClipVisualSettings(
+        session,
+        current,
+        trackId: track.trackId,
+        clipId: clip.clipId,
+        settings: movedVisual.copyWith(
+          pixelateSizeMilli: 24000,
+          modifiedEffects: {ProjectTimelineEffectKind.pixelate},
+        ),
+      );
+      expect(pixelated.succeeded, isTrue);
+      current = pixelated.view!;
+      expect(current.revision, BigInt.from(15));
+      final blockVisual = await gateway.getTimelineClipVisualSettings(
+        session,
+        current,
+        trackId: track.trackId,
+        clipId: clip.clipId,
+      );
+      expect(
+        blockVisual.pixelateSizeMilli,
+        24000,
+        reason: 'a named block size must reach the clip',
+      );
+      expect(
+        blockVisual.effectStack,
+        contains(ProjectTimelineEffectKind.pixelate.index + 1),
+        reason: 'the pixelate must be an entry in the stack, not only a value',
+      );
+      // And it keeps what it did not name.
+      expect(blockVisual.brightnessAmountMilli, 500);
+      expect(blockVisual.blend, ProjectTimelineBlend.screen);
+
       final trackState = await gateway.setTimelineTrackState(
         session,
         current,
@@ -1520,7 +1559,7 @@ void main() {
       );
       expect(trackState.succeeded, isTrue);
       current = trackState.view!;
-      expect(current.revision, BigInt.from(15));
+      expect(current.revision, BigInt.from(16));
       final updatedTrack = (await gateway.listTimelineTracks(session))
           .items
           .single;
@@ -1534,7 +1573,7 @@ void main() {
 
       final saved = await gateway.save(session);
       expect(saved.succeeded, isTrue);
-      expect(saved.view?.revision, BigInt.from(15));
+      expect(saved.view?.revision, BigInt.from(16));
       expect(saved.view?.dirty, isFalse);
       await gateway.close(session, discardUnsaved: false);
 
@@ -1542,7 +1581,7 @@ void main() {
       final reopened = await gateway.summary(reopenedSession);
       expect(reopened.projectId, originalProjectId);
       expect(reopened.projectInstanceId, isNot(originalInstanceId));
-      expect(reopened.revision, BigInt.from(15));
+      expect(reopened.revision, BigInt.from(16));
       expect(reopened.dirty, isFalse);
       final reopenedTracks = await gateway.listTimelineTracks(reopenedSession);
       expect(reopenedTracks.items.single.trackId, track.trackId);
@@ -1597,6 +1636,14 @@ void main() {
       expect(reopenedVisual.saturationAmountMilli, 750);
       expect(reopenedVisual.gaussianBlurRadiusMilli, 1000);
       expect(reopenedVisual.blend, ProjectTimelineBlend.screen);
+      // The pixelate survived the save and the reopen, which is the half a
+      // bridge-only lane cannot see: the entry was in the stack, so it is in
+      // the file.
+      expect(reopenedVisual.pixelateSizeMilli, 24000);
+      expect(
+        reopenedVisual.effectStack,
+        contains(ProjectTimelineEffectKind.pixelate.index + 1),
+      );
       expect(reopenedVisual.mask, visualSettings.mask);
       expect(reopenedVisual.chromaKey, visualSettings.chromaKey);
       expect(

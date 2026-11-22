@@ -3032,6 +3032,7 @@ fn effect_kind_modified(settings: &ProjectTimelineVisualSettingsView, kind: u8) 
         17 => settings.update_grain,
         18 => settings.update_shadow_highlight,
         19 => settings.update_clarity,
+        20 => settings.update_pixelate,
         _ => false,
     }
 }
@@ -4747,8 +4748,18 @@ mod curve_text_tests {
 
 #[cfg(test)]
 mod effect_kind_table_tests {
-    use super::{LAST_EFFECT_KIND, effect_kind_code};
-    use or_core::EffectReference;
+    use super::{
+        LAST_EFFECT_KIND, ProjectTimelineVisualSettingsView, effect_kind_code, effects_from_view,
+        visual_settings_view,
+    };
+    use or_core::{EffectReference, VisualSettings};
+
+    fn settings_with(effects: Vec<EffectReference>) -> VisualSettings {
+        VisualSettings {
+            effects,
+            ..VisualSettings::default()
+        }
+    }
 
     /// Every kind the writer can build must be reachable by the loop that appends
     /// a new effect to a stack.
@@ -4858,6 +4869,132 @@ mod effect_kind_table_tests {
                 .all(|code| (1..=LAST_EFFECT_KIND).contains(code)),
             "a kind is numbered outside the loop's range: {codes:?}"
         );
+    }
+
+    /// Naming one kind must append that kind, for every kind the writer knows.
+    ///
+    /// `effect_kind_modified` is the third table, and it was the one that could
+    /// fall behind without a lane noticing: the count above proves
+    /// `effect_kind_code` reaches `LAST_EFFECT_KIND`, but nothing proved the walk
+    /// that APPENDS a new entry reached it too. It stopped at 19 while the
+    /// constant was 20, so `--pixelate` on a clip whose stack had no pixelate
+    /// already in it wrote nothing at all and answered success — the picture
+    /// simply never changed, which a person reads as "Apply did nothing".
+    ///
+    /// Driving `effects_from_view` from an empty stack is what makes the append
+    /// loop the only thing under test: the update arm is unreachable when there
+    /// is nothing to update.
+    #[test]
+    fn every_kind_the_writer_knows_is_appended_when_a_caller_names_it() {
+        for kind in 1..=u8::from(LAST_EFFECT_KIND) {
+            let one = sample_effect_of(kind);
+            let mut view = visual_settings_view(&settings_with(vec![one]));
+            // Only this kind is stated. Every other flag stays false, so an
+            // effect that appears came from this one code and no other.
+            set_modified(&mut view, kind, true);
+            let appended = effects_from_view(&[], &view);
+            assert_eq!(
+                appended
+                    .iter()
+                    .map(|effect| effect_kind_code(*effect))
+                    .collect::<Vec<u8>>(),
+                vec![kind],
+                "kind {kind} was named and the append loop produced {appended:?}"
+            );
+            // And stating it again over an existing entry updates in place
+            // rather than duplicating, which is the arm a real inspector Apply
+            // takes.
+            let updated = effects_from_view(&[one], &view);
+            assert_eq!(
+                updated,
+                vec![one],
+                "kind {kind} must update its own entry, not add a second"
+            );
+        }
+    }
+
+    /// One reachable value per kind, so a view built from it carries non-default
+    /// numbers for the kind under test.
+    fn sample_effect_of(kind: u8) -> EffectReference {
+        match kind {
+            1 => EffectReference::Brightness { amount_milli: 250 },
+            2 => EffectReference::Contrast {
+                amount_milli: 1_250,
+            },
+            3 => EffectReference::Saturation { amount_milli: 750 },
+            4 => EffectReference::GaussianBlur {
+                radius_milli: 4_000,
+            },
+            5 => EffectReference::Exposure { stops_milli: 500 },
+            6 => EffectReference::Temperature { amount_milli: 300 },
+            7 => EffectReference::Tint { amount_milli: 300 },
+            8 => EffectReference::Vibrance { amount_milli: 400 },
+            9 => EffectReference::Vignette {
+                amount_milli: 1_200,
+            },
+            10 => EffectReference::Sharpen {
+                amount_milli: 1_200,
+                radius_milli: 2_000,
+            },
+            11 => EffectReference::Posterize { levels: 8 },
+            12 => EffectReference::HueRotate {
+                degrees_milli: 90_000,
+            },
+            13 => EffectReference::MotionBlur {
+                distance_milli: 8_000,
+                angle_milli_degrees: 45_000,
+            },
+            14 => EffectReference::SpinBlur {
+                sweep_milli_degrees: 40_000,
+            },
+            15 => EffectReference::ZoomBlur {
+                amount_basis_points: 3_000,
+            },
+            16 => EffectReference::Glow {
+                radius_milli: 12_000,
+                amount_basis_points: 5_000,
+            },
+            17 => EffectReference::Grain {
+                amount_basis_points: 3_000,
+                size_hundredths: 2,
+            },
+            18 => EffectReference::ShadowHighlight {
+                lift_basis_points: 4_000,
+                recover_basis_points: 3_000,
+            },
+            19 => EffectReference::Clarity {
+                amount_basis_points: 3_500,
+                radius_milli: 24_000,
+            },
+            20 => EffectReference::Pixelate { size_milli: 24_000 },
+            other => panic!("sample_effect_of has no entry for kind {other}"),
+        }
+    }
+
+    fn set_modified(view: &mut ProjectTimelineVisualSettingsView, kind: u8, stated: bool) {
+        match kind {
+            1 => view.update_brightness = stated,
+            2 => view.update_contrast = stated,
+            3 => view.update_saturation = stated,
+            4 => view.update_gaussian_blur = stated,
+            5 => view.update_exposure = stated,
+            6 => view.update_temperature = stated,
+            7 => view.update_tint = stated,
+            8 => view.update_vibrance = stated,
+            9 => view.update_vignette = stated,
+            10 => view.update_sharpen = stated,
+            11 => view.update_posterize = stated,
+            12 => view.update_hue_rotate = stated,
+            13 => view.update_motion_blur = stated,
+            14 => view.update_spin_blur = stated,
+            15 => view.update_zoom_blur = stated,
+            16 => view.update_glow = stated,
+            17 => view.update_grain = stated,
+            18 => view.update_shadow_highlight = stated,
+            19 => view.update_clarity = stated,
+            20 => view.update_pixelate = stated,
+            other => panic!("set_modified has no entry for kind {other}"),
+        }
     }
 }
 

@@ -863,6 +863,14 @@ CLI without a second code path.
   answer. The dialog scrolls, so a notice line cannot push the library out of the
   window it is drawn in.
 
+- **AC29** Naming one effect on a clip puts exactly that effect on the clip, for
+  every effect the build can build. The walk that appends an unstated effect to
+  a stack MUST read the same set of kinds that the writer can name; a table that
+  stops one kind short MUST fail a lane rather than answer success and store
+  nothing. A caller that names one kind MUST NOT disturb the effects it did not
+  name, and a caller that changes one effect's value MUST replace that entry and
+  keep its neighbours.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -875,6 +883,7 @@ CLI without a second code path.
 | AC5 | `crates/or_core/src/timeline.rs::animation_validation_rejects_unsorted_out_of_range_and_oversized_tracks` | unit |
 | AC6 | `scripts/ui_scenarios/keyframes.json` (presets verified 2026-11-07 at `37f39a67`); `crates/or_core/src/application/tests` animation command tests | journey + unit |
 | AC7 | `scripts/ui_scenarios/keyframes.json` stagger path | journey |
+| AC29 | `crates/or_app_bridge/src/api/project.rs::effect_kind_table_tests::every_kind_the_writer_knows_is_appended_when_a_caller_names_it` (loops `1..=LAST_EFFECT_KIND` so the next kind is covered without editing the lane; proven red with `kind 20 was named and the append loop produced []`), `crates/or_app_bridge/src/api/project_clip_settings.rs::visual_write_tests::a_caller_that_names_one_effect_ends_with_that_effect_on_the_clip` and `::a_caller_that_changes_one_effect_replaces_only_that_entry` (through `apply_visual_settings`, the function the command body runs; the second keeps a neighbour so "replace only the stated entry" is observable); `apps/or_app/integration_test/core_bridge_test.dart` (a block size applied through the gateway, read back, saved and reopened) | unit + integration |
 | AC28 | `apps/or_app/test/track_effects_dialog_test.dart` (an id the second catalogue read drops is refused, and a write-first assertion shows the old `orElse: () => entries.first` code stored the wrong entry; a read that throws is refused with the error in the sentence; a pick that works writes the catalogue default and marks the stack as written; twelve effects plus a notice fit an 800×600 window, proven red by removing the scroll view — `A RenderFlex overflowed by 544 pixels on the bottom.`) | unit |
 | AC27 | `crates/or_cli/tests/semantic_cli.rs::a_track_takes_every_effect_a_clip_takes_and_every_flag_keeps_the_others` (four effects no track flag could reach, a bypass beside a switch, and the clearing rule read on both surfaces; proven red against the four-flag ladder with `unknown option: --vignette`) | unit |
 | AC26 | `apps/or_app/test/inspector_effect_units_test.dart` (every arm of `effectFieldText` held to its field's own read-back factor against the catalogue's real defaults, both defects proven red: the ÷100 radius arms and the ×10 basis-point arms); `apps/or_app/test/inspector_field_registry_test.dart` (every field the panel reads is registered) | unit |

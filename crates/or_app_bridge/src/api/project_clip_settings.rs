@@ -965,7 +965,7 @@ mod pitch_stage_tests {
 mod visual_write_tests {
     use super::apply_visual_settings;
     use crate::api::project::visual_settings_view;
-    use or_core::{BlendMode, ChromaKey, Mask, MaskShape, VisualSettings};
+    use or_core::{BlendMode, ChromaKey, EffectReference, Mask, MaskShape, VisualSettings};
 
     /// A view that states every field a caller might send, as a caller that
     /// rebuilds the value by hand does: the transform it wants, and the default
@@ -1048,6 +1048,210 @@ mod visual_write_tests {
         assert_eq!(visual.blend, BlendMode::Screen);
         assert_eq!(visual.mask, graded().mask);
         assert_eq!(visual.chroma_key, graded().chroma_key);
+    }
+
+    /// The whole way through the command: a caller that names one effect and
+    /// nothing else must end with that effect on the clip.
+    ///
+    /// The other lanes drive `effects_from_view` directly. This one goes through
+    /// `apply_visual_settings`, which is the function the bridge command runs, so
+    /// a table that stops one kind short fails the way a person meets it: Apply
+    /// answers success and the clip is unchanged.
+    #[test]
+    fn a_caller_that_names_one_effect_ends_with_that_effect_on_the_clip() {
+        // Every kind the writer knows, so the next kind added is covered here
+        // without anyone remembering this lane exists.
+        let kinds: Vec<EffectReference> = (1..=20u8)
+            .map(|kind| match kind {
+                1 => EffectReference::Brightness { amount_milli: 250 },
+                2 => EffectReference::Contrast {
+                    amount_milli: 1_250,
+                },
+                3 => EffectReference::Saturation {
+                    amount_milli: 750,
+                },
+                4 => EffectReference::GaussianBlur {
+                    radius_milli: 4_000,
+                },
+                5 => EffectReference::Exposure { stops_milli: 500 },
+                6 => EffectReference::Temperature {
+                    amount_milli: 300,
+                },
+                7 => EffectReference::Tint { amount_milli: 300 },
+                8 => EffectReference::Vibrance {
+                    amount_milli: 400,
+                },
+                9 => EffectReference::Vignette {
+                    amount_milli: 1_200,
+                },
+                10 => EffectReference::Sharpen {
+                    amount_milli: 1_200,
+                    radius_milli: 2_000,
+                },
+                11 => EffectReference::Posterize { levels: 8 },
+                12 => EffectReference::HueRotate {
+                    degrees_milli: 90_000,
+                },
+                13 => EffectReference::MotionBlur {
+                    distance_milli: 8_000,
+                    angle_milli_degrees: 45_000,
+                },
+                14 => EffectReference::SpinBlur {
+                    sweep_milli_degrees: 40_000,
+                },
+                15 => EffectReference::ZoomBlur {
+                    amount_basis_points: 3_000,
+                },
+                16 => EffectReference::Glow {
+                    radius_milli: 12_000,
+                    amount_basis_points: 5_000,
+                },
+                17 => EffectReference::Grain {
+                    amount_basis_points: 3_000,
+                    size_hundredths: 2,
+                },
+                18 => EffectReference::ShadowHighlight {
+                    lift_basis_points: 4_000,
+                    recover_basis_points: 3_000,
+                },
+                19 => EffectReference::Clarity {
+                    amount_basis_points: 3_500,
+                    radius_milli: 24_000,
+                },
+                20 => EffectReference::Pixelate { size_milli: 24_000 },
+                other => panic!("this lane has no entry for kind {other}"),
+            })
+            .collect();
+        for wanted in kinds {
+            // A view built from the clip that already carries this effect, but
+            // with the clip rebuilt empty: only the one flag is stated, so an
+            // effect that arrives came from the append the inspector's Apply
+            // takes when the clip has no such effect yet.
+            // The view is built FROM the clip that carries the effect, so it
+            // travels with that effect's own value; only the flag is added. A
+            // view built from an empty clip would carry zeroes and the append
+            // would build nothing, which is a different question.
+            let mut stated = VisualSettings::default();
+            stated.effects = vec![wanted];
+            let mut view = visual_settings_view(&stated);
+            view.update_brightness = matches!(wanted, EffectReference::Brightness { .. });
+            view.update_contrast = matches!(wanted, EffectReference::Contrast { .. });
+            view.update_saturation = matches!(wanted, EffectReference::Saturation { .. });
+            view.update_gaussian_blur = matches!(wanted, EffectReference::GaussianBlur { .. });
+            view.update_exposure = matches!(wanted, EffectReference::Exposure { .. });
+            view.update_temperature = matches!(wanted, EffectReference::Temperature { .. });
+            view.update_tint = matches!(wanted, EffectReference::Tint { .. });
+            view.update_vibrance = matches!(wanted, EffectReference::Vibrance { .. });
+            view.update_vignette = matches!(wanted, EffectReference::Vignette { .. });
+            view.update_sharpen = matches!(wanted, EffectReference::Sharpen { .. });
+            view.update_posterize = matches!(wanted, EffectReference::Posterize { .. });
+            view.update_hue_rotate = matches!(wanted, EffectReference::HueRotate { .. });
+            view.update_motion_blur = matches!(wanted, EffectReference::MotionBlur { .. });
+            view.update_spin_blur = matches!(wanted, EffectReference::SpinBlur { .. });
+            view.update_zoom_blur = matches!(wanted, EffectReference::ZoomBlur { .. });
+            view.update_glow = matches!(wanted, EffectReference::Glow { .. });
+            view.update_grain = matches!(wanted, EffectReference::Grain { .. });
+            view.update_shadow_highlight = matches!(wanted, EffectReference::ShadowHighlight { .. });
+            view.update_clarity = matches!(wanted, EffectReference::Clarity { .. });
+            view.update_pixelate = matches!(wanted, EffectReference::Pixelate { .. });
+            let mut visual = VisualSettings::default();
+            apply_visual_settings(&mut visual, &view, None).expect("one stated effect is valid");
+            assert_eq!(
+                visual.effects,
+                vec![wanted],
+                "{wanted:?} was named on an empty clip and the clip ended with {:?}",
+                visual.effects
+            );
+        }
+    }
+
+    /// The other arm: a clip that ALREADY carries the effect and the caller
+    /// changes only its value. The update arm keeps an entry the caller did not
+    /// state and replaces the one it did, so a kind missing from the modified
+    /// table is kept frozen — the slider moves, Apply answers success, and the
+    /// picture is the one from before.
+    #[test]
+    fn a_caller_that_changes_one_effect_replaces_only_that_entry() {
+        let changes: Vec<(EffectReference, EffectReference)> = vec![
+            (
+                EffectReference::Brightness { amount_milli: 100 },
+                EffectReference::Brightness { amount_milli: 250 },
+            ),
+            (
+                EffectReference::Contrast {
+                    amount_milli: 1_000,
+                },
+                EffectReference::Contrast {
+                    amount_milli: 1_250,
+                },
+            ),
+            (
+                EffectReference::GaussianBlur { radius_milli: 2_000 },
+                EffectReference::GaussianBlur {
+                    radius_milli: 4_000,
+                },
+            ),
+            (
+                EffectReference::Vignette { amount_milli: 800 },
+                EffectReference::Vignette {
+                    amount_milli: 1_200,
+                },
+            ),
+            (
+                EffectReference::Clarity {
+                    amount_basis_points: 2_000,
+                    radius_milli: 16_000,
+                },
+                EffectReference::Clarity {
+                    amount_basis_points: 3_500,
+                    radius_milli: 24_000,
+                },
+            ),
+            (
+                EffectReference::Pixelate { size_milli: 12_000 },
+                EffectReference::Pixelate { size_milli: 24_000 },
+            ),
+        ];
+        for (before, after) in changes {
+            let mut visual = VisualSettings {
+                // A neighbour the caller says nothing about, so "replace only the
+                // stated entry" is observable rather than a one-entry list that
+                // would look the same either way.
+                effects: vec![EffectReference::Saturation { amount_milli: 800 }, before],
+                ..VisualSettings::default()
+            };
+            let stated = VisualSettings {
+                effects: vec![after],
+                ..VisualSettings::default()
+            };
+            let mut view = visual_settings_view(&stated);
+            view.update_brightness = matches!(after, EffectReference::Brightness { .. });
+            view.update_contrast = matches!(after, EffectReference::Contrast { .. });
+            view.update_saturation = matches!(after, EffectReference::Saturation { .. });
+            view.update_gaussian_blur = matches!(after, EffectReference::GaussianBlur { .. });
+            view.update_exposure = matches!(after, EffectReference::Exposure { .. });
+            view.update_temperature = matches!(after, EffectReference::Temperature { .. });
+            view.update_tint = matches!(after, EffectReference::Tint { .. });
+            view.update_vibrance = matches!(after, EffectReference::Vibrance { .. });
+            view.update_vignette = matches!(after, EffectReference::Vignette { .. });
+            view.update_sharpen = matches!(after, EffectReference::Sharpen { .. });
+            view.update_posterize = matches!(after, EffectReference::Posterize { .. });
+            view.update_hue_rotate = matches!(after, EffectReference::HueRotate { .. });
+            view.update_motion_blur = matches!(after, EffectReference::MotionBlur { .. });
+            view.update_spin_blur = matches!(after, EffectReference::SpinBlur { .. });
+            view.update_zoom_blur = matches!(after, EffectReference::ZoomBlur { .. });
+            view.update_glow = matches!(after, EffectReference::Glow { .. });
+            view.update_grain = matches!(after, EffectReference::Grain { .. });
+            view.update_shadow_highlight = matches!(after, EffectReference::ShadowHighlight { .. });
+            view.update_clarity = matches!(after, EffectReference::Clarity { .. });
+            view.update_pixelate = matches!(after, EffectReference::Pixelate { .. });
+            apply_visual_settings(&mut visual, &view, None).expect("one stated change is valid");
+            assert_eq!(
+                visual.effects,
+                vec![EffectReference::Saturation { amount_milli: 800 }, after],
+                "{after:?} replaced its entry and kept the neighbour"
+            );
+        }
     }
 
     /// And Reset can take them away, which is why it sets the same three flags.
