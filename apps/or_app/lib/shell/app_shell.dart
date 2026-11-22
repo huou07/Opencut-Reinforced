@@ -656,7 +656,7 @@ class _AppShellState extends State<AppShell> {
         if (!mounted || !identical(session, _activeSession)) return;
         setState(() => _activeProject = current);
       },
-      onExported: (path, detail) {
+      onExported: (path, detail, profile) {
         if (mounted) {
           setState(() {
             if (identical(session, _activeSession)) {
@@ -666,7 +666,13 @@ class _AppShellState extends State<AppShell> {
             // each have their own last delivery, and reusing one project's frames
             // for another would be a file made of two different edits.
             final id = _activeProject?.projectId;
-            if (id != null && id.isNotEmpty) {
+            // Only a sequence is a delivery a later export can copy frames from.
+            // Recording an MP4 over the sequence's folder would point the reuse at
+            // a file, and the person's next sequence export would quietly lose the
+            // frames it was about to reuse.
+            if (profile == ExportProfile.pngSequence &&
+                id != null &&
+                id.isNotEmpty) {
               _lastDeliveries[id] = path;
               // Written through the store so the next launch can ask the same
               // question, and through a change rather than a whole value so two

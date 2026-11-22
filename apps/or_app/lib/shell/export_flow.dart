@@ -50,9 +50,25 @@ class ExportFlow extends ChangeNotifier {
   final Future<ProjectRationalRate?> Function() chooseFrameRate;
   final void Function(ProjectReadModel current) onProjectSummary;
 
-  /// Called with the published file and the engine detail of the job, such as
-  /// the encoder it opened, when the job reported one.
-  final void Function(String destination, String? detail) onExported;
+  /// Called with the published file, the engine detail of the job (such as the
+  /// encoder it opened) when the job reported one, and the profile it was written
+  /// as.
+  ///
+  /// The profile travels because "an export finished" is not one fact: a delivered
+  /// PNG sequence is a folder a later export can copy unchanged frames from, and an
+  /// MP4 is one inter-frame stream that cannot be. A caller that recorded every
+  /// destination as a delivery would overwrite the sequence's folder with a video
+  /// file and lose the reuse the person was relying on.
+  final void Function(
+    String destination,
+    String? detail,
+    ExportProfile profile,
+  )
+  onExported;
+
+  /// The profile the running export was started as, kept so the completion can
+  /// say what kind of file it produced.
+  ExportProfile? _profile;
 
   Timer? _pollTimer;
   bool _pollInFlight = false;
@@ -93,6 +109,7 @@ class ExportFlow extends ChangeNotifier {
       current = await gateway.summary(session);
       final choice = await chooseOptions();
       if (choice == null || !_isCurrent(session)) return;
+      _profile = choice.profile;
       destination = await picker.saveExportPath(
         suggestedName: choice.profile.suggestedName(current.name),
         profile: choice.profile,
@@ -208,6 +225,7 @@ class ExportFlow extends ChangeNotifier {
     _status = null;
     _failed = false;
     _publishing = false;
+    _profile = null;
     _projectView = null;
   }
 
@@ -301,7 +319,7 @@ class ExportFlow extends ChangeNotifier {
             notifyListeners();
             // The status line is two words; the file itself is what the owner
             // needs, so the receipt carries its name, size and a copy action.
-            onExported(destination, status.detail);
+            onExported(destination, status.detail, _profile!);
           } on ProjectSafStorageException catch (error) {
             if (!_isCurrent(session)) return;
             _status = error.message;

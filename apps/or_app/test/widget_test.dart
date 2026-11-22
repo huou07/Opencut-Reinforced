@@ -11003,6 +11003,64 @@ void main() {
     }
   });
 
+  /// An MP4 is not a delivery, and must not take the sequence's place.
+  ///
+  /// A finished file and a delivered sequence are different facts: a sequence is a
+  /// folder a later export copies unchanged frames from, and an MP4 is one
+  /// inter-frame stream that cannot be copied. Recording every export as "the
+  /// project's last delivery" pointed the reuse at a video file, so the next
+  /// sequence export lost the frames it was about to reuse and had no way to say
+  /// why.
+  testWidgets('a finished file does not displace the sequence a project '
+      'delivered', (tester) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/mixed.orproj'
+      // The file this export will publish. `onExported` reports the DESTINATION,
+      // not the job detail, so this is the path the shell would remember.
+      ..exportPath = '/tmp/mixed.mp4';
+    final deliveries = InMemoryDeliveryMemoryStore(
+      memory: const DeliveryMemory().withDelivery(
+        'project-id',
+        '/tmp/mixed-frames',
+      ),
+    );
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      deliveryMemoryStore: deliveries,
+      deliveryProbe: (_) async => true,
+      editorSettingsStore: _editorSettings(simpleMode: true),
+    );
+    await _createProject(tester, 'Mixed');
+
+    // Deliver an MP4. The reported path is a FILE, and it must not be remembered.
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('export-intent-share')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pump();
+    await tester.pump();
+    gateway.completeExport(detail: 'Encoding with libx264 (software).');
+    await _pumpSpan(tester);
+    await _pumpSpan(tester);
+
+    expect(
+      (await deliveries.load()).forProject('project-id'),
+      '/tmp/mixed-frames',
+      reason: 'a video is not a delivery a sequence can copy frames from, so the '
+          'folder the project last delivered has to survive it',
+    );
+
+    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+      await _pumpSpan(tester);
+    }
+  });
+
   /// A remembered address whose folder is gone must not be promised.
   ///
   /// Persisting the delivery address was the point of the previous lane, and this

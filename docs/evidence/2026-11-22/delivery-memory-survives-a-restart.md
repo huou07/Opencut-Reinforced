@@ -66,6 +66,7 @@ list follows.
 | a whole value saved instead of a change (`save(memory)` without loading first) | `two records in a row both land` fails: the second record drops the first |
 | the promise answers from the address alone (`_exportReuseFor` in `_chooseExportOptions`) | `Found 1 widget with key [<'export-reuse-note'>]` in "a remembered delivery whose folder is gone is not promised" |
 | the resolved promise is passed to every profile instead of the sequence only | `Expected: null / Actual: '/tmp/Reuse-frames'` in "the export dialog promises a reuse only when there is one" |
+| `onExported` records every destination, not only a sequence | `Expected: '/tmp/mixed-frames' / Actual: '/tmp/mixed.mp4'` in "a finished file does not displace the sequence a project delivered" |
 
 The journey lane is `apps/or_app/test/widget_test.dart::a delivery from a previous launch
 still offers its frames`: an injected store carrying `project-id → /tmp/earlier-frames`, a
@@ -98,10 +99,34 @@ frames. The existing lane "the export dialog promises a reuse only when there is
 failed with `Expected: null / Actual: '/tmp/Reuse-frames'` and the fix restored the
 per-profile question. Two lanes, one rule.
 
+## A finished file is not a delivery
+
+`onExported` was called with a destination and a detail line, and the shell recorded
+that path as the project's last delivery whoever asked. Only a PNG sequence is a
+delivery a later export can copy unchanged frames from: an MP4 is one inter-frame
+stream, so `export start --reuse-from` refuses it with its own sentence
+(`--reuse-from can only copy frames into a PNG sequence; an encoded delivery is one …`).
+Recording the MP4's path therefore did not merely waste a memory slot — it REPLACED
+the sequence folder, and the next sequence export rendered every frame with nothing
+in the dialog to explain why. Persisting the address made that loss survive restarts.
+
+The profile now travels with the callback:
+`void Function(String destination, String? detail, ExportProfile profile) onExported`,
+carried by `ExportFlow._profile` from the choice that produced the job, so the shell
+decides on the same fact the job was started with rather than on a path's shape. The
+guard is `profile == ExportProfile.pngSequence`.
+
+Proven red: dropping the guard makes the lane report
+`Expected: '/tmp/mixed-frames' / Actual: '/tmp/mixed.mp4'` with the reason "a video is
+not a delivery a sequence can copy frames from, so the folder the project last
+delivered has to survive it". The first version of that lane passed under the mutant —
+it reused the same fake path for both exports, so the overwrite was invisible; the
+lane only bites when the two destinations differ, which is the whole defect.
+
 ## Measured
 
 `flutter analyze --no-pub` → `No issues found! (ran in 2.4s)`; `flutter test` in `apps/or_app`
-→ **900 passed, EXIT=0** (888 before: ten `delivery_memory_test.dart` lanes, the restart
+→ **901 passed, EXIT=0** (888 before: ten `delivery_memory_test.dart` lanes, the restart
 journey, the stale-address journey, and the two existing reuse lanes which still hold their
 own direction).
 

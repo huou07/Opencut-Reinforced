@@ -204,7 +204,7 @@ ExportFlow _flow({
   ExportOptions? choice,
   Future<ProjectRationalRate?> Function()? chooseFrameRate,
   void Function(ProjectReadModel)? onProjectSummary,
-  void Function(String, String?)? onExported,
+  void Function(String, String?, ExportProfile)? onExported,
 }) => ExportFlow(
   gateway: gateway,
   picker: picker,
@@ -222,7 +222,7 @@ ExportFlow _flow({
   chooseFrameRate:
       chooseFrameRate ?? () async => const ProjectRationalRate(30, 1),
   onProjectSummary: onProjectSummary ?? (_) {},
-  onExported: onExported ?? (_, _) {},
+  onExported: onExported ?? (_, _, _) {},
 );
 
 void main() {
@@ -235,7 +235,7 @@ void main() {
       final flow = _flow(
         gateway: gateway,
         picker: picker,
-        onExported: (path, _) => exported.add(path),
+        onExported: (path, _, _) => exported.add(path),
       );
 
       final session = _Session();
@@ -315,7 +315,7 @@ void main() {
       gateway: gateway,
       picker: picker,
       onProjectSummary: summaries.add,
-      onExported: (path, _) => exported.add(path),
+      onExported: (path, _, _) => exported.add(path),
     );
 
     await flow.start(_Session());
@@ -403,7 +403,7 @@ void main() {
     final flow = _flow(
       gateway: gateway,
       picker: picker,
-      onExported: (path, _) => exported.add(path),
+      onExported: (path, _, _) => exported.add(path),
     );
 
     await flow.start(_Session());
@@ -459,7 +459,7 @@ void main() {
     final flow = _flow(
       gateway: gateway,
       picker: picker,
-      onExported: (_, detail) => details.add(detail),
+      onExported: (_, detail, _) => details.add(detail),
     );
 
     await flow.start(_Session());
