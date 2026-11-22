@@ -181,8 +181,9 @@
   },
   {
    "op": "tap",
+   "_why": "By label, not by key: `export-resolution-<n>` is the key of the DropdownMenuItem as the CLOSED field renders it, and that copy sits under the open popup, so a tap on it lands on the menu and the step would report success without choosing anything. The popup's own row is matched by the text it draws. Reproduced 2026-11-23 through the harness's not_hittable refusal.",
    "selector": {
-    "key": "export-resolution-720"
+    "text": "720p"
    }
   },
   {

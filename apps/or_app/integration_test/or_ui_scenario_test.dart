@@ -1356,10 +1356,17 @@ class _Runner {
     final box = elements.first.renderObject;
     final hit = result.path.any((entry) => identical(entry.target, box));
     if (hit) return;
+    // Name what the pointer DID reach: "covered" without a witness leaves the next
+    // person guessing, and a refusal that cannot be reproduced by hand is a refusal
+    // nobody can act on.
+    final reached = result.path
+        .map((entry) => entry.target.runtimeType.toString())
+        .take(6)
+        .join(' -> ');
     throw _StepFailure(
       'not_hittable',
-      'the centre of ${_selector(step)} is covered: $op would land on another '
-      'widget and report success without acting',
+      'the centre of ${_selector(step)} is covered by $reached: $op would land on '
+      'another widget and report success without acting',
     );
   }
 
