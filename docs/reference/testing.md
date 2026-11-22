@@ -57,6 +57,28 @@ paths without a device run.
 - UI behaviour: run the affected scenario with `scripts/or_ui.py`; add a scenario
   for a new journey.
 
+## The workspace suite, measured on three hosts at `ad533b7c`
+
+| Host | `cargo test --workspace` | result lines | Flutter lanes |
+|---|---|---|---|
+| macOS (M5, `flutter 3.47.5`) | **1688 passed, 0 failed** | 66 | 907 passed |
+| Debian 13 (i5-13500T) | **0 failed** | 70 | not run this increment |
+| Windows 11 (26300.9974) | **0 failed** | 70 | not run this increment |
+
+The result-line count differs between hosts because several crates compile a
+different test set per platform (an Android-only or a POSIX-only module is absent
+on Windows), so the LINE count and the PASS count are not comparable across hosts.
+Compare per-crate counts, and only within one host across commits.
+
+Every Windows run needs `C:\orb\w*.cmd`'s environment: `vcvars64.bat` first, then
+`PATH` carrying `C:\msys64\clang64\bin` (for `libclang.dll` — `LIBCLANG_PATH`
+alone is not enough, the DLL must be findable at load), `C:\Users\hp\.cargo\bin`
+and the FFmpeg `bin` (or the test binaries die with
+`exit code: 0xc0000135, STATUS_DLL_NOT_FOUND`). An `ssh`-launched long job is killed
+when the shell exits, so a full run goes through
+`schtasks /create /tn <name> /tr "C:\orb\w*.cmd" /sc once /st 23:59 /f` then
+`schtasks /run`, and the log is read with `findstr /c:"test result"`.
+
 ## Why the Flutter count differs per host
 
 All three hosts discover the same tests. What differs is how many of them skip,
