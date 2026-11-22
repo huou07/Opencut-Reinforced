@@ -11141,6 +11141,74 @@ void main() {
     }
   });
 
+  /// A project that only ever exported video must still reach its receipt.
+  ///
+  /// The dialog promises a receipt for every profile, and the first version of the
+  /// "open the last receipt" button was gated on the reusable SEQUENCE folder — so a
+  /// project whose deliveries were all MP4s had a sentence about a receipt and no way
+  /// to open one. The memory now keeps the last delivery of any profile, which is
+  /// where the receipt actually is.
+  testWidgets('a project that only delivered a video can open its receipt', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..receipt = const DeliveryReceipt(
+        path: '/tmp/only-video.mp4',
+        sidecar: '/tmp/only-video.mp4.snapshot.json',
+        clips: 2,
+        digest: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        currentDigest: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        belongsToThisProject: true,
+        compared: true,
+        differences: [],
+      );
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/videonly.orproj'
+      ..exportPath = '/tmp/only-video.mp4';
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      // No reusable folder at all: this project has only ever encoded video.
+      deliveryMemoryStore: InMemoryDeliveryMemoryStore(
+        memory: const DeliveryMemory(
+          files: {'project-id': '/tmp/only-video.mp4'},
+        ),
+      ),
+      editorSettingsStore: _editorSettings(simpleMode: true),
+    );
+    await _createProject(tester, 'Video only');
+
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+    final open = find.byKey(const ValueKey('export-open-last-receipt'));
+    expect(
+      open,
+      findsOneWidget,
+      reason: 'the dialog promises a receipt beside every file it writes, so an MP4 '
+          'delivery has to be openable too',
+    );
+    await tester.ensureVisible(open);
+    await tester.pumpAndSettle();
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    expect(gateway.lastReceiptDestination, '/tmp/only-video.mp4');
+    expect(
+      find.text(
+        'This project would render the same settings the delivered file was made '
+        'with.',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('delivery-receipt-close')));
+    await tester.pumpAndSettle();
+    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+      await _pumpSpan(tester);
+    }
+  });
+
   /// A remembered address whose folder is gone must not be promised.
   ///
   /// Persisting the delivery address was the point of the previous lane, and this

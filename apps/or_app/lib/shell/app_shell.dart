@@ -670,14 +670,21 @@ class _AppShellState extends State<AppShell> {
             // Recording an MP4 over the sequence's folder would point the reuse at
             // a file, and the person's next sequence export would quietly lose the
             // frames it was about to reuse.
-            if (profile == ExportProfile.pngSequence &&
-                id != null &&
-                id.isNotEmpty) {
-              _lastDeliveries[id] = path;
-              // Written through the store so the next launch can ask the same
-              // question, and through a change rather than a whole value so two
-              // exports in flight cannot drop each other's folders.
-              unawaited(_deliveryMemory.record(id, path));
+            if (id != null && id.isNotEmpty) {
+              // Every delivery remembers where its receipt sits, because the dialog
+              // promises one for every profile. Only a sequence remembers a FOLDER
+              // a later export can copy frames from: an MP4 is one inter-frame
+              // stream, and recording it over the sequence folder would lose the
+              // frames the next sequence export was about to reuse.
+              unawaited(
+                profile == ExportProfile.pngSequence
+                    ? _deliveryMemory.record(id, path)
+                    : _deliveryMemory.recordFile(id, path),
+              );
+              _lastReceipts[id] = path;
+              if (profile == ExportProfile.pngSequence) {
+                _lastDeliveries[id] = path;
+              }
             }
           });
         }
@@ -699,11 +706,19 @@ class _AppShellState extends State<AppShell> {
   /// its own correctness story. Keyed by project id so two open projects cannot
   /// reuse each other's frames.
   ///
+  /// The receipts sit elsewhere (`_lastReceipts`), which is the same delivery for a
+  /// sequence and the encoded FILE for anything else — see [_receiptFor].
+  ///
   /// Loaded from disk at startup, because a ten-minute project re-rendered after
   /// a restart is the same ten minutes. Only the ADDRESS is remembered: the plan
   /// beside the delivery is what says which frames still match, and the host
   /// checks it and falls back to a full render when it cannot.
   Map<String, String> _lastDeliveries = {};
+
+  /// The path of each project's last delivery of ANY profile, which is where its
+  /// receipt sits. Loaded beside [_lastDeliveries] from the same file and kept apart
+  /// from it, because an encoded delivery has a receipt and no frames to reuse.
+  Map<String, String> _lastReceipts = {};
 
   /// The delivery an export of `profile` may copy frames from, if any.
   ///
@@ -750,10 +765,24 @@ class _AppShellState extends State<AppShell> {
   /// A failure is not reported: the person loses a fast path they did not know
   /// about, and an error line about a preferences file would be noise in front of
   /// the work.
+  /// The path of this project's last delivery of any profile, whose receipt sits
+  /// beside it.
+  ///
+  /// Read from the memory the shell already loaded rather than asked of the bridge:
+  /// a receipt path is a fact about this machine's file system, and the window has it
+  /// before any project is open.
+  String? _receiptFor(String? projectId) {
+    if (projectId == null || projectId.isEmpty) return null;
+    return _lastReceipts[projectId];
+  }
+
   Future<void> _loadDeliveryMemory() async {
     final memory = await _deliveryMemory.load();
     if (!mounted) return;
-    setState(() => _lastDeliveries = {...memory.deliveries});
+    setState(() {
+      _lastDeliveries = {...memory.deliveries};
+      _lastReceipts = {...memory.files};
+    });
   }
 
   String? _importStatus;
@@ -5563,20 +5592,28 @@ class _AppShellState extends State<AppShell> {
                       // to read: a button that opens nothing is worse than no
                       // button, and the sequence folder is where the last
                       // receipt sits.
-                      if (reuseFor(selected) != null)
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton(
-                            key: const ValueKey('export-open-last-receipt'),
-                            onPressed: () {
-                              final folder = reuseFor(selected);
-                              if (folder != null) {
-                                unawaited(_openDeliveryReceipt(folder));
-                              }
-                            },
-                            child: const Text('Open the last receipt'),
-                          ),
-                        ),
+                      // Every profile writes a receipt, so the offer follows the
+                      // LAST DELIVERY of any kind rather than the sequence folder:
+                      // gating it on the reusable folder left a project that only ever
+                      // exported video with a sentence about a receipt and no way to
+                      // open one. The sequence folder wins when there is one, because
+                      // that is where the earlier export this dialog is talking about
+                      // delivered.
+                      Builder(
+                        builder: (context) {
+                          final receiptAt = _receiptFor(_activeProject?.projectId);
+                          if (receiptAt == null) return const SizedBox.shrink();
+                          return Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton(
+                              key: const ValueKey('export-open-last-receipt'),
+                              onPressed: () =>
+                                  unawaited(_openDeliveryReceipt(receiptAt)),
+                              child: const Text('Open the last receipt'),
+                            ),
+                          );
+                        },
+                      ),
                       // Recomputed from the CURRENT choices rather than stored
                       // in the dialog's state: an estimate left over from the
                       // previous profile is a number about a file nobody is

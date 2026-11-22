@@ -3,44 +3,83 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
-/// The sequence a project last delivered, so a later export can copy the frames
-/// the project has not changed.
+/// What a project last delivered, in the two forms the editor asks about.
 ///
-/// This is not project state and must not become a promise about the frames: the
-/// sidecar plan beside the delivery is what says which frames still match, and the
-/// host checks it and degrades to a full render when it cannot. What is stored here
-/// is only the ADDRESS — a folder path — so the next export can ask the question at
-/// all. A stale or hand-edited answer costs a full render, never a wrong file.
+/// TWO maps rather than one, because the two questions are different and only one of
+/// them is a promise about frames:
+///
+/// * [deliveries] is the folder a project last delivered a **PNG sequence** into. It
+///   exists so a later export can copy the frames the project has not changed, and it
+///   is only an ADDRESS: the plan sidecar beside the delivery says which frames still
+///   match, the host checks it and degrades to a full render when it cannot, and a
+///   stale or hand-edited answer therefore costs a full render and never a wrong file.
+/// * [files] is the path of the last delivery of **any** profile, so the window can
+///   offer to open that delivery's receipt. Recording an MP4 in [deliveries] would be
+///   a lie — an encoded file has no frames to copy — and recording nothing at all for
+///   an MP4 would make the receipt the export dialog promises unreachable for every
+///   project that only ever exports video.
 class DeliveryMemory {
-  const DeliveryMemory({this.deliveries = const {}});
+  const DeliveryMemory({this.deliveries = const {}, this.files = const {}});
 
   /// Project id to the folder that project last delivered a sequence into.
   final Map<String, String> deliveries;
 
-  DeliveryMemory withDelivery(String projectId, String path) =>
-      DeliveryMemory(deliveries: {...deliveries, projectId: path});
+  /// Project id to the path of that project's last delivery of any profile, which is
+  /// where its receipt sits. A folder for a sequence, a file for anything encoded.
+  final Map<String, String> files;
 
-  /// The folder `projectId` last delivered, or null when it never has.
+  DeliveryMemory withDelivery(String projectId, String path) => DeliveryMemory(
+    deliveries: {...deliveries, projectId: path},
+    files: {...files, projectId: path},
+  );
+
+  /// Records a delivery whose frames a later export cannot copy, keeping the sequence
+  /// folder [deliveries] holds untouched.
+  DeliveryMemory withFile(String projectId, String path) => DeliveryMemory(
+    deliveries: deliveries,
+    files: {...files, projectId: path},
+  );
+
+  /// The folder `projectId` last delivered a sequence into, or null when it never has.
   String? forProject(String projectId) => deliveries[projectId];
 
-  Map<String, Object?> toJson() => {'version': 1, 'deliveries': deliveries};
+  /// The last delivery of any profile, or null. Its receipt sits beside it.
+  String? lastFileFor(String projectId) => files[projectId];
+
+  Map<String, Object?> toJson() => {
+    'version': 2,
+    'deliveries': deliveries,
+    'files': files,
+  };
 
   static DeliveryMemory fromJson(Object? value) {
     if (value is! Map<String, Object?>) return const DeliveryMemory();
-    final raw = value['deliveries'];
-    if (raw is! Map) return const DeliveryMemory();
+    // `files` arrived in version 2; a version 1 file has only the sequence folders,
+    // and those are also the last delivery of any kind, so a reader that upgrades in
+    // memory loses nothing and a write immediately carries both.
+    final deliveries = _paths(value['deliveries']);
+    final files = value.containsKey('files')
+        ? _paths(value['files'])
+        : Map<String, String>.from(deliveries);
+    return DeliveryMemory(deliveries: deliveries, files: files);
+  }
+
+  /// One map of paths, keeping every entry that is a path.
+  ///
+  /// Dropping ONE bad entry is better than refusing the file: every other project's
+  /// memory is still good, and a person who lost one address gets a slow export rather
+  /// than a broken editor.
+  static Map<String, String> _paths(Object? raw) {
+    if (raw is! Map) return const {};
     final entries = <String, String>{};
     for (final entry in raw.entries) {
       final key = entry.key;
       final path = entry.value;
-      // A non-string on either side is not a delivery this build can ask about, and
-      // dropping ONE entry is better than refusing the file: every other project's
-      // memory is still good.
       if (key is String && path is String && key.isNotEmpty && path.isNotEmpty) {
         entries[key] = path;
       }
     }
-    return DeliveryMemory(deliveries: entries);
+    return entries;
   }
 }
 
@@ -108,6 +147,18 @@ class DeliveryMemoryStore {
   /// and a save of a copy read earlier would drop a delivery recorded since.
   Future<DeliveryMemory> record(String projectId, String path) async {
     final next = (await load()).withDelivery(projectId, path);
+    await save(next);
+    return next;
+  }
+
+  /// Applies one delivery of any profile, which is what a receipt is opened from.
+  ///
+  /// Separate from [record] because the two write different facts: a sequence updates
+  /// both the reusable folder and the last delivery, and an MP4 updates only the last
+  /// delivery. Folding them into one call would make "an MP4 was delivered" silently
+  /// set the sequence folder to a video file.
+  Future<DeliveryMemory> recordFile(String projectId, String path) async {
+    final next = (await load()).withFile(projectId, path);
     await save(next);
     return next;
   }

@@ -4,6 +4,77 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/production/delivery_memory.dart';
 
 void main() {
+  group('the last delivery of any profile', () {
+    late Directory directory;
+
+    setUp(() async {
+      directory = await Directory.systemTemp.createTemp('or-delivery-last-');
+    });
+
+    tearDown(() async {
+      if (await directory.exists()) await directory.delete(recursive: true);
+    });
+
+    test('an encoded delivery is the last one without becoming a reusable '
+        'folder', () async {
+      final store = DeliveryMemoryStore(
+        supportDirectory: () async => directory,
+      );
+      await store.record('p1', '/tmp/p1-frames');
+      await store.recordFile('p1', '/tmp/p1.mp4');
+      final memory = await DeliveryMemoryStore(
+        supportDirectory: () async => directory,
+      ).load();
+      expect(
+        memory.forProject('p1'),
+        '/tmp/p1-frames',
+        reason: 'a video has no frames to copy, so it must not replace the folder '
+            'a later sequence export would reuse',
+      );
+      expect(
+        memory.lastFileFor('p1'),
+        '/tmp/p1.mp4',
+        reason: 'the receipt the dialog promises sits beside the FILE that was '
+            'delivered last, whatever the profile',
+      );
+    });
+
+    test('a sequence is both the reusable folder and the last delivery', () async {
+      final store = DeliveryMemoryStore(
+        supportDirectory: () async => directory,
+      );
+      await store.record('p1', '/tmp/frames');
+      final memory = await store.load();
+      expect(memory.forProject('p1'), '/tmp/frames');
+      expect(memory.lastFileFor('p1'), '/tmp/frames');
+    });
+
+    test('a version 1 file keeps its folders and treats them as the last '
+        'deliveries', () async {
+      final file = File('${directory.path}/deliveries.json');
+      await file.writeAsString('{"version": 1, "deliveries": {"p1": "/tmp/a"}}');
+      final memory = await DeliveryMemoryStore(
+        supportDirectory: () async => directory,
+      ).load();
+      expect(memory.forProject('p1'), '/tmp/a');
+      expect(
+        memory.lastFileFor('p1'),
+        '/tmp/a',
+        reason: 'a version 1 record can only be a sequence, and that sequence WAS '
+            'the project\'s last delivery, so upgrading loses nothing',
+      );
+    });
+
+    test('a record written by this build says which version it is', () async {
+      final store = DeliveryMemoryStore(
+        supportDirectory: () async => directory,
+      );
+      await store.recordFile('p1', '/tmp/x.mp4');
+      final text = await File('${directory.path}/deliveries.json').readAsString();
+      expect(text, contains('"version":2'));
+    });
+  });
+
   group('deliveryLooksReusable', () {
     late Directory directory;
 

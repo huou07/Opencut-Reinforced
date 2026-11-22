@@ -70,6 +70,7 @@ earlier session, and an empty list there would claim a check that never happened
 |---|---|
 | the comparison ignores the project id (`belongs_to_this_project = true`) | `a_receipt_from_another_project_is_not_agreement` fails: "the ids disagree" |
 | the dialog's receipt button is never drawn (`if (false)`) | `Expected: exactly one matching candidate / Actual: Found 0 widgets with key [<'export-open-last-receipt'>]` |
+| the button is gated on the reusable sequence folder instead of the last delivery | `Found 0 widgets with key [<'export-open-last-receipt'>]` in "a project that only delivered a video can open its receipt" |
 
 The first draft of the widget lane tapped the button without asserting it was there,
 so under the mutant it failed with `Bad state: No element` from
@@ -77,12 +78,51 @@ so under the mutant it failed with `Bad state: No element` from
 lane now asserts the button EXISTS before touching it, which is what turns a missing
 affordance into the failure it is.
 
+
+## One button that was gated on the wrong fact
+
+The first version of `export-open-last-receipt` was shown only when
+`reuseFor(selected) != null` — the reusable PNG **sequence** folder. The dialog's
+receipt sentence, though, is drawn for every profile, so a project whose deliveries
+were all MP4s read "a receipt named after the file is written beside it, so you can
+tell later which project and which settings produced this" and had no way to open
+one. The sentence and the affordance were about different things.
+
+`DeliveryMemory` now keeps two maps, because it answers two questions that only
+look alike:
+
+| map | written by | means |
+|---|---|---|
+| `deliveries` | a PNG sequence delivery | a FOLDER a later export may copy unchanged frames from |
+| `files` | any delivery | where that delivery's receipt sits — a folder or a file |
+
+Recording an MP4 in `deliveries` would make the reuse pointer name a video, and the
+previous increment exists precisely because that happened. Recording nothing for an
+MP4 leaves the promised receipt unreachable. So `record` writes both and
+`recordFile` writes only the second. The file version moved 1 → 2, and a version 1
+record is read as "this folder was also the last delivery", which is true: before
+this change only sequences were remembered at all, so upgrading loses nothing.
+
+Proven red: gating the button on `reuseFor(selected)` again fails "a project that
+only delivered a video can open its receipt" with
+`Found 0 widgets with key [<'export-open-last-receipt'>]`.
+
+A seam bug fell out of the same lane, and it is worth recording because it is the
+kind a green suite hides: `InMemoryDeliveryMemoryStore` overrides `load()`, so
+`lastKnown` never becomes non-null and a shell that read `_deliveryMemory.lastKnown`
+saw nothing in every test while working in the real app. The shell now mirrors both
+maps into its own state at load time, which is what the widget tree rebuilds from —
+the store is the file, the fields are the frame.
+
 ## Measured
 
 - `cargo test -p or_app_bridge --lib receipt` → `3 passed` (the three outcomes above).
 - `cargo test -p or_app_bridge --test generated_bindings_header` → `2 passed`.
 - `flutter analyze --no-pub` → `No issues found! (ran in 1.7s)`.
-- `flutter test` in `apps/or_app` → **902 passed, EXIT=0** (901 before).
+- `flutter test` in `apps/or_app` → **907 passed, EXIT=0** (901 before: four
+  `delivery_memory_test.dart` lanes for the two maps and their version, and two
+  widget lanes for the receipt button).
+- `cargo test --workspace` on macOS → **1688 passed, 0 failed** across 66 result lines.
 - `OR_SKIP_ANDROID=1 ./scripts/check-repo.sh` → PASS.
 
 ## A trap that bit twice today, now mechanised
