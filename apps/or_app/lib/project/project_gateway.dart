@@ -8,6 +8,133 @@ abstract interface class ProjectSessionHandle {}
 /// The panel reads this rather than a hand-written list, so an asset added to the
 /// catalogue appears without a second edit — and a licence changed in the
 /// catalogue is described by the catalogue.
+/// One clip that renders differently between a delivery and the project now.
+///
+/// A clip id and a kind rather than a boolean: "the output looks different" is what a
+/// person already suspects, and what they cannot work out alone is WHICH clip moved.
+class DeliveryDifference {
+  const DeliveryDifference({
+    required this.clipId,
+    required this.kind,
+    required this.track,
+    required this.clip,
+  });
+
+  final String clipId;
+
+  /// `settings`, `added` or `removed` — the receipt's own words.
+  final String kind;
+  final int track;
+  final int clip;
+
+  String get sentence => switch (kind) {
+    'settings' => 'its settings changed',
+    'added' => 'it was not in the delivered file',
+    'removed' => 'it is no longer in this project',
+    _ => 'it changed',
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is DeliveryDifference &&
+      other.clipId == clipId &&
+      other.kind == kind &&
+      other.track == track &&
+      other.clip == clip;
+
+  @override
+  int get hashCode => Object.hash(clipId, kind, track, clip);
+}
+
+/// What a delivered file was rendered with, and whether this project still agrees.
+///
+/// [compared] is separate from "no differences" on purpose: a receipt opened after the
+/// host closed still has the file's own facts, and an empty difference list there would
+/// claim an agreement nobody checked. [belongsToThisProject] is separate for the same
+/// reason — a receipt written for another project has no differences either, because
+/// comparing two unrelated files is not a comparison.
+class DeliveryReceipt {
+  const DeliveryReceipt({
+    required this.path,
+    required this.sidecar,
+    required this.clips,
+    required this.digest,
+    required this.currentDigest,
+    required this.belongsToThisProject,
+    required this.compared,
+    required this.differences,
+  });
+
+  /// The delivered file or sequence folder the receipt sits beside.
+  final String path;
+
+  /// The sidecar that was read, so a person can open it themselves.
+  final String sidecar;
+  final int clips;
+
+  /// The digest the delivered file recorded.
+  final String digest;
+
+  /// The digest this project resolves to now, or empty when nothing compared.
+  final String currentDigest;
+  final bool belongsToThisProject;
+  final bool compared;
+  final List<DeliveryDifference> differences;
+
+  /// Whether the project would render the same settings the receipt recorded.
+  bool get agrees => compared && belongsToThisProject && differences.isEmpty;
+
+  /// The sentence the window shows, in one place so two surfaces cannot disagree.
+  String get summary {
+    if (!belongsToThisProject) {
+      return 'This receipt was written for a different project, so it says nothing '
+          'about the one that is open.';
+    }
+    if (!compared) {
+      return 'The project is no longer open, so this receipt describes the file but '
+          'cannot be compared with an edit.';
+    }
+    if (differences.isEmpty) {
+      return 'This project would render the same settings the delivered file was '
+          'made with.';
+    }
+    return '${differences.length} clip${differences.length == 1 ? '' : 's'} moved '
+        'since this file was delivered.';
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is DeliveryReceipt &&
+      other.path == path &&
+      other.sidecar == sidecar &&
+      other.clips == clips &&
+      other.digest == digest &&
+      other.currentDigest == currentDigest &&
+      other.belongsToThisProject == belongsToThisProject &&
+      other.compared == compared &&
+      _sameDifferences(other.differences, differences);
+
+  @override
+  int get hashCode => Object.hash(
+    path,
+    sidecar,
+    clips,
+    digest,
+    currentDigest,
+    belongsToThisProject,
+    compared,
+    Object.hashAll(differences),
+  );
+
+  static bool _sameDifferences(List<DeliveryDifference> a, List<DeliveryDifference> b) {
+    if (a.length != b.length) return false;
+    for (var index = 0; index < a.length; index++) {
+      if (a[index] != b[index]) return false;
+    }
+    return true;
+  }
+}
+
 class AssetEntry {
   const AssetEntry({
     required this.id,
@@ -3061,6 +3188,21 @@ abstract interface class ProjectGateway {
   /// remember. The lines are the licence's own sentences, deduplicated, and empty
   /// when nothing the project uses requires a credit.
   Future<List<String>> projectAssetCredits(ProjectSessionHandle session);
+  /// Reads the receipt an export left beside its output, or null when there is none.
+  ///
+  /// The export dialog promises "a receipt named after the file is written beside it,
+  /// so you can tell later which project and which settings produced this" — and until
+  /// this method existed, only `or project receipt` could keep that promise, which is a
+  /// command the person the sentence is addressed to would have to know exists.
+  ///
+  /// The path is the delivered file (or the sequence FOLDER), not the sidecar: a person
+  /// knows what they exported, and `episode.mp4.snapshot.json` is a name the app chose
+  /// on their behalf. Null means no receipt could be read, which is a different
+  /// sentence from "the project agrees with the one I read".
+  Future<DeliveryReceipt?> deliveryReceipt(
+    ProjectSessionHandle session,
+    String destination,
+  );
   Future<ProjectTimelineTracks> listTimelineTracks(
     ProjectSessionHandle session,
   );

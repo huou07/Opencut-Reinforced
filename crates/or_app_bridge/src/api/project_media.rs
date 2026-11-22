@@ -9,7 +9,71 @@ use super::project::{
     ProjectBridgeError, ProjectHostHandle, action_error, parse_session_identity,
     prepare_import_source,
 };
-use super::views::{MediaCleanupResultView, ProjectActionResult};
+use super::views::{
+    DeliveryDifferenceView, DeliveryReceiptView, MediaCleanupResultView, ProjectActionResult,
+};
+
+/// What a receipt says, given the snapshot the project resolves to now.
+///
+/// A free function rather than a method body because every interesting answer is
+/// about the two snapshots rather than about a live host: a host owns a project lock,
+/// and a lane that needs one to ask "does a receipt from another project read as
+/// agreement" tests the host instead of the answer.
+///
+/// `current` is an Option because a host can be closed by the time a person opens the
+/// receipt: the delivered file's own facts still answer, and only the comparison is
+/// missing. That is different from a receipt that cannot be read, which the caller
+/// answers with `None` before reaching here.
+fn describe_receipt(
+    destination: String,
+    sidecar: String,
+    receipt: &or_core::RenderSnapshot,
+    current: Option<&or_core::RenderSnapshot>,
+) -> DeliveryReceiptView {
+    let Some(current) = current else {
+        return DeliveryReceiptView {
+            path: destination,
+            sidecar,
+            readable: true,
+            clips: receipt.clips.len(),
+            digest: receipt.digest.clone(),
+            current_digest: String::new(),
+            belongs_to_this_project: true,
+            differences: Vec::new(),
+            compared: false,
+        };
+    };
+    // A receipt from ANOTHER project compares as "no differences", because
+    // `differences` answers empty when the ids disagree. Reporting that as agreement
+    // is the defect `or project receipt` already refuses, and it is the same defect
+    // here — two unrelated files would read as agreeing with each other.
+    let belongs_to_this_project = current.project == receipt.project;
+    let differences = if belongs_to_this_project {
+        current
+            .differences(receipt)
+            .into_iter()
+            .map(|difference| DeliveryDifferenceView {
+                clip_id: difference.clip_id,
+                kind: difference.kind.to_owned(),
+                track: difference.track as u32,
+                clip: difference.clip as u32,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    DeliveryReceiptView {
+        path: destination,
+        sidecar,
+        readable: true,
+        clips: receipt.clips.len(),
+        digest: receipt.digest.clone(),
+        current_digest: current.digest.clone(),
+        belongs_to_this_project,
+        differences,
+        compared: true,
+    }
+}
 
 impl ProjectHostHandle {
     /// Imports one file, optionally recording the catalogue asset its bytes are.
@@ -279,6 +343,33 @@ impl ProjectHostHandle {
         super::asset_library::asset_library_credits(ids)
     }
 
+    /// Reads the receipt an export left beside its output, and compares it with this
+    /// project.
+    ///
+    /// The export dialog promises "a receipt named after the file is written beside
+    /// it, so you can tell later which project and which settings produced this".
+    /// The CLI could keep that promise — `or project receipt` — and the window could
+    /// not, so the one person the sentence is addressed to had to leave the app and
+    /// run a command they would have to know exists.
+    ///
+    /// The path is the delivered file (or the sequence FOLDER), not the sidecar: a
+    /// person knows what they exported, and `episode.mp4.snapshot.json` is a name the
+    /// app chose on their behalf. Answering `None` for a delivery with no receipt
+    /// distinguishes "the receipt could not be read" from "this project agrees with
+    /// it", which are different sentences to show.
+    pub fn delivery_receipt(&self, destination: String) -> Option<DeliveryReceiptView> {
+        let sidecar = or_core::snapshot_sidecar_path(std::path::Path::new(&destination));
+        let text = std::fs::read_to_string(&sidecar).ok()?;
+        let receipt: or_core::RenderSnapshot = serde_json::from_str(&text).ok()?;
+        let current = self.host.render_snapshot().ok();
+        Some(describe_receipt(
+            destination,
+            sidecar.to_string_lossy().into_owned(),
+            &receipt,
+            current.as_ref(),
+        ))
+    }
+
     pub fn remove_media(
         &self,
         project_id: String,
@@ -329,7 +420,7 @@ fn collect_asset_ids(items: &[MediaItem], ids: &mut Vec<String>) {
 mod credit_tests {
     use std::str::FromStr;
 
-    use or_core::{AssetKind, MediaMetadata, MediaSourceRef};
+    use or_core::{AssetKind, MediaMetadata, MediaSourceRef, RenderSnapshot};
 
     use super::*;
 
@@ -397,6 +488,87 @@ mod credit_tests {
             .and_then(|entry| entry.attribution_line())
             .expect("a bundled sound states a credit");
         assert_eq!(credits, vec![expected.to_owned()]);
+    }
+
+    /// A receipt written for another project must not read as agreement.
+    ///
+    /// `differences()` answers an empty list when the two snapshots name different
+    /// projects, so a receipt from somebody else's delivery would otherwise be shown
+    /// as "this project would render the same settings" — a sentence about a file it
+    /// has nothing to do with. `or project receipt` refuses this; the window must too.
+    #[test]
+    fn a_receipt_from_another_project_is_not_agreement() {
+        let mine = snapshot_naming("11111111-1111-4111-8111-111111111111");
+        let theirs = snapshot_naming("22222222-2222-4222-8222-222222222222");
+        let view = describe_receipt(
+            "/tmp/delivered.mp4".to_owned(),
+            "/tmp/delivered.mp4.snapshot.json".to_owned(),
+            &theirs,
+            Some(&mine),
+        );
+        assert!(view.readable);
+        assert!(!view.belongs_to_this_project, "the ids disagree");
+        assert!(view.compared, "both snapshots were in hand");
+        assert!(
+            view.differences.is_empty(),
+            "no difference list is invented for a project this receipt does not describe"
+        );
+    }
+
+    /// A receipt this project's own delivery wrote, and an edit since, names the clip.
+    #[test]
+    fn a_receipt_this_project_wrote_and_an_edit_since_names_what_moved() {
+        let delivered = snapshot_naming("11111111-1111-4111-8111-111111111111");
+        // The project now resolves to a different snapshot for the same id: the digest
+        // differs, which is what an edit looks like.
+        let mut edited = delivered.clone();
+        edited.digest = "b".repeat(64);
+        edited.clips[0].digest = "c".repeat(64);
+        let view = describe_receipt(
+            "/tmp/delivered.mp4".to_owned(),
+            "/tmp/delivered.mp4.snapshot.json".to_owned(),
+            &delivered,
+            Some(&edited),
+        );
+        assert!(view.belongs_to_this_project);
+        assert!(view.compared);
+        assert_eq!(view.differences.len(), 1, "one clip moved");
+        assert_eq!(view.differences[0].kind, "settings");
+        assert_eq!(view.differences[0].clip_id, "clip-a");
+        assert_ne!(view.digest, view.current_digest);
+    }
+
+    /// A host that has gone leaves the file's own facts and no comparison.
+    ///
+    /// "No differences" here would claim an agreement nobody checked, so the view
+    /// says `compared: false` instead of an empty list standing for agreement.
+    #[test]
+    fn a_receipt_opened_after_the_host_closed_claims_no_comparison() {
+        let delivered = snapshot_naming("11111111-1111-4111-8111-111111111111");
+        let view = describe_receipt(
+            "/tmp/delivered.mp4".to_owned(),
+            "/tmp/delivered.mp4.snapshot.json".to_owned(),
+            &delivered,
+            None,
+        );
+        assert!(!view.compared, "the host had gone, so nothing was compared");
+        assert!(view.differences.is_empty());
+        assert_eq!(view.digest, delivered.digest);
+    }
+
+    /// A snapshot with one clip, named after the project it belongs to.
+    fn snapshot_naming(project: &str) -> RenderSnapshot {
+        RenderSnapshot {
+            schema_version: or_core::RENDER_SNAPSHOT_SCHEMA_VERSION,
+            project: project.to_owned(),
+            clips: vec![or_core::ClipSnapshot {
+                track: 0,
+                clip: 0,
+                clip_id: "clip-a".to_owned(),
+                digest: "a".repeat(64),
+            }],
+            digest: "0".repeat(64),
+        }
     }
 
     /// A library of ordinary files owes nothing rather than a blank line.

@@ -123,6 +123,22 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String markerId,
   });
 
+  /// Reads the receipt an export left beside its output, and compares it with this
+  /// project.
+  ///
+  /// The export dialog promises "a receipt named after the file is written beside
+  /// it, so you can tell later which project and which settings produced this".
+  /// The CLI could keep that promise — `or project receipt` — and the window could
+  /// not, so the one person the sentence is addressed to had to leave the app and
+  /// run a command they would have to know exists.
+  ///
+  /// The path is the delivered file (or the sequence FOLDER), not the sidecar: a
+  /// person knows what they exported, and `episode.mp4.snapshot.json` is a name the
+  /// app chose on their behalf. Answering `None` for a delivery with no receipt
+  /// distinguishes "the receipt could not be read" from "this project agrees with
+  /// it", which are different sentences to show.
+  Future<DeliveryReceiptView?> deliveryReceipt({required String destination});
+
   Future<ProjectActionResult> duckTimelineClip({
     required String projectId,
     required String projectInstanceId,

@@ -11061,6 +11061,86 @@ void main() {
     }
   });
 
+  /// The receipt the dialog promised can be read from the dialog that promised it.
+  ///
+  /// The sentence "a receipt named after the folder is written beside it, so you can
+  /// tell later which project and which settings produced these frames" was true and
+  /// unanswerable from the window: only `or project receipt` could open one, which is
+  /// a command the person the sentence is addressed to would have to know exists.
+  testWidgets('the export dialog opens the receipt its own sentence promises', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..receipt = const DeliveryReceipt(
+        path: '/tmp/last-frames',
+        sidecar: '/tmp/last-frames.snapshot.json',
+        clips: 3,
+        digest: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        currentDigest: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        belongsToThisProject: true,
+        compared: true,
+        differences: [
+          DeliveryDifference(
+            clipId: 'clip-moved',
+            kind: 'settings',
+            track: 0,
+            clip: 2,
+          ),
+        ],
+      );
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/receipt.orproj'
+      ..exportPath = '/tmp/last-frames';
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      deliveryMemoryStore: InMemoryDeliveryMemoryStore(
+        memory: const DeliveryMemory().withDelivery('project-id', '/tmp/last-frames'),
+      ),
+      deliveryProbe: (_) async => true,
+      editorSettingsStore: _editorSettings(simpleMode: true),
+    );
+    await _createProject(tester, 'Receipt');
+
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('export-intent-sequence')));
+    await tester.pumpAndSettle();
+    final open = find.byKey(const ValueKey('export-open-last-receipt'));
+    expect(
+      open,
+      findsOneWidget,
+      reason: 'the dialog promises a receipt, so it has to be able to open the one '
+          'that already exists beside this project\'s last delivery',
+    );
+    await tester.ensureVisible(open);
+    await tester.pumpAndSettle();
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+
+    expect(
+      gateway.lastReceiptDestination,
+      '/tmp/last-frames',
+      reason: 'the receipt beside the delivery the note names is the one to open',
+    );
+    expect(find.byKey(const ValueKey('delivery-receipt')), findsOneWidget);
+    expect(
+      find.text('1 clip moved since this file was delivered.'),
+      findsOneWidget,
+      reason: 'the count is the receipt\'s answer, not a guess from a digest',
+    );
+    expect(find.textContaining('clip-moved'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('delivery-receipt-close')));
+    await tester.pumpAndSettle();
+    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+      await _pumpSpan(tester);
+    }
+  });
+
   /// A remembered address whose folder is gone must not be promised.
   ///
   /// Persisting the delivery address was the point of the previous lane, and this
@@ -12845,6 +12925,26 @@ class _FakeProjectGateway implements ProjectGateway {
   @override
   Future<List<String>> projectAssetCredits(ProjectSessionHandle handle) async {
     return assetCredits;
+  }
+
+  /// The receipt a lane wants the window to find, or null for "none was written".
+  ///
+  /// A stub rather than a real sidecar because what these lanes assert is what the
+  /// WINDOW says about a receipt, not how one is written — the writing has its own
+  /// lanes in `or_app_bridge`, and a lane that created the file would be testing the
+  /// bridge twice.
+  DeliveryReceipt? receipt;
+
+  /// The destination the window asked about, so a lane can assert the question.
+  String? lastReceiptDestination;
+
+  @override
+  Future<DeliveryReceipt?> deliveryReceipt(
+    ProjectSessionHandle handle,
+    String destination,
+  ) async {
+    lastReceiptDestination = destination;
+    return receipt;
   }
 
   @override

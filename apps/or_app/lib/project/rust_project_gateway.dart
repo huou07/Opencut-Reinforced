@@ -401,6 +401,37 @@ class RustProjectGateway implements ProjectGateway {
   }
 
   @override
+  Future<DeliveryReceipt?> deliveryReceipt(
+    ProjectSessionHandle session,
+    String destination,
+  ) async {
+    try {
+      final view = await _host(session).deliveryReceipt(destination: destination);
+      if (view == null) return null;
+      return DeliveryReceipt(
+        path: view.path,
+        sidecar: view.sidecar,
+        clips: view.clips.toInt(),
+        digest: view.digest,
+        currentDigest: view.currentDigest,
+        belongsToThisProject: view.belongsToThisProject,
+        compared: view.compared,
+        differences: [
+          for (final difference in view.differences)
+            DeliveryDifference(
+              clipId: difference.clipId,
+              kind: difference.kind,
+              track: difference.track,
+              clip: difference.clip,
+            ),
+        ],
+      );
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
+  @override
   Future<ProjectTimelineTracks> listTimelineTracks(
     ProjectSessionHandle session,
   ) async {

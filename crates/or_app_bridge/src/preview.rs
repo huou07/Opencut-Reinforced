@@ -4746,13 +4746,8 @@ mod desktop {
         destination: &std::path::Path,
         profile: ExportProfile,
     ) -> std::path::PathBuf {
-        let mut name = destination
-            .file_name()
-            .map(|value| value.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "export".to_owned());
-        name.push_str(".snapshot.json");
         let _ = profile;
-        destination.with_file_name(name)
+        or_core::snapshot_sidecar_path(destination)
     }
 
     /// Where an export leaves the plan its frames were made from.

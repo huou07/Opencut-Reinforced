@@ -13,6 +13,114 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 enum CaptionFileFormatView { srt, webVtt }
 
+/// The outcome of reducing noise in a media file.
+///
+/// A failure carries the caller-facing code and message; a success carries what was
+/// written and the floor the filter was given, so a client can show both and a test
+/// can assert the derivation.
+/// One clip that renders differently between a delivery and the project now.
+///
+/// A clip id and a kind, not a boolean: "the output looks different" is what a person
+/// already suspects, and what they cannot work out on their own is WHICH clip moved.
+class DeliveryDifferenceView {
+  final String clipId;
+
+  /// `settings`, `added` or `removed` — the words the receipt itself uses.
+  final String kind;
+  final int track;
+  final int clip;
+
+  const DeliveryDifferenceView({
+    required this.clipId,
+    required this.kind,
+    required this.track,
+    required this.clip,
+  });
+
+  @override
+  int get hashCode =>
+      clipId.hashCode ^ kind.hashCode ^ track.hashCode ^ clip.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DeliveryDifferenceView &&
+          runtimeType == other.runtimeType &&
+          clipId == other.clipId &&
+          kind == other.kind &&
+          track == other.track &&
+          clip == other.clip;
+}
+
+/// What a delivered file was rendered with, and whether this project still agrees.
+///
+/// A receipt for another project is carried as an explicit
+/// `belongs_to_this_project: false` with no differences, because an empty difference
+/// list otherwise reads as agreement between two unrelated files.
+class DeliveryReceiptView {
+  /// The delivered file or sequence folder the receipt sits beside.
+  final String path;
+
+  /// The sidecar that was read, so a person can open it themselves.
+  final String sidecar;
+  final bool readable;
+  final BigInt clips;
+
+  /// The digest the delivered file recorded.
+  final String digest;
+
+  /// The digest this project resolves to now.
+  final String currentDigest;
+  final bool belongsToThisProject;
+  final List<DeliveryDifferenceView> differences;
+
+  /// Whether the delivered settings could be compared at all.
+  ///
+  /// False when the host had gone by the time the receipt was opened: the file's own
+  /// facts still answer, and "no differences" would otherwise claim an agreement
+  /// nobody checked.
+  final bool compared;
+
+  const DeliveryReceiptView({
+    required this.path,
+    required this.sidecar,
+    required this.readable,
+    required this.clips,
+    required this.digest,
+    required this.currentDigest,
+    required this.belongsToThisProject,
+    required this.differences,
+    required this.compared,
+  });
+
+  @override
+  int get hashCode =>
+      path.hashCode ^
+      sidecar.hashCode ^
+      readable.hashCode ^
+      clips.hashCode ^
+      digest.hashCode ^
+      currentDigest.hashCode ^
+      belongsToThisProject.hashCode ^
+      differences.hashCode ^
+      compared.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DeliveryReceiptView &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          sidecar == other.sidecar &&
+          readable == other.readable &&
+          clips == other.clips &&
+          digest == other.digest &&
+          currentDigest == other.currentDigest &&
+          belongsToThisProject == other.belongsToThisProject &&
+          differences == other.differences &&
+          compared == other.compared;
+}
+
 /// What the linked export engine carries on this host.
 ///
 /// Presence comes from the encoder lookup the writer itself uses, so the dialog
@@ -251,11 +359,6 @@ class MediaArtifactRequestView {
           message == other.message;
 }
 
-/// The outcome of reducing noise in a media file.
-///
-/// A failure carries the caller-facing code and message; a success carries what was
-/// written and the floor the filter was given, so a client can show both and a test
-/// can assert the derivation.
 class MediaCleanupResultView {
   final bool succeeded;
   final String errorCode;

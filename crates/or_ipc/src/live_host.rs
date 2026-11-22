@@ -284,6 +284,19 @@ impl LiveProjectHost {
             .map_err(Into::into)
     }
 
+    /// The render snapshot of the project as it stands in this session.
+    ///
+    /// A delivered file carries `<output>.snapshot.json`, and the question a
+    /// re-delivery asks is "has this project moved on since" — which needs the same
+    /// digest the delivery wrote. Read from the SESSION rather than the file, because
+    /// the file is the last save: an edit made a minute ago would compare as
+    /// unchanged, and "unchanged" is the answer that ships the old picture again.
+    pub fn render_snapshot(&self) -> Result<or_core::RenderSnapshot, LiveProjectHostError> {
+        Ok(or_core::RenderSnapshot::of(
+            self.lock_open()?.session.session().project(),
+        ))
+    }
+
     pub fn is_dirty(&self) -> Result<bool, LiveProjectHostError> {
         Ok(self.lock_open()?.session.is_dirty())
     }

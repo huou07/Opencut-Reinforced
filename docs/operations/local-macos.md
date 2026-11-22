@@ -142,6 +142,13 @@ cd apps/or_app && flutter --no-version-check build macos --release
 
 ## Trap: codegen wipes the clippy exemption
 
+**Use `scripts/regenerate_bindings.sh`, not the generator directly.** The script runs
+`flutter_rust_bridge_codegen generate` from `packages/or_app_bridge` and then restores
+the exemption below, so the post-condition holds whether or not anyone remembered.
+`scripts/regenerate_bindings.sh --check` verifies it without regenerating, and
+`scripts/check-repo.sh` calls that, which makes the gate fail on the loss instead of
+leaving it to a lane that only `cargo test --workspace` runs.
+
 `flutter_rust_bridge_codegen generate` rewrites
 `crates/or_app_bridge/src/frb_generated.rs` whole, and the crate's own
 `#![allow(clippy::undocumented_unsafe_blocks)]` — an inner attribute placed

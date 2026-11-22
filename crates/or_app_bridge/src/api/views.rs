@@ -1166,6 +1166,44 @@ pub struct RecoveryActionResult {
 /// written and the floor the filter was given, so a client can show both and a test
 /// can assert the derivation.
 #[derive(Clone, Debug)]
+/// One clip that renders differently between a delivery and the project now.
+///
+/// A clip id and a kind, not a boolean: "the output looks different" is what a person
+/// already suspects, and what they cannot work out on their own is WHICH clip moved.
+pub struct DeliveryDifferenceView {
+    pub clip_id: String,
+    /// `settings`, `added` or `removed` — the words the receipt itself uses.
+    pub kind: String,
+    pub track: u32,
+    pub clip: u32,
+}
+
+/// What a delivered file was rendered with, and whether this project still agrees.
+///
+/// A receipt for another project is carried as an explicit
+/// `belongs_to_this_project: false` with no differences, because an empty difference
+/// list otherwise reads as agreement between two unrelated files.
+pub struct DeliveryReceiptView {
+    /// The delivered file or sequence folder the receipt sits beside.
+    pub path: String,
+    /// The sidecar that was read, so a person can open it themselves.
+    pub sidecar: String,
+    pub readable: bool,
+    pub clips: usize,
+    /// The digest the delivered file recorded.
+    pub digest: String,
+    /// The digest this project resolves to now.
+    pub current_digest: String,
+    pub belongs_to_this_project: bool,
+    pub differences: Vec<DeliveryDifferenceView>,
+    /// Whether the delivered settings could be compared at all.
+    ///
+    /// False when the host had gone by the time the receipt was opened: the file's own
+    /// facts still answer, and "no differences" would otherwise claim an agreement
+    /// nobody checked.
+    pub compared: bool,
+}
+
 pub struct MediaCleanupResultView {
     pub succeeded: bool,
     pub error_code: String,

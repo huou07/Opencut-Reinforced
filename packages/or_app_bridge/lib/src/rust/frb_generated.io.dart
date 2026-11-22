@@ -103,6 +103,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_box_autoadd_bool(dynamic raw);
 
   @protected
+  DeliveryReceiptView dco_decode_box_autoadd_delivery_receipt_view(dynamic raw);
+
+  @protected
   double dco_decode_box_autoadd_f_32(dynamic raw);
 
   @protected
@@ -202,6 +205,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DecoderProbeView dco_decode_decoder_probe_view(dynamic raw);
 
   @protected
+  DeliveryDifferenceView dco_decode_delivery_difference_view(dynamic raw);
+
+  @protected
+  DeliveryReceiptView dco_decode_delivery_receipt_view(dynamic raw);
+
+  @protected
   EffectCatalogEntryView dco_decode_effect_catalog_entry_view(dynamic raw);
 
   @protected
@@ -269,6 +278,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<DecoderProbeView> dco_decode_list_decoder_probe_view(dynamic raw);
+
+  @protected
+  List<DeliveryDifferenceView> dco_decode_list_delivery_difference_view(
+    dynamic raw,
+  );
 
   @protected
   List<EffectCatalogEntryView> dco_decode_list_effect_catalog_entry_view(
@@ -468,6 +482,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
+
+  @protected
+  DeliveryReceiptView? dco_decode_opt_box_autoadd_delivery_receipt_view(
+    dynamic raw,
+  );
 
   @protected
   double? dco_decode_opt_box_autoadd_f_32(dynamic raw);
@@ -884,6 +903,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  DeliveryReceiptView sse_decode_box_autoadd_delivery_receipt_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   double sse_decode_box_autoadd_f_32(SseDeserializer deserializer);
 
   @protected
@@ -1009,6 +1033,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DecoderProbeView sse_decode_decoder_probe_view(SseDeserializer deserializer);
 
   @protected
+  DeliveryDifferenceView sse_decode_delivery_difference_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DeliveryReceiptView sse_decode_delivery_receipt_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   EffectCatalogEntryView sse_decode_effect_catalog_entry_view(
     SseDeserializer deserializer,
   );
@@ -1092,6 +1126,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<DecoderProbeView> sse_decode_list_decoder_probe_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DeliveryDifferenceView> sse_decode_list_delivery_difference_view(
     SseDeserializer deserializer,
   );
 
@@ -1349,6 +1388,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  DeliveryReceiptView? sse_decode_opt_box_autoadd_delivery_receipt_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   double? sse_decode_opt_box_autoadd_f_32(SseDeserializer deserializer);
@@ -1877,6 +1921,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_delivery_receipt_view(
+    DeliveryReceiptView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_f_32(double self, SseSerializer serializer);
 
   @protected
@@ -2024,6 +2074,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_delivery_difference_view(
+    DeliveryDifferenceView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_delivery_receipt_view(
+    DeliveryReceiptView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_effect_catalog_entry_view(
     EffectCatalogEntryView self,
     SseSerializer serializer,
@@ -2137,6 +2199,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_decoder_probe_view(
     List<DecoderProbeView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_delivery_difference_view(
+    List<DeliveryDifferenceView> self,
     SseSerializer serializer,
   );
 
@@ -2460,6 +2528,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_delivery_receipt_view(
+    DeliveryReceiptView? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_f_32(double? self, SseSerializer serializer);

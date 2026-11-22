@@ -2200,6 +2200,12 @@ class _ObservedRustProjectGateway implements ProjectGateway {
       _gateway.projectAssetCredits(session);
 
   @override
+  Future<DeliveryReceipt?> deliveryReceipt(
+    ProjectSessionHandle session,
+    String destination,
+  ) => _gateway.deliveryReceipt(session, destination);
+
+  @override
   Future<ProjectTimelineTracks> listTimelineTracks(
     ProjectSessionHandle session,
   ) => _gateway.listTimelineTracks(session);

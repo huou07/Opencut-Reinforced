@@ -3963,6 +3963,113 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  /// Opens the receipt an export left beside its output, and says what it means.
+  ///
+  /// The dialog promised the receipt and the CLI could read one, so a person who
+  /// wanted to know "has this project moved on since I shipped it" had to leave the
+  /// window and run a command they would have to know exists. The answer is one
+  /// bridge read: `<output>.snapshot.json` against the snapshot this session resolves
+  /// to now.
+  Future<void> _openDeliveryReceipt(String destination) async {
+    final session = _activeSession;
+    if (session == null || !mounted) return;
+    DeliveryReceipt? receipt;
+    String? failure;
+    try {
+      receipt = await widget.projectGateway.deliveryReceipt(session, destination);
+    } on ProjectGatewayException catch (error) {
+      failure = error.message;
+    }
+    if (!mounted) return;
+    if (receipt == null) {
+      _showUnavailable(
+        failure ??
+            'No receipt was found beside ${destination.split(Platform.pathSeparator).last}. '
+                'An export writes one named after the file it delivered.',
+      );
+      return;
+    }
+    await _showDeliveryReceipt(receipt);
+  }
+
+  /// Draws one receipt. Separated from the read so a surface that already holds a
+  /// receipt — the export dialog, which reads one to decide whether to offer the
+  /// button — shows the same thing rather than reading it a second time.
+  Future<void> _showDeliveryReceipt(DeliveryReceipt receipt) async {
+    final closed = receipt;
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const ValueKey('delivery-receipt'),
+        title: const Text('Delivery receipt'),
+        content: SizedBox(
+          width: 460,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  closed.summary,
+                  key: const ValueKey('delivery-receipt-summary'),
+                  style: const TextStyle(fontSize: OrType.bodySize),
+                ),
+                const SizedBox(height: OrSpacing.x3),
+                SelectableText(
+                  '"${closed.sidecar}"',
+                  key: const ValueKey('delivery-receipt-sidecar'),
+                  style: const TextStyle(
+                    color: OrColors.textMuted,
+                    fontSize: OrType.metadataSize,
+                  ),
+                ),
+                const SizedBox(height: OrSpacing.x2),
+                Text(
+                  'Delivered with ${closed.clips} '
+                  'clip${closed.clips == 1 ? '' : 's'}, resolved to '
+                  '${closed.digest.substring(0, closed.digest.length.clamp(0, 12))}…',
+                  key: const ValueKey('delivery-receipt-facts'),
+                  style: const TextStyle(
+                    color: OrColors.textSecondary,
+                    fontSize: OrType.metadataSize,
+                  ),
+                ),
+                if (closed.differences.isNotEmpty) ...[
+                  const SizedBox(height: OrSpacing.x3),
+                  for (final difference in closed.differences.take(20))
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: OrSpacing.x1),
+                      child: Text(
+                        '${difference.clipId} — ${difference.sentence}',
+                        key: ValueKey('delivery-receipt-clip-${difference.clipId}'),
+                        style: const TextStyle(fontSize: OrType.metadataSize),
+                      ),
+                    ),
+                  if (closed.differences.length > 20)
+                    Text(
+                      '…and ${closed.differences.length - 20} more.',
+                      style: const TextStyle(
+                        color: OrColors.textMuted,
+                        fontSize: OrType.metadataSize,
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('delivery-receipt-close'),
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _showExportReceipt(String destination, String? detail) async {
     final name = destination.split(Platform.pathSeparator).last;
     var size = '';
@@ -5450,6 +5557,26 @@ class _AppShellState extends State<AppShell> {
                           fontSize: OrType.metadataSize,
                         ),
                       ),
+                      // The sentence promises a receipt a person can consult
+                      // later, and until now "later" meant leaving the app and
+                      // running a command. Offered only when there IS a delivery
+                      // to read: a button that opens nothing is worse than no
+                      // button, and the sequence folder is where the last
+                      // receipt sits.
+                      if (reuseFor(selected) != null)
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton(
+                            key: const ValueKey('export-open-last-receipt'),
+                            onPressed: () {
+                              final folder = reuseFor(selected);
+                              if (folder != null) {
+                                unawaited(_openDeliveryReceipt(folder));
+                              }
+                            },
+                            child: const Text('Open the last receipt'),
+                          ),
+                        ),
                       // Recomputed from the CURRENT choices rather than stored
                       // in the dialog's state: an estimate left over from the
                       // previous profile is a number about a file nobody is

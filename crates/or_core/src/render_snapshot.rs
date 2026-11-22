@@ -24,6 +24,7 @@
 use crate::project_document::ProjectDocument;
 use crate::timeline::{AudioSettings, ClipSettings, TimelineClip, VisualSettings};
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -84,6 +85,25 @@ pub struct RenderSnapshot {
     /// A digest over the whole list, so a comparison is one string before it is a
     /// list.
     pub digest: String,
+}
+
+/// Where an export publishes the snapshot it rendered with.
+///
+/// Beside the output, named after it: `episode.mp4.snapshot.json` beside a file and
+/// `frames.snapshot.json` beside a sequence FOLDER. Beside rather than inside, because
+/// the sidecar outlives the individual frames and a person cleaning a sequence folder
+/// should not delete the record of how it was made.
+///
+/// A rule rather than a call site, because two places need the same answer: the export
+/// that writes the receipt and the window that reads one back. Two spellings of a file
+/// name is how a receipt becomes unreadable by the surface that promised it.
+pub fn snapshot_sidecar_path(destination: &Path) -> PathBuf {
+    let mut name = destination
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "export".to_owned());
+    name.push_str(".snapshot.json");
+    destination.with_file_name(name)
 }
 
 /// A clip that renders differently between two snapshots.

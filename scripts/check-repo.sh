@@ -258,6 +258,16 @@ done < <(git ls-files -z)
 
 
 
+# The bindings are generated, and the generator WIPES the clippy exemption that
+# keeps ~165 `unsafe` blocks from being reported as missing a SAFETY comment. The
+# lane that asserts it (`crates/or_app_bridge/tests/generated_bindings_header.rs`)
+# only runs under `cargo test --workspace`, so a per-crate run -- which is what a
+# normal work loop does -- cannot see the loss. Four commits on 2026-11-22 carried
+# a generated file without it for exactly that reason.
+if ! bash scripts/regenerate_bindings.sh --check; then
+  failed=1
+fi
+
 # Documentation gates. These replaced the archived execution-plan validator,
 # which only checked a paused ledger. These check the surfaces that are still
 # live: broken routing links, stale current-claim documents, and claim records.
