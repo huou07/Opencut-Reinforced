@@ -25,6 +25,22 @@ job the codebase had already started, not introducing concurrency to it.
 runs on the M5. Against the pre-fusion figures (12.87 and 18.04) the two changes together
 are −69 % and −71 %.
 
+A second host keeps the win and shrinks it, which is the expected shape: an i5-13500T on
+Debian 13 has a slower core and a slower memory path, so the same frame costs more either
+way. Measured with the band count forced to 1 (a one-line mutant of `blur_band_count`,
+reverted) against the shipped build:
+
+| stack | one band | banded | |
+|---|---|---|---|
+| no effects | 0.467 | 0.467 | 0 |
+| gaussian blur, 8 000 | 23.749 | 12.020 | −49 % |
+| gaussian blur, 20 000 | 23.851 | 11.520 | −52 % |
+| clarity, 8 000 | 41.105 | 18.696 | −55 % |
+| clarity, 20 000 | 53.625 | 18.190 | −66 % |
+
+So the arrangement is not an M5-specific trick: it is a smaller win on a host whose cores
+are worth less, and still a win of half.
+
 ### Why 8, not `cores - 1`
 
 `blur_band_count` clamps to `MAX_BLUR_WORKERS = 8` rather than to the core count, and
@@ -121,9 +137,9 @@ binary nobody asked for.
   3.9 ms gaussian is still the largest line in a realistic stack, and the claim that a
   second backend is what it needs is narrower, not withdrawn.
 - No work on the premultiply pair. It is 1.2 ms of the remaining 3.9.
-- The numbers are one host. The M5's ten cores are why the banding pays; a two-core host
-  would see a smaller win and `blur_band_count` already refuses to fan out on a small
-  frame.
+- Not a universal multiple. A two-host check (M5 and an i5-13500T) shows −60 %/−64 % and
+  −49 %/−55 %, and `blur_band_count` already refuses to fan out on a small frame at all. A
+  host with two cores would gain little, and the cap does not try to make it gain.
 - The freshness guard is a heuristic: it compares mtimes, so a binary rebuilt from an
   unchanged tree passes, and a source touched without a rebuild refuses. Both are the
   direction that matters.
