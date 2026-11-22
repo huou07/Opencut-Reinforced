@@ -30,6 +30,17 @@ PROFILES = {"mp4": "mp4", "mkv": "mkv"}
 TOLERANCE = 6  # 8-bit steps: two codecs, two colour conversions, one composite
 
 
+def newest_source() -> float:
+    """The newest mtime under `crates/`, which is what a binary must postdate."""
+    newest = 0.0
+    for crate in (ROOT / "crates").rglob("*.rs"):
+        try:
+            newest = max(newest, crate.stat().st_mtime)
+        except OSError:
+            continue
+    return newest
+
+
 def benchmark_binary() -> Path:
     candidates = sorted(
         (ROOT / "target" / "release" / "deps").glob("or_app_bridge-*"),
@@ -38,6 +49,21 @@ def benchmark_binary() -> Path:
     )
     for candidate in candidates:
         if candidate.is_file() and not candidate.name.endswith(".d"):
+            # A release binary older than the newest source measures the tree as
+            # it was, not as it is. That is not a hypothesis: this script read as
+            # PASSING against a binary from before a signed-coordinate fix, which
+            # is how a wrong `--y` in the project it builds survived. Cargo will
+            # not rebuild a `--tests` binary that nothing asked for, so the check
+            # belongs here rather than in the caller's memory.
+            source = newest_source()
+            if source and candidate.stat().st_mtime < source:
+                age = source - candidate.stat().st_mtime
+                raise SystemExit(
+                    "FAIL: the release or_app_bridge test binary is "
+                    f"{age / 60.0:.1f} min older than the newest source, so it "
+                    "would measure a tree that no longer exists. Rebuild it: "
+                    "cargo build --release -p or_app_bridge --tests"
+                )
             return candidate
     raise SystemExit("FAIL: no release or_app_bridge test binary; run cargo build --release -p or_app_bridge --tests")
 
@@ -106,11 +132,22 @@ def close(left: tuple[int, int, int], right: tuple[int, int, int], tolerance: in
     return all(abs(a - b) <= tolerance for a, b in zip(left, right))
 
 
-# Where each claim is sampled. The PiP centre is 300/1000 of half the canvas to
-# the right and 250/1000 of half the canvas up: 288 px right, 240 px up.
+# Where each claim is sampled.
+#
+# The PiP centre: `x_milli_canvas` is a fraction of HALF the canvas — the shader
+# divides by 500 (`crates/or_render/src/lib.rs`, `x_milli_canvas as f32 / 500.0`)
+# and the unit lane pins that a 500 moves a 2x2 layer by exactly half its width.
+# So x 300 is 0.6 of 960 = 576 px right, and y -250 (negative is UP, because
+# `y_milli_canvas` is a screen measurement the shader negates) is 0.5 of 540 =
+# 270 px up: the layer's centre lands at (1536, 270) on a 1920x1080 canvas.
+#
+# These numbers were previously 1248/300, from a comment that read 300 as
+# "300/1000 of half the canvas". Both were off, and the sample landed on the
+# layer's EDGE, where two codecs round a boundary differently: the layout
+# comparison then failed on an artefact rather than on a defect.
 SAMPLES = [
     ("base below the stack", 0.2, (960, 1000)),
-    ("picture in picture", 0.2, (1248, 300)),
+    ("picture in picture", 0.2, (1536, 270)),
     ("outside the picture in picture", 0.2, (60, 60)),
     ("masked still centre", 2.0, (960, 540)),
     ("outside the masked still", 2.0, (60, 60)),

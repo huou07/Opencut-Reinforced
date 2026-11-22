@@ -507,7 +507,27 @@ def find_release_test_binary(prefix: str, row_id: str, settle: str) -> Path:
     ]
     if not candidates:
         raise Unmeasurable(row_id, f"no prebuilt release {prefix} test binary", settle)
-    return max(candidates, key=lambda path: path.stat().st_mtime)
+    newest = max(candidates, key=lambda path: path.stat().st_mtime)
+    # A binary older than the newest source measures the tree as it was, and a
+    # benchmark is exactly the place where that reads as a real number rather
+    # than as a mistake. `acceptance_compositing.py` reported PASS on a stale
+    # binary and hid a wrong sign in a project it built, so this row refuses to
+    # report instead.
+    source = 0.0
+    for crate in (ROOT / "crates").rglob("*.rs"):
+        try:
+            source = max(source, crate.stat().st_mtime)
+        except OSError:
+            continue
+    if source and newest.stat().st_mtime < source:
+        raise Unmeasurable(
+            row_id,
+            "the prebuilt release "
+            f"{prefix} binary is {(source - newest.stat().st_mtime) / 60.0:.1f} min "
+            "older than the newest source",
+            settle,
+        )
+    return newest
 
 
 def find_test_binary(prefix: str, row_id: str, settle: str) -> Path:

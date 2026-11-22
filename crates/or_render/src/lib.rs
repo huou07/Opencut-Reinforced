@@ -5515,11 +5515,37 @@ fn clarity_pixels(
     // local difference, which clamped every pixel to an extreme and made a one-pixel
     // and a sixty-five-pixel kernel produce identical output (`4320 vs 4320`).
     let amount = f32::from(amount_basis_points) / 10_000.0;
+    // The local-contrast pass is per-pixel and independent of its neighbours, so
+    // it bands the same way the blur passes do. Measured as part of the whole
+    // effect: at 1080p on the M5 this took clarity from 10.0 ms to 7.0 ms with
+    // the two blur passes already banded. `blur_band_count(false)` would size the
+    // bands by columns; rows are what the loop walks, so the row count decides.
+    let bands = blur_band_count(width as usize, height as usize, true);
+    let rows_per_band = (height as usize).div_ceil(bands.max(1));
+    let stride = width as usize * 4;
+    std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        let mut average = &blurred[..length];
+        for band in pixels.chunks_mut(rows_per_band * stride) {
+            let rows = band.len() / stride;
+            let (head, tail) = average.split_at(rows * stride);
+            average = tail;
+            handles.push(scope.spawn(move || clarity_band(band, head, amount)));
+        }
+        for handle in handles {
+            let _ = handle.join();
+        }
+    });
+    return Ok(());
+}
+
+/// One band of the local-contrast pass: a luminance difference per pixel.
+fn clarity_band(pixels: &mut [u8], averages: &[u8], amount: f32) {
     for (pixel, average) in pixels
         .as_chunks_mut::<4>()
         .0
         .iter_mut()
-        .zip(blurred[..length].as_chunks::<4>().0)
+        .zip(averages.as_chunks::<4>().0)
     {
         // A luminance difference rather than a per-channel one, so an edge keeps its
         // hue: three separate per-channel gains would push a coloured edge in three
@@ -5538,7 +5564,6 @@ fn clarity_pixels(
         // Alpha is never touched: clarity changes how the picture reads, not what of
         // it is there.
     }
-    Ok(())
 }
 
 /// compresses the whole top half so nothing clips at all; `recover = 0` leaves
@@ -5915,6 +5940,48 @@ fn box_blur_axis(
 /// Lines too short for a genuine middle (`width < 2 * radius + 2`) take the
 /// plain sliding loop, which is the same arithmetic without the split — that
 /// keeps a small title glyph correct instead of special-casing its edges.
+/// How many bands a blur pass splits into.
+///
+/// A blur is the largest single cost in a realistic stack (`docs/evidence/
+/// 2026-11-22/blur-passes-fused.md`: 9.99 ms for a 1080p gaussian after the
+/// second traversal was fused away) and every line of both passes is
+/// independent of every other line, so the work bands without changing an
+/// arithmetic step. The threshold and the cap exist for two reasons a plain
+/// `available_parallelism()` would miss: a small frame is faster inline than
+/// handed to threads, and the motion raster already runs one worker per core,
+/// so an unbounded fan-out here would oversubscribe the machine it is drawing
+/// for.
+fn blur_band_count(width: usize, height: usize, horizontal: bool) -> usize {
+    const MIN_BANDED_PIXELS: usize = 262_144;
+    const MAX_BLUR_WORKERS: usize = 8;
+    let pixels = width.saturating_mul(height);
+    if pixels < MIN_BANDED_PIXELS {
+        return 1;
+    }
+    let cores = std::thread::available_parallelism().map_or(1, |count| count.get());
+    let lines = if horizontal { height } else { width };
+    cores.clamp(1, MAX_BLUR_WORKERS).min(lines).max(1)
+}
+
+/// The per-band widths of a pass split into `bands` bands, summing to `width`.
+///
+/// Even distribution rather than a fixed size, so the last band is not a
+/// remainder too small to pay for its own thread: the extra column per band
+/// goes to the first `remainder` bands.
+fn band_widths(length: usize, bands: usize) -> Vec<(usize, usize)> {
+    let bands = bands.clamp(1, length.max(1));
+    let base = length / bands;
+    let remainder = length % bands;
+    let mut spans = Vec::with_capacity(bands);
+    let mut column = 0usize;
+    for index in 0..bands {
+        let width = base + usize::from(index < remainder);
+        spans.push((column, width));
+        column += width;
+    }
+    spans
+}
+
 fn box_blur_rows(
     source: &[u8],
     destination: &mut [u8],
@@ -5922,11 +5989,54 @@ fn box_blur_rows(
     height: usize,
     radius: usize,
 ) {
-    if width == 0 {
+    let bands = blur_band_count(width, height, true);
+    box_blur_rows_with_bands(source, destination, width, height, radius, bands);
+}
+
+/// The horizontal pass over `bands` threads, each owning whole rows.
+///
+/// Rows are independent, so the split is `chunks_mut` over the destination:
+/// each worker writes only the rows it owns and reads only those rows of the
+/// source, which is what makes the borrow checker able to prove the split at
+/// compile time instead of a caller promising it.
+fn box_blur_rows_with_bands(
+    source: &[u8],
+    destination: &mut [u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    bands: usize,
+) {
+    if width == 0 || height == 0 {
         return;
     }
-    for row in 0..height {
-        let base = row * width;
+    let bands = bands.clamp(1, height);
+    if bands <= 1 {
+        box_blur_rows_band(source, destination, width, 0, height, radius);
+        return;
+    }
+    let stride = width * 4;
+    let rows_per_band = height.div_ceil(bands);
+    std::thread::scope(|scope| {
+        for (index, chunk) in destination.chunks_mut(rows_per_band * stride).enumerate() {
+            let first_row = index * rows_per_band;
+            let rows = chunk.len() / stride;
+            scope.spawn(move || box_blur_rows_band(source, chunk, width, first_row, rows, radius));
+        }
+    });
+}
+
+fn box_blur_rows_band(
+    source: &[u8],
+    destination: &mut [u8],
+    width: usize,
+    first_row: usize,
+    rows: usize,
+    radius: usize,
+) {
+    for row in 0..rows {
+        let base = (first_row + row) * width;
+        let out = row * width;
         let mut sum = [0u32; 4];
         let mut count = 0u32;
         // Seed the window the first output position covers, which is the clamped
@@ -5937,7 +6047,7 @@ fn box_blur_rows(
         }
         if width < 2 * radius + 2 {
             for position in 0..width {
-                write_average(destination, (base + position) * 4, sum, count);
+                write_average(destination, (out + position) * 4, sum, count);
                 if position >= radius {
                     subtract_pixel(source, (base + position - radius) * 4, &mut sum);
                     count -= 1;
@@ -5953,7 +6063,7 @@ fn box_blur_rows(
         let full = (2 * radius + 1) as u32;
         // Ramp in: the window still grows by one at each step.
         for position in 0..radius {
-            write_average(destination, (base + position) * 4, sum, count);
+            write_average(destination, (out + position) * 4, sum, count);
             add_pixel(source, (base + position + radius + 1) * 4, &mut sum);
             count += 1;
         }
@@ -5963,16 +6073,16 @@ fn box_blur_rows(
         // first one of the next row; it is written just after.
         let interior_end = width - radius - 1;
         for position in radius..interior_end {
-            write_average(destination, (base + position) * 4, sum, full);
+            write_average(destination, (out + position) * 4, sum, full);
             subtract_pixel(source, (base + position - radius) * 4, &mut sum);
             add_pixel(source, (base + position + radius + 1) * 4, &mut sum);
         }
-        write_average(destination, (base + interior_end) * 4, sum, full);
+        write_average(destination, (out + interior_end) * 4, sum, full);
         subtract_pixel(source, (base + interior_end - radius) * 4, &mut sum);
         count = full - 1;
         // Ramp out: nothing enters any more, so the window only shrinks.
         for position in interior_end + 1..width {
-            write_average(destination, (base + position) * 4, sum, count);
+            write_average(destination, (out + position) * 4, sum, count);
             subtract_pixel(source, (base + position - radius) * 4, &mut sum);
             count -= 1;
         }
@@ -5996,23 +6106,109 @@ fn box_blur_columns(
     height: usize,
     radius: usize,
 ) -> Result<(), RenderError> {
+    let bands = blur_band_count(width, height, false);
+    box_blur_columns_with_bands(source, destination, width, height, radius, bands)
+}
+
+/// The vertical pass over `bands` threads, each owning a run of columns.
+///
+/// A run of columns is not contiguous in memory, so the destination cannot be
+/// handed out with `chunks_mut`. It is split row by row instead: each row is
+/// cut into the same run boundaries with `split_at_mut`, and a band collects
+/// one slice from every row. The borrow checker sees each of those slices as
+/// disjoint because they came from one `split_at_mut` chain, so the threads get
+/// a split it can prove rather than one they promise.
+fn box_blur_columns_with_bands(
+    source: &[u8],
+    destination: &mut [u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    bands: usize,
+) -> Result<(), RenderError> {
     if height == 0 || width == 0 {
         return Ok(());
     }
-    let mut sums = Vec::<[u32; 4]>::new();
-    sums.try_reserve_exact(width)
+    let spans = band_widths(width, bands);
+    let stride = width * 4;
+    let mut banded: Vec<Vec<&mut [u8]>> = Vec::new();
+    banded
+        .try_reserve_exact(spans.len())
         .map_err(|_| RenderError::AllocationFailed)?;
-    sums.resize(width, [0; 4]);
+    for _ in 0..spans.len() {
+        let mut rows: Vec<&mut [u8]> = Vec::new();
+        rows.try_reserve_exact(height)
+            .map_err(|_| RenderError::AllocationFailed)?;
+        banded.push(rows);
+    }
+    for line in destination.chunks_mut(stride) {
+        let mut rest: &mut [u8] = line;
+        for (index, band) in banded.iter_mut().enumerate() {
+            let (_, columns) = spans[index];
+            let (head, tail) = rest.split_at_mut(columns * 4);
+            band.push(head);
+            rest = tail;
+        }
+    }
+    if spans.len() <= 1 {
+        let mut rows = banded.into_iter().next().unwrap_or_default();
+        return box_blur_columns_band(source, &mut rows, width, 0, width, height, radius);
+    }
+    std::thread::scope(|scope| -> Result<(), RenderError> {
+        let mut handles = Vec::with_capacity(spans.len());
+        for (index, rows) in banded.into_iter().enumerate() {
+            let (first_column, columns) = spans[index];
+            handles.push(scope.spawn(move || {
+                let mut rows = rows;
+                box_blur_columns_band(
+                    source,
+                    &mut rows,
+                    width,
+                    first_column,
+                    columns,
+                    height,
+                    radius,
+                )
+            }));
+        }
+        for handle in handles {
+            match handle.join() {
+                Ok(result) => result?,
+                Err(_) => {
+                    return Err(RenderError::AllocationFailed);
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+fn box_blur_columns_band(
+    source: &[u8],
+    destination: &mut [&mut [u8]],
+    width: usize,
+    first_column: usize,
+    columns: usize,
+    height: usize,
+    radius: usize,
+) -> Result<(), RenderError> {
+    let mut sums = Vec::<[u32; 4]>::new();
+    sums.try_reserve_exact(columns)
+        .map_err(|_| RenderError::AllocationFailed)?;
+    sums.resize(columns, [0; 4]);
     let mut counts = Vec::<u32>::new();
     counts
-        .try_reserve_exact(width)
+        .try_reserve_exact(columns)
         .map_err(|_| RenderError::AllocationFailed)?;
-    counts.resize(width, 0);
+    counts.resize(columns, 0);
 
     for row in 0..=radius.min(height - 1) {
-        let base = row * width;
-        for column in 0..width {
-            add_pixel(source, (base + column) * 4, &mut sums[column]);
+        for column in 0..columns {
+            add_pixel(
+                source,
+                (row * width + first_column + column) * 4,
+                &mut sums[column],
+            );
             counts[column] += 1;
         }
     }
@@ -6022,27 +6218,28 @@ fn box_blur_columns(
     // loops below can assume the sums already cover the first window.
     if height < 2 * radius + 2 {
         for row in 0..height {
-            let base = row * width;
-            for column in 0..width {
-                write_average(
-                    destination,
-                    (base + column) * 4,
-                    sums[column],
-                    counts[column],
-                );
+            let line: &mut [u8] = &mut *destination[row];
+            for column in 0..columns {
+                write_average(line, column * 4, sums[column], counts[column]);
             }
             if row >= radius {
-                let leaving = (row - radius) * width;
-                for column in 0..width {
-                    subtract_pixel(source, (leaving + column) * 4, &mut sums[column]);
+                for column in 0..columns {
+                    subtract_pixel(
+                        source,
+                        ((row - radius) * width + first_column + column) * 4,
+                        &mut sums[column],
+                    );
                     counts[column] -= 1;
                 }
             }
             let entering = row + radius + 1;
             if entering < height {
-                let entering = entering * width;
-                for column in 0..width {
-                    add_pixel(source, (entering + column) * 4, &mut sums[column]);
+                for column in 0..columns {
+                    add_pixel(
+                        source,
+                        (entering * width + first_column + column) * 4,
+                        &mut sums[column],
+                    );
                     counts[column] += 1;
                 }
             }
@@ -6054,47 +6251,37 @@ fn box_blur_columns(
     // row slice twice, which measured 6.62 ms at 1080p radius 8 against 1.72 ms
     // when fused — the passes are cheap, the second traversal is not.
     for row in 0..radius {
-        let base = row * width;
-        let entering = (row + radius + 1) * width;
-        for column in 0..width {
-            write_average(
-                destination,
-                (base + column) * 4,
-                sums[column],
-                counts[column],
-            );
+        let line: &mut [u8] = &mut *destination[row];
+        let entering = (row + radius + 1) * width + first_column;
+        for column in 0..columns {
+            write_average(line, column * 4, sums[column], counts[column]);
             add_pixel(source, (entering + column) * 4, &mut sums[column]);
             counts[column] += 1;
         }
     }
     let interior_end = height - radius - 1;
     for row in radius..interior_end {
-        let base = row * width;
-        let leaving = (row - radius) * width;
-        let entering = (row + radius + 1) * width;
-        for column in 0..width {
-            write_average(destination, (base + column) * 4, sums[column], full);
+        let line: &mut [u8] = &mut *destination[row];
+        let leaving = (row - radius) * width + first_column;
+        let entering = (row + radius + 1) * width + first_column;
+        for column in 0..columns {
+            write_average(line, column * 4, sums[column], full);
             subtract_pixel(source, (leaving + column) * 4, &mut sums[column]);
             add_pixel(source, (entering + column) * 4, &mut sums[column]);
         }
     }
-    let base = interior_end * width;
-    let leaving = (interior_end - radius) * width;
-    for column in 0..width {
-        write_average(destination, (base + column) * 4, sums[column], full);
+    let line: &mut [u8] = &mut *destination[interior_end];
+    let leaving = (interior_end - radius) * width + first_column;
+    for column in 0..columns {
+        write_average(line, column * 4, sums[column], full);
         subtract_pixel(source, (leaving + column) * 4, &mut sums[column]);
     }
     for row in interior_end + 1..height {
-        let base = row * width;
-        let leaving = (row - radius) * width;
-        for column in 0..width {
+        let line: &mut [u8] = &mut *destination[row];
+        let leaving = (row - radius) * width + first_column;
+        for column in 0..columns {
             counts[column] -= 1;
-            write_average(
-                destination,
-                (base + column) * 4,
-                sums[column],
-                counts[column],
-            );
+            write_average(line, column * 4, sums[column], counts[column]);
             subtract_pixel(source, (leaving + column) * 4, &mut sums[column]);
         }
     }
@@ -6868,6 +7055,75 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Splitting a pass across threads must not change one byte.
+    ///
+    /// The banding is the largest change either pass has taken since the prefix
+    /// form was removed — 9.99 ms → 4.00 ms at 1080p on the M5 — and it is the
+    /// kind of change that can be right at the middle of a line and wrong at a
+    /// band boundary, because a band starts with its own accumulator and its own
+    /// window seed. So every band count from one to eight is run over a frame
+    /// big enough for the bands to be real, and compared against the single-band
+    /// answer byte for byte.
+    ///
+    /// The width is prime and one more than a multiple of every band count in
+    /// play, so no band count divides the columns evenly and a remainder is
+    /// always present.
+    #[test]
+    fn a_banded_blur_pass_is_the_same_picture_as_a_single_band() {
+        let (width, height) = (257_usize, 61_usize);
+        let mut state = 0x243f_6a88_85a3_08d3_u64;
+        let mut source = vec![0_u8; width * height * 4];
+        for byte in &mut source {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            *byte = (state >> 33) as u8;
+        }
+        for radius in [1_usize, 3, 8] {
+            let mut expected_rows = vec![0_u8; source.len()];
+            box_blur_rows_with_bands(&source, &mut expected_rows, width, height, radius, 1);
+            let mut expected_columns = vec![0_u8; source.len()];
+            box_blur_columns_with_bands(&source, &mut expected_columns, width, height, radius, 1)
+                .expect("one band blurs");
+            for bands in 2..=8 {
+                let mut rows = vec![0_u8; source.len()];
+                box_blur_rows_with_bands(&source, &mut rows, width, height, radius, bands);
+                assert_eq!(
+                    rows, expected_rows,
+                    "radius {radius} with {bands} row bands disagreed with one band"
+                );
+                let mut columns = vec![0_u8; source.len()];
+                box_blur_columns_with_bands(
+                    &source,
+                    &mut columns,
+                    width,
+                    height,
+                    radius,
+                    bands,
+                )
+                .expect("banded columns blur");
+                assert_eq!(
+                    columns, expected_columns,
+                    "radius {radius} with {bands} column bands disagreed with one band"
+                );
+            }
+        }
+    }
+
+    /// The band count has to be one for a small frame, or a title glyph pays for
+    /// spawning more than it saves.
+    #[test]
+    fn a_small_frame_blurs_on_one_band() {
+        assert_eq!(blur_band_count(320, 180, true), 1);
+        assert_eq!(blur_band_count(320, 180, false), 1);
+        // And a frame past the threshold uses more than one on a multi-core host,
+        // unless the host genuinely has one core.
+        let cores = std::thread::available_parallelism().map_or(1, |count| count.get());
+        let expected = cores.clamp(1, 8);
+        assert_eq!(blur_band_count(1920, 1080, true), expected);
+        assert_eq!(blur_band_count(1920, 1080, false), expected);
     }
 
     /// A blur must conserve light, not dim the picture.

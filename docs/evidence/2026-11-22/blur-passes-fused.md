@@ -121,12 +121,15 @@ entering, and the last interior position is the one that reaches it.
 
 - No GPU path. The matrix's `GPU effect path` row stays **MISSING**; what changed is the
   CPU arrangement, and the claim that a second backend is what a blur needs is now
-  *narrower* than it was, not withdrawn: a 9.6 ms gaussian is still the largest line in a
-  realistic stack.
+  *narrower* than it was, not withdrawn: a gaussian is still the largest line in a
+  realistic stack, at 3.9 ms after the banding in
+  `docs/evidence/2026-11-22/blur-banded-across-cores.md`.
 - No SIMD and no `f32` arithmetic. Every pass is still integer `u32` sums with the same
   rounding, which is why the output stays byte-identical.
-- The premultiply pair is untouched. It is 1.2 ms of the remaining 9.6 and would be the next
-  thing to look at, not this slice's business.
+- The premultiply pair is untouched. It is 1.2 ms of the remaining 3.9 and would be the next
+  thing to look at, not this slice's business. The passes themselves have since been banded
+  across cores — see `docs/evidence/2026-11-22/blur-banded-across-cores.md` — which took the
+  gaussian from 9.99 to 4.00 ms and clarity from 14.62 to 5.27.
 - The numbers are one host. The M5's cache behaviour is why fusing the traversals mattered;
   a host with different line sizes could see a different size of the same win.
 

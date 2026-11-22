@@ -882,6 +882,16 @@ CLI without a second code path.
   reads the engine's `wire_name` out of source, so the next kind added to the
   engine fails this criterion without anyone remembering to edit the copy.
 
+- **AC31** A pass that splits a frame across threads MUST produce the same bytes
+  as the same pass on one thread, for every band count it can choose. The
+  comparison MUST be byte-exact and MUST cover a frame whose width is prime and
+  taller than the band count, so a remainder band is always present; and the row
+  pass MUST be checked on a band's ORIGIN rather than only on its size, because
+  a smaller band that still covers every row exactly once is not a defect. A
+  small frame MUST stay on one band rather than be handed to a thread that costs
+  more than the work, and the fan-out MUST be capped so an export that already
+  rasterises one worker per core is not oversubscribed.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -894,6 +904,7 @@ CLI without a second code path.
 | AC5 | `crates/or_core/src/timeline.rs::animation_validation_rejects_unsorted_out_of_range_and_oversized_tracks` | unit |
 | AC6 | `scripts/ui_scenarios/keyframes.json` (presets verified 2026-11-07 at `37f39a67`); `crates/or_core/src/application/tests` animation command tests | journey + unit |
 | AC7 | `scripts/ui_scenarios/keyframes.json` stagger path | journey |
+| AC31 | `crates/or_render/src/lib.rs::tests::a_banded_blur_pass_is_the_same_picture_as_a_single_band` (257x61, radii 1/3/8, band counts 2..=8, byte-identical to one band for BOTH passes; proven red by giving a column band the wrong origin → `radius 1 with 2 column bands disagreed with one band`, and by starting a row band one row late), `::tests::a_small_frame_blurs_on_one_band` (a 320x180 frame stays inline; 1920x1080 fans out to the cap); `crates/or_render/tests/blur_cost.rs::where_a_blur_spends_its_time` reports the cost | unit + measurement |
 | AC30 | `apps/or_app/test/effect_kind_naming_test.dart` (four lanes: every `wire_name` the engine's own match body declares maps to a kind, proven red by deleting the `pixelate` row → `the engine can send these effects and the inspector cannot mark them, so a pick from the library writes nothing: [pixelate]`; the two directions agree AND `id == wireNames[kind.index]`, so a complete-but-reordered table cannot mark the neighbour; every kind has a label that is not `Effect N`, with `effectKindLabel(99) == 'Effect 99'` for a code a newer build writes; a transition id names no effect); `apps/or_app/test/widget_test.dart` "a stack row names its effect instead of its kind code" (a clip whose stack carries blur and pixelate; the row reads `Pixelate` and never `Effect 20`, proven red by restoring the 12-arm label table → `Found 0 widgets with text "Pixelate"`) | unit |
 | AC29 | `crates/or_app_bridge/src/api/project.rs::effect_kind_table_tests::every_kind_the_writer_knows_is_appended_when_a_caller_names_it` (loops `1..=LAST_EFFECT_KIND` so the next kind is covered without editing the lane; proven red with `kind 20 was named and the append loop produced []`), `crates/or_app_bridge/src/api/project_clip_settings.rs::visual_write_tests::a_caller_that_names_one_effect_ends_with_that_effect_on_the_clip` and `::a_caller_that_changes_one_effect_replaces_only_that_entry` (through `apply_visual_settings`, the function the command body runs; the second keeps a neighbour so "replace only the stated entry" is observable); `apps/or_app/integration_test/core_bridge_test.dart` (a block size applied through the gateway, read back, saved and reopened) | unit + integration |
 | AC28 | `apps/or_app/test/track_effects_dialog_test.dart` (an id the second catalogue read drops is refused, and a write-first assertion shows the old `orElse: () => entries.first` code stored the wrong entry; a read that throws is refused with the error in the sentence; a pick that works writes the catalogue default and marks the stack as written; twelve effects plus a notice fit an 800×600 window, proven red by removing the scroll view — `A RenderFlex overflowed by 544 pixels on the bottom.`) | unit |

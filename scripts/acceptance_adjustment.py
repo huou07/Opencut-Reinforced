@@ -47,6 +47,17 @@ def run(arguments: list[str]) -> dict:
     return json.loads(result.stdout)
 
 
+def newest_source() -> float:
+    """The newest mtime under `crates/`, which is what a binary must postdate."""
+    newest = 0.0
+    for crate in (ROOT / "crates").rglob("*.rs"):
+        try:
+            newest = max(newest, crate.stat().st_mtime)
+        except OSError:
+            continue
+    return newest
+
+
 def bench_binary() -> Path:
     candidates = sorted(
         (ROOT / "target" / "release" / "deps").glob("or_app_bridge-*"),
@@ -54,6 +65,20 @@ def bench_binary() -> Path:
     )
     for candidate in reversed(candidates):
         if candidate.is_file() and os.access(candidate, os.X_OK):
+            # A release binary older than the newest source measures the tree as
+            # it was. `acceptance_compositing.py` read as PASSING that way against
+            # a binary from before a signed-coordinate fix, which is how a wrong
+            # `--y` in the project it builds survived; cargo will not rebuild a
+            # `--tests` binary nobody asked for, so the check belongs here.
+            source = newest_source()
+            if source and candidate.stat().st_mtime < source:
+                age = source - candidate.stat().st_mtime
+                raise SystemExit(
+                    "the release or_app_bridge test binary is "
+                    f"{age / 60.0:.1f} min older than the newest source, so it "
+                    "would measure a tree that no longer exists. Rebuild it: "
+                    "cargo build --release -p or_app_bridge --tests"
+                )
             return candidate
     raise SystemExit("no release or_app_bridge test binary; run cargo build --release -p or_app_bridge --tests")
 

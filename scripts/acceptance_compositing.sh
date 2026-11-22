@@ -65,10 +65,18 @@ base1=$(clip "$v0" "${src[1]}" 4/1 4/1)
 "$or" timeline set-clip-visual --project "$project" --clip "$base1" \
   --transition-in cross_dissolve:1/2 --json >/dev/null
 # Layer 2: picture-in-picture at 35 % in the upper right.
+#
+# `--y` is NEGATIVE for up: `y_milli_canvas` is a screen measurement and is
+# POSITIVE DOWN (docs/specs/features/effects-audio/spec.md, and the placement
+# presets in apps/or_app/lib/screens/clip_layout_presets.dart agree —
+# cornerTopRight is -250, cornerBottomRight is +250). This script said `--y 250`
+# while its own sample point was 240 px ABOVE centre, so the two disagreed; it
+# read as passing because the release test binary in `target/` predated the
+# commit that made the sign match the document.
 for at in 0/1 4/1; do
   c=$(clip "$v1" "${src[2]}" "$at" 4/1)
   "$or" timeline set-clip-visual --project "$project" --clip "$c" \
-    --scale 350 --x 300 --y 250 --json >/dev/null
+    --scale 350 --x 300 --y -250 --json >/dev/null
 done
 # Layer 3: multiply at 60 % with a warm grade over everything below.
 for at in 0/1 4/1; do
