@@ -55,7 +55,12 @@ paths without a device run.
   reported `26342 issues found` with `Target of URI doesn't exist:
   'package:integration_test/integration_test_driver.dart'` before this step.
 - UI behaviour: run the affected scenario with `scripts/or_ui.py`; add a scenario
-  for a new journey.
+  for a new journey. On macOS the harness stages the cached FFmpeg dylibs into the
+  debug bundle before launching it, because a plain `flutter build macos --debug`
+  links `or_app_bridge` against `@rpath/libavutil.60.dylib` and ships none — the
+  launch then fails with `Failed to foreground app; open returned 1`, which names
+  the window server and means a missing library. The run log says
+  `staged N FFmpeg dylibs into the debug bundle` on every macOS run.
 
 ## The workspace suite, measured on three hosts at `ad533b7c`
 

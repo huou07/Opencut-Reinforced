@@ -89,6 +89,14 @@ DYLD_FALLBACK_LIBRARY_PATH="$HOME/Library/Caches/OpencutReinforced/ffmpeg-8.1.3-
 
 Without it the test binary aborts with `Library not loaded: @rpath/libavutil.60.dylib`.
 `cargo test -p or_core` needs no such variable.
+
+A GUI journey is the exception this variable CANNOT fix: `scripts/or_ui.py` launches
+the app through `open`, which does not pass the caller's environment, so the debug
+bundle needs the libraries ITSELF. The harness copies them into
+`build/macos/Build/Products/Debug/or_app.app/Contents/Frameworks` before every run
+for that reason, and a launch failure reported as
+`Failed to foreground app; open returned 1` is a missing `libavutil.60.dylib` rather
+than a window-server refusal.
 Without it the test binary aborts with `Library not loaded: @rpath/libavutil.60.dylib`.
 `cargo test -p or_core` needs no such variable.
 

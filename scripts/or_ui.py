@@ -164,6 +164,51 @@ def require_guest() -> None:
         )
 
 
+FFMPEG_CACHE_PREFIX = Path.home() / (
+    "Library/Caches/OpencutReinforced/ffmpeg-8.1.3-macos-image-support/ffmpeg-install"
+)
+
+
+def stage_macos_ffmpeg() -> list[str]:
+    """Copy the cached FFmpeg dylibs into the debug bundle, and say what was copied.
+
+    A plain `flutter build macos --debug` (and the `flutter test -d macos` this
+    harness uses) links `or_app_bridge` against `@rpath/libavutil.60.dylib` and
+    stages no libraries, so the app dies at `RustLib.init` with
+
+        Failed to load dynamic library 'or_app_bridge.framework/or_app_bridge':
+        Library not loaded: @rpath/libavutil.60.dylib
+
+    and the harness reports `Failed to foreground app; open returned 1`, which
+    reads as a window-server problem and is nothing of the kind. Only
+    `scripts/package_local_macos_app.sh` copies the dylibs, and it exists for the
+    RELEASE bundle, so every GUI journey on a freshly built debug app failed until
+    this step existed. `open` does not pass the caller's environment through, so
+    `DYLD_FALLBACK_LIBRARY_PATH` cannot be the fix here.
+
+    Copying beside the framework is what the release bundle does, so it needs no
+    rpath change: dyld looks in the framework's own directory for a dependency
+    named `@rpath/libavutil.60.dylib` when the framework's LC_RPATH includes
+    `@loader_path`. Returns one line per copied file, for the run log.
+    """
+    bundle = APP / "build/macos/Build/Products/Debug/or_app.app"
+    frameworks = bundle / "Contents/Frameworks"
+    if not frameworks.is_dir():
+        return []
+    source = FFMPEG_CACHE_PREFIX / "lib"
+    if not source.is_dir():
+        return []
+    copied: list[str] = []
+    for library in sorted(source.glob("lib*.dylib")):
+        target = frameworks / library.name
+        # `shutil.copy2` keeps the ABI-carrying names distinct: libavutil.60.dylib
+        # is the name the bridge links against and the other two spellings are
+        # what a developer's own FFmpeg may have written into the bundle earlier.
+        shutil.copy2(library, target)
+        copied.append(library.name)
+    return copied
+
+
 def require_macos_tools() -> None:
     """The macOS lane drives the real desktop app through `flutter test -d macos`.
 
@@ -382,6 +427,7 @@ def run_macos(payload: dict, report_dir: Path) -> int:
         if built.is_file():
             environment.setdefault("OR_CLI_PATH", str(built))
             break
+    staged = stage_macos_ffmpeg()
     command = ["flutter", "--no-version-check", "test", "--no-pub", "-d", "macos",
                SCENARIO_RUNNER]
     completed = subprocess.run(command, cwd=str(APP), env=environment,
@@ -389,6 +435,9 @@ def run_macos(payload: dict, report_dir: Path) -> int:
                                timeout=MACOS_BUDGET_SECONDS)
     log = (f"$ {' '.join(command)}\nexit {completed.returncode}\n"
            f"{completed.stdout}\n{completed.stderr}\n")
+    if staged:
+        log = (f"staged {len(staged)} FFmpeg dylibs into the debug bundle\n"
+               + log)
     # The host tooling intermittently refuses to foreground the freshly built
     # app ("open returned 1") and the run dies before the first step, which says
     # nothing about the app or the scenario. Retry that launch failure once with a
