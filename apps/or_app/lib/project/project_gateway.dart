@@ -2224,6 +2224,94 @@ enum ProjectTimelineTransition {
   morph,
 }
 
+
+/// Every transition kind, in the bridge's own order, with the word a control puts
+/// on it.
+///
+/// The ONE table that spells the engine's transition names.
+///
+/// Two hand-written copies of these existed — `ProjectTimelineTransition.wireName`
+/// below and a second switch in `screens/editor_inspector_panel.dart` — which is the
+/// shape the app already paid for once with the effect kinds (AC30). A lane reads
+/// `TransitionKind::wire_name` out of the engine's source and fails if a kind it can
+/// send is missing or out of order here.
+///
+/// The order is the contract again. `ProjectTimelineTransition.code` is its index and
+/// `crates/or_app_bridge/src/api/project.rs::transition_from_view` numbers the kinds
+/// 1..=14 with `0` meaning "no transition", so a list that is complete but out of
+/// order would write the neighbouring join.
+const List<(ProjectTimelineTransition, String, String)> _transitions = [
+  (ProjectTimelineTransition.crossDissolve, 'cross_dissolve', 'Cross dissolve'),
+  (ProjectTimelineTransition.fadeThroughBlack, 'fade_through_black', 'Fade to black'),
+  (ProjectTimelineTransition.wipe, 'wipe', 'Wipe'),
+  (ProjectTimelineTransition.fadeThroughWhite, 'fade_through_white', 'Fade to white'),
+  (ProjectTimelineTransition.wipeDiagonal, 'wipe_diagonal', 'Diagonal wipe'),
+  (ProjectTimelineTransition.irisCircle, 'iris_circle', 'Iris'),
+  (ProjectTimelineTransition.barnDoor, 'barn_door', 'Barn door'),
+  (ProjectTimelineTransition.wipeRadial, 'wipe_radial', 'Radial wipe'),
+  (ProjectTimelineTransition.pushLeft, 'push_left', 'Push left'),
+  (ProjectTimelineTransition.glitch, 'glitch', 'Glitch'),
+  (ProjectTimelineTransition.whipPan, 'whip_pan', 'Whip pan'),
+  (ProjectTimelineTransition.lightLeak, 'light_leak', 'Light leak'),
+  (ProjectTimelineTransition.filmBurn, 'film_burn', 'Film burn'),
+  (ProjectTimelineTransition.morph, 'morph', 'Morph'),
+];
+
+/// The table's own order, as the engine spells each kind.
+///
+/// Exposed for the lane that compares it with `TransitionKind::wire_name`: looking a
+/// kind UP by identity cannot see a table that is complete but out of order, and the
+/// order is the contract (`transition_from_view` numbers the kinds 1..=14 by this
+/// sequence). A mutant that swapped two rows survived the lookup-only lane, which is
+/// why this getter exists.
+List<String> get transitionTableOrder => [
+  for (final (_, wire, _) in _transitions) wire,
+];
+
+/// Every catalogue id a transition entry can carry, in kind order.
+///
+/// The catalogue builds these as `format!("{}_transition", kind.wire_name())`
+/// (`crates/or_core/src/effect_catalog.rs`), so the id is derived and not authored.
+List<String> get transitionCatalogIds => [
+  for (final (_, wire, _) in _transitions) '${wire}_transition',
+];
+
+/// The transition a catalogue id names, or null when it names none.
+///
+/// Null is the honest answer for a kind this build does not carry, and it is the
+/// answer the inspector needs: applying "no transition" because the pick could not be
+/// resolved is the same substitution defect a dropped catalogue row already cost
+/// (AC28).
+ProjectTimelineTransition? transitionForCatalogId(String id) {
+  for (final (transition, wire, _) in _transitions) {
+    if ('${wire}_transition' == id) return transition;
+  }
+  return null;
+}
+
+/// The catalogue id a transition carries, in the engine's spelling.
+String? transitionCatalogId(ProjectTimelineTransition transition) {
+  for (final (candidate, wire, _) in _transitions) {
+    if (candidate == transition) return '${wire}_transition';
+  }
+  return null;
+}
+
+/// The engine's wire name for a transition — not the Dart spelling.
+String? transitionWireName(ProjectTimelineTransition transition) {
+  for (final (candidate, wire, _) in _transitions) {
+    if (candidate == transition) return wire;
+  }
+  return null;
+}
+
+/// The word a control puts on a transition.
+String? transitionLabel(ProjectTimelineTransition transition) {
+  for (final (candidate, _, label) in _transitions) {
+    if (candidate == transition) return label;
+  }
+  return null;
+}
 extension ProjectTimelineTransitionPresentation on ProjectTimelineTransition {
   /// The compositor's own code, which is also what the bridge carries. The three
   /// original kinds keep 1-3: a saved project stores these.
@@ -2233,41 +2321,20 @@ extension ProjectTimelineTransitionPresentation on ProjectTimelineTransition {
   ///
   /// Its own mapping rather than the enum name, because the store is written by
   /// the engine: a Dart rename must not orphan every file already on disk.
-  String get wireName => switch (this) {
-    ProjectTimelineTransition.none => "none",
-    ProjectTimelineTransition.crossDissolve => "cross_dissolve",
-    ProjectTimelineTransition.fadeThroughBlack => "fade_through_black",
-    ProjectTimelineTransition.wipe => "wipe",
-    ProjectTimelineTransition.fadeThroughWhite => "fade_through_white",
-    ProjectTimelineTransition.wipeDiagonal => "wipe_diagonal",
-    ProjectTimelineTransition.irisCircle => "iris_circle",
-    ProjectTimelineTransition.barnDoor => "barn_door",
-    ProjectTimelineTransition.wipeRadial => "wipe_radial",
-    ProjectTimelineTransition.pushLeft => "push_left",
-    ProjectTimelineTransition.glitch => "glitch",
-    ProjectTimelineTransition.whipPan => "whip_pan",
-    ProjectTimelineTransition.lightLeak => "light_leak",
-    ProjectTimelineTransition.filmBurn => "film_burn",
-    ProjectTimelineTransition.morph => "morph",
-  };
+  /// The engine's wire name.
+  ///
+  /// Delegated rather than spelled again: this getter and a second switch in
+  /// `screens/editor_inspector_panel.dart` were two hand-written copies of
+  /// `TransitionKind::wire_name`, and this getter was a third copy of the LABELS on
+  /// top of that. One table now spells both, defined beside this extension, and a lane
+  /// compares it against the engine's own source.
+  String get wireName => transitionWireName(this) ?? name;
 
-  String get label => switch (this) {
-    ProjectTimelineTransition.none => 'None',
-    ProjectTimelineTransition.crossDissolve => 'Cross dissolve',
-    ProjectTimelineTransition.fadeThroughBlack => 'Fade to black',
-    ProjectTimelineTransition.wipe => 'Wipe',
-    ProjectTimelineTransition.fadeThroughWhite => 'Fade to white',
-    ProjectTimelineTransition.wipeDiagonal => 'Diagonal wipe',
-    ProjectTimelineTransition.irisCircle => 'Iris',
-    ProjectTimelineTransition.barnDoor => 'Barn door',
-    ProjectTimelineTransition.wipeRadial => 'Radial wipe',
-    ProjectTimelineTransition.pushLeft => 'Push left',
-    ProjectTimelineTransition.glitch => 'Glitch',
-    ProjectTimelineTransition.whipPan => 'Whip pan',
-    ProjectTimelineTransition.lightLeak => 'Light leak',
-    ProjectTimelineTransition.filmBurn => 'Film burn',
-    ProjectTimelineTransition.morph => 'Morph',
-  };
+  /// The word a control puts on this kind.
+  ///
+  /// Falls back to the wire name rather than to a neighbouring kind's label: an
+  /// unknown kind drawn as "Wipe" would be a join nobody chose.
+  String get label => transitionLabel(this) ?? wireName;
 }
 
 enum ProjectTimelineEffectKind {

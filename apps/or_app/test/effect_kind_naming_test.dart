@@ -110,4 +110,100 @@ void main() {
     expect(effectKindForCatalogId('glitch_transition'), isNull);
     expect(effectKindForCatalogId('nonsense'), isNull);
   });
+
+  // The transition half of the same rule, called from here so a `flutter test` run of
+  // this file exercises it: a group declared outside `main` and never invoked is a
+  // lane that looks like coverage and is not.
+  mainTransitions();
+}
+
+// ---------------------------------------------------------------------------
+// Transitions: the same table shape, one enum over.
+//
+// Two hand-written copies of the engine's transition wire names existed —
+// `ProjectTimelineTransition.wireName` and a switch in
+// `screens/editor_inspector_panel.dart` — and a third copy of the LABELS sat beside the
+// enum. These lanes read `TransitionKind::wire_name` out of the engine's own source,
+// so a kind the compositor can draw cannot go missing from the app unnoticed.
+// ---------------------------------------------------------------------------
+
+/// The engine's transition wire names, in its declaration order.
+///
+/// Anchored on the first arm rather than on the function name: `crates/or_core/src/
+/// timeline.rs` declares several `wire_name` functions (the effect reference's has 20
+/// arms, the frame fit's has `"normal"`/`"fill"`), which is the trap the effect lane
+/// already records.
+List<String> engineTransitionWireNames() {
+  final source = File('../../crates/or_core/src/timeline.rs').readAsStringSync();
+  final start = source.indexOf('Self::CrossDissolve => "cross_dissolve"');
+  expect(start, greaterThan(0), reason: 'the transition wire table is where it was');
+  final open = source.lastIndexOf('match self {', start);
+  final end = source.indexOf('\n        }', start);
+  final arms = source.substring(open, end);
+  final names = <String>[];
+  for (final match in RegExp(r'=> "([a-z_]+)"').allMatches(arms)) {
+    names.add(match.group(1)!);
+  }
+  return names;
+}
+
+void mainTransitions() {
+  test('every transition the engine can send is in the app table, in order', () {
+    final engine = engineTransitionWireNames();
+    expect(engine, isNotEmpty);
+    // The TABLE's own order, not a per-enum lookup: looking a kind up by identity
+    // cannot see a table that is complete but out of order, and a mutant that swapped
+    // two rows survived the lookup-only version of this lane. The order is the
+    // contract — `transition_from_view` numbers the kinds 1..=14 by this sequence.
+    expect(
+      transitionTableOrder,
+      engine,
+      reason: 'the table is complete AND in the engine order, because the enum index '
+          'is the code the bridge numbers (`transition_from_view` maps 1..=14)',
+    );
+    expect(
+      transitionTableOrder.length,
+      ProjectTimelineTransition.values.length - 1,
+      reason: 'every kind except none, no more and no fewer',
+    );
+  });
+
+  test('both directions of the catalogue id agree', () {
+    for (final transition in ProjectTimelineTransition.values) {
+      // `none` is the ABSENCE of a transition: the engine has no such kind, nothing
+      // stores one, and the catalogue carries no entry for it. Its id is null, which
+      // is a fact worth stating rather than skipping silently.
+      final id = transitionCatalogId(transition);
+      if (transition == ProjectTimelineTransition.none) {
+        expect(id, isNull, reason: 'no transition has no catalogue entry');
+        continue;
+      }
+      expect(id, isNotNull, reason: '$transition has an id');
+      expect(transitionForCatalogId(id!), transition);
+      expect(transitionCatalogId(transition), id, reason: 'round trip');
+    }
+    expect(transitionForCatalogId('none_transition'), isNull);
+    expect(transitionForCatalogId('cross_dissolve'), isNull,
+        reason: 'an effect id is not a transition id');
+  });
+
+  test('every transition has a label that is not its wire name', () {
+    for (final transition in ProjectTimelineTransition.values) {
+      if (transition == ProjectTimelineTransition.none) continue;
+      final label = transitionLabel(transition);
+      expect(label, isNotNull);
+      expect(label, isNotEmpty);
+      expect(label!.contains('_'), isFalse,
+          reason: 'a label is a word a person reads, not the wire name');
+    }
+    expect(transitionLabel(ProjectTimelineTransition.irisCircle), 'Iris');
+  });
+
+  test('the enum getters read the table rather than a second copy', () {
+    for (final transition in ProjectTimelineTransition.values) {
+      if (transition == ProjectTimelineTransition.none) continue;
+      expect(transition.wireName, transitionWireName(transition));
+      expect(transition.label, transitionLabel(transition));
+    }
+  });
 }

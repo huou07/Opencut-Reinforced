@@ -817,12 +817,20 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     final entry = _catalogEntry(id);
     if (entry == null) return;
     if (entry.target == 'transition') {
-      // The catalogue id is the engine's wire name plus `_transition`; the
-      // enum's own `name` is its Dart spelling, which differs for two of the ten.
-      final kind = ProjectTimelineTransition.values.firstWhere(
-        (transition) => _transitionCatalogId(transition) == id,
-        orElse: () => ProjectTimelineTransition.none,
-      );
+      // Null rather than "no transition": applying a DIFFERENT kind because the pick
+      // could not be resolved writes a join nobody chose and answers success. The
+      // catalogue id is the engine's wire name plus `_transition`, and the table that
+      // spells those names now lives in `effect_kind_naming.dart` with the effect
+      // list, so a kind the engine can send cannot go missing here unnoticed.
+      final kind = transitionForCatalogId(id);
+      if (kind == null) {
+        setState(
+          () => _error =
+              'The library names a transition this build does not carry ("$id"), '
+              'so nothing was changed.',
+        );
+        return;
+      }
       _setFieldText('transition_in_kind', '${kind.code}');
       _setFieldText('transition_in_duration', '0.5');
       setState(() => _updateTransitionIn = true);
@@ -2482,7 +2490,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         ? ProjectTimelineTransition.values[code]
         : ProjectTimelineTransition.none;
     if (kind == ProjectTimelineTransition.none) return '';
-    return _transitionWireName(kind);
+    return transitionWireName(kind) ?? '';
   }
 
   /// One frame of the chosen join, drawn by the renderer's own transition pass.
@@ -4619,34 +4627,13 @@ class _KeySwatches extends StatelessWidget {
   }
 }
 
-/// The key one transition chip carries: `none`, `cross`, then the wire name
-/// with its underscores removed so a scenario can address it.
-/// The catalogue id of a transition: its engine wire name plus `_transition`.
+/// The key one transition chip carries: `none`, `cross`, `black`, then the Dart
+/// enum's own name in lower case so a scenario can address it.
 ///
-/// Duplicating the mapping here would be a second source of truth, so it is
-/// derived from the one place that already knows the engine's spelling.
-String _transitionCatalogId(ProjectTimelineTransition transition) =>
-    '${_transitionWireName(transition)}_transition';
-
-String _transitionWireName(ProjectTimelineTransition transition) =>
-    switch (transition) {
-      ProjectTimelineTransition.none => 'none',
-      ProjectTimelineTransition.crossDissolve => 'cross_dissolve',
-      ProjectTimelineTransition.fadeThroughBlack => 'fade_through_black',
-      ProjectTimelineTransition.fadeThroughWhite => 'fade_through_white',
-      ProjectTimelineTransition.wipe => 'wipe',
-      ProjectTimelineTransition.wipeDiagonal => 'wipe_diagonal',
-      ProjectTimelineTransition.irisCircle => 'iris_circle',
-      ProjectTimelineTransition.barnDoor => 'barn_door',
-      ProjectTimelineTransition.wipeRadial => 'wipe_radial',
-      ProjectTimelineTransition.pushLeft => 'push_left',
-      ProjectTimelineTransition.glitch => 'glitch',
-      ProjectTimelineTransition.whipPan => 'whip_pan',
-      ProjectTimelineTransition.lightLeak => 'light_leak',
-      ProjectTimelineTransition.filmBurn => 'film_burn',
-      ProjectTimelineTransition.morph => 'morph',
-    };
-
+/// NOT the engine's wire name — that is `transitionWireName` in
+/// `project/project_gateway.dart`, and this key is a control's address rather than a
+/// stored value. The two were documented as one thing, which is how the second table
+/// came to exist.
 String _transitionPresetKey(ProjectTimelineTransition transition) =>
     switch (transition) {
       ProjectTimelineTransition.none => 'none',

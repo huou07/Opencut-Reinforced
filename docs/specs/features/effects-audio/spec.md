@@ -892,6 +892,16 @@ CLI without a second code path.
   more than the work, and the fan-out MUST be capped so an export that already
   rasterises one worker per core is not oversubscribed.
 
+- **AC32** The app's table of transition kinds MUST be the engine's, in the engine's
+  order: `TransitionKind::wire_name` is the authority, and the sequence is the
+  contract because the bridge numbers the kinds 1..=14 by it, with `0` meaning "no
+  transition". A kind the engine can draw MUST NOT be missing, reordered, or replaced
+  by a neighbouring kind — applying "no transition" because a pick could not be
+  resolved writes a join nobody chose and answers success. A lane MUST read
+  `wire_name` out of the engine's source rather than restating it, and MUST compare
+  the table's own ORDER, because looking a kind up by identity cannot see a table
+  that is complete but out of order.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -904,6 +914,7 @@ CLI without a second code path.
 | AC5 | `crates/or_core/src/timeline.rs::animation_validation_rejects_unsorted_out_of_range_and_oversized_tracks` | unit |
 | AC6 | `scripts/ui_scenarios/keyframes.json` (presets verified 2026-11-07 at `37f39a67`); `crates/or_core/src/application/tests` animation command tests | journey + unit |
 | AC7 | `scripts/ui_scenarios/keyframes.json` stagger path | journey |
+| AC32 | `apps/or_app/test/effect_kind_naming_test.dart::mainTransitions` (four lanes called from the file's `main`, because a group declared outside it and never invoked is a lane that looks like coverage and is not): the table's OWN order equals the engine's `TransitionKind::wire_name` arms read out of `crates/or_core/src/timeline.rs`, proven red by deleting the `glitch` row and by SWAPPING two rows — the swap survived a lookup-only version of the lane, which is why `transitionTableOrder` exists; the catalogue id round trips in both directions and `none` has no entry; every kind has a label that is not its wire name (`irisCircle` is `Iris`); and the enum getters read the table rather than a second copy | unit |
 | AC31 | `crates/or_render/src/lib.rs::tests::a_banded_blur_pass_is_the_same_picture_as_a_single_band` (257x61, radii 1/3/8, band counts 2..=8, byte-identical to one band for BOTH passes; proven red by giving a column band the wrong origin → `radius 1 with 2 column bands disagreed with one band`, and by starting a row band one row late), `::tests::a_small_frame_blurs_on_one_band` (a 320x180 frame stays inline; 1920x1080 fans out to the cap); `crates/or_render/tests/blur_cost.rs::where_a_blur_spends_its_time` reports the cost | unit + measurement |
 | AC30 | `apps/or_app/test/effect_kind_naming_test.dart` (four lanes: every `wire_name` the engine's own match body declares maps to a kind, proven red by deleting the `pixelate` row → `the engine can send these effects and the inspector cannot mark them, so a pick from the library writes nothing: [pixelate]`; the two directions agree AND `id == wireNames[kind.index]`, so a complete-but-reordered table cannot mark the neighbour; every kind has a label that is not `Effect N`, with `effectKindLabel(99) == 'Effect 99'` for a code a newer build writes; a transition id names no effect); `apps/or_app/test/widget_test.dart` "a stack row names its effect instead of its kind code" (a clip whose stack carries blur and pixelate; the row reads `Pixelate` and never `Effect 20`, proven red by restoring the 12-arm label table → `Found 0 widgets with text "Pixelate"`) | unit |
 | AC29 | `crates/or_app_bridge/src/api/project.rs::effect_kind_table_tests::every_kind_the_writer_knows_is_appended_when_a_caller_names_it` (loops `1..=LAST_EFFECT_KIND` so the next kind is covered without editing the lane; proven red with `kind 20 was named and the append loop produced []`), `crates/or_app_bridge/src/api/project_clip_settings.rs::visual_write_tests::a_caller_that_names_one_effect_ends_with_that_effect_on_the_clip` and `::a_caller_that_changes_one_effect_replaces_only_that_entry` (through `apply_visual_settings`, the function the command body runs; the second keeps a neighbour so "replace only the stated entry" is observable); `apps/or_app/integration_test/core_bridge_test.dart` (a block size applied through the gateway, read back, saved and reopened) | unit + integration |
