@@ -4747,6 +4747,85 @@ mod curve_text_tests {
 }
 
 #[cfg(test)]
+mod transition_kind_table_tests {
+    use super::{transition_from_view, transition_kind_code};
+    use or_core::{RationalTime, TransitionKind, TransitionReference};
+    use crate::api::views::RationalTimeView;
+
+    /// One transition of this kind, at one second.
+    fn a_transition(kind: TransitionKind) -> Option<TransitionReference> {
+        Some(TransitionReference {
+            kind,
+            duration: RationalTime::new(1, 1).expect("one second is a rational time"),
+            easing: or_core::TransitionEasing::Linear,
+        })
+    }
+
+    /// Every kind the engine declares must be reachable by BOTH bridge tables.
+    ///
+    /// Three things must agree and only one of them is derived: `TransitionKind::ALL`
+    /// declares what the compositor can draw, `transition_kind_code` numbers the kinds
+    /// the app receives, and `transition_from_view` turns a number back into a kind.
+    /// Both bridge tables are hand-written 14-arm matches, so a kind added to the
+    /// engine compiles fine and is silently unreachable — the app draws "None" for a
+    /// join that exists, or refuses a kind the renderer can draw. This lane walks the
+    /// engine's own list, so the next kind is covered without editing it.
+    ///
+    /// The codes are pinned rather than discovered: a saved clip stores the number, so
+    /// renumbering would change what an existing project means. That is why this reads
+    /// `TransitionKind::ALL` for MEMBERSHIP and a fixed expectation for ORDER.
+    #[test]
+    fn every_transition_the_engine_can_draw_survives_both_bridge_tables() {
+        for kind in TransitionKind::ALL {
+            let view = crate::api::views::RationalTimeView {
+                numerator: 1,
+                denominator: 1,
+            };
+            let code = transition_kind_code(a_transition(kind));
+            assert!(
+                (1..=TransitionKind::ALL.len() as u8).contains(&code),
+                "{kind:?} is numbered {code}, which is outside 1..={}",
+                TransitionKind::ALL.len()
+            );
+            let back = transition_from_view(code, view, 0)
+                .unwrap_or_else(|error| panic!("{kind:?} was numbered {code} and refused: {error:?}"));
+            assert_eq!(
+                back.map(|transition| transition.kind),
+                Some(kind),
+                "{kind:?} was numbered {code} and read back as a different kind"
+            );
+        }
+        assert!(
+            transition_from_view(0, RationalTimeView { numerator: 1, denominator: 1 }, 0)
+                .expect("zero is a legal view")
+                .is_none(),
+            "0 means 'no transition' and must never become a kind"
+        );
+        assert!(
+            transition_from_view(
+                TransitionKind::ALL.len() as u8 + 1,
+                RationalTimeView { numerator: 1, denominator: 1 },
+                0
+            )
+            .is_err(),
+            "a number past the last kind is refused rather than wrapped"
+        );
+    }
+
+    /// Two kinds must not share a number, or a saved project changes meaning.
+    #[test]
+    fn every_kind_is_numbered_once() {
+        let mut seen: Vec<(u8, TransitionKind)> = Vec::new();
+        for kind in TransitionKind::ALL {
+            let code = transition_kind_code(a_transition(kind));
+            if let Some((other_code, other)) = seen.iter().find(|(c, _)| *c == code) {
+                panic!("{kind:?} and {other:?} are both numbered {code} (and {other_code})");
+            }
+            seen.push((code, kind));
+        }
+    }
+}
+
 mod effect_kind_table_tests {
     use super::{
         LAST_EFFECT_KIND, ProjectTimelineVisualSettingsView, effect_kind_code, effects_from_view,

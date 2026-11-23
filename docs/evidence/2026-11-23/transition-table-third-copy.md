@@ -90,3 +90,39 @@ the file says why.
   cases (`none`, `cross`, `black`) because a control's widget key is not a stored
   value; its doc comment now says so, having previously claimed to be derived from the
   wire names when it was not.
+
+## The bridge had the same two hand-written tables
+
+The app's copy was fixed first, and then the same question asked of the other side:
+`crates/or_app_bridge/src/api/project.rs` numbers transitions with
+`fn transition_kind_code(transition: Option<TransitionReference>) -> u8` (14 arms plus
+`None => 0`) and reads them back with `pub(crate) fn transition_from_view(kind, …)`
+(14 arms plus `0 => Ok(None)` and a `_ =>` refusal). Both are hand-written matches, and
+nothing tied either to `TransitionKind::ALL`, which is the engine's own declaration of
+what the compositor can draw.
+
+Two facts made that worth a lane rather than a reading:
+
+- a kind added to the engine compiles fine and is silently unreachable — the app draws
+  "None" for a join that exists, or refuses a kind the renderer can draw;
+- the numbering is **stored** in every saved clip, so a duplicate number changes what an
+  existing project means rather than merely misdrawing it.
+
+`mod transition_kind_table_tests` walks `TransitionKind::ALL` and pins three things:
+the code is inside `1..=ALL.len()`, the code read back is the SAME kind, and no two
+kinds share a number. `0` must stay "no transition", and a number past the last kind
+must be refused rather than wrapped.
+
+Proven red both ways, on the numbers that matter:
+
+| mutant | failure |
+|---|---|
+| `Some(TransitionKind::Morph) => 14` changed to `=> 13` | `Morph was numbered 13 and read back as a different kind`, and `Morph and FilmBurn are both numbered 13 (and 13)` |
+| the `14 => TransitionKind::Morph,` arm deleted from `transition_from_view` | `Morph was numbered 14 and refused: ProjectBridgeError { code: "INVALID_TRANSITION_KIND", … }` — note the deletion COMPILED, because the `_ =>` arm absorbs it, which is exactly why the lane has to walk the list |
+
+Note also that `TransitionKind::ALL` is not in `wire_name` order — `FadeThroughWhite`
+is third in `ALL` and fourth in the wire table — so neither list may be used as the
+other's ordering; the wire table is the contract because it is what a saved file
+stores.
+
+`cargo test -p or_app_bridge --lib` → **223 passed, 0 failed, 13 ignored** (220 before).
