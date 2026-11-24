@@ -320,6 +320,15 @@ if ! python3 scripts/check_or_core_deps.py; then
   failed=1
 fi
 
+# The acceptance gate's own reporting has to be checkable without running it.
+# It once printed `PROJECT_ACCEPTANCE=FAIL — 0 check(s) failed:` while a lane had
+# just failed, because three hand-written arms set the flag without naming the
+# lane; the summary and the machine-readable report then both read as green.
+if ! python3 scripts/test_acceptance_report.py >/dev/null; then
+  python3 scripts/test_acceptance_report.py || true
+  fail "the acceptance gate reporting checks failed"
+fi
+
 # The bounded Linux preflight depends on cache preparation that no compiler
 # exercises: staging project-local Cargo/pub caches, probing write access, and
 # mirroring a read-only Flutter SDK. A silent break there only shows up as a

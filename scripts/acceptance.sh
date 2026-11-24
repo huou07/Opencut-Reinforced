@@ -139,8 +139,8 @@ case "$bench_rc" in
     unverified+=("Performance budget: a benchmark row could not be measured on this host")
     not_run_checks+=("Performance budget"$'\t'"a benchmark row could not be measured on this host; the exact command to settle it is: cargo test -p or_media --test software_export --no-run --locked && python3 scripts/bench_quality.py")
     ;;
-  124|137) printf 'RESULT: FAIL (timeout %ss) — Performance budget\n' "$CHECK_TIMEOUT"; failed=1 ;;
-  *) printf 'RESULT: FAIL (exit %s) — Performance budget\n' "$bench_rc"; failed=1 ;;
+  124|137) printf 'RESULT: FAIL (timeout %ss) — Performance budget\n' "$CHECK_TIMEOUT"; failed=1; failed_checks+=("Performance budget (timeout)") ;;
+  *) printf 'RESULT: FAIL (exit %s) — Performance budget\n' "$bench_rc"; failed=1; failed_checks+=("Performance budget (exit $bench_rc)") ;;
 esac
 
 # Crates the bounded local gate deliberately does not select. They stay named so
@@ -188,8 +188,8 @@ if command -v flutter >/dev/null 2>&1; then
   else
     case "$rc" in
       0) printf 'RESULT: PASS — Flutter widget tests (fake gateway)\n' ;;
-      124|137) printf 'RESULT: FAIL (timeout %ss) — Flutter widget tests\n' "$CHECK_TIMEOUT"; failed=1 ;;
-      *) printf 'RESULT: FAIL (exit %s) — Flutter widget tests\n' "$rc"; failed=1 ;;
+      124|137) printf 'RESULT: FAIL (timeout %ss) — Flutter widget tests\n' "$CHECK_TIMEOUT"; failed=1; failed_checks+=("Flutter widget tests (timeout)") ;;
+      *) printf 'RESULT: FAIL (exit %s) — Flutter widget tests\n' "$rc"; failed=1; failed_checks+=("Flutter widget tests (exit $rc)") ;;
     esac
   fi
   rm -f "$out"
@@ -222,8 +222,8 @@ else
       unverified+=("Bounded Linux UI preflight: host precondition not met; see its report")
       not_run_checks+=("Bounded Linux UI preflight"$'\t'"host precondition not met (clean tree, RAM, disk or tool availability); see its report")
       ;;
-    124|137) printf 'RESULT: FAIL (timeout %ss) — Bounded Linux UI preflight\n' "$CHECK_TIMEOUT"; failed=1 ;;
-    *) printf 'RESULT: FAIL (exit %s) — Bounded Linux UI preflight\n' "$preflight_rc"; failed=1 ;;
+    124|137) printf 'RESULT: FAIL (timeout %ss) — Bounded Linux UI preflight\n' "$CHECK_TIMEOUT"; failed=1; failed_checks+=("Bounded Linux UI preflight (timeout)") ;;
+    *) printf 'RESULT: FAIL (exit %s) — Bounded Linux UI preflight\n' "$preflight_rc"; failed=1; failed_checks+=("Bounded Linux UI preflight (exit $preflight_rc)") ;;
   esac
 fi
 
@@ -257,22 +257,29 @@ unverified_lane 'packaging' \
 write_gate_report() {
   local report_dir="$ROOT/.hub"
   local report_path="$report_dir/gate-report.json"
-  local not_run_file covered_file
+  local not_run_file covered_file failed_file
   not_run_file="$(mktemp)"
   covered_file="$(mktemp)"
+  failed_file="$(mktemp)"
   if (( ${#not_run_checks[@]} )); then
     printf '%s\n' "${not_run_checks[@]}" >"$not_run_file"
   fi
   if (( ${#covered_gates[@]} )); then
     printf '%s\n' "${covered_gates[@]}" >"$covered_file"
   fi
+  # The report said `covered_gates: ["source-integrity"]` while a lane had just
+  # failed, because a failure was only ever a console line. A reader of the file
+  # could not tell a clean run from a red one, so the names travel with it.
+  if (( ${#failed_checks[@]} )); then
+    printf '%s\n' "${failed_checks[@]}" >"$failed_file"
+  fi
   mkdir -p "$report_dir"
-  if python3 - "$report_path" "$not_run_file" "$covered_file" "$(uname -s)" "$(uname -m)" <<'PY'
+  if python3 - "$report_path" "$not_run_file" "$covered_file" "$failed_file" "$(uname -s)" "$(uname -m)" <<'PY'
 import json
 import pathlib
 import sys
 
-report_path, not_run_path, covered_path, os_name, arch = sys.argv[1:6]
+report_path, not_run_path, covered_path, failed_path, os_name, arch = sys.argv[1:7]
 
 
 def lines(path):
@@ -290,6 +297,7 @@ for line in lines(not_run_path):
 
 payload = {
     "skipped": [],
+    "failed": lines(failed_path),
     "not_run": not_run,
     "covered_gates": lines(covered_path),
     "artifacts": [],
@@ -313,7 +321,7 @@ PY
   else
     printf '\nWARN: could not write the gate report at %s\n' "$report_path" >&2
   fi
-  rm -f "$not_run_file" "$covered_file"
+  rm -f "$not_run_file" "$covered_file" "$failed_file"
 }
 
 printf '\nNOTE: Android, macOS, Windows and packaged-acceptance lanes remain hosted-CI authority and are UNVERIFIED here.\n'
@@ -322,6 +330,13 @@ if (( failed == 0 )); then
 fi
 write_gate_report
 if (( failed )); then
+  # A lane that sets `failed` without naming itself would make this line say
+  # "0 check(s) failed", which is how a red run once read as a green one. Every
+  # arm records its name now, and this keeps a future arm from regressing it.
+  if (( ${#failed_checks[@]} == 0 )); then
+    printf '\nPROJECT_ACCEPTANCE=FAIL — a lane failed without naming itself; read the RESULT lines above.\n'
+    exit 1
+  fi
   printf '\nPROJECT_ACCEPTANCE=FAIL — %d check(s) failed:\n' "${#failed_checks[@]}"
   for check_name in "${failed_checks[@]}"; do
     printf '  - %s\n' "$check_name"
