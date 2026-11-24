@@ -225,8 +225,22 @@ impl ProjectHostHandle {
     /// app says nothing, and the command keeps whatever credit the project recorded,
     /// so replacing a moved file with a copy of itself at another path does not
     /// delete a credit the licence requires.
-    pub fn relink_media(&self, project_id: String, project_instance_id: String, expected_revision: u64, media_id: String, path: String) -> ProjectActionResult {
-        self.relink_media_recording(project_id, project_instance_id, expected_revision, media_id, path, None)
+    pub fn relink_media(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        media_id: String,
+        path: String,
+    ) -> ProjectActionResult {
+        self.relink_media_recording(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            media_id,
+            path,
+            None,
+        )
     }
 
     /// The same, stating the catalogue asset the replacement file is.
@@ -414,7 +428,6 @@ fn collect_asset_ids(items: &[MediaItem], ids: &mut Vec<String>) {
         }
     }
 }
-
 
 #[cfg(test)]
 mod credit_tests {

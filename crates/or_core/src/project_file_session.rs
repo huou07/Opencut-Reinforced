@@ -271,13 +271,9 @@ impl ProjectFileSession {
         let prepared = prepare_media_import(path.as_ref())
             .map_err(ProjectFileMediaImportError::Preparation)?;
         let item = match asset_id {
-            Some(asset_id) => prepared
-                .with_asset_id(asset_id)
-                .map_err(|error| {
-                    ProjectFileMediaImportError::Preparation(MediaImportError::UnusableAsset(
-                        error,
-                    ))
-                })?,
+            Some(asset_id) => prepared.with_asset_id(asset_id).map_err(|error| {
+                ProjectFileMediaImportError::Preparation(MediaImportError::UnusableAsset(error))
+            })?,
             None => prepared,
         };
         let command = CommandEnvelope::add_media(

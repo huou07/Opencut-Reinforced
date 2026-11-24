@@ -2204,7 +2204,10 @@ fn media_item_view(item: &MediaItem) -> ProjectMediaItemView {
     });
     let provenance = media_provenance(item);
     let asset_id = item.asset_id().map(str::to_owned);
-    let asset_credit = item.asset_id().and_then(or_core::attribution_for).map(str::to_owned);
+    let asset_credit = item
+        .asset_id()
+        .and_then(or_core::attribution_for)
+        .map(str::to_owned);
     ProjectMediaItemView {
         media_id: item.id().to_string(),
         source_uri: item.source().uri().to_owned(),
@@ -4749,8 +4752,8 @@ mod curve_text_tests {
 #[cfg(test)]
 mod transition_kind_table_tests {
     use super::{transition_from_view, transition_kind_code};
-    use or_core::{RationalTime, TransitionKind, TransitionReference};
     use crate::api::views::RationalTimeView;
+    use or_core::{RationalTime, TransitionKind, TransitionReference};
 
     /// One transition of this kind, at one second.
     fn a_transition(kind: TransitionKind) -> Option<TransitionReference> {
@@ -4787,8 +4790,9 @@ mod transition_kind_table_tests {
                 "{kind:?} is numbered {code}, which is outside 1..={}",
                 TransitionKind::ALL.len()
             );
-            let back = transition_from_view(code, view, 0)
-                .unwrap_or_else(|error| panic!("{kind:?} was numbered {code} and refused: {error:?}"));
+            let back = transition_from_view(code, view, 0).unwrap_or_else(|error| {
+                panic!("{kind:?} was numbered {code} and refused: {error:?}")
+            });
             assert_eq!(
                 back.map(|transition| transition.kind),
                 Some(kind),
@@ -4796,15 +4800,25 @@ mod transition_kind_table_tests {
             );
         }
         assert!(
-            transition_from_view(0, RationalTimeView { numerator: 1, denominator: 1 }, 0)
-                .expect("zero is a legal view")
-                .is_none(),
+            transition_from_view(
+                0,
+                RationalTimeView {
+                    numerator: 1,
+                    denominator: 1
+                },
+                0
+            )
+            .expect("zero is a legal view")
+            .is_none(),
             "0 means 'no transition' and must never become a kind"
         );
         assert!(
             transition_from_view(
                 TransitionKind::ALL.len() as u8 + 1,
-                RationalTimeView { numerator: 1, denominator: 1 },
+                RationalTimeView {
+                    numerator: 1,
+                    denominator: 1
+                },
                 0
             )
             .is_err(),
@@ -4826,6 +4840,7 @@ mod transition_kind_table_tests {
     }
 }
 
+#[cfg(test)]
 mod effect_kind_table_tests {
     use super::{
         LAST_EFFECT_KIND, ProjectTimelineVisualSettingsView, effect_kind_code, effects_from_view,
@@ -4965,7 +4980,7 @@ mod effect_kind_table_tests {
     /// is nothing to update.
     #[test]
     fn every_kind_the_writer_knows_is_appended_when_a_caller_names_it() {
-        for kind in 1..=u8::from(LAST_EFFECT_KIND) {
+        for kind in 1..=LAST_EFFECT_KIND {
             let one = sample_effect_of(kind);
             let mut view = visual_settings_view(&settings_with(vec![one]));
             // Only this kind is stated. Every other flag stays false, so an

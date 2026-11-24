@@ -24,9 +24,9 @@
 use crate::project_document::ProjectDocument;
 use crate::timeline::{AudioSettings, ClipSettings, TimelineClip, VisualSettings};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
 
 /// Schema of the snapshot envelope, so a recorded digest can be read by a later
 /// build that adds fields.

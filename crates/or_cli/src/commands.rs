@@ -2561,10 +2561,10 @@ fn run_assets_credits(args: &[OsString], json: bool) -> Result<String, CliError>
         let document =
             or_core::load_project_file(path).map_err(|error| CliError::storage(error, json))?;
         for item in document.media_items() {
-            if let Some(asset_id) = item.asset_id() {
-                if !ids.contains(&asset_id.to_owned()) {
-                    ids.push(asset_id.to_owned());
-                }
+            if let Some(asset_id) = item.asset_id()
+                && !ids.contains(&asset_id.to_owned())
+            {
+                ids.push(asset_id.to_owned());
             }
         }
     }
@@ -7170,7 +7170,7 @@ fn apply_effect_flags(
     bypassed: &mut u32,
     json: bool,
 ) -> Result<(), CliError> {
-    if let Some(value) = optional_i16(&options, "--brightness", json)? {
+    if let Some(value) = optional_i16(options, "--brightness", json)? {
         upsert_effect(
             effects,
             bypassed,
@@ -7179,7 +7179,7 @@ fn apply_effect_flags(
             },
         );
     }
-    if let Some(value) = optional_u16(&options, "--contrast", json)? {
+    if let Some(value) = optional_u16(options, "--contrast", json)? {
         upsert_effect(
             effects,
             bypassed,
@@ -7188,7 +7188,7 @@ fn apply_effect_flags(
             },
         );
     }
-    if let Some(value) = optional_u16(&options, "--saturation", json)? {
+    if let Some(value) = optional_u16(options, "--saturation", json)? {
         upsert_effect(
             effects,
             bypassed,
@@ -7197,7 +7197,7 @@ fn apply_effect_flags(
             },
         );
     }
-    if let Some(value) = optional_u32(&options, "--blur-radius", json)? {
+    if let Some(value) = optional_u32(options, "--blur-radius", json)? {
         upsert_effect(
             effects,
             bypassed,
@@ -7206,14 +7206,14 @@ fn apply_effect_flags(
             },
         );
     }
-    if let Some(value) = optional_i16(&options, "--exposure", json)? {
+    if let Some(value) = optional_i16(options, "--exposure", json)? {
         upsert_effect(
             effects,
             bypassed,
             EffectReference::Exposure { stops_milli: value },
         );
     }
-    if let Some(value) = optional_i16(&options, "--temperature", json)? {
+    if let Some(value) = optional_i16(options, "--temperature", json)? {
         upsert_effect(
             effects,
             bypassed,
@@ -7222,7 +7222,7 @@ fn apply_effect_flags(
             },
         );
     }
-    if let Some(value) = optional_i16(&options, "--tint", json)? {
+    if let Some(value) = optional_i16(options, "--tint", json)? {
         upsert_effect(
             effects,
             bypassed,
@@ -7231,7 +7231,7 @@ fn apply_effect_flags(
             },
         );
     }
-    if let Some(value) = optional_i16(&options, "--vibrance", json)? {
+    if let Some(value) = optional_i16(options, "--vibrance", json)? {
         upsert_effect(
             effects,
             bypassed,
@@ -7240,7 +7240,7 @@ fn apply_effect_flags(
             },
         );
     }
-    if let Some(value) = optional_u16(&options, "--vignette", json)? {
+    if let Some(value) = optional_u16(options, "--vignette", json)? {
         upsert_effect(
             effects,
             bypassed,
@@ -7249,7 +7249,7 @@ fn apply_effect_flags(
             },
         );
     }
-    if let Some(value) = optional_i32(&options, "--hue-rotate", json)? {
+    if let Some(value) = optional_i32(options, "--hue-rotate", json)? {
         upsert_effect(
             effects,
             bypassed,
@@ -7262,8 +7262,8 @@ fn apply_effect_flags(
     // together: a distance without an angle would silently mean
     // horizontal, and an angle without a distance would be a no-op the
     // caller thought they had set.
-    let motion_distance = optional_u32(&options, "--motion-blur-distance", json)?;
-    let motion_angle = optional_i32(&options, "--motion-blur-angle", json)?;
+    let motion_distance = optional_u32(options, "--motion-blur-distance", json)?;
+    let motion_angle = optional_i32(options, "--motion-blur-angle", json)?;
     if motion_distance.is_some() || motion_angle.is_some() {
         let distance = motion_distance.unwrap_or(8_000);
         let angle = motion_angle.unwrap_or(0);
@@ -7276,8 +7276,8 @@ fn apply_effect_flags(
             },
         );
     }
-    let glow_radius = optional_u32(&options, "--glow-radius", json)?;
-    let glow_amount = optional_u16(&options, "--glow-amount", json)?;
+    let glow_radius = optional_u32(options, "--glow-radius", json)?;
+    let glow_amount = optional_u16(options, "--glow-amount", json)?;
     if glow_radius.is_some() || glow_amount.is_some() {
         upsert_effect(
             effects,
@@ -7288,8 +7288,8 @@ fn apply_effect_flags(
             },
         );
     }
-    let grain_amount = optional_u16(&options, "--grain-amount", json)?;
-    let grain_size = optional_u8(&options, "--grain-size", json)?;
+    let grain_amount = optional_u16(options, "--grain-amount", json)?;
+    let grain_size = optional_u8(options, "--grain-size", json)?;
     if grain_amount.is_some() || grain_size.is_some() {
         upsert_effect(
             effects,
@@ -7300,7 +7300,7 @@ fn apply_effect_flags(
             },
         );
     }
-    if let Some(value) = optional_i32(&options, "--spin-blur", json)? {
+    if let Some(value) = optional_i32(options, "--spin-blur", json)? {
         upsert_effect(
             effects,
             bypassed,
@@ -7309,7 +7309,7 @@ fn apply_effect_flags(
             },
         );
     }
-    if let Some(value) = optional_u16(&options, "--zoom-blur", json)? {
+    if let Some(value) = optional_u16(options, "--zoom-blur", json)? {
         upsert_effect(
             effects,
             bypassed,
@@ -7318,7 +7318,7 @@ fn apply_effect_flags(
             },
         );
     }
-    if let Some(value) = optional_u8(&options, "--posterize-levels", json)? {
+    if let Some(value) = optional_u8(options, "--posterize-levels", json)? {
         upsert_effect(
             effects,
             bypassed,
@@ -7327,8 +7327,8 @@ fn apply_effect_flags(
     }
     // Sharpening is one effect with two numbers, so it is written when
     // either arrives and takes the other from what the clip already has.
-    let sharpen_amount = optional_u16(&options, "--sharpen-amount", json)?;
-    let sharpen_radius = optional_u32(&options, "--sharpen-radius", json)?;
+    let sharpen_amount = optional_u16(options, "--sharpen-amount", json)?;
+    let sharpen_radius = optional_u32(options, "--sharpen-radius", json)?;
     if sharpen_amount.is_some() || sharpen_radius.is_some() {
         let existing = effects.iter().find_map(|effect| match *effect {
             EffectReference::Sharpen {
@@ -7350,8 +7350,8 @@ fn apply_effect_flags(
     // Shadow lift and highlight recovery are one curve with two numbers,
     // so either flag writes the effect and takes the other from what the
     // clip already has — the same rule sharpening follows.
-    let shadow_lift = optional_u16(&options, "--shadow-lift", json)?;
-    let highlight_recover = optional_u16(&options, "--highlight-recover", json)?;
+    let shadow_lift = optional_u16(options, "--shadow-lift", json)?;
+    let highlight_recover = optional_u16(options, "--highlight-recover", json)?;
     if shadow_lift.is_some() || highlight_recover.is_some() {
         let existing = effects.iter().find_map(|effect| match *effect {
             EffectReference::ShadowHighlight {
@@ -7375,8 +7375,8 @@ fn apply_effect_flags(
     // its own with no amount would be a control that does nothing, so the
     // default amount is used only when the effect is being created for the
     // first time by an amount flag.
-    let clarity_amount = optional_u16(&options, "--clarity", json)?;
-    let clarity_radius = optional_u32(&options, "--clarity-radius", json)?;
+    let clarity_amount = optional_u16(options, "--clarity", json)?;
+    let clarity_radius = optional_u32(options, "--clarity-radius", json)?;
     if clarity_amount.is_some() || clarity_radius.is_some() {
         let existing = effects.iter().find_map(|effect| match *effect {
             EffectReference::Clarity {
@@ -7397,7 +7397,7 @@ fn apply_effect_flags(
     }
     // Pixelate: one number, and a block smaller than a pixel is the
     // no-op a person gets by dragging the slider to its left end.
-    if let Some(size_milli) = optional_u32(&options, "--pixelate", json)? {
+    if let Some(size_milli) = optional_u32(options, "--pixelate", json)? {
         upsert_effect(effects, bypassed, EffectReference::Pixelate { size_milli });
     }
     // Bypassing names the effect by the same word a caller used to set it, so
@@ -8942,10 +8942,9 @@ fn attached_media_add(
     // uses, because it is part of the item rather than an action beside it: an
     // import and a credit that arrive separately can disagree.
     let item = match asset_id {
-        Some(asset_id) => prepared
-            .with_asset_id(asset_id).map_err(|error| {
-                CliError::media_import(or_core::MediaImportError::UnusableAsset(error), json)
-            })?,
+        Some(asset_id) => prepared.with_asset_id(asset_id).map_err(|error| {
+            CliError::media_import(or_core::MediaImportError::UnusableAsset(error), json)
+        })?,
         None => prepared,
     };
     let request = command_request(
@@ -8974,15 +8973,12 @@ fn headless_media_relink(
 ) -> Result<(MediaItem, CommandResult), CliError> {
     let mut session =
         ProjectFileSession::open(project_path).map_err(|error| CliError::file(error, json))?;
-    let (item, result) =
-        session
-            .relink_media_recording(media_id, source_path, asset_id)
-            .map_err(|error| match error {
-                ProjectFileMediaRelinkError::Preparation(error) => {
-                    CliError::media_import(error, json)
-                }
-                ProjectFileMediaRelinkError::Operation(error) => CliError::operation(error, json),
-            })?;
+    let (item, result) = session
+        .relink_media_recording(media_id, source_path, asset_id)
+        .map_err(|error| match error {
+            ProjectFileMediaRelinkError::Preparation(error) => CliError::media_import(error, json),
+            ProjectFileMediaRelinkError::Operation(error) => CliError::operation(error, json),
+        })?;
     if result.changed {
         session
             .save()

@@ -324,7 +324,12 @@ fn a_project_answers_the_credits_it_owes_without_a_command_line() {
     let project = directory.0.join("p.orproj");
     let project_text = project.to_str().expect("utf-8 path");
     run(&[
-        "project", "create", "--file", project_text, "--name", "Credit",
+        "project",
+        "create",
+        "--file",
+        project_text,
+        "--name",
+        "Credit",
     ]);
 
     let asset = "or-sfx-tick";
@@ -334,19 +339,40 @@ fn a_project_answers_the_credits_it_owes_without_a_command_line() {
 
     // Imported as ordinary media, the file is nobody's catalogue entry.
     run(&[
-        "media", "add", "--project", project_text, "--source", rendered_text,
+        "media",
+        "add",
+        "--project",
+        project_text,
+        "--source",
+        rendered_text,
     ]);
     let empty = run(&["assets", "credits", "--project", project_text]);
-    assert_eq!(String::from_utf8_lossy(&empty.stdout).trim(), "no credits are owed");
+    assert_eq!(
+        String::from_utf8_lossy(&empty.stdout).trim(),
+        "no credits are owed"
+    );
 
     // Recorded as a catalogue asset, the project answers the credit itself: no
     // `--id` on the command line, because the project carries the fact. A second
     // entry, because a project refuses the same source twice.
     let chime = directory.0.join("or-sfx-chime.wav");
     let chime_text = chime.to_str().expect("utf-8 path");
-    run(&["assets", "render", "--id", "or-sfx-chime", "--out", chime_text]);
     run(&[
-        "media", "add", "--project", project_text, "--source", chime_text, "--asset",
+        "assets",
+        "render",
+        "--id",
+        "or-sfx-chime",
+        "--out",
+        chime_text,
+    ]);
+    run(&[
+        "media",
+        "add",
+        "--project",
+        project_text,
+        "--source",
+        chime_text,
+        "--asset",
         "or-sfx-chime",
     ]);
     let owed = run(&["assets", "credits", "--project", project_text]);
@@ -363,10 +389,21 @@ fn a_project_answers_the_credits_it_owes_without_a_command_line() {
     // writes a media item.
     let before = std::fs::read(&project).expect("the project file");
     let unknown = run(&[
-        "media", "add", "--project", project_text, "--source", rendered_text, "--asset",
-        "or-sfx-nonexistent", "--json",
+        "media",
+        "add",
+        "--project",
+        project_text,
+        "--source",
+        rendered_text,
+        "--asset",
+        "or-sfx-nonexistent",
+        "--json",
     ]);
-    assert_eq!(unknown.status.code(), Some(4), "an unknown asset is a refusal");
+    assert_eq!(
+        unknown.status.code(),
+        Some(4),
+        "an unknown asset is a refusal"
+    );
     let failure: Value = serde_json::from_slice(&unknown.stdout).expect("json refusal");
     assert_eq!(failure["error"]["code"], "INVALID_ASSET");
     assert!(
@@ -378,13 +415,23 @@ fn a_project_answers_the_credits_it_owes_without_a_command_line() {
     );
 
     let template = run(&[
-        "media", "add", "--project", project_text, "--source", rendered_text, "--asset",
-        "or-template-lower-third", "--json",
+        "media",
+        "add",
+        "--project",
+        project_text,
+        "--source",
+        rendered_text,
+        "--asset",
+        "or-template-lower-third",
+        "--json",
     ]);
     assert_eq!(template.status.code(), Some(4));
     let refusal: Value = serde_json::from_slice(&template.stdout).expect("json refusal");
     assert!(
-        refusal["error"]["message"].as_str().unwrap().contains("no file"),
+        refusal["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("no file"),
         "{refusal}"
     );
     assert_eq!(
@@ -395,7 +442,12 @@ fn a_project_answers_the_credits_it_owes_without_a_command_line() {
 
     // Asking both ways at once is not a preference to guess at.
     let both = run(&[
-        "assets", "credits", "--id", asset, "--project", project_text,
+        "assets",
+        "credits",
+        "--id",
+        asset,
+        "--project",
+        project_text,
     ]);
     assert_eq!(both.status.code(), Some(2));
 
@@ -427,13 +479,33 @@ fn a_move_keeps_the_credit_a_relink_does_not_restate() {
     let directory = AuditScratch::new("asset-relink");
     let project = directory.0.join("p.orproj");
     let project_text = project.to_str().expect("utf-8 path");
-    run(&["project", "create", "--file", project_text, "--name", "Move"]);
+    run(&[
+        "project",
+        "create",
+        "--file",
+        project_text,
+        "--name",
+        "Move",
+    ]);
 
     let rendered = directory.0.join("or-sfx-tick.wav");
     let rendered_text = rendered.to_str().expect("utf-8 path");
-    run(&["assets", "render", "--id", "or-sfx-tick", "--out", rendered_text]);
     run(&[
-        "media", "add", "--project", project_text, "--source", rendered_text, "--asset",
+        "assets",
+        "render",
+        "--id",
+        "or-sfx-tick",
+        "--out",
+        rendered_text,
+    ]);
+    run(&[
+        "media",
+        "add",
+        "--project",
+        project_text,
+        "--source",
+        rendered_text,
+        "--asset",
         "or-sfx-tick",
     ]);
     let listed = json(&["media", "list", "--project", project_text, "--json"]);
@@ -453,9 +525,24 @@ fn a_move_keeps_the_credit_a_relink_does_not_restate() {
         .expect("utf-8 path")
         .to_owned();
     run(&[
-        "media", "relink", "--project", project_text, "--id", &media_id, "--source", &moved_text,
+        "media",
+        "relink",
+        "--project",
+        project_text,
+        "--id",
+        &media_id,
+        "--source",
+        &moved_text,
     ]);
-    let after = json(&["media", "get", "--project", project_text, "--id", &media_id, "--json"]);
+    let after = json(&[
+        "media",
+        "get",
+        "--project",
+        project_text,
+        "--id",
+        &media_id,
+        "--json",
+    ]);
     assert_eq!(after["media_item"]["asset_id"], "or-sfx-tick");
     assert!(
         after["media_item"]["source"]["uri"]
@@ -472,17 +559,42 @@ fn a_move_keeps_the_credit_a_relink_does_not_restate() {
 
     // A caller that DOES restate an id is the one that knows what it relinked to.
     run(&[
-        "media", "relink", "--project", project_text, "--id", &media_id, "--source",
-        &moved_text, "--asset", "or-sfx-chime",
+        "media",
+        "relink",
+        "--project",
+        project_text,
+        "--id",
+        &media_id,
+        "--source",
+        &moved_text,
+        "--asset",
+        "or-sfx-chime",
     ]);
-    let restated = json(&["media", "get", "--project", project_text, "--id", &media_id, "--json"]);
+    let restated = json(&[
+        "media",
+        "get",
+        "--project",
+        project_text,
+        "--id",
+        &media_id,
+        "--json",
+    ]);
     assert_eq!(restated["media_item"]["asset_id"], "or-sfx-chime");
 
     // And an id no build ships is refused without touching the file.
     let before = std::fs::read(&project).expect("the project file");
     let refused = run(&[
-        "media", "relink", "--project", project_text, "--id", &media_id, "--source",
-        &moved_text, "--asset", "or-sfx-gone", "--json",
+        "media",
+        "relink",
+        "--project",
+        project_text,
+        "--id",
+        &media_id,
+        "--source",
+        &moved_text,
+        "--asset",
+        "or-sfx-gone",
+        "--json",
     ]);
     assert_eq!(refused.status.code(), Some(4));
     let failure: Value = serde_json::from_slice(&refused.stdout).expect("json refusal");

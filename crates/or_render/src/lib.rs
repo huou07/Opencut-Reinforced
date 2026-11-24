@@ -5536,7 +5536,7 @@ fn clarity_pixels(
             let _ = handle.join();
         }
     });
-    return Ok(());
+    Ok(())
 }
 
 /// One band of the local-contrast pass: a luminance difference per pixel.
@@ -6217,8 +6217,8 @@ fn box_blur_columns_band(
     // the divisor is one constant. Written before any sliding so the stretched
     // loops below can assume the sums already cover the first window.
     if height < 2 * radius + 2 {
-        for row in 0..height {
-            let line: &mut [u8] = &mut *destination[row];
+        for (row, line) in destination.iter_mut().enumerate() {
+            let line: &mut [u8] = line;
             for column in 0..columns {
                 write_average(line, column * 4, sums[column], counts[column]);
             }
@@ -6250,39 +6250,46 @@ fn box_blur_columns_band(
     // the columns. Splitting the write from the slide reads and writes the same
     // row slice twice, which measured 6.62 ms at 1080p radius 8 against 1.72 ms
     // when fused — the passes are cheap, the second traversal is not.
-    for row in 0..radius {
-        let line: &mut [u8] = &mut *destination[row];
+    for (row, line) in destination.iter_mut().take(radius).enumerate() {
+        let line: &mut [u8] = line;
         let entering = (row + radius + 1) * width + first_column;
-        for column in 0..columns {
-            write_average(line, column * 4, sums[column], counts[column]);
-            add_pixel(source, (entering + column) * 4, &mut sums[column]);
-            counts[column] += 1;
+        for (column, (sum, count)) in sums.iter_mut().zip(counts.iter_mut()).enumerate() {
+            write_average(line, column * 4, *sum, *count);
+            add_pixel(source, (entering + column) * 4, sum);
+            *count += 1;
         }
     }
     let interior_end = height - radius - 1;
-    for row in radius..interior_end {
-        let line: &mut [u8] = &mut *destination[row];
-        let leaving = (row - radius) * width + first_column;
-        let entering = (row + radius + 1) * width + first_column;
-        for column in 0..columns {
-            write_average(line, column * 4, sums[column], full);
-            subtract_pixel(source, (leaving + column) * 4, &mut sums[column]);
-            add_pixel(source, (entering + column) * 4, &mut sums[column]);
+    {
+        let interior = &mut destination[radius..interior_end];
+        for (index, line) in interior.iter_mut().enumerate() {
+            let row = radius + index;
+            let line: &mut [u8] = line;
+            let leaving = (row - radius) * width + first_column;
+            let entering = (row + radius + 1) * width + first_column;
+            for (column, sum) in sums.iter_mut().enumerate() {
+                write_average(line, column * 4, *sum, full);
+                subtract_pixel(source, (leaving + column) * 4, sum);
+                add_pixel(source, (entering + column) * 4, sum);
+            }
         }
     }
-    let line: &mut [u8] = &mut *destination[interior_end];
-    let leaving = (interior_end - radius) * width + first_column;
-    for column in 0..columns {
-        write_average(line, column * 4, sums[column], full);
-        subtract_pixel(source, (leaving + column) * 4, &mut sums[column]);
+    {
+        let line: &mut [u8] = &mut *destination[interior_end];
+        let leaving = (interior_end - radius) * width + first_column;
+        for (column, sum) in sums.iter_mut().enumerate() {
+            write_average(line, column * 4, *sum, full);
+            subtract_pixel(source, (leaving + column) * 4, sum);
+        }
     }
-    for row in interior_end + 1..height {
-        let line: &mut [u8] = &mut *destination[row];
+    for (index, line) in destination[interior_end + 1..].iter_mut().enumerate() {
+        let row = interior_end + 1 + index;
+        let line: &mut [u8] = line;
         let leaving = (row - radius) * width + first_column;
-        for column in 0..columns {
-            counts[column] -= 1;
-            write_average(line, column * 4, sums[column], counts[column]);
-            subtract_pixel(source, (leaving + column) * 4, &mut sums[column]);
+        for (column, (sum, count)) in sums.iter_mut().zip(counts.iter_mut()).enumerate() {
+            *count -= 1;
+            write_average(line, column * 4, *sum, *count);
+            subtract_pixel(source, (leaving + column) * 4, sum);
         }
     }
     Ok(())
@@ -7095,15 +7102,8 @@ mod tests {
                     "radius {radius} with {bands} row bands disagreed with one band"
                 );
                 let mut columns = vec![0_u8; source.len()];
-                box_blur_columns_with_bands(
-                    &source,
-                    &mut columns,
-                    width,
-                    height,
-                    radius,
-                    bands,
-                )
-                .expect("banded columns blur");
+                box_blur_columns_with_bands(&source, &mut columns, width, height, radius, bands)
+                    .expect("banded columns blur");
                 assert_eq!(
                     columns, expected_columns,
                     "radius {radius} with {bands} column bands disagreed with one band"

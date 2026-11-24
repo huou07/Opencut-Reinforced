@@ -626,9 +626,7 @@ fn apply_visual_settings(
             other => {
                 return Err(ProjectBridgeError {
                     code: "INVALID_MASK_SHAPE".to_owned(),
-                    message: format!(
-                        "unknown mask shape code {other}: expected 0 (none), 1 or 2"
-                    ),
+                    message: format!("unknown mask shape code {other}: expected 0 (none), 1 or 2"),
                 });
             }
         };
@@ -713,16 +711,17 @@ fn apply_visual_settings(
         if name.is_empty() || name == "none" {
             visual.lut = None;
         } else {
-            let library =
-                match project_path {
-                    Some(path) => or_core::LutLibrary::beside_project(&path),
-                    None => return Err(ProjectBridgeError {
+            let library = match project_path {
+                Some(path) => or_core::LutLibrary::beside_project(path),
+                None => {
+                    return Err(ProjectBridgeError {
                         code: "LUT_STORAGE".to_owned(),
                         message:
                             "this project has no file on disk, so it has no lut folder to read"
                                 .to_owned(),
-                    }),
-                };
+                    });
+                }
+            };
             if let Err(error) = library.load(name) {
                 return Err(ProjectBridgeError {
                     code: error.code().to_owned(),
@@ -753,8 +752,7 @@ fn apply_visual_settings(
             smoothness_basis_points: settings.key_smoothness_basis_points,
             spill_basis_points: settings.key_spill_basis_points,
         };
-        visual.chroma_key =
-            (settings.chroma_key_present && !key.removes_nothing()).then_some(key);
+        visual.chroma_key = (settings.chroma_key_present && !key.removes_nothing()).then_some(key);
     }
     visual.effects = match crate::api::project::stack_from_view(settings) {
         Some(stack) => stack,
@@ -768,44 +766,31 @@ fn apply_visual_settings(
         if mask != 0 {
             return Err(ProjectBridgeError {
                 code: "INVALID_EFFECT_BYPASS".to_owned(),
-                message: "The effect bypass names an effect this clip does not carry."
-                    .to_owned(),
+                message: "The effect bypass names an effect this clip does not carry.".to_owned(),
             });
         }
         visual.bypassed = settings.effect_bypassed_mask;
     }
     if settings.update_transition_in {
-        visual.transition_in = match transition_from_view(
+        visual.transition_in = transition_from_view(
             settings.transition_in_kind,
             settings.transition_in_duration,
             settings.transition_in_easing,
-        ) {
-            Ok(transition) => transition,
-            Err(error) => return Err(error),
-        };
+        )?;
     }
     if settings.update_transition_out {
-        visual.transition_out = match transition_from_view(
+        visual.transition_out = transition_from_view(
             settings.transition_out_kind,
             settings.transition_out_duration,
             settings.transition_out_easing,
-        ) {
-            Ok(transition) => transition,
-            Err(error) => return Err(error),
-        };
+        )?;
     }
     // One command carries both halves of a video clip's settings, so a
     // change that touches picture and sound is still one undo step. A view
     // without audio leaves the clip's sound untouched.
     if let Some(audio) = settings.audio.as_ref() {
-        let fade_in = match time_from_view(audio.fade_in) {
-            Ok(time) => time,
-            Err(error) => return Err(error),
-        };
-        let fade_out = match time_from_view(audio.fade_out) {
-            Ok(time) => time,
-            Err(error) => return Err(error),
-        };
+        let fade_in = time_from_view(audio.fade_in)?;
+        let fade_out = time_from_view(audio.fade_out)?;
         visual.audio = AudioSettings {
             gain_millidecibels: audio.gain_millidecibels,
             pan_basis_points: audio.pan_basis_points,
@@ -1067,20 +1052,14 @@ mod visual_write_tests {
                 2 => EffectReference::Contrast {
                     amount_milli: 1_250,
                 },
-                3 => EffectReference::Saturation {
-                    amount_milli: 750,
-                },
+                3 => EffectReference::Saturation { amount_milli: 750 },
                 4 => EffectReference::GaussianBlur {
                     radius_milli: 4_000,
                 },
                 5 => EffectReference::Exposure { stops_milli: 500 },
-                6 => EffectReference::Temperature {
-                    amount_milli: 300,
-                },
+                6 => EffectReference::Temperature { amount_milli: 300 },
                 7 => EffectReference::Tint { amount_milli: 300 },
-                8 => EffectReference::Vibrance {
-                    amount_milli: 400,
-                },
+                8 => EffectReference::Vibrance { amount_milli: 400 },
                 9 => EffectReference::Vignette {
                     amount_milli: 1_200,
                 },
@@ -1131,8 +1110,10 @@ mod visual_write_tests {
             // travels with that effect's own value; only the flag is added. A
             // view built from an empty clip would carry zeroes and the append
             // would build nothing, which is a different question.
-            let mut stated = VisualSettings::default();
-            stated.effects = vec![wanted];
+            let stated = VisualSettings {
+                effects: vec![wanted],
+                ..VisualSettings::default()
+            };
             let mut view = visual_settings_view(&stated);
             view.update_brightness = matches!(wanted, EffectReference::Brightness { .. });
             view.update_contrast = matches!(wanted, EffectReference::Contrast { .. });
@@ -1151,7 +1132,8 @@ mod visual_write_tests {
             view.update_zoom_blur = matches!(wanted, EffectReference::ZoomBlur { .. });
             view.update_glow = matches!(wanted, EffectReference::Glow { .. });
             view.update_grain = matches!(wanted, EffectReference::Grain { .. });
-            view.update_shadow_highlight = matches!(wanted, EffectReference::ShadowHighlight { .. });
+            view.update_shadow_highlight =
+                matches!(wanted, EffectReference::ShadowHighlight { .. });
             view.update_clarity = matches!(wanted, EffectReference::Clarity { .. });
             view.update_pixelate = matches!(wanted, EffectReference::Pixelate { .. });
             let mut visual = VisualSettings::default();
@@ -1186,7 +1168,9 @@ mod visual_write_tests {
                 },
             ),
             (
-                EffectReference::GaussianBlur { radius_milli: 2_000 },
+                EffectReference::GaussianBlur {
+                    radius_milli: 2_000,
+                },
                 EffectReference::GaussianBlur {
                     radius_milli: 4_000,
                 },

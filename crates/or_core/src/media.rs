@@ -310,10 +310,7 @@ impl MediaItem {
     /// Refuses an id this build does not ship, and one whose catalogue entry has no
     /// file: a template is a recipe the editor applies, so linking it to imported
     /// bytes would credit a file nobody produced.
-    pub fn with_asset_id(
-        mut self,
-        asset_id: &str,
-    ) -> Result<Self, MediaMetadataValidationError> {
+    pub fn with_asset_id(mut self, asset_id: &str) -> Result<Self, MediaMetadataValidationError> {
         self.asset_id = Some(asset_id.to_owned());
         self.validate()?;
         Ok(self)

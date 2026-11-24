@@ -2811,7 +2811,9 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            base.clone().with_asset_id("or-sfx-nonexistent").unwrap_err(),
+            base.clone()
+                .with_asset_id("or-sfx-nonexistent")
+                .unwrap_err(),
             crate::MediaMetadataValidationError::UnknownAsset
         );
         assert_eq!(

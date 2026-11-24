@@ -219,8 +219,7 @@ fn render_samples(spec: &SfxSpec, sample_rate: u32) -> Vec<f64> {
             }
             SfxShape::Whoosh => {
                 let cutoff = 300.0 + 5_200.0 * (std::f64::consts::PI * progress).sin();
-                let alpha =
-                    (cutoff / (cutoff + rate / std::f64::consts::TAU)).clamp(0.0, 1.0);
+                let alpha = (cutoff / (cutoff + rate / std::f64::consts::TAU)).clamp(0.0, 1.0);
                 low_pass += alpha * (noise.next() - low_pass);
                 let envelope = (std::f64::consts::PI * progress).sin();
                 low_pass * envelope * envelope * 1.15
@@ -276,7 +275,11 @@ fn decay(progress: f64, curve: f64) -> f64 {
 
 /// Linear attack over [seconds] from the start of the sound.
 fn fade_in(t: f64, seconds: f64) -> f64 {
-    if seconds <= 0.0 { 1.0 } else { (t / seconds).min(1.0) }
+    if seconds <= 0.0 {
+        1.0
+    } else {
+        (t / seconds).min(1.0)
+    }
 }
 
 /// xorshift32: small, deterministic and good enough for a noise burst.
@@ -290,9 +293,9 @@ impl Noise {
     }
 
     fn next(&mut self) -> f64 {
-        self.state ^= (self.state << 13) & 0xFFFF_FFFF;
+        self.state ^= self.state << 13;
         self.state ^= self.state >> 17;
-        self.state ^= (self.state << 5) & 0xFFFF_FFFF;
+        self.state ^= self.state << 5;
         self.state &= 0xFFFF_FFFF;
         (self.state as f64 / 0x7FFF_FFFFu32 as f64) - 1.0
     }
@@ -419,7 +422,8 @@ mod tests {
             assert_eq!(&bytes[8..12], b"WAVE", "{} is not a WAVE file", spec.id);
             assert_eq!(&bytes[12..16], b"fmt ", "{} has no fmt chunk", spec.id);
             assert_eq!(&bytes[36..40], b"data", "{} has no data chunk", spec.id);
-            let declared = u32::from_le_bytes(bytes[40..44].try_into().expect("four bytes")) as usize;
+            let declared =
+                u32::from_le_bytes(bytes[40..44].try_into().expect("four bytes")) as usize;
             assert_eq!(
                 declared,
                 bytes.len() - 44,
@@ -441,8 +445,9 @@ mod tests {
             let bytes = render_wav(spec);
             let mut peak: u16 = 0;
             let mut loud = 0usize;
-            for pair in bytes[44..].chunks_exact(2) {
-                let sample = i16::from_le_bytes([pair[0], pair[1]]);
+            let (pairs, _trailing) = bytes[44..].as_chunks::<2>();
+            for pair in pairs {
+                let sample = i16::from_le_bytes(*pair);
                 peak = peak.max(sample.unsigned_abs());
                 if sample.unsigned_abs() > 1_000 {
                     loud += 1;

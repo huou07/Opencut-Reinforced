@@ -253,7 +253,11 @@ fn media_relink_keeps_the_catalogue_credit_a_new_path_does_not_mention() {
         "00000000-0000-4000-8000-000000000001",
         "file:///media/library-sounds/or-sfx-tick.wav",
     );
-    assert_eq!(moved.asset_id(), None, "a relink states a path, not a credit");
+    assert_eq!(
+        moved.asset_id(),
+        None,
+        "a relink states a path, not a credit"
+    );
     session
         .execute_command(media_add(catalogued.clone(), 0))
         .unwrap();
@@ -299,9 +303,7 @@ fn a_relink_that_states_an_asset_id_is_not_overruled_by_the_old_one() {
     )
     .with_asset_id("or-sfx-chime")
     .unwrap();
-    session
-        .execute_command(media_add(catalogued, 0))
-        .unwrap();
+    session.execute_command(media_add(catalogued, 0)).unwrap();
     session.execute_command(media_relink(different, 1)).unwrap();
     assert_eq!(
         session.project().media_items()[0].asset_id(),
