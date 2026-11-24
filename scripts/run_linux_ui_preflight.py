@@ -443,6 +443,112 @@ def pinned_cargo_config(cargo_home: Path, ffmpeg_prefix: Path, codec_prefix: Pat
             config.write_bytes(previous)
 
 
+def media_runtime_prefix(environment: dict[str, str]) -> Path | None:
+    """Find the FFmpeg install whose shared libraries the bridge links.
+
+    A debug bundle's `libor_app_bridge.so` carries `NEEDED libavutil.so.60` and a
+    `$ORIGIN` runpath, so it resolves those libraries only from its own `lib/`
+    directory. `flutter test -d linux` reinstalls the bundle on every build, which
+    wipes whatever the previous build staged, so without a staged runtime the
+    bridge cannot load at all and the journey dies inside `setUpAll` with
+    `libavutil.so.60: cannot open shared object file`. That is a host state, not a
+    source defect, and the lane must be able to find the prefix itself instead of
+    asking every caller to export `LD_LIBRARY_PATH`.
+    """
+    for name in ("OR_PREFLIGHT_FFMPEG_PREFIX", "OR_LANE_FFMPEG_PREFIX",
+                 "FFMPEG_DIR", "FFMPEG_INSTALL_PREFIX"):
+        value = environment.get(name)
+        if value:
+            candidate = Path(value)
+            if media_runtime_is_complete(candidate):
+                return candidate
+    cargo_home = Path(environment.get("CARGO_HOME")
+                      or (Path(environment.get("HOME", str(Path.home()))) / ".cargo"))
+    config = cargo_home / "config.toml"
+    if not config.is_file():
+        return None
+    try:
+        parsed = tomllib.loads(config.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    declared = parsed.get("env", {}).get("FFMPEG_DIR")
+    if isinstance(declared, dict):
+        declared = declared.get("value")
+    if isinstance(declared, str) and media_runtime_is_complete(Path(declared)):
+        return Path(declared)
+    # The pinned prefix also appears as `-L native=<prefix>/lib` in rustflags,
+    # which is the entry that decides the link order; read it as the fallback so a
+    # config without the env table still resolves.
+    flags = parsed.get("build", {}).get("rustflags")
+    if isinstance(flags, list):
+        for index, flag in enumerate(flags):
+            if flag == "-L" and index + 1 < len(flags):
+                search = str(flags[index + 1])
+                if search.startswith("native="):
+                    candidate = Path(search[len("native="):])
+                    prefix = candidate.parent if candidate.name == "lib" else candidate
+                    if media_runtime_is_complete(prefix):
+                        return prefix
+    return None
+
+
+def media_runtime_is_complete(prefix: Path) -> bool:
+    return all(path.is_file() for path in (
+        prefix / "lib" / "libavutil.so.60",
+        prefix / "bin" / "ffmpeg",
+        prefix / "bin" / "ffprobe",
+    ))
+
+
+def stage_media_runtime(prefix: Path, destination: Path) -> Path:
+    """Copy the prefix into the shape `apps/or_app/linux/CMakeLists.txt` installs.
+
+    The CMake step refuses a staging directory whose `ffmpeg`, `ffprobe` or
+    `libavutil.so.60` is missing, and installs `lib/` beside the bridge plus the
+    two helpers into the prefix. Copying rather than pointing at the prefix keeps
+    the lane from mutating a shared install.
+    """
+    libraries = destination / "lib"
+    libraries.mkdir(parents=True, exist_ok=True)
+    for pattern in ("libav*.so*", "libsw*.so*"):
+        for source in sorted((prefix / "lib").glob(pattern)):
+            target = libraries / source.name
+            if target.exists() or target.is_symlink():
+                target.unlink()
+            if source.is_symlink():
+                # Keep the soname chain intact and relative: `libavutil.so.60`
+                # points at `libavutil.so.60.26.103`, and the real file is copied
+                # by this same loop, so an absolute link into the source prefix
+                # would only make the staging directory non-portable.
+                target.symlink_to(os.readlink(source))
+            else:
+                shutil.copy2(source, target)
+    for helper in ("ffmpeg", "ffprobe"):
+        target = destination / helper
+        shutil.copy2(prefix / "bin" / helper, target)
+        target.chmod(0o755)
+        # The helpers are installed into the bundle root beside `lib/`, and the
+        # prefix's own binaries carry no rpath, so they would fail to start in the
+        # installed layout. `$ORIGIN/lib` is the runpath the bundle's `or_app`
+        # already uses. patchelf is not in REQUIRED_TOOLS, so a host without it
+        # keeps the helper as it is rather than failing the journey.
+        patchelf = shutil.which("patchelf")
+        if patchelf is not None:
+            patched = subprocess.run([patchelf, "--set-rpath", "$ORIGIN/lib", str(target)],
+                                     capture_output=True, text=True)
+            if patched.returncode != 0:
+                raise RuntimeError(
+                    f"BLOCKED: could not set the runtime path on {target}: "
+                    f"{patched.stderr.strip()}")
+    # The CMake step fails the build on a missing file, so fail here where the
+    # message can still name the prefix instead of a CMake FATAL_ERROR.
+    for required in (destination / "ffmpeg", destination / "ffprobe",
+                     libraries / "libavutil.so.60"):
+        if not required.exists():
+            raise RuntimeError(f"BLOCKED: the staged media runtime is missing {required}")
+    return destination
+
+
 def parse_exec_arguments(
     argv: list[str],
 ) -> tuple[list[str], Path | None, Path | None, Path | None]:
@@ -572,6 +678,13 @@ def plan_lines() -> tuple[list[str], list[str], list[list[str]]]:
          "flutter", "--no-version-check", "test", "--no-pub", "-d", "linux",
          "integration_test/linux_editor_preflight_test.dart"],
     ]
+    media_prefix = media_runtime_prefix(environment)
+    if media_prefix is None:
+        lines.append("media runtime: NOT FOUND (set OR_PREFLIGHT_FFMPEG_PREFIX)")
+        blocked.append("no FFmpeg install prefix with lib/libavutil.so.60 and bin/ffmpeg")
+    else:
+        lines.append(f"media runtime: stage {media_prefix} into "
+                     f"{artifact_directory() / 'media-runtime'}")
     lines.append(f"lock: /tmp/aeh-native-ui-{os.getuid()}.lock (exclusive for the duration)")
     lines.append(f"budgets: pub get {PUB_GET_BUDGET_SECONDS}s, native journey {NATIVE_BUDGET_SECONDS}s, "
                  f"stop below {2 * GIB} bytes available RAM")
@@ -689,6 +802,19 @@ def main(argv: list[str] | None = None) -> int:
              "integration_test/linux_editor_preflight_test.dart"],
         ]
         budgets = [PUB_GET_BUDGET_SECONDS, NATIVE_BUDGET_SECONDS]
+        # Name each stage explicitly: the recorded label is read by whoever opens
+        # run.json, and deriving it from argv position put `-screen 0 1440x900x24`
+        # in the evidence where `flutter` belonged.
+        stages = ["pub get", "native journey"]
+        # Stage the linked FFmpeg libraries before the first build. `flutter test
+        # -d linux` reinstalls the bundle on every build, so a directory the lane
+        # exports here is re-copied by CMake each time the bundle is recreated;
+        # without it the bridge has `NEEDED libavutil.so.60` and nothing beside it.
+        media_prefix = media_runtime_prefix(env)
+        staged = None
+        if media_prefix is not None:
+            staged = stage_media_runtime(media_prefix, artifacts / "media-runtime")
+            env["OR_PACKAGED_MEDIA_RUNTIME_DIRECTORY"] = str(staged)
         started = time.monotonic()
         minimum = available_memory()
         result = None
@@ -699,12 +825,12 @@ def main(argv: list[str] | None = None) -> int:
             for name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"):
                 env[name] = str(Path(config) / name)
             with linux_toolchain_target(manifest, host_target, backup=backup):
-                for command, budget in zip(commands, budgets):
+                for command, budget, stage in zip(commands, budgets, stages):
                     code, failed_reason, elapsed, window_minimum = supervise(
                         command, budget, env)
                     minimum = min(minimum, window_minimum)
                     timings.append({
-                        "command": command[0] if command[0] != "xvfb-run" else command[3],
+                        "stage": stage,
                         "budget_seconds": budget,
                         "elapsed_seconds": elapsed,
                     })
@@ -724,12 +850,23 @@ def main(argv: list[str] | None = None) -> int:
                        f"{PUB_GET_BUDGET_SECONDS}s dependency resolution then "
                        f"{NATIVE_BUDGET_SECONDS}s for the native journey; "
                        f"stop below 2 GiB available RAM; refuse a dirty tree"),
+            "media_runtime": (str(staged) if staged is not None
+                              else "not staged: no prefix discovered"),
             "toolchain_backup": str(backup),
             "limitations": "Linux debug app; fixture picker; system media libraries; no installed package, OS picker or cross-platform acceptance",
         }
         (artifacts / "run.json").write_text(json.dumps(evidence, indent=2) + "\n")
         if reason:
             print(reason, flush=True)
+        if result not in (0, None) and staged is None:
+            # A loader failure and an unstageable prefix are the same report: the
+            # border between them is host state, so name the command that settles
+            # it instead of leaving a bare `All tests failed`.
+            print(
+                "the bundle links FFmpeg 8 shared libraries and no install prefix "
+                "with lib/libavutil.so.60 plus bin/ffmpeg was found; set "
+                "OR_PREFLIGHT_FFMPEG_PREFIX or pin one in $CARGO_HOME/config.toml",
+                flush=True)
         return result if result is not None else 1
 
 
