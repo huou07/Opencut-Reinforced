@@ -120,14 +120,26 @@ default easing, and there is no reason for a two-point curve to say otherwise.
 The decimals are the point — a press at x = 30 of 240 over 6 seconds is 0.75 s
 exactly, and the file says `3/4`, not `0.750`.
 
+The same scenario, same commit, on the other two hosts:
+
+```
+macOS 27.2, MacBook Air M5 (Metal), report apps/or_app/build/ui-harness/report.json
+RESULT: OR_UI=PASS   (step 25 key 972.8 ms, 26 "Saved" 0.9 ms, 28-34 all ok)
+
+Windows 11 26300, Core 5 120U (Intel Graphics), report C:\Users\hp\ui-ev-automation\report.json
+RESULT: OR_UI=PASS   (step 16 drag 717.6 ms, 18 drag 765.2 ms, 20 "2 pts" 4.0 ms,
+                      22 apply 1652.4 ms, 26 "Saved" 1.0 ms, 28-34 all ok)
+```
+
+The pointer-to-file round trip is therefore the same on all three systems, including
+the rationals: each run asserts `3/4 → 0` and `21/4 → -6000` against the file it saved.
+
 ## Scope of the claim
 
-This makes the row VERIFIED_BEHAVIORAL on Linux. The scenario is registered for
-`["macos", "linux", "windows"]`; the run recorded here is the Debian one, and the
-other two hosts are not claimed by this page. What is NOT built, and is said so in
-the row rather than implied: automation is **clip-scope only** — there is no track
-automation, no master automation, and no curve on a bus. The graph also edits gain
-and pan only, which is what `AudioSettings` carries.
+This makes the row VERIFIED_BEHAVIORAL on Debian, macOS and Windows. What is NOT
+built, and is said so in the row rather than implied: automation is **clip-scope
+only** — there is no track automation, no master automation, and no curve on a bus.
+The graph also edits gain and pan only, which is what `AudioSettings` carries.
 
 ## The transferable part
 
