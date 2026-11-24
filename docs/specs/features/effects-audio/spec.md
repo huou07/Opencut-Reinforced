@@ -1,7 +1,7 @@
 # Specification — Visual settings, effects, colour and audio controls
 
 Status: READY
-Last reviewed: 2026-11-17
+Last reviewed: 2026-11-24
 
 Scope: per-clip visual parameters (transform, crop, opacity, animation), the
 closed effect and transition set, the colour assumptions shared by preview and
@@ -141,6 +141,17 @@ CLI without a second code path.
   must refuse it, exactly as they must refuse a blended layer. Bezier paths,
   matte tracking and keyframed masks are separate work items, not variants of
   this one.
+- **R3b.1** The mask is reachable from the picture as well as from the
+  inspector. The viewer draws the shape where the compositor will cut it — over
+  the clip's transformed box, so it follows a moved, scaled and rotated picture
+  — and dragging it moves the centre, dragging a corner resizes it about that
+  centre, and a handle above the top edge turns it. The pointer is converted
+  back into layer coordinates through the same affine that drew the shape, so
+  one gesture is one command, and every write states `updateMask`: the viewer
+  never displayed a mask, so a value that left the flag false would be a command
+  the bridge correctly refuses. Placing the mask is a MODE, not a preference: it
+  is cleared whenever the selection changes, and it is refused rather than armed
+  and inert when the selected clip has no mask.
 - **R3c** A clip may name a colour that becomes transparent: `ChromaKey { red,
   green, blue, similarity_basis_points, smoothness_basis_points,
   spill_basis_points }`, carried as `VisualSettings::chroma_key`. The matte is
@@ -745,6 +756,15 @@ CLI without a second code path.
   rotation turns the shape's edges; and the default mask changes no pixel. The
   exported file carries the same picture as the viewer, because both read the
   one compositor.
+- **AC17b** The mask can be placed on the picture and the value that leaves the
+  viewer is the value the compositor already draws: the drawn shape's corners
+  ARE the shader's region under the same rotation, because both derive them from
+  the one `Mask` in layer space rather than each computing a rectangle; a drag
+  on the shape writes only mask fields (a clip at x 300 scale 800 still reads x
+  300 scale 800 afterwards) and states `updateMask`; a drag that never moved
+  commits nothing, so selecting a clip cannot become an undo entry; a disabled
+  overlay ignores the pointer. `apps/or_app/test/viewer_mask_overlay_test.dart`
+  names the geometry, the write and four gestures.
 - **AC18** A masked layer never takes a path that returns the source frame
   untouched, and the identity mask does not cost the fast path.
 - **AC19** A chroma key removes its colour and keeps everything else: the keyed
@@ -973,6 +993,7 @@ CLI without a second code path.
 | AC22 | `crates/or_core/src/colour_wheels.rs` (eleven lanes: neutral changes nothing, the weights sum to one everywhere, black belongs to the shadows and white to the highlights, a highlight wheel cannot move a black pixel, a shadow wheel cannot move a white pixel, amber lifts red and green and lowers blue, magenta lifts red and blue and lowers green, both axes at full travel are a hue shift, the luma slider is shared by three channels, an axis past full travel is refused, a setting round-trips and a sparse setting reads as neutral); `crates/or_render/tests/colour_wheels.rs` (eight lanes on real pixels: neutral is byte-identical, the highlight wheel leaves black alone, the shadow wheel leaves white alone, the midtone wheel moves the middle and hardly the ends, the luma slider brightens only its zone and cannot wrap past 255, no pixel holds colour above its alpha, a transparent pixel gains no colour, the same setting draws the same frame); `crates/or_app_bridge/src/preview.rs::a_wheel_graded_layer_never_takes_the_direct_path` (proven red by deleting the shortcut clause: `a graded clip would skip the processor and draw the source`); `scripts/ui_scenarios/colour-wheels.json` (a pointer gesture on the highlight pad, then the saved project holds `wheels.highlights.blue_amber = 5000` while the shadow wheel stays 0; proven red by stashing the bridge write path) | unit, golden, journey |
 | AC21 | `crates/or_render/tests/effect_golden_frames.rs` (seven lanes, one per claim: `::exposure_is_a_multiplier_and_saturates_instead_of_wrapping`, `::temperature_warms_toward_amber_and_tint_toward_magenta`, `::vibrance_moves_a_muted_colour_more_than_an_already_vivid_one`, `::a_vignette_leaves_the_centre_alone_and_darkens_every_corner`, `::posterize_keeps_both_ends_of_the_scale`, `::a_hue_rotation_leaves_grey_grey_and_returns_red_after_a_full_turn`, `::sharpen_keeps_a_flat_area_flat_and_lifts_an_edge`); `scripts/ui_scenarios/colour-grading.json` (five effects reach the saved project through the inspector); an export measured with `--exposure 1000` (40 → 80) and `--vignette 4000` (centre 80, corner 0) | unit, integration, journey |
 | AC17 | `crates/or_render/tests/masks.rs` (six lanes on real pixels: `::a_default_mask_hides_nothing`, `::a_rectangle_half_hides_the_other_half`, `::an_ellipse_is_round`, `::an_inverted_mask_cuts_a_hole`, `::a_feather_makes_the_edge_a_gradient`, `::a_rotated_rectangle_turns_its_edges`); `scripts/ui_scenarios/mask-shape.json` | integration + journey |
+| AC17b | `apps/or_app/test/viewer_mask_overlay_test.dart`: the `maskMap` group (identity maps layer space onto the frame; a 500/1000 clip maps (0,0) to (160,90); v runs down so a mask near the top stays near the top; `unmap` inverts `point` under a scaled, moved and rotated clip), the `maskShapeUv` group (a full-layer mask covers 0..1, a half-width one spans half, a quarter turn swaps the long axis, a layer rotation turns the corners with the picture), the `withMask` group (writes the mask and states `updateMask`, and keeps the blend, key, grade, curve and LUT), and the `ViewerMaskOverlay gestures` group (`a drag on the shape commits exactly once`, `the mask leaves the transform overlay alone`, `a corner handle resizes instead of moving`, `a click with no movement commits nothing`, `a disabled overlay ignores the pointer`); `apps/or_app/test/viewer_transform_overlay_test.dart::a click with no movement commits nothing` holds the same rule on the transform box | widget |
 | AC18 | `crates/or_app_bridge/src/preview.rs::a_masked_layer_never_takes_the_direct_path` | unit |
 | AC13 | `crates/or_app_bridge/src/preview.rs::a_reversed_video_clip_drops_its_own_soundtrack_from_the_program` (a clip with sound loses it when reversed and gets it back when played forwards), `::a_reversed_audio_clip_is_silent`, `::undoing_a_reverse_restores_the_soundtrack`; `apps/or_app/test/widget_test.dart::reversing a clip with sound asks before it silences it` (dialog present, `reversedCalls` still 0 before it, cancel leaves the switch off), `::a clip with no sound reverses without asking`; `scripts/ui_scenarios/reverse-audio.json` | unit + widget + journey |
 
@@ -983,9 +1004,13 @@ closed on 2026-11-14 by
 
 ## Non-goals and rejected alternatives
 
-- Effect-parameter keyframes, effect stacks beyond the closed set, masks,
-  adjustment layers, HDR, hardware-accelerated effects, spectral denoising and
-  per-stream selection are out of scope.
+- Effect-parameter keyframes, effect stacks beyond the closed set, HDR,
+  hardware-accelerated effects, spectral denoising and per-stream selection are
+  out of scope. Masks and adjustment layers used to be listed here and are not
+  any more: both ship, and a non-goal that a shipped feature contradicts is a
+  document disagreeing with the product. **Keyframed masks** stay out of scope
+  for the reason R3b gives — they are a separate work item, not a parameter of
+  this one.
 - A graph editor for effect parameters was deferred; the closed set has no
   continuous parameter surface to graph yet.
 - Storing a preset name instead of keyframes was rejected: the project stores

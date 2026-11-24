@@ -210,6 +210,21 @@ void main() {
       expect(commits.single.yMilliCanvas, 0);
     });
 
+    testWidgets('a click with no movement commits nothing', (tester) async {
+      // `DragStartBehavior.down` opens the pan at pointer-down so a drag loses
+      // no travel, which also means a plain click passes through the begin and
+      // finish handlers. Committing there pushed a command that changed nothing
+      // and left an undo entry behind for selecting a clip.
+      final commits = await mount(tester);
+      await tester.tapAt(
+        tester.getCenter(
+          find.byKey(const ValueKey('viewer-transform-overlay')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(commits, isEmpty, reason: 'a click is not a transform edit');
+    });
+
     testWidgets('a drag that ends near the centre snaps to it', (tester) async {
       final commits = await mount(tester);
       final centre = tester.getCenter(

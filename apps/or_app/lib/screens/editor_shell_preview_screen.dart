@@ -469,6 +469,12 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   bool _showInspectorPreference = false;
   bool _simpleMode = true;
   bool _showGuides = false;
+
+  /// Whether the viewer is placing the selected clip's mask rather than moving
+  /// the clip. A tool, not a preference: it is cleared whenever the selection
+  /// changes, because a viewer that reopened in mask mode would refuse to move
+  /// the next clip and say nothing about why.
+  bool _maskEditing = false;
   bool _tipsDismissed = false;
   bool _inspectorRevealed = false;
   bool _assistantReady = false;
@@ -1098,6 +1104,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       _selectedTrackId = trackId;
       _selectedClipId = clipId;
       _selectedTrackKind = kind;
+      // A different clip is not the one whose mask was being placed. Leaving
+      // the mode armed would hide the transform box on a clip with no mask and
+      // look like the viewer had stopped working.
+      _maskEditing = false;
     });
     _syncAssistantContext();
     unawaited(_refreshSelectedVisualSettings());
@@ -1392,6 +1402,16 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     ),
   );
 
+  /// The viewer header and `Shift+M` both flip mask placement.
+  ///
+  /// It is refused, rather than armed and inert, when the selected clip has no
+  /// mask: the buttons that place a shape would have nothing to move, and an
+  /// armed tool that does nothing reads as a broken viewer.
+  void toggleMaskEditing() {
+    if (_selectedVisualSettings?.mask == null) return;
+    setState(() => _maskEditing = !_maskEditing);
+  }
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
@@ -1554,6 +1574,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                       (current) => current.copyWith(showGuides: value),
                     ),
                   ),
+                  maskEditing: _maskEditing,
+                  onMaskEditingChanged: (value) =>
+                      setState(() => _maskEditing = value),
                   hasTimelineContent: widget.timelineClipPages.values.any(
                     (page) => page.totalCount > 0,
                   ),
@@ -1752,6 +1775,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 (current) => current.copyWith(showGuides: value),
               ),
             ),
+            maskEditing: _maskEditing,
+            onMaskEditingChanged: (value) =>
+                setState(() => _maskEditing = value),
           ),
         ),
         Expanded(

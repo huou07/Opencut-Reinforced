@@ -13441,8 +13441,9 @@ class _FakeProjectGateway implements ProjectGateway {
   Future<List<ProjectTranscriptionModel>> transcriptionModels(
     ProjectSessionHandle session,
   ) async {
-    if (transcriptionCatalog.isEmpty)
+    if (transcriptionCatalog.isEmpty) {
       return [await transcriptionModel(session)];
+    }
     if (transcriptionCatalog.length == 1) return transcriptionCatalog.first;
     return transcriptionCatalog.removeAt(0);
   }

@@ -59,6 +59,14 @@ class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
   bool _snappedX = false;
   bool _snappedY = false;
 
+  /// Whether the pointer actually moved the box.
+  ///
+  /// `DragStartBehavior.down` starts the pan at pointer-down so a drag loses no
+  /// travel, which also means a click reaches `_begin` and `_finish` without a
+  /// single update. Committing there would push a command that changes nothing
+  /// and leave an undo entry for selecting a clip.
+  bool _edited = false;
+
   ProjectTimelineVisualSettings get _current => _draft ?? widget.settings;
 
   @override
@@ -221,6 +229,7 @@ class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
       _dragStart = global;
       _dragStartSettings = widget.settings;
       _draft = widget.settings;
+      _edited = false;
       _snappedX = false;
       _snappedY = false;
       final box = transformBox(_displaySize(), widget.settings);
@@ -323,17 +332,21 @@ class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
   }
 
   void _publish(ProjectTimelineVisualSettings next) {
-    setState(() => _draft = next);
+    setState(() {
+      _draft = next;
+      _edited = true;
+    });
     widget.onPreview?.call(next);
   }
 
   void _finish() {
-    final committed = _draft;
+    final committed = _edited ? _draft : null;
     setState(() {
       _drag = null;
       _draft = null;
       _dragStart = null;
       _dragStartSettings = null;
+      _edited = false;
       _snappedX = false;
       _snappedY = false;
     });

@@ -261,6 +261,8 @@ const Map<ShortcutActivator, Intent> _editingShortcuts = {
   // Guides are a viewing aid, so the shortcut sits with the other editing
   // verbs and stays out of text fields: `G` types a letter in a title field.
   SingleActivator(LogicalKeyboardKey.keyG): ToggleGuidesIntent(),
+  // `M` already adds a marker, so placing the mask takes the modified form.
+  SingleActivator(LogicalKeyboardKey.keyM, shift: true): MaskEditingIntent(),
   // `?` is Shift+/ on every desktop layout: the logical key stays slash and
   // the character is what turns into `?`, so the binding is slash plus shift —
   // binding `question` would never fire on a real keyboard. The command form is
@@ -1135,6 +1137,14 @@ class _AppShellState extends State<AppShell> {
                 onInvoke: (_) {
                   if (editor && !_textInputFocused) {
                     _editorKey.currentState?.toggleGuides();
+                  }
+                  return null;
+                },
+              ),
+              MaskEditingIntent: CallbackAction<MaskEditingIntent>(
+                onInvoke: (_) {
+                  if (editor && !_textInputFocused) {
+                    _editorKey.currentState?.toggleMaskEditing();
                   }
                   return null;
                 },

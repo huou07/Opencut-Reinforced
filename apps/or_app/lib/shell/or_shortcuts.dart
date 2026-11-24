@@ -134,6 +134,14 @@ class ToggleGuidesIntent extends Intent {
   const ToggleGuidesIntent();
 }
 
+/// Arms or disarms placing the selected clip's mask in the viewer (`Shift+M`).
+///
+/// Plain `M` belongs to the marker, and the mask is the rarer of the two verbs,
+/// so the mask takes the modified form and keeps the mnemonic.
+class MaskEditingIntent extends Intent {
+  const MaskEditingIntent();
+}
+
 class ExportProjectIntent extends Intent {
   const ExportProjectIntent();
 }

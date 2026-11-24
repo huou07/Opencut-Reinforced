@@ -179,8 +179,9 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
         _recent = usage.recent;
       });
     } catch (error) {
-      if (mounted)
+      if (mounted) {
         setState(() => _error = 'That star could not be saved: $error');
+      }
     }
   }
 
@@ -316,8 +317,9 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
         unawaited(_recordUse(entry.id));
       }
     } catch (error) {
-      if (mounted)
+      if (mounted) {
         setState(() => _error = 'Applying ${entry.label} failed: $error');
+      }
     } finally {
       if (mounted) setState(() => _applying = null);
     }
@@ -760,8 +762,9 @@ class _PresetNameDialogState extends State<_PresetNameDialog> {
             autofocus: true,
             onChanged: (_) => setState(() {}),
             onSubmitted: (text) {
-              if (text.trim().isNotEmpty)
+              if (text.trim().isNotEmpty) {
                 Navigator.of(context).pop(text.trim());
+              }
             },
             decoration: const InputDecoration(
               labelText: 'Name',

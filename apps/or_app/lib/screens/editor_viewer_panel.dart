@@ -15,6 +15,7 @@ import 'editor_labels.dart';
 import 'editor_panel_header.dart';
 import 'editor_rational_time.dart';
 import 'viewer_caption_overlay.dart';
+import 'viewer_mask_overlay.dart';
 import 'viewer_transform_overlay.dart';
 
 /// The viewer's presentation zoom. Only `fit` changes the box the preview is
@@ -70,6 +71,8 @@ class EditorViewerPanel extends StatefulWidget {
     this.onProjectChanged,
     this.showGuides = false,
     this.onShowGuidesChanged,
+    this.maskEditing = false,
+    this.onMaskEditingChanged,
   });
 
   final bool compact;
@@ -103,6 +106,15 @@ class EditorViewerPanel extends StatefulWidget {
   /// overlay only: the guides are drawn by Flutter and never reach the export.
   final bool showGuides;
   final ValueChanged<bool>? onShowGuidesChanged;
+
+  /// Whether the viewer is placing the mask instead of the picture.
+  ///
+  /// A mask drag and a transform drag both want the interior of the box, so the
+  /// viewer shows one set of handles at a time. The mode is a tool, not a
+  /// preference: it is cleared when the selection changes, because a viewer
+  /// that reopened in mask mode would refuse to move the clip and say nothing.
+  final bool maskEditing;
+  final ValueChanged<bool>? onMaskEditingChanged;
 
   @override
   State<EditorViewerPanel> createState() => EditorViewerPanelState();
@@ -748,6 +760,31 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     );
   }
 
+  /// Places the selected clip's mask on the picture instead of typing it.
+  ///
+  /// The button is absent rather than disabled when the clip has no mask: a
+  /// disabled control that never becomes usable in the current selection is
+  /// noise, and the inspector's shape chips are where a mask starts. It sits
+  /// beside the guides because both are things you look at the frame to decide.
+  Widget _maskButton() {
+    final settings = widget.selectedVisualSettings;
+    final mask = settings?.mask;
+    if (mask == null || widget.onMaskEditingChanged == null) {
+      return const SizedBox.shrink();
+    }
+    return IconButton(
+      key: const ValueKey('preview-mask'),
+      tooltip: widget.maskEditing
+          ? 'Stop placing the mask (M)'
+          : 'Place the mask on the picture (M)',
+      visualDensity: VisualDensity.compact,
+      isSelected: widget.maskEditing,
+      onPressed: () => widget.onMaskEditingChanged!(!widget.maskEditing),
+      icon: const Icon(Icons.crop_free, size: 18),
+      color: widget.maskEditing ? OrColors.selection : null,
+    );
+  }
+
   Widget _canvasButton() => _CanvasPicker(
     buttonKey: const ValueKey('preview-canvas'),
     labelKey: const ValueKey('preview-canvas-label'),
@@ -953,16 +990,34 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                       )
                     else if (widget.selectedVisualSettings != null &&
                         widget.onCommitTransform != null)
-                      ViewerTransformOverlay(
-                        key: const ValueKey('viewer-transform-overlay'),
-                        canvasSize: Size(
-                          (preview?.width ?? 0).toDouble(),
-                          (preview?.height ?? 0).toDouble(),
+                      // One set of handles at a time. Both overlays want the
+                      // interior of the box, so mask mode replaces the transform
+                      // box rather than stacking on top of it, and a clip with
+                      // no mask keeps the transform box: the mask mode has
+                      // nothing to place until the inspector adds a shape.
+                      if (widget.maskEditing &&
+                          widget.selectedVisualSettings?.mask != null)
+                        ViewerMaskOverlay(
+                          key: const ValueKey('viewer-mask-overlay'),
+                          canvasSize: Size(
+                            (preview?.width ?? 0).toDouble(),
+                            (preview?.height ?? 0).toDouble(),
+                          ),
+                          settings: widget.selectedVisualSettings!,
+                          onCommit: widget.onCommitTransform!,
+                          enabled: !_busy,
+                        )
+                      else
+                        ViewerTransformOverlay(
+                          key: const ValueKey('viewer-transform-overlay'),
+                          canvasSize: Size(
+                            (preview?.width ?? 0).toDouble(),
+                            (preview?.height ?? 0).toDouble(),
+                          ),
+                          settings: widget.selectedVisualSettings!,
+                          onCommit: widget.onCommitTransform!,
+                          enabled: !_busy,
                         ),
-                        settings: widget.selectedVisualSettings!,
-                        onCommit: widget.onCommitTransform!,
-                        enabled: !_busy,
-                      ),
                     if (_busy)
                       const Center(
                         child: DecoratedBox(
@@ -1045,6 +1100,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      _maskButton(),
                       _guidesButton(),
                       _zoomButton(),
                       _canvasButton(),
