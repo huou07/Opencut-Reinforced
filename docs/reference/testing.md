@@ -1,6 +1,6 @@
 # Test Inventory and Strategy
 
-Last reviewed: 2026-11-22
+Last reviewed: 2026-11-25
 
 Scope: which layer proves which contract, and where the existing suites live.
 Phase-by-phase historical coverage records are in `docs/archive/legacy/TESTING.md`.
@@ -154,12 +154,15 @@ on each. The 2026-11-16 table read 1 310/1 275/35, 1 309/1 274/35 and
 1 289/1 254/35; the suite grew by 384 and the diff between hosts is unchanged
 (21 fewer on Windows, 22 fewer on Debian — the same `#[cfg]` sets).
 
-`cargo test --workspace` needs one environment variable on macOS and one on each
-remote, or the run dies before a single test:
+`cargo test --workspace` needs the packaged FFmpeg prefix reachable on macOS and
+one environment variable on each remote, or the run dies before a single test:
 
 ```sh
-# macOS: the app bridge links FFmpeg from a cache, not from /usr/local
-export DYLD_FALLBACK_LIBRARY_PATH="$HOME/Library/Caches/OpencutReinforced/ffmpeg-8.1.3-macos-image-support/ffmpeg-install/lib"
+# macOS: pin the cache prefix into the cargo config instead of exporting a
+# variable — SIP strips DYLD_* from /bin/bash and /usr/bin/timeout, so the
+# variable cannot reach the lanes a shell script runs.
+bash scripts/configure_macos_cargo_for_ffmpeg.sh \
+  "$HOME/Library/Caches/OpencutReinforced/ffmpeg-8.1.3-macos-image-support/ffmpeg-install"
 # Debian: same idea, the host's own FFmpeg prefix
 export LD_LIBRARY_PATH="$HOME/or-build/ffmpeg-8.1.3-install/lib"
 ```

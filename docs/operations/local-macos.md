@@ -1,6 +1,6 @@
 # Local macOS Development and Verification
 
-Last reviewed: 2026-11-01
+Last reviewed: 2026-11-25
 
 Scope: the concrete commands for this host — build, run, check, measure — and
 the traps that cost real time. Generic policy is in
@@ -80,25 +80,64 @@ public release claim are macOS 13+.
 
 ## FFmpeg library path
 
-Crates that link FFmpeg need the cached prefix on the loader path:
+Crates that link FFmpeg need the cached prefix on the loader path. Pin it once,
+into the cargo config, rather than exporting a variable per command:
 
 ```sh
-DYLD_FALLBACK_LIBRARY_PATH="$HOME/Library/Caches/OpencutReinforced/ffmpeg-8.1.3-macos-image-support/ffmpeg-install/lib" \
-  cargo test -p or_app_bridge --lib
+PREFIX="$HOME/Library/Caches/OpencutReinforced/ffmpeg-8.1.3-macos-image-support/ffmpeg-install"
+bash scripts/configure_macos_cargo_for_ffmpeg.sh "$PREFIX"
 ```
 
-Without it the test binary aborts with `Library not loaded: @rpath/libavutil.60.dylib`.
-`cargo test -p or_core` needs no such variable.
+That writes `~/.cargo/config.toml` with three lines that each do a different job:
+`rustflags = ["-C", "link-arg=-Wl,-rpath,$PREFIX/lib"]` bakes an **absolute**
+rpath into every binary, `FFMPEG_DIR` decides which prefix the build links
+against, and `PKG_CONFIG_PATH` names the same one. Without the pin the test
+binary aborts with `Library not loaded: @rpath/libavutil.60.dylib`.
+`cargo test -p or_core` needs no such thing.
 
-A GUI journey is the exception this variable CANNOT fix: `scripts/or_ui.py` launches
-the app through `open`, which does not pass the caller's environment, so the debug
-bundle needs the libraries ITSELF. The harness copies them into
+### Why an exported `DYLD_FALLBACK_LIBRARY_PATH` is not the answer
+
+It works for a direct `cargo test`, and that is the trap: it hides a failure that
+appears the moment a script wraps the command. **SIP strips every `DYLD_*`
+variable from a protected executable, and it strips them from that executable's
+children too.** Measured on an Apple M5 with the prefix above as `$P`:
+
+```sh
+DYLD_FALLBACK_LIBRARY_PATH=$P/lib /opt/homebrew/bin/python3 -c 'print(os.environ[...])'  # -> $P/lib
+DYLD_FALLBACK_LIBRARY_PATH=$P/lib /bin/echo "[$DYLD_FALLBACK_LIBRARY_PATH]"             # -> []
+DYLD_FALLBACK_LIBRARY_PATH=$P/lib /usr/bin/timeout 10 /opt/homebrew/bin/python3 -c …    # -> <absent>
+```
+
+`/bin/bash`, `/usr/bin/env` and `/usr/bin/timeout` are all protected; homebrew
+binaries are not, which is why `cargo` itself carries the variable through. An
+`export` inside a script does reach that script's own children, but only the
+unprotected ones — and `scripts/acceptance.sh` runs every lane through
+`/usr/bin/timeout` (`scripts/acceptance.sh:47-58`), so editing its preamble
+cannot fix it either. Two points to remember: a variable given to `bash` is gone
+before the script's first line, and a variable the script exports is gone again at
+the `timeout` that wraps each lane. The rpath is the only route that survives
+both.
+
+Proven red: with an `[env]`-only `~/.cargo/config.toml`,
+`/usr/bin/timeout 300 cargo test -p or_media --locked --lib` dies
+`dyld[…]: Library not loaded: @rpath/libavutil.60.dylib`; with the `rustflags`
+line present the same lane is 41/41 and `otool -l` on the test binary shows
+`path …/ffmpeg-install/lib` under `LC_RPATH`.
+
+The `[env]` entries alone also lose to Homebrew at BUILD time:
+`ffmpeg-sys-the-third` prepends `/opt/homebrew/lib/pkgconfig` when `PKG_CONFIG_PATH`
+does not already contain it (`build.rs:516-531`), so a stale `libavutil.61` GPL
+build gets linked and `or_media` fails
+`the linked FFmpeg runtime is an approved build`. `FFMPEG_DIR` is the variable
+that wins; `cargo clean -p ffmpeg-sys-the-third` after changing it.
+
+A GUI journey needs more than the rpath: `scripts/or_ui.py` launches the app
+through `open`, which runs it outside this checkout's build, so the debug bundle
+needs the libraries ITSELF. The harness copies them into
 `build/macos/Build/Products/Debug/or_app.app/Contents/Frameworks` before every run
 for that reason, and a launch failure reported as
 `Failed to foreground app; open returned 1` is a missing `libavutil.60.dylib` rather
 than a window-server refusal.
-Without it the test binary aborts with `Library not loaded: @rpath/libavutil.60.dylib`.
-`cargo test -p or_core` needs no such variable.
 
 ## FFmpeg 8 for the acceptance gate
 

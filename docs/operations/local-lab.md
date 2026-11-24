@@ -1,6 +1,6 @@
 # Local Lab Runbook
 
-Last reviewed: 2026-11-08
+Last reviewed: 2026-11-25
 
 Scope: the three machines this project is developed and measured on — how to
 reach each one, start a real GPU GUI session, drive the app, benchmark, build,
@@ -79,6 +79,10 @@ Benchmark (test binary, packaged FFmpeg libraries):
 ```sh
 cargo test -q -p or_app_bridge --release --lib export_media_benchmark --no-run
 BIN=$(ls -t target/release/deps/or_app_bridge-* | grep -v '\.d$' | head -1)
+# Only needed when the rpath is not already pinned into the binary; see
+# scripts/configure_macos_cargo_for_ffmpeg.sh. Exporting inside this script does
+# work — the strip happens when a protected executable starts, and the test
+# binary is not one.
 export DYLD_FALLBACK_LIBRARY_PATH="$HOME/Library/Caches/OpencutReinforced/ffmpeg-8.1.3-macos-image-support/ffmpeg-install/lib"
 OR_BENCH_SOURCE=/tmp/or-bench/bench1080.mp4 OR_BENCH_FRAMES=300 \
   "$BIN" export_media_benchmark --ignored --nocapture
