@@ -172,10 +172,17 @@ window walks RIGHT through the field, so the picture slides LEFT and the measure
   `TRACKING_FAILED` / "the tracked patch is too small to measure", which is the
   honest error for a 16-pixel-class fixture.
 
-Every Rust lane that runs the CLI or the bridge needs
-`LD_LIBRARY_PATH="$PWD/apps/or_app/build/local-deb/ffmpeg-install/lib"`. That is
-pre-existing — an untouched lane fails the same way — and is recorded in
-`docs/operations/local-lab.md`'s terms rather than being a property of this work.
+Every Rust lane that runs the CLI or the bridge needs a loader path —
+pre-existing, since an untouched lane fails the same way. On this host that is
+`LD_LIBRARY_PATH="$HOME/or-build/ffmpeg-8.1.3-install/lib"`, the prefix
+`~/.cargo/config.toml` pins, and **not** the smaller
+`apps/or_app/build/local-deb/ffmpeg-install` that a packaging run leaves behind:
+both export `libavutil.so.60`, so the small one loads and then fails six
+codec-dependent lanes with sentences naming components it never built
+(`no usable H.264 encoder for this export`, `ExportEncodeError("Invalid
+argument")` from `wav_stem_export`). With the pinned prefix the whole workspace
+is **1771 passed, 0 failed, 40 ignored**, which is the reading this page was
+meant to record (`docs/reference/testing.md` carries the correction).
 
 ## What is not claimed
 
