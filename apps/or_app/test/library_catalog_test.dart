@@ -115,7 +115,8 @@ void main() {
         expect(
           effect.fileName,
           '${effect.id}.wav',
-          reason: 'the file name is derived from the id, so both writers '
+          reason:
+              'the file name is derived from the id, so both writers '
               'agree on one spelling',
         );
       }
@@ -134,9 +135,8 @@ void main() {
       // and compares it with the Dart one: a label, a summary or a length that
       // drifts on one side would otherwise show one thing and insert another,
       // which is exactly what the deleted second renderer used to do.
-      final source = File(
-        '../../crates/or_audio/src/sfx.rs',
-      ).readAsStringSync();
+      final source = File('../../crates/or_audio/src/sfx.rs')
+          .readAsStringSync();
       final rust = <String, (String, String, int)>{};
       for (final match in RegExp(
         r'id: "(or-sfx-[a-z]+)",\s*'
@@ -170,9 +170,8 @@ void main() {
       // A row that inserts a file the catalogue does not describe would be a
       // sound with no licence and no digest, so the catalogue is the register
       // and this tab is a view of it.
-      final source = File(
-        '../../crates/or_core/src/asset_catalog.rs',
-      ).readAsStringSync();
+      final source = File('../../crates/or_core/src/asset_catalog.rs')
+          .readAsStringSync();
       final recorded = <String, int>{};
       for (final match in RegExp(
         r'id: "(or-sfx-[a-z]+)",[\s\S]*?'

@@ -47,14 +47,19 @@ const List<(ProjectTimelineEffectKind, String, String)> _kinds = [
   (ProjectTimelineEffectKind.zoomBlur, 'zoom_blur', 'Zoom blur'),
   (ProjectTimelineEffectKind.glow, 'glow', 'Glow'),
   (ProjectTimelineEffectKind.grain, 'grain', 'Film grain'),
-  (ProjectTimelineEffectKind.shadowHighlight, 'shadow_highlight', 'Shadow and highlight'),
+  (
+    ProjectTimelineEffectKind.shadowHighlight,
+    'shadow_highlight',
+    'Shadow and highlight',
+  ),
   (ProjectTimelineEffectKind.clarity, 'clarity', 'Clarity'),
   (ProjectTimelineEffectKind.pixelate, 'pixelate', 'Pixelate'),
 ];
 
 /// Every catalogue id an effect entry can carry, in kind order.
-List<String> get effectKindCatalogIds =>
-    [for (final (_, wire, _) in _kinds) wire];
+List<String> get effectKindCatalogIds => [
+  for (final (_, wire, _) in _kinds) wire,
+];
 
 /// The kind a catalogue id names, or null when it names no effect.
 ///

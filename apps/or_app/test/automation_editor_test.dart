@@ -6,7 +6,11 @@ import 'package:or_app/screens/automation_editor.dart';
 void main() {
   test('a curve parses, sorts and formats back to the same text', () {
     final points = parseAutomationPoints('3:0,0:0,1.5:-6000');
-    expect(points.length, 3, reason: 'out-of-order text is sorted, not dropped');
+    expect(
+      points.length,
+      3,
+      reason: 'out-of-order text is sorted, not dropped',
+    );
     expect(points[1].seconds, 1.5);
     expect(points[1].value, -6000);
     expect(formatAutomationPoints(points), '0:0,1.5:-6000,3:0');
@@ -29,7 +33,9 @@ void main() {
   testWidgets('a press adds a handle and a drag moves it', (tester) async {
     final state = _HostState(points: const []);
     await tester.pumpWidget(
-      MaterialApp(home: Scaffold(body: _Host(state: state))),
+      MaterialApp(
+        home: Scaffold(body: _Host(state: state)),
+      ),
     );
     final graph = find.byKey(const ValueKey('automation-graph-gain'));
     expect(graph, findsOneWidget);
@@ -39,18 +45,28 @@ void main() {
     // frames, which is why the editor keeps a working list per gesture.
     await tester.dragFrom(tester.getCenter(graph), const Offset(40, -20));
     await tester.pumpAndSettle();
-    expect(state.points.length, 1, reason: 'a press on empty space adds a handle');
-    expect(state.points.single.value, isNot(0),
-        reason: 'the drag moved the handle the press created');
+    expect(
+      state.points.length,
+      1,
+      reason: 'a press on empty space adds a handle',
+    );
+    expect(
+      state.points.single.value,
+      isNot(0),
+      reason: 'the drag moved the handle the press created',
+    );
   });
 
-  testWidgets('clear empties the curve and the count says how many remain',
-      (tester) async {
+  testWidgets('clear empties the curve and the count says how many remain', (
+    tester,
+  ) async {
     final state = _HostState(
       points: [const AutomationPoint(0, 0), const AutomationPoint(2, -6000)],
     );
     await tester.pumpWidget(
-      MaterialApp(home: Scaffold(body: _Host(state: state))),
+      MaterialApp(
+        home: Scaffold(body: _Host(state: state)),
+      ),
     );
     expect(find.text('2 pts'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('automation-clear-gain')));
@@ -59,11 +75,14 @@ void main() {
     expect(find.text('flat'), findsOneWidget);
   });
 
-  testWidgets('an empty curve says flat instead of drawing a claim',
-      (tester) async {
+  testWidgets('an empty curve says flat instead of drawing a claim', (
+    tester,
+  ) async {
     final state = _HostState(points: const []);
     await tester.pumpWidget(
-      MaterialApp(home: Scaffold(body: _Host(state: state))),
+      MaterialApp(
+        home: Scaffold(body: _Host(state: state)),
+      ),
     );
     expect(find.text('flat'), findsOneWidget);
     expect(find.byKey(const ValueKey('automation-clear-gain')), findsNothing);

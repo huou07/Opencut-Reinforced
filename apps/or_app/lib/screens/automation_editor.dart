@@ -13,7 +13,9 @@ class AutomationPoint {
 
   @override
   bool operator ==(Object other) =>
-      other is AutomationPoint && other.seconds == seconds && other.value == value;
+      other is AutomationPoint &&
+      other.seconds == seconds &&
+      other.value == value;
 
   @override
   int get hashCode => Object.hash(seconds, value);
@@ -125,8 +127,7 @@ class _AutomationEditorState extends State<AutomationEditor> {
   /// of how the frames fall.
   List<AutomationPoint>? _working;
 
-  List<AutomationPoint> get _points =>
-      _working ?? widget.points;
+  List<AutomationPoint> get _points => _working ?? widget.points;
 
   @override
   Widget build(BuildContext context) {
@@ -149,13 +150,17 @@ class _AutomationEditorState extends State<AutomationEditor> {
               Text(
                 widget.points.isEmpty ? 'flat' : '${widget.points.length} pts',
                 key: ValueKey('automation-count-${widget.fieldKey}'),
-                style: OrType.metadataCompact.copyWith(color: OrColors.textMuted),
+                style: OrType.metadataCompact.copyWith(
+                  color: OrColors.textMuted,
+                ),
               ),
               const Spacer(),
               if (widget.points.isNotEmpty)
                 TextButton(
                   key: ValueKey('automation-clear-${widget.fieldKey}'),
-                  onPressed: widget.enabled ? () => widget.onChanged(const []) : null,
+                  onPressed: widget.enabled
+                      ? () => widget.onChanged(const [])
+                      : null,
                   child: const Text('Clear'),
                 ),
             ],
@@ -187,12 +192,14 @@ class _AutomationEditorState extends State<AutomationEditor> {
   void _pointer(PointerEvent event, {required bool start}) {
     if (!widget.enabled) return;
     final local = event.localPosition;
-    final seconds = (local.dx / widget.width * widget.clipSeconds)
-        .clamp(0.0, widget.clipSeconds);
+    final seconds = (local.dx / widget.width * widget.clipSeconds).clamp(
+      0.0,
+      widget.clipSeconds,
+    );
     final normalised = 1.0 - (local.dy / widget.height).clamp(0.0, 1.0);
-    final value = (widget.minimum +
-            normalised * (widget.maximum - widget.minimum))
-        .round();
+    final value =
+        (widget.minimum + normalised * (widget.maximum - widget.minimum))
+            .round();
 
     if (start) {
       _working = List.of(widget.points);
@@ -222,8 +229,8 @@ class _AutomationEditorState extends State<AutomationEditor> {
     for (var index = 0; index < _points.length; index++) {
       final point = _points[index];
       final dx = point.seconds / widget.clipSeconds * widget.width;
-      final normalised = (point.value - widget.minimum) /
-          (widget.maximum - widget.minimum);
+      final normalised =
+          (point.value - widget.minimum) / (widget.maximum - widget.minimum);
       final dy = (1.0 - normalised) * widget.height;
       final distance = (Offset(dx, dy) - position).distance;
       if (distance < bestDistance) {

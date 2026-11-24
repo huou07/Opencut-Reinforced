@@ -137,7 +137,9 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
   Future<void> _loadPresets() async {
     final load = widget.loadPresets;
     try {
-      final presets = load == null ? await rust.listEffectPresets() : await load();
+      final presets = load == null
+          ? await rust.listEffectPresets()
+          : await load();
       if (!mounted) return;
       setState(() {
         _presets = presets;
@@ -177,7 +179,8 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
         _recent = usage.recent;
       });
     } catch (error) {
-      if (mounted) setState(() => _error = 'That star could not be saved: $error');
+      if (mounted)
+        setState(() => _error = 'That star could not be saved: $error');
     }
   }
 
@@ -275,7 +278,10 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
 
   void _onQueryChanged(String _) {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 180), () => unawaited(_load()));
+    _debounce = Timer(
+      const Duration(milliseconds: 180),
+      () => unawaited(_load()),
+    );
   }
 
   /// Applies a saved look.
@@ -310,7 +316,8 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
         unawaited(_recordUse(entry.id));
       }
     } catch (error) {
-      if (mounted) setState(() => _error = 'Applying ${entry.label} failed: $error');
+      if (mounted)
+        setState(() => _error = 'Applying ${entry.label} failed: $error');
     } finally {
       if (mounted) setState(() => _applying = null);
     }
@@ -357,40 +364,40 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
       _ => 'effect-browser-recent',
     };
     return Column(
-    key: ValueKey('effect-browser-group-${title.toLowerCase()}'),
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Padding(
-        padding: const EdgeInsets.only(bottom: OrSpacing.x1),
-        child: Text(
-          title,
-          style: TextStyle(
-            color: OrColors.textMuted,
-            fontSize: OrType.tinySize,
-            fontWeight: FontWeight.w600,
+      key: ValueKey('effect-browser-group-${title.toLowerCase()}'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: OrSpacing.x1),
+          child: Text(
+            title,
+            style: TextStyle(
+              color: OrColors.textMuted,
+              fontSize: OrType.tinySize,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
-      ),
-      Wrap(
-        spacing: OrSpacing.x2,
-        runSpacing: OrSpacing.x2,
-        children: [
-          for (final entry in entries)
-            _EntryTile(
-              entry: entry,
-              swatch: _swatches[entry.id],
-              busy: _applying == entry.id,
-              enabled: widget.enabled && _applying == null,
-              starred: _favourites.contains(entry.id),
-              onToggleStar: () => unawaited(_star(entry)),
-              width: widget.compact ? 132 : 168,
-              onApply: () => unawaited(_apply(entry)),
-              keyPrefix: prefix,
-            ),
-        ],
-      ),
-      const SizedBox(height: OrSpacing.x3),
-    ],
+        Wrap(
+          spacing: OrSpacing.x2,
+          runSpacing: OrSpacing.x2,
+          children: [
+            for (final entry in entries)
+              _EntryTile(
+                entry: entry,
+                swatch: _swatches[entry.id],
+                busy: _applying == entry.id,
+                enabled: widget.enabled && _applying == null,
+                starred: _favourites.contains(entry.id),
+                onToggleStar: () => unawaited(_star(entry)),
+                width: widget.compact ? 132 : 168,
+                onApply: () => unawaited(_apply(entry)),
+                keyPrefix: prefix,
+              ),
+          ],
+        ),
+        const SizedBox(height: OrSpacing.x3),
+      ],
     );
   }
 
@@ -404,142 +411,58 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
       groups.putIfAbsent(entry.categoryLabel, () => []).add(entry);
     }
     final content = <Widget>[
-        TextField(
-          key: const ValueKey('effect-browser-search'),
-          controller: _query,
-          enabled: widget.enabled,
-          onChanged: _onQueryChanged,
-          decoration: InputDecoration(
-            isDense: true,
-            hintText: 'Search: warm, blur, glitch…',
-            prefixIcon: const Icon(Icons.search, size: 16),
-            suffixIcon: _query.text.isEmpty
-                ? null
-                : IconButton(
-                    key: const ValueKey('effect-browser-clear'),
-                    icon: const Icon(Icons.close, size: 16),
-                    onPressed: () {
-                      _query.clear();
-                      unawaited(_load());
-                    },
-                  ),
-          ),
+      TextField(
+        key: const ValueKey('effect-browser-search'),
+        controller: _query,
+        enabled: widget.enabled,
+        onChanged: _onQueryChanged,
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: 'Search: warm, blur, glitch…',
+          prefixIcon: const Icon(Icons.search, size: 16),
+          suffixIcon: _query.text.isEmpty
+              ? null
+              : IconButton(
+                  key: const ValueKey('effect-browser-clear'),
+                  icon: const Icon(Icons.close, size: 16),
+                  onPressed: () {
+                    _query.clear();
+                    unawaited(_load());
+                  },
+                ),
         ),
+      ),
+      const SizedBox(height: OrSpacing.x2),
+      ..._shortcutGroups(_entries),
+      Wrap(
+        spacing: OrSpacing.x1,
+        runSpacing: OrSpacing.x1,
+        children: [
+          _categoryChip(null, 'All'),
+          for (final category in const [
+            ('colour', 'Colour'),
+            ('detail', 'Detail'),
+            ('stylize', 'Stylize'),
+            ('transform', 'Transform'),
+          ])
+            _categoryChip(category.$1, category.$2),
+        ],
+      ),
+      if (_error != null) ...[
         const SizedBox(height: OrSpacing.x2),
-        ..._shortcutGroups(_entries),
-        Wrap(
-          spacing: OrSpacing.x1,
-          runSpacing: OrSpacing.x1,
+        Text(
+          _error!,
+          key: const ValueKey('effect-browser-error'),
+          style: TextStyle(color: OrColors.warning, fontSize: OrType.tinySize),
+        ),
+      ],
+      if (_presets.isNotEmpty || widget.canSavePreset) ...[
+        const SizedBox(height: OrSpacing.x2),
+        Row(
           children: [
-            _categoryChip(null, 'All'),
-            for (final category in const [
-              ('colour', 'Colour'),
-              ('detail', 'Detail'),
-              ('stylize', 'Stylize'),
-              ('transform', 'Transform'),
-            ])
-              _categoryChip(category.$1, category.$2),
-          ],
-        ),
-        if (_error != null) ...[
-          const SizedBox(height: OrSpacing.x2),
-          Text(
-            _error!,
-            key: const ValueKey('effect-browser-error'),
-            style: TextStyle(color: OrColors.warning, fontSize: OrType.tinySize),
-          ),
-        ],
-        if (_presets.isNotEmpty || widget.canSavePreset) ...[
-          const SizedBox(height: OrSpacing.x2),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'SAVED LOOKS',
-                  style: TextStyle(
-                    color: OrColors.textMuted,
-                    fontSize: OrType.tinySize,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              TextButton.icon(
-                key: const ValueKey('effect-preset-save'),
-                onPressed: widget.canSavePreset && !_savingPreset
-                    ? () => unawaited(_saveCurrentLook())
-                    : null,
-                icon: const Icon(Icons.bookmark_add_outlined, size: 14),
-                label: Text(
-                  _savingPreset ? 'Saving…' : 'Save this look',
-                  style: TextStyle(fontSize: OrType.tinySize),
-                ),
-              ),
-            ],
-          ),
-          if (_presets.isEmpty)
-            Padding(
-              padding: const EdgeInsets.only(bottom: OrSpacing.x1),
+            Expanded(
               child: Text(
-                'No saved looks yet. A saved look carries the grade and the mode, never the clip\'s place on the timeline.',
-                key: const ValueKey('effect-preset-empty'),
-                style: TextStyle(color: OrColors.textMuted, fontSize: OrType.tinySize),
-              ),
-            )
-          else
-            Wrap(
-              spacing: OrSpacing.x1,
-              runSpacing: OrSpacing.x1,
-              children: [
-                for (final preset in _presets)
-                  InputChip(
-                    key: ValueKey('effect-preset-${preset.slug}'),
-                    label: Text(
-                      preset.name,
-                      style: TextStyle(fontSize: OrType.tinySize),
-                    ),
-                    tooltip: preset.summary,
-                    onPressed: widget.enabled
-                        ? () => unawaited(_applyPreset(preset))
-                        : null,
-                    onDeleted: () => unawaited(_deletePreset(preset.name)),
-                    deleteButtonTooltipMessage: 'Forget this look',
-                  ),
-              ],
-            ),
-          if (_presetError != null)
-            Padding(
-              padding: const EdgeInsets.only(top: OrSpacing.x1),
-              child: Text(
-                _presetError!,
-                key: const ValueKey('effect-preset-error'),
-                style: TextStyle(color: OrColors.warning, fontSize: OrType.tinySize),
-              ),
-            ),
-        ],
-        const SizedBox(height: OrSpacing.x2),
-        if (_loading)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: OrSpacing.x4),
-            child: Center(child: CircularProgressIndicator()),
-          )
-        else if (visible.isEmpty)
-          Padding(
-            key: const ValueKey('effect-browser-empty'),
-            padding: const EdgeInsets.symmetric(vertical: OrSpacing.x4),
-            child: Text(
-              _query.text.isEmpty
-                  ? 'No effects are available.'
-                  : 'Nothing matches "${_query.text}". Try a word for what it does: warm, soft, steps.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: OrColors.textMuted, fontSize: OrType.tinySize),
-            ),
-          )
-        else
-          for (final group in groups.entries) ...[
-            Padding(
-              padding: const EdgeInsets.only(bottom: OrSpacing.x1),
-              child: Text(
-                group.key.toUpperCase(),
+                'SAVED LOOKS',
                 style: TextStyle(
                   color: OrColors.textMuted,
                   fontSize: OrType.tinySize,
@@ -547,25 +470,118 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
                 ),
               ),
             ),
-            Wrap(
-              spacing: OrSpacing.x2,
-              runSpacing: OrSpacing.x2,
-              children: [
-                for (final entry in group.value)
-                  _EntryTile(
-                    entry: entry,
-                    swatch: _swatches[entry.id],
-                    busy: _applying == entry.id,
-                    enabled: widget.enabled && _applying == null,
-                    starred: _favourites.contains(entry.id),
-                    onToggleStar: () => unawaited(_star(entry)),
-                    width: widget.compact ? 132 : 168,
-                    onApply: () => unawaited(_apply(entry)),
-                  ),
-              ],
+            TextButton.icon(
+              key: const ValueKey('effect-preset-save'),
+              onPressed: widget.canSavePreset && !_savingPreset
+                  ? () => unawaited(_saveCurrentLook())
+                  : null,
+              icon: const Icon(Icons.bookmark_add_outlined, size: 14),
+              label: Text(
+                _savingPreset ? 'Saving…' : 'Save this look',
+                style: TextStyle(fontSize: OrType.tinySize),
+              ),
             ),
-            const SizedBox(height: OrSpacing.x3),
           ],
+        ),
+        if (_presets.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: OrSpacing.x1),
+            child: Text(
+              'No saved looks yet. A saved look carries the grade and the mode, never the clip\'s place on the timeline.',
+              key: const ValueKey('effect-preset-empty'),
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.tinySize,
+              ),
+            ),
+          )
+        else
+          Wrap(
+            spacing: OrSpacing.x1,
+            runSpacing: OrSpacing.x1,
+            children: [
+              for (final preset in _presets)
+                InputChip(
+                  key: ValueKey('effect-preset-${preset.slug}'),
+                  label: Text(
+                    preset.name,
+                    style: TextStyle(fontSize: OrType.tinySize),
+                  ),
+                  tooltip: preset.summary,
+                  onPressed: widget.enabled
+                      ? () => unawaited(_applyPreset(preset))
+                      : null,
+                  onDeleted: () => unawaited(_deletePreset(preset.name)),
+                  deleteButtonTooltipMessage: 'Forget this look',
+                ),
+            ],
+          ),
+        if (_presetError != null)
+          Padding(
+            padding: const EdgeInsets.only(top: OrSpacing.x1),
+            child: Text(
+              _presetError!,
+              key: const ValueKey('effect-preset-error'),
+              style: TextStyle(
+                color: OrColors.warning,
+                fontSize: OrType.tinySize,
+              ),
+            ),
+          ),
+      ],
+      const SizedBox(height: OrSpacing.x2),
+      if (_loading)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: OrSpacing.x4),
+          child: Center(child: CircularProgressIndicator()),
+        )
+      else if (visible.isEmpty)
+        Padding(
+          key: const ValueKey('effect-browser-empty'),
+          padding: const EdgeInsets.symmetric(vertical: OrSpacing.x4),
+          child: Text(
+            _query.text.isEmpty
+                ? 'No effects are available.'
+                : 'Nothing matches "${_query.text}". Try a word for what it does: warm, soft, steps.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: OrColors.textMuted,
+              fontSize: OrType.tinySize,
+            ),
+          ),
+        )
+      else
+        for (final group in groups.entries) ...[
+          Padding(
+            padding: const EdgeInsets.only(bottom: OrSpacing.x1),
+            child: Text(
+              group.key.toUpperCase(),
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.tinySize,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Wrap(
+            spacing: OrSpacing.x2,
+            runSpacing: OrSpacing.x2,
+            children: [
+              for (final entry in group.value)
+                _EntryTile(
+                  entry: entry,
+                  swatch: _swatches[entry.id],
+                  busy: _applying == entry.id,
+                  enabled: widget.enabled && _applying == null,
+                  starred: _favourites.contains(entry.id),
+                  onToggleStar: () => unawaited(_star(entry)),
+                  width: widget.compact ? 132 : 168,
+                  onApply: () => unawaited(_apply(entry)),
+                ),
+            ],
+          ),
+          const SizedBox(height: OrSpacing.x3),
+        ],
     ];
     if (widget.scrollable) {
       return ListView(
@@ -679,16 +695,25 @@ class _EntryTile extends StatelessWidget {
                         child: Icon(
                           starred ? Icons.star : Icons.star_border,
                           size: 14,
-                          color: starred ? OrColors.selection : OrColors.textMuted,
+                          color: starred
+                              ? OrColors.selection
+                              : OrColors.textMuted,
                         ),
                       ),
                     ],
                   ),
                   Text(
-                    busy ? 'Applying…' : entry.target == 'transition' ? 'Transition' : entry.categoryLabel,
+                    busy
+                        ? 'Applying…'
+                        : entry.target == 'transition'
+                        ? 'Transition'
+                        : entry.categoryLabel,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: OrColors.textMuted, fontSize: OrType.tinySize),
+                    style: TextStyle(
+                      color: OrColors.textMuted,
+                      fontSize: OrType.tinySize,
+                    ),
                   ),
                 ],
               ),
@@ -735,7 +760,8 @@ class _PresetNameDialogState extends State<_PresetNameDialog> {
             autofocus: true,
             onChanged: (_) => setState(() {}),
             onSubmitted: (text) {
-              if (text.trim().isNotEmpty) Navigator.of(context).pop(text.trim());
+              if (text.trim().isNotEmpty)
+                Navigator.of(context).pop(text.trim());
             },
             decoration: const InputDecoration(
               labelText: 'Name',
@@ -752,7 +778,9 @@ class _PresetNameDialogState extends State<_PresetNameDialog> {
         ),
         FilledButton(
           key: const ValueKey('effect-preset-name-save'),
-          onPressed: value.isEmpty ? null : () => Navigator.of(context).pop(value),
+          onPressed: value.isEmpty
+              ? null
+              : () => Navigator.of(context).pop(value),
           child: const Text('Save'),
         ),
       ],

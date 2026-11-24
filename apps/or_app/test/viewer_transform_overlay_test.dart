@@ -161,9 +161,7 @@ void main() {
       expect(next.updateCurves, isTrue, reason: 'a flag is a field too');
       expect(next.updateWheels, isTrue);
       expect(next.updateLut, isTrue);
-      expect(next.modifiedEffects, {
-        ProjectTimelineEffectKind.exposure,
-      });
+      expect(next.modifiedEffects, {ProjectTimelineEffectKind.exposure});
     });
   });
 

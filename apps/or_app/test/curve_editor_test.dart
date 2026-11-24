@@ -15,13 +15,16 @@ void main() {
     expect(formatCurvePoints(points), '0:0,255:255');
   });
 
-  test('a shaped curve is not the identity and reads back as it was written', () {
-    final points = parseCurvePoints('0:0, 128:150 ,255:255');
-    expect(points.length, 3);
-    expect(points[1], const ProjectCurvePoint(input: 128, output: 150));
-    expect(curvePointsAreIdentity(points), isFalse);
-    expect(formatCurvePoints(points), '0:0,128:150,255:255');
-  });
+  test(
+    'a shaped curve is not the identity and reads back as it was written',
+    () {
+      final points = parseCurvePoints('0:0, 128:150 ,255:255');
+      expect(points.length, 3);
+      expect(points[1], const ProjectCurvePoint(input: 128, output: 150));
+      expect(curvePointsAreIdentity(points), isFalse);
+      expect(formatCurvePoints(points), '0:0,128:150,255:255');
+    },
+  );
 
   test('a midpoint lifts the middle without moving the ends', () {
     final points = parseCurvePoints('0:0,128:150,255:255');

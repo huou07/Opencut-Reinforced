@@ -16,9 +16,8 @@ import 'package:flutter_test/flutter_test.dart';
 /// This lane reads the source and holds the two sets together, which is the only
 /// check available while the keys are strings.
 void main() {
-  final source = File(
-    'lib/screens/editor_inspector_panel.dart',
-  ).readAsStringSync();
+  final source = File('lib/screens/editor_inspector_panel.dart')
+      .readAsStringSync();
 
   /// The keys listed in one `const _...FieldKeys = [ ... ];` block.
   Set<String> declared(String name) {
@@ -26,9 +25,10 @@ void main() {
     expect(start, greaterThan(0), reason: 'const $name is gone');
     final end = source.indexOf('];', start);
     expect(end, greaterThan(start), reason: 'const $name is not closed');
-    return RegExp(
-      r"'([a-z0-9_]+)'",
-    ).allMatches(source.substring(start, end)).map((m) => m.group(1)!).toSet();
+    return RegExp(r"'([a-z0-9_]+)'")
+        .allMatches(source.substring(start, end))
+        .map((m) => m.group(1)!)
+        .toSet();
   }
 
   test('a field the panel reads was declared in one of its key lists', () {
@@ -37,9 +37,10 @@ void main() {
       ...declared('_visualTimeFieldKeys'),
       ...declared('_curveFieldKeys'),
     };
-    final read = RegExp(
-      r"_fields\['([a-z0-9_]+)'\]",
-    ).allMatches(source).map((m) => m.group(1)!).toSet();
+    final read = RegExp(r"_fields\['([a-z0-9_]+)'\]")
+        .allMatches(source)
+        .map((m) => m.group(1)!)
+        .toSet();
     final missing = read.difference(keys);
     expect(
       missing,

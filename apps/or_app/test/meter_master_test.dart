@@ -40,9 +40,7 @@ void main() {
       clippedSamples: 0,
     );
     await tester.pumpWidget(
-      host(
-        const MeterPanel(levels: [trackRow], buses: [quietGroup]),
-      ),
+      host(const MeterPanel(levels: [trackRow], buses: [quietGroup])),
     );
     await tester.pumpAndSettle();
 
@@ -61,17 +59,16 @@ void main() {
       findsOneWidget,
       reason: 'the bus: prefix is a wire detail and must not be drawn',
     );
-    expect(
-      find.byKey(const ValueKey('meter-value-bus:Room')),
-      findsOneWidget,
-    );
+    expect(find.byKey(const ValueKey('meter-value-bus:Room')), findsOneWidget);
     // Both rows are present and they disagree: the track reads -3, the group
     // reads -16, so a person can see that the group's fader is what is quiet.
     expect(find.text('-3.0 dBFS'), findsOneWidget);
     expect(find.text('-16.0 dBFS'), findsOneWidget);
   });
 
-  testWidgets('the wire prefix a bus id carries is never drawn', (tester) async {
+  testWidgets('the wire prefix a bus id carries is never drawn', (
+    tester,
+  ) async {
     // A group nothing feeds has no contribution to report, so the panel must
     // draw no row rather than a bar at silence.
     // `bus:` is how one meter list carries both kinds; a row printing it would
@@ -87,7 +84,9 @@ void main() {
     );
   });
 
-  testWidgets('the master states its gain and ceiling as values', (tester) async {
+  testWidgets('the master states its gain and ceiling as values', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       host(
         MeterPanel(
@@ -102,7 +101,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('meter-master-controls')), findsOneWidget);
-    expect(find.byKey(const ValueKey('meter-master-gain-label')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('meter-master-gain-label')),
+      findsOneWidget,
+    );
     expect(
       find.text('-3.0 dB'),
       findsWidgets,
@@ -119,7 +121,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('meter-master-ceiling-label')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('meter-master-ceiling-label')),
+      findsOneWidget,
+    );
     expect(find.text('Off'), findsWidgets);
   });
 
@@ -141,11 +146,21 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('meter-master-ceiling--3000')));
     await tester.pumpAndSettle();
-    expect(writtenCeiling, -3000, reason: 'the chip names the ceiling it writes');
-    expect(writtenGain, 0, reason: 'changing the ceiling must leave the gain alone');
+    expect(
+      writtenCeiling,
+      -3000,
+      reason: 'the chip names the ceiling it writes',
+    );
+    expect(
+      writtenGain,
+      0,
+      reason: 'changing the ceiling must leave the gain alone',
+    );
   });
 
-  testWidgets('the controls are absent when there is no session', (tester) async {
+  testWidgets('the controls are absent when there is no session', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       host(MeterPanel(levels: const [trackRow], master: clipping)),
     );
@@ -184,12 +199,11 @@ void loudnessReadoutTests() {
         ),
       ),
     );
+    expect(find.byKey(const ValueKey('meter-loudness-value')), findsOneWidget);
     expect(
-      find.byKey(const ValueKey('meter-loudness-value')),
-      findsOneWidget,
-    );
-    expect(
-      tester.widget<Text>(find.byKey(const ValueKey('meter-loudness-value'))).data,
+      tester
+          .widget<Text>(find.byKey(const ValueKey('meter-loudness-value')))
+          .data,
       '${measured.integratedLufs!.toStringAsFixed(1)} LUFS integrated',
     );
     final distance = tester
@@ -205,7 +219,9 @@ void loudnessReadoutTests() {
     expect(distance, contains('sample peak -1.2 dBFS'));
   });
 
-  testWidgets('a programme with nothing above the gate says so', (tester) async {
+  testWidgets('a programme with nothing above the gate says so', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       const MaterialApp(
         home: Scaffold(
@@ -220,28 +236,28 @@ void loudnessReadoutTests() {
         ),
       ),
     );
-    expect(
-      find.byKey(const ValueKey('meter-loudness-empty')),
-      findsOneWidget,
-    );
+    expect(find.byKey(const ValueKey('meter-loudness-empty')), findsOneWidget);
     expect(find.byKey(const ValueKey('meter-loudness-value')), findsNothing);
   });
 }
 
 /// The peak statement, before and after an inter-sample measurement exists.
 void truePeakWordsTests() {
-  test('a programme with no inter-sample measurement states only the sample peak', () {
-    const loudness = ProjectLoudness(
-      integratedLufs: -18.4,
-      peakDbfs: -1.2,
-      measuredBlocks: 21,
-    );
-    expect(
-      MeterPanel.peakWords(loudness),
-      'sample peak -1.2 dBFS',
-      reason: 'an unmeasured true peak must be omitted, not shown as -120',
-    );
-  });
+  test(
+    'a programme with no inter-sample measurement states only the sample peak',
+    () {
+      const loudness = ProjectLoudness(
+        integratedLufs: -18.4,
+        peakDbfs: -1.2,
+        measuredBlocks: 21,
+      );
+      expect(
+        MeterPanel.peakWords(loudness),
+        'sample peak -1.2 dBFS',
+        reason: 'an unmeasured true peak must be omitted, not shown as -120',
+      );
+    },
+  );
 
   test('a measured programme states both peaks, the spec one first', () {
     const loudness = ProjectLoudness(
@@ -259,7 +275,6 @@ void truePeakWordsTests() {
     );
   });
 }
-
 
 /// The one control the loudness readout implies.
 ///
@@ -358,7 +373,8 @@ void loudnessCorrectionTests() {
     expect(
       find.byKey(const ValueKey('meter-loudness-apply')),
       findsNothing,
-      reason: 'a button that writes the gain the mix already has reports work '
+      reason:
+          'a button that writes the gain the mix already has reports work '
           'nobody did',
     );
   });

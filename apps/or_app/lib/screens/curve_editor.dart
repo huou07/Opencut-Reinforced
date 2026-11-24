@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+
 /// One handle of a tone curve: the level that goes in and the level that comes
 /// out.
 ///
@@ -146,9 +147,10 @@ class _CurveEditorState extends State<CurveEditor> {
 
   ProjectCurvePoint _fromLocal(Offset local) => ProjectCurvePoint(
     input: (local.dx / widget.width * 255).round().clamp(0, 255),
-    output: ((widget.height - local.dy) / widget.height * 255)
-        .round()
-        .clamp(0, 255),
+    output: ((widget.height - local.dy) / widget.height * 255).round().clamp(
+      0,
+      255,
+    ),
   );
 
   int? _handleNear(Offset position) {
@@ -174,7 +176,9 @@ class _CurveEditorState extends State<CurveEditor> {
     final moved = _fromLocal(local);
     final points = [..._points];
     final lower = index == 0 ? 0 : points[index - 1].input + 1;
-    final upper = index == points.length - 1 ? 255 : points[index + 1].input - 1;
+    final upper = index == points.length - 1
+        ? 255
+        : points[index + 1].input - 1;
     points[index] = ProjectCurvePoint(
       input: moved.input.clamp(lower, upper),
       output: moved.output,
@@ -219,7 +223,9 @@ class _CurveEditorState extends State<CurveEditor> {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      key: ValueKey('inspector-curve-editor${widget.fieldKey == null ? '' : '-${widget.fieldKey}'}'),
+      key: ValueKey(
+        'inspector-curve-editor${widget.fieldKey == null ? '' : '-${widget.fieldKey}'}',
+      ),
       // The whole control is as wide as the graph, not as wide as the panel.
       // A `Column` stretches to its parent's cross-axis width, so a control that
       // looked 240 px wide had a 304 px hit box: a press at the middle of it read
@@ -242,7 +248,9 @@ class _CurveEditorState extends State<CurveEditor> {
                 // count and the Straighten button, so its centre is below the
                 // curve's middle and a press there would read a different level
                 // than the picture shows.
-                key: ValueKey('inspector-curve-graph${widget.fieldKey == null ? '' : '-${widget.fieldKey}'}'),
+                key: ValueKey(
+                  'inspector-curve-graph${widget.fieldKey == null ? '' : '-${widget.fieldKey}'}',
+                ),
                 behavior: HitTestBehavior.opaque,
                 // Raw pointer events rather than a gesture: this graph lives
                 // inside the inspector's scroll view, and a vertical pan is
@@ -290,7 +298,9 @@ class _CurveEditorState extends State<CurveEditor> {
               Flexible(
                 child: Text(
                   '${_points.length} points',
-                  key: ValueKey('inspector-curve-points${widget.fieldKey == null ? '' : '-${widget.fieldKey}'}'),
+                  key: ValueKey(
+                    'inspector-curve-points${widget.fieldKey == null ? '' : '-${widget.fieldKey}'}',
+                  ),
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: OrColors.textMuted,
@@ -300,7 +310,9 @@ class _CurveEditorState extends State<CurveEditor> {
               ),
               const Spacer(),
               TextButton(
-                key: ValueKey('inspector-curve-remove${widget.fieldKey == null ? '' : '-${widget.fieldKey}'}'),
+                key: ValueKey(
+                  'inspector-curve-remove${widget.fieldKey == null ? '' : '-${widget.fieldKey}'}',
+                ),
                 onPressed: widget.enabled && _points.length > 2
                     ? () => widget.onChanged([_points.first, _points.last])
                     : null,
@@ -390,8 +402,7 @@ class _CurvePainter extends CustomPainter {
     for (var index = 0; index < points.length - 1; index++) {
       final width = (points[index + 1].input - points[index].input).toDouble();
       if (width <= 0) continue;
-      final delta =
-          (points[index + 1].output - points[index].output) / width;
+      final delta = (points[index + 1].output - points[index].output) / width;
       if (delta == 0) {
         tangents[index] = 0;
         tangents[index + 1] = 0;
@@ -407,8 +418,7 @@ class _CurvePainter extends CustomPainter {
       }
     }
     var segment = 0;
-    while (segment + 1 < points.length &&
-        points[segment + 1].input < input) {
+    while (segment + 1 < points.length && points[segment + 1].input < input) {
       segment++;
     }
     final x0 = points[segment].input.toDouble();
@@ -439,11 +449,7 @@ class _CurvePainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1
       ..color = OrColors.border.withValues(alpha: 0.7);
-    canvas.drawLine(
-      Offset(0, size.height),
-      Offset(size.width, 0),
-      diagonal,
-    );
+    canvas.drawLine(Offset(0, size.height), Offset(size.width, 0), diagonal);
     if (points.isEmpty) return;
     final path = Path();
     for (var x = 0; x <= size.width.round(); x++) {

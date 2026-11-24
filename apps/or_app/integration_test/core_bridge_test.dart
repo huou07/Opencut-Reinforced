@@ -24,7 +24,8 @@ import 'package:or_app/project/project_file_picker.dart';
 import 'package:or_app/project/project_gateway.dart';
 import 'package:or_app/project/rust_project_gateway.dart';
 import 'package:or_app/rust_core_gateway.dart';
-import 'package:or_app/screens/viewer_transform_overlay.dart' show withTransform;
+import 'package:or_app/screens/viewer_transform_overlay.dart'
+    show withTransform;
 import 'package:or_app_bridge/or_app_bridge.dart' show RustLib;
 import 'package:or_app_bridge/or_app_bridge.dart' as rust show renderAssetBytes;
 import 'package:or_viewer_texture/or_viewer_texture.dart';
@@ -495,23 +496,24 @@ void main() {
       current,
       trackId: track.trackId,
       clipId: clip.clipId,
-      settings: (await gateway.getTimelineClipAudioSettings(
-        session,
-        current,
-        trackId: track.trackId,
-        clipId: clip.clipId,
-      )).copyWith(
-        reverb: const ProjectTimelineReverb(
-          decayMilliseconds: 1300,
-          mixHundredths: 2200,
-          sizeHundredths: 4200,
-          dampingHundredths: 3600,
-        ),
-        pitch: const ProjectTimelinePitch(
-          semitonesHundredths: -400,
-          mixHundredths: 10000,
-        ),
-      ),
+      settings:
+          (await gateway.getTimelineClipAudioSettings(
+            session,
+            current,
+            trackId: track.trackId,
+            clipId: clip.clipId,
+          )).copyWith(
+            reverb: const ProjectTimelineReverb(
+              decayMilliseconds: 1300,
+              mixHundredths: 2200,
+              sizeHundredths: 4200,
+              dampingHundredths: 3600,
+            ),
+            pitch: const ProjectTimelinePitch(
+              semitonesHundredths: -400,
+              mixHundredths: 10000,
+            ),
+          ),
     );
     expect(staged.succeeded, isTrue, reason: staged.message);
     current = staged.view!;
@@ -631,128 +633,127 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-    'a catalogue sound renders, lands on a timeline, and reopens',
-    (tester) async {
-      // The library tab and the CLI now take their bytes from one renderer, so
-      // the bytes have to survive the whole path a person takes: render, check
-      // against the catalogue's digest, import as media, insert on an audio
-      // track, save and reopen. A renderer that produced a plausible WAV with
-      // the wrong length would pass a header check here and fail this lane.
-      final directory = Directory.systemTemp.createTempSync('or-sfx-bridge-');
-      addTearDown(() => directory.deleteSync(recursive: true));
-      final view = await rust.renderAssetBytes(id: 'or-sfx-whoosh');
-      expect(view, isNotNull);
-      expect(view!.id, 'or-sfx-whoosh');
-      expect(view.matches, isTrue, reason: 'the build broke its own catalogue');
-      expect(view.fileName, 'or-sfx-whoosh.wav');
+  testWidgets('a catalogue sound renders, lands on a timeline, and reopens', (
+    tester,
+  ) async {
+    // The library tab and the CLI now take their bytes from one renderer, so
+    // the bytes have to survive the whole path a person takes: render, check
+    // against the catalogue's digest, import as media, insert on an audio
+    // track, save and reopen. A renderer that produced a plausible WAV with
+    // the wrong length would pass a header check here and fail this lane.
+    final directory = Directory.systemTemp.createTempSync('or-sfx-bridge-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final view = await rust.renderAssetBytes(id: 'or-sfx-whoosh');
+    expect(view, isNotNull);
+    expect(view!.id, 'or-sfx-whoosh');
+    expect(view.matches, isTrue, reason: 'the build broke its own catalogue');
+    expect(view.fileName, 'or-sfx-whoosh.wav');
 
-      final effect = soundEffectById('or-sfx-whoosh');
-      expect(effect, isNotNull);
-      final plan = planAssetBytesWrite(
-        id: effect!.id,
-        label: effect.name,
-        rendered: view,
-      );
-      expect(plan.writes, isTrue, reason: plan.refusal);
-      final audioPath =
-          '${directory.path}${Platform.pathSeparator}${plan.fileName}';
-      await File(audioPath).writeAsBytes(plan.bytes!, flush: true);
+    final effect = soundEffectById('or-sfx-whoosh');
+    expect(effect, isNotNull);
+    final plan = planAssetBytesWrite(
+      id: effect!.id,
+      label: effect.name,
+      rendered: view,
+    );
+    expect(plan.writes, isTrue, reason: plan.refusal);
+    final audioPath =
+        '${directory.path}${Platform.pathSeparator}${plan.fileName}';
+    await File(audioPath).writeAsBytes(plan.bytes!, flush: true);
 
-      const gateway = RustProjectGateway();
-      final projectPath = '${directory.path}/sfx-project.orproj';
-      var session = await gateway.createProject(projectPath, 'Whoosh');
-      var current = await gateway.summary(session);
-      final imported = await gateway.importCatalogueAsset(
-        session,
-        current,
-        audioPath,
-        assetId: 'or-sfx-whoosh',
-      );
-      expect(imported.succeeded, isTrue, reason: imported.message);
-      current = imported.view!;
-      final media = (await gateway.listMediaPage(
-        session,
-        offset: 0,
-        limit: 10,
-      )).items.single;
-      // 700 ms of mono PCM at 48 kHz is what the catalogue records, so the
-      // probe's own reading is the second opinion on the digest.
-      expect(media.audioDetails, isNotNull);
-      expect(media.duration, isNotNull);
-      // The project records which catalogue entry the bytes are, so the credit a
-      // licence owes is answerable from the file rather than from a list.
-      expect(media.assetId, 'or-sfx-whoosh');
-      expect(media.assetCredit, 'Sound generated by Opencut Reinforced.');
+    const gateway = RustProjectGateway();
+    final projectPath = '${directory.path}/sfx-project.orproj';
+    var session = await gateway.createProject(projectPath, 'Whoosh');
+    var current = await gateway.summary(session);
+    final imported = await gateway.importCatalogueAsset(
+      session,
+      current,
+      audioPath,
+      assetId: 'or-sfx-whoosh',
+    );
+    expect(imported.succeeded, isTrue, reason: imported.message);
+    current = imported.view!;
+    final media = (await gateway.listMediaPage(
+      session,
+      offset: 0,
+      limit: 10,
+    )).items.single;
+    // 700 ms of mono PCM at 48 kHz is what the catalogue records, so the
+    // probe's own reading is the second opinion on the digest.
+    expect(media.audioDetails, isNotNull);
+    expect(media.duration, isNotNull);
+    // The project records which catalogue entry the bytes are, so the credit a
+    // licence owes is answerable from the file rather than from a list.
+    expect(media.assetId, 'or-sfx-whoosh');
+    expect(media.assetCredit, 'Sound generated by Opencut Reinforced.');
 
-      final addedTrack = await gateway.addTimelineTrack(
-        session,
-        current,
-        ProjectTimelineTrackKind.audio,
-      );
-      expect(addedTrack.succeeded, isTrue);
-      current = addedTrack.view!;
-      final track = (await gateway.listTimelineTracks(session)).items.single;
-      final inserted = await gateway.insertTimelineClip(
-        session,
-        current,
-        trackId: track.trackId,
-        mediaId: media.mediaId,
-        timelineStart: ProjectRationalTime(BigInt.zero, 1),
-        sourceStart: ProjectRationalTime(BigInt.zero, 1),
-        duration: ProjectRationalTime(BigInt.from(7), 10),
-      );
-      expect(inserted.succeeded, isTrue, reason: inserted.message);
-      current = inserted.view!;
-      expect((await gateway.save(session)).succeeded, isTrue);
-      await gateway.close(session, discardUnsaved: false);
+    final addedTrack = await gateway.addTimelineTrack(
+      session,
+      current,
+      ProjectTimelineTrackKind.audio,
+    );
+    expect(addedTrack.succeeded, isTrue);
+    current = addedTrack.view!;
+    final track = (await gateway.listTimelineTracks(session)).items.single;
+    final inserted = await gateway.insertTimelineClip(
+      session,
+      current,
+      trackId: track.trackId,
+      mediaId: media.mediaId,
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      duration: ProjectRationalTime(BigInt.from(7), 10),
+    );
+    expect(inserted.succeeded, isTrue, reason: inserted.message);
+    current = inserted.view!;
+    expect((await gateway.save(session)).succeeded, isTrue);
+    await gateway.close(session, discardUnsaved: false);
 
-      session = await gateway.openProject(projectPath);
-      addTearDown(() => gateway.close(session, discardUnsaved: true));
-      final reopenedTrack = (await gateway.listTimelineTracks(session))
-          .items
-          .single;
-      final reopenedClip = (await gateway.listTimelineClips(
-        session,
-        trackId: reopenedTrack.trackId,
-        offset: 0,
-        limit: 10,
-      )).items.single;
-      expect(reopenedClip.timelineDuration.canonical, '7/10');
-      expect(reopenedClip.mediaId, media.mediaId);
-      // The credit survives save and reopen because it is written into the
-      // project, and it survives a MOVE because a relink that says nothing about
-      // the catalogue keeps what the project already recorded.
-      final reopenedMedia = (await gateway.listMediaPage(
-        session,
-        offset: 0,
-        limit: 10,
-      )).items.single;
-      expect(reopenedMedia.assetId, 'or-sfx-whoosh');
-      expect(reopenedMedia.assetCredit, 'Sound generated by Opencut Reinforced.');
-      final movedPath = '${directory.path}/moved-whoosh.wav';
-      await File(audioPath).copy(movedPath);
-      final reopenedSummary = await gateway.summary(session);
-      final moved = await gateway.relinkMedia(
-        session,
-        reopenedSummary,
-        reopenedMedia.mediaId,
-        movedPath,
-      );
-      expect(moved.succeeded, isTrue, reason: moved.message);
-      final afterMove = (await gateway.listMediaPage(
-        session,
-        offset: 0,
-        limit: 10,
-      )).items.single;
-      expect(
-        afterMove.assetId,
-        'or-sfx-whoosh',
-        reason: 'a move must not delete the credit a licence requires',
-      );
-      expect(tester.takeException(), isNull);
-    },
-  );
+    session = await gateway.openProject(projectPath);
+    addTearDown(() => gateway.close(session, discardUnsaved: true));
+    final reopenedTrack = (await gateway.listTimelineTracks(session))
+        .items
+        .single;
+    final reopenedClip = (await gateway.listTimelineClips(
+      session,
+      trackId: reopenedTrack.trackId,
+      offset: 0,
+      limit: 10,
+    )).items.single;
+    expect(reopenedClip.timelineDuration.canonical, '7/10');
+    expect(reopenedClip.mediaId, media.mediaId);
+    // The credit survives save and reopen because it is written into the
+    // project, and it survives a MOVE because a relink that says nothing about
+    // the catalogue keeps what the project already recorded.
+    final reopenedMedia = (await gateway.listMediaPage(
+      session,
+      offset: 0,
+      limit: 10,
+    )).items.single;
+    expect(reopenedMedia.assetId, 'or-sfx-whoosh');
+    expect(reopenedMedia.assetCredit, 'Sound generated by Opencut Reinforced.');
+    final movedPath = '${directory.path}/moved-whoosh.wav';
+    await File(audioPath).copy(movedPath);
+    final reopenedSummary = await gateway.summary(session);
+    final moved = await gateway.relinkMedia(
+      session,
+      reopenedSummary,
+      reopenedMedia.mediaId,
+      movedPath,
+    );
+    expect(moved.succeeded, isTrue, reason: moved.message);
+    final afterMove = (await gateway.listMediaPage(
+      session,
+      offset: 0,
+      limit: 10,
+    )).items.single;
+    expect(
+      afterMove.assetId,
+      'or-sfx-whoosh',
+      reason: 'a move must not delete the credit a licence requires',
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('explicit discard removes only the live session checkpoint', (
     tester,
@@ -1505,7 +1506,10 @@ void main() {
       // move carried is what the clip holds: the move must not have changed the
       // transform it was not asked about either.
       expect(movedVisual.scaleXMilli, updatedVisual.scaleXMilli);
-      expect(movedVisual.rotationMilliDegrees, updatedVisual.rotationMilliDegrees);
+      expect(
+        movedVisual.rotationMilliDegrees,
+        updatedVisual.rotationMilliDegrees,
+      );
 
       // A pixelate applied to a clip that does not carry one yet is the append
       // arm of the same command. Until 2026-11-22 the bridge's table of "which
@@ -2929,9 +2933,7 @@ class _ObservedRustProjectGateway implements ProjectGateway {
     final scaled = raw * BigInt.from(3);
     final base = scaled < BigInt.from(500_000)
         ? BigInt.from(500_000)
-        : (scaled > BigInt.from(12_000_000)
-              ? BigInt.from(12_000_000)
-              : scaled);
+        : (scaled > BigInt.from(12_000_000) ? BigInt.from(12_000_000) : scaled);
     final bits = quality == 'speed' ? base : base + base ~/ BigInt.from(2);
     final audio = profile == 'webm' || profile == 'webm_vp9_opus'
         ? BigInt.from(128_000)

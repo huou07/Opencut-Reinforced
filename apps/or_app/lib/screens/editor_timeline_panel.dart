@@ -1126,7 +1126,9 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   widget.session != null)
                 TextButton.icon(
                   key: const ValueKey('timeline-selection-link'),
-                  onPressed: widget.busy ? null : () => unawaited(_linkSelection()),
+                  onPressed: widget.busy
+                      ? null
+                      : () => unawaited(_linkSelection()),
                   icon: const Icon(Icons.link, size: 15),
                   label: const Text('Link'),
                 ),
@@ -1135,7 +1137,9 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   widget.session != null)
                 TextButton.icon(
                   key: const ValueKey('timeline-selection-unlink'),
-                  onPressed: widget.busy ? null : () => unawaited(_unlinkSelection()),
+                  onPressed: widget.busy
+                      ? null
+                      : () => unawaited(_unlinkSelection()),
                   icon: const Icon(Icons.link_off, size: 15),
                   label: const Text('Unlink'),
                 ),

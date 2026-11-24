@@ -694,7 +694,9 @@ class _Runner {
           'directory': artifacts.replacements.path,
           'files': listing,
         });
-        result.detail = listing.isEmpty ? 'directory is empty' : listing.join(', ');
+        result.detail = listing.isEmpty
+            ? 'directory is empty'
+            : listing.join(', ');
         return;
       case 'expect_file':
         if (!_scenarioHas(step)) {
@@ -726,7 +728,10 @@ class _Runner {
         }
         final Object? actual;
         try {
-          actual = _jsonPointer(jsonDecode(file.readAsStringSync()), '${step['path']}');
+          actual = _jsonPointer(
+            jsonDecode(file.readAsStringSync()),
+            '${step['path']}',
+          );
         } on FormatException catch (error) {
           throw _StepFailure('bad_project', '${file.path} is not JSON: $error');
         }
@@ -1320,7 +1325,10 @@ class _Runner {
   /// not the `Scrollable` it builds inside — so the state is read from the
   /// scrollable descendant rather than from the keyed element itself.
   ScrollPosition? _scrollPosition(Finder scroller) {
-    final inner = find.descendant(of: scroller, matching: find.byType(Scrollable));
+    final inner = find.descendant(
+      of: scroller,
+      matching: find.byType(Scrollable),
+    );
     if (inner.evaluate().isEmpty) return null;
     return tester.state<ScrollableState>(inner.first).position;
   }
@@ -1339,7 +1347,11 @@ class _Runner {
   /// empty timeline's Import Media button sat under the tool dock, the tap hit
   /// the dock, the step passed, and the failure surfaced a step later as a
   /// timeout that named the wrong thing.
-  void _requireHitTestable(String op, Finder finder, Map<String, Object?> step) {
+  void _requireHitTestable(
+    String op,
+    Finder finder,
+    Map<String, Object?> step,
+  ) {
     // The control can disappear between the existence check in `_act` and this
     // call — an export that finishes while the step is being prepared, a panel
     // that closes under the pointer. That is a real refusal too: the tap would
@@ -1366,7 +1378,7 @@ class _Runner {
     throw _StepFailure(
       'not_hittable',
       'the centre of ${_selector(step)} is covered by $reached: $op would land on '
-      'another widget and report success without acting',
+          'another widget and report success without acting',
     );
   }
 
@@ -1745,7 +1757,8 @@ class _FixturePicker extends FileSelectorProjectPicker {
     // The sidecar is named after the project file it belongs to, so staging it
     // under the project's own name is what a real crash leaves on disk.
     if (recoveryFixture != null) {
-      File(recoveryFixture).copySync('${directory.path}/.scenario.orproj.or-recovery');
+      File(recoveryFixture)
+          .copySync('${directory.path}/.scenario.orproj.or-recovery');
     }
     if (lutFixtures.isNotEmpty) {
       final folder = Directory('${directory.path}/.scenario.or-luts')

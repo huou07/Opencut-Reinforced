@@ -270,7 +270,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(tile);
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('timeline-track-effects-notice')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('timeline-track-effects-notice')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 }

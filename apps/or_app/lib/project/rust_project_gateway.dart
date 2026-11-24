@@ -131,9 +131,8 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session, {
     ProjectLoudnessTarget target = ProjectLoudnessTarget.broadcast,
   }) async {
-    final view = await _host(session).previewLoudnessCorrection(
-      target: target.toWire(),
-    );
+    final view = await _host(session)
+        .previewLoudnessCorrection(target: target.toWire());
     if (view == null) return null;
     return ProjectLoudnessCorrection(
       target: target,
@@ -406,7 +405,8 @@ class RustProjectGateway implements ProjectGateway {
     String destination,
   ) async {
     try {
-      final view = await _host(session).deliveryReceipt(destination: destination);
+      final view = await _host(session)
+          .deliveryReceipt(destination: destination);
       if (view == null) return null;
       return DeliveryReceipt(
         path: view.path,

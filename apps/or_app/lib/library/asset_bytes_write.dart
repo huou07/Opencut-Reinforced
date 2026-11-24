@@ -16,9 +16,7 @@ class AssetBytesWrite {
   const AssetBytesWrite.write({required this.fileName, required this.bytes})
     : refusal = null;
 
-  const AssetBytesWrite.refused(this.refusal)
-    : fileName = null,
-      bytes = null;
+  const AssetBytesWrite.refused(this.refusal) : fileName = null, bytes = null;
 
   /// The name the bytes belong under, taken from the renderer so the app, the
   /// CLI and the catalogue spell one file the same way.

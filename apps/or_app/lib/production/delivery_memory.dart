@@ -75,7 +75,10 @@ class DeliveryMemory {
     for (final entry in raw.entries) {
       final key = entry.key;
       final path = entry.value;
-      if (key is String && path is String && key.isNotEmpty && path.isNotEmpty) {
+      if (key is String &&
+          path is String &&
+          key.isNotEmpty &&
+          path.isNotEmpty) {
         entries[key] = path;
       }
     }

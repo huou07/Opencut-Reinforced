@@ -71,7 +71,8 @@ class WorkspaceTree {
   final List<WorkspaceProjectItem> loose;
 
   int get projectCount =>
-      loose.length + groups.fold(0, (sum, group) => sum + group.projects.length);
+      loose.length +
+      groups.fold(0, (sum, group) => sum + group.projects.length);
 
   int get branchCount {
     var branches = 0;
@@ -217,8 +218,7 @@ class WorkspacePanel extends StatelessWidget {
               ],
             ),
           ),
-        for (final group in tree.groups)
-          _group(theme, group),
+        for (final group in tree.groups) _group(theme, group),
         if (tree.loose.isNotEmpty) _looseGroup(theme),
       ],
     );
@@ -321,8 +321,7 @@ class WorkspacePanel extends StatelessWidget {
               ),
             ),
           ),
-        for (final project in group.projects)
-          _projectRow(project, depth: 1),
+        for (final project in group.projects) _projectRow(project, depth: 1),
       ],
     );
   }
@@ -439,8 +438,10 @@ class WorkspaceReadResult {
 ///
 /// Returns null when no enclosing folder holds a manifest, which is the ordinary case
 /// for a project someone keeps on its own.
-String? workspaceRootFor(String projectPath, {bool Function(String)? hasManifest}) =>
-    _workspaceRootFor(projectPath, hasManifest);
+String? workspaceRootFor(
+  String projectPath, {
+  bool Function(String)? hasManifest,
+}) => _workspaceRootFor(projectPath, hasManifest);
 
 /// The default lookup the app uses, named so a shell can be handed it or a stub.
 String? workspaceForProjectPath(String projectPath) =>
@@ -450,7 +451,8 @@ String? _workspaceRootFor(
   String projectPath,
   bool Function(String)? hasManifest,
 ) {
-  final looks = hasManifest ??
+  final looks =
+      hasManifest ??
       (String root) =>
           File('$root${Platform.pathSeparator}workspace.json').existsSync();
   var directory = File(projectPath).parent;

@@ -39,11 +39,7 @@ void main() {
         tags: ['series'],
         projects: [master, portrait],
       ),
-      WorkspaceGroupItem(
-        groupId: 'g2',
-        name: 'shorts',
-        path: 'groups/shorts',
-      ),
+      WorkspaceGroupItem(groupId: 'g2', name: 'shorts', path: 'groups/shorts'),
     ],
     loose: [loose],
   );
@@ -76,13 +72,23 @@ void main() {
   });
 
   group('workspace panel', () {
-    testWidgets('draws every group and every project inside them', (tester) async {
+    testWidgets('draws every group and every project inside them', (
+      tester,
+    ) async {
       await tester.pumpWidget(
-        const MaterialApp(home: Scaffold(body: WorkspacePanel(tree: tree))),
+        const MaterialApp(
+          home: Scaffold(body: WorkspacePanel(tree: tree)),
+        ),
       );
       expect(find.byKey(const ValueKey('workspace-tree')), findsOneWidget);
-      expect(find.byKey(const ValueKey('workspace-group-geometry')), findsOneWidget);
-      expect(find.byKey(const ValueKey('workspace-group-shorts')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('workspace-group-geometry')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('workspace-group-shorts')),
+        findsOneWidget,
+      );
       expect(find.text('geometry'), findsOneWidget);
       expect(find.text('shorts'), findsOneWidget);
       expect(find.text('Master 16:9'), findsOneWidget);
@@ -99,9 +105,13 @@ void main() {
       expect(find.text('Scratch'), findsOneWidget);
     });
 
-    testWidgets('a branch is marked, and by which revision it parted at', (tester) async {
+    testWidgets('a branch is marked, and by which revision it parted at', (
+      tester,
+    ) async {
       await tester.pumpWidget(
-        const MaterialApp(home: Scaffold(body: WorkspacePanel(tree: tree))),
+        const MaterialApp(
+          home: Scaffold(body: WorkspacePanel(tree: tree)),
+        ),
       );
       expect(find.text('branch from r0'), findsOneWidget);
     });
@@ -111,13 +121,18 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: WorkspacePanel(tree: tree, onOpenProject: (item) => opened = item),
+            body: WorkspacePanel(
+              tree: tree,
+              onOpenProject: (item) => opened = item,
+            ),
           ),
         ),
       );
       await tester.tap(
         find.byKey(
-          const ValueKey('workspace-project-aaaaaaaa-1111-4111-8111-111111111111'),
+          const ValueKey(
+            'workspace-project-aaaaaaaa-1111-4111-8111-111111111111',
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -187,10 +202,11 @@ void workspaceDiscoveryTests() {
 
   /// Lays out `groups/geometry/projects/master/project.orproj` under `root`.
   String plant(String root, {bool manifest = true}) {
-    final group = Directory('$root${Platform.pathSeparator}groups'
-        '${Platform.pathSeparator}geometry${Platform.pathSeparator}projects'
-        '${Platform.pathSeparator}master')
-      ..createSync(recursive: true);
+    final group = Directory(
+      '$root${Platform.pathSeparator}groups'
+      '${Platform.pathSeparator}geometry${Platform.pathSeparator}projects'
+      '${Platform.pathSeparator}master',
+    )..createSync(recursive: true);
     if (manifest) {
       File('$root${Platform.pathSeparator}workspace.json')
           .writeAsStringSync('{}');
@@ -200,12 +216,15 @@ void workspaceDiscoveryTests() {
     return project.path;
   }
 
-  test('a project inside a workspace finds the folder holding the manifest', () {
-    final root = '${scratch.path}${Platform.pathSeparator}series-a';
-    Directory(root).createSync();
-    final project = plant(root);
-    expect(workspaceRootFor(project), root);
-  });
+  test(
+    'a project inside a workspace finds the folder holding the manifest',
+    () {
+      final root = '${scratch.path}${Platform.pathSeparator}series-a';
+      Directory(root).createSync();
+      final project = plant(root);
+      expect(workspaceRootFor(project), root);
+    },
+  );
 
   test('a project kept on its own has no workspace', () {
     final root = '${scratch.path}${Platform.pathSeparator}alone';

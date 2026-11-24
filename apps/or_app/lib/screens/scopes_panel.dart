@@ -255,8 +255,10 @@ class _WaveformPainter extends CustomPainter {
         // its energy sits, and a linear ramp lets one solid area swamp the dim
         // detail a person is looking for.
         final intensity = (count / peak).clamp(0.0, 1.0);
-        final alpha = (intensity <= 0 ? 0.0 : (0.18 + 0.82 * intensity))
-            .clamp(0.0, 1.0);
+        final alpha = (intensity <= 0 ? 0.0 : (0.18 + 0.82 * intensity)).clamp(
+          0.0,
+          1.0,
+        );
         canvas.drawRect(
           Rect.fromLTWH(
             column * cellWidth,
@@ -296,10 +298,7 @@ class _VectorscopePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final side = size.shortestSide;
     if (side <= 0) return;
-    final origin = Offset(
-      (size.width - side) / 2,
-      (size.height - side) / 2,
-    );
+    final origin = Offset((size.width - side) / 2, (size.height - side) / 2);
     final box = Rect.fromLTWH(origin.dx, origin.dy, side, side);
     canvas.drawRect(box, Paint()..color = OrColors.backgroundRecessed);
     final axis = Paint()

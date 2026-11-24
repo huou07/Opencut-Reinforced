@@ -53,9 +53,7 @@ void main() {
   testWidgets('a frame with no visible pixels says so too', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(
-          body: ScopesPanel(scopes: _scopes(pixels: 0)),
-        ),
+        home: Scaffold(body: ScopesPanel(scopes: _scopes(pixels: 0))),
       ),
     );
     expect(find.byKey(const ValueKey('scopes-empty')), findsOneWidget);
@@ -66,7 +64,9 @@ void main() {
 
   testWidgets('a measured frame draws all three scopes', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(home: Scaffold(body: ScopesPanel(scopes: _scopes()))),
+      MaterialApp(
+        home: Scaffold(body: ScopesPanel(scopes: _scopes())),
+      ),
     );
     expect(find.byKey(const ValueKey('scopes-histogram')), findsOneWidget);
     expect(find.byKey(const ValueKey('scopes-waveform')), findsOneWidget);
@@ -100,7 +100,9 @@ void main() {
     // panel must not cry wolf for it.
     final calm = _scopes(pixels: 10000, clippedHigh: 1);
     await tester.pumpWidget(
-      MaterialApp(home: Scaffold(body: ScopesPanel(scopes: calm))),
+      MaterialApp(
+        home: Scaffold(body: ScopesPanel(scopes: calm)),
+      ),
     );
     final text = tester.widget<Text>(
       find.byKey(const ValueKey('scopes-clipping')),

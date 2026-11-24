@@ -26,7 +26,8 @@ void main() {
     final plan = planAssetBytesWrite(
       id: 'or-sfx-tick',
       label: 'Tick',
-      rendered: rendered());
+      rendered: rendered(),
+    );
     expect(plan.writes, isTrue);
     expect(plan.refusal, isNull);
     expect(plan.fileName, 'or-sfx-tick.wav');
@@ -37,17 +38,25 @@ void main() {
     final plan = planAssetBytesWrite(
       id: 'or-sfx-tick',
       label: 'Tick',
-      rendered: rendered(matches: false));
+      rendered: rendered(matches: false),
+    );
     expect(plan.writes, isFalse);
     expect(plan.bytes, isNull);
     expect(plan.refusal, contains('not the one the library describes'));
   });
 
-  test('an id this build does not render says so instead of writing nothing', () {
-    final plan = planAssetBytesWrite(id: 'or-sfx-tick', label: 'Tick', rendered: null);
-    expect(plan.writes, isFalse);
-    expect(plan.refusal, contains('Tick'));
-  });
+  test(
+    'an id this build does not render says so instead of writing nothing',
+    () {
+      final plan = planAssetBytesWrite(
+        id: 'or-sfx-tick',
+        label: 'Tick',
+        rendered: null,
+      );
+      expect(plan.writes, isFalse);
+      expect(plan.refusal, contains('Tick'));
+    },
+  );
 
   test('bytes answered for another sound are refused, not renamed', () {
     // Writing these bytes under the tick's name would put the wrong sound in a
@@ -55,7 +64,8 @@ void main() {
     final plan = planAssetBytesWrite(
       id: 'or-sfx-tick',
       label: 'Tick',
-      rendered: rendered(id: 'or-sfx-chime'));
+      rendered: rendered(id: 'or-sfx-chime'),
+    );
     expect(plan.writes, isFalse);
     expect(plan.refusal, contains('or-sfx-chime'));
   });
@@ -64,7 +74,8 @@ void main() {
     final plan = planAssetBytesWrite(
       id: 'or-sfx-tick',
       label: 'Tick',
-      rendered: rendered(bytes: const []));
+      rendered: rendered(bytes: const []),
+    );
     expect(plan.writes, isFalse);
     expect(plan.refusal, contains('empty'));
   });

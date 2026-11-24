@@ -269,7 +269,8 @@ void main() {
     expect(
       flow.isActive,
       isTrue,
-      reason: 'a queued export is running work, and cancelling it must be offered',
+      reason:
+          'a queued export is running work, and cancelling it must be offered',
     );
     expect(flow.status, 'Waiting for the machine to finish another export');
     flow.dispose();
@@ -543,7 +544,8 @@ void main() {
     expect(
       gateway.lastReuseFrom,
       '/tmp/earlier-frames',
-      reason: 'the host decides whether a folder is usable; the flow must not '
+      reason:
+          'the host decides whether a folder is usable; the flow must not '
           'decide for it by dropping the answer',
     );
   });

@@ -28,31 +28,38 @@ void main() {
       expect(
         memory.forProject('p1'),
         '/tmp/p1-frames',
-        reason: 'a video has no frames to copy, so it must not replace the folder '
+        reason:
+            'a video has no frames to copy, so it must not replace the folder '
             'a later sequence export would reuse',
       );
       expect(
         memory.lastFileFor('p1'),
         '/tmp/p1.mp4',
-        reason: 'the receipt the dialog promises sits beside the FILE that was '
+        reason:
+            'the receipt the dialog promises sits beside the FILE that was '
             'delivered last, whatever the profile',
       );
     });
 
-    test('a sequence is both the reusable folder and the last delivery', () async {
-      final store = DeliveryMemoryStore(
-        supportDirectory: () async => directory,
-      );
-      await store.record('p1', '/tmp/frames');
-      final memory = await store.load();
-      expect(memory.forProject('p1'), '/tmp/frames');
-      expect(memory.lastFileFor('p1'), '/tmp/frames');
-    });
+    test(
+      'a sequence is both the reusable folder and the last delivery',
+      () async {
+        final store = DeliveryMemoryStore(
+          supportDirectory: () async => directory,
+        );
+        await store.record('p1', '/tmp/frames');
+        final memory = await store.load();
+        expect(memory.forProject('p1'), '/tmp/frames');
+        expect(memory.lastFileFor('p1'), '/tmp/frames');
+      },
+    );
 
     test('a version 1 file keeps its folders and treats them as the last '
         'deliveries', () async {
       final file = File('${directory.path}/deliveries.json');
-      await file.writeAsString('{"version": 1, "deliveries": {"p1": "/tmp/a"}}');
+      await file.writeAsString(
+        '{"version": 1, "deliveries": {"p1": "/tmp/a"}}',
+      );
       final memory = await DeliveryMemoryStore(
         supportDirectory: () async => directory,
       ).load();
@@ -60,7 +67,8 @@ void main() {
       expect(
         memory.lastFileFor('p1'),
         '/tmp/a',
-        reason: 'a version 1 record can only be a sequence, and that sequence WAS '
+        reason:
+            'a version 1 record can only be a sequence, and that sequence WAS '
             'the project\'s last delivery, so upgrading loses nothing',
       );
     });
@@ -70,7 +78,8 @@ void main() {
         supportDirectory: () async => directory,
       );
       await store.recordFile('p1', '/tmp/x.mp4');
-      final text = await File('${directory.path}/deliveries.json').readAsString();
+      final text = await File('${directory.path}/deliveries.json')
+          .readAsString();
       expect(text, contains('"version":2'));
     });
   });
@@ -140,61 +149,82 @@ void main() {
 
     test('a delivery survives a restart, because the export is the same ten '
         'minutes either way', () async {
-      final first = DeliveryMemoryStore(supportDirectory: () async => directory);
+      final first = DeliveryMemoryStore(
+        supportDirectory: () async => directory,
+      );
       await first.record('project-a', '/tmp/frames-a');
 
       // A NEW store, as a second launch has: nothing cached, only the file.
-      final second = DeliveryMemoryStore(supportDirectory: () async => directory);
+      final second = DeliveryMemoryStore(
+        supportDirectory: () async => directory,
+      );
       final loaded = await second.load();
       expect(
         loaded.forProject('project-a'),
         '/tmp/frames-a',
-        reason: 'a project re-exported after a restart must still be able to ask '
+        reason:
+            'a project re-exported after a restart must still be able to ask '
             'which folder its frames are in',
       );
     });
 
     test('a missing file means nothing remembered, not a failure', () async {
-      final store = DeliveryMemoryStore(supportDirectory: () async => directory);
+      final store = DeliveryMemoryStore(
+        supportDirectory: () async => directory,
+      );
       final loaded = await store.load();
       expect(loaded.deliveries, isEmpty);
     });
 
     test('a broken file costs the fast path and nothing else', () async {
-      final file = File('${directory.path}${Platform.pathSeparator}deliveries.json');
+      final file = File(
+        '${directory.path}${Platform.pathSeparator}deliveries.json',
+      );
       await file.writeAsString('{ not json');
-      final store = DeliveryMemoryStore(supportDirectory: () async => directory);
+      final store = DeliveryMemoryStore(
+        supportDirectory: () async => directory,
+      );
       final loaded = await store.load();
       expect(
         loaded.deliveries,
         isEmpty,
-        reason: 'a preferences file that cannot be read must not stop an export',
+        reason:
+            'a preferences file that cannot be read must not stop an export',
       );
     });
 
     test('one unreadable entry does not discard the others', () async {
-      final file = File('${directory.path}${Platform.pathSeparator}deliveries.json');
+      final file = File(
+        '${directory.path}${Platform.pathSeparator}deliveries.json',
+      );
       // Written as text, not through `jsonEncode`: a hand-edited file can carry
       // an entry that is not a pair of strings, and that is the case under test.
       await file.writeAsString(
         '{"version": 1, "deliveries": {"good": "/tmp/good", "bad": 7}}',
       );
-      final store = DeliveryMemoryStore(supportDirectory: () async => directory);
+      final store = DeliveryMemoryStore(
+        supportDirectory: () async => directory,
+      );
       final loaded = await store.load();
       expect(loaded.forProject('good'), '/tmp/good');
       expect(loaded.deliveries.length, 1);
     });
 
-    test('two records in a row both land, because a record is a change', () async {
-      final store = DeliveryMemoryStore(supportDirectory: () async => directory);
-      await store.record('one', '/tmp/one');
-      await store.record('two', '/tmp/two');
-      final reopened = DeliveryMemoryStore(
-        supportDirectory: () async => directory,
-      );
-      final loaded = await reopened.load();
-      expect(loaded.forProject('one'), '/tmp/one');
-      expect(loaded.forProject('two'), '/tmp/two');
-    });
+    test(
+      'two records in a row both land, because a record is a change',
+      () async {
+        final store = DeliveryMemoryStore(
+          supportDirectory: () async => directory,
+        );
+        await store.record('one', '/tmp/one');
+        await store.record('two', '/tmp/two');
+        final reopened = DeliveryMemoryStore(
+          supportDirectory: () async => directory,
+        );
+        final loaded = await reopened.load();
+        expect(loaded.forProject('one'), '/tmp/one');
+        expect(loaded.forProject('two'), '/tmp/two');
+      },
+    );
   });
 }

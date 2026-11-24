@@ -153,7 +153,9 @@ void main() {
     // Read the label BEFORE Apply: Apply pops the dialog, and a widget that has
     // been popped cannot be asked what it said.
     final shown = tester
-        .widget<Text>(find.byKey(const ValueKey('timeline-track-mix-send-label')))
+        .widget<Text>(
+          find.byKey(const ValueKey('timeline-track-mix-send-label')),
+        )
         .data!;
     final apply = find.byKey(const ValueKey('timeline-track-mix-apply'));
     await tester.ensureVisible(apply);

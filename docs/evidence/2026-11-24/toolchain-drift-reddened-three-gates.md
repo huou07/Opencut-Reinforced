@@ -74,16 +74,46 @@ five files (`box_blur_columns_band`, `apply_visual_settings`,
 `apply_effect_flags`, `Noise::next`), so splitting would mean hunk-level surgery
 on overlapping regions to buy history that says less than one commit saying both.
 
-## Measured after the change, on Debian
+## Measured after the change
 
-| lane | result |
-|---|---|
-| `cargo clippy --workspace --all-targets --locked -- -D warnings` | exit 0, `Finished` |
-| `cargo fmt --all -- --check` | clean |
-| `cargo test --workspace --locked` | 70 binaries, **1 689 passed, 0 failed** |
-| `flutter analyze --no-pub` | `No issues found! (ran in 6.7s)` |
-| `flutter test --no-pub` | **905 passed, 6 skipped** |
-| `bash scripts/check-repo.sh` | PASS (1 460 tracked files) |
+| lane | Debian (i5-13500T, UHD 770) | macOS (M5) | Windows (Core 5 120U) |
+|---|---|---|---|
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | exit 0, `Finished` | exit 0, 3m 09s | exit 0, 18.73s |
+| `cargo fmt --all -- --check` | clean | clean | clean |
+| `cargo test --workspace --locked` | 70 binaries, **1 689 passed, 0 failed** | NOT RUN | NOT RUN |
+| `flutter analyze --no-pub` | `No issues found! (ran in 6.7s)` | NOT RUN | NOT RUN |
+| `flutter test --no-pub` | **905 passed, 6 skipped** | NOT RUN | NOT RUN |
+| `bash scripts/check-repo.sh` | PASS (1 460 tracked files) | NOT RUN | NOT RUN |
+
+The Windows run is the one worth writing down, because it failed first for a
+reason that was not in the tree. A bare `ssh win11` session invokes
+`cargo clippy` and the build dies in `ffmpeg-sys-the-third`'s build script:
+
+```
+thread 'main' panicked at ffmpeg-sys-the-third-6.0.0+ffmpeg-9.0/build.rs:536:37:
+Cannot find clang: "the `libclang` shared library at
+C:\\msys64\\clang64\\bin\\libclang.dll could not be opened: LoadLibraryExW failed"
+```
+
+`C:\msys64\clang64\bin\libclang.dll` is present (37 792 768 bytes), so the file is
+not missing — the variable naming it is. `docs/operations/local-lab.md` records the
+toolchain environment every Windows build needs, and an SSH session starts with
+none of it:
+
+```
+PATH=...;C:\msys64\clang64\bin;C:\msys64\usr\bin;C:\orb\tmp\ffmpeg-8.1.3-install\bin;%PATH%
+FFMPEG_INSTALL_PREFIX=C:\orb\tmp\ffmpeg-8.1.3-install
+LIBCLANG_PATH=C:\msys64\clang64\bin\libclang.dll
+```
+
+With those set the same command finished in 18.73 s. The reading is that a bare
+SSH shell is not the environment the repository documents — the recipe is right and
+the session was not applying it, so this is not a defect in the build.
+
+The macOS run reported one warning that is not ours: `the following packages
+contain code that will be rejected by a future version of Rust: block v0.1.6`,
+a transitive dependency's future-incompatibility, which `-D warnings` does not
+turn into an error because it is not a lint of a workspace crate.
 
 Two environment notes, because both look like a product failure and are not.
 `cargo test --workspace` needs
@@ -97,8 +127,13 @@ a source defect.
 
 ## What this does not establish
 
-These are Debian numbers at one revision. macOS and Windows have not been gated
-at this revision yet, and the Windows checkout is still on `main-sync` at
-`6c74204d` with no `origin/main` ref, so it cannot fast-forward without a bundle.
+These are numbers at one revision, `f3316127`. All three hosts ran the two cheap
+gates — clippy and fmt — and only Debian ran the rest, so the macOS and Windows
+rows of the table above say "the compiler and the linter agree", nothing more.
+
 No capability class in the matrix changes: this increment makes the gates truthful,
 it does not implement anything.
+
+The full local acceptance run that followed found two more lanes that had been red
+for a long time and had never been executed on this host —
+[two-lanes-had-never-run-locally.md](two-lanes-had-never-run-locally.md).

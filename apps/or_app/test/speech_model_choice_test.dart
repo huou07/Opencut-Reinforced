@@ -31,17 +31,20 @@ void main() {
     expect(speechModelById(catalog, 'whisper-base')?.modelId, 'whisper-base');
   });
 
-  test('the first row is used only when the catalogue marks nothing active', () {
-    final unmarked = [_model(ids[0]), _model(ids[1])];
-    expect(activeSpeechModel(unmarked)?.modelId, ids[0]);
+  test(
+    'the first row is used only when the catalogue marks nothing active',
+    () {
+      final unmarked = [_model(ids[0]), _model(ids[1])];
+      expect(activeSpeechModel(unmarked)?.modelId, ids[0]);
 
-    final marked = [_model(ids[0]), _model(ids[1], active: true)];
-    expect(
-      activeSpeechModel(marked)?.modelId,
-      ids[1],
-      reason: 'a catalogue that marks a row must be believed over the order',
-    );
-  });
+      final marked = [_model(ids[0]), _model(ids[1], active: true)];
+      expect(
+        activeSpeechModel(marked)?.modelId,
+        ids[1],
+        reason: 'a catalogue that marks a row must be believed over the order',
+      );
+    },
+  );
 
   test('an empty catalogue has no answer at all', () {
     expect(activeSpeechModel(const []), isNull);

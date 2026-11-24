@@ -72,11 +72,7 @@ void main() {
   };
 
   /// The value each catalogue arm reads its number from, in the model's units.
-  int? sourceOf(
-    String id,
-    String field,
-    (int?, int?, int?) entry,
-  ) {
+  int? sourceOf(String id, String field, (int?, int?, int?) entry) {
     final (amount, radius, levels) = entry;
     return switch (field) {
       'posterize_levels' => levels,
@@ -137,12 +133,13 @@ void main() {
     expect(
       effectFieldText('gaussian_blur', amountMilli: null, radiusMilli: 4000),
       {'blur': '4'},
-      reason: 'a 4 000 milli-pixel radius is 4 px, and the field is labelled px',
+      reason:
+          'a 4 000 milli-pixel radius is 4 px, and the field is labelled px',
     );
-    expect(
-      effectFieldText('sharpen', amountMilli: 1200, radiusMilli: 2000),
-      {'sharpen_amount': '120', 'sharpen_radius': '2'},
-    );
+    expect(effectFieldText('sharpen', amountMilli: 1200, radiusMilli: 2000), {
+      'sharpen_amount': '120',
+      'sharpen_radius': '2',
+    });
   });
 
   test('an entry the panel does not fill is reported, not guessed', () {

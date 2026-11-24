@@ -126,7 +126,10 @@ class DeliveryReceipt {
     Object.hashAll(differences),
   );
 
-  static bool _sameDifferences(List<DeliveryDifference> a, List<DeliveryDifference> b) {
+  static bool _sameDifferences(
+    List<DeliveryDifference> a,
+    List<DeliveryDifference> b,
+  ) {
     if (a.length != b.length) return false;
     for (var index = 0; index < a.length; index++) {
       if (a[index] != b[index]) return false;
@@ -1910,14 +1913,21 @@ class ProjectTimelineVisualSettings {
     curveBlue: curveBlue ?? this.curveBlue,
     updateCurves: updateCurves ?? this.updateCurves,
     wheelShadowsBlueAmber: wheelShadowsBlueAmber ?? this.wheelShadowsBlueAmber,
-    wheelShadowsGreenMagenta: wheelShadowsGreenMagenta ?? this.wheelShadowsGreenMagenta,
+    wheelShadowsGreenMagenta:
+        wheelShadowsGreenMagenta ?? this.wheelShadowsGreenMagenta,
     wheelShadowsLumaCodes: wheelShadowsLumaCodes ?? this.wheelShadowsLumaCodes,
-    wheelMidtonesBlueAmber: wheelMidtonesBlueAmber ?? this.wheelMidtonesBlueAmber,
-    wheelMidtonesGreenMagenta: wheelMidtonesGreenMagenta ?? this.wheelMidtonesGreenMagenta,
-    wheelMidtonesLumaCodes: wheelMidtonesLumaCodes ?? this.wheelMidtonesLumaCodes,
-    wheelHighlightsBlueAmber: wheelHighlightsBlueAmber ?? this.wheelHighlightsBlueAmber,
-    wheelHighlightsGreenMagenta: wheelHighlightsGreenMagenta ?? this.wheelHighlightsGreenMagenta,
-    wheelHighlightsLumaCodes: wheelHighlightsLumaCodes ?? this.wheelHighlightsLumaCodes,
+    wheelMidtonesBlueAmber:
+        wheelMidtonesBlueAmber ?? this.wheelMidtonesBlueAmber,
+    wheelMidtonesGreenMagenta:
+        wheelMidtonesGreenMagenta ?? this.wheelMidtonesGreenMagenta,
+    wheelMidtonesLumaCodes:
+        wheelMidtonesLumaCodes ?? this.wheelMidtonesLumaCodes,
+    wheelHighlightsBlueAmber:
+        wheelHighlightsBlueAmber ?? this.wheelHighlightsBlueAmber,
+    wheelHighlightsGreenMagenta:
+        wheelHighlightsGreenMagenta ?? this.wheelHighlightsGreenMagenta,
+    wheelHighlightsLumaCodes:
+        wheelHighlightsLumaCodes ?? this.wheelHighlightsLumaCodes,
     updateWheels: updateWheels ?? this.updateWheels,
     lutName: lutName ?? this.lutName,
     lutAmountBasisPoints: lutAmountBasisPoints ?? this.lutAmountBasisPoints,
@@ -1925,9 +1935,11 @@ class ProjectTimelineVisualSettings {
     brightnessAmountMilli: brightnessAmountMilli ?? this.brightnessAmountMilli,
     contrastAmountMilli: contrastAmountMilli ?? this.contrastAmountMilli,
     saturationAmountMilli: saturationAmountMilli ?? this.saturationAmountMilli,
-    gaussianBlurRadiusMilli: gaussianBlurRadiusMilli ?? this.gaussianBlurRadiusMilli,
+    gaussianBlurRadiusMilli:
+        gaussianBlurRadiusMilli ?? this.gaussianBlurRadiusMilli,
     exposureStopsMilli: exposureStopsMilli ?? this.exposureStopsMilli,
-    temperatureAmountMilli: temperatureAmountMilli ?? this.temperatureAmountMilli,
+    temperatureAmountMilli:
+        temperatureAmountMilli ?? this.temperatureAmountMilli,
     tintAmountMilli: tintAmountMilli ?? this.tintAmountMilli,
     vibranceAmountMilli: vibranceAmountMilli ?? this.vibranceAmountMilli,
     vignetteAmountMilli: vignetteAmountMilli ?? this.vignetteAmountMilli,
@@ -1935,17 +1947,24 @@ class ProjectTimelineVisualSettings {
     sharpenRadiusMilli: sharpenRadiusMilli ?? this.sharpenRadiusMilli,
     posterizeLevels: posterizeLevels ?? this.posterizeLevels,
     hueRotateDegreesMilli: hueRotateDegreesMilli ?? this.hueRotateDegreesMilli,
-    motionBlurDistanceMilli: motionBlurDistanceMilli ?? this.motionBlurDistanceMilli,
-    motionBlurAngleMilliDegrees: motionBlurAngleMilliDegrees ?? this.motionBlurAngleMilliDegrees,
-    spinBlurSweepMilliDegrees: spinBlurSweepMilliDegrees ?? this.spinBlurSweepMilliDegrees,
-    zoomBlurAmountBasisPoints: zoomBlurAmountBasisPoints ?? this.zoomBlurAmountBasisPoints,
+    motionBlurDistanceMilli:
+        motionBlurDistanceMilli ?? this.motionBlurDistanceMilli,
+    motionBlurAngleMilliDegrees:
+        motionBlurAngleMilliDegrees ?? this.motionBlurAngleMilliDegrees,
+    spinBlurSweepMilliDegrees:
+        spinBlurSweepMilliDegrees ?? this.spinBlurSweepMilliDegrees,
+    zoomBlurAmountBasisPoints:
+        zoomBlurAmountBasisPoints ?? this.zoomBlurAmountBasisPoints,
     glowRadiusMilli: glowRadiusMilli ?? this.glowRadiusMilli,
     glowAmountBasisPoints: glowAmountBasisPoints ?? this.glowAmountBasisPoints,
-    grainAmountBasisPoints: grainAmountBasisPoints ?? this.grainAmountBasisPoints,
+    grainAmountBasisPoints:
+        grainAmountBasisPoints ?? this.grainAmountBasisPoints,
     grainSizeHundredths: grainSizeHundredths ?? this.grainSizeHundredths,
     shadowLiftBasisPoints: shadowLiftBasisPoints ?? this.shadowLiftBasisPoints,
-    highlightRecoverBasisPoints: highlightRecoverBasisPoints ?? this.highlightRecoverBasisPoints,
-    clarityAmountBasisPoints: clarityAmountBasisPoints ?? this.clarityAmountBasisPoints,
+    highlightRecoverBasisPoints:
+        highlightRecoverBasisPoints ?? this.highlightRecoverBasisPoints,
+    clarityAmountBasisPoints:
+        clarityAmountBasisPoints ?? this.clarityAmountBasisPoints,
     clarityRadiusMilli: clarityRadiusMilli ?? this.clarityRadiusMilli,
     pixelateSizeMilli: pixelateSizeMilli ?? this.pixelateSizeMilli,
     audio: clearAudio ? null : (audio ?? this.audio),
@@ -2171,7 +2190,12 @@ class ProjectTimelineChromaKey {
 /// A kind says what the join looks like; this says how fast it gets there. The
 /// engine stores it on the transition and shapes the progress with it BEFORE the
 /// kind draws, so the same curve applies to every kind.
-enum ProjectTimelineTransitionEasing { steady, accelerating, settling, deliberate }
+enum ProjectTimelineTransitionEasing {
+  steady,
+  accelerating,
+  settling,
+  deliberate,
+}
 
 extension ProjectTimelineTransitionEasingPresentation
     on ProjectTimelineTransitionEasing {
@@ -2224,7 +2248,6 @@ enum ProjectTimelineTransition {
   morph,
 }
 
-
 /// Every transition kind, in the bridge's own order, with the word a control puts
 /// on it.
 ///
@@ -2242,9 +2265,17 @@ enum ProjectTimelineTransition {
 /// order would write the neighbouring join.
 const List<(ProjectTimelineTransition, String, String)> _transitions = [
   (ProjectTimelineTransition.crossDissolve, 'cross_dissolve', 'Cross dissolve'),
-  (ProjectTimelineTransition.fadeThroughBlack, 'fade_through_black', 'Fade to black'),
+  (
+    ProjectTimelineTransition.fadeThroughBlack,
+    'fade_through_black',
+    'Fade to black',
+  ),
   (ProjectTimelineTransition.wipe, 'wipe', 'Wipe'),
-  (ProjectTimelineTransition.fadeThroughWhite, 'fade_through_white', 'Fade to white'),
+  (
+    ProjectTimelineTransition.fadeThroughWhite,
+    'fade_through_white',
+    'Fade to white',
+  ),
   (ProjectTimelineTransition.wipeDiagonal, 'wipe_diagonal', 'Diagonal wipe'),
   (ProjectTimelineTransition.irisCircle, 'iris_circle', 'Iris'),
   (ProjectTimelineTransition.barnDoor, 'barn_door', 'Barn door'),
@@ -2312,6 +2343,7 @@ String? transitionLabel(ProjectTimelineTransition transition) {
   }
   return null;
 }
+
 extension ProjectTimelineTransitionPresentation on ProjectTimelineTransition {
   /// The compositor's own code, which is also what the bridge carries. The three
   /// original kinds keep 1-3: a saved project stores these.
@@ -3248,6 +3280,7 @@ abstract interface class ProjectGateway {
     required int offset,
     required int limit,
   });
+
   /// The credits the open project owes, resolved from the catalogue it names.
   ///
   /// A project records which catalogue asset each imported file is, so this is
@@ -3255,6 +3288,7 @@ abstract interface class ProjectGateway {
   /// remember. The lines are the licence's own sentences, deduplicated, and empty
   /// when nothing the project uses requires a credit.
   Future<List<String>> projectAssetCredits(ProjectSessionHandle session);
+
   /// Reads the receipt an export left beside its output, or null when there is none.
   ///
   /// The export dialog promises "a receipt named after the file is written beside it,
@@ -3695,6 +3729,7 @@ abstract interface class ProjectGateway {
   );
   Future<ProjectActionResult> save(ProjectSessionHandle session);
   Future<ProjectActionResult> autosaveCheckpoint(ProjectSessionHandle session);
+
   /// The largest an export of this shape is expected to be, or null when the
   /// shape cannot support a bound.
   ///

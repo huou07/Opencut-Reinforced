@@ -503,7 +503,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           CloudVoiceSettingsPanel(
             settings: narration ?? const NarrationSettings(),
             onAzureRegionChanged: (region) => unawaited(
-              _saveNarration((current) => current.copyWith(azureRegion: region)),
+              _saveNarration(
+                (current) => current.copyWith(azureRegion: region),
+              ),
             ),
           ),
         ],

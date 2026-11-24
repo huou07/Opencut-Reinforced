@@ -23,9 +23,14 @@ void main() {
   /// `wire_name` in the file: six enums in `timeline.rs` have one, and the
   /// first is the frame fit's, whose arms are "normal" and "fill".
   List<String> engineWireNames() {
-    final source = File('../../crates/or_core/src/timeline.rs').readAsStringSync();
+    final source = File('../../crates/or_core/src/timeline.rs')
+        .readAsStringSync();
     final anchor = source.indexOf('Self::Brightness { .. } => "brightness"');
-    expect(anchor, greaterThan(0), reason: 'the engine still names its effects');
+    expect(
+      anchor,
+      greaterThan(0),
+      reason: 'the engine still names its effects',
+    );
     final start = source.lastIndexOf(
       "pub const fn wire_name(self) -> &'static str {",
       anchor,
@@ -134,9 +139,14 @@ void main() {
 /// arms, the frame fit's has `"normal"`/`"fill"`), which is the trap the effect lane
 /// already records.
 List<String> engineTransitionWireNames() {
-  final source = File('../../crates/or_core/src/timeline.rs').readAsStringSync();
+  final source = File('../../crates/or_core/src/timeline.rs')
+      .readAsStringSync();
   final start = source.indexOf('Self::CrossDissolve => "cross_dissolve"');
-  expect(start, greaterThan(0), reason: 'the transition wire table is where it was');
+  expect(
+    start,
+    greaterThan(0),
+    reason: 'the transition wire table is where it was',
+  );
   final open = source.lastIndexOf('match self {', start);
   final end = source.indexOf('\n        }', start);
   final arms = source.substring(open, end);
@@ -158,7 +168,8 @@ void mainTransitions() {
     expect(
       transitionTableOrder,
       engine,
-      reason: 'the table is complete AND in the engine order, because the enum index '
+      reason:
+          'the table is complete AND in the engine order, because the enum index '
           'is the code the bridge numbers (`transition_from_view` maps 1..=14)',
     );
     expect(
@@ -183,8 +194,11 @@ void mainTransitions() {
       expect(transitionCatalogId(transition), id, reason: 'round trip');
     }
     expect(transitionForCatalogId('none_transition'), isNull);
-    expect(transitionForCatalogId('cross_dissolve'), isNull,
-        reason: 'an effect id is not a transition id');
+    expect(
+      transitionForCatalogId('cross_dissolve'),
+      isNull,
+      reason: 'an effect id is not a transition id',
+    );
   });
 
   test('every transition has a label that is not its wire name', () {
@@ -193,8 +207,11 @@ void mainTransitions() {
       final label = transitionLabel(transition);
       expect(label, isNotNull);
       expect(label, isNotEmpty);
-      expect(label!.contains('_'), isFalse,
-          reason: 'a label is a word a person reads, not the wire name');
+      expect(
+        label!.contains('_'),
+        isFalse,
+        reason: 'a label is a word a person reads, not the wire name',
+      );
     }
     expect(transitionLabel(ProjectTimelineTransition.irisCircle), 'Iris');
   });

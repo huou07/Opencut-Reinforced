@@ -4005,7 +4005,10 @@ class _AppShellState extends State<AppShell> {
     DeliveryReceipt? receipt;
     String? failure;
     try {
-      receipt = await widget.projectGateway.deliveryReceipt(session, destination);
+      receipt = await widget.projectGateway.deliveryReceipt(
+        session,
+        destination,
+      );
     } on ProjectGatewayException catch (error) {
       failure = error.message;
     }
@@ -4071,7 +4074,9 @@ class _AppShellState extends State<AppShell> {
                       padding: const EdgeInsets.only(bottom: OrSpacing.x1),
                       child: Text(
                         '${difference.clipId} — ${difference.sentence}',
-                        key: ValueKey('delivery-receipt-clip-${difference.clipId}'),
+                        key: ValueKey(
+                          'delivery-receipt-clip-${difference.clipId}',
+                        ),
                         style: const TextStyle(fontSize: OrType.metadataSize),
                       ),
                     ),
@@ -4565,10 +4570,9 @@ class _AppShellState extends State<AppShell> {
       choice = fallback;
       errorText =
           'The catalogue this build reports does not carry $wantedLabel after '
-          '$what, so "${
-            fallback.label.isEmpty ? fallback.modelId : fallback.label
-          }" is selected. Check it before using it.';
+          '$what, so "${fallback.label.isEmpty ? fallback.modelId : fallback.label}" is selected. Check it before using it.';
     }
+
     final selected = await showDialog<ProjectTranscriptionModel>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -4671,8 +4675,8 @@ class _AppShellState extends State<AppShell> {
                                             () => adopt(
                                               refreshed,
                                               wantedId: downloaded.modelId,
-                                              wantedLabel: downloaded.label
-                                                      .isEmpty
+                                              wantedLabel:
+                                                  downloaded.label.isEmpty
                                                   ? downloaded.modelId
                                                   : '"${downloaded.label}"',
                                               what: 'it was downloaded',
@@ -5184,16 +5188,16 @@ class _AppShellState extends State<AppShell> {
   /// Rounded UP, the way the exporter counts: a 3.0 s timeline at 30 fps is 90
   /// frames, and a 3.01 s one is 91 because the last frame has to exist for the
   /// tail to be drawn at all.
-  static BigInt _frameCount(
-    ProjectRationalTime end,
-    ProjectRationalRate rate,
-  ) {
+  static BigInt _frameCount(ProjectRationalTime end, ProjectRationalRate rate) {
     if (end.denominator <= 0 || rate.numerator <= 0 || rate.denominator <= 0) {
       return BigInt.zero;
     }
     final numerator =
-        end.numerator * BigInt.from(rate.numerator) * BigInt.from(rate.denominator);
-    final denominator = BigInt.from(end.denominator) * BigInt.from(rate.denominator);
+        end.numerator *
+        BigInt.from(rate.numerator) *
+        BigInt.from(rate.denominator);
+    final denominator =
+        BigInt.from(end.denominator) * BigInt.from(rate.denominator);
     if (denominator == BigInt.zero) return BigInt.zero;
     final whole = numerator ~/ denominator;
     return numerator % denominator == BigInt.zero ? whole : whole + BigInt.one;
@@ -5208,7 +5212,9 @@ class _AppShellState extends State<AppShell> {
     // dialog is drawn so the sentence and the request are the same answer. Both
     // are Futures because the promise asks the filesystem; computing them once
     // here is also what keeps the dialog's rebuilds from asking again.
-    final reusableSequence = await _exportReusePromise(ExportProfile.pngSequence);
+    final reusableSequence = await _exportReusePromise(
+      ExportProfile.pngSequence,
+    );
     // Still keyed by profile: an encoded delivery is one inter-frame stream, so a
     // sequence's frames are not something an MP4 can copy. Resolving the promise
     // once and forgetting which profile asked for it was exactly the drift the
@@ -5327,6 +5333,7 @@ class _AppShellState extends State<AppShell> {
             frameRateDenominator: BigInt.from(rate.denominator),
           );
         }
+
         _ExportIntent? intent = simple
             ? _intentFor(selected, quality, shortSide, platformDefault)
             : null;
@@ -5601,7 +5608,9 @@ class _AppShellState extends State<AppShell> {
                       // delivered.
                       Builder(
                         builder: (context) {
-                          final receiptAt = _receiptFor(_activeProject?.projectId);
+                          final receiptAt = _receiptFor(
+                            _activeProject?.projectId,
+                          );
                           if (receiptAt == null) return const SizedBox.shrink();
                           return Align(
                             alignment: Alignment.centerLeft,
@@ -6029,21 +6038,21 @@ class _AppShellState extends State<AppShell> {
     if (chosen == null || !mounted) return;
     await _runProjectActionAtSnapshot(
       project,
-      (session, currentProject) =>
-          widget.projectGateway.updateTimelineClipAudioSettings(
-            session,
-            currentProject,
-            trackId: trackId,
-            clipId: clipId,
+      (
+        session,
+        currentProject,
+      ) => widget.projectGateway.updateTimelineClipAudioSettings(
+        session,
+        currentProject,
+        trackId: trackId,
+        clipId: clipId,
         // The slider only means "louder", so it derives the value it writes
         // from the one it read. Rebuilding it by hand carried the five fields
         // this dialog shows and dropped the rest, and the gateway states the
         // stages that have no flag of their own — so moving a fader cleared
         // the clip's room, its doubled voices and its shift.
-            settings: current.copyWith(
-              gainMilliDecibels: (chosen * 1000).round(),
-            ),
-          ),
+        settings: current.copyWith(gainMilliDecibels: (chosen * 1000).round()),
+      ),
     );
   }
 

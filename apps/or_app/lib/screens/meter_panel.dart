@@ -291,9 +291,7 @@ class MeterPanel extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  correction == null
-                      ? 'Delivery level'
-                      : correction.summary,
+                  correction == null ? 'Delivery level' : correction.summary,
                   key: const ValueKey('meter-loudness-correction-summary'),
                   style: TextStyle(
                     color: OrColors.textSecondary,
@@ -310,8 +308,7 @@ class MeterPanel extends StatelessWidget {
                 for (final target in ProjectLoudnessTarget.values)
                   TextButton(
                     key: ValueKey('meter-loudness-target-${target.name}'),
-                    onPressed:
-                        correction != null && correction.target == target
+                    onPressed: correction != null && correction.target == target
                         ? null
                         : () => ask(target),
                     child: Text(
@@ -324,7 +321,9 @@ class MeterPanel extends StatelessWidget {
                       ),
                     ),
                   ),
-                if (correction != null && correction.actionable && apply != null)
+                if (correction != null &&
+                    correction.actionable &&
+                    apply != null)
                   TextButton(
                     key: const ValueKey('meter-loudness-apply'),
                     onPressed: () => apply(correction),

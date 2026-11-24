@@ -1246,130 +1246,131 @@ Future<void> showTrackEffectsDialog({
           width: 460,
           child: SingleChildScrollView(
             child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                summaryOf(state.effects),
-                key: const ValueKey('timeline-track-effects-summary'),
-                style: TextStyle(
-                  color: OrColors.textMuted,
-                  fontSize: OrType.metadataSize,
-                ),
-              ),
-              if (notice != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: OrSpacing.x1),
-                  child: Text(
-                    notice!,
-                    key: const ValueKey('timeline-track-effects-notice'),
-                    style: TextStyle(
-                      color: OrColors.warning,
-                      fontSize: OrType.metadataSize,
-                    ),
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  summaryOf(state.effects),
+                  key: const ValueKey('timeline-track-effects-summary'),
+                  style: TextStyle(
+                    color: OrColors.textMuted,
+                    fontSize: OrType.metadataSize,
                   ),
                 ),
-              const SizedBox(height: OrSpacing.x2),
-              for (final (index, effect) in state.effects.indexed)
-                Row(
-                  key: ValueKey('timeline-track-effect-${effect.id}'),
-                  children: [
-                    Expanded(child: Text(effect.id)),
-                    // A bypass keeps the entry and its value but stops it
-                    // drawing, which is the difference between "not wanted" and
-                    // "not wanting it yet".
-                    TextButton(
-                      key: ValueKey(
-                        'timeline-track-effect-bypass-${effect.id}',
+                if (notice != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: OrSpacing.x1),
+                    child: Text(
+                      notice!,
+                      key: const ValueKey('timeline-track-effects-notice'),
+                      style: TextStyle(
+                        color: OrColors.warning,
+                        fontSize: OrType.metadataSize,
                       ),
-                      onPressed: () => setState(() {
-                        final next = [...state.effects];
-                        next[index] = effect.copyWith(
-                          bypassed: !effect.bypassed,
+                    ),
+                  ),
+                const SizedBox(height: OrSpacing.x2),
+                for (final (index, effect) in state.effects.indexed)
+                  Row(
+                    key: ValueKey('timeline-track-effect-${effect.id}'),
+                    children: [
+                      Expanded(child: Text(effect.id)),
+                      // A bypass keeps the entry and its value but stops it
+                      // drawing, which is the difference between "not wanted" and
+                      // "not wanting it yet".
+                      TextButton(
+                        key: ValueKey(
+                          'timeline-track-effect-bypass-${effect.id}',
+                        ),
+                        onPressed: () => setState(() {
+                          final next = [...state.effects];
+                          next[index] = effect.copyWith(
+                            bypassed: !effect.bypassed,
+                          );
+                          state = state.copyWith(effects: next);
+                        }),
+                        child: Text(effect.bypassed ? 'Turn on' : 'Turn off'),
+                      ),
+                      IconButton(
+                        key: ValueKey(
+                          'timeline-track-effect-remove-${effect.id}',
+                        ),
+                        tooltip: 'Remove ${effect.id}',
+                        onPressed: () => setState(() {
+                          final next = [...state.effects]..removeAt(index);
+                          state = state.copyWith(effects: next);
+                        }),
+                        icon: const Icon(Icons.close, size: 16),
+                      ),
+                    ],
+                  ),
+                if (state.effects.isEmpty)
+                  Text(
+                    'Pick one below and it applies to every clip on this track, '
+                    'including clips added later.',
+                    key: const ValueKey('timeline-track-effects-empty'),
+                    style: TextStyle(color: OrColors.textMuted),
+                  ),
+                const SizedBox(height: OrSpacing.x2),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 260),
+                  child: EffectBrowserPanel(
+                    scrollable: true,
+                    loadEntries: loadEntries,
+                    loadSwatch: loadSwatch,
+                    onApply: (id) async {
+                      // The catalogue carries each effect's own default, so a pick
+                      // applies something visible rather than the identity. The
+                      // entry is FOUND, never substituted: applying the first row
+                      // because the named one is absent would draw an effect the
+                      // person did not choose, and the track would look graded.
+                      final List<rust.EffectCatalogEntryView> entries;
+                      try {
+                        entries = await (loadEntries ?? rust.listEffects)(
+                          query: '',
+                          category: null,
                         );
-                        state = state.copyWith(effects: next);
-                      }),
-                      child: Text(effect.bypassed ? 'Turn on' : 'Turn off'),
-                    ),
-                    IconButton(
-                      key: ValueKey(
-                        'timeline-track-effect-remove-${effect.id}',
-                      ),
-                      tooltip: 'Remove ${effect.id}',
-                      onPressed: () => setState(() {
-                        final next = [...state.effects]..removeAt(index);
-                        state = state.copyWith(effects: next);
-                      }),
-                      icon: const Icon(Icons.close, size: 16),
-                    ),
-                  ],
-                ),
-              if (state.effects.isEmpty)
-                Text(
-                  'Pick one below and it applies to every clip on this track, '
-                  'including clips added later.',
-                  key: const ValueKey('timeline-track-effects-empty'),
-                  style: TextStyle(color: OrColors.textMuted),
-                ),
-              const SizedBox(height: OrSpacing.x2),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 260),
-                child: EffectBrowserPanel(
-                  scrollable: true,
-                  loadEntries: loadEntries,
-                  loadSwatch: loadSwatch,
-                  onApply: (id) async {
-                    // The catalogue carries each effect's own default, so a pick
-                    // applies something visible rather than the identity. The
-                    // entry is FOUND, never substituted: applying the first row
-                    // because the named one is absent would draw an effect the
-                    // person did not choose, and the track would look graded.
-                    final List<rust.EffectCatalogEntryView> entries;
-                    try {
-                      entries = await (loadEntries ?? rust.listEffects)(
-                        query: '',
-                        category: null,
-                      );
-                    } catch (error) {
-                      setState(
-                        () => notice =
-                            'The effect library could not be read, so nothing '
-                            'was added: $error',
-                      );
-                      return;
-                    }
-                    rust.EffectCatalogEntryView? entry;
-                    for (final candidate in entries) {
-                      if (candidate.id == id) {
-                        entry = candidate;
-                        break;
+                      } catch (error) {
+                        setState(
+                          () => notice =
+                              'The effect library could not be read, so nothing '
+                              'was added: $error',
+                        );
+                        return;
                       }
-                    }
-                    if (entry == null) {
-                      setState(
-                        () => notice = 'The library no longer carries "$id", so '
-                            'nothing was added. Refresh the list and pick again.',
-                      );
-                      return;
-                    }
-                    final next = [
-                      ...state.effects.where((effect) => effect.id != id),
-                      ProjectTrackEffect(
-                        id: id,
-                        amountMilli: entry.amountMilli,
-                        radiusMilli: entry.radiusMilli,
-                        levels: entry.levels,
-                      ),
-                    ];
-                    setState(() {
-                      state = state.copyWith(effects: next);
-                      notice = null;
-                    });
-                  },
-                  onApplyTransition: (_) async {},
+                      rust.EffectCatalogEntryView? entry;
+                      for (final candidate in entries) {
+                        if (candidate.id == id) {
+                          entry = candidate;
+                          break;
+                        }
+                      }
+                      if (entry == null) {
+                        setState(
+                          () => notice =
+                              'The library no longer carries "$id", so '
+                              'nothing was added. Refresh the list and pick again.',
+                        );
+                        return;
+                      }
+                      final next = [
+                        ...state.effects.where((effect) => effect.id != id),
+                        ProjectTrackEffect(
+                          id: id,
+                          amountMilli: entry.amountMilli,
+                          radiusMilli: entry.radiusMilli,
+                          levels: entry.levels,
+                        ),
+                      ];
+                      setState(() {
+                        state = state.copyWith(effects: next);
+                        notice = null;
+                      });
+                    },
+                    onApplyTransition: (_) async {},
+                  ),
                 ),
-              ),
-            ],
+              ],
             ),
           ),
         ),
@@ -1740,7 +1741,9 @@ Future<void> showTrackMixDialog({
                           width: 74,
                           child: Text(
                             'Send ${(state.sendBasisPoints / 100).toStringAsFixed(0)}%',
-                            key: const ValueKey('timeline-track-mix-send-label'),
+                            key: const ValueKey(
+                              'timeline-track-mix-send-label',
+                            ),
                             style: const TextStyle(fontSize: OrType.tinySize),
                           ),
                         ),
@@ -1750,7 +1753,9 @@ Future<void> showTrackMixDialog({
                             min: 0,
                             max: 10000,
                             divisions: 40,
-                            value: state.sendBasisPoints.clamp(0, 10000).toDouble(),
+                            value: state.sendBasisPoints
+                                .clamp(0, 10000)
+                                .toDouble(),
                             onChanged: (value) => setDialogState(
                               () => state = state.copyWith(
                                 sendBasisPoints: value.round(),

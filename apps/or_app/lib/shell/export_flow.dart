@@ -59,11 +59,7 @@ class ExportFlow extends ChangeNotifier {
   /// MP4 is one inter-frame stream that cannot be. A caller that recorded every
   /// destination as a delivery would overwrite the sequence's folder with a video
   /// file and lose the reuse the person was relying on.
-  final void Function(
-    String destination,
-    String? detail,
-    ExportProfile profile,
-  )
+  final void Function(String destination, String? detail, ExportProfile profile)
   onExported;
 
   /// The profile the running export was started as, kept so the completion can

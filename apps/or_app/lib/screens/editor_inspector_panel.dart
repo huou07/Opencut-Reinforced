@@ -203,7 +203,10 @@ Map<String, String> effectFieldText(
     case 'hue_rotate':
       return {'hue_rotate': _plainNumber((amountMilli ?? 0) / 1000)};
     case 'glow':
-      return {'glow_amount': _basisPercentText(amountMilli), 'glow_radius': pixels};
+      return {
+        'glow_amount': _basisPercentText(amountMilli),
+        'glow_radius': pixels,
+      };
     case 'grain':
       return {
         'grain_amount': _basisPercentText(amountMilli),
@@ -2582,7 +2585,10 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       Text(
         value.explanation,
         key: ValueKey('inspector-transition-$key-note'),
-        style: const TextStyle(color: OrColors.textMuted, fontSize: OrType.tinySize),
+        style: const TextStyle(
+          color: OrColors.textMuted,
+          fontSize: OrType.tinySize,
+        ),
       ),
     ],
   );

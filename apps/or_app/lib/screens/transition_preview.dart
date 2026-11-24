@@ -39,7 +39,8 @@ class TransitionPreview extends StatefulWidget {
 
   /// Where one frame comes from. Called with the widget's own basis points so a
   /// fake can answer without a bridge, and a bridge call needs no second table.
-  final Future<Uint8List?> Function(String kind, int progressBasisPoints) loadFrame;
+  final Future<Uint8List?> Function(String kind, int progressBasisPoints)
+  loadFrame;
 
   /// Stops the animation without unmounting it, for a person who wants one frame.
   final bool paused;
@@ -117,7 +118,10 @@ class TransitionPreviewState extends State<TransitionPreview>
 
   void _onTick() {
     if (!mounted) return;
-    final step = (_controller.value * widget.steps).floor().clamp(0, widget.steps - 1);
+    final step = (_controller.value * widget.steps).floor().clamp(
+      0,
+      widget.steps - 1,
+    );
     if (step == _step) return;
     setState(() => _step = step);
     unawaited(_request(step));
@@ -244,7 +248,9 @@ class TransitionPreviewState extends State<TransitionPreview>
                   ),
                 ),
               ),
-              if (!widget.paused && widget.kind.isNotEmpty && widget.kind != 'none')
+              if (!widget.paused &&
+                  widget.kind.isNotEmpty &&
+                  widget.kind != 'none')
                 InkResponse(
                   key: const ValueKey('transition-preview-replay'),
                   onTap: replay,

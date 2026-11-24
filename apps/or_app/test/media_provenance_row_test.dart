@@ -80,13 +80,14 @@ void main() {
     expect(find.textContaining('Catalogued'), findsOneWidget);
   });
 
-  testWidgets('a catalogued file with no credit owed says only that it is one', (
-    tester,
-  ) async {
-    await tester.pumpWidget(_wrap(_item(assetId: 'or-sfx-tick')));
-    expect(find.textContaining('From the bundled catalogue'), findsOneWidget);
-    expect(find.textContaining('credit:'), findsNothing);
-  });
+  testWidgets(
+    'a catalogued file with no credit owed says only that it is one',
+    (tester) async {
+      await tester.pumpWidget(_wrap(_item(assetId: 'or-sfx-tick')));
+      expect(find.textContaining('From the bundled catalogue'), findsOneWidget);
+      expect(find.textContaining('credit:'), findsNothing);
+    },
+  );
 
   testWidgets('ordinary media offers no catalogue line', (tester) async {
     await tester.pumpWidget(_wrap(_item()));

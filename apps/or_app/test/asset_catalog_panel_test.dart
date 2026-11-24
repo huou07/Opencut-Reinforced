@@ -245,9 +245,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.byKey(
-        const ValueKey('asset-catalog-add-or-template-title-card'),
-      ),
+      find.byKey(const ValueKey('asset-catalog-add-or-template-title-card')),
       findsNothing,
     );
   });
@@ -262,7 +260,9 @@ void main() {
         return 'Tick added to the media library. Drag it onto an audio track.';
       },
     );
-    await tester.tap(find.byKey(const ValueKey('asset-catalog-add-or-sfx-tick')));
+    await tester.tap(
+      find.byKey(const ValueKey('asset-catalog-add-or-sfx-tick')),
+    );
     await tester.pumpAndSettle();
     expect(added.map((entry) => entry.id), ['or-sfx-tick']);
     expect(
@@ -281,7 +281,9 @@ void main() {
       entries: [_entry()],
       add: (_) async => throw StateError('the file could not be written'),
     );
-    await tester.tap(find.byKey(const ValueKey('asset-catalog-add-or-sfx-tick')));
+    await tester.tap(
+      find.byKey(const ValueKey('asset-catalog-add-or-sfx-tick')),
+    );
     await tester.pumpAndSettle();
     expect(
       tester
@@ -291,9 +293,7 @@ void main() {
     );
   });
 
-  testWidgets('a panel without an add action offers no button', (
-    tester,
-  ) async {
+  testWidgets('a panel without an add action offers no button', (tester) async {
     // The library is also opened by hosts that cannot write a file (no project,
     // no bridge), and a button that cannot work is worse than no button.
     await _mount(tester, entries: [_entry()]);
