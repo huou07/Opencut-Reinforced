@@ -62,6 +62,7 @@ const List<OrShortcutGroup> orShortcutGroups = [
     OrShortcut('F5', 'Fit the timeline'),
     OrShortcut('G', 'Composition guides'),
     OrShortcut('⇧ M', 'Place the selected clip\'s mask'),
+    OrShortcut('P', 'Place the selected clip\'s corners'),
     OrShortcut('Alt ← ↑ → ↓', 'Nudge the selected clip'),
     OrShortcut('1 2 3 4', 'Media, Text, Audio, Motion'),
     OrShortcut('Shift + scroll', 'Scroll the timeline sideways'),

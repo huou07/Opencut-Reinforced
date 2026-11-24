@@ -10780,9 +10780,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_project_timeline_visual_settings_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 110)
+    if (arr.length != 120)
       throw Exception(
-        'unexpected arr length: expect 110 but see ${arr.length}',
+        'unexpected arr length: expect 120 but see ${arr.length}',
       );
     return ProjectTimelineVisualSettingsView(
       xMilliCanvas: dco_decode_i_32(arr[0]),
@@ -10818,84 +10818,94 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       keySmoothnessBasisPoints: dco_decode_u_16(arr[30]),
       keySpillBasisPoints: dco_decode_u_16(arr[31]),
       updateChromaKey: dco_decode_bool(arr[32]),
-      curveMaster: dco_decode_String(arr[33]),
-      curveRed: dco_decode_String(arr[34]),
-      curveGreen: dco_decode_String(arr[35]),
-      curveBlue: dco_decode_String(arr[36]),
-      updateCurves: dco_decode_bool(arr[37]),
-      wheelShadowsBlueAmber: dco_decode_i_16(arr[38]),
-      wheelShadowsGreenMagenta: dco_decode_i_16(arr[39]),
-      wheelShadowsLumaCodes: dco_decode_i_16(arr[40]),
-      wheelMidtonesBlueAmber: dco_decode_i_16(arr[41]),
-      wheelMidtonesGreenMagenta: dco_decode_i_16(arr[42]),
-      wheelMidtonesLumaCodes: dco_decode_i_16(arr[43]),
-      wheelHighlightsBlueAmber: dco_decode_i_16(arr[44]),
-      wheelHighlightsGreenMagenta: dco_decode_i_16(arr[45]),
-      wheelHighlightsLumaCodes: dco_decode_i_16(arr[46]),
-      updateWheels: dco_decode_bool(arr[47]),
-      lutName: dco_decode_String(arr[48]),
-      lutAmountBasisPoints: dco_decode_u_16(arr[49]),
-      updateLut: dco_decode_bool(arr[50]),
-      brightnessAmountMilli: dco_decode_i_16(arr[51]),
-      contrastAmountMilli: dco_decode_u_16(arr[52]),
-      saturationAmountMilli: dco_decode_u_16(arr[53]),
-      gaussianBlurRadiusMilli: dco_decode_u_32(arr[54]),
-      exposureStopsMilli: dco_decode_i_16(arr[55]),
-      temperatureAmountMilli: dco_decode_i_16(arr[56]),
-      tintAmountMilli: dco_decode_i_16(arr[57]),
-      vibranceAmountMilli: dco_decode_i_16(arr[58]),
-      vignetteAmountMilli: dco_decode_u_16(arr[59]),
-      sharpenAmountMilli: dco_decode_u_16(arr[60]),
-      sharpenRadiusMilli: dco_decode_u_32(arr[61]),
-      posterizeLevels: dco_decode_u_8(arr[62]),
-      hueRotateDegreesMilli: dco_decode_i_32(arr[63]),
-      motionBlurDistanceMilli: dco_decode_u_32(arr[64]),
-      spinBlurSweepMilliDegrees: dco_decode_i_32(arr[65]),
-      updateSpinBlur: dco_decode_bool(arr[66]),
-      zoomBlurAmountBasisPoints: dco_decode_u_16(arr[67]),
-      updateZoomBlur: dco_decode_bool(arr[68]),
-      glowRadiusMilli: dco_decode_u_32(arr[69]),
-      glowAmountBasisPoints: dco_decode_u_16(arr[70]),
-      updateGlow: dco_decode_bool(arr[71]),
-      grainAmountBasisPoints: dco_decode_u_16(arr[72]),
-      grainSizeHundredths: dco_decode_u_8(arr[73]),
-      updateGrain: dco_decode_bool(arr[74]),
-      shadowLiftBasisPoints: dco_decode_u_16(arr[75]),
-      highlightRecoverBasisPoints: dco_decode_u_16(arr[76]),
-      updateShadowHighlight: dco_decode_bool(arr[77]),
-      clarityAmountBasisPoints: dco_decode_u_16(arr[78]),
-      clarityRadiusMilli: dco_decode_u_32(arr[79]),
-      updateClarity: dco_decode_bool(arr[80]),
-      pixelateSizeMilli: dco_decode_u_32(arr[81]),
-      updatePixelate: dco_decode_bool(arr[82]),
-      motionBlurAngleMilliDegrees: dco_decode_i_32(arr[83]),
-      effectStack: dco_decode_list_prim_u_8_strict(arr[84]),
-      updateEffectStack: dco_decode_bool(arr[85]),
-      effectBypassedMask: dco_decode_u_32(arr[86]),
-      updateEffectBypass: dco_decode_bool(arr[87]),
-      updateBrightness: dco_decode_bool(arr[88]),
-      updateContrast: dco_decode_bool(arr[89]),
-      updateSaturation: dco_decode_bool(arr[90]),
-      updateGaussianBlur: dco_decode_bool(arr[91]),
-      updateExposure: dco_decode_bool(arr[92]),
-      updateTemperature: dco_decode_bool(arr[93]),
-      updateTint: dco_decode_bool(arr[94]),
-      updateVibrance: dco_decode_bool(arr[95]),
-      updateVignette: dco_decode_bool(arr[96]),
-      updateSharpen: dco_decode_bool(arr[97]),
-      updatePosterize: dco_decode_bool(arr[98]),
-      updateHueRotate: dco_decode_bool(arr[99]),
-      updateMotionBlur: dco_decode_bool(arr[100]),
-      transitionInKind: dco_decode_u_8(arr[101]),
-      transitionInDuration: dco_decode_rational_time_view(arr[102]),
-      transitionInEasing: dco_decode_u_8(arr[103]),
-      transitionOutKind: dco_decode_u_8(arr[104]),
-      transitionOutDuration: dco_decode_rational_time_view(arr[105]),
-      transitionOutEasing: dco_decode_u_8(arr[106]),
-      updateTransitionIn: dco_decode_bool(arr[107]),
-      updateTransitionOut: dco_decode_bool(arr[108]),
+      cornerPinPresent: dco_decode_bool(arr[33]),
+      cornerPinTopLeftXBasisPoints: dco_decode_i_32(arr[34]),
+      cornerPinTopLeftYBasisPoints: dco_decode_i_32(arr[35]),
+      cornerPinTopRightXBasisPoints: dco_decode_i_32(arr[36]),
+      cornerPinTopRightYBasisPoints: dco_decode_i_32(arr[37]),
+      cornerPinBottomRightXBasisPoints: dco_decode_i_32(arr[38]),
+      cornerPinBottomRightYBasisPoints: dco_decode_i_32(arr[39]),
+      cornerPinBottomLeftXBasisPoints: dco_decode_i_32(arr[40]),
+      cornerPinBottomLeftYBasisPoints: dco_decode_i_32(arr[41]),
+      updateCornerPin: dco_decode_bool(arr[42]),
+      curveMaster: dco_decode_String(arr[43]),
+      curveRed: dco_decode_String(arr[44]),
+      curveGreen: dco_decode_String(arr[45]),
+      curveBlue: dco_decode_String(arr[46]),
+      updateCurves: dco_decode_bool(arr[47]),
+      wheelShadowsBlueAmber: dco_decode_i_16(arr[48]),
+      wheelShadowsGreenMagenta: dco_decode_i_16(arr[49]),
+      wheelShadowsLumaCodes: dco_decode_i_16(arr[50]),
+      wheelMidtonesBlueAmber: dco_decode_i_16(arr[51]),
+      wheelMidtonesGreenMagenta: dco_decode_i_16(arr[52]),
+      wheelMidtonesLumaCodes: dco_decode_i_16(arr[53]),
+      wheelHighlightsBlueAmber: dco_decode_i_16(arr[54]),
+      wheelHighlightsGreenMagenta: dco_decode_i_16(arr[55]),
+      wheelHighlightsLumaCodes: dco_decode_i_16(arr[56]),
+      updateWheels: dco_decode_bool(arr[57]),
+      lutName: dco_decode_String(arr[58]),
+      lutAmountBasisPoints: dco_decode_u_16(arr[59]),
+      updateLut: dco_decode_bool(arr[60]),
+      brightnessAmountMilli: dco_decode_i_16(arr[61]),
+      contrastAmountMilli: dco_decode_u_16(arr[62]),
+      saturationAmountMilli: dco_decode_u_16(arr[63]),
+      gaussianBlurRadiusMilli: dco_decode_u_32(arr[64]),
+      exposureStopsMilli: dco_decode_i_16(arr[65]),
+      temperatureAmountMilli: dco_decode_i_16(arr[66]),
+      tintAmountMilli: dco_decode_i_16(arr[67]),
+      vibranceAmountMilli: dco_decode_i_16(arr[68]),
+      vignetteAmountMilli: dco_decode_u_16(arr[69]),
+      sharpenAmountMilli: dco_decode_u_16(arr[70]),
+      sharpenRadiusMilli: dco_decode_u_32(arr[71]),
+      posterizeLevels: dco_decode_u_8(arr[72]),
+      hueRotateDegreesMilli: dco_decode_i_32(arr[73]),
+      motionBlurDistanceMilli: dco_decode_u_32(arr[74]),
+      spinBlurSweepMilliDegrees: dco_decode_i_32(arr[75]),
+      updateSpinBlur: dco_decode_bool(arr[76]),
+      zoomBlurAmountBasisPoints: dco_decode_u_16(arr[77]),
+      updateZoomBlur: dco_decode_bool(arr[78]),
+      glowRadiusMilli: dco_decode_u_32(arr[79]),
+      glowAmountBasisPoints: dco_decode_u_16(arr[80]),
+      updateGlow: dco_decode_bool(arr[81]),
+      grainAmountBasisPoints: dco_decode_u_16(arr[82]),
+      grainSizeHundredths: dco_decode_u_8(arr[83]),
+      updateGrain: dco_decode_bool(arr[84]),
+      shadowLiftBasisPoints: dco_decode_u_16(arr[85]),
+      highlightRecoverBasisPoints: dco_decode_u_16(arr[86]),
+      updateShadowHighlight: dco_decode_bool(arr[87]),
+      clarityAmountBasisPoints: dco_decode_u_16(arr[88]),
+      clarityRadiusMilli: dco_decode_u_32(arr[89]),
+      updateClarity: dco_decode_bool(arr[90]),
+      pixelateSizeMilli: dco_decode_u_32(arr[91]),
+      updatePixelate: dco_decode_bool(arr[92]),
+      motionBlurAngleMilliDegrees: dco_decode_i_32(arr[93]),
+      effectStack: dco_decode_list_prim_u_8_strict(arr[94]),
+      updateEffectStack: dco_decode_bool(arr[95]),
+      effectBypassedMask: dco_decode_u_32(arr[96]),
+      updateEffectBypass: dco_decode_bool(arr[97]),
+      updateBrightness: dco_decode_bool(arr[98]),
+      updateContrast: dco_decode_bool(arr[99]),
+      updateSaturation: dco_decode_bool(arr[100]),
+      updateGaussianBlur: dco_decode_bool(arr[101]),
+      updateExposure: dco_decode_bool(arr[102]),
+      updateTemperature: dco_decode_bool(arr[103]),
+      updateTint: dco_decode_bool(arr[104]),
+      updateVibrance: dco_decode_bool(arr[105]),
+      updateVignette: dco_decode_bool(arr[106]),
+      updateSharpen: dco_decode_bool(arr[107]),
+      updatePosterize: dco_decode_bool(arr[108]),
+      updateHueRotate: dco_decode_bool(arr[109]),
+      updateMotionBlur: dco_decode_bool(arr[110]),
+      transitionInKind: dco_decode_u_8(arr[111]),
+      transitionInDuration: dco_decode_rational_time_view(arr[112]),
+      transitionInEasing: dco_decode_u_8(arr[113]),
+      transitionOutKind: dco_decode_u_8(arr[114]),
+      transitionOutDuration: dco_decode_rational_time_view(arr[115]),
+      transitionOutEasing: dco_decode_u_8(arr[116]),
+      updateTransitionIn: dco_decode_bool(arr[117]),
+      updateTransitionOut: dco_decode_bool(arr[118]),
       audio: dco_decode_opt_box_autoadd_project_timeline_audio_settings_view(
-        arr[109],
+        arr[119],
       ),
     );
   }
@@ -14378,6 +14388,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_keySmoothnessBasisPoints = sse_decode_u_16(deserializer);
     var var_keySpillBasisPoints = sse_decode_u_16(deserializer);
     var var_updateChromaKey = sse_decode_bool(deserializer);
+    var var_cornerPinPresent = sse_decode_bool(deserializer);
+    var var_cornerPinTopLeftXBasisPoints = sse_decode_i_32(deserializer);
+    var var_cornerPinTopLeftYBasisPoints = sse_decode_i_32(deserializer);
+    var var_cornerPinTopRightXBasisPoints = sse_decode_i_32(deserializer);
+    var var_cornerPinTopRightYBasisPoints = sse_decode_i_32(deserializer);
+    var var_cornerPinBottomRightXBasisPoints = sse_decode_i_32(deserializer);
+    var var_cornerPinBottomRightYBasisPoints = sse_decode_i_32(deserializer);
+    var var_cornerPinBottomLeftXBasisPoints = sse_decode_i_32(deserializer);
+    var var_cornerPinBottomLeftYBasisPoints = sse_decode_i_32(deserializer);
+    var var_updateCornerPin = sse_decode_bool(deserializer);
     var var_curveMaster = sse_decode_String(deserializer);
     var var_curveRed = sse_decode_String(deserializer);
     var var_curveGreen = sse_decode_String(deserializer);
@@ -14492,6 +14512,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       keySmoothnessBasisPoints: var_keySmoothnessBasisPoints,
       keySpillBasisPoints: var_keySpillBasisPoints,
       updateChromaKey: var_updateChromaKey,
+      cornerPinPresent: var_cornerPinPresent,
+      cornerPinTopLeftXBasisPoints: var_cornerPinTopLeftXBasisPoints,
+      cornerPinTopLeftYBasisPoints: var_cornerPinTopLeftYBasisPoints,
+      cornerPinTopRightXBasisPoints: var_cornerPinTopRightXBasisPoints,
+      cornerPinTopRightYBasisPoints: var_cornerPinTopRightYBasisPoints,
+      cornerPinBottomRightXBasisPoints: var_cornerPinBottomRightXBasisPoints,
+      cornerPinBottomRightYBasisPoints: var_cornerPinBottomRightYBasisPoints,
+      cornerPinBottomLeftXBasisPoints: var_cornerPinBottomLeftXBasisPoints,
+      cornerPinBottomLeftYBasisPoints: var_cornerPinBottomLeftYBasisPoints,
+      updateCornerPin: var_updateCornerPin,
       curveMaster: var_curveMaster,
       curveRed: var_curveRed,
       curveGreen: var_curveGreen,
@@ -17517,6 +17547,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_16(self.keySmoothnessBasisPoints, serializer);
     sse_encode_u_16(self.keySpillBasisPoints, serializer);
     sse_encode_bool(self.updateChromaKey, serializer);
+    sse_encode_bool(self.cornerPinPresent, serializer);
+    sse_encode_i_32(self.cornerPinTopLeftXBasisPoints, serializer);
+    sse_encode_i_32(self.cornerPinTopLeftYBasisPoints, serializer);
+    sse_encode_i_32(self.cornerPinTopRightXBasisPoints, serializer);
+    sse_encode_i_32(self.cornerPinTopRightYBasisPoints, serializer);
+    sse_encode_i_32(self.cornerPinBottomRightXBasisPoints, serializer);
+    sse_encode_i_32(self.cornerPinBottomRightYBasisPoints, serializer);
+    sse_encode_i_32(self.cornerPinBottomLeftXBasisPoints, serializer);
+    sse_encode_i_32(self.cornerPinBottomLeftYBasisPoints, serializer);
+    sse_encode_bool(self.updateCornerPin, serializer);
     sse_encode_String(self.curveMaster, serializer);
     sse_encode_String(self.curveRed, serializer);
     sse_encode_String(self.curveGreen, serializer);

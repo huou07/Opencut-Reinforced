@@ -3,9 +3,10 @@
 use super::project::*;
 use or_core::{
     AudioSettings, BlendMode, ChromaKey, ClipContent, ClipSettings, CommandEnvelope,
-    CompressorSettings, Crop, EchoSettings, EqSettings, Keyframe, KeyframeEasing, KeyframeTrack,
-    Mask, MaskShape, Opacity, ProjectId, ProjectInstanceId, ProjectRevision, RationalRate,
-    RationalTime, TimelineClipState, TrackKind, Transform, VisualSettings,
+    CompressorSettings, Corner, CornerPin, Crop, EchoSettings, EqSettings, Keyframe,
+    KeyframeEasing, KeyframeTrack, Mask, MaskShape, Opacity, ProjectId, ProjectInstanceId,
+    ProjectRevision, RationalRate, RationalTime, TimelineClipState, TrackKind, Transform,
+    VisualSettings,
 };
 
 impl ProjectHostHandle {
@@ -754,6 +755,51 @@ fn apply_visual_settings(
         };
         visual.chroma_key = (settings.chroma_key_present && !key.removes_nothing()).then_some(key);
     }
+    if settings.update_corner_pin {
+        // An identity pin is the user asking for none, which is what clearing it
+        // means. It is stored as absent so the file does not carry eight numbers
+        // that say "the frame as shot" in a long form.
+        let pin = CornerPin {
+            top_left: Corner::new(
+                settings.corner_pin_top_left_x_basis_points,
+                settings.corner_pin_top_left_y_basis_points,
+            ),
+            top_right: Corner::new(
+                settings.corner_pin_top_right_x_basis_points,
+                settings.corner_pin_top_right_y_basis_points,
+            ),
+            bottom_right: Corner::new(
+                settings.corner_pin_bottom_right_x_basis_points,
+                settings.corner_pin_bottom_right_y_basis_points,
+            ),
+            bottom_left: Corner::new(
+                settings.corner_pin_bottom_left_x_basis_points,
+                settings.corner_pin_bottom_left_y_basis_points,
+            ),
+        };
+        // Refused rather than stored: a quad whose corners cross or fall on one
+        // line has no transform, and the validator would reject the whole
+        // project file on the next load. The caller typed the corners, so the
+        // caller is told.
+        if settings.corner_pin_present && !pin.is_valid() {
+            return Err(ProjectBridgeError {
+                code: "INVALID_CORNER_PIN".to_owned(),
+                message: "the four corners must form a convex quad inside ten layer widths"
+                    .to_owned(),
+            });
+        }
+        // An adjustment layer draws no source of its own: it grades what is
+        // already in the frame, and its quad is the whole frame. A pin there
+        // would warp a rectangle that carries no picture, so it is refused
+        // rather than stored and quietly ignored by the compositor.
+        if settings.corner_pin_present && !pin.is_identity() && visual.adjustment {
+            return Err(ProjectBridgeError {
+                code: "INVALID_CORNER_PIN".to_owned(),
+                message: "an adjustment layer has no picture to warp".to_owned(),
+            });
+        }
+        visual.corner_pin = (settings.corner_pin_present && !pin.is_identity()).then_some(pin);
+    }
     visual.effects = match crate::api::project::stack_from_view(settings) {
         Some(stack) => stack,
         None => effects_from_view(&visual.effects, settings),
@@ -982,7 +1028,18 @@ mod visual_write_tests {
                 smoothness_basis_points: 900,
                 spill_basis_points: 4_000,
             }),
+            corner_pin: Some(tilted()),
             ..VisualSettings::default()
+        }
+    }
+
+    /// A pin that is not the identity: the top edge pulled in, so the layer sits
+    /// on a plane that leans away from the camera.
+    fn tilted() -> or_core::CornerPin {
+        or_core::CornerPin {
+            top_left: or_core::Corner::new(1_500, 1_200),
+            top_right: or_core::Corner::new(8_500, 1_200),
+            ..or_core::CornerPin::IDENTITY
         }
     }
 
@@ -1005,10 +1062,12 @@ mod visual_write_tests {
         view.update_blend = false;
         view.update_mask = false;
         view.update_chroma_key = false;
+        view.update_corner_pin = false;
         // The defaults a hand-written copy would carry.
         view.blend_kind = 0;
         view.mask_shape_kind = 0;
         view.chroma_key_present = false;
+        view.corner_pin_present = false;
 
         apply_visual_settings(&mut visual, &view, None).expect("a transform is always valid");
 
@@ -1016,6 +1075,7 @@ mod visual_write_tests {
         assert_eq!(visual.blend, BlendMode::Screen, "the blend mode survives");
         assert_eq!(visual.mask, original.mask, "the mask survives");
         assert_eq!(visual.chroma_key, original.chroma_key, "the key survives");
+        assert_eq!(visual.corner_pin, original.corner_pin, "the pin survives");
     }
 
     /// The other half: when the caller does say what it wants, all three land.
@@ -1033,6 +1093,85 @@ mod visual_write_tests {
         assert_eq!(visual.blend, BlendMode::Screen);
         assert_eq!(visual.mask, graded().mask);
         assert_eq!(visual.chroma_key, graded().chroma_key);
+    }
+
+    /// A pin survives the round trip through the view the panel reads, down to
+    /// the basis point.
+    #[test]
+    fn a_pin_makes_the_round_trip_through_the_view_the_panel_reads() {
+        let original = graded();
+        let mut visual = VisualSettings::default();
+        let mut view = view_of(&original);
+        view.update_corner_pin = true;
+
+        apply_visual_settings(&mut visual, &view, None).expect("the corners form a quad");
+
+        assert_eq!(visual.corner_pin, original.corner_pin);
+        assert_eq!(
+            visual.corner_pin.map(|pin| pin.homography()),
+            Some(tilted().homography()),
+        );
+    }
+
+    /// A pin the compositor cannot solve is refused at the door rather than
+    /// stored and rejected on the next load, when the caller is long gone.
+    #[test]
+    fn a_folded_pin_is_refused_when_it_is_written() {
+        let mut visual = VisualSettings::default();
+        let mut view = view_of(&VisualSettings::default());
+        view.update_corner_pin = true;
+        view.corner_pin_present = true;
+        // The top edge is pushed below the bottom edge: a bowtie, not a quad.
+        view.corner_pin_top_left_y_basis_points = 12_000;
+        view.corner_pin_top_right_y_basis_points = 12_000;
+
+        let error =
+            apply_visual_settings(&mut visual, &view, None).expect_err("a bowtie has no transform");
+
+        assert_eq!(error.code, "INVALID_CORNER_PIN");
+        assert_eq!(visual.corner_pin, None, "nothing was stored");
+    }
+
+    /// An identity pin is the user asking for none, so the file does not carry
+    /// eight numbers that say "the frame as shot".
+    #[test]
+    fn a_pin_that_lands_on_the_frame_is_stored_as_no_pin() {
+        let mut visual = graded();
+        let mut view = view_of(&visual);
+        view.update_corner_pin = true;
+        view.corner_pin_present = true;
+        view.corner_pin_top_left_x_basis_points = 0;
+        view.corner_pin_top_left_y_basis_points = 0;
+        view.corner_pin_top_right_x_basis_points = 10_000;
+        view.corner_pin_top_right_y_basis_points = 0;
+        view.corner_pin_bottom_right_x_basis_points = 10_000;
+        view.corner_pin_bottom_right_y_basis_points = 10_000;
+        view.corner_pin_bottom_left_x_basis_points = 0;
+        view.corner_pin_bottom_left_y_basis_points = 10_000;
+
+        apply_visual_settings(&mut visual, &view, None).expect("the identity is valid");
+
+        assert_eq!(visual.corner_pin, None);
+    }
+
+    /// An adjustment layer grades the frame; it has no picture of its own to
+    /// warp, so a pin there is refused rather than stored and ignored.
+    #[test]
+    fn an_adjustment_layer_refuses_a_pin_it_could_not_use() {
+        let mut visual = VisualSettings {
+            adjustment: true,
+            ..VisualSettings::default()
+        };
+        let mut view = view_of(&graded());
+        view.adjustment = true;
+        view.update_adjustment = false;
+        view.update_corner_pin = true;
+
+        let error = apply_visual_settings(&mut visual, &view, None)
+            .expect_err("a grade carries no picture");
+
+        assert_eq!(error.code, "INVALID_CORNER_PIN");
+        assert_eq!(visual.corner_pin, None);
     }
 
     /// The whole way through the command: a caller that names one effect and

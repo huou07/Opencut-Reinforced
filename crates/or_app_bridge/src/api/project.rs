@@ -2605,6 +2605,7 @@ pub(crate) fn text_clip_content(
 
 pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimelineVisualSettingsView {
     let wheels = settings.wheels.as_ref();
+    let pin = settings.corner_pin;
     let mut brightness_amount_milli = 0;
     let mut contrast_amount_milli = 1_000;
     let mut saturation_amount_milli = 1_000;
@@ -2755,6 +2756,19 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
             .chroma_key
             .map_or(5_000, |key| key.spill_basis_points),
         update_chroma_key: false,
+        corner_pin_present: settings.corner_pin.is_some(),
+        corner_pin_top_left_x_basis_points: pin.map_or(0, |pin| pin.top_left.x_basis_points),
+        corner_pin_top_left_y_basis_points: pin.map_or(0, |pin| pin.top_left.y_basis_points),
+        corner_pin_top_right_x_basis_points: pin.map_or(10_000, |pin| pin.top_right.x_basis_points),
+        corner_pin_top_right_y_basis_points: pin.map_or(0, |pin| pin.top_right.y_basis_points),
+        corner_pin_bottom_right_x_basis_points: pin
+            .map_or(10_000, |pin| pin.bottom_right.x_basis_points),
+        corner_pin_bottom_right_y_basis_points: pin
+            .map_or(10_000, |pin| pin.bottom_right.y_basis_points),
+        corner_pin_bottom_left_x_basis_points: pin.map_or(0, |pin| pin.bottom_left.x_basis_points),
+        corner_pin_bottom_left_y_basis_points: pin
+            .map_or(10_000, |pin| pin.bottom_left.y_basis_points),
+        update_corner_pin: false,
         wheel_shadows_blue_amber: wheels.map_or(0, |wheels| wheels.shadows.blue_amber),
         wheel_shadows_green_magenta: wheels.map_or(0, |wheels| wheels.shadows.green_magenta),
         wheel_shadows_luma_codes: wheels.map_or(0, |wheels| wheels.shadows.luma_codes),

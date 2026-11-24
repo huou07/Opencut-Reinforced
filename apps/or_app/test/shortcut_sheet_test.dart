@@ -43,6 +43,7 @@ const Map<String, String> _printed = {
   'keyC': 'C',
   'keyV': 'V',
   'keyM': 'M',
+  'keyP': 'P',
   'keyG': 'G',
   'space': 'Space',
   'arrowLeft': '←',

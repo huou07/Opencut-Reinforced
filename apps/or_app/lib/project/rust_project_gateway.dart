@@ -586,6 +586,26 @@ class RustProjectGateway implements ProjectGateway {
                 featherBasisPoints: settings.maskFeatherBasisPoints,
                 inverted: settings.maskInverted,
               ),
+        cornerPin: settings.cornerPinPresent
+            ? ProjectTimelineCornerPin(
+                topLeft: ProjectCorner(
+                  xBasisPoints: settings.cornerPinTopLeftXBasisPoints,
+                  yBasisPoints: settings.cornerPinTopLeftYBasisPoints,
+                ),
+                topRight: ProjectCorner(
+                  xBasisPoints: settings.cornerPinTopRightXBasisPoints,
+                  yBasisPoints: settings.cornerPinTopRightYBasisPoints,
+                ),
+                bottomRight: ProjectCorner(
+                  xBasisPoints: settings.cornerPinBottomRightXBasisPoints,
+                  yBasisPoints: settings.cornerPinBottomRightYBasisPoints,
+                ),
+                bottomLeft: ProjectCorner(
+                  xBasisPoints: settings.cornerPinBottomLeftXBasisPoints,
+                  yBasisPoints: settings.cornerPinBottomLeftYBasisPoints,
+                ),
+              )
+            : null,
         chromaKey: settings.chromaKeyPresent
             ? ProjectTimelineChromaKey(
                 red: settings.keyRed,
@@ -710,6 +730,24 @@ class RustProjectGateway implements ProjectGateway {
         maskFeatherBasisPoints: settings.mask?.featherBasisPoints ?? 0,
         maskInverted: settings.mask?.inverted ?? false,
         updateMask: settings.updateMask,
+        cornerPinPresent: settings.cornerPin != null,
+        cornerPinTopLeftXBasisPoints:
+            settings.cornerPin?.topLeft.xBasisPoints ?? 0,
+        cornerPinTopLeftYBasisPoints:
+            settings.cornerPin?.topLeft.yBasisPoints ?? 0,
+        cornerPinTopRightXBasisPoints:
+            settings.cornerPin?.topRight.xBasisPoints ?? 10000,
+        cornerPinTopRightYBasisPoints:
+            settings.cornerPin?.topRight.yBasisPoints ?? 0,
+        cornerPinBottomRightXBasisPoints:
+            settings.cornerPin?.bottomRight.xBasisPoints ?? 10000,
+        cornerPinBottomRightYBasisPoints:
+            settings.cornerPin?.bottomRight.yBasisPoints ?? 10000,
+        cornerPinBottomLeftXBasisPoints:
+            settings.cornerPin?.bottomLeft.xBasisPoints ?? 0,
+        cornerPinBottomLeftYBasisPoints:
+            settings.cornerPin?.bottomLeft.yBasisPoints ?? 10000,
+        updateCornerPin: settings.updateCornerPin,
         chromaKeyPresent: settings.chromaKey != null,
         keyRed: settings.chromaKey?.red ?? 0,
         keyGreen: settings.chromaKey?.green ?? 255,

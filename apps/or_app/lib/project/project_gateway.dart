@@ -1541,9 +1541,11 @@ class ProjectTimelineVisualSettings {
     this.adjustment = false,
     this.updateAdjustment = false,
     this.audio,
+    this.cornerPin,
     this.updateBlend = false,
     this.updateMask = false,
     this.updateChromaKey = false,
+    this.updateCornerPin = false,
   });
 
   /// Whether the clip grades what is beneath it instead of drawing a picture.
@@ -1636,6 +1638,13 @@ class ProjectTimelineVisualSettings {
 
   /// What part of this layer stays visible, or null for all of it.
   final ProjectTimelineMask? mask;
+
+  /// Where the layer's four corners go, or null for the frame as shot.
+  ///
+  /// A pin is not a transform: a transform moves a rectangle and leaves it a
+  /// rectangle, while a pin puts each corner wherever it is asked, which is how
+  /// a flat picture sits on a surface that leans away from the camera.
+  final ProjectTimelineCornerPin? cornerPin;
 
   /// A colour in this layer that becomes transparent, or null.
   final ProjectTimelineChromaKey? chromaKey;
@@ -1787,6 +1796,10 @@ class ProjectTimelineVisualSettings {
   /// opinion".
   final bool updateBlend;
 
+  /// Whether an update writes [cornerPin]. False leaves the existing corners,
+  /// so a panel that only changes a mask cannot straighten a pin.
+  final bool updateCornerPin;
+
   /// Whether an update writes [mask]. False leaves the existing mask, which is
   /// also why `null` alone cannot mean "remove the mask": an absent mask and an
   /// unmentioned one are different requests.
@@ -1822,6 +1835,7 @@ class ProjectTimelineVisualSettings {
     int? opacityBasisPoints,
     ProjectTimelineBlend? blend,
     ProjectTimelineMask? mask,
+    ProjectTimelineCornerPin? cornerPin,
     ProjectTimelineChromaKey? chromaKey,
     String? curveMaster,
     String? curveRed,
@@ -1884,7 +1898,9 @@ class ProjectTimelineVisualSettings {
     bool? updateBlend,
     bool? updateMask,
     bool? updateChromaKey,
+    bool? updateCornerPin,
     bool clearMask = false,
+    bool clearCornerPin = false,
     bool clearChromaKey = false,
     bool clearAudio = false,
     bool clearTransitionInDuration = false,
@@ -1906,6 +1922,7 @@ class ProjectTimelineVisualSettings {
     opacityBasisPoints: opacityBasisPoints ?? this.opacityBasisPoints,
     blend: blend ?? this.blend,
     mask: clearMask ? null : (mask ?? this.mask),
+    cornerPin: clearCornerPin ? null : (cornerPin ?? this.cornerPin),
     chromaKey: clearChromaKey ? null : (chromaKey ?? this.chromaKey),
     curveMaster: curveMaster ?? this.curveMaster,
     curveRed: curveRed ?? this.curveRed,
@@ -1988,6 +2005,7 @@ class ProjectTimelineVisualSettings {
     updateBlend: updateBlend ?? this.updateBlend,
     updateMask: updateMask ?? this.updateMask,
     updateChromaKey: updateChromaKey ?? this.updateChromaKey,
+    updateCornerPin: updateCornerPin ?? this.updateCornerPin,
   );
 }
 
@@ -2117,6 +2135,126 @@ class ProjectTimelineMask {
     featherBasisPoints,
     inverted,
   );
+}
+
+/// One corner of a pinned layer, in basis points of the layer's own width and
+/// height.
+///
+/// The numbers are not clamped to 0..10000: a pin exists to put a corner where
+/// the picture is not, and a wedge that leans off the canvas is a normal pin.
+class ProjectCorner {
+  const ProjectCorner({this.xBasisPoints = 0, this.yBasisPoints = 0});
+
+  final int xBasisPoints;
+  final int yBasisPoints;
+
+  ProjectCorner copyWith({int? xBasisPoints, int? yBasisPoints}) =>
+      ProjectCorner(
+        xBasisPoints: xBasisPoints ?? this.xBasisPoints,
+        yBasisPoints: yBasisPoints ?? this.yBasisPoints,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      other is ProjectCorner &&
+      other.xBasisPoints == xBasisPoints &&
+      other.yBasisPoints == yBasisPoints;
+
+  @override
+  int get hashCode => Object.hash(xBasisPoints, yBasisPoints);
+}
+
+/// Where a layer's four corners go.
+///
+/// The identity puts every corner on the frame, so a clip with no pin and a clip
+/// with an identity pin draw the same picture — which is why the engine stores
+/// the identity as "no pin" rather than eight numbers.
+class ProjectTimelineCornerPin {
+  const ProjectTimelineCornerPin({
+    this.topLeft = const ProjectCorner(),
+    this.topRight = const ProjectCorner(xBasisPoints: 10000, yBasisPoints: 0),
+    this.bottomRight = const ProjectCorner(
+      xBasisPoints: 10000,
+      yBasisPoints: 10000,
+    ),
+    this.bottomLeft = const ProjectCorner(xBasisPoints: 0, yBasisPoints: 10000),
+  });
+
+  final ProjectCorner topLeft;
+  final ProjectCorner topRight;
+  final ProjectCorner bottomRight;
+  final ProjectCorner bottomLeft;
+
+  static const identity = ProjectTimelineCornerPin();
+
+  /// The corners clockwise from the top left, which is the order the four
+  /// handles are drawn and hit-tested in.
+  List<ProjectCorner> get corners => [
+    topLeft,
+    topRight,
+    bottomRight,
+    bottomLeft,
+  ];
+
+  bool get isIdentity => this == identity;
+
+  /// Whether the four corners still make a quad the compositor can solve.
+  ///
+  /// The test is the one `CornerPin::is_valid` makes in Rust: the four signed
+  /// triangle areas must all point the same way. A folded or collapsed quad has
+  /// no projective transform, so it is refused here rather than sent to a
+  /// bridge that answers INVALID_CORNER_PIN.
+  bool get isValid {
+    final points = corners;
+    for (var index = 0; index < 4; index++) {
+      final a = points[index];
+      final b = points[(index + 1) % 4];
+      final c = points[(index + 2) % 4];
+      final cross =
+          (b.xBasisPoints - a.xBasisPoints) *
+              (c.yBasisPoints - a.yBasisPoints) -
+          (b.yBasisPoints - a.yBasisPoints) * (c.xBasisPoints - a.xBasisPoints);
+      if (cross <= 0) return false;
+    }
+    return corners.every(
+      (corner) =>
+          corner.xBasisPoints.abs() <= 100000 &&
+          corner.yBasisPoints.abs() <= 100000,
+    );
+  }
+
+  ProjectTimelineCornerPin copyWith({
+    ProjectCorner? topLeft,
+    ProjectCorner? topRight,
+    ProjectCorner? bottomRight,
+    ProjectCorner? bottomLeft,
+  }) => ProjectTimelineCornerPin(
+    topLeft: topLeft ?? this.topLeft,
+    topRight: topRight ?? this.topRight,
+    bottomRight: bottomRight ?? this.bottomRight,
+    bottomLeft: bottomLeft ?? this.bottomLeft,
+  );
+
+  /// The pin with corner [index] replaced, in the same clockwise order as
+  /// [corners].
+  ProjectTimelineCornerPin withCorner(int index, ProjectCorner corner) =>
+      switch (index) {
+        0 => copyWith(topLeft: corner),
+        1 => copyWith(topRight: corner),
+        2 => copyWith(bottomRight: corner),
+        _ => copyWith(bottomLeft: corner),
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is ProjectTimelineCornerPin &&
+      other.topLeft == topLeft &&
+      other.topRight == topRight &&
+      other.bottomRight == bottomRight &&
+      other.bottomLeft == bottomLeft;
+
+  @override
+  int get hashCode => Object.hash(topLeft, topRight, bottomRight, bottomLeft);
 }
 
 /// A colour that becomes transparent, with the matte around it.

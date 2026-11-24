@@ -1036,6 +1036,179 @@ impl Mask {
     }
 }
 
+/// One corner of a corner pin, in the layer's own space.
+///
+/// Basis points of the layer's width and height, like [`Mask`]: `0` is the left
+/// (or top) edge and `10 000` the right (or bottom). The range is not clamped to
+/// it, because the whole point of a pin is to put a corner where the picture is
+/// not — a sign on a wall, a screen in a shot — and that corner is usually
+/// outside the frame the source was shot in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Corner {
+    pub x_basis_points: i32,
+    pub y_basis_points: i32,
+}
+
+impl Corner {
+    pub const fn new(x_basis_points: i32, y_basis_points: i32) -> Self {
+        Self {
+            x_basis_points,
+            y_basis_points,
+        }
+    }
+}
+
+/// A four-corner perspective map of the layer onto itself.
+///
+/// The four corners say where each corner of the picture goes, and the renderer
+/// solves the projective transform that carries one to the other. That is what
+/// makes a rectangular source sit on a surface that is not parallel to the
+/// camera: the far edge is shorter than the near one, which no affine transform
+/// can do — it maps parallelograms to parallelograms, so its version of a
+/// trapezoid is a skewed rectangle.
+///
+/// Geometry is in the layer's own space, before the transform, exactly like
+/// [`Mask`]: move or scale the clip and the pinned picture moves with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CornerPin {
+    pub top_left: Corner,
+    pub top_right: Corner,
+    pub bottom_right: Corner,
+    pub bottom_left: Corner,
+}
+
+impl Default for CornerPin {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+impl CornerPin {
+    /// The pin that maps every corner onto itself, which changes nothing.
+    pub const IDENTITY: Self = Self {
+        top_left: Corner::new(0, 0),
+        top_right: Corner::new(10_000, 0),
+        bottom_right: Corner::new(10_000, 10_000),
+        bottom_left: Corner::new(0, 10_000),
+    };
+
+    /// How far outside the layer a corner may be placed, in basis points.
+    ///
+    /// Ten layer-widths. The bound is not about quality — the homography is
+    /// well behaved far further out — it is about a project file that stays
+    /// readable and a number a person can recognise as a mistake.
+    pub const MAX_BASIS_POINTS: i32 = 100_000;
+
+    pub const fn corners(self) -> [Corner; 4] {
+        [
+            self.top_left,
+            self.top_right,
+            self.bottom_right,
+            self.bottom_left,
+        ]
+    }
+
+    pub fn is_identity(&self) -> bool {
+        *self == Self::IDENTITY
+    }
+
+    /// Whether the pin is a shape a homography can be solved for.
+    ///
+    /// Three corners on one line have no projective transform to the square:
+    /// the solve divides by zero, and the picture it would draw has collapsed
+    /// to a line. Refusing here means the renderer never has to guess, and a
+    /// file that says it is refused when it is loaded rather than at frame 400.
+    pub fn is_valid(&self) -> bool {
+        let inside = |corner: Corner| {
+            corner.x_basis_points.abs() <= Self::MAX_BASIS_POINTS
+                && corner.y_basis_points.abs() <= Self::MAX_BASIS_POINTS
+        };
+        if !self.corners().into_iter().all(inside) {
+            return false;
+        }
+        // Twice the signed area of each of the four triangles the quad is made
+        // of. A zero is a collapsed corner; a sign that flips means the quad is
+        // folded over itself, which the solve would answer with a picture turned
+        // inside out.
+        let points = self.corners();
+        let cross = |a: Corner, b: Corner, c: Corner| {
+            (b.x_basis_points - a.x_basis_points) as i64
+                * (c.y_basis_points - a.y_basis_points) as i64
+                - (b.y_basis_points - a.y_basis_points) as i64
+                    * (c.x_basis_points - a.x_basis_points) as i64
+        };
+        let triangles = [
+            cross(points[0], points[1], points[2]),
+            cross(points[0], points[2], points[3]),
+            cross(points[1], points[2], points[3]),
+            cross(points[2], points[3], points[0]),
+        ];
+        let positive = triangles.iter().filter(|area| **area > 0).count();
+        let negative = triangles.iter().filter(|area| **area < 0).count();
+        negative == 0 && positive == 4
+    }
+
+    /// The projective transform carrying the unit square onto the pin.
+    ///
+    /// Returns the eight coefficients of the 3×3 matrix whose last element is
+    /// fixed at one, in the order a renderer wants them: `a b c d e f g h` for
+    ///
+    /// ```text
+    /// u' = (a·u + b·v + c) / (g·u + h·v + 1)
+    /// v' = (d·u + e·v + f) / (g·u + h·v + 1)
+    /// ```
+    ///
+    /// This is Heckbert's unit-square-to-quadrilateral map, solved here rather
+    /// than in the shader for two reasons: it is eight divides per layer, not
+    /// per pixel, and it can be tested against the corners it claims to carry.
+    /// `None` when [`Self::is_valid`] refuses, so a caller has one place to
+    /// fall back from.
+    pub fn homography(&self) -> Option<[f32; 8]> {
+        if !self.is_valid() {
+            return None;
+        }
+        if self.is_identity() {
+            return Some([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
+        }
+        let [p0, p1, p2, p3] = self.corners().map(|corner| {
+            (
+                corner.x_basis_points as f64 / 10_000.0,
+                corner.y_basis_points as f64 / 10_000.0,
+            )
+        });
+        let (dx1, dx2, dy1, dy2) = (p1.0 - p2.0, p3.0 - p2.0, p1.1 - p2.1, p3.1 - p2.1);
+        let (sx, sy) = (p0.0 - p1.0 + p2.0 - p3.0, p0.1 - p1.1 + p2.1 - p3.1);
+        let (g, h) = if sx == 0.0 && sy == 0.0 {
+            (0.0, 0.0)
+        } else {
+            let denominator = dx1 * dy2 - dx2 * dy1;
+            if denominator == 0.0 {
+                return None;
+            }
+            (
+                (sx * dy2 - dx2 * sy) / denominator,
+                (dx1 * sy - sx * dy1) / denominator,
+            )
+        };
+        let coefficients = [
+            p1.0 - p0.0 + g * p1.0,
+            p3.0 - p0.0 + h * p3.0,
+            p0.0,
+            p1.1 - p0.1 + g * p1.1,
+            p3.1 - p0.1 + h * p3.1,
+            p0.1,
+            g,
+            h,
+        ];
+        if coefficients.iter().any(|value| !value.is_finite()) {
+            return None;
+        }
+        Some(coefficients.map(|value| value as f32))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Crop {
@@ -2060,6 +2233,12 @@ pub struct VisualSettings {
     /// when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chroma_key: Option<ChromaKey>,
+    /// Where the picture's four corners go, so a flat source can sit on a
+    /// surface that is not parallel to the camera. Omitted from the file when
+    /// the pin is the identity, so a project that never pinned anything
+    /// composites exactly as it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner_pin: Option<CornerPin>,
     /// Tone curves shaped for this layer: one master, one per channel, applied
     /// master-first. Omitted when every curve is the identity, so a project that
     /// never opened the curve editor carries nothing.
@@ -2218,6 +2397,10 @@ impl VisualSettings {
             && self.audio.is_valid_for_duration(duration)
             && self.mask.is_none_or(|mask| mask.is_valid())
             && self.chroma_key.is_none_or(|key| key.is_valid())
+            // A pin whose corners do not make a quad has no transform to solve,
+            // so a file that stores one is refused when it is loaded rather than
+            // when the compositor reaches frame 400 and cannot draw it.
+            && self.corner_pin.is_none_or(|pin| pin.is_valid())
             && self.wheels.is_none_or(|wheels| wheels.validate().is_ok())
     }
 }
@@ -2231,6 +2414,7 @@ impl Default for VisualSettings {
             blend: BlendMode::Normal,
             mask: None,
             chroma_key: None,
+            corner_pin: None,
             curves: None,
             wheels: None,
             lut: None,
@@ -5278,12 +5462,13 @@ mod tests {
     }
 
     use super::{
-        ClipAnimation, ClipContent, ClipId, ClipSettings, Keyframe, KeyframeEasing, KeyframeTrack,
-        MAX_KEYFRAMES_PER_CHANNEL, MAX_TIMELINE_CLIPS, MAX_TIMELINE_CLIPS_PER_TRACK,
-        MAX_TIMELINE_MARKER_LABEL_BYTES, MAX_TIMELINE_MARKERS, MAX_TIMELINE_TRACKS, MarkerId, Mask,
-        MaskShape, Opacity, ProjectTimeline, SequenceTimingError, TextBackground, TextColor,
-        TextFormatting, TextVerticalAnchor, TimelineClip, TimelineMarker, TimelineTrack, TrackId,
-        TrackKind, TrackState, Transform, VisualSettings,
+        ClipAnimation, ClipContent, ClipId, ClipSettings, Corner, CornerPin, Keyframe,
+        KeyframeEasing, KeyframeTrack, MAX_KEYFRAMES_PER_CHANNEL, MAX_TIMELINE_CLIPS,
+        MAX_TIMELINE_CLIPS_PER_TRACK, MAX_TIMELINE_MARKER_LABEL_BYTES, MAX_TIMELINE_MARKERS,
+        MAX_TIMELINE_TRACKS, MarkerId, Mask, MaskShape, Opacity, ProjectTimeline,
+        SequenceTimingError, TextBackground, TextColor, TextFormatting, TextVerticalAnchor,
+        TimelineClip, TimelineMarker, TimelineTrack, TrackId, TrackKind, TrackState, Transform,
+        VisualSettings,
     };
     use crate::{
         AudioStreamMetadata, MediaId, MediaItem, MediaMetadata, MediaSourceRef,
@@ -6274,6 +6459,134 @@ mod tests {
                 "rotation left the accepted range at step {step}"
             );
         }
+    }
+
+    #[test]
+    fn the_identity_pin_changes_nothing_and_a_trapezoid_does() {
+        assert_eq!(CornerPin::default(), CornerPin::IDENTITY);
+        assert!(CornerPin::IDENTITY.is_identity());
+        assert_eq!(
+            CornerPin::IDENTITY.homography(),
+            Some([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])
+        );
+        // The far edge pulled in on both sides: a picture that sits on a wall
+        // seen from an angle. The near edge stays where it was.
+        let trapezoid = CornerPin {
+            top_left: Corner::new(2_500, 0),
+            top_right: Corner::new(7_500, 0),
+            bottom_right: Corner::new(10_000, 10_000),
+            bottom_left: Corner::new(0, 10_000),
+        };
+        assert!(!trapezoid.is_identity());
+        assert!(trapezoid.is_valid());
+        let map = trapezoid.homography().expect("solvable");
+        assert_ne!(map, CornerPin::IDENTITY.homography().unwrap());
+        // It is not an affine map of the square: an affine transform sends the
+        // square's centre to the average of the four corners, and this one must
+        // not, because that is exactly what a perspective does.
+        let centre = project(map, 0.5, 0.5);
+        assert!((centre.0 - 0.5).abs() > 1e-6 || (centre.1 - 0.5).abs() > 1e-6);
+    }
+
+    #[test]
+    fn a_homography_carries_each_corner_onto_its_own_point() {
+        let pins = [
+            CornerPin::IDENTITY,
+            CornerPin {
+                top_left: Corner::new(2_500, 0),
+                top_right: Corner::new(7_500, 0),
+                bottom_right: Corner::new(10_000, 10_000),
+                bottom_left: Corner::new(0, 10_000),
+            },
+            // Every corner moved, including two outside the layer: the case a
+            // pin exists for, and the one an affine implementation gets wrong.
+            CornerPin {
+                top_left: Corner::new(-1_200, -3_400),
+                top_right: Corner::new(12_600, 800),
+                bottom_right: Corner::new(9_400, 15_000),
+                bottom_left: Corner::new(700, 11_100),
+            },
+        ];
+        for pin in pins {
+            let map = pin.homography().expect("solvable");
+            let corners = pin.corners();
+            for (index, (u, v)) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+                .into_iter()
+                .enumerate()
+            {
+                let (x, y) = project(map, u, v);
+                let expected = (
+                    corners[index].x_basis_points as f32 / 10_000.0,
+                    corners[index].y_basis_points as f32 / 10_000.0,
+                );
+                assert!(
+                    (x - expected.0).abs() < 1e-4 && (y - expected.1).abs() < 1e-4,
+                    "corner {index} landed at ({x}, {y}) instead of {expected:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_pin_with_a_collapsed_corner_is_refused_rather_than_drawn() {
+        // Three corners on the top edge: the quad has no area, and the solve
+        // would divide by zero.
+        let collapsed = CornerPin {
+            top_left: Corner::new(0, 0),
+            top_right: Corner::new(5_000, 0),
+            bottom_right: Corner::new(10_000, 0),
+            bottom_left: Corner::new(0, 10_000),
+        };
+        assert!(!collapsed.is_valid());
+        assert_eq!(collapsed.homography(), None);
+        // A folded quad: the bottom edge crossed over the top, which the solve
+        // answers with a picture turned inside out.
+        let folded = CornerPin {
+            top_left: Corner::new(0, 0),
+            top_right: Corner::new(10_000, 0),
+            bottom_right: Corner::new(0, 10_000),
+            bottom_left: Corner::new(10_000, 10_000),
+        };
+        assert!(!folded.is_valid());
+        assert_eq!(folded.homography(), None);
+        // And a corner a hundred layer-widths out is a typo, not a pin.
+        let absurd = CornerPin {
+            top_left: Corner::new(CornerPin::MAX_BASIS_POINTS + 1, 0),
+            ..CornerPin::IDENTITY
+        };
+        assert!(!absurd.is_valid());
+    }
+
+    #[test]
+    fn a_stored_pin_is_validated_with_the_clip_that_carries_it() {
+        let duration = time(2, 1);
+        let base = VisualSettings::default();
+        assert!(base.corner_pin.is_none());
+        let pinned = VisualSettings {
+            corner_pin: Some(CornerPin {
+                top_left: Corner::new(2_500, 0),
+                ..CornerPin::IDENTITY
+            }),
+            ..VisualSettings::default()
+        };
+        assert!(pinned.is_valid_for_duration(duration));
+        let broken = VisualSettings {
+            corner_pin: Some(CornerPin {
+                bottom_right: Corner::new(0, 0),
+                ..CornerPin::IDENTITY
+            }),
+            ..VisualSettings::default()
+        };
+        assert!(!broken.is_valid_for_duration(duration));
+    }
+
+    /// Applies the eight coefficients the way a renderer does.
+    fn project(map: [f32; 8], u: f32, v: f32) -> (f32, f32) {
+        let denominator = map[6] * u + map[7] * v + 1.0;
+        (
+            (map[0] * u + map[1] * v + map[2]) / denominator,
+            (map[3] * u + map[4] * v + map[5]) / denominator,
+        )
     }
 
     #[test]

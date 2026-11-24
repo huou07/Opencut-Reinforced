@@ -113,7 +113,7 @@ mod desktop {
     use or_audio::{AudioDeviceOutput, AudioDeviceOutputError};
     use or_core::{
         ApplicationRequest, ApplicationResponse, AudioSettings, BlendMode, ChromaKey,
-        ClipAnimation, ClipContent, ClipSettings, Crop, EffectReference, ExportProfile,
+        ClipAnimation, ClipContent, ClipSettings, CornerPin, Crop, EffectReference, ExportProfile,
         ExportQuality, ExportRequest, ExportResponse, JobCancelOutcome, JobContext, JobFailure,
         JobKind, JobManager, JobManagerConfig, JobOwnerId, JobPriority, JobState,
         MAX_TIMELINE_CLIP_PAGE_SIZE, Mask, MediaId, MediaSourceRef, MediaStreamMetadata,
@@ -2091,7 +2091,8 @@ mod desktop {
                             .with_visual_settings(transform, clip.crop, opacity)?
                             .with_blend(clip.blend)
                             .with_mask(mask)
-                            .with_chroma_key(clip.chroma_key),
+                            .with_chroma_key(clip.chroma_key)
+                            .with_corner_pin(clip.corner_pin),
                         ))
                     }
                     DecodedVideoFrame::Nv12(nv12) => {
@@ -2114,7 +2115,8 @@ mod desktop {
                                     clip.mask,
                                     clip.timeline_start,
                                     time,
-                                )),
+                                ))
+                                .with_corner_pin(clip.corner_pin),
                         ))
                     }
                 })
@@ -2281,7 +2283,8 @@ mod desktop {
                 layer = layer
                     .with_blend(clip.blend)
                     .with_mask(mask)
-                    .with_chroma_key(clip.chroma_key);
+                    .with_chroma_key(clip.chroma_key)
+                    .with_corner_pin(clip.corner_pin);
                 if let Some(key) = cache_key {
                     layer = layer.with_cache_key(*key);
                 }
@@ -2904,6 +2907,12 @@ mod desktop {
             && clip.mask.is_none_or(|mask| mask.is_identity())
             // A chroma key removes pixels by colour, which a copy cannot do.
             && clip.chroma_key.is_none_or(|key| key.removes_nothing())
+            // A pinned layer is not a rectangle, and the direct path hands back
+            // the source frame as it was decoded. The identity pin is spelled
+            // out as a value rather than left to `is_some`, because a pin the
+            // core would reject never reaches here and one that equals the
+            // frame changes no pixel — refusing it would only cost a copy.
+            && clip.corner_pin.is_none_or(|pin| pin.is_identity())
             && clip.lut.as_ref().is_none_or(|(_, amount)| *amount == 0)
             // Tone curves reshape every level, which a copy cannot do. This is
             // the same class as the mask and the key: a new per-layer decision is
@@ -3098,6 +3107,7 @@ mod desktop {
                 blend,
                 mask: None,
                 chroma_key: None,
+                corner_pin: None,
                 curves: None,
                 wheels: None,
                 lut: None,
@@ -3178,6 +3188,25 @@ mod desktop {
             assert!(
                 clip_covers_output(&clip),
                 "a full-layer mask must keep the fast path"
+            );
+        }
+
+        #[test]
+        fn a_pinned_layer_never_takes_the_direct_path() {
+            let mut clip = video_clip(BlendMode::Normal);
+            clip.corner_pin = Some(or_core::CornerPin {
+                top_left: or_core::Corner::new(1_500, 1_200),
+                ..or_core::CornerPin::IDENTITY
+            });
+            assert!(
+                !clip_covers_output(&clip),
+                "a pinned clip would skip the compositor and draw an un-warped rectangle"
+            );
+            // The identity pin changes nothing, so it must not cost the fast path.
+            clip.corner_pin = Some(or_core::CornerPin::IDENTITY);
+            assert!(
+                clip_covers_output(&clip),
+                "a pin on the frame itself must keep the fast path"
             );
         }
 
@@ -3321,6 +3350,7 @@ mod desktop {
                     blend: BlendMode::Normal,
                     mask: None,
                     chroma_key: None,
+                    corner_pin: None,
                     curves: None,
                     wheels: None,
                     lut: None,
@@ -3395,6 +3425,7 @@ mod desktop {
                 blend: BlendMode::Normal,
                 mask: None,
                 chroma_key: None,
+                corner_pin: None,
                 curves: None,
                 wheels: None,
                 lut: None,
@@ -3420,6 +3451,7 @@ mod desktop {
                 blend: BlendMode::Normal,
                 mask: None,
                 chroma_key: None,
+                corner_pin: None,
                 curves: None,
                 wheels: None,
                 lut: None,
@@ -3521,6 +3553,8 @@ mod desktop {
         mask: Option<Mask>,
         /// A colour in this layer that becomes transparent.
         chroma_key: Option<ChromaKey>,
+        /// Where this layer's four corners go, or `None` for the frame as shot.
+        corner_pin: Option<CornerPin>,
         /// Tone curves shaped for this layer, applied after the effect stack and
         /// before any transition blends.
         curves: Option<or_core::ToneCurves>,
@@ -3627,6 +3661,8 @@ mod desktop {
         pub(super) blend: BlendMode,
         pub(super) mask: Option<Mask>,
         pub(super) chroma_key: Option<ChromaKey>,
+        /// Where this layer's four corners go, or `None` for the frame as shot.
+        pub(super) corner_pin: Option<CornerPin>,
         pub(super) curves: Option<or_core::ToneCurves>,
         pub(super) wheels: Option<or_core::ColourWheels>,
         pub(super) lut: Option<(std::sync::Arc<or_core::Lut>, u16)>,
@@ -4305,6 +4341,7 @@ mod desktop {
                     blend: settings.blend,
                     mask: settings.mask,
                     chroma_key: settings.chroma_key,
+                    corner_pin: settings.corner_pin,
                     curves: settings.curves,
                     wheels: settings.wheels,
                     lut: resolve_lut(lut_tables, settings.lut.as_ref()),
@@ -4365,6 +4402,7 @@ mod desktop {
                     blend: settings.blend,
                     mask: settings.mask,
                     chroma_key: settings.chroma_key,
+                    corner_pin: settings.corner_pin,
                     curves: settings.curves,
                     wheels: settings.wheels,
                     lut: resolve_lut(lut_tables, settings.lut.as_ref()),
@@ -8340,6 +8378,7 @@ mod desktop {
                 blend: BlendMode::Normal,
                 mask: None,
                 chroma_key: None,
+                corner_pin: None,
                 curves: None,
                 wheels: None,
                 lut: None,
@@ -9901,6 +9940,7 @@ mod desktop {
                     blend: BlendMode::Normal,
                     mask: None,
                     chroma_key: None,
+                    corner_pin: None,
                     curves: None,
                     wheels: None,
                     lut: None,
@@ -10482,6 +10522,7 @@ mod desktop {
                     blend: BlendMode::Normal,
                     mask: None,
                     chroma_key: None,
+                    corner_pin: None,
                     curves: None,
                     wheels: None,
                     lut: None,
@@ -10914,6 +10955,7 @@ mod desktop {
                     blend: BlendMode::Normal,
                     mask: None,
                     chroma_key: None,
+                    corner_pin: None,
                     curves: None,
                     wheels: None,
                     lut: None,
@@ -10938,6 +10980,7 @@ mod desktop {
                         blend: BlendMode::Normal,
                         mask: None,
                         chroma_key: None,
+                        corner_pin: None,
                         curves: None,
                         wheels: None,
                         lut: None,
@@ -11781,6 +11824,7 @@ mod desktop {
                     blend: BlendMode::Normal,
                     mask: None,
                     chroma_key: None,
+                    corner_pin: None,
                     curves: None,
                     wheels: None,
                     lut: None,
@@ -12246,6 +12290,7 @@ mod desktop {
                     blend: BlendMode::Normal,
                     mask: None,
                     chroma_key: None,
+                    corner_pin: None,
                     curves: None,
                     wheels: None,
                     lut: None,
@@ -12536,6 +12581,7 @@ mod text_scissor_tests {
             blend: BlendMode::Normal,
             mask: None,
             chroma_key: None,
+            corner_pin: None,
             curves: None,
             wheels: None,
             lut: None,

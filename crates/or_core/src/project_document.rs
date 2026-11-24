@@ -1,7 +1,7 @@
 use crate::{
     AudioBus, AudioSettings, AudioStreamMetadata, BlendMode, ChorusSettings, ChromaKey,
-    ClipAnimation, ClipContent, ClipId, ClipSettings, ColourWheels, CompressorSettings, Crop,
-    EchoSettings, EffectReference, EqSettings, KeyframeTrack, LinkId, LutReference,
+    ClipAnimation, ClipContent, ClipId, ClipSettings, ColourWheels, CompressorSettings, CornerPin,
+    Crop, EchoSettings, EffectReference, EqSettings, KeyframeTrack, LinkId, LutReference,
     MAX_MEDIA_FORMAT_NAME_BYTES, MAX_MEDIA_FORMAT_NAMES, MAX_MEDIA_SOURCE_URI_BYTES,
     MAX_MEDIA_STREAMS, MAX_TIMELINE_CLIPS_PER_TRACK, MAX_TIMELINE_MARKER_LABEL_BYTES,
     MAX_TIMELINE_MARKERS, MAX_TIMELINE_TRACKS, MarkerId, Mask, MasterBus, MediaId, MediaItem,
@@ -962,6 +962,8 @@ struct DurableVisualSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     chroma_key: Option<ChromaKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    corner_pin: Option<CornerPin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     curves: Option<ToneCurves>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     wheels: Option<ColourWheels>,
@@ -1043,6 +1045,7 @@ impl DurableVisualSettings {
             blend: self.blend,
             mask: self.mask,
             chroma_key: self.chroma_key,
+            corner_pin: self.corner_pin,
             curves: self.curves,
             wheels: self.wheels,
             lut: self.lut,
@@ -1066,6 +1069,7 @@ impl From<&VisualSettings> for DurableVisualSettings {
             blend: settings.blend,
             mask: settings.mask,
             chroma_key: settings.chroma_key,
+            corner_pin: settings.corner_pin,
             curves: settings.curves.clone(),
             wheels: settings.wheels,
             lut: settings.lut.clone(),

@@ -49,7 +49,13 @@ compositor:
   a spill suppression that desaturates only pixels whose chroma leans toward the
   key.
 
-All three refuse the direct decode-to-NV12 shortcut in `clip_covers_output`, and
+A fourth joined them later, decided under the same rule: `VisualSettings::corner_pin:
+Option<CornerPin>`, four corners in the layer's own basis points, solved into a
+homography by the core and applied by the vertex stage. It is a layer property and
+not an effect for the reason the mask is one — it is geometry, and the effect stack
+is a CPU pass that rewrites colour.
+
+All four refuse the direct decode-to-NV12 shortcut in `clip_covers_output`, and
 each has a test that pins that refusal.
 
 ## Consequences
@@ -60,8 +66,22 @@ each has a test that pins that refusal.
   full-frame copy, and that cost is exact, not incidental: wgpu has no framebuffer
   fetch and no in-pass texture barrier, so a pass that needs to read what it has
   written must end and copy. Recorded in `docs/reference/quality.md`.
-- The layer uniform grew from 64 to 128 bytes. Two slots remain free, so the next
-  primitive that is a layer property does not need a layout change.
+- The layer uniform grew from 64 to 128 bytes for the three primitives above, and
+  then to **160 bytes** for the corner pin (`LAYER_SETTINGS_BYTES` in
+  `crates/or_render/src/lib.rs`). The earlier version of this bullet said two
+  slots remained free; they did not, and the correction is the record. The 128
+  bytes were exactly full — twenty-eight scalars of transform, crop, opacity,
+  blend, mask and key, plus four never written — so a pin needed either a second
+  binding or a longer uniform. The uniform won because the alternative is a
+  second buffer, a second bind-group layout and a second constructor on both the
+  RGBA and NV12 paths for eight floats, while both layouts already declare
+  `min_binding_size: None` and so do not change at all. The pin's homography
+  arrives as two more `vec4<f32>`s, `[a, b, c, g]` and `[d, e, f, h]`, solved on
+  the CPU once per layer — eight divides, not eight per pixel — and the vertex
+  stage carries the projective `w` so the rasteriser's own perspective-correct
+  interpolation reproduces the map across both triangles instead of leaving a
+  seam down the diagonal. **The next layer property that is not a scalar needs
+  its own plan; there is no free slot left.**
 - A blended layer decodes to RGBA rather than NV12, because the NV12 shader has no
   backdrop binding. This was a **defect found by measurement** (`--blend multiply`
   changed a 128-step ramp by 4 steps instead of 48) and is now enforced in

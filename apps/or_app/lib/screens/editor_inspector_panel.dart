@@ -75,6 +75,16 @@ int? _basisPercentToBasisPoints(String text) {
   return points >= 0 && points <= 10000 ? points : null;
 }
 
+/// A corner position in percent, which a pin is allowed to put outside the
+/// frame: `-40` means forty percent of a layer width to the left of the layer.
+/// The bound is the core's `CornerPin::MAX_BASIS_POINTS`, ten layer widths.
+int? _signedBasisPercentToBasisPoints(String text) {
+  final value = _finiteNumber(text);
+  if (value == null) return null;
+  final points = (value * 100).round();
+  return points.abs() <= 100000 ? points : null;
+}
+
 int? _degreesToMilliDegrees(String text) {
   final value = _finiteNumber(text);
   if (value == null) return null;
@@ -538,6 +548,10 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// The mask the inspector will write, or null for none. Kept as a whole value
   /// so every field of it is written in the one command.
   ProjectTimelineMask? _mask;
+
+  /// Where the inspector will put the layer's four corners, or null for the
+  /// frame as shot. Kept as a whole value for the same reason the mask is.
+  ProjectTimelineCornerPin? _cornerPin;
 
   /// The chroma key the inspector will write, or null for none.
   ProjectTimelineChromaKey? _chromaKey;
@@ -1150,6 +1164,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _updateTransitionOut = false;
     _blend = settings.blend;
     _mask = settings.mask;
+    _cornerPin = settings.cornerPin;
+    if (_cornerPin != null) _writeCornerPinFields(_cornerPin!);
     _chromaKey = settings.chromaKey;
     _adjustment = settings.adjustment;
     _updateAdjustment = false;
@@ -1364,6 +1380,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     }
     final mask = _readMask();
     if (_mask != null && mask == null) return null;
+    final cornerPin = _readCornerPin();
+    if (_cornerPin != null && cornerPin == null) return null;
     final chromaKey = _readChromaKey();
     if (_chromaKey != null && chromaKey == null) return null;
     final audio = _showsClipAudio ? _readAudioSettings() : null;
@@ -1383,6 +1401,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       opacityBasisPoints: opacity,
       blend: _blend,
       mask: mask,
+      cornerPin: cornerPin,
       chromaKey: chromaKey,
       // The panel shows all three, so it writes all three: a mode, a mask and a
       // key are what a person sees in these controls, and a panel that showed
@@ -1390,6 +1409,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       // false because it never displayed them.
       updateBlend: true,
       updateMask: true,
+      updateCornerPin: true,
       updateChromaKey: true,
       adjustment: _adjustment,
       updateAdjustment: _updateAdjustment,
@@ -1486,6 +1506,59 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       rotationMilliDegrees: rotation,
       featherBasisPoints: feather,
     );
+  }
+
+  /// The pin the fields describe, or null when the corners are the frame.
+  ///
+  /// Every one of the eight numbers is required once a pin exists, for the
+  /// reason the mask's are: a half-parsed pin would put a corner where the
+  /// person did not ask. A pin that lands exactly on the frame is returned as
+  /// null, which is the same thing the engine stores and the same thing the
+  /// "no pin" chip means.
+  ProjectTimelineCornerPin? _readCornerPin() {
+    final current = _cornerPin;
+    if (current == null) return null;
+    final values = <int>[];
+    for (final key in _cornerPinFieldKeys) {
+      final value = _signedBasisPercentToBasisPoints(_fields[key]!.text);
+      if (value == null) return null;
+      values.add(value);
+    }
+    final pin = ProjectTimelineCornerPin(
+      topLeft: ProjectCorner(xBasisPoints: values[0], yBasisPoints: values[1]),
+      topRight: ProjectCorner(xBasisPoints: values[2], yBasisPoints: values[3]),
+      bottomRight: ProjectCorner(
+        xBasisPoints: values[4],
+        yBasisPoints: values[5],
+      ),
+      bottomLeft: ProjectCorner(
+        xBasisPoints: values[6],
+        yBasisPoints: values[7],
+      ),
+    );
+    return pin.isIdentity ? null : pin;
+  }
+
+  /// Fills the eight corner fields from `pin`.
+  void _writeCornerPinFields(ProjectTimelineCornerPin pin) {
+    final corners = pin.corners;
+    for (var index = 0; index < corners.length; index++) {
+      final corner = corners[index];
+      _fields[_cornerPinFieldKeys[index * 2]]!.text = _basisPercentLabel(
+        corner.xBasisPoints,
+      );
+      _fields[_cornerPinFieldKeys[index * 2 + 1]]!.text = _basisPercentLabel(
+        corner.yBasisPoints,
+      );
+    }
+  }
+
+  /// Turns the pin on, starting from the frame as shot, or off again.
+  void _setCornerPin(ProjectTimelineCornerPin? pin) {
+    setState(() {
+      _cornerPin = pin;
+      if (pin != null) _writeCornerPinFields(pin);
+    });
   }
 
   /// Sets the key colour from a swatch.
@@ -2067,6 +2140,117 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                 })
               : null,
         ),
+      ],
+    );
+  }
+
+  /// The corner pin: four corners, each moving on its own.
+  ///
+  /// It sits beside the mask because both answer "where does this layer exist",
+  /// and it is a separate control from the transform because a transform cannot
+  /// say this — rotating and scaling a rectangle leaves a rectangle, and the
+  /// whole point of a pin is that the four corners need not form one.
+  Widget _cornerPinSection() {
+    final pin = _cornerPin;
+    return Column(
+      key: const ValueKey('inspector-corner-pin-section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Text(
+              'CORNERS',
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.tinySize,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const Spacer(),
+            TextButton(
+              key: const ValueKey('inspector-corner-pin-none'),
+              onPressed: pin == null ? null : () => _setCornerPin(null),
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: OrSpacing.x1),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text(
+                'Reset',
+                style: TextStyle(
+                  color: OrColors.textSecondary,
+                  fontSize: OrType.tinySize,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: OrSpacing.x1),
+        if (pin == null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: ActionChip(
+              key: const ValueKey('inspector-corner-pin-enable'),
+              label: const Text(
+                'Pin the corners',
+                style: TextStyle(
+                  color: OrColors.textSecondary,
+                  fontSize: OrType.tinySize,
+                ),
+              ),
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              backgroundColor: OrColors.backgroundRaised,
+              side: const BorderSide(color: OrColors.border),
+              onPressed: () => _setCornerPin(ProjectTimelineCornerPin.identity),
+            ),
+          )
+        else ...[
+          const Text(
+            'Each corner is a percent of the layer, and may sit outside it.',
+            style: TextStyle(
+              color: OrColors.textMuted,
+              fontSize: OrType.tinySize,
+            ),
+          ),
+          const SizedBox(height: OrSpacing.x1),
+          _pair(
+            'corner_pin_top_left_x',
+            'Top left X (%)',
+            true,
+            'corner_pin_top_left_y',
+            'Top left Y (%)',
+            true,
+          ),
+          const SizedBox(height: OrSpacing.x1),
+          _pair(
+            'corner_pin_top_right_x',
+            'Top right X (%)',
+            true,
+            'corner_pin_top_right_y',
+            'Top right Y (%)',
+            true,
+          ),
+          const SizedBox(height: OrSpacing.x1),
+          _pair(
+            'corner_pin_bottom_right_x',
+            'Bottom right X (%)',
+            true,
+            'corner_pin_bottom_right_y',
+            'Bottom right Y (%)',
+            true,
+          ),
+          const SizedBox(height: OrSpacing.x1),
+          _pair(
+            'corner_pin_bottom_left_x',
+            'Bottom left X (%)',
+            true,
+            'corner_pin_bottom_left_y',
+            'Bottom left Y (%)',
+            true,
+          ),
+        ],
       ],
     );
   }
@@ -4131,6 +4315,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                     _maskInvertRow(),
                   ],
                   const SizedBox(height: OrSpacing.x3),
+                  _cornerPinSection(),
+                  const SizedBox(height: OrSpacing.x3),
                   _wheelsSection(),
                   const SizedBox(height: OrSpacing.x3),
                   Text(
@@ -4702,9 +4888,24 @@ const _visualFieldKeys = [
   'mask_height',
   'mask_rotation',
   'mask_feather',
+  ..._cornerPinFieldKeys,
   'key_similarity',
   'key_smoothness',
   'key_spill',
+];
+
+/// The eight corner fields, clockwise from the top left, each an x then a y.
+/// Declared as a flat list because that is the order the panel draws them and
+/// the order [values] is read in.
+const _cornerPinFieldKeys = [
+  'corner_pin_top_left_x',
+  'corner_pin_top_left_y',
+  'corner_pin_top_right_x',
+  'corner_pin_top_right_y',
+  'corner_pin_bottom_right_x',
+  'corner_pin_bottom_right_y',
+  'corner_pin_bottom_left_x',
+  'corner_pin_bottom_left_y',
 ];
 
 const _visualTimeFieldKeys = [

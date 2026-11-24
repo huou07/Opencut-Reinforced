@@ -15,6 +15,7 @@ import 'editor_labels.dart';
 import 'editor_panel_header.dart';
 import 'editor_rational_time.dart';
 import 'viewer_caption_overlay.dart';
+import 'viewer_corner_pin_overlay.dart';
 import 'viewer_mask_overlay.dart';
 import 'viewer_transform_overlay.dart';
 
@@ -73,6 +74,8 @@ class EditorViewerPanel extends StatefulWidget {
     this.onShowGuidesChanged,
     this.maskEditing = false,
     this.onMaskEditingChanged,
+    this.pinEditing = false,
+    this.onPinEditingChanged,
   });
 
   final bool compact;
@@ -115,6 +118,15 @@ class EditorViewerPanel extends StatefulWidget {
   /// that reopened in mask mode would refuse to move the clip and say nothing.
   final bool maskEditing;
   final ValueChanged<bool>? onMaskEditingChanged;
+
+  /// Whether the viewer is placing the four corners instead of the picture.
+  ///
+  /// A third mode rather than a sub-mode of the mask: the mask has one shape and
+  /// the pin has four independent corners, and a person placing a pin is not
+  /// editing a matte. Cleared with the selection for the same reason the mask is
+  /// — a tool that outlived its subject would swallow the next drag.
+  final bool pinEditing;
+  final ValueChanged<bool>? onPinEditingChanged;
 
   @override
   State<EditorViewerPanel> createState() => EditorViewerPanelState();
@@ -785,6 +797,30 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     );
   }
 
+  /// Places the selected clip's four corners on the picture instead of typing
+  /// eight percentages.
+  ///
+  /// Absent rather than disabled when the clip has no pin, for the same reason
+  /// the mask button is: the inspector's "Pin the corners" chip is where a pin
+  /// starts, and a control that can never light up in this selection is noise.
+  Widget _pinButton() {
+    final settings = widget.selectedVisualSettings;
+    if (settings?.cornerPin == null || widget.onPinEditingChanged == null) {
+      return const SizedBox.shrink();
+    }
+    return IconButton(
+      key: const ValueKey('preview-pin'),
+      tooltip: widget.pinEditing
+          ? 'Stop placing the corners (P)'
+          : 'Place the corners on the picture (P)',
+      visualDensity: VisualDensity.compact,
+      isSelected: widget.pinEditing,
+      onPressed: () => widget.onPinEditingChanged!(!widget.pinEditing),
+      icon: const Icon(Icons.open_with, size: 18),
+      color: widget.pinEditing ? OrColors.selection : null,
+    );
+  }
+
   Widget _canvasButton() => _CanvasPicker(
     buttonKey: const ValueKey('preview-canvas'),
     labelKey: const ValueKey('preview-canvas-label'),
@@ -1007,6 +1043,18 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                           onCommit: widget.onCommitTransform!,
                           enabled: !_busy,
                         )
+                      else if (widget.pinEditing &&
+                          widget.selectedVisualSettings?.cornerPin != null)
+                        ViewerCornerPinOverlay(
+                          key: const ValueKey('viewer-corner-pin-overlay'),
+                          canvasSize: Size(
+                            (preview?.width ?? 0).toDouble(),
+                            (preview?.height ?? 0).toDouble(),
+                          ),
+                          settings: widget.selectedVisualSettings!,
+                          onCommit: widget.onCommitTransform!,
+                          enabled: !_busy,
+                        )
                       else
                         ViewerTransformOverlay(
                           key: const ValueKey('viewer-transform-overlay'),
@@ -1101,6 +1149,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       _maskButton(),
+                      _pinButton(),
                       _guidesButton(),
                       _zoomButton(),
                       _canvasButton(),

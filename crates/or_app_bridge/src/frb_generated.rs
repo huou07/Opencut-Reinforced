@@ -10914,6 +10914,16 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
         let mut var_keySmoothnessBasisPoints = <u16>::sse_decode(deserializer);
         let mut var_keySpillBasisPoints = <u16>::sse_decode(deserializer);
         let mut var_updateChromaKey = <bool>::sse_decode(deserializer);
+        let mut var_cornerPinPresent = <bool>::sse_decode(deserializer);
+        let mut var_cornerPinTopLeftXBasisPoints = <i32>::sse_decode(deserializer);
+        let mut var_cornerPinTopLeftYBasisPoints = <i32>::sse_decode(deserializer);
+        let mut var_cornerPinTopRightXBasisPoints = <i32>::sse_decode(deserializer);
+        let mut var_cornerPinTopRightYBasisPoints = <i32>::sse_decode(deserializer);
+        let mut var_cornerPinBottomRightXBasisPoints = <i32>::sse_decode(deserializer);
+        let mut var_cornerPinBottomRightYBasisPoints = <i32>::sse_decode(deserializer);
+        let mut var_cornerPinBottomLeftXBasisPoints = <i32>::sse_decode(deserializer);
+        let mut var_cornerPinBottomLeftYBasisPoints = <i32>::sse_decode(deserializer);
+        let mut var_updateCornerPin = <bool>::sse_decode(deserializer);
         let mut var_curveMaster = <String>::sse_decode(deserializer);
         let mut var_curveRed = <String>::sse_decode(deserializer);
         let mut var_curveGreen = <String>::sse_decode(deserializer);
@@ -11028,6 +11038,16 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
             key_smoothness_basis_points: var_keySmoothnessBasisPoints,
             key_spill_basis_points: var_keySpillBasisPoints,
             update_chroma_key: var_updateChromaKey,
+            corner_pin_present: var_cornerPinPresent,
+            corner_pin_top_left_x_basis_points: var_cornerPinTopLeftXBasisPoints,
+            corner_pin_top_left_y_basis_points: var_cornerPinTopLeftYBasisPoints,
+            corner_pin_top_right_x_basis_points: var_cornerPinTopRightXBasisPoints,
+            corner_pin_top_right_y_basis_points: var_cornerPinTopRightYBasisPoints,
+            corner_pin_bottom_right_x_basis_points: var_cornerPinBottomRightXBasisPoints,
+            corner_pin_bottom_right_y_basis_points: var_cornerPinBottomRightYBasisPoints,
+            corner_pin_bottom_left_x_basis_points: var_cornerPinBottomLeftXBasisPoints,
+            corner_pin_bottom_left_y_basis_points: var_cornerPinBottomLeftYBasisPoints,
+            update_corner_pin: var_updateCornerPin,
             curve_master: var_curveMaster,
             curve_red: var_curveRed,
             curve_green: var_curveGreen,
@@ -14713,6 +14733,32 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineVisualS
                 .into_dart(),
             self.key_spill_basis_points.into_into_dart().into_dart(),
             self.update_chroma_key.into_into_dart().into_dart(),
+            self.corner_pin_present.into_into_dart().into_dart(),
+            self.corner_pin_top_left_x_basis_points
+                .into_into_dart()
+                .into_dart(),
+            self.corner_pin_top_left_y_basis_points
+                .into_into_dart()
+                .into_dart(),
+            self.corner_pin_top_right_x_basis_points
+                .into_into_dart()
+                .into_dart(),
+            self.corner_pin_top_right_y_basis_points
+                .into_into_dart()
+                .into_dart(),
+            self.corner_pin_bottom_right_x_basis_points
+                .into_into_dart()
+                .into_dart(),
+            self.corner_pin_bottom_right_y_basis_points
+                .into_into_dart()
+                .into_dart(),
+            self.corner_pin_bottom_left_x_basis_points
+                .into_into_dart()
+                .into_dart(),
+            self.corner_pin_bottom_left_y_basis_points
+                .into_into_dart()
+                .into_dart(),
+            self.update_corner_pin.into_into_dart().into_dart(),
             self.curve_master.into_into_dart().into_dart(),
             self.curve_red.into_into_dart().into_dart(),
             self.curve_green.into_into_dart().into_dart(),
@@ -17517,6 +17563,16 @@ impl SseEncode for crate::api::views::ProjectTimelineVisualSettingsView {
         <u16>::sse_encode(self.key_smoothness_basis_points, serializer);
         <u16>::sse_encode(self.key_spill_basis_points, serializer);
         <bool>::sse_encode(self.update_chroma_key, serializer);
+        <bool>::sse_encode(self.corner_pin_present, serializer);
+        <i32>::sse_encode(self.corner_pin_top_left_x_basis_points, serializer);
+        <i32>::sse_encode(self.corner_pin_top_left_y_basis_points, serializer);
+        <i32>::sse_encode(self.corner_pin_top_right_x_basis_points, serializer);
+        <i32>::sse_encode(self.corner_pin_top_right_y_basis_points, serializer);
+        <i32>::sse_encode(self.corner_pin_bottom_right_x_basis_points, serializer);
+        <i32>::sse_encode(self.corner_pin_bottom_right_y_basis_points, serializer);
+        <i32>::sse_encode(self.corner_pin_bottom_left_x_basis_points, serializer);
+        <i32>::sse_encode(self.corner_pin_bottom_left_y_basis_points, serializer);
+        <bool>::sse_encode(self.update_corner_pin, serializer);
         <String>::sse_encode(self.curve_master, serializer);
         <String>::sse_encode(self.curve_red, serializer);
         <String>::sse_encode(self.curve_green, serializer);

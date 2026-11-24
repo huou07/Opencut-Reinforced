@@ -263,6 +263,9 @@ const Map<ShortcutActivator, Intent> _editingShortcuts = {
   SingleActivator(LogicalKeyboardKey.keyG): ToggleGuidesIntent(),
   // `M` already adds a marker, so placing the mask takes the modified form.
   SingleActivator(LogicalKeyboardKey.keyM, shift: true): MaskEditingIntent(),
+  // `P` is unclaimed, and the pin is the one overlay whose letter is its own
+  // name. It stays an editing verb, so typing a title still types a `P`.
+  SingleActivator(LogicalKeyboardKey.keyP): CornerPinEditingIntent(),
   // `?` is Shift+/ on every desktop layout: the logical key stays slash and
   // the character is what turns into `?`, so the binding is slash plus shift —
   // binding `question` would never fire on a real keyboard. The command form is
@@ -1145,6 +1148,14 @@ class _AppShellState extends State<AppShell> {
                 onInvoke: (_) {
                   if (editor && !_textInputFocused) {
                     _editorKey.currentState?.toggleMaskEditing();
+                  }
+                  return null;
+                },
+              ),
+              CornerPinEditingIntent: CallbackAction<CornerPinEditingIntent>(
+                onInvoke: (_) {
+                  if (editor && !_textInputFocused) {
+                    _editorKey.currentState?.togglePinEditing();
                   }
                   return null;
                 },

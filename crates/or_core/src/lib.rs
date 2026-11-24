@@ -182,7 +182,7 @@ pub use subtitle_io::{
 pub use time::{RationalRate, RationalTime, TimeError, TimeRange};
 pub use timeline::{
     AudioBus, AudioBusStages, AudioSettings, BlendMode, BusId, ChorusSettings, ChromaKey,
-    ClipAnimation, ClipContent, ClipId, ClipSettings, CompressorSettings, Crop,
+    ClipAnimation, ClipContent, ClipId, ClipSettings, CompressorSettings, Corner, CornerPin, Crop,
     DEFAULT_TEXT_LINE_HEIGHT_PERMILLE, EchoSettings, EffectReference, EqSettings, FontIdentity,
     GLOW_THRESHOLD_BASIS_POINTS, Keyframe, KeyframeEasing, KeyframeTrack, LinkId, LutReference,
     MAX_AUDIO_GAIN_MILLIDECIBELS, MAX_CLIP_EFFECTS, MAX_KEYFRAMES_PER_CHANNEL,

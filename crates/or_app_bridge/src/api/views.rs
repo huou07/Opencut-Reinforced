@@ -828,6 +828,22 @@ pub struct ProjectTimelineVisualSettingsView {
     pub key_smoothness_basis_points: u16,
     pub key_spill_basis_points: u16,
     pub update_chroma_key: bool,
+    /// Whether the clip's corners are pinned. The eight numbers below carry the
+    /// identity when there is no pin, so a reader that skipped this flag could
+    /// not tell "no pin" from "a pin exactly on the frame".
+    pub corner_pin_present: bool,
+    /// Where each corner goes, in basis points of the layer's own width and
+    /// height. The order is clockwise from the top left, which is the order the
+    /// four handles are drawn in.
+    pub corner_pin_top_left_x_basis_points: i32,
+    pub corner_pin_top_left_y_basis_points: i32,
+    pub corner_pin_top_right_x_basis_points: i32,
+    pub corner_pin_top_right_y_basis_points: i32,
+    pub corner_pin_bottom_right_x_basis_points: i32,
+    pub corner_pin_bottom_right_y_basis_points: i32,
+    pub corner_pin_bottom_left_x_basis_points: i32,
+    pub corner_pin_bottom_left_y_basis_points: i32,
+    pub update_corner_pin: bool,
     /// Tone curves as `input:output` pairs per curve. A string rather than a
     /// list of structs because the form a person types and a script emits is the
     /// same form, and the panel shows it back verbatim.

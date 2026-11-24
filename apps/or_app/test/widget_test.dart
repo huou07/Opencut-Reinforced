@@ -4164,6 +4164,174 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a corner typed into the inspector is a pin the file keeps', (
+    tester,
+  ) async {
+    // The row claims the GUI exposes the pin, so this lane drives the GUI: it
+    // turns the pin on with the chip a person clicks, types two corners, applies,
+    // and reads what was sent. Reading the source would not have caught the
+    // near-miss this is written against — a section that renders eight fields
+    // but never sets `updateCornerPin`, so the numbers never leave the panel.
+    _setViewport(tester, const Size(1280, 800));
+    final clip = ProjectTimelineClip(
+      clipId: 'pin-clip',
+      mediaId: 'pin-media',
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'pin-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'pin-track': [clip],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/pin.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Pin');
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-pin-clip')));
+    await tester.pumpAndSettle();
+
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+
+    // A clip that has no pin offers the chip and nothing else: eight fields that
+    // describe a pin the file does not carry would edit a shape nobody can see.
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-corner-pin-enable'),
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('inspector-corner-pin-enable')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('inspector-visual-corner_pin_top_left_x')),
+      findsNothing,
+      reason: 'no pin, no corner fields',
+    );
+    await tester.tap(find.byKey(const ValueKey('inspector-corner-pin-enable')));
+    await tester.pumpAndSettle();
+
+    // Enabling seeds the fields with the frame's own corners, so a person starts
+    // from the picture they are looking at rather than from eight zeros.
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-visual-corner_pin_top_left_x'),
+    );
+    expect(
+      tester
+          .widget<TextField>(
+            find.byKey(
+              const ValueKey('inspector-visual-corner_pin_top_left_x'),
+            ),
+          )
+          .controller!
+          .text,
+      '0',
+      reason: 'the top-left corner of the frame is at 0 %',
+    );
+    expect(
+      tester
+          .widget<TextField>(
+            find.byKey(
+              const ValueKey('inspector-visual-corner_pin_bottom_right_y'),
+            ),
+          )
+          .controller!
+          .text,
+      '100',
+      reason: 'the bottom-right corner of the frame is at 100 %',
+    );
+
+    // Two corners dragged in by hand, the way a person would trace a surface.
+    await tester.enterText(
+      find.byKey(const ValueKey('inspector-visual-corner_pin_top_left_x')),
+      '25',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('inspector-visual-corner_pin_top_right_x')),
+      '75',
+    );
+    await tester.pumpAndSettle();
+
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-visual-apply'),
+    );
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-apply')));
+    await tester.pumpAndSettle();
+
+    final written = gateway.lastVisualSettings;
+    expect(
+      written?.updateCornerPin,
+      isTrue,
+      reason: 'a panel that draws a pin must state that it is writing one',
+    );
+    expect(
+      written?.cornerPin,
+      isNotNull,
+      reason: 'the pin must reach the file',
+    );
+    expect(written?.cornerPin?.topLeft.xBasisPoints, 2500);
+    expect(
+      written?.cornerPin?.topLeft.yBasisPoints,
+      0,
+      reason: 'only X was typed, so Y stays where the frame put it',
+    );
+    expect(written?.cornerPin?.topRight.xBasisPoints, 7500);
+    expect(
+      written?.cornerPin?.isValid,
+      isTrue,
+      reason: 'a pin that narrows the top edge is still a quad',
+    );
+
+    // And the same chip turns it off again, which is the only way a person can
+    // go back to the frame as shot without typing four pairs of numbers.
+    // The list is walked from its top rather than from wherever the last scroll
+    // left it: a write rebuilds the panel and the position resets, so a step
+    // relative to the old offset would search a place the row is no longer
+    // near. Walking down from zero finds any row that exists at all.
+    tester.state<ScrollableState>(scrollable).position.jumpTo(0);
+    await tester.pumpAndSettle();
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-corner-pin-none'),
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('inspector-corner-pin-none')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('inspector-corner-pin-none')));
+    await tester.pumpAndSettle();
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-visual-apply'),
+    );
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-apply')));
+    await tester.pumpAndSettle();
+    expect(
+      gateway.lastVisualSettings?.cornerPin,
+      isNull,
+      reason: 'clearing the pin writes no corners at all',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('saving a transition names the cut it came from', (tester) async {
     _setViewport(tester, const Size(1280, 800));
     final clip = ProjectTimelineClip(

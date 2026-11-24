@@ -7,8 +7,8 @@
 //! frame bytes remain outside the Flutter boundary.
 
 use or_core::{
-    BlendMode, ChromaKey, ColourWheels, Crop, EffectReference, Lut, Mask, Opacity, ToneCurves,
-    Transform, TransitionArrival, TransitionKind,
+    BlendMode, ChromaKey, ColourWheels, CornerPin, Crop, EffectReference, Lut, Mask, Opacity,
+    ToneCurves, Transform, TransitionArrival, TransitionKind,
 };
 use or_runtime::{
     FrameAccess, FrameColorInfo, FrameDescriptor, FrameMemoryDomain, FramePixelFormat, FrameTiming,
@@ -523,6 +523,11 @@ struct LayerSettings {
     key_chroma: vec4<f32>,
     /// Spill amount in `.x`; the rest is reserved.
     key_params: vec4<f32>,
+    /// The pin's homography on one axis, `[a, b, c, g]`, where the mapped
+    /// coordinate is `(a·u + b·v + c) / (g·u + h·v + 1)`.
+    pin_x: vec4<f32>,
+    /// The same on the other axis, `[d, e, f, h]`.
+    pin_y: vec4<f32>,
 }
 
 
@@ -626,7 +631,18 @@ fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
         vec2<f32>(1.0, 1.0),
         vec2<f32>(-1.0, 1.0),
     );
-    let point = corners[index];
+    let corner = corners[index];
+    let uv = vec2<f32>((corner.x + 1.0) * 0.5, (1.0 - corner.y) * 0.5);
+    // The pin moves the layer's own four corners, so it is applied here at the
+    // start of the chain: position, scale, rotation and anchor then act on the
+    // warped quad rather than on the rectangle it began as. The identity
+    // homography divides by one and lands exactly back on `corner`.
+    let pin_denominator = settings.pin_x.w * uv.x + settings.pin_y.w * uv.y + 1.0;
+    let pinned_uv = vec2<f32>(
+        (settings.pin_x.x * uv.x + settings.pin_x.y * uv.y + settings.pin_x.z) / pin_denominator,
+        (settings.pin_y.x * uv.x + settings.pin_y.y * uv.y + settings.pin_y.z) / pin_denominator,
+    );
+    let point = vec2<f32>(pinned_uv.x * 2.0 - 1.0, 1.0 - pinned_uv.y * 2.0);
     let anchor = vec2<f32>(
         settings.rotation_anchor_aspect.y * 2.0 - 1.0,
         1.0 - settings.rotation_anchor_aspect.z * 2.0,
@@ -643,12 +659,24 @@ fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
         -sine * scaled.x + cosine * scaled.y,
     );
     var output: VertexOutput;
+    // The clip-space `w` carries the pin's own denominator, which is exactly the
+    // weight projective texture mapping needs: the rasteriser interpolates an
+    // attribute as `sum(t_i * a_i / w_i) / sum(t_i / w_i)`, and that quotient
+    // reproduces `a = (a·u + b·v + c) / (g·u + h·v + 1)` only when `w_i` is the
+    // denominator at that vertex. With `w = 1` the picture would be stretched
+    // linearly across two triangles and a steep pin would show a seam down the
+    // diagonal. The identity homography leaves the denominator at 1, so an
+    // unpinned layer takes exactly the arithmetic it took before. A denominator
+    // at or below zero has no finite preimage, so it is floored: the vertex then
+    // lands far outside the viewport and is clipped, which is what a pin folded
+    // inside out should do.
+    let weight = max(pin_denominator, 0.000001);
     output.position = vec4<f32>(
-        anchor + rotated / aspect_scale + settings.translation_scale.xy,
+        (anchor + rotated / aspect_scale + settings.translation_scale.xy) * weight,
         0.0,
-        1.0,
+        weight,
     );
-    output.uv = vec2<f32>((point.x + 1.0) * 0.5, (1.0 - point.y) * 0.5);
+    output.uv = uv;
     return output;
 }
 
@@ -758,6 +786,11 @@ struct LayerSettings {
     key_chroma: vec4<f32>,
     /// Spill amount in `.x`; the rest is reserved.
     key_params: vec4<f32>,
+    /// The pin's homography on one axis, `[a, b, c, g]`, where the mapped
+    /// coordinate is `(a·u + b·v + c) / (g·u + h·v + 1)`.
+    pin_x: vec4<f32>,
+    /// The same on the other axis, `[d, e, f, h]`.
+    pin_y: vec4<f32>,
 }
 
 
@@ -860,7 +893,18 @@ fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
         vec2<f32>(1.0, 1.0),
         vec2<f32>(-1.0, 1.0),
     );
-    let point = corners[index];
+    let corner = corners[index];
+    let uv = vec2<f32>((corner.x + 1.0) * 0.5, (1.0 - corner.y) * 0.5);
+    // The pin moves the layer's own four corners, so it is applied here at the
+    // start of the chain: position, scale, rotation and anchor then act on the
+    // warped quad rather than on the rectangle it began as. The identity
+    // homography divides by one and lands exactly back on `corner`.
+    let pin_denominator = settings.pin_x.w * uv.x + settings.pin_y.w * uv.y + 1.0;
+    let pinned_uv = vec2<f32>(
+        (settings.pin_x.x * uv.x + settings.pin_x.y * uv.y + settings.pin_x.z) / pin_denominator,
+        (settings.pin_y.x * uv.x + settings.pin_y.y * uv.y + settings.pin_y.z) / pin_denominator,
+    );
+    let point = vec2<f32>(pinned_uv.x * 2.0 - 1.0, 1.0 - pinned_uv.y * 2.0);
     let anchor = vec2<f32>(
         settings.rotation_anchor_aspect.y * 2.0 - 1.0,
         1.0 - settings.rotation_anchor_aspect.z * 2.0,
@@ -877,12 +921,24 @@ fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
         -sine * scaled.x + cosine * scaled.y,
     );
     var output: VertexOutput;
+    // The clip-space `w` carries the pin's own denominator, which is exactly the
+    // weight projective texture mapping needs: the rasteriser interpolates an
+    // attribute as `sum(t_i * a_i / w_i) / sum(t_i / w_i)`, and that quotient
+    // reproduces `a = (a·u + b·v + c) / (g·u + h·v + 1)` only when `w_i` is the
+    // denominator at that vertex. With `w = 1` the picture would be stretched
+    // linearly across two triangles and a steep pin would show a seam down the
+    // diagonal. The identity homography leaves the denominator at 1, so an
+    // unpinned layer takes exactly the arithmetic it took before. A denominator
+    // at or below zero has no finite preimage, so it is floored: the vertex then
+    // lands far outside the viewport and is clipped, which is what a pin folded
+    // inside out should do.
+    let weight = max(pin_denominator, 0.000001);
     output.position = vec4<f32>(
-        anchor + rotated / aspect_scale + settings.translation_scale.xy,
+        (anchor + rotated / aspect_scale + settings.translation_scale.xy) * weight,
         0.0,
-        1.0,
+        weight,
     );
-    output.uv = vec2<f32>((point.x + 1.0) * 0.5, (1.0 - point.y) * 0.5);
+    output.uv = uv;
     return output;
 }
 
@@ -1053,6 +1109,11 @@ struct LayerSettings {
     key_chroma: vec4<f32>,
     /// Spill amount in `.x`; the rest is reserved.
     key_params: vec4<f32>,
+    /// The pin's homography on one axis, `[a, b, c, g]`, where the mapped
+    /// coordinate is `(a·u + b·v + c) / (g·u + h·v + 1)`.
+    pin_x: vec4<f32>,
+    /// The same on the other axis, `[d, e, f, h]`.
+    pin_y: vec4<f32>,
 }
 
 
@@ -1154,7 +1215,18 @@ fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
         vec2<f32>(1.0, 1.0),
         vec2<f32>(-1.0, 1.0),
     );
-    let point = corners[index];
+    let corner = corners[index];
+    let uv = vec2<f32>((corner.x + 1.0) * 0.5, (1.0 - corner.y) * 0.5);
+    // The pin moves the layer's own four corners, so it is applied here at the
+    // start of the chain: position, scale, rotation and anchor then act on the
+    // warped quad rather than on the rectangle it began as. The identity
+    // homography divides by one and lands exactly back on `corner`.
+    let pin_denominator = settings.pin_x.w * uv.x + settings.pin_y.w * uv.y + 1.0;
+    let pinned_uv = vec2<f32>(
+        (settings.pin_x.x * uv.x + settings.pin_x.y * uv.y + settings.pin_x.z) / pin_denominator,
+        (settings.pin_y.x * uv.x + settings.pin_y.y * uv.y + settings.pin_y.z) / pin_denominator,
+    );
+    let point = vec2<f32>(pinned_uv.x * 2.0 - 1.0, 1.0 - pinned_uv.y * 2.0);
     let anchor = vec2<f32>(
         settings.rotation_anchor_aspect.y * 2.0 - 1.0,
         1.0 - settings.rotation_anchor_aspect.z * 2.0,
@@ -1171,12 +1243,24 @@ fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
         -sine * scaled.x + cosine * scaled.y,
     );
     var output: VertexOutput;
+    // The clip-space `w` carries the pin's own denominator, which is exactly the
+    // weight projective texture mapping needs: the rasteriser interpolates an
+    // attribute as `sum(t_i * a_i / w_i) / sum(t_i / w_i)`, and that quotient
+    // reproduces `a = (a·u + b·v + c) / (g·u + h·v + 1)` only when `w_i` is the
+    // denominator at that vertex. With `w = 1` the picture would be stretched
+    // linearly across two triangles and a steep pin would show a seam down the
+    // diagonal. The identity homography leaves the denominator at 1, so an
+    // unpinned layer takes exactly the arithmetic it took before. A denominator
+    // at or below zero has no finite preimage, so it is floored: the vertex then
+    // lands far outside the viewport and is clipped, which is what a pin folded
+    // inside out should do.
+    let weight = max(pin_denominator, 0.000001);
     output.position = vec4<f32>(
-        anchor + rotated / aspect_scale + settings.translation_scale.xy,
+        (anchor + rotated / aspect_scale + settings.translation_scale.xy) * weight,
         0.0,
-        1.0,
+        weight,
     );
-    output.uv = vec2<f32>((point.x + 1.0) * 0.5, (1.0 - point.y) * 0.5);
+    output.uv = uv;
     return output;
 }
 
@@ -2721,6 +2805,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             BlendMode::Normal,
             None,
             None,
+            None,
             size,
         );
         let buffer = self
@@ -3531,6 +3616,7 @@ pub struct Nv12VideoLayer<'a> {
     opacity: Opacity,
     mask: Option<Mask>,
     chroma_key: Option<ChromaKey>,
+    corner_pin: Option<CornerPin>,
 }
 
 impl<'a> Nv12VideoLayer<'a> {
@@ -3550,6 +3636,7 @@ impl<'a> Nv12VideoLayer<'a> {
             opacity: Opacity::OPAQUE,
             mask: None,
             chroma_key: None,
+            corner_pin: None,
         };
         layer.validate()?;
         Ok(layer)
@@ -3566,6 +3653,14 @@ impl<'a> Nv12VideoLayer<'a> {
     #[must_use]
     pub const fn with_chroma_key(mut self, key: Option<ChromaKey>) -> Self {
         self.chroma_key = key;
+        self
+    }
+
+    /// Warps this layer's four corners, so a flat source can sit on a surface
+    /// that is not parallel to the camera.
+    #[must_use]
+    pub const fn with_corner_pin(mut self, pin: Option<CornerPin>) -> Self {
+        self.corner_pin = pin;
         self
     }
 
@@ -3669,7 +3764,7 @@ impl CompositorLayer<'_> {
         }
     }
 
-    fn settings_uniform(self, size: RenderSize) -> [u8; 128] {
+    fn settings_uniform(self, size: RenderSize) -> [u8; LAYER_SETTINGS_BYTES] {
         match self {
             // Never drawn: `composite_layers` splits the stack at an adjustment
             // layer and grades the backdrop between the segments, so the draw
@@ -3681,6 +3776,7 @@ impl CompositorLayer<'_> {
                 BlendMode::Normal,
                 None,
                 None,
+                None,
                 size,
             ),
             Self::Rgba(layer) => layer_settings_uniform(
@@ -3690,6 +3786,7 @@ impl CompositorLayer<'_> {
                 layer.blend,
                 layer.mask,
                 layer.chroma_key,
+                layer.corner_pin,
                 size,
             ),
             // NV12 layers never blend: they are video sources composited with
@@ -3702,6 +3799,7 @@ impl CompositorLayer<'_> {
                 BlendMode::Normal,
                 layer.mask,
                 layer.chroma_key,
+                layer.corner_pin,
                 size,
             ),
         }
@@ -3841,6 +3939,8 @@ pub struct RgbaVideoLayer<'a> {
     mask: Option<Mask>,
     /// A colour in this layer that becomes transparent, or `None`.
     chroma_key: Option<ChromaKey>,
+    /// Where this layer's four corners go, or `None` for the frame as shot.
+    corner_pin: Option<CornerPin>,
     /// Identifies pixels the caller already knows are unchanged since the last
     /// frame, so the compositor can skip re-uploading them (a static title, for
     /// example, is 8 MB of RGBA at 1080p that would otherwise cross the bus
@@ -5823,6 +5923,7 @@ impl<'a> RgbaVideoLayer<'a> {
             blend: BlendMode::Normal,
             mask: None,
             chroma_key: None,
+            corner_pin: None,
             cache_key: None,
             scissor: None,
         };
@@ -5851,6 +5952,14 @@ impl<'a> RgbaVideoLayer<'a> {
     #[must_use]
     pub const fn with_chroma_key(mut self, key: Option<ChromaKey>) -> Self {
         self.chroma_key = key;
+        self
+    }
+
+    /// Warps this layer's four corners, so a flat source can sit on a surface
+    /// that is not parallel to the camera.
+    #[must_use]
+    pub const fn with_corner_pin(mut self, pin: Option<CornerPin>) -> Self {
+        self.corner_pin = pin;
         self
     }
 
@@ -6322,6 +6431,20 @@ fn write_average(destination: &mut [u8], offset: usize, sum: [u32; 4], count: u3
 /// `mask` is `None` for a layer with no mask, which is stored as shape code 0 so
 /// the shader returns full coverage instead of branching around a bind group it
 /// does not have.
+/// Bytes in one layer's settings uniform: eight vec4s of transform, crop,
+/// opacity, mask, key and pin data.
+///
+/// It grew from 128 to 160 when the corner pin landed. The alternative was a
+/// second bind group, which would have meant a second buffer, a second layout
+/// and a second bind-group constructor on both the packed and the NV12 path for
+/// eight floats — and the layouts here already say `min_binding_size: None`, so a
+/// larger buffer needs no descriptor change at all.
+const LAYER_SETTINGS_BYTES: usize = 160;
+
+/// Eight layer properties, packed. A parameter struct would move this list
+/// rather than shorten it: every caller has the values in hand, and two of the
+/// three call sites pass `None` for four of them.
+#[allow(clippy::too_many_arguments)]
 fn layer_settings_uniform(
     transform: Transform,
     crop: Crop,
@@ -6329,8 +6452,9 @@ fn layer_settings_uniform(
     blend: BlendMode,
     mask: Option<Mask>,
     key: Option<ChromaKey>,
+    pin: Option<CornerPin>,
     size: RenderSize,
-) -> [u8; 128] {
+) -> [u8; LAYER_SETTINGS_BYTES] {
     let angle = (transform.rotation_milli_degrees as f32 / 1_000.0).to_radians();
     let mask = mask.filter(|mask| !mask.is_identity());
     let mask_rect = mask.map_or([0.0, 0.0, 1.0, 1.0], |mask| {
@@ -6371,6 +6495,15 @@ fn layer_settings_uniform(
         0.0,
         0.0,
     ];
+    // The pin is an identity transform when absent, not a flag: the identity
+    // homography divides by one and leaves the point where it was, so the
+    // shader has one path and an unpinned layer costs it a few multiplies
+    // rather than a branch.
+    let pin = pin.filter(|pin| !pin.is_identity());
+    let homography = pin
+        .and_then(|pin| pin.homography())
+        .unwrap_or([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
+    let pin_rows = [homography[0], homography[1], homography[2], homography[6]];
     let values = [
         transform.x_milli_canvas as f32 / 500.0,
         -(transform.y_milli_canvas as f32) / 500.0,
@@ -6404,8 +6537,16 @@ fn layer_settings_uniform(
         key_params[1],
         key_params[2],
         key_params[3],
+        pin_rows[0],
+        pin_rows[1],
+        pin_rows[2],
+        pin_rows[3],
+        homography[3],
+        homography[4],
+        homography[5],
+        homography[7],
     ];
-    let mut bytes = [0; 128];
+    let mut bytes = [0; LAYER_SETTINGS_BYTES];
     for (index, value) in values.into_iter().enumerate() {
         let offset = index * 4;
         bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
@@ -6618,6 +6759,77 @@ mod tests {
 
     fn render_size(width: u32, height: u32) -> RenderSize {
         RenderSize::new(width, height).unwrap()
+    }
+
+    /// The pin travels in the last two vec4s of the layer uniform, so the
+    /// packing is checked against the shader's own reading of it rather than
+    /// against the writer's intention.
+    #[test]
+    fn the_pin_travels_in_the_two_trailing_rows_of_the_layer_uniform() {
+        let size = render_size(1_920, 1_080);
+        let pin = or_core::CornerPin {
+            top_left: or_core::Corner::new(1_500, 1_200),
+            top_right: or_core::Corner::new(8_500, 1_200),
+            ..or_core::CornerPin::IDENTITY
+        };
+        let homography = pin.homography().expect("the corners form a quad");
+        let uniform = layer_settings_uniform(
+            Transform::IDENTITY,
+            Crop::NONE,
+            Opacity::OPAQUE,
+            BlendMode::Normal,
+            None,
+            None,
+            Some(pin),
+            size,
+        );
+        let row = |index: usize| {
+            let offset = index * 16;
+            let mut values = [0.0_f32; 4];
+            for (slot, value) in values.iter_mut().enumerate() {
+                let at = offset + slot * 4;
+                *value = f32::from_le_bytes(uniform[at..at + 4].try_into().expect("four bytes"));
+            }
+            values
+        };
+        assert_eq!(uniform.len(), LAYER_SETTINGS_BYTES);
+        // `pin_x` is `[a, b, c, g]`, `pin_y` is `[d, e, f, h]`, in that order.
+        assert_eq!(
+            row(8),
+            [homography[0], homography[1], homography[2], homography[6]]
+        );
+        assert_eq!(
+            row(9),
+            [homography[3], homography[4], homography[5], homography[7]]
+        );
+    }
+
+    /// A layer with no pin writes the identity homography, which is the only
+    /// thing that lets the shader keep one path for both cases.
+    #[test]
+    fn a_layer_without_a_pin_carries_the_identity_homography() {
+        let size = render_size(640, 360);
+        let uniform = layer_settings_uniform(
+            Transform::IDENTITY,
+            Crop::NONE,
+            Opacity::OPAQUE,
+            BlendMode::Normal,
+            None,
+            None,
+            Some(or_core::CornerPin::IDENTITY),
+            size,
+        );
+        let row = |index: usize| {
+            let offset = index * 16;
+            let mut values = [0.0_f32; 4];
+            for (slot, value) in values.iter_mut().enumerate() {
+                let at = offset + slot * 4;
+                *value = f32::from_le_bytes(uniform[at..at + 4].try_into().expect("four bytes"));
+            }
+            values
+        };
+        assert_eq!(row(8), [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(row(9), [0.0, 1.0, 0.0, 0.0]);
     }
 
     #[test]

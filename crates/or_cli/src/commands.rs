@@ -4406,6 +4406,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--mask-rotation",
                     "--mask-feather",
                     "--mask-inverted",
+                    "--corner-pin",
                     "--key-color",
                     "--key-similarity",
                     "--key-smoothness",
@@ -4739,6 +4740,9 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             }
             if touches_mask {
                 visual.mask = Some(mask);
+            }
+            if let Some(value) = options.value("--corner-pin") {
+                visual.corner_pin = parse_corner_pin(value.to_str().unwrap_or_default(), json)?;
             }
             // The key colour is written as #RRGGBB or "none". Any of the three
             // tuning flags implies a key, so a person can widen a matte without
@@ -7466,6 +7470,84 @@ fn optional_u16(options: &Options, flag: &str, json: bool) -> Result<Option<u16>
 /// Spaces around the pairs are allowed because a shell will often add them.
 /// Parses a wheel as `blue_amber:green_magenta:luma`, each a percentage of full
 /// travel except the brightness, which is code levels.
+/// A corner pin as four corners, clockwise from the top left.
+///
+/// Each corner is `x:y` in percent of the layer's own width and height, so
+/// `0:0,100:0,100:100,0:100` is the frame as shot and
+/// `10:10,90:0,100:100,0:100` leans the top edge in. Percent rather than basis
+/// points because a person reading a pin off a monitor thinks in percent, and
+/// because the numbers are allowed outside the frame — a pin exists to put a
+/// corner where the picture is not.
+fn parse_corner_pin(raw: &str, json: bool) -> Result<Option<or_core::CornerPin>, CliError> {
+    let raw = raw.trim();
+    if raw == "none" || raw.is_empty() {
+        return Ok(None);
+    }
+    let corners: Vec<&str> = raw.split(',').map(str::trim).collect();
+    if corners.len() != 4 {
+        return Err(CliError::usage(
+            json,
+            "--corner-pin takes four corners, top left first, for example 10:10,90:0,100:100,0:100",
+        ));
+    }
+    let mut parsed = [or_core::Corner::new(0, 0); 4];
+    for (index, corner) in corners.iter().enumerate() {
+        let parts: Vec<&str> = corner.split(':').map(str::trim).collect();
+        if parts.len() != 2 {
+            return Err(CliError::usage(
+                json,
+                format!(
+                    "corner {} of --corner-pin must be x:y in percent",
+                    index + 1
+                ),
+            ));
+        }
+        let mut basis_points = [0_i32; 2];
+        for (axis, text) in parts.iter().enumerate() {
+            let percent = text.parse::<i32>().map_err(|_| {
+                CliError::usage(
+                    json,
+                    format!(
+                        "corner {} of --corner-pin must be a whole percent",
+                        index + 1
+                    ),
+                )
+            })?;
+            // Written as a multiplication so the rounding direction is the
+            // caller's, the same way a wheel's percentages are stored.
+            let value = percent.saturating_mul(100);
+            if value.abs() > or_core::CornerPin::MAX_BASIS_POINTS {
+                return Err(CliError::usage(
+                    json,
+                    format!(
+                        "corner {} of --corner-pin is outside ±{}% of the layer",
+                        index + 1,
+                        or_core::CornerPin::MAX_BASIS_POINTS / 100
+                    ),
+                ));
+            }
+            basis_points[axis] = value;
+        }
+        parsed[index] = or_core::Corner::new(basis_points[0], basis_points[1]);
+    }
+    let pin = or_core::CornerPin {
+        top_left: parsed[0],
+        top_right: parsed[1],
+        bottom_right: parsed[2],
+        bottom_left: parsed[3],
+    };
+    // Refused here rather than stored: a quad whose corners cross has no
+    // transform, and the project validator would reject the file on load, long
+    // after the command reported success.
+    if !pin.is_valid() {
+        return Err(CliError::usage(
+            json,
+            "--corner-pin corners must form a quad that does not cross or fold",
+        ));
+    }
+    Ok((!pin.is_identity()).then_some(pin))
+}
+
 fn parse_wheel(raw: &str, flag: &str, json: bool) -> Result<or_core::ColourWheel, CliError> {
     let parts: Vec<&str> = raw.split(':').map(str::trim).collect();
     if parts.len() != 3 {

@@ -4053,6 +4053,104 @@ fn headless_keyframes_merge_replace_and_clear() {
 
 /// The mask's placement is animated through the same verb as the transform, so
 /// an agent that can move a clip can also open a mask over it.
+/// A corner pin is four corners, and the CLI is the surface a script uses to set
+/// them. This lane drives the whole shape: write a pin, read it back off the
+/// file, refuse a quad that crosses, and clear it again.
+#[test]
+fn headless_corner_pins_are_written_refused_and_cleared() {
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    create_project(&path, "Corner pin");
+
+    let track_id = TrackId::generate();
+    let clip_id = ClipId::generate();
+    add_track(&path, "text", track_id);
+    insert_text_clip(&path, track_id, clip_id, "0/1", "2/1", "Pin");
+
+    let (value, _) = json_success(timeline_args(
+        &path,
+        &[
+            "set-clip-visual",
+            "--clip",
+            &clip_id.to_string(),
+            // Percent of the layer: the top edge pulled in and up, the bottom
+            // edge left on the frame.
+            "--corner-pin",
+            "10:10,90:0,100:100,0:100",
+        ],
+    ));
+    assert_eq!(value["clip_id"], clip_id.to_string());
+
+    let project = load_project_file(&path).unwrap();
+    let clip = project
+        .timeline()
+        .tracks()
+        .iter()
+        .find(|track| track.id() == track_id)
+        .unwrap()
+        .clips()
+        .iter()
+        .find(|clip| clip.id() == clip_id)
+        .unwrap();
+    let ClipSettings::Visual(visual) = clip.settings() else {
+        panic!("text clips carry visual settings");
+    };
+    let pin = visual.corner_pin.expect("the pin was written");
+    assert_eq!(pin.top_left, or_core::Corner::new(1_000, 1_000));
+    assert_eq!(pin.top_right, or_core::Corner::new(9_000, 0));
+    assert_eq!(pin.bottom_right, or_core::Corner::new(10_000, 10_000));
+    assert_eq!(pin.bottom_left, or_core::Corner::new(0, 10_000));
+    assert!(pin.is_valid());
+    assert!(
+        pin.homography().is_some(),
+        "a pin that validated must also solve"
+    );
+
+    // A quad whose corners cross has no transform. It is refused at the
+    // command, not stored and rejected by the validator on the next load.
+    assert_cli_error(
+        timeline_args(
+            &path,
+            &[
+                "set-clip-visual",
+                "--clip",
+                &clip_id.to_string(),
+                "--corner-pin",
+                "0:90,100:90,100:10,0:10",
+            ],
+        ),
+        2,
+        "corner",
+    );
+
+    // Clearing stores no pin at all rather than eight numbers that say "as shot".
+    json_success(timeline_args(
+        &path,
+        &[
+            "set-clip-visual",
+            "--clip",
+            &clip_id.to_string(),
+            "--corner-pin",
+            "none",
+        ],
+    ));
+    let project = load_project_file(&path).unwrap();
+    let clip = project
+        .timeline()
+        .tracks()
+        .iter()
+        .find(|track| track.id() == track_id)
+        .unwrap()
+        .clips()
+        .iter()
+        .find(|clip| clip.id() == clip_id)
+        .unwrap();
+    let ClipSettings::Visual(visual) = clip.settings() else {
+        panic!("text clips carry visual settings");
+    };
+    assert_eq!(visual.corner_pin, None, "clearing removes the pin");
+}
+
 #[test]
 fn headless_mask_channels_are_keyframed_and_cleared_by_name() {
     let directory = TestDirectory::new();

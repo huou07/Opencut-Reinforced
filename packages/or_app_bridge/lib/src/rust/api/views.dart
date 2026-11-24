@@ -2162,6 +2162,24 @@ class ProjectTimelineVisualSettingsView {
   final int keySpillBasisPoints;
   final bool updateChromaKey;
 
+  /// Whether the clip's corners are pinned. The eight numbers below carry the
+  /// identity when there is no pin, so a reader that skipped this flag could
+  /// not tell "no pin" from "a pin exactly on the frame".
+  final bool cornerPinPresent;
+
+  /// Where each corner goes, in basis points of the layer's own width and
+  /// height. The order is clockwise from the top left, which is the order the
+  /// four handles are drawn in.
+  final int cornerPinTopLeftXBasisPoints;
+  final int cornerPinTopLeftYBasisPoints;
+  final int cornerPinTopRightXBasisPoints;
+  final int cornerPinTopRightYBasisPoints;
+  final int cornerPinBottomRightXBasisPoints;
+  final int cornerPinBottomRightYBasisPoints;
+  final int cornerPinBottomLeftXBasisPoints;
+  final int cornerPinBottomLeftYBasisPoints;
+  final bool updateCornerPin;
+
   /// Tone curves as `input:output` pairs per curve. A string rather than a
   /// list of structs because the form a person types and a script emits is the
   /// same form, and the panel shows it back verbatim.
@@ -2345,6 +2363,16 @@ class ProjectTimelineVisualSettingsView {
     required this.keySmoothnessBasisPoints,
     required this.keySpillBasisPoints,
     required this.updateChromaKey,
+    required this.cornerPinPresent,
+    required this.cornerPinTopLeftXBasisPoints,
+    required this.cornerPinTopLeftYBasisPoints,
+    required this.cornerPinTopRightXBasisPoints,
+    required this.cornerPinTopRightYBasisPoints,
+    required this.cornerPinBottomRightXBasisPoints,
+    required this.cornerPinBottomRightYBasisPoints,
+    required this.cornerPinBottomLeftXBasisPoints,
+    required this.cornerPinBottomLeftYBasisPoints,
+    required this.updateCornerPin,
     required this.curveMaster,
     required this.curveRed,
     required this.curveGreen,
@@ -2459,6 +2487,16 @@ class ProjectTimelineVisualSettingsView {
       keySmoothnessBasisPoints.hashCode ^
       keySpillBasisPoints.hashCode ^
       updateChromaKey.hashCode ^
+      cornerPinPresent.hashCode ^
+      cornerPinTopLeftXBasisPoints.hashCode ^
+      cornerPinTopLeftYBasisPoints.hashCode ^
+      cornerPinTopRightXBasisPoints.hashCode ^
+      cornerPinTopRightYBasisPoints.hashCode ^
+      cornerPinBottomRightXBasisPoints.hashCode ^
+      cornerPinBottomRightYBasisPoints.hashCode ^
+      cornerPinBottomLeftXBasisPoints.hashCode ^
+      cornerPinBottomLeftYBasisPoints.hashCode ^
+      updateCornerPin.hashCode ^
       curveMaster.hashCode ^
       curveRed.hashCode ^
       curveGreen.hashCode ^
@@ -2575,6 +2613,22 @@ class ProjectTimelineVisualSettingsView {
           keySmoothnessBasisPoints == other.keySmoothnessBasisPoints &&
           keySpillBasisPoints == other.keySpillBasisPoints &&
           updateChromaKey == other.updateChromaKey &&
+          cornerPinPresent == other.cornerPinPresent &&
+          cornerPinTopLeftXBasisPoints == other.cornerPinTopLeftXBasisPoints &&
+          cornerPinTopLeftYBasisPoints == other.cornerPinTopLeftYBasisPoints &&
+          cornerPinTopRightXBasisPoints ==
+              other.cornerPinTopRightXBasisPoints &&
+          cornerPinTopRightYBasisPoints ==
+              other.cornerPinTopRightYBasisPoints &&
+          cornerPinBottomRightXBasisPoints ==
+              other.cornerPinBottomRightXBasisPoints &&
+          cornerPinBottomRightYBasisPoints ==
+              other.cornerPinBottomRightYBasisPoints &&
+          cornerPinBottomLeftXBasisPoints ==
+              other.cornerPinBottomLeftXBasisPoints &&
+          cornerPinBottomLeftYBasisPoints ==
+              other.cornerPinBottomLeftYBasisPoints &&
+          updateCornerPin == other.updateCornerPin &&
           curveMaster == other.curveMaster &&
           curveRed == other.curveRed &&
           curveGreen == other.curveGreen &&

@@ -175,6 +175,39 @@ CLI without a second code path.
   `mask_centre_x`, `mask_centre_y`, `mask_width`, `mask_height` and
   `mask_rotation` on the CLI's `--channel`, which is the wire name every other
   caller uses.
+- **R3b.4** A clip's **corners** are four independent points, carried as
+  `VisualSettings::corner_pin: Option<CornerPin>` — `top_left`, `top_right`,
+  `bottom_right` and `bottom_left`, each an `(x, y)` in basis points of the
+  layer's own width and height, and each allowed to sit anywhere within ten
+  layer widths of the layer. The four are solved on the CPU into a homography
+  that maps the clip's own `(0..1, 0..1)` square onto that quad, and the
+  compositor applies it before the layer's transform, so a pin and a mask on one
+  clip agree about which space they describe. This is not a transform: a
+  transform moves a rectangle and leaves it a rectangle, and the whole point of
+  a pin is that the four corners need not form one — it is how a flat picture
+  sits on a screen that leans away from the camera. A pin whose corners fold or
+  collapse has no projective transform to solve, so it is refused rather than
+  stored: by the clip validator on load, by the bridge when written
+  (`INVALID_CORNER_PIN`), by the viewer overlay (which stops publishing before
+  the quad becomes invalid) and by the CLI. A pin that lands exactly on the
+  frame is the identity and is stored as absent, so a file does not carry eight
+  numbers that say "the frame as shot" in long form. An adjustment layer refuses
+  a pin: it has no picture to warp. A pinned layer composites through the
+  compositor — the shortcuts that hand back a source frame untouched refuse it,
+  because a pinned layer is not a rectangle and the direct path returns the
+  decoded frame.
+- **R3b.5** The pin is reachable from the picture as well as from the inspector.
+  The viewer draws the quad where the compositor will put it, over the clip's
+  transformed box, and each corner has its own handle — dragging one moves only
+  that corner, dragging the interior moves all four together. A corner outside
+  the frame has its handle clamped inside the viewer so it stays reachable, and
+  for that reason a corner drag is measured from where the corner already was
+  rather than set to the pointer's absolute position: the two differ by exactly
+  how far the handle was clamped, and the absolute form would snap the corner
+  by that distance. One gesture is one command, every write states
+  `updateCornerPin`, and a drag that never moved commits nothing. Placing the
+  corners is a MODE, not a preference: it is cleared when the selection changes
+  and refused rather than armed and inert when the selected clip has no pin.
 - **R3c** A clip may name a colour that becomes transparent: `ChromaKey { red,
   green, blue, similarity_basis_points, smoothness_basis_points,
   spill_basis_points }`, carried as `VisualSettings::chroma_key`. The matte is
@@ -788,6 +821,27 @@ CLI without a second code path.
   commits nothing, so selecting a clip cannot become an undo entry; a disabled
   overlay ignores the pointer. `apps/or_app/test/viewer_mask_overlay_test.dart`
   names the geometry, the write and four gestures.
+- **AC17c** The pin that is drawn is the pin that is composited: `homography()`
+  carries each of the four corners onto its own point, so the quad the viewer
+  outlines and the quadrilateral the vertex stage warps are the same four
+  points; the identity pin is byte-for-byte the identity matrix and an unpinned
+  layer takes exactly the arithmetic it took before, so adding the primitive
+  costs a `Normal`, unpinned layer nothing. A drag on one corner moves that
+  corner and no other; a drag on the interior moves all four by the same delta;
+  a drag that would fold the quad commits nothing; a drag that never moved
+  commits nothing; a disabled overlay ignores the pointer; a clip with no pin
+  draws nothing at all.
+  `apps/or_app/test/viewer_corner_pin_overlay_test.dart` names thirteen of
+  these, and `crates/or_render/tests/corner_pin.rs` names the render side.
+  The inspector's own path is driven too, because a section can render eight
+  fields and never set the flag that writes them:
+  `apps/or_app/test/widget_test.dart` "a corner typed into the inspector is a
+  pin the file keeps" clicks `inspector-corner-pin-enable`, checks the fields
+  seed from the frame (0 % and 100 %), types 25 and 75 into the two top X
+  fields, applies, and reads `updateCornerPin: true` with
+  `topLeft.xBasisPoints == 2500`, `topLeft.yBasisPoints == 0` and
+  `topRight.xBasisPoints == 7500` off what was sent; then
+  `inspector-corner-pin-none` clears it and the next Apply writes no corners.
 - **AC18** A masked layer never takes a path that returns the source frame
   untouched, and the identity mask does not cost the fast path.
 - **AC19** A chroma key removes its colour and keeps everything else: the keyed
@@ -1018,6 +1072,7 @@ CLI without a second code path.
 | AC17 | `crates/or_render/tests/masks.rs` (six lanes on real pixels: `::a_default_mask_hides_nothing`, `::a_rectangle_half_hides_the_other_half`, `::an_ellipse_is_round`, `::an_inverted_mask_cuts_a_hole`, `::a_feather_makes_the_edge_a_gradient`, `::a_rotated_rectangle_turns_its_edges`); `scripts/ui_scenarios/mask-shape.json` | integration + journey |
 | AC17b | `crates/or_core/src/timeline.rs::{a_mask_channel_moves_the_shape_the_clip_already_has, mask_channels_cannot_give_an_unmasked_clip_a_mask, an_inert_mask_animation_leaves_the_mask_untouched, mask_validation_refuses_a_centre_outside_the_layer_and_a_size_of_zero, a_sampled_mask_rotation_never_leaves_the_range_the_validator_accepts}`; `crates/or_app_bridge/src/preview.rs::{a_mask_channel_opens_the_shape_over_the_clip, a_moving_mask_counts_as_geometry_but_a_fade_does_not}`; `crates/or_cli/tests/semantic_cli.rs::headless_mask_channels_are_keyframed_and_cleared_by_name`; `apps/or_app/test/clip_animation_mask_channels_test.dart` (four lanes: a clip with no mask offers no mask channel, a masked clip offers all five, adding a keyframe seeds it from the mask on the clip, mask keyframes on disk are shown and removable) | unit, cli, widget |
 | AC17b | `apps/or_app/test/viewer_mask_overlay_test.dart`: the `maskMap` group (identity maps layer space onto the frame; a 500/1000 clip maps (0,0) to (160,90); v runs down so a mask near the top stays near the top; `unmap` inverts `point` under a scaled, moved and rotated clip), the `maskShapeUv` group (a full-layer mask covers 0..1, a half-width one spans half, a quarter turn swaps the long axis, a layer rotation turns the corners with the picture), the `withMask` group (writes the mask and states `updateMask`, and keeps the blend, key, grade, curve and LUT), and the `ViewerMaskOverlay gestures` group (`a drag on the shape commits exactly once`, `the mask leaves the transform overlay alone`, `a corner handle resizes instead of moving`, `a click with no movement commits nothing`, `a disabled overlay ignores the pointer`); `apps/or_app/test/viewer_transform_overlay_test.dart::a click with no movement commits nothing` holds the same rule on the transform box | widget |
+| AC17c | `crates/or_core/src/timeline.rs::{the_identity_pin_changes_nothing_and_a_trapezoid_does, a_homography_carries_each_corner_onto_its_own_point, a_pin_with_a_collapsed_corner_is_refused_rather_than_drawn, a_stored_pin_is_validated_with_the_clip_that_carries_it}`; `crates/or_render/tests/corner_pin.rs::{an_identity_pin_leaves_the_picture_where_it_was, a_trapezoid_narrows_the_far_edge_and_keeps_the_near_one, one_moved_corner_slants_the_edge_it_belongs_to, a_pin_that_cannot_be_solved_falls_back_to_the_unpinned_picture}`; `crates/or_render/src/lib.rs::{the_pin_travels_in_the_two_trailing_rows_of_the_layer_uniform, a_layer_without_a_pin_carries_the_identity_homography}`; `crates/or_app_bridge/src/api/project_clip_settings.rs::{a_pin_makes_the_round_trip_through_the_view_the_panel_reads, a_folded_pin_is_refused_when_it_is_written, a_pin_that_lands_on_the_frame_is_stored_as_no_pin, an_adjustment_layer_refuses_a_pin_it_could_not_use}`, `crates/or_app_bridge/src/preview.rs::a_pinned_layer_never_takes_the_direct_path`; `crates/or_cli/tests/semantic_cli.rs::headless_corner_pins_are_written_refused_and_cleared`; `apps/or_app/test/viewer_corner_pin_overlay_test.dart` (thirteen lanes: the identity's corners, a pin outside the layer, a bowtie refused, three collinear corners refused, `withCorner`, the four handles drawn, one corner dragged alone, the interior moving all four, a folded drag committing nothing, a click committing nothing, a disabled overlay, a clip with no pin, and `withCornerPin` leaving the mask/key/grade/curve/blend alone); `apps/or_app/test/widget_test.dart::a corner typed into the inspector is a pin the file keeps` (the inspector's own path: enable, seed from the frame, type two corners, apply, read `updateCornerPin: true` and the two typed values, then clear and apply again) | unit, gpu, cli, widget |
 | AC18 | `crates/or_app_bridge/src/preview.rs::a_masked_layer_never_takes_the_direct_path` | unit |
 | AC13 | `crates/or_app_bridge/src/preview.rs::a_reversed_video_clip_drops_its_own_soundtrack_from_the_program` (a clip with sound loses it when reversed and gets it back when played forwards), `::a_reversed_audio_clip_is_silent`, `::undoing_a_reverse_restores_the_soundtrack`; `apps/or_app/test/widget_test.dart::reversing a clip with sound asks before it silences it` (dialog present, `reversedCalls` still 0 before it, cancel leaves the switch off), `::a clip with no sound reverses without asking`; `scripts/ui_scenarios/reverse-audio.json` | unit + widget + journey |
 
