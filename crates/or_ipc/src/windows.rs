@@ -138,13 +138,30 @@ pub(crate) struct PipeHandle {
     raw: HANDLE,
 }
 
-// Windows kernel handles are process-wide and have no thread affinity. This
-// wrapper uniquely owns the handle, so moving it to the server worker is safe.
+// SAFETY: Windows kernel handles are process-wide and have no thread affinity.
+// This wrapper uniquely owns the handle, so moving it to the server worker is
+// safe: no other value can close it, and no thread-only API is captured.
 unsafe impl Send for PipeHandle {}
 
 impl PipeHandle {
     fn new(raw: HANDLE) -> Self {
         Self { raw }
+    }
+
+    /// Drops the peer of a connected instance and leaves the handle usable for
+    /// the next connection.
+    ///
+    /// The accept loop takes this path when every worker slot is busy: the Unix
+    /// loop answers such a caller by closing its socket, and reusing the
+    /// instance is the named-pipe equivalent, so neither host queues work it
+    /// refuses to run.
+    fn disconnect_and_reuse(&mut self) {
+        // SAFETY: `raw` is a live server-pipe handle this value created and
+        // owns; disconnecting it does not close it, so `Drop` still closes
+        // exactly one handle. The invalid-value case is refused like `Drop`'s.
+        unsafe {
+            DisconnectNamedPipe(self.raw);
+        }
     }
 
     fn into_stream(mut self) -> PipeStream {
@@ -182,8 +199,9 @@ pub(crate) struct PipeStream {
     read_timeout: Option<Duration>,
 }
 
-// The handle is uniquely owned and Windows kernel handles have no thread
-// affinity, so a connected pipe instance can move to its handler thread.
+// SAFETY: the handle is uniquely owned and Windows kernel handles have no
+// thread affinity, so a connected pipe instance can move to its handler thread
+// without aliasing any other owner.
 unsafe impl Send for PipeStream {}
 
 impl PipeStream {
@@ -374,6 +392,12 @@ pub(crate) fn serve(
     handle_request: impl Fn(&mut PipeStream) -> Result<bool, IpcProtocolError> + Send + Sync + 'static,
 ) -> Result<(), IpcProtocolError> {
     let handle_request = Arc::new(handle_request);
+    // The same cap the Unix accept loop enforces. Without it a local process
+    // that connects in a loop grows one thread per connection until the host
+    // runs out, while the Unix host refuses past `MAX_CONCURRENT_CONNECTIONS`.
+    let connections = Arc::new(crate::server::ConnectionBudget::new(
+        crate::server::MAX_CONCURRENT_CONNECTIONS,
+    ));
     loop {
         if stopping.load(Ordering::SeqCst) {
             break;
@@ -386,6 +410,8 @@ pub(crate) fn serve(
             if stopping.load(Ordering::SeqCst) {
                 break;
             }
+            // SAFETY: reads the calling thread's last-error slot; no arguments.
+            // The connect above failed, so this is the code it left behind.
             return Err(IpcProtocolError::Io(io::Error::from_raw_os_error(
                 unsafe { GetLastError() } as i32,
             )));
@@ -394,6 +420,13 @@ pub(crate) fn serve(
             break;
         }
 
+        let Some(entered) = connections.try_enter() else {
+            // At the cap, hand the instance back and keep draining: a caller
+            // that retries gets its work served once a worker returns its
+            // permit, and no thread is started that the cap does not own.
+            pipe.disconnect_and_reuse();
+            continue;
+        };
         // Keep another instance ready before this request is dispatched so
         // consecutive CLI connections do not race the server's rebind.
         let next_pipe = next_server_pipe(pipe_name, stopping)?;
@@ -411,6 +444,7 @@ pub(crate) fn serve(
         // preview, queries or edits behind it; the project host state is still
         // serialised by its own mutex.
         std::thread::spawn(move || {
+            let _permit = entered;
             let shutdown = match handle_request(&mut stream) {
                 Ok(shutdown) => {
                     // SAFETY: `stream` owns a live connected pipe handle. Flushing

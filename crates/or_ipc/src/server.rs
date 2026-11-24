@@ -51,25 +51,25 @@ const HANDSHAKE_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 /// keeps a local process that opens sockets in a loop from turning into unbounded
 /// threads; work beyond it is dropped rather than queued, so a caller retries
 /// instead of waiting behind a flood.
-const MAX_CONCURRENT_CONNECTIONS: usize = 64;
+pub(crate) const MAX_CONCURRENT_CONNECTIONS: usize = 64;
 
 /// A counting semaphore for worker permits.
 ///
 /// Shared with the workers by `Arc` so a permit can outlive the accept loop's
 /// stack frame: the permit belongs to the thread it was issued to.
-struct ConnectionBudget {
+pub(crate) struct ConnectionBudget {
     live: std::sync::Mutex<usize>,
     limit: usize,
 }
 
 /// One held permit. Dropping it returns the permit, including on a panic in the
 /// worker, which is what keeps the cap from leaking slots.
-struct ConnectionPermit {
+pub(crate) struct ConnectionPermit {
     budget: Arc<ConnectionBudget>,
 }
 
 impl ConnectionBudget {
-    fn new(limit: usize) -> Self {
+    pub(crate) fn new(limit: usize) -> Self {
         Self {
             live: std::sync::Mutex::new(0),
             limit,
@@ -78,7 +78,7 @@ impl ConnectionBudget {
 
     /// A permit when there is room. A poisoned lock reports no room rather than
     /// panicking: refusing new work is the safe answer for a poisoned budget.
-    fn try_enter(self: &Arc<Self>) -> Option<ConnectionPermit> {
+    pub(crate) fn try_enter(self: &Arc<Self>) -> Option<ConnectionPermit> {
         let mut live = self.live.lock().ok()?;
         if *live >= self.limit {
             return None;
@@ -949,6 +949,37 @@ mod tests {
         let mut cursor = Cursor::new(io.output.as_slice());
         let payload = read_frame(&mut cursor).unwrap();
         serde_json::from_slice(&payload).unwrap()
+    }
+
+    #[test]
+    fn the_connection_budget_refuses_past_its_limit_and_returns_dropped_permits() {
+        // Both accept loops spend a permit per served connection, so the guard
+        // itself has to be proven: the cap must refuse, and a dropped permit
+        // must be reusable, or a busy host would leak its slots and stop
+        // answering after enough connections.
+        let budget = Arc::new(ConnectionBudget::new(2));
+        let first = budget.try_enter().expect("the first permit is inside");
+        let second = budget.try_enter().expect("the second permit is inside");
+        assert!(
+            budget.try_enter().is_none(),
+            "a third call must be refused at the cap"
+        );
+
+        drop(first);
+        let recycled = budget
+            .try_enter()
+            .expect("a dropped permit returns its slot");
+        drop(recycled);
+        drop(second);
+        assert!(
+            budget.try_enter().is_some(),
+            "the budget is fully available again once every permit is dropped"
+        );
+    }
+
+    #[test]
+    fn the_default_cap_is_the_value_both_accept_loops_document() {
+        assert_eq!(MAX_CONCURRENT_CONNECTIONS, 64);
     }
 
     #[test]
