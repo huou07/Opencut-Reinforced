@@ -905,6 +905,40 @@ class RustProjectGateway implements ProjectGateway {
   }
 
   @override
+  Future<ProjectClipTracking> trackTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required bool stabilise,
+    int strideFrames = 1,
+  }) async {
+    final view = await _host(session).trackTimelineClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      trackId: trackId,
+      clipId: clipId,
+      stabilise: stabilise,
+      strideFrames: strideFrames,
+    );
+    return ProjectClipTracking(
+      succeeded: view.succeeded,
+      errorCode: view.errorCode,
+      message: view.message,
+      keyframes: view.keyframes,
+      movedPixelsX: view.movedPixelsX,
+      movedPixelsY: view.movedPixelsY,
+      measuredFrames: view.measuredFrames,
+      sourceWidth: view.sourceWidth,
+      sourceHeight: view.sourceHeight,
+      workingFactor: view.workingFactor,
+      gaps: view.gaps,
+      steady: view.steady,
+    );
+  }
+
+  @override
   Future<ProjectActionResult> updateTimelineClipAnimation(
     ProjectSessionHandle session,
     ProjectReadModel current, {

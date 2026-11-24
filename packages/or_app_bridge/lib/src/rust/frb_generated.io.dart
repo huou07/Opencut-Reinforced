@@ -12,6 +12,7 @@ import 'api/motion_library.dart';
 import 'api/performance.dart';
 import 'api/project.dart';
 import 'api/project_animation.dart';
+import 'api/project_tracking.dart';
 import 'api/timeline.dart';
 import 'api/views.dart';
 import 'api/workspace.dart';
@@ -601,6 +602,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectClipAnimationView dco_decode_project_clip_animation_view(dynamic raw);
+
+  @protected
+  ProjectClipTrackingView dco_decode_project_clip_tracking_view(dynamic raw);
 
   @protected
   ProjectCompositionView dco_decode_project_composition_view(dynamic raw);
@@ -1541,6 +1545,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectClipAnimationView sse_decode_project_clip_animation_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectClipTrackingView sse_decode_project_clip_tracking_view(
     SseDeserializer deserializer,
   );
 
@@ -2706,6 +2715,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_clip_animation_view(
     ProjectClipAnimationView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_clip_tracking_view(
+    ProjectClipTrackingView self,
     SseSerializer serializer,
   );
 

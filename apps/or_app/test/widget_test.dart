@@ -11826,16 +11826,18 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: ClipAnimationPanel(
-            gateway: gateway,
-            session: session,
-            project: view,
-            trackId: 'track-1',
-            clipId: 'clip-1',
-            clipStart: ProjectRationalTime(BigInt.zero, 1),
-            clipDuration: ProjectRationalTime(BigInt.from(4), 1),
-            playhead: ProjectRationalTime(BigInt.from(3), 2),
-            staticSettings: ProjectTimelineVisualSettings.identity,
+          body: SingleChildScrollView(
+            child: ClipAnimationPanel(
+              gateway: gateway,
+              session: session,
+              project: view,
+              trackId: 'track-1',
+              clipId: 'clip-1',
+              clipStart: ProjectRationalTime(BigInt.zero, 1),
+              clipDuration: ProjectRationalTime(BigInt.from(4), 1),
+              playhead: ProjectRationalTime(BigInt.from(3), 2),
+              staticSettings: ProjectTimelineVisualSettings.identity,
+            ),
           ),
         ),
       ),
@@ -11870,15 +11872,17 @@ void main() {
     final session = _FakeSession('/tmp/or-animation.orproj', view);
     Widget panel(ProjectReadModel project) => MaterialApp(
       home: Scaffold(
-        body: ClipAnimationPanel(
-          gateway: gateway,
-          session: session,
-          project: project,
-          trackId: 'track-1',
-          clipId: 'clip-1',
-          clipStart: ProjectRationalTime(BigInt.zero, 1),
-          clipDuration: ProjectRationalTime(BigInt.from(4), 1),
-          playhead: ProjectRationalTime(BigInt.one, 1),
+        body: SingleChildScrollView(
+          child: ClipAnimationPanel(
+            gateway: gateway,
+            session: session,
+            project: project,
+            trackId: 'track-1',
+            clipId: 'clip-1',
+            clipStart: ProjectRationalTime(BigInt.zero, 1),
+            clipDuration: ProjectRationalTime(BigInt.from(4), 1),
+            playhead: ProjectRationalTime(BigInt.one, 1),
+          ),
         ),
       ),
     );
@@ -11914,6 +11918,68 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('following motion reloads the keyframes the walk wrote', (
+    tester,
+  ) async {
+    final gateway = _FakeProjectGateway();
+    final view = ProjectReadModel(
+      projectId: 'project-id',
+      projectInstanceId: 'instance-id',
+      revision: BigInt.zero,
+      name: 'Animation',
+      dirty: false,
+      descriptorPath: '/tmp/or-animation.json',
+    );
+    final session = _FakeSession('/tmp/or-animation.orproj', view);
+    Widget panel(ProjectReadModel project) => MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: ClipAnimationPanel(
+            gateway: gateway,
+            session: session,
+            project: project,
+            trackId: 'track-1',
+            clipId: 'clip-1',
+            clipStart: ProjectRationalTime(BigInt.zero, 1),
+            clipDuration: ProjectRationalTime(BigInt.from(2), 1),
+            playhead: ProjectRationalTime(BigInt.one, 1),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(panel(view));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('animation-track')));
+    await tester.pumpAndSettle();
+
+    // The walk does not write from the panel: the bridge dispatches the
+    // command, the host bumps the revision and the shell hands the new one
+    // down. The lane rebuilds the panel the way the editor does, so what it
+    // asserts is that the keyframes on the clip are READ BACK rather than
+    // shown from the walk's own answer.
+    expect(gateway.trackCalls, 1);
+    expect(gateway.lastTrackStabilise, isFalse);
+    expect(gateway.updateAnimationCalls, 0);
+
+    await tester.pumpWidget(panel(session.view));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('animation-keyframe-x-0')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('animation-keyframe-x-1')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('animation-track-result')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('clearing the animation removes every keyframe', (tester) async {
     final gateway = _FakeProjectGateway()
       ..lastAnimation = ProjectClipAnimation(
@@ -11936,14 +12002,16 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: ClipAnimationPanel(
-            gateway: gateway,
-            session: session,
-            project: view,
-            trackId: 'track-1',
-            clipId: 'clip-1',
-            clipStart: ProjectRationalTime(BigInt.zero, 1),
-            clipDuration: ProjectRationalTime(BigInt.from(4), 1),
+          body: SingleChildScrollView(
+            child: ClipAnimationPanel(
+              gateway: gateway,
+              session: session,
+              project: view,
+              trackId: 'track-1',
+              clipId: 'clip-1',
+              clipStart: ProjectRationalTime(BigInt.zero, 1),
+              clipDuration: ProjectRationalTime(BigInt.from(4), 1),
+            ),
           ),
         ),
       ),
@@ -11984,14 +12052,16 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: ClipAnimationPanel(
-            gateway: gateway,
-            session: session,
-            project: view,
-            trackId: 'track-1',
-            clipId: 'clip-1',
-            clipStart: ProjectRationalTime(BigInt.zero, 1),
-            clipDuration: ProjectRationalTime(BigInt.from(4), 1),
+          body: SingleChildScrollView(
+            child: ClipAnimationPanel(
+              gateway: gateway,
+              session: session,
+              project: view,
+              trackId: 'track-1',
+              clipId: 'clip-1',
+              clipStart: ProjectRationalTime(BigInt.zero, 1),
+              clipDuration: ProjectRationalTime(BigInt.from(4), 1),
+            ),
           ),
         ),
       ),
@@ -12028,14 +12098,16 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: ClipAnimationPanel(
-            gateway: gateway,
-            session: session,
-            project: view,
-            trackId: 'track-1',
-            clipId: 'clip-1',
-            clipStart: ProjectRationalTime(BigInt.zero, 1),
-            clipDuration: ProjectRationalTime(BigInt.from(4), 1),
+          body: SingleChildScrollView(
+            child: ClipAnimationPanel(
+              gateway: gateway,
+              session: session,
+              project: view,
+              trackId: 'track-1',
+              clipId: 'clip-1',
+              clipStart: ProjectRationalTime(BigInt.zero, 1),
+              clipDuration: ProjectRationalTime(BigInt.from(4), 1),
+            ),
           ),
         ),
       ),
@@ -12693,6 +12765,9 @@ class _FakeProjectGateway implements ProjectGateway {
   ProjectTimelineAudioSettings? lastAudioSettings;
   int updateAnimationCalls = 0;
   ProjectClipAnimation lastAnimation = ProjectClipAnimation.empty;
+  int trackCalls = 0;
+  bool? lastTrackStabilise;
+  ProjectClipTracking trackResult = const ProjectClipTracking(succeeded: true);
   int updatePlaybackRateCalls = 0;
   ProjectRationalRate? lastPlaybackRate;
   int timelineMarkersCalls = 0;
@@ -13344,6 +13419,47 @@ class _FakeProjectGateway implements ProjectGateway {
     required String trackId,
     required String clipId,
   }) async => lastAnimation;
+
+  @override
+  Future<ProjectClipTracking> trackTimelineClip(
+    ProjectSessionHandle handle,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required bool stabilise,
+    int strideFrames = 1,
+  }) async {
+    trackCalls++;
+    lastTrackStabilise = stabilise;
+    final session = _session(handle);
+    if (current.revision != session.view.revision) {
+      return const ProjectClipTracking(
+        succeeded: false,
+        errorCode: 'REVISION_CONFLICT',
+        message: 'The project changed.',
+      );
+    }
+    if (trackResult.succeeded) {
+      // A real walk writes keyframes and bumps the revision; the fake does the
+      // same so the panel reloads the way it would after a real one.
+      lastAnimation = lastAnimation.copyWith(
+        xMilliCanvas: [
+          ProjectKeyframe(
+            at: ProjectRationalTime(BigInt.zero, 1),
+            value: 0,
+            easing: ProjectKeyframeEasing.linear,
+          ),
+          ProjectKeyframe(
+            at: ProjectRationalTime(BigInt.from(2), 1),
+            value: -108,
+            easing: ProjectKeyframeEasing.linear,
+          ),
+        ],
+      );
+      _timelineChanged(session);
+    }
+    return trackResult;
+  }
 
   @override
   Future<ProjectActionResult> updateTimelineClipAnimation(

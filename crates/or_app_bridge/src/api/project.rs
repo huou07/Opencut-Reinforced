@@ -107,8 +107,28 @@ pub fn open_project(path: String) -> Result<ProjectHostHandle, ProjectBridgeErro
     start_project_host(session)
 }
 
+/// Opens a project inside THIS process, with no local IPC endpoint.
+///
+/// The difference from [`open_project`] is only the endpoint. `or session serve`
+/// publishes a project so other processes can attach, and the host that answers
+/// them has to bind a socket and write a descriptor beside it. A headless verb
+/// that wants one edit has nobody to publish to: starting a server would bind a
+/// socket and leave a descriptor claiming a project no long-running host is still
+/// serving, which is a worse lie than no endpoint at all.
+pub fn open_project_in_process(path: String) -> Result<ProjectHostHandle, ProjectBridgeError> {
+    let session = ProjectFileSession::open(Path::new(&path)).map_err(project_session_error)?;
+    start_host(session, false)
+}
+
 fn start_project_host(
     session: ProjectFileSession,
+) -> Result<ProjectHostHandle, ProjectBridgeError> {
+    start_host(session, true)
+}
+
+fn start_host(
+    session: ProjectFileSession,
+    start_ipc: bool,
 ) -> Result<ProjectHostHandle, ProjectBridgeError> {
     let preview_runtime = Arc::new(PreviewRuntime::new());
     // Read before the session is consumed by the host: after that the path is gone,
@@ -122,24 +142,38 @@ fn start_project_host(
                 service: Arc::clone(service),
             }) as Arc<dyn TranscriptionRequestHandler>
         });
+    // Android has no local IPC endpoint at all, so in-process is the only mode
+    // there and the flag has nothing to choose between.
     #[cfg(target_os = "android")]
-    let host = LiveProjectHost::in_process_with_runtimes(
-        session,
-        Some(export_handler),
-        None,
-        transcription_handler,
-    );
+    let host = {
+        let _ = start_ipc;
+        LiveProjectHost::in_process_with_runtimes(
+            session,
+            Some(export_handler),
+            None,
+            transcription_handler,
+        )
+    };
     #[cfg(not(target_os = "android"))]
     let host = {
         let motion_handler: Arc<dyn MotionMaterializeHandler> = preview_runtime.clone();
-        LiveProjectHost::start_with_runtimes(
-            session,
-            None,
-            Some(export_handler),
-            Some(motion_handler),
-            transcription_handler,
-        )
-        .map_err(host_error)?
+        if start_ipc {
+            LiveProjectHost::start_with_runtimes(
+                session,
+                None,
+                Some(export_handler),
+                Some(motion_handler),
+                transcription_handler,
+            )
+            .map_err(host_error)?
+        } else {
+            LiveProjectHost::in_process_with_runtimes(
+                session,
+                Some(export_handler),
+                Some(motion_handler),
+                transcription_handler,
+            )
+        }
     };
     Ok(ProjectHostHandle {
         host,
@@ -2490,7 +2524,7 @@ pub fn export_capabilities() -> ExportCapabilityView {
     }
 }
 
-fn text_formatting_view(formatting: TextFormatting) -> ProjectTextFormattingView {
+pub(crate) fn text_formatting_view(formatting: TextFormatting) -> ProjectTextFormattingView {
     ProjectTextFormattingView {
         font: match formatting.font {
             FontIdentity::BundledInter => FontIdentityView::BundledInter,

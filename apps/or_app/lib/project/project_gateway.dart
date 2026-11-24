@@ -2578,6 +2578,66 @@ class ProjectKeyframe {
   );
 }
 
+/// What a tracking walk measured and how much of it the clip kept.
+class ProjectClipTracking {
+  const ProjectClipTracking({
+    required this.succeeded,
+    this.errorCode = '',
+    this.message = '',
+    this.keyframes = 0,
+    this.movedPixelsX = 0,
+    this.movedPixelsY = 0,
+    this.measuredFrames = 0,
+    this.sourceWidth = 0,
+    this.sourceHeight = 0,
+    this.workingFactor = 1,
+    this.gaps = 0,
+    this.steady = false,
+  });
+
+  final bool succeeded;
+  final String errorCode;
+  final String message;
+
+  /// How many keyframes each of the two channels ended up with.
+  final int keyframes;
+
+  /// Where the picture had got to by the last frame, in source pixels.
+  final double movedPixelsX;
+  final double movedPixelsY;
+  final int measuredFrames;
+  final int sourceWidth;
+  final int sourceHeight;
+
+  /// The box-average factor the walk worked at; one is the source resolution.
+  final int workingFactor;
+  final int gaps;
+
+  /// Whether this was a stabilisation rather than a track.
+  final bool steady;
+
+  /// The sentence the panel shows after a walk.
+  ///
+  /// Spelled out from the numbers rather than stored as a string on the bridge,
+  /// because the same three facts are shown in different orders in different
+  /// places, and a bridge that chose the wording would be choosing it for
+  /// every surface that ever reads this.
+  String get summary {
+    if (!succeeded) {
+      return message.isEmpty ? 'The clip was not tracked.' : message;
+    }
+    final frames = measuredFrames == 1 ? '1 frame' : '$measuredFrames frames';
+    final points = keyframes == 1 ? '1 keyframe' : '$keyframes keyframes';
+    final moved = '${movedPixelsX.round()} × ${movedPixelsY.round()} px';
+    final base = steady
+        ? 'Steadied $frames as $points, moving $moved.'
+        : 'Followed $frames as $points, moving $moved.';
+    if (gaps == 0) return base;
+    return '$base $gaps frame${gaps == 1 ? '' : 's'} could not be read, so the '
+        'chain was broken there rather than measured across.';
+  }
+}
+
 /// Every animated channel a clip has. An empty channel keeps the clip's
 /// static transform, opacity or mask.
 ///
@@ -3517,6 +3577,21 @@ abstract interface class ProjectGateway {
     ProjectReadModel current, {
     required String trackId,
     required String clipId,
+  });
+
+  /// Measures how the picture inside a clip moves and writes the result as
+  /// keyframes on its transform.
+  ///
+  /// `stabilise` chooses between holding the camera's motion and holding the
+  /// correction that undoes it; both are the same measurement, so both are one
+  /// call here rather than two sets of numbers a panel could disagree about.
+  Future<ProjectClipTracking> trackTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required bool stabilise,
+    int strideFrames = 1,
   });
   Future<ProjectActionResult> updateTimelineClipAnimation(
     ProjectSessionHandle session,

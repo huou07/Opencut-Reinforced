@@ -603,6 +603,52 @@ CLI without a second code path.
   Each channel holds at most 64 keyframes (`MAX_KEYFRAMES_PER_CHANNEL`), strictly
   increasing in time, inside `0..=clip duration`, with values inside the channel's
   bound.
+- **R5a** Motion tracking MUST be an ordinary animation, not a second kind of
+  state: following a clip writes `x_milli_canvas` and `y_milli_canvas` keyframes
+  through the same `timeline.clip.update` command an inspector edit uses, so a
+  tracked clip dirties the project, bumps the revision and is undone by the same
+  one press. It MUST replace those two channels and MUST NOT touch the other
+  nine, because those are things the walk has no opinion about.
+  - The walk reads the picture, not the proxy: frames come from the clip's own
+    media through the clip's own source-time mapping
+    (`source_range.start`, speed, reverse, freeze), so a trimmed, sped-up or
+    reversed clip is followed where it actually plays.
+  - The sample rate MUST be the sequence's frame rate. A sequence that declares
+    none is REFUSED rather than sampled at an invented rate, and only a video
+    track is accepted: a text or caption clip has no picture to follow.
+  - A picture is measured against the frame before it and the shifts are
+    accumulated. Measuring every frame against the first one is refused in
+    design, not merely unwise: the shift then grows without bound, so a clip
+    that pans past the search radius stops tracking halfway through, and the
+    cost of the search would grow with the length of the clip rather than with
+    how far one frame can move.
+  - A frame that cannot be read MUST break the chain rather than be measured
+    across: the frame after a gap becomes a fresh reference, and the gap is
+    reported. Inventing continuity over a hole is worse than admitting it.
+  - A picture that does not move MUST produce a flat channel and succeed. "The
+    picture did not move" is an answer, not a failure; reporting it as an error
+    would teach an operator that the control is broken.
+  - Source pixels MUST be converted into canvas units through what the layer
+    actually draws — its visible source extent after crop, times its scale —
+    and never through the canvas size. The renderer stretches a layer's picture
+    across the canvas at identity, so the canvas cancels out of that
+    conversion, and a conversion that divided by the canvas would only be right
+    for a clip that happened to be canvas-sized, uncropped and unscaled. The two
+    axes do not share a divisor: a milli-unit is a thousandth of the canvas in
+    its OWN axis.
+  - The vertical channel MUST be negated at exactly one place, because
+    `y_milli_canvas` grows upwards while a picture's rows grow downwards.
+  - A walk MUST yield at most `MAX_KEYFRAMES_PER_CHANNEL` keyframes (R5). When
+    it measures more frames than that it MUST drop the frames it was least sure
+    of, keeping the first and the last, rather than sampling uniformly: a
+    uniform sample drops exactly the frames a person would want to fix by hand.
+  - Stabilising MUST write the correction that puts the picture back on the path
+    the camera intended, and its direction MUST be proven by a steadier PATH —
+    the corrected positions must have less frame-to-frame travel than the raw
+    ones. Corrections are by construction the negative of the shake, so a lane
+    that asserts smaller corrections, or less jitter in the corrections, asserts
+    a tautology.
+
 - **R6** Keyframe time is an offset from the clip start, so trimming the head
   keeps keyframes attached to the picture they animate, and a seek samples the
   same value in preview and export.
@@ -1003,6 +1049,24 @@ CLI without a second code path.
   same kind, and MUST NOT share a number with another kind, because the number is
   stored in every saved clip; `0` MUST remain "no transition" and a number past the
   last kind MUST be refused rather than wrapped.
+- **AC33** Following a picture writes the movement it measured as ordinary
+  position keyframes on the clip, and a refusal is a refusal rather than a silent
+  success. A walk over a file whose picture really moves MUST produce a channel
+  whose last value is proportionally correct — a pan of 114 source pixels across
+  a 320-pixel-wide picture is 356 canvas milli-units, whatever the canvas size.
+  A sequence with no frame rate MUST fail with `NO_SEQUENCE_RATE`, a clip that
+  carries no media MUST fail with `NOT_A_MEDIA_CLIP`, and the walk MUST NOT be
+  reachable over `--attach`: the CLI cannot drive a decode through the IPC
+  surface, which names a command, a query, an export, a motion render and a
+  transcription and none of them is "measure this clip". A clip whose picture
+  does not move MUST still succeed with a flat channel, and the channels the
+  walk did not touch MUST be byte-for-byte the ones the clip had.
+- **AC34** Stabilising MUST leave a steadier PATH, measured as less frame-to-frame
+  travel in the corrected positions than in the raw ones. Asserting smaller
+  corrections, or less jitter among the corrections, MUST NOT stand in for that:
+  a correction is by construction the negative of the shake, so both of those
+  hold for any stabiliser at all, including one that does nothing.
+
 
 ## Test mapping
 
@@ -1075,6 +1139,9 @@ CLI without a second code path.
 | AC17c | `crates/or_core/src/timeline.rs::{the_identity_pin_changes_nothing_and_a_trapezoid_does, a_homography_carries_each_corner_onto_its_own_point, a_pin_with_a_collapsed_corner_is_refused_rather_than_drawn, a_stored_pin_is_validated_with_the_clip_that_carries_it}`; `crates/or_render/tests/corner_pin.rs::{an_identity_pin_leaves_the_picture_where_it_was, a_trapezoid_narrows_the_far_edge_and_keeps_the_near_one, one_moved_corner_slants_the_edge_it_belongs_to, a_pin_that_cannot_be_solved_falls_back_to_the_unpinned_picture}`; `crates/or_render/src/lib.rs::{the_pin_travels_in_the_two_trailing_rows_of_the_layer_uniform, a_layer_without_a_pin_carries_the_identity_homography}`; `crates/or_app_bridge/src/api/project_clip_settings.rs::{a_pin_makes_the_round_trip_through_the_view_the_panel_reads, a_folded_pin_is_refused_when_it_is_written, a_pin_that_lands_on_the_frame_is_stored_as_no_pin, an_adjustment_layer_refuses_a_pin_it_could_not_use}`, `crates/or_app_bridge/src/preview.rs::a_pinned_layer_never_takes_the_direct_path`; `crates/or_cli/tests/semantic_cli.rs::headless_corner_pins_are_written_refused_and_cleared`; `apps/or_app/test/viewer_corner_pin_overlay_test.dart` (thirteen lanes: the identity's corners, a pin outside the layer, a bowtie refused, three collinear corners refused, `withCorner`, the four handles drawn, one corner dragged alone, the interior moving all four, a folded drag committing nothing, a click committing nothing, a disabled overlay, a clip with no pin, and `withCornerPin` leaving the mask/key/grade/curve/blend alone); `apps/or_app/test/widget_test.dart::a corner typed into the inspector is a pin the file keeps` (the inspector's own path: enable, seed from the frame, type two corners, apply, read `updateCornerPin: true` and the two typed values, then clear and apply again) | unit, gpu, cli, widget |
 | AC18 | `crates/or_app_bridge/src/preview.rs::a_masked_layer_never_takes_the_direct_path` | unit |
 | AC13 | `crates/or_app_bridge/src/preview.rs::a_reversed_video_clip_drops_its_own_soundtrack_from_the_program` (a clip with sound loses it when reversed and gets it back when played forwards), `::a_reversed_audio_clip_is_silent`, `::undoing_a_reverse_restores_the_soundtrack`; `apps/or_app/test/widget_test.dart::reversing a clip with sound asks before it silences it` (dialog present, `reversedCalls` still 0 before it, cancel leaves the switch off), `::a clip with no sound reverses without asking`; `scripts/ui_scenarios/reverse-audio.json` | unit + widget + journey |
+| R5a | `crates/or_track/src/estimate.rs::tests::{a_picture_smaller_than_the_canvas_moves_the_layer_further_than_it_measured, a_layer_scaled_down_moves_less_than_its_picture_travelled, the_transform_channel_is_the_shift_in_canvas_units_with_y_flipped}` (the conversion: a 960-wide picture moves the layer ten milli-units for ten pixels whatever the canvas, a half-scale layer moves five, and the vertical channel is flipped once); `crates/or_track/src/estimate.rs::grid_tests` (five lanes on the patch grid: a textured patch among blank ones says it cannot tell, the whole frame follows the shift every patch agreed on); `crates/or_track/src/analysis.rs::tests::{a_walk_that_sees_one_frame_cannot_describe_a_path, a_gap_is_reported_rather_than_bridged, an_unusable_frame_rate_is_refused_before_any_decoding, the_stride_is_honoured_and_reported_through_the_sample_times, a_pan_longer_than_the_search_radius_is_still_followed_all_the_way, a_still_shot_produces_a_flat_channel_that_says_the_layer_did_not_move, the_reference_frame_is_a_zero_on_the_channel_rather_than_the_first_shift, a_channel_never_writes_a_value_the_validator_would_refuse}`; `crates/or_track/src/luma.rs::downscale_tests::the_working_factor_leaves_a_patch_that_can_still_be_measured`; `crates/or_app_bridge/src/api/project_tracking.rs::tracking_tests::{a_pan_written_into_a_file_comes_back_as_keyframes_on_the_clip, a_sequence_with_no_frame_rate_is_refused_rather_than_guessed_at, a_text_clip_has_no_picture_to_follow}`; `crates/or_cli/tests/semantic_cli.rs::headless_follow_motion_writes_position_keyframes_to_the_file` (the saved file, not the reply); `apps/or_app/test/clip_tracking_panel_test.dart` (four lanes: the two buttons ask for different walks, a walk reports frames and travel, a refusal says why) | unit, integration, cli, widget |
+| AC33 | `crates/or_app_bridge/src/api/project_tracking.rs::tracking_tests::a_pan_written_into_a_file_comes_back_as_keyframes_on_the_clip` (a generated 320x240 panning file, walked back out of the real decoder: twenty measurements, twenty keyframes, `moved_pixels_x` −108 against a 114-pixel pan and the last `x_milli_canvas` in −420..=−280; **proven red** by deleting the dispatch — `left: 0 right: 20`); `crates/or_cli/tests/semantic_cli.rs::{headless_follow_motion_writes_position_keyframes_to_the_file, headless_follow_motion_refuses_an_attached_project, headless_follow_motion_refuses_a_clip_with_no_picture}` | integration, cli |
+| AC34 | `crates/or_track/src/analysis.rs::tests::{a_correction_is_a_track_that_holds_the_shot_still, a_panning_shot_moves_the_channel_the_way_the_picture_moved}` and `crates/or_track/src/stabilise.rs::tests::a_shake_is_pushed_back_towards_the_average`, which assert on the corrected PATH's travel rather than on the corrections. Two earlier forms of this lane were red for exactly the reason AC34 names — asserting `fought < drift` measured 12 tracked against 19.38 corrected, and asserting less jitter among the corrections measured 3 raw against 3.19 corrected; the passing form asserts `jitter(corrected) < jitter(walked) / 2.0` | unit |
 
 Recorded test gaps: no CPU-cost measurement of keyframe sampling under load; no
 Debian or Windows noise-gate run. The transition parity gap recorded here was

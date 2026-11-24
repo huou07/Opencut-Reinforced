@@ -2007,11 +2007,18 @@ fn parse_positive_u32(options: &Options, flag: &str, json: bool) -> Result<Optio
 
 /// Renders one still frame of a scene to a PNG.
 ///
-/// The CLI deliberately links no FFmpeg: the release CLI archives ship `or` without
-/// the shared libraries, so a CLI that linked them could not run on a user's machine.
-/// Materialising the whole sequence into a video therefore belongs to the application
-/// layer, which already links the encoder and ships it — `or_render`'s frame sequence
-/// and the export writer are the pieces, and the bridge is where they meet.
+/// A still is what this verb can honestly produce on its own: encoding a sequence
+/// needs the export pipeline, and that pipeline lives in the application layer
+/// (`or_render`'s frame sequence and the export writer, meeting in the bridge), so
+/// `or motion materialize` asks a running host for it rather than growing a second
+/// copy here.
+///
+/// This comment used to say the CLI linked no FFmpeg at all, on the grounds that
+/// the release CLI archives ship `or` without the shared libraries. That stopped
+/// being true when `or session serve` began attaching the real export and motion
+/// handlers — `or_cli` links `or_app_bridge`, which links the media stack, and the
+/// bundled `or` is staged alongside the libraries it needs. The claim that survived
+/// is the narrower one above.
 fn run_motion_render(args: &[OsString], json: bool) -> Result<String, CliError> {
     let options = Options::parse(args, &["--file", "--at", "--output"], &[], json)?;
     let scene = read_motion_scene(&options, json)?;
@@ -4063,6 +4070,8 @@ const TIMELINE_ACTIONS: &[&str] = &[
     "duck-clip",
     "delete-clip",
     "ripple-delete-clip",
+    "follow-motion",
+    "steady-shot",
 ];
 
 fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
@@ -4904,6 +4913,87 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 json,
                 Some(("clip_id", clip_id.to_string())),
             ))
+        }
+        // Following a picture needs a decoder in this process, and the IPC surface
+        // has no variant that carries a walk: `ApplicationRequest` names a
+        // command, a query, a transaction, an export, a motion render and a
+        // transcription, and none of them is "measure this clip". Adding one
+        // would put a decode pipeline on the far side of a socket the
+        // application also answers. So the verb decodes in its own process —
+        // which the CLI can do, because `or session serve` already links the
+        // same handlers — and the attached form is refused rather than guessed
+        // at.
+        "follow-motion" | "steady-shot" => {
+            let steady = action == "steady-shot";
+            let options = Options::parse(
+                action_args,
+                &["--project", "--attach", "--clip", "--stride"],
+                &[],
+                json,
+            )?;
+            let (path, attached) = media_project_path(&options, json)?;
+            if attached {
+                return Err(CliError::usage(
+                    json,
+                    "following a picture needs the decoder, which only the running \
+                     application holds; use the ANIMATION section's Follow motion \
+                     button instead of --attach",
+                ));
+            }
+            let clip_id = parse_clip_id(&required_name(&options, "--clip", json)?, json)?;
+            let stride = parse_positive_u32(&options, "--stride", json)?.unwrap_or(1);
+            let (track_id, kind, _) = find_clip_state(&path, attached, clip_id, json)?;
+            // Refused here rather than by the bridge: a text or caption clip has
+            // no picture to follow, and saying so before opening a decoder is
+            // both cheaper and a usage error instead of an application failure.
+            // The bridge refuses the same clip again, which is the check that
+            // matters for the app's own callers.
+            if kind != TrackKind::Video {
+                return Err(CliError::usage(
+                    json,
+                    "following a picture applies to video clips",
+                ));
+            }
+            let handle = or_app_bridge::api::project::open_project_in_process(
+                path.to_string_lossy().into_owned(),
+            )
+            .map_err(|error| {
+                CliError::application_failure(json, error.code, error.message, None)
+            })?;
+            let described = handle.summary().map_err(|error| {
+                CliError::application_failure(json, error.code, error.message, None)
+            })?;
+            let view = handle.track_timeline_clip(
+                described.project_id,
+                described.project_instance_id,
+                described.revision,
+                track_id.to_string(),
+                clip_id.to_string(),
+                steady,
+                stride,
+            );
+            if !view.succeeded {
+                return Err(CliError::application_failure(
+                    json,
+                    view.error_code,
+                    view.message,
+                    None,
+                ));
+            }
+            let saved = handle.save();
+            if !saved.succeeded {
+                return Err(CliError::application_failure(
+                    json,
+                    saved.error_code,
+                    saved.message,
+                    None,
+                ));
+            }
+            let revision = saved
+                .view
+                .as_ref()
+                .map_or(described.revision, |view| view.revision);
+            Ok(render_tracking(&view, &track_id, clip_id, revision, json))
         }
         "enhance-audio" => {
             let options = Options::parse(
@@ -11113,6 +11203,66 @@ impl CliError {
     fn ipc_message(json: bool, message: impl Into<String>) -> Self {
         Self::new(5, json, "ipc", "INVALID_RESPONSE", message)
     }
+}
+
+/// Two decimals of a source pixel. A walk reports fractional offsets, and a JSON
+/// consumer that saw `-107.99999237060547` would be reading float noise as a
+/// measurement.
+fn hundredths(value: f32) -> f64 {
+    (f64::from(value) * 100.0).round() / 100.0
+}
+
+/// Renders one walk for a caller.
+///
+/// The sentence is assembled here rather than in the bridge because the bridge
+/// has no reader in mind: it returns the numbers, and each surface says what
+/// they mean in its own voice.
+fn render_tracking(
+    view: &or_app_bridge::api::project_tracking::ProjectClipTrackingView,
+    track_id: &TrackId,
+    clip_id: ClipId,
+    revision: u64,
+    json: bool,
+) -> String {
+    if json {
+        return json_string(json!({
+            "clip_id": clip_id.to_string(),
+            "track_id": track_id.to_string(),
+            "steady": view.steady,
+            "keyframes": view.keyframes,
+            "measured_frames": view.measured_frames,
+            "moved_pixels_x": hundredths(view.moved_pixels_x),
+            "moved_pixels_y": hundredths(view.moved_pixels_y),
+            "source_width": view.source_width,
+            "source_height": view.source_height,
+            "working_factor": view.working_factor,
+            "gaps": view.gaps,
+            "revision": revision,
+        }));
+    }
+    let verb = if view.steady { "Steadied" } else { "Followed" };
+    let mut line = format!(
+        "{verb} timeline clip {clip_id} at revision {revision}: {} frames measured, \
+         {} keyframes written, moved {} x {} px.",
+        view.measured_frames,
+        view.keyframes,
+        hundredths(view.moved_pixels_x),
+        hundredths(view.moved_pixels_y),
+    );
+    if view.gaps > 0 {
+        line.push_str(&format!(
+            " {} frame(s) could not be read, so the chain was broken there rather \
+             than measured across.",
+            view.gaps
+        ));
+    }
+    if view.working_factor > 1 {
+        line.push_str(&format!(
+            " Measured at 1/{} of the source resolution.",
+            view.working_factor
+        ));
+    }
+    line
 }
 
 fn json_string(value: Value) -> String {

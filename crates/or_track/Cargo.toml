@@ -1,0 +1,12 @@
+[package]
+name = "or_track"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+or_core = { path = "../or_core" }
+
+[lints]
+workspace = true

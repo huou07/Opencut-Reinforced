@@ -2297,6 +2297,23 @@ class _ObservedRustProjectGateway implements ProjectGateway {
   );
 
   @override
+  Future<ProjectClipTracking> trackTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required bool stabilise,
+    int strideFrames = 1,
+  }) => _gateway.trackTimelineClip(
+    session,
+    current,
+    trackId: trackId,
+    clipId: clipId,
+    stabilise: stabilise,
+    strideFrames: strideFrames,
+  );
+
+  @override
   Future<ProjectActionResult> updateTimelineClipAnimation(
     ProjectSessionHandle session,
     ProjectReadModel current, {

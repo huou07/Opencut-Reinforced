@@ -51,6 +51,14 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
   String? _error;
   int _generation = 0;
 
+  /// Whether a walk is running, and what the last one measured.
+  ///
+  /// Tracking is slower than a keyframe edit — it decodes the clip — so the two
+  /// buttons are disabled while it runs rather than left to queue a second walk
+  /// behind the first.
+  bool _tracking = false;
+  ProjectClipTracking? _tracked;
+
   @override
   void initState() {
     super.initState();
@@ -190,6 +198,44 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
     unawaited(_save(next));
   }
 
+  /// Measures the clip's picture and writes where it went.
+  ///
+  /// The result is not applied from here: the bridge dispatches the same
+  /// `timeline.clip.update` an inspector edit uses, so the host announces a new
+  /// revision, `didUpdateWidget` fires on the new project, and the keyframe list
+  /// below reloads from the project rather than from this widget's own idea of
+  /// what it just wrote.
+  Future<void> _track({required bool stabilise}) async {
+    if (_tracking || _saving) return;
+    setState(() {
+      _tracking = true;
+      _error = null;
+      _tracked = null;
+    });
+    try {
+      final result = await widget.gateway.trackTimelineClip(
+        widget.session,
+        widget.project,
+        trackId: widget.trackId,
+        clipId: widget.clipId,
+        stabilise: stabilise,
+      );
+      if (!mounted) return;
+      // A refused walk is not an error in the panel: the view carries the code
+      // and the sentence, and showing both here would say it twice.
+      setState(() {
+        _tracking = false;
+        _tracked = result;
+      });
+    } on ProjectGatewayException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _tracking = false;
+        _error = error.message;
+      });
+    }
+  }
+
   Future<void> _applyPreset(MotionPreset preset) async {
     final span = motionSpanFor(widget.clipDuration.secondsForDisplay);
     await _save(preset.build(_animation, span, 0));
@@ -305,6 +351,66 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
             fontSize: OrType.tinySize,
           ),
         ),
+        const SizedBox(height: OrSpacing.x2),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'FOLLOW THE PICTURE',
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+        Text(
+          _tracking
+              ? 'Reading the clip frame by frame…'
+              : 'Measures how the picture moves and writes it as keyframes on '
+                    'position, replacing any this clip already has.',
+          key: const ValueKey('animation-track-description'),
+          style: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.tinySize,
+          ),
+        ),
+        const SizedBox(height: OrSpacing.x1),
+        Wrap(
+          spacing: OrSpacing.x1,
+          runSpacing: OrSpacing.x1,
+          children: [
+            ActionChip(
+              key: const ValueKey('animation-track'),
+              label: const Text('Follow motion'),
+              onPressed: widget.enabled && !_tracking && !_saving
+                  ? () => unawaited(_track(stabilise: false))
+                  : null,
+            ),
+            ActionChip(
+              key: const ValueKey('animation-stabilise'),
+              label: const Text('Steady the shot'),
+              onPressed: widget.enabled && !_tracking && !_saving
+                  ? () => unawaited(_track(stabilise: true))
+                  : null,
+            ),
+          ],
+        ),
+        if (_tracked != null) ...[
+          const SizedBox(height: OrSpacing.x1),
+          Text(
+            _tracked!.summary,
+            key: const ValueKey('animation-track-result'),
+            style: TextStyle(
+              color: _tracked!.succeeded
+                  ? OrColors.textSecondary
+                  : OrColors.danger,
+              fontSize: OrType.tinySize,
+            ),
+          ),
+        ],
         if (_error != null) ...[
           const SizedBox(height: OrSpacing.x1),
           Text(

@@ -1,6 +1,6 @@
 # Feature — Visual Settings, Effects, Colour and Audio Controls
 
-Last reviewed: 2026-11-13
+Last reviewed: 2026-11-24
 
 Scope: per-clip visual and audio parameters, the closed effect/transition set, and
 the colour assumptions behind preview and export.
@@ -65,6 +65,61 @@ interactive desktop session. The run selects a clip, reaches Animation, adds a
 keyframe at the playhead, edits it to 50% and reads the chip back as
 `0.00s · 50.0% · Linear`.
 
+## Following the picture
+
+A clip can be tracked: the app decodes the clip's own frames, measures how the
+picture moves from one frame to the next, and writes that movement as ordinary
+position keyframes. There is no tracking document and no separate state — a
+tracked clip is an animated clip, edited and undone like any other. The inspector
+offers it in the ANIMATION section as **Follow motion** (record the movement) and
+**Steady the shot** (record the correction that removes the shake); both replace
+the clip's position channels and leave the other nine channels alone.
+
+The measurement is a luma patch search on a 3 × 3 grid of patches across the
+frame. Each patch votes for a shift, and the frame's shift is the consensus: a
+patch over a blank wall has no opinion, and a grid that cannot agree says so
+instead of guessing from whichever patch was loudest. Each frame is measured
+against the frame before it and the shifts are accumulated, so a clip that pans
+past the search radius is still followed to the end. A frame that cannot be read
+breaks the chain rather than being measured across; the frame after it becomes a
+fresh reference, and the count of such frames is reported.
+
+Source pixels become canvas milli-units through what the layer actually draws —
+its visible source extent after crop, times its scale — and never through the
+canvas size. The renderer stretches a layer's picture across the canvas at
+identity, so the canvas cancels out of that conversion; dividing by it would only
+be right for a clip that happened to be canvas-sized, uncropped and at scale 1.
+The two axes do not share a divisor, because a milli-unit is a thousandth of the
+canvas in its own axis, and the vertical channel is negated in one place only:
+`y_milli_canvas` grows upwards while a picture's rows grow downwards.
+
+A walk yields at most 64 keyframes per channel, the same bound every animation
+channel has. When it measures more frames than that it keeps the first, the last,
+and the frames it was least sure of. A uniform sample would be the obvious answer
+and the wrong one: it drops exactly the frames a person would want to fix by
+hand.
+
+A picture that does not move produces a flat channel and succeeds. "The
+picture did not move" is an answer, and reporting it as an error would teach an
+operator that the button is broken. A sequence with no frame rate is refused
+rather than sampled at an invented rate, and only a video track is accepted,
+because a text or caption clip has no picture to follow.
+
+**Cost.** Measured at `d545d655` on the fixture `long720_h264_aac.mp4`
+(1280 × 720, 24 fps, 144 frames, 6 s): 4.53 s for the whole clip at working factor
+2, i.e. about 31 ms per frame. The walk asks the decoder for NV12 luma and never
+for packed colour, which is both the honest request (the tracker reads luma and
+nothing else) and the cheaper one: the same clip took 11.17 s when it decoded
+RGBA and converted every frame. The patch is capped at 48 px, which cut a 1080p
+frame from 705 ms to 118 ms with the same estimate to the pixel, and the search
+abandons a candidate as soon as it cannot beat the runner-up, which is an exact
+bound rather than a sampled search.
+
+**Not claimed.** Translation only — no rotation, scale or perspective solve, no
+matte or corner tracking, and no planar solve. A tracked clip is ordinary
+keyframes, so a camera that turns or zooms is not compensated, and a clip that
+changes scale keeps its scale.
+
 ## What an edit does to an animation
 
 A keyframe, a transition and an audio fade are all measured from the clip start,
@@ -104,12 +159,17 @@ a script. New effects require a typed parameter contract and render-path work.
 
 ## Agent surface
 
-`or timeline set-clip-visual|set-clip-audio|set-clip-playback|add-keyframe|clear-animation` writes these
+`or timeline set-clip-visual|set-clip-audio|set-clip-playback|add-keyframe|clear-animation|follow-motion|steady-shot` writes these
 fields through `timeline.clip.update`, the same command the inspector uses, so a
 CLI edit cannot produce state the UI rejects. The CLI names the model's units
 (milli-canvas, milli-degrees, basis points, millidecibels) and takes transitions
 as `KIND:NUM/DEN`; neutral effect values clear an effect. `or timeline
-set-canvas` sets the sequence shape.
+set-canvas` sets the sequence shape. `follow-motion` and `steady-shot` open a
+project host in process rather than going over `--attach`: the IPC surface names
+a command, a query, an export, a motion render and a transcription, and none of
+them is "measure this clip", so the verb decodes through the same pipeline the
+app uses and refuses an attached project instead of quietly becoming a second
+writer on the file.
 
 ## Colour
 

@@ -1920,6 +1920,7 @@ dependencies = [
  "or_render",
  "or_runtime",
  "or_tools",
+ "or_track",
  "png 0.17.16",
  "serde_json",
  "sha2",
@@ -2024,6 +2025,13 @@ dependencies = [
  "or_core",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "or_track"
+version = "0.1.31"
+dependencies = [
+ "or_core",
 ]
 
 [[package]]

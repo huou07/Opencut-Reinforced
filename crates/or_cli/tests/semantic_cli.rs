@@ -6200,3 +6200,179 @@ fn a_sequence_destination_is_named_rather_than_given_a_dotted_folder() {
         "--profile must name the format",
     );
 }
+
+/// A real clip on a video track, from a fixture the decoder can actually read.
+///
+/// The probe stub the other lanes use answers with a 16 by 16 ffv1 document it
+/// never writes, which is fine for a project-shaped assertion and useless here:
+/// following a picture decodes it, so this lane needs a file with pixels in it.
+fn decodable_clip(project: &Path, fixture: &str) -> (MediaId, TrackId, ClipId) {
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../or_media/tests/fixtures")
+        .join(fixture);
+    // A frame rate is what the walk samples at; without one there is nothing to
+    // sample and the verb refuses rather than inventing 24.
+    json_success(timeline_args(
+        project,
+        &["set-frame-rate", "--rate", "24/1"],
+    ));
+    let (media, _) = json_success(path_args(
+        &["media", "add"],
+        "--project",
+        project,
+        &["--source", source.to_str().unwrap(), "--json"],
+    ));
+    let media_id: MediaId = media["media"]["id"]
+        .as_str()
+        .expect("an imported media id")
+        .parse()
+        .expect("a media id");
+    let track_id = TrackId::generate();
+    add_track(project, "video", track_id);
+    let (clip, _) = json_success(timeline_args(
+        project,
+        &[
+            "insert-clip",
+            "--track",
+            &track_id.to_string(),
+            "--media",
+            &media_id.to_string(),
+            "--at",
+            "0/1",
+            "--source-start",
+            "0/1",
+            "--duration",
+            "1/2",
+        ],
+    ));
+    let clip_id: ClipId = clip["clip_id"]
+        .as_str()
+        .expect("an inserted clip id")
+        .parse()
+        .expect("a clip id");
+    (media_id, track_id, clip_id)
+}
+
+/// The position channel the walk wrote, read from the saved file.
+fn followed_channel(project: &Path, track_id: TrackId, clip_id: ClipId) -> ClipSettings {
+    let project = load_project_file(project).unwrap();
+    let clip = project
+        .timeline()
+        .tracks()
+        .iter()
+        .find(|track| track.id() == track_id)
+        .unwrap()
+        .clips()
+        .iter()
+        .find(|clip| clip.id() == clip_id)
+        .unwrap();
+    clip.settings().clone()
+}
+
+#[test]
+fn headless_follow_motion_writes_position_keyframes_to_the_file() {
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    create_project(&path, "Follow");
+    let (_, track_id, clip_id) = decodable_clip(&path, "long720_h264_aac.mp4");
+
+    let (value, _) = json_success(timeline_args(
+        &path,
+        &["follow-motion", "--clip", &clip_id.to_string()],
+    ));
+    assert_eq!(value["clip_id"], clip_id.to_string());
+    assert_eq!(value["steady"], false);
+    assert_eq!(value["source_width"], 1280);
+    assert_eq!(value["source_height"], 720);
+    assert_eq!(value["gaps"], 0);
+    // Twelve frames of a half-second clip at 24 fps, plus the sample at its end:
+    // the walk measures the frame after the first against the first, so a clip
+    // of thirteen instants has thirteen measurements.
+    assert_eq!(value["measured_frames"], 13);
+    // The fixture is a still graphic, so the honest answer is a flat channel —
+    // and it is written as one rather than refused. A verb that treated "the
+    // picture did not move" as a failure would make a locked-off shot unusable.
+    assert!(value["moved_pixels_x"].as_f64().unwrap().abs() < 2.0);
+
+    let ClipSettings::Visual(visual) = followed_channel(&path, track_id, clip_id) else {
+        panic!("a video clip carries visual settings");
+    };
+    assert!(
+        !visual.animation.x_milli_canvas.keyframes.is_empty(),
+        "the walk must reach the file, not just the reply"
+    );
+    assert_eq!(visual.animation.x_milli_canvas.keyframes.len(), 13);
+    assert_eq!(
+        visual.animation.x_milli_canvas.keyframes[0].at,
+        RationalTime::ZERO
+    );
+    // Only position is animated: the walk has nothing to say about scale, and a
+    // channel it left empty is a channel `sample_at` still takes from settings.
+    assert!(visual.animation.opacity_basis_points.keyframes.is_empty());
+    assert!(visual.animation.scale_x_milli.keyframes.is_empty());
+}
+
+#[test]
+fn headless_steady_shot_marks_the_walk_as_a_stabilisation() {
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    create_project(&path, "Steady");
+    let (_, track_id, clip_id) = decodable_clip(&path, "long720_h264_aac.mp4");
+
+    let (value, _) = json_success(timeline_args(
+        &path,
+        &[
+            "steady-shot",
+            "--clip",
+            &clip_id.to_string(),
+            "--stride",
+            "2",
+        ],
+    ));
+    assert_eq!(value["steady"], true);
+    // A stride of two samples every other frame; the reply says how many the
+    // walk actually took rather than how many the clip holds.
+    assert_eq!(value["measured_frames"], 7);
+
+    let ClipSettings::Visual(visual) = followed_channel(&path, track_id, clip_id) else {
+        panic!("a video clip carries visual settings");
+    };
+    assert!(!visual.animation.y_milli_canvas.keyframes.is_empty());
+}
+
+#[test]
+fn headless_follow_motion_refuses_an_attached_project() {
+    // The decoder lives in the application process, and `ApplicationRequest`
+    // has no "measure this clip" variant: a verb that quietly opened its own
+    // host beside a running app would be two writers on one file.
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    create_project(&path, "Attached");
+    let clip_id = ClipId::generate();
+    assert_cli_error(
+        path_args(
+            &["timeline", "follow-motion"],
+            "--attach",
+            &path,
+            &["--clip", &clip_id.to_string(), "--json"],
+        ),
+        2,
+        "needs the decoder",
+    );
+}
+
+#[test]
+fn headless_follow_motion_refuses_a_clip_with_no_picture() {
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    create_project(&path, "No picture");
+    let track_id = TrackId::generate();
+    let clip_id = ClipId::generate();
+    add_track(&path, "text", track_id);
+    insert_text_clip(&path, track_id, clip_id, "0/1", "2/1", "Title");
+    assert_cli_error(
+        timeline_args(&path, &["follow-motion", "--clip", &clip_id.to_string()]),
+        2,
+        "applies to video clips",
+    );
+}

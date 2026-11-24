@@ -11,6 +11,7 @@ members = [
     "crates/or_audio",
     "crates/or_ai",
     "crates/or_motion",
+    "crates/or_track",
     "crates/or_whisper_provider",
 ]
 resolver = "3"

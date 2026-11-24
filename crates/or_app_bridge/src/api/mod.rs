@@ -78,6 +78,7 @@ mod project_artifacts;
 pub mod project_clip_settings;
 mod project_media;
 pub mod project_preview;
+pub mod project_tracking;
 mod project_transcription;
 pub mod timeline;
 pub mod views;

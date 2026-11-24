@@ -9,6 +9,7 @@ import 'effect_library.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'project_animation.dart';
+import 'project_tracking.dart';
 import 'timeline.dart';
 import 'views.dart';
 
@@ -648,6 +649,29 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   Future<ProjectView> summary();
 
   Future<ProjectTimelineSequenceSettingsView> timelineSequenceSettings();
+
+  /// Measures how the picture inside a clip moves, and writes it as keyframes.
+  ///
+  /// `stabilise` picks the other half of the same measurement: a track holds
+  /// the camera's own motion, a stabilisation holds the correction that undoes
+  /// it. They are the same walk over the same channels, so asking for one is
+  /// asking for the other with a subtraction, and a panel offering only the
+  /// first would leave an operator reading a shake they still had to subtract
+  /// by hand.
+  ///
+  /// The clip's existing `x_milli_canvas` and `y_milli_canvas` keyframes are
+  /// REPLACED. Merging a measured path into a hand-made one would leave two
+  /// kinds of keyframe on one channel with nothing to say which came from
+  /// where, and pressing the button twice would double the first press.
+  Future<ProjectClipTrackingView> trackTimelineClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String trackId,
+    required String clipId,
+    required bool stabilise,
+    required int strideFrames,
+  });
 
   Future<ProjectTranscriptionJobView> transcriptionJob({required String jobId});
 
