@@ -10254,8 +10254,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectClipAnimationView dco_decode_project_clip_animation_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return ProjectClipAnimationView(
       opacityBasisPoints: dco_decode_list_project_keyframe_view(arr[0]),
       xMilliCanvas: dco_decode_list_project_keyframe_view(arr[1]),
@@ -10263,6 +10263,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       scaleXMilli: dco_decode_list_project_keyframe_view(arr[3]),
       scaleYMilli: dco_decode_list_project_keyframe_view(arr[4]),
       rotationMilliDegrees: dco_decode_list_project_keyframe_view(arr[5]),
+      maskCentreXBasisPoints: dco_decode_list_project_keyframe_view(arr[6]),
+      maskCentreYBasisPoints: dco_decode_list_project_keyframe_view(arr[7]),
+      maskWidthBasisPoints: dco_decode_list_project_keyframe_view(arr[8]),
+      maskHeightBasisPoints: dco_decode_list_project_keyframe_view(arr[9]),
+      maskRotationMilliDegrees: dco_decode_list_project_keyframe_view(arr[10]),
     );
   }
 
@@ -13588,6 +13593,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_rotationMilliDegrees = sse_decode_list_project_keyframe_view(
       deserializer,
     );
+    var var_maskCentreXBasisPoints = sse_decode_list_project_keyframe_view(
+      deserializer,
+    );
+    var var_maskCentreYBasisPoints = sse_decode_list_project_keyframe_view(
+      deserializer,
+    );
+    var var_maskWidthBasisPoints = sse_decode_list_project_keyframe_view(
+      deserializer,
+    );
+    var var_maskHeightBasisPoints = sse_decode_list_project_keyframe_view(
+      deserializer,
+    );
+    var var_maskRotationMilliDegrees = sse_decode_list_project_keyframe_view(
+      deserializer,
+    );
     return ProjectClipAnimationView(
       opacityBasisPoints: var_opacityBasisPoints,
       xMilliCanvas: var_xMilliCanvas,
@@ -13595,6 +13615,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       scaleXMilli: var_scaleXMilli,
       scaleYMilli: var_scaleYMilli,
       rotationMilliDegrees: var_rotationMilliDegrees,
+      maskCentreXBasisPoints: var_maskCentreXBasisPoints,
+      maskCentreYBasisPoints: var_maskCentreYBasisPoints,
+      maskWidthBasisPoints: var_maskWidthBasisPoints,
+      maskHeightBasisPoints: var_maskHeightBasisPoints,
+      maskRotationMilliDegrees: var_maskRotationMilliDegrees,
     );
   }
 
@@ -16971,6 +16996,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_project_keyframe_view(self.scaleYMilli, serializer);
     sse_encode_list_project_keyframe_view(
       self.rotationMilliDegrees,
+      serializer,
+    );
+    sse_encode_list_project_keyframe_view(
+      self.maskCentreXBasisPoints,
+      serializer,
+    );
+    sse_encode_list_project_keyframe_view(
+      self.maskCentreYBasisPoints,
+      serializer,
+    );
+    sse_encode_list_project_keyframe_view(
+      self.maskWidthBasisPoints,
+      serializer,
+    );
+    sse_encode_list_project_keyframe_view(
+      self.maskHeightBasisPoints,
+      serializer,
+    );
+    sse_encode_list_project_keyframe_view(
+      self.maskRotationMilliDegrees,
       serializer,
     );
   }

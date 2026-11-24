@@ -2080,6 +2080,8 @@ mod desktop {
                             clip.timeline_start,
                             time,
                         );
+                        let mask =
+                            animated_mask(&clip.animation, clip.mask, clip.timeline_start, time);
                         Ok(CompositorLayer::Rgba(
                             RgbaVideoLayer::new(
                                 rgba.descriptor().width(),
@@ -2088,7 +2090,7 @@ mod desktop {
                             )?
                             .with_visual_settings(transform, clip.crop, opacity)?
                             .with_blend(clip.blend)
-                            .with_mask(clip.mask)
+                            .with_mask(mask)
                             .with_chroma_key(clip.chroma_key),
                         ))
                     }
@@ -2100,9 +2102,19 @@ mod desktop {
                             clip.timeline_start,
                             time,
                         );
+                        // This path only sees clips that cover the output, so
+                        // the mask is absent or the identity. It is still
+                        // threaded rather than assumed: the two decoders must
+                        // not disagree about a layer that has one.
                         Ok(CompositorLayer::Nv12(
                             Nv12VideoLayer::from_contiguous(width, height, nv12.bytes())?
-                                .with_visual_settings(transform, clip.crop, opacity)?,
+                                .with_visual_settings(transform, clip.crop, opacity)?
+                                .with_mask(animated_mask(
+                                    &clip.animation,
+                                    clip.mask,
+                                    clip.timeline_start,
+                                    time,
+                                )),
                         ))
                     }
                 })
@@ -2128,7 +2140,7 @@ mod desktop {
                         // An adjustment layer's mask says where the grade applies.
                         // It used to be dropped here, so a masked grade covered the
                         // whole frame.
-                        mask: clip.mask,
+                        mask: animated_mask(&clip.animation, clip.mask, clip.timeline_start, time),
                         scale: program
                             .canvas
                             .map_or(or_render::RenderScale::UNITY, |canvas| {
@@ -2265,9 +2277,10 @@ mod desktop {
                     .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?
                     .with_visual_settings(transform, clip.crop, opacity)
                     .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?;
+                let mask = animated_mask(&clip.animation, clip.mask, clip.timeline_start, time);
                 layer = layer
                     .with_blend(clip.blend)
-                    .with_mask(clip.mask)
+                    .with_mask(mask)
                     .with_chroma_key(clip.chroma_key);
                 if let Some(key) = cache_key {
                     layer = layer.with_cache_key(*key);
@@ -3634,6 +3647,9 @@ mod desktop {
             || !animation.scale_x_milli.is_empty()
             || !animation.scale_y_milli.is_empty()
             || !animation.rotation_milli_degrees.is_empty()
+            // A mask that moves changes which pixels the layer paints, so a
+            // scissor taken from the rest pose would cut the moving shape off.
+            || animation.animates_mask()
     }
 
     /// The transform and opacity a clip has at `time`, after animation.
@@ -3654,6 +3670,26 @@ mod desktop {
             .checked_sub(timeline_start)
             .unwrap_or(RationalTime::zero());
         animation.sample(transform, opacity, elapsed)
+    }
+
+    /// The mask a layer cuts with at `time`, after animation.
+    ///
+    /// Most clips animate nothing and pay one empty check; a clip with mask
+    /// channels samples them, and a clip without a mask is unmasked however
+    /// many keyframes it carries.
+    fn animated_mask(
+        animation: &ClipAnimation,
+        mask: Option<Mask>,
+        timeline_start: RationalTime,
+        time: RationalTime,
+    ) -> Option<Mask> {
+        if !animation.animates_mask() {
+            return mask;
+        }
+        let elapsed = time
+            .checked_sub(timeline_start)
+            .unwrap_or(RationalTime::zero());
+        animation.sample_mask(mask, elapsed)
     }
 
     #[derive(Clone)]
@@ -7031,8 +7067,8 @@ mod desktop {
     mod android_preparation_tests {
         use super::*;
         use or_core::{
-            Keyframe, KeyframeEasing, KeyframeTrack, ProjectFileSession, decode_project,
-            save_project_file_atomic,
+            Keyframe, KeyframeEasing, KeyframeTrack, Mask, MaskShape, ProjectFileSession,
+            decode_project, save_project_file_atomic,
         };
         use std::{
             fs,
@@ -7143,6 +7179,90 @@ mod desktop {
                 at_one_second.basis_points, 5_000,
                 "one second into a two-second fade must be half opaque"
             );
+        }
+
+        /// A mask channel moves the shape the clip already cuts with, at clip
+        /// time, and leaves a clip that has no mask alone.
+        ///
+        /// The sampler this guards is the one the renderer reads: a version
+        /// that returned the static mask would pass every compositing lane,
+        /// because those lanes never animate anything.
+        #[test]
+        fn a_mask_channel_opens_the_shape_over_the_clip() {
+            let mask = Mask {
+                shape: MaskShape::Rectangle,
+                width_basis_points: 1,
+                ..Mask::default()
+            };
+            let animation = ClipAnimation {
+                mask_width_basis_points: KeyframeTrack {
+                    keyframes: vec![
+                        Keyframe {
+                            at: RationalTime::ZERO,
+                            value: 1,
+                            easing: KeyframeEasing::Linear,
+                        },
+                        Keyframe {
+                            at: RationalTime::new(2, 1).unwrap(),
+                            value: 10_000,
+                            easing: KeyframeEasing::Linear,
+                        },
+                    ],
+                },
+                ..ClipAnimation::default()
+            };
+            let start = RationalTime::new(5, 1).unwrap();
+
+            let at_start = animated_mask(&animation, Some(mask), start, start)
+                .expect("a masked clip stays masked");
+            let half = animated_mask(
+                &animation,
+                Some(mask),
+                start,
+                start.checked_add(RationalTime::new(1, 1).unwrap()).unwrap(),
+            )
+            .expect("a masked clip stays masked");
+
+            assert_eq!(at_start.width_basis_points, 1);
+            assert!(
+                (4_900..=5_100).contains(&half.width_basis_points),
+                "halfway through the wipe the width must be about half, got {}",
+                half.width_basis_points
+            );
+            assert_eq!(
+                animation.sample_mask(None, RationalTime::ZERO),
+                None,
+                "channels cannot invent a mask that the clip does not have"
+            );
+        }
+
+        /// A moving mask changes which pixels a layer paints, so a text scissor
+        /// taken from the rest pose would cut the animation off.
+        #[test]
+        fn a_moving_mask_counts_as_geometry_but_a_fade_does_not() {
+            let moving = ClipAnimation {
+                mask_centre_x_basis_points: KeyframeTrack {
+                    keyframes: vec![Keyframe {
+                        at: RationalTime::ZERO,
+                        value: 5_000,
+                        easing: KeyframeEasing::Linear,
+                    }],
+                },
+                ..ClipAnimation::default()
+            };
+            assert!(moves_geometry(&moving));
+
+            let fading = ClipAnimation {
+                opacity_basis_points: KeyframeTrack {
+                    keyframes: vec![Keyframe {
+                        at: RationalTime::ZERO,
+                        value: 5_000,
+                        easing: KeyframeEasing::Linear,
+                    }],
+                },
+                ..ClipAnimation::default()
+            };
+            assert!(!moves_geometry(&fading));
         }
 
         #[test]

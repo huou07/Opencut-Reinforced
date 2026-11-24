@@ -42,7 +42,7 @@ pub const GLOW_THRESHOLD_BASIS_POINTS: u16 = 5_000;
 /// of the 10 000 at which every pixel would be averaged with the frame's centre.
 pub const MAX_ZOOM_BLUR_BASIS_POINTS: u16 = 6_000;
 
-/// Most keyframes one channel may hold. Six channels per clip keep a project
+/// Most keyframes one channel may hold. Eleven channels per clip keep a project
 /// file predictable; a longer animation belongs in a MotionScene.
 pub const MAX_KEYFRAMES_PER_CHANNEL: usize = 64;
 pub const MIN_TEXT_SIZE_MILLI_POINTS: u32 = 4_000;
@@ -966,8 +966,12 @@ impl MaskShape {
 /// Geometry is in the layer's own untransformed space, as fractions of its
 /// width and height in basis points, so the mask follows the picture when the
 /// clip is moved, scaled or rotated: it is a property of the layer, not of the
-/// canvas. Times are not involved — a keyframed mask would be a second animation
-/// domain, and this one is deliberately static for now.
+/// canvas.
+///
+/// The shape and the inversion are fixed for the life of the layer; the five
+/// numbers that place it — centre X and Y, width, height and rotation — can be
+/// keyframed through [`ClipAnimation`], which is how a mask follows a subject
+/// or opens over time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mask {
@@ -2672,6 +2676,18 @@ impl KeyframeBounds {
         lowest: -360_000,
         highest: 360_000,
     };
+    const MASK_CENTRE: Self = Self {
+        lowest: 0,
+        highest: 10_000,
+    };
+    const MASK_SIZE: Self = Self {
+        lowest: 1,
+        highest: Mask::MAX_SIZE_BASIS_POINTS as i32,
+    };
+    const MASK_ROTATION: Self = Self {
+        lowest: -Mask::MAX_ROTATION_MILLI_DEGREES,
+        highest: Mask::MAX_ROTATION_MILLI_DEGREES,
+    };
 
     fn clamp(self, value: i32) -> i32 {
         value.clamp(self.lowest, self.highest)
@@ -2747,6 +2763,30 @@ fn sample_opacity(track: &KeyframeTrack, elapsed: RationalTime, fallback: u16) -
     u16::try_from(value.clamp(0, 10_000)).unwrap_or(u16::MAX)
 }
 
+fn sample_mask_centre(track: &KeyframeTrack, elapsed: RationalTime, fallback: u16) -> u16 {
+    let fallback = i32::from(fallback);
+    let value = track.sample_at(elapsed, fallback);
+    u16::try_from(value.clamp(0, 10_000)).unwrap_or(5_000)
+}
+
+fn sample_mask_size(track: &KeyframeTrack, elapsed: RationalTime, fallback: u16) -> u16 {
+    let fallback = i32::from(fallback);
+    let value = track.sample_at(elapsed, fallback);
+    u16::try_from(value.clamp(1, i32::from(Mask::MAX_SIZE_BASIS_POINTS)))
+        .unwrap_or(Mask::MAX_SIZE_BASIS_POINTS)
+}
+
+/// An easing may overshoot its segment, and a mask may not: `Mask::is_valid`
+/// refuses a rotation past a full turn, so sampling past one would turn a legal
+/// animation into settings the clip validator rejects.
+fn sample_mask_rotation(track: &KeyframeTrack, elapsed: RationalTime, fallback: i32) -> i32 {
+    let value = track.sample_at(elapsed, fallback);
+    value.clamp(
+        -Mask::MAX_ROTATION_MILLI_DEGREES,
+        Mask::MAX_ROTATION_MILLI_DEGREES,
+    )
+}
+
 fn interpolate(previous: &Keyframe, next: &Keyframe, at: RationalTime) -> i32 {
     let permille = permille_between(previous.at, next.at, at).unwrap_or(0);
     let shaped = previous.easing.shape(permille);
@@ -2791,6 +2831,19 @@ pub struct ClipAnimation {
     pub scale_y_milli: KeyframeTrack,
     #[serde(default)]
     pub rotation_milli_degrees: KeyframeTrack,
+    // The mask's place on the layer. They are inert while the clip has no mask:
+    // a channel cannot invent one, because a shape and an inversion are not
+    // numbers and an animation that described them would be a second mask.
+    #[serde(default)]
+    pub mask_centre_x_basis_points: KeyframeTrack,
+    #[serde(default)]
+    pub mask_centre_y_basis_points: KeyframeTrack,
+    #[serde(default)]
+    pub mask_width_basis_points: KeyframeTrack,
+    #[serde(default)]
+    pub mask_height_basis_points: KeyframeTrack,
+    #[serde(default)]
+    pub mask_rotation_milli_degrees: KeyframeTrack,
 }
 
 impl ClipAnimation {
@@ -2802,6 +2855,11 @@ impl ClipAnimation {
             &self.scale_x_milli,
             &self.scale_y_milli,
             &self.rotation_milli_degrees,
+            &self.mask_centre_x_basis_points,
+            &self.mask_centre_y_basis_points,
+            &self.mask_width_basis_points,
+            &self.mask_height_basis_points,
+            &self.mask_rotation_milli_degrees,
         ]
         .into_iter()
         .all(KeyframeTrack::is_empty)
@@ -2815,6 +2873,11 @@ impl ClipAnimation {
             &self.scale_x_milli,
             &self.scale_y_milli,
             &self.rotation_milli_degrees,
+            &self.mask_centre_x_basis_points,
+            &self.mask_centre_y_basis_points,
+            &self.mask_width_basis_points,
+            &self.mask_height_basis_points,
+            &self.mask_rotation_milli_degrees,
         ]
         .into_iter()
         .all(|track| track.is_valid_for_duration(duration))
@@ -2843,6 +2906,28 @@ impl ClipAnimation {
                 .keyframes
                 .iter()
                 .all(|keyframe| (-360_000..=360_000).contains(&keyframe.value))
+            && self
+                .mask_centre_x_basis_points
+                .keyframes
+                .iter()
+                .chain(self.mask_centre_y_basis_points.keyframes.iter())
+                .all(|keyframe| (0..=10_000).contains(&keyframe.value))
+            && self
+                .mask_width_basis_points
+                .keyframes
+                .iter()
+                .chain(self.mask_height_basis_points.keyframes.iter())
+                .all(|keyframe| {
+                    (1..=i32::from(Mask::MAX_SIZE_BASIS_POINTS)).contains(&keyframe.value)
+                })
+            && self
+                .mask_rotation_milli_degrees
+                .keyframes
+                .iter()
+                .all(|keyframe| {
+                    (-Mask::MAX_ROTATION_MILLI_DEGREES..=Mask::MAX_ROTATION_MILLI_DEGREES)
+                        .contains(&keyframe.value)
+                })
     }
 
     /// The transform and opacity a frame at `elapsed` seconds should use.
@@ -2873,6 +2958,56 @@ impl ClipAnimation {
             basis_points: sample_opacity(&self.opacity_basis_points, elapsed, opacity.basis_points),
         };
         (transform, opacity)
+    }
+
+    /// Whether any mask channel is animated.
+    pub fn animates_mask(&self) -> bool {
+        !self.mask_centre_x_basis_points.is_empty()
+            || !self.mask_centre_y_basis_points.is_empty()
+            || !self.mask_width_basis_points.is_empty()
+            || !self.mask_height_basis_points.is_empty()
+            || !self.mask_rotation_milli_degrees.is_empty()
+    }
+
+    /// The mask a frame at `elapsed` should cut with.
+    ///
+    /// The channels move the shape the clip already has; they cannot give a
+    /// masked clip its first mask, and a clip without one stays unmasked however
+    /// many keyframes it carries. That is why the fallback is the whole mask
+    /// rather than a default shape.
+    pub fn sample_mask(&self, mask: Option<Mask>, elapsed: RationalTime) -> Option<Mask> {
+        let mask = mask?;
+        if !self.animates_mask() {
+            return Some(mask);
+        }
+        Some(Mask {
+            centre_x_basis_points: sample_mask_centre(
+                &self.mask_centre_x_basis_points,
+                elapsed,
+                mask.centre_x_basis_points,
+            ),
+            centre_y_basis_points: sample_mask_centre(
+                &self.mask_centre_y_basis_points,
+                elapsed,
+                mask.centre_y_basis_points,
+            ),
+            width_basis_points: sample_mask_size(
+                &self.mask_width_basis_points,
+                elapsed,
+                mask.width_basis_points,
+            ),
+            height_basis_points: sample_mask_size(
+                &self.mask_height_basis_points,
+                elapsed,
+                mask.height_basis_points,
+            ),
+            rotation_milli_degrees: sample_mask_rotation(
+                &self.mask_rotation_milli_degrees,
+                elapsed,
+                mask.rotation_milli_degrees,
+            ),
+            ..mask
+        })
     }
 
     /// This animation as it reads on a piece that starts `head` seconds into the
@@ -2906,6 +3041,31 @@ impl ClipAnimation {
                 head,
                 duration,
                 KeyframeBounds::ROTATION,
+            ),
+            mask_centre_x_basis_points: self.mask_centre_x_basis_points.recut(
+                head,
+                duration,
+                KeyframeBounds::MASK_CENTRE,
+            ),
+            mask_centre_y_basis_points: self.mask_centre_y_basis_points.recut(
+                head,
+                duration,
+                KeyframeBounds::MASK_CENTRE,
+            ),
+            mask_width_basis_points: self.mask_width_basis_points.recut(
+                head,
+                duration,
+                KeyframeBounds::MASK_SIZE,
+            ),
+            mask_height_basis_points: self.mask_height_basis_points.recut(
+                head,
+                duration,
+                KeyframeBounds::MASK_SIZE,
+            ),
+            mask_rotation_milli_degrees: self.mask_rotation_milli_degrees.recut(
+                head,
+                duration,
+                KeyframeBounds::MASK_ROTATION,
             ),
         }
     }
@@ -5120,10 +5280,10 @@ mod tests {
     use super::{
         ClipAnimation, ClipContent, ClipId, ClipSettings, Keyframe, KeyframeEasing, KeyframeTrack,
         MAX_KEYFRAMES_PER_CHANNEL, MAX_TIMELINE_CLIPS, MAX_TIMELINE_CLIPS_PER_TRACK,
-        MAX_TIMELINE_MARKER_LABEL_BYTES, MAX_TIMELINE_MARKERS, MAX_TIMELINE_TRACKS, MarkerId,
-        Opacity, ProjectTimeline, SequenceTimingError, TextBackground, TextColor, TextFormatting,
-        TextVerticalAnchor, TimelineClip, TimelineMarker, TimelineTrack, TrackId, TrackKind,
-        TrackState, Transform, VisualSettings,
+        MAX_TIMELINE_MARKER_LABEL_BYTES, MAX_TIMELINE_MARKERS, MAX_TIMELINE_TRACKS, MarkerId, Mask,
+        MaskShape, Opacity, ProjectTimeline, SequenceTimingError, TextBackground, TextColor,
+        TextFormatting, TextVerticalAnchor, TimelineClip, TimelineMarker, TimelineTrack, TrackId,
+        TrackKind, TrackState, Transform, VisualSettings,
     };
     use crate::{
         AudioStreamMetadata, MediaId, MediaItem, MediaMetadata, MediaSourceRef,
@@ -5996,6 +6156,124 @@ mod tests {
         assert_eq!(transform.x_milli_canvas, -500);
         assert_eq!(transform.scale_x_milli, Transform::IDENTITY.scale_x_milli);
         assert_eq!(opacity.basis_points, 500);
+    }
+
+    #[test]
+    fn a_mask_channel_moves_the_shape_the_clip_already_has() {
+        let mask = Mask {
+            shape: MaskShape::Ellipse,
+            centre_x_basis_points: 5_000,
+            centre_y_basis_points: 5_000,
+            width_basis_points: 4_000,
+            height_basis_points: 4_000,
+            rotation_milli_degrees: 0,
+            feather_basis_points: 250,
+            inverted: true,
+        };
+        let animation = ClipAnimation {
+            mask_width_basis_points: two_keyframes(KeyframeEasing::Linear),
+            ..ClipAnimation::default()
+        };
+        let sampled = animation
+            .sample_mask(Some(mask), time(1, 2))
+            .expect("a masked clip stays masked");
+        assert_eq!(sampled.width_basis_points, 500);
+        assert_eq!(sampled.height_basis_points, 4_000);
+        assert_eq!(sampled.shape, MaskShape::Ellipse);
+        assert_eq!(sampled.feather_basis_points, 250);
+        assert!(sampled.inverted);
+    }
+
+    #[test]
+    fn mask_channels_cannot_give_an_unmasked_clip_a_mask() {
+        let animation = ClipAnimation {
+            mask_centre_x_basis_points: two_keyframes(KeyframeEasing::Linear),
+            ..ClipAnimation::default()
+        };
+        assert!(animation.sample_mask(None, time(1, 2)).is_none());
+        assert!(animation.animates_mask());
+    }
+
+    #[test]
+    fn an_inert_mask_animation_leaves_the_mask_untouched() {
+        let mask = Mask {
+            shape: MaskShape::Rectangle,
+            centre_x_basis_points: 3_000,
+            centre_y_basis_points: 6_000,
+            width_basis_points: 2_000,
+            height_basis_points: 2_000,
+            rotation_milli_degrees: 45_000,
+            feather_basis_points: 0,
+            inverted: false,
+        };
+        let animation = ClipAnimation {
+            x_milli_canvas: two_keyframes(KeyframeEasing::Linear),
+            ..ClipAnimation::default()
+        };
+        assert!(!animation.animates_mask());
+        assert_eq!(animation.sample_mask(Some(mask), time(1, 2)), Some(mask));
+    }
+
+    #[test]
+    fn mask_validation_refuses_a_centre_outside_the_layer_and_a_size_of_zero() {
+        let duration = time(2, 1);
+        let outside = ClipAnimation {
+            mask_centre_x_basis_points: KeyframeTrack {
+                keyframes: vec![keyframe(time(0, 1), 12_000)],
+            },
+            ..ClipAnimation::default()
+        };
+        assert!(!outside.is_valid_for_duration(duration));
+
+        let flat = ClipAnimation {
+            mask_height_basis_points: KeyframeTrack {
+                keyframes: vec![keyframe(time(0, 1), 0)],
+            },
+            ..ClipAnimation::default()
+        };
+        assert!(!flat.is_valid_for_duration(duration));
+
+        let legal = ClipAnimation {
+            mask_centre_y_basis_points: KeyframeTrack {
+                keyframes: vec![keyframe(time(0, 1), 10_000)],
+            },
+            mask_width_basis_points: KeyframeTrack {
+                keyframes: vec![keyframe(time(0, 1), 20_000)],
+            },
+            ..ClipAnimation::default()
+        };
+        assert!(legal.is_valid_for_duration(duration));
+        assert!(!legal.is_empty());
+    }
+
+    #[test]
+    fn a_sampled_mask_rotation_never_leaves_the_range_the_validator_accepts() {
+        let mask = Mask {
+            shape: MaskShape::Rectangle,
+            centre_x_basis_points: 5_000,
+            centre_y_basis_points: 5_000,
+            width_basis_points: 10_000,
+            height_basis_points: 10_000,
+            rotation_milli_degrees: 0,
+            feather_basis_points: 0,
+            inverted: false,
+        };
+        let animation = ClipAnimation {
+            mask_rotation_milli_degrees: KeyframeTrack {
+                keyframes: vec![keyframe(time(0, 1), 359_000), keyframe(time(1, 1), 360_000)],
+            },
+            ..ClipAnimation::default()
+        };
+        for step in 0..=10 {
+            let sampled = animation
+                .sample_mask(Some(mask), time(step, 10))
+                .expect("masked");
+            assert!(
+                (-Mask::MAX_ROTATION_MILLI_DEGREES..=Mask::MAX_ROTATION_MILLI_DEGREES)
+                    .contains(&sampled.rotation_milli_degrees),
+                "rotation left the accepted range at step {step}"
+            );
+        }
     }
 
     #[test]

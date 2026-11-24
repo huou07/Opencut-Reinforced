@@ -138,9 +138,8 @@ CLI without a second code path.
   canvas. A mask that covers the whole layer with no feather, rotation or
   inversion is the identity and is stored as absent. A masked layer composites
   through the compositor: the shortcuts that hand back a source frame untouched
-  must refuse it, exactly as they must refuse a blended layer. Bezier paths,
-  matte tracking and keyframed masks are separate work items, not variants of
-  this one.
+  must refuse it, exactly as they must refuse a blended layer. Bezier paths and
+  matte tracking are separate work items, not variants of this one.
 - **R3b.1** The mask is reachable from the picture as well as from the
   inspector. The viewer draws the shape where the compositor will cut it — over
   the clip's transformed box, so it follows a moved, scaled and rotated picture
@@ -152,6 +151,30 @@ CLI without a second code path.
   the bridge correctly refuses. Placing the mask is a MODE, not a preference: it
   is cleared whenever the selection changes, and it is refused rather than armed
   and inert when the selected clip has no mask.
+- **R3b.2** The mask's **placement** animates: centre X, centre Y, width, height
+  and rotation are five `KeyframeTrack` channels on `ClipAnimation`, keyed like
+  the transform's and read at clip time by the same sampler. The shape and the
+  inversion flag are NOT channels, because a keyframe holds one integer and a
+  shape is not a number; an animation that described them would be a second
+  mask. The channels move the mask the clip already has: they cannot create one,
+  so a clip without a mask stays unmasked however many mask keyframes it
+  carries, and the inspector offers no mask channel on such a clip. Every
+  channel is `#[serde(default)]`, so a project written before this exists reads
+  unchanged and no schema version changes. MASK-01..MASK-05 below bound the
+  values, and a sampled value is clamped into its bound because an easing may
+  overshoot its segment while `Mask::is_valid` refuses a shape the validator
+  cannot accept. A mask that moves counts as geometry: the render shortcuts that
+  hand back a source frame untouched, and the text scissor taken from the rest
+  pose, both refuse it.
+- **R3b.3** MASK-01 centre X and centre Y, 0–10 000 basis points (0 % is the
+  layer's left/top edge, 10 000 its right/bottom). MASK-02 width and height,
+  1–20 000 basis points, the same bound `Mask::MAX_SIZE_BASIS_POINTS` holds, so
+  a mask may be wider than its layer and slide across it. MASK-03 rotation,
+  −360 000–360 000 milli-degrees. MASK-04 a mask channel is inert on a clip with
+  no mask and never manufactures one. MASK-05 the channels are named
+  `mask_centre_x`, `mask_centre_y`, `mask_width`, `mask_height` and
+  `mask_rotation` on the CLI's `--channel`, which is the wire name every other
+  caller uses.
 - **R3c** A clip may name a colour that becomes transparent: `ChromaKey { red,
   green, blue, similarity_basis_points, smoothness_basis_points,
   spill_basis_points }`, carried as `VisualSettings::chroma_key`. The matte is
@@ -993,6 +1016,7 @@ CLI without a second code path.
 | AC22 | `crates/or_core/src/colour_wheels.rs` (eleven lanes: neutral changes nothing, the weights sum to one everywhere, black belongs to the shadows and white to the highlights, a highlight wheel cannot move a black pixel, a shadow wheel cannot move a white pixel, amber lifts red and green and lowers blue, magenta lifts red and blue and lowers green, both axes at full travel are a hue shift, the luma slider is shared by three channels, an axis past full travel is refused, a setting round-trips and a sparse setting reads as neutral); `crates/or_render/tests/colour_wheels.rs` (eight lanes on real pixels: neutral is byte-identical, the highlight wheel leaves black alone, the shadow wheel leaves white alone, the midtone wheel moves the middle and hardly the ends, the luma slider brightens only its zone and cannot wrap past 255, no pixel holds colour above its alpha, a transparent pixel gains no colour, the same setting draws the same frame); `crates/or_app_bridge/src/preview.rs::a_wheel_graded_layer_never_takes_the_direct_path` (proven red by deleting the shortcut clause: `a graded clip would skip the processor and draw the source`); `scripts/ui_scenarios/colour-wheels.json` (a pointer gesture on the highlight pad, then the saved project holds `wheels.highlights.blue_amber = 5000` while the shadow wheel stays 0; proven red by stashing the bridge write path) | unit, golden, journey |
 | AC21 | `crates/or_render/tests/effect_golden_frames.rs` (seven lanes, one per claim: `::exposure_is_a_multiplier_and_saturates_instead_of_wrapping`, `::temperature_warms_toward_amber_and_tint_toward_magenta`, `::vibrance_moves_a_muted_colour_more_than_an_already_vivid_one`, `::a_vignette_leaves_the_centre_alone_and_darkens_every_corner`, `::posterize_keeps_both_ends_of_the_scale`, `::a_hue_rotation_leaves_grey_grey_and_returns_red_after_a_full_turn`, `::sharpen_keeps_a_flat_area_flat_and_lifts_an_edge`); `scripts/ui_scenarios/colour-grading.json` (five effects reach the saved project through the inspector); an export measured with `--exposure 1000` (40 → 80) and `--vignette 4000` (centre 80, corner 0) | unit, integration, journey |
 | AC17 | `crates/or_render/tests/masks.rs` (six lanes on real pixels: `::a_default_mask_hides_nothing`, `::a_rectangle_half_hides_the_other_half`, `::an_ellipse_is_round`, `::an_inverted_mask_cuts_a_hole`, `::a_feather_makes_the_edge_a_gradient`, `::a_rotated_rectangle_turns_its_edges`); `scripts/ui_scenarios/mask-shape.json` | integration + journey |
+| AC17b | `crates/or_core/src/timeline.rs::{a_mask_channel_moves_the_shape_the_clip_already_has, mask_channels_cannot_give_an_unmasked_clip_a_mask, an_inert_mask_animation_leaves_the_mask_untouched, mask_validation_refuses_a_centre_outside_the_layer_and_a_size_of_zero, a_sampled_mask_rotation_never_leaves_the_range_the_validator_accepts}`; `crates/or_app_bridge/src/preview.rs::{a_mask_channel_opens_the_shape_over_the_clip, a_moving_mask_counts_as_geometry_but_a_fade_does_not}`; `crates/or_cli/tests/semantic_cli.rs::headless_mask_channels_are_keyframed_and_cleared_by_name`; `apps/or_app/test/clip_animation_mask_channels_test.dart` (four lanes: a clip with no mask offers no mask channel, a masked clip offers all five, adding a keyframe seeds it from the mask on the clip, mask keyframes on disk are shown and removable) | unit, cli, widget |
 | AC17b | `apps/or_app/test/viewer_mask_overlay_test.dart`: the `maskMap` group (identity maps layer space onto the frame; a 500/1000 clip maps (0,0) to (160,90); v runs down so a mask near the top stays near the top; `unmap` inverts `point` under a scaled, moved and rotated clip), the `maskShapeUv` group (a full-layer mask covers 0..1, a half-width one spans half, a quarter turn swaps the long axis, a layer rotation turns the corners with the picture), the `withMask` group (writes the mask and states `updateMask`, and keeps the blend, key, grade, curve and LUT), and the `ViewerMaskOverlay gestures` group (`a drag on the shape commits exactly once`, `the mask leaves the transform overlay alone`, `a corner handle resizes instead of moving`, `a click with no movement commits nothing`, `a disabled overlay ignores the pointer`); `apps/or_app/test/viewer_transform_overlay_test.dart::a click with no movement commits nothing` holds the same rule on the transform box | widget |
 | AC18 | `crates/or_app_bridge/src/preview.rs::a_masked_layer_never_takes_the_direct_path` | unit |
 | AC13 | `crates/or_app_bridge/src/preview.rs::a_reversed_video_clip_drops_its_own_soundtrack_from_the_program` (a clip with sound loses it when reversed and gets it back when played forwards), `::a_reversed_audio_clip_is_silent`, `::undoing_a_reverse_restores_the_soundtrack`; `apps/or_app/test/widget_test.dart::reversing a clip with sound asks before it silences it` (dialog present, `reversedCalls` still 0 before it, cancel leaves the switch off), `::a clip with no sound reverses without asking`; `scripts/ui_scenarios/reverse-audio.json` | unit + widget + journey |

@@ -4051,6 +4051,135 @@ fn headless_keyframes_merge_replace_and_clear() {
     );
 }
 
+/// The mask's placement is animated through the same verb as the transform, so
+/// an agent that can move a clip can also open a mask over it.
+#[test]
+fn headless_mask_channels_are_keyframed_and_cleared_by_name() {
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    create_project(&path, "Mask animation");
+
+    let track_id = TrackId::generate();
+    let clip_id = ClipId::generate();
+    add_track(&path, "text", track_id);
+    insert_text_clip(&path, track_id, clip_id, "0/1", "2/1", "Wipe");
+
+    json_success(timeline_args(
+        &path,
+        &[
+            "add-keyframe",
+            "--clip",
+            &clip_id.to_string(),
+            "--channel",
+            "mask_width",
+            "--at",
+            "0/1",
+            "--value",
+            "1",
+        ],
+    ));
+    json_success(timeline_args(
+        &path,
+        &[
+            "add-keyframe",
+            "--clip",
+            &clip_id.to_string(),
+            "--channel",
+            "mask_width",
+            "--at",
+            "2/1",
+            "--value",
+            "10000",
+            "--easing",
+            "ease_out",
+        ],
+    ));
+    json_success(timeline_args(
+        &path,
+        &[
+            "add-keyframe",
+            "--clip",
+            &clip_id.to_string(),
+            "--channel",
+            "mask_centre_x",
+            "--at",
+            "0/1",
+            "--value",
+            "5000",
+        ],
+    ));
+
+    let project = load_project_file(&path).unwrap();
+    let clip = project
+        .timeline()
+        .tracks()
+        .iter()
+        .find(|track| track.id() == track_id)
+        .unwrap()
+        .clips()
+        .iter()
+        .find(|clip| clip.id() == clip_id)
+        .unwrap();
+    let ClipSettings::Visual(visual) = clip.settings() else {
+        panic!("text clips carry visual settings");
+    };
+    let width = &visual.animation.mask_width_basis_points.keyframes;
+    assert_eq!(width.len(), 2);
+    assert_eq!(width[0].value, 1);
+    assert_eq!(width[1].value, 10_000);
+    assert_eq!(width[1].easing, KeyframeEasing::EaseOut);
+    assert_eq!(
+        visual.animation.mask_centre_x_basis_points.keyframes.len(),
+        1
+    );
+    assert!(visual.animation.animates_mask());
+    assert!(
+        visual
+            .animation
+            .mask_centre_y_basis_points
+            .keyframes
+            .is_empty(),
+        "a channel that was never named stays empty"
+    );
+
+    json_success(timeline_args(
+        &path,
+        &[
+            "clear-animation",
+            "--clip",
+            &clip_id.to_string(),
+            "--channel",
+            "mask_width",
+        ],
+    ));
+    let project = load_project_file(&path).unwrap();
+    let clip = project
+        .timeline()
+        .tracks()
+        .iter()
+        .find(|track| track.id() == track_id)
+        .unwrap()
+        .clips()
+        .iter()
+        .find(|clip| clip.id() == clip_id)
+        .unwrap();
+    let ClipSettings::Visual(visual) = clip.settings() else {
+        panic!("text clips carry visual settings");
+    };
+    assert!(
+        visual
+            .animation
+            .mask_width_basis_points
+            .keyframes
+            .is_empty()
+    );
+    assert_eq!(
+        visual.animation.mask_centre_x_basis_points.keyframes.len(),
+        1,
+        "clearing one channel leaves the others"
+    );
+}
+
 #[test]
 fn headless_move_clips_shifts_the_whole_group() {
     let directory = TestDirectory::new();

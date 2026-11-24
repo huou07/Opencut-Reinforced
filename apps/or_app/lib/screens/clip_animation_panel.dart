@@ -197,7 +197,11 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final channels = _channelDefinitions;
+    final masked = widget.staticSettings?.mask != null;
+    final channels = [
+      for (final channel in _channelDefinitions)
+        if (!channel.needsMask || masked) channel,
+    ];
     final hasKeyframes = !_animation.isEmpty;
     return Column(
       key: const ValueKey('animation-section'),
@@ -572,6 +576,7 @@ class _AnimationChannel {
     required this.toHuman,
     required this.fromHuman,
     required this.staticValue,
+    this.needsMask = false,
   });
 
   final String wire;
@@ -589,6 +594,11 @@ class _AnimationChannel {
   final double Function(int) toHuman;
   final int? Function(double) fromHuman;
   final int Function(ProjectTimelineVisualSettings?) staticValue;
+
+  /// A mask channel is only offered on a clip that has a mask: the channels
+  /// move a shape, they cannot create one, so an "Add" button beside a mask a
+  /// clip does not have would write keyframes that no frame reads.
+  final bool needsMask;
 
   int valueFromStatic(ProjectTimelineVisualSettings? settings) =>
       staticValue(settings);
@@ -700,6 +710,76 @@ const List<_AnimationChannel> _channelDefinitions = [
     fromHuman: _rotationCanonical,
     staticValue: _staticRotation,
   ),
+  _AnimationChannel(
+    wire: 'mask_centre_x',
+    label: 'Mask X',
+    unit: '%',
+    decimals: 1,
+    minimum: 0,
+    maximum: 10000,
+    read: _maskCentreXKeyframes,
+    write: _withMaskCentreXKeyframes,
+    toHuman: _percentHuman,
+    fromHuman: _percentCanonical,
+    staticValue: _staticMaskCentreX,
+    needsMask: true,
+  ),
+  _AnimationChannel(
+    wire: 'mask_centre_y',
+    label: 'Mask Y',
+    unit: '%',
+    decimals: 1,
+    minimum: 0,
+    maximum: 10000,
+    read: _maskCentreYKeyframes,
+    write: _withMaskCentreYKeyframes,
+    toHuman: _percentHuman,
+    fromHuman: _percentCanonical,
+    staticValue: _staticMaskCentreY,
+    needsMask: true,
+  ),
+  _AnimationChannel(
+    wire: 'mask_width',
+    label: 'Mask W',
+    unit: '%',
+    decimals: 1,
+    minimum: 1,
+    maximum: 20000,
+    read: _maskWidthKeyframes,
+    write: _withMaskWidthKeyframes,
+    toHuman: _percentHuman,
+    fromHuman: _percentCanonical,
+    staticValue: _staticMaskWidth,
+    needsMask: true,
+  ),
+  _AnimationChannel(
+    wire: 'mask_height',
+    label: 'Mask H',
+    unit: '%',
+    decimals: 1,
+    minimum: 1,
+    maximum: 20000,
+    read: _maskHeightKeyframes,
+    write: _withMaskHeightKeyframes,
+    toHuman: _percentHuman,
+    fromHuman: _percentCanonical,
+    staticValue: _staticMaskHeight,
+    needsMask: true,
+  ),
+  _AnimationChannel(
+    wire: 'mask_rotation',
+    label: 'Mask rotation',
+    unit: '°',
+    decimals: 1,
+    minimum: -360000,
+    maximum: 360000,
+    read: _maskRotationKeyframes,
+    write: _withMaskRotationKeyframes,
+    toHuman: _rotationHuman,
+    fromHuman: _rotationCanonical,
+    staticValue: _staticMaskRotation,
+    needsMask: true,
+  ),
 ];
 
 List<ProjectKeyframe> _opacityKeyframes(ProjectClipAnimation a) =>
@@ -744,3 +824,46 @@ int _staticScaleX(ProjectTimelineVisualSettings? s) => s?.scaleXMilli ?? 1000;
 int _staticScaleY(ProjectTimelineVisualSettings? s) => s?.scaleYMilli ?? 1000;
 int _staticRotation(ProjectTimelineVisualSettings? s) =>
     s?.rotationMilliDegrees ?? 0;
+
+List<ProjectKeyframe> _maskCentreXKeyframes(ProjectClipAnimation a) =>
+    a.maskCentreXBasisPoints;
+List<ProjectKeyframe> _maskCentreYKeyframes(ProjectClipAnimation a) =>
+    a.maskCentreYBasisPoints;
+List<ProjectKeyframe> _maskWidthKeyframes(ProjectClipAnimation a) =>
+    a.maskWidthBasisPoints;
+List<ProjectKeyframe> _maskHeightKeyframes(ProjectClipAnimation a) =>
+    a.maskHeightBasisPoints;
+List<ProjectKeyframe> _maskRotationKeyframes(ProjectClipAnimation a) =>
+    a.maskRotationMilliDegrees;
+
+ProjectClipAnimation _withMaskCentreXKeyframes(
+  ProjectClipAnimation a,
+  List<ProjectKeyframe> k,
+) => a.copyWith(maskCentreXBasisPoints: k);
+ProjectClipAnimation _withMaskCentreYKeyframes(
+  ProjectClipAnimation a,
+  List<ProjectKeyframe> k,
+) => a.copyWith(maskCentreYBasisPoints: k);
+ProjectClipAnimation _withMaskWidthKeyframes(
+  ProjectClipAnimation a,
+  List<ProjectKeyframe> k,
+) => a.copyWith(maskWidthBasisPoints: k);
+ProjectClipAnimation _withMaskHeightKeyframes(
+  ProjectClipAnimation a,
+  List<ProjectKeyframe> k,
+) => a.copyWith(maskHeightBasisPoints: k);
+ProjectClipAnimation _withMaskRotationKeyframes(
+  ProjectClipAnimation a,
+  List<ProjectKeyframe> k,
+) => a.copyWith(maskRotationMilliDegrees: k);
+
+int _staticMaskCentreX(ProjectTimelineVisualSettings? s) =>
+    s?.mask?.centreXBasisPoints ?? 5000;
+int _staticMaskCentreY(ProjectTimelineVisualSettings? s) =>
+    s?.mask?.centreYBasisPoints ?? 5000;
+int _staticMaskWidth(ProjectTimelineVisualSettings? s) =>
+    s?.mask?.widthBasisPoints ?? 10000;
+int _staticMaskHeight(ProjectTimelineVisualSettings? s) =>
+    s?.mask?.heightBasisPoints ?? 10000;
+int _staticMaskRotation(ProjectTimelineVisualSettings? s) =>
+    s?.mask?.rotationMilliDegrees ?? 0;

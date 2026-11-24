@@ -4822,7 +4822,8 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             let Some(track) = animation_track(&mut visual.animation, &channel) else {
                 return Err(CliError::usage(
                     json,
-                    "--channel must be opacity, x, y, scale_x, scale_y or rotation",
+                    "--channel must be opacity, x, y, scale_x, scale_y, rotation, \
+                     mask_centre_x, mask_centre_y, mask_width, mask_height or mask_rotation",
                 ));
             };
             let at = parse_cli_rational(&required_name(&options, "--at", json)?, "--at", json)?;
@@ -4878,7 +4879,8 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     let Some(track) = animation_track(&mut visual.animation, channel) else {
                         return Err(CliError::usage(
                             json,
-                            "--channel must be opacity, x, y, scale_x, scale_y or rotation",
+                            "--channel must be opacity, x, y, scale_x, scale_y, rotation, \
+                     mask_centre_x, mask_centre_y, mask_width, mask_height or mask_rotation",
                         ));
                     };
                     track.keyframes.clear();
@@ -8825,6 +8827,11 @@ fn animation_track<'a>(
         "scale_x" => Some(&mut animation.scale_x_milli),
         "scale_y" => Some(&mut animation.scale_y_milli),
         "rotation" => Some(&mut animation.rotation_milli_degrees),
+        "mask_centre_x" => Some(&mut animation.mask_centre_x_basis_points),
+        "mask_centre_y" => Some(&mut animation.mask_centre_y_basis_points),
+        "mask_width" => Some(&mut animation.mask_width_basis_points),
+        "mask_height" => Some(&mut animation.mask_height_basis_points),
+        "mask_rotation" => Some(&mut animation.mask_rotation_milli_degrees),
         _ => None,
     }
 }

@@ -51,3 +51,7 @@ tooling/or-agent-workspace/work/
 tooling/or-agent-workspace/scenes/
 tooling/or-agent-workspace/*.orproj
 tooling/or-agent-workspace/.*.or-recovery
+
+# The binding generator writes its log here when a caller redirects output, and
+# an empty one was committed by accident. Never a source file.
+nohup.out

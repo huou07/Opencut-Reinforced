@@ -2441,7 +2441,12 @@ class ProjectKeyframe {
 }
 
 /// Every animated channel a clip has. An empty channel keeps the clip's
-/// static transform or opacity.
+/// static transform, opacity or mask.
+///
+/// The mask's shape and inversion are not channels: a keyframe holds one
+/// number, and a shape is not one. The five channels here move the mask the
+/// clip already has, so a clip without a mask stays unmasked however many
+/// keyframes it carries.
 class ProjectClipAnimation {
   const ProjectClipAnimation({
     this.opacityBasisPoints = const [],
@@ -2450,6 +2455,11 @@ class ProjectClipAnimation {
     this.scaleXMilli = const [],
     this.scaleYMilli = const [],
     this.rotationMilliDegrees = const [],
+    this.maskCentreXBasisPoints = const [],
+    this.maskCentreYBasisPoints = const [],
+    this.maskWidthBasisPoints = const [],
+    this.maskHeightBasisPoints = const [],
+    this.maskRotationMilliDegrees = const [],
   });
 
   static const empty = ProjectClipAnimation();
@@ -2460,6 +2470,11 @@ class ProjectClipAnimation {
   final List<ProjectKeyframe> scaleXMilli;
   final List<ProjectKeyframe> scaleYMilli;
   final List<ProjectKeyframe> rotationMilliDegrees;
+  final List<ProjectKeyframe> maskCentreXBasisPoints;
+  final List<ProjectKeyframe> maskCentreYBasisPoints;
+  final List<ProjectKeyframe> maskWidthBasisPoints;
+  final List<ProjectKeyframe> maskHeightBasisPoints;
+  final List<ProjectKeyframe> maskRotationMilliDegrees;
 
   bool get isEmpty =>
       opacityBasisPoints.isEmpty &&
@@ -2467,7 +2482,12 @@ class ProjectClipAnimation {
       yMilliCanvas.isEmpty &&
       scaleXMilli.isEmpty &&
       scaleYMilli.isEmpty &&
-      rotationMilliDegrees.isEmpty;
+      rotationMilliDegrees.isEmpty &&
+      maskCentreXBasisPoints.isEmpty &&
+      maskCentreYBasisPoints.isEmpty &&
+      maskWidthBasisPoints.isEmpty &&
+      maskHeightBasisPoints.isEmpty &&
+      maskRotationMilliDegrees.isEmpty;
 
   /// The animation a Copy action put on the clip clipboard.
   ///
@@ -2494,6 +2514,21 @@ class ProjectClipAnimation {
     rotationMilliDegrees: source.rotationMilliDegrees.isEmpty
         ? rotationMilliDegrees
         : source.rotationMilliDegrees,
+    maskCentreXBasisPoints: source.maskCentreXBasisPoints.isEmpty
+        ? maskCentreXBasisPoints
+        : source.maskCentreXBasisPoints,
+    maskCentreYBasisPoints: source.maskCentreYBasisPoints.isEmpty
+        ? maskCentreYBasisPoints
+        : source.maskCentreYBasisPoints,
+    maskWidthBasisPoints: source.maskWidthBasisPoints.isEmpty
+        ? maskWidthBasisPoints
+        : source.maskWidthBasisPoints,
+    maskHeightBasisPoints: source.maskHeightBasisPoints.isEmpty
+        ? maskHeightBasisPoints
+        : source.maskHeightBasisPoints,
+    maskRotationMilliDegrees: source.maskRotationMilliDegrees.isEmpty
+        ? maskRotationMilliDegrees
+        : source.maskRotationMilliDegrees,
   );
 
   ProjectClipAnimation copyWith({
@@ -2503,6 +2538,11 @@ class ProjectClipAnimation {
     List<ProjectKeyframe>? scaleXMilli,
     List<ProjectKeyframe>? scaleYMilli,
     List<ProjectKeyframe>? rotationMilliDegrees,
+    List<ProjectKeyframe>? maskCentreXBasisPoints,
+    List<ProjectKeyframe>? maskCentreYBasisPoints,
+    List<ProjectKeyframe>? maskWidthBasisPoints,
+    List<ProjectKeyframe>? maskHeightBasisPoints,
+    List<ProjectKeyframe>? maskRotationMilliDegrees,
   }) => ProjectClipAnimation(
     opacityBasisPoints: opacityBasisPoints ?? this.opacityBasisPoints,
     xMilliCanvas: xMilliCanvas ?? this.xMilliCanvas,
@@ -2510,6 +2550,14 @@ class ProjectClipAnimation {
     scaleXMilli: scaleXMilli ?? this.scaleXMilli,
     scaleYMilli: scaleYMilli ?? this.scaleYMilli,
     rotationMilliDegrees: rotationMilliDegrees ?? this.rotationMilliDegrees,
+    maskCentreXBasisPoints:
+        maskCentreXBasisPoints ?? this.maskCentreXBasisPoints,
+    maskCentreYBasisPoints:
+        maskCentreYBasisPoints ?? this.maskCentreYBasisPoints,
+    maskWidthBasisPoints: maskWidthBasisPoints ?? this.maskWidthBasisPoints,
+    maskHeightBasisPoints: maskHeightBasisPoints ?? this.maskHeightBasisPoints,
+    maskRotationMilliDegrees:
+        maskRotationMilliDegrees ?? this.maskRotationMilliDegrees,
   );
 }
 

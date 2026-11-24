@@ -887,6 +887,17 @@ class RustProjectGateway implements ProjectGateway {
         scaleXMilli: _rustKeyframes(animation.scaleXMilli),
         scaleYMilli: _rustKeyframes(animation.scaleYMilli),
         rotationMilliDegrees: _rustKeyframes(animation.rotationMilliDegrees),
+        maskCentreXBasisPoints: _rustKeyframes(
+          animation.maskCentreXBasisPoints,
+        ),
+        maskCentreYBasisPoints: _rustKeyframes(
+          animation.maskCentreYBasisPoints,
+        ),
+        maskWidthBasisPoints: _rustKeyframes(animation.maskWidthBasisPoints),
+        maskHeightBasisPoints: _rustKeyframes(animation.maskHeightBasisPoints),
+        maskRotationMilliDegrees: _rustKeyframes(
+          animation.maskRotationMilliDegrees,
+        ),
       ),
     ),
   );
@@ -2260,6 +2271,11 @@ class RustProjectGateway implements ProjectGateway {
     scaleXMilli: _projectKeyframes(value.scaleXMilli),
     scaleYMilli: _projectKeyframes(value.scaleYMilli),
     rotationMilliDegrees: _projectKeyframes(value.rotationMilliDegrees),
+    maskCentreXBasisPoints: _projectKeyframes(value.maskCentreXBasisPoints),
+    maskCentreYBasisPoints: _projectKeyframes(value.maskCentreYBasisPoints),
+    maskWidthBasisPoints: _projectKeyframes(value.maskWidthBasisPoints),
+    maskHeightBasisPoints: _projectKeyframes(value.maskHeightBasisPoints),
+    maskRotationMilliDegrees: _projectKeyframes(value.maskRotationMilliDegrees),
   );
 
   static List<ProjectKeyframe> _projectKeyframes(

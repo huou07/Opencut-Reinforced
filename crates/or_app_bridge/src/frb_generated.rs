@@ -10163,6 +10163,16 @@ impl SseDecode for crate::api::project_animation::ProjectClipAnimationView {
             <Vec<crate::api::project_animation::ProjectKeyframeView>>::sse_decode(deserializer);
         let mut var_rotationMilliDegrees =
             <Vec<crate::api::project_animation::ProjectKeyframeView>>::sse_decode(deserializer);
+        let mut var_maskCentreXBasisPoints =
+            <Vec<crate::api::project_animation::ProjectKeyframeView>>::sse_decode(deserializer);
+        let mut var_maskCentreYBasisPoints =
+            <Vec<crate::api::project_animation::ProjectKeyframeView>>::sse_decode(deserializer);
+        let mut var_maskWidthBasisPoints =
+            <Vec<crate::api::project_animation::ProjectKeyframeView>>::sse_decode(deserializer);
+        let mut var_maskHeightBasisPoints =
+            <Vec<crate::api::project_animation::ProjectKeyframeView>>::sse_decode(deserializer);
+        let mut var_maskRotationMilliDegrees =
+            <Vec<crate::api::project_animation::ProjectKeyframeView>>::sse_decode(deserializer);
         return crate::api::project_animation::ProjectClipAnimationView {
             opacity_basis_points: var_opacityBasisPoints,
             x_milli_canvas: var_xMilliCanvas,
@@ -10170,6 +10180,11 @@ impl SseDecode for crate::api::project_animation::ProjectClipAnimationView {
             scale_x_milli: var_scaleXMilli,
             scale_y_milli: var_scaleYMilli,
             rotation_milli_degrees: var_rotationMilliDegrees,
+            mask_centre_x_basis_points: var_maskCentreXBasisPoints,
+            mask_centre_y_basis_points: var_maskCentreYBasisPoints,
+            mask_width_basis_points: var_maskWidthBasisPoints,
+            mask_height_basis_points: var_maskHeightBasisPoints,
+            mask_rotation_milli_degrees: var_maskRotationMilliDegrees,
         };
     }
 }
@@ -13927,6 +13942,13 @@ impl flutter_rust_bridge::IntoDart for crate::api::project_animation::ProjectCli
             self.scale_x_milli.into_into_dart().into_dart(),
             self.scale_y_milli.into_into_dart().into_dart(),
             self.rotation_milli_degrees.into_into_dart().into_dart(),
+            self.mask_centre_x_basis_points.into_into_dart().into_dart(),
+            self.mask_centre_y_basis_points.into_into_dart().into_dart(),
+            self.mask_width_basis_points.into_into_dart().into_dart(),
+            self.mask_height_basis_points.into_into_dart().into_dart(),
+            self.mask_rotation_milli_degrees
+                .into_into_dart()
+                .into_dart(),
         ]
         .into_dart()
     }
@@ -17024,6 +17046,26 @@ impl SseEncode for crate::api::project_animation::ProjectClipAnimationView {
         );
         <Vec<crate::api::project_animation::ProjectKeyframeView>>::sse_encode(
             self.rotation_milli_degrees,
+            serializer,
+        );
+        <Vec<crate::api::project_animation::ProjectKeyframeView>>::sse_encode(
+            self.mask_centre_x_basis_points,
+            serializer,
+        );
+        <Vec<crate::api::project_animation::ProjectKeyframeView>>::sse_encode(
+            self.mask_centre_y_basis_points,
+            serializer,
+        );
+        <Vec<crate::api::project_animation::ProjectKeyframeView>>::sse_encode(
+            self.mask_width_basis_points,
+            serializer,
+        );
+        <Vec<crate::api::project_animation::ProjectKeyframeView>>::sse_encode(
+            self.mask_height_basis_points,
+            serializer,
+        );
+        <Vec<crate::api::project_animation::ProjectKeyframeView>>::sse_encode(
+            self.mask_rotation_milli_degrees,
             serializer,
         );
     }

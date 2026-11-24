@@ -20,6 +20,11 @@ class ProjectClipAnimationView {
   final List<ProjectKeyframeView> scaleXMilli;
   final List<ProjectKeyframeView> scaleYMilli;
   final List<ProjectKeyframeView> rotationMilliDegrees;
+  final List<ProjectKeyframeView> maskCentreXBasisPoints;
+  final List<ProjectKeyframeView> maskCentreYBasisPoints;
+  final List<ProjectKeyframeView> maskWidthBasisPoints;
+  final List<ProjectKeyframeView> maskHeightBasisPoints;
+  final List<ProjectKeyframeView> maskRotationMilliDegrees;
 
   const ProjectClipAnimationView({
     required this.opacityBasisPoints,
@@ -28,6 +33,11 @@ class ProjectClipAnimationView {
     required this.scaleXMilli,
     required this.scaleYMilli,
     required this.rotationMilliDegrees,
+    required this.maskCentreXBasisPoints,
+    required this.maskCentreYBasisPoints,
+    required this.maskWidthBasisPoints,
+    required this.maskHeightBasisPoints,
+    required this.maskRotationMilliDegrees,
   });
 
   static Future<ProjectClipAnimationView> default_() => RustLib.instance.api
@@ -40,7 +50,12 @@ class ProjectClipAnimationView {
       yMilliCanvas.hashCode ^
       scaleXMilli.hashCode ^
       scaleYMilli.hashCode ^
-      rotationMilliDegrees.hashCode;
+      rotationMilliDegrees.hashCode ^
+      maskCentreXBasisPoints.hashCode ^
+      maskCentreYBasisPoints.hashCode ^
+      maskWidthBasisPoints.hashCode ^
+      maskHeightBasisPoints.hashCode ^
+      maskRotationMilliDegrees.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -52,7 +67,12 @@ class ProjectClipAnimationView {
           yMilliCanvas == other.yMilliCanvas &&
           scaleXMilli == other.scaleXMilli &&
           scaleYMilli == other.scaleYMilli &&
-          rotationMilliDegrees == other.rotationMilliDegrees;
+          rotationMilliDegrees == other.rotationMilliDegrees &&
+          maskCentreXBasisPoints == other.maskCentreXBasisPoints &&
+          maskCentreYBasisPoints == other.maskCentreYBasisPoints &&
+          maskWidthBasisPoints == other.maskWidthBasisPoints &&
+          maskHeightBasisPoints == other.maskHeightBasisPoints &&
+          maskRotationMilliDegrees == other.maskRotationMilliDegrees;
 }
 
 /// One control point, with its time measured from the clip start.
