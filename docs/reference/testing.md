@@ -180,6 +180,21 @@ encoder is unavailable: Invalid argument`, and
 `preview::desktop::*` with `no usable H.264 encoder for this export`), all of
 which pass once the prefix is right.
 
+One more trap on Debian, measured 2026-11-25: **two prefixes on that host ship
+`libavutil.so.60` and they are not interchangeable.** `~/or-build/ffmpeg-8.1.3-install`
+is the one `scripts/build_linux_ffmpeg.sh` produces and the one
+`~/.cargo/config.toml` pins — it has the `wav` muxer, the `png`/`mjpeg`/`webp`
+decoders and `libx264`/`h264_vaapi`/`h264_nvenc`. `apps/or_app/build/local-deb/ffmpeg-install`
+is a much smaller prefix left by a packaging run: same library *names and major
+version*, 16 decoders instead of 35, 15 encoders instead of 19, and no `wav`
+muxer and no H.264 encoder at all. Because both export `libavutil.so.60`,
+pointing `LD_LIBRARY_PATH` at the small one does not fail loudly — the binaries
+load and the codec-dependent lanes fail later with `no usable H.264 encoder for
+this export` and `ExportEncodeError("Invalid argument")` from
+`crates/or_media/tests/wav_stem_export.rs`, which reads as a code defect and is
+not one. Use the prefix the cargo config pins, and when the two disagree, prefer
+rebuilding from the recipe over editing `LD_LIBRARY_PATH`.
+
 The Flutter lane of the same revision, per host, for the same reason — the
 mechanism is different (declared `skip:` and `markTestSkipped`) but the rule is
 identical, so the two tables are read the same way (854 discovered on each host;
