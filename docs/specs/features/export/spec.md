@@ -334,6 +334,9 @@ rendering.
   stays black, on a composited frame with text.
 - **AC10** A writer optimisation reproduces identical decoded video and audio
   hashes for a fixed input at a fixed frame count.
+- **AC11** Delivering a sequence into the folder it reuses from replaces that
+  folder in place, and the frames it copies still come from the delivery that
+  was there. A refresh that never publishes leaves the old delivery readable.
 
 ## Test mapping
 
@@ -365,6 +368,7 @@ rendering.
 | R29 | `crates/or_media/tests/sequence_frame_reuse.rs` — `a_reused_frame_is_the_pixels_it_was_instead_of_a_new_render` (**proven red** by forcing alpha to 255: `a reused frame must carry the alpha it was given, not an opaque copy`), `a_sequence_reports_the_frames_it_holds_by_plan_index` (**proven red twice**: a one-based leak → `left: [1] right: [0]`, and `covers` loosened to `len() >= count` → `a folder holding MORE frames than asked for is from a longer version`), `a_file_that_is_not_png_is_refused…`, `a_reused_frame_of_the_wrong_size_is_refused…`, `a_folder_that_is_not_there_explains_itself…`, `a_stray_entry_is_named_rather_than_ignored` | unit |
 | R31 | `crates/or_ipc/tests/live_host.rs::a_host_without_handlers_names_the_missing_runtime_instead_of_failing_silently` holds the refusal code; the product-level proof is a real `or session serve` + `or export start --attach` writing a 2 660 469-byte FFV1 file of 180 frames | IPC host, CLI |
 | R30 | `crates/or_media/tests/sequence_frame_reuse.rs` (6 lanes: pixel fidelity **proven red** by forcing alpha to 255, and the inspector's zero-based index and "nothing else" rule **proven red twice**) and `crates/or_app_bridge/src/preview.rs::mod sequence_reuse_tests` (7 lanes: the partial case asserts exactly `[0, 1]` — **proven red** by copying every frame; the shape refusal **proven red** by skipping the check; and `an_export_copies_the_frames_it_does_not_need_to_render` **proven red** by emptying the copy loop) | integration |
+| R32 | `crates/or_media/src/sequence_export.rs::sequence_refresh_tests` (eight lanes: a folder of frames may be refreshed, a folder holding something else is refused BY NAME, a file at the destination is still refused, one folder has one answer however it is spelled, the old frames are readable while the new ones are written and gone once they are published, a refresh that never publishes gives the old frames back, refreshing a new folder writes it), `crates/or_app_bridge/src/preview.rs::sequence_reuse_tests::{an_export_can_refresh_the_folder_it_copies_frames_from, a_refresh_with_nothing_to_copy_still_replaces_the_folder}`, `apps/or_app/test/widget_test.dart::delivering to the same folder again still copies what it can`. **Proven red six times**: `sequence_refreshes_in_place` answering false (`the image sequence folder is not empty` from the destination check), the frame-name rule disabled (a folder with notes in it was accepted), the `finish()` cleanup removed, `Drop`'s restore branch replaced by a delete (`Os { code: 2, kind: NotFound }`), the writer keyed on the reuse decision instead of the caller's address (`a refresh must not be refused for being non-empty`), and the GUI dropping a reuse whose source equals its destination (`Expected: '/tmp/same-frames' Actual: null`) | unit, integration, widget |
 | AC9 | `crates/or_render/tests/preview_export_parity.rs::preview_rgba_and_export_nv12_agree_on_one_composition` | integration |
 | AC10 | `crates/or_media/src/encoder.rs` prep-pipeline tests; decoded-hash tables in [2026-11-11-webm-writer.md](../../../reference/performance/2026-11-11-webm-writer.md) | unit + measurement |
 | AC1, AC4 end to end | `scripts/ui_scenarios/export-encode.json`, `export-text.json`, `export-formats.json` | journey |
@@ -429,6 +433,20 @@ rendering.
   nobody able to tell a fast export from a broken one. A delivery MUST leave its
   plan beside itself so a later export has something to compare against, and that
   plan MUST be written only after the frames are published.
+
+- **R32** A sequence export MAY be delivered INTO the folder it is copying from,
+  and MUST then replace that folder in place rather than refuse it for being
+  non-empty: re-rendering an episode after an edit is the ordinary second
+  delivery, and answering "choose a new folder" makes the fast path unusable
+  exactly when it is worth the most. The replacement MUST be safe in both
+  directions — the old delivery MUST be readable while the new one is being
+  written (it is moved aside, not deleted), and a refresh that never publishes
+  MUST leave the folder holding what it held before rather than an empty folder
+  or a half-written sequence. The two addresses MUST be compared as FOLDERS, not
+  as strings, so the same folder spelled with a trailing separator or a `.` path
+  segment is one place; and a folder that holds anything that is not a frame of
+  this sequence MUST still be refused, by name, because replacing it would
+  destroy a file the person did not offer.
 
 ## Non-goals and rejected alternatives
 

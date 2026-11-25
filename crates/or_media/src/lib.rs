@@ -24,7 +24,8 @@ pub use encoder::{
     probe_h264_encoders,
 };
 pub use sequence_export::{
-    PngSequenceExportWriter, SequenceContents, check_sequence_destination, inspect_sequence,
+    PngSequenceExportWriter, SequenceContents, check_sequence_destination,
+    check_sequence_refresh_destination, inspect_sequence, sequence_refreshes_in_place,
 };
 pub use snapshot_queue::{SnapshotItem, SnapshotQueue, SnapshotQueueSendError};
 

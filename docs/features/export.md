@@ -1,6 +1,6 @@
 # Feature — Export
 
-Last reviewed: 2026-11-07
+Last reviewed: 2026-11-25
 
 Scope: turning a project into a playable file — profiles, job behaviour, failure
 semantics, and how an export is validated.
@@ -78,7 +78,49 @@ alpha channel it exists for. Measured on the 10:00 reference project: 18 000 fra
 in 72.2 s, 3.4 GB, `ffprobe` reporting `pix_fmt=rgba`.
 
 Selected by `--destination DIR.png` or `--profile png` (aliases `png_sequence`,
-`sequence`). The Export dialog does not offer a sequence yet.
+`sequence`). The Export dialog offers it as **Exact frames (PNG sequence)**, and
+asks for a FOLDER rather than a file name.
+
+### Delivering to the folder you delivered to last time
+
+Re-rendering an episode after an edit is the ordinary second delivery, and it
+usually goes to the same folder as the first. That used to be refused — "the
+image sequence folder is not empty; choose a new folder" — which made the person
+rename the folder or lose the reuse they were relying on, exactly when the reuse
+was worth the most.
+
+A sequence export now replaces that folder **in place**, so the same address is
+both the source of the unchanged frames and the destination of the new ones:
+
+- The folder is moved aside to `.{name}.or-sequence-held-{pid}` before the writer
+  opens, and the new frames are written to a staging folder as usual. Nothing is
+  deleted while the render runs, so an interrupted refresh could still have put
+  the old delivery back — and does: a writer dropped without `finish()` renames
+  the held folder back, so a failed refresh leaves yesterday's frames rather than
+  an empty folder or half a sequence.
+- `sequence_refreshes_in_place` decides which path to take, and it compares the
+  two addresses as FOLDERS (`fs::canonicalize`), not as strings: `/a/seq`,
+  `/a/seq/` and `/a/./seq` are one place, and a string comparison would have sent
+  a refresh down the first-write path where it would have been refused for being
+  non-empty.
+- A folder holding anything that is not a frame of this sequence is still
+  refused, by name — replacing it would destroy a file the person never offered.
+  The frame-name rule is shared with the reader (`is_frame_name`) so "what counts
+  as a frame" has one answer rather than two that disagree.
+- The choice is keyed on the address the CALLER named, not on whether any frame
+  could be copied: an edit that touched every frame still means "this folder",
+  and refusing it because the reuse plan found nothing to reuse would be the old
+  refusal wearing a new reason.
+
+The dialog's sentence follows the request: it promises the copy whenever the
+project has a delivery to copy from, and says that choosing the same folder again
+replaces it in place once the new frames are written. Measured lane: the second
+export copies the magenta-marked frame the first one delivered, and the plan
+sidecar beside the folder is rewritten after the frames are published.
+
+**Not claimed:** an encoded profile still cannot take part of another delivery —
+an MP4 is one inter-frame stream — so `--reuse-from` is refused for anything but
+`--profile png` and the dialog offers the reuse only for the sequence.
 
 ### Small canvases and the Media Foundation floor
 

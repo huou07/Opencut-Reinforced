@@ -5918,9 +5918,25 @@ mod desktop {
                 frame_count as usize - reuse.reused.len()
             ));
         }
-        let mut writer =
+        // A refresh re-exports over the folder the unchanged frames come from, so
+        // the writer has to move that folder aside rather than refuse it for being
+        // non-empty. Everything else gets a folder of its own, where an existing
+        // sequence is a real mistake and is refused as one.
+        // The CALLER's address, not the reuse decision's source: a refresh where
+        // every frame turned out to be dirty still replaces the folder it was
+        // asked to replace, and keying this on the reuse would refuse it for being
+        // non-empty after the destination check had already accepted it.
+        let refreshing = or_media::sequence_refreshes_in_place(&destination, reuse_from);
+        let mut writer = if refreshing {
+            or_media::PngSequenceExportWriter::create_refreshing(
+                &destination,
+                output_size.0,
+                output_size.1,
+            )
+        } else {
             or_media::PngSequenceExportWriter::create(&destination, output_size.0, output_size.1)
-                .map_err(|error| error.to_string())?;
+        }
+        .map_err(|error| error.to_string())?;
         job.report_detail(format!(
             "Writing {} PNG frames at {}x{} into {}.",
             frame_count,
@@ -5935,7 +5951,14 @@ mod desktop {
         // other 17 683 should cost a decode and an encode rather than a composite
         // of every layer in the frame.
         let mut copies: std::collections::HashSet<u64> = std::collections::HashSet::new();
-        if let Some(source) = reuse.source.as_deref() {
+        // Where the frames being copied actually live now. A refresh moved them
+        // aside to make room for the writer, so reading them at the destination
+        // would find the folder the writer had just taken over.
+        let copies_from: Option<std::path::PathBuf> = writer
+            .replaced_frames()
+            .map(std::path::Path::to_path_buf)
+            .or_else(|| reuse.source.clone());
+        if let Some(source) = copies_from.as_deref() {
             for frame_index in &reuse.reused {
                 if job.is_cancelled() || cancellation.is_cancelled() {
                     return Err("export was cancelled".to_owned());
@@ -12148,6 +12171,198 @@ mod desktop {
                 &[255, 0, 255, 255],
                 "the second export must carry the frame it was told to reuse, not a fresh render \
                  of the same programme"
+            );
+            let _ = std::fs::remove_dir_all(&directory);
+        }
+
+        /// A second export INTO the folder the unchanged frames come from.
+        ///
+        /// The defect this closes: the destination check and the writer both
+        /// refused a non-empty sequence folder, so a partial re-render had to be
+        /// delivered to a NEW folder — which loses the point of copying frames at
+        /// all. The proof that the refresh really copied is again the marker: the
+        /// delivered frame is overwritten with a colour the programme cannot draw,
+        /// the same folder is exported over itself, and the frame is read back. A
+        /// fresh render would replace it with the letter.
+        #[test]
+        fn an_export_can_refresh_the_folder_it_copies_frames_from() {
+            let directory = scratch("refresh-end-to-end");
+            let destination = directory.join("delivery");
+            std::fs::create_dir_all(&directory).expect("the scratch folder");
+            let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
+            let resources = std::sync::Arc::new(resources());
+            let programme = std::sync::Arc::new(programme());
+            let plan = or_core::RenderPlan {
+                schema_version: 1,
+                project: "refresh sequence".to_owned(),
+                revision: 1,
+                frame_rate_numerator: 30,
+                frame_rate_denominator: 1,
+                frame_count: 1,
+                clips: Vec::new(),
+                segments: vec![or_core::PlanSegment {
+                    first_frame: 0,
+                    end_frame: 1,
+                    clips: Vec::new(),
+                }],
+                digest: "the-refresh-plan".to_owned(),
+            };
+            let run = |destination: std::path::PathBuf,
+                       plan: Option<or_core::RenderPlan>,
+                       reuse: Option<std::path::PathBuf>| {
+                let cancellation = CancellationToken::new();
+                let resource_ref = std::sync::Arc::clone(&resources);
+                let programme_ref = std::sync::Arc::clone(&programme);
+                let finished = std::sync::Arc::new(std::sync::Mutex::new(None));
+                let slot = std::sync::Arc::clone(&finished);
+                let plan_clone = plan.clone();
+                jobs.submit(JobKind::Export, move |job| {
+                    let result = export_png_sequence(
+                        &programme_ref,
+                        destination,
+                        (WIDTH, HEIGHT),
+                        1,
+                        RationalRate::new(30, 1).expect("rate"),
+                        &resource_ref,
+                        0,
+                        job,
+                        &cancellation,
+                        plan_clone.as_ref(),
+                        reuse.as_deref(),
+                    );
+                    *slot.lock().expect("outcome slot") = Some(result);
+                    Ok(())
+                })
+                .expect("the export job submits");
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+                while finished.lock().expect("outcome slot").is_none() {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "the sequence export did not finish"
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                finished
+                    .lock()
+                    .expect("outcome slot")
+                    .take()
+                    .expect("the export ran")
+            };
+            run(destination.clone(), Some(plan.clone()), None).expect("the first delivery");
+            let marker = directory.join("marker.png");
+            {
+                let mut writer = or_media::PngSequenceExportWriter::create(&marker, WIDTH, HEIGHT)
+                    .expect("the marker opens");
+                let magenta = [255_u8, 0, 255, 255].repeat((WIDTH * HEIGHT) as usize);
+                writer
+                    .write_video_frame(&magenta, WIDTH, HEIGHT, 0)
+                    .expect("the marker frame");
+                writer.finish().expect("the marker publishes");
+            }
+            std::fs::copy(
+                marker.join("frame_000001.png"),
+                destination.join("frame_000001.png"),
+            )
+            .expect("the delivered frame is replaced");
+            run(
+                destination.clone(),
+                Some(plan.clone()),
+                Some(destination.clone()),
+            )
+            .expect("a sequence must be able to refresh the folder it reuses from");
+            let pixels = read_first_frame(&destination);
+            assert_eq!(
+                &pixels[..4],
+                &[255, 0, 255, 255],
+                "the refreshed delivery must carry the frame it copied, not a fresh render"
+            );
+            assert!(
+                plan_sidecar_path(&destination).is_file(),
+                "a refreshed delivery still leaves the plan the next re-render compares against"
+            );
+            let _ = std::fs::remove_dir_all(&directory);
+        }
+
+        /// A refresh where nothing could be copied still replaces the folder.
+        ///
+        /// The reuse decision and the destination decision are two questions, and
+        /// the one that matters here is the second: a person who re-exports to the
+        /// same place after a big edit still means "this folder", so the export
+        /// must not answer "the image sequence folder is not empty" merely because
+        /// the plan beside it could not be compared.
+        #[test]
+        fn a_refresh_with_nothing_to_copy_still_replaces_the_folder() {
+            let directory = scratch("refresh-nothing");
+            let destination = directory.join("delivery");
+            std::fs::create_dir_all(&directory).expect("the scratch folder");
+            let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
+            let resources = std::sync::Arc::new(resources());
+            let programme = std::sync::Arc::new(programme());
+            let run = |destination: std::path::PathBuf,
+                       plan: Option<or_core::RenderPlan>,
+                       reuse: Option<std::path::PathBuf>| {
+                let cancellation = CancellationToken::new();
+                let resource_ref = std::sync::Arc::clone(&resources);
+                let programme_ref = std::sync::Arc::clone(&programme);
+                let finished = std::sync::Arc::new(std::sync::Mutex::new(None));
+                let slot = std::sync::Arc::clone(&finished);
+                jobs.submit(JobKind::Export, move |job| {
+                    let result = export_png_sequence(
+                        &programme_ref,
+                        destination,
+                        (WIDTH, HEIGHT),
+                        1,
+                        RationalRate::new(30, 1).expect("rate"),
+                        &resource_ref,
+                        0,
+                        job,
+                        &cancellation,
+                        plan.as_ref(),
+                        reuse.as_deref(),
+                    );
+                    *slot.lock().expect("outcome slot") = Some(result);
+                    Ok(())
+                })
+                .expect("the export job submits");
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+                while finished.lock().expect("outcome slot").is_none() {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "the sequence export did not finish"
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                finished
+                    .lock()
+                    .expect("outcome slot")
+                    .take()
+                    .expect("the export ran")
+            };
+            // No plan is written beside this delivery, so the second export has
+            // nothing to compare and must render every frame.
+            run(destination.clone(), None, None).expect("the first delivery");
+            let marker = directory.join("marker.png");
+            {
+                let mut writer = or_media::PngSequenceExportWriter::create(&marker, WIDTH, HEIGHT)
+                    .expect("the marker opens");
+                let magenta = [255_u8, 0, 255, 255].repeat((WIDTH * HEIGHT) as usize);
+                writer
+                    .write_video_frame(&magenta, WIDTH, HEIGHT, 0)
+                    .expect("the marker frame");
+                writer.finish().expect("the marker publishes");
+            }
+            std::fs::copy(
+                marker.join("frame_000001.png"),
+                destination.join("frame_000001.png"),
+            )
+            .expect("the delivered frame is replaced");
+            run(destination.clone(), None, Some(destination.clone()))
+                .expect("a refresh must not be refused for being non-empty");
+            let pixels = read_first_frame(&destination);
+            assert_ne!(
+                &pixels[..4],
+                &[255, 0, 255, 255],
+                "nothing could be copied, so the frame must have been rendered again"
             );
             let _ = std::fs::remove_dir_all(&directory);
         }

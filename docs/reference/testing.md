@@ -46,14 +46,22 @@ paths without a device run.
   cd apps\or_app && flutter pub get && flutter analyze --no-pub && flutter test
   ```
 
-  Two traps: `flutter test` builds `or_app_bridge` through a native-asset hook
+  Three traps. `flutter test` builds `or_app_bridge` through a native-asset hook
   that shells out to `rustup`, so `~/.cargo/bin` must be on `PATH` or the run
   dies with `Building native assets failed` and no test line (the hook's own log
-  says `RustBuilder: Ensuring 1.98.0 is installed` last). And `flutter pub get`
+  says `RustBuilder: Ensuring 1.98.0 is installed` last). `flutter pub get`
   must have run on that host once, or `flutter analyze` reports tens of thousands
   of missing-package errors that have nothing to do with the tree — Debian
   reported `26342 issues found` with `Target of URI doesn't exist:
   'package:integration_test/integration_test_driver.dart'` before this step.
+  And on Windows the native-asset hook keeps its own cargo target under
+  `%LOCALAPPDATA%\Temp\frb_native_assets_*`, which goes stale: the build then
+  stops at `Building native assets failed. See the logs for more details.` with
+  no test line at all, and `flutter test -v` is what shows the real cause —
+  `error: couldn't read …\frb_native_assets_<id>\…\build\libsqlite3-sys-<hash>\out/bindgen.rs:
+  The system cannot find the file specified. (os error 2)` followed by
+  `error: could not compile libsqlite3-sys (lib)`. Deleting that temp directory
+  before the run fixes it; it is a stale cache, never a defect in the tree.
 - UI behaviour: run the affected scenario with `scripts/or_ui.py`; add a scenario
   for a new journey. On macOS the harness stages the cached FFmpeg dylibs into the
   debug bundle before launching it, because a plain `flutter build macos --debug`
@@ -210,6 +218,13 @@ what adds up):
 Measured at `02840f67` on all three hosts by reading each run's own `test result:`
 lines (not by trusting one host's total), after the loudness round added 9 lanes and
 the glow/grain round added 7.
+
+Those numbers are from before the round that grew the suite; the current shape,
+measured 2026-11-25 at `8c88a92f`, is macOS 961, Debian 955, Windows **954
+passed and 7 skipped** (`All tests passed!`, exit 0). Windows runs the Flutter
+lane in full — it is not a host where the UI suite is unverified. Reaching it
+takes the three-part recipe above plus the temp-cache clearing in the traps
+below, which is why an earlier revision of this page reported it as never run.
 
 Every host discovers 33 ignored tests, so the ignored set is identical and the
 whole difference is in what is compiled at all. (This table is re-taken at each

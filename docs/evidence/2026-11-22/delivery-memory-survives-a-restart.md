@@ -135,9 +135,12 @@ own direction).
 - Not a claim that reuse works for an encoded profile. It does not: an MP4 is one
   inter-frame stream, and `_exportReuseFor` still answers `null` for every profile but
   `pngSequence`.
-- Not a fix for re-exporting INTO the same folder. `check_sequence_destination` refuses a
-  non-empty folder, so the GUI's suggestion for a second export is a NEW folder name — the
-  reuse source and the destination are always different folders.
+- Not a fix for re-exporting INTO the same folder. At the time of this page
+  `check_sequence_destination` refused a non-empty folder, so the GUI's suggestion for a
+  second export was a NEW folder name — the reuse source and the destination were always
+  different folders. **Superseded on 2026-11-25**: a sequence export now replaces the folder
+  in place, so the same address can be both, and the dialog says so
+  ([a refresh in place](../2026-11-25/a-refresh-in-place.md)).
 - Not a validity check on the frames. The dialog asks only whether the folder and its plan
   sidecar are still there; whether the frames still match is `reuse_plan`'s answer, and it
   still refuses with its own sentence and renders everything.

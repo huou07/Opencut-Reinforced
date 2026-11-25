@@ -1433,7 +1433,17 @@ impl ProjectHostHandle {
         // the folder holding it accepts a new entry, and whether the sequence
         // folder itself is empty enough to write into.
         let destination_check = if profile.writes_directory() {
-            or_media::check_sequence_destination(std::path::Path::new(&destination))
+            let destination_path = std::path::Path::new(&destination);
+            let reuse_path = reuse_from.as_deref().map(std::path::Path::new);
+            // Re-exporting a sequence over the delivery it is copying unchanged
+            // frames from is the one case where a non-empty folder is the point.
+            // Every other sequence still needs a folder of its own, because there
+            // is nothing to reuse and a mixture is just a mixture.
+            if or_media::sequence_refreshes_in_place(destination_path, reuse_path) {
+                or_media::check_sequence_refresh_destination(destination_path)
+            } else {
+                or_media::check_sequence_destination(destination_path)
+            }
         } else {
             or_media::check_export_destination(std::path::Path::new(&destination))
         };

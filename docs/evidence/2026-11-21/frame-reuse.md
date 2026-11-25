@@ -102,9 +102,12 @@ programme draws.
 - **No reuse for the encoded profiles.** An MP4 is one inter-frame stream; reusing
   part of it means re-encoding with cached source frames, which is a different
   mechanism with its own budget and its own correctness story.
-- **No reuse across a destination change that keeps the same folder.** The writer
-  refuses a folder that is not empty, so re-exporting to the SAME place renders
-  every frame; reusing it in place would need a staging folder and a swap.
+- **No reuse across a destination change that keeps the same folder.** (Superseded
+  2026-11-25: the writer now stages, moves the old delivery aside and swaps, so a
+  re-export to the SAME place reuses and replaces it in place — see
+  [a refresh in place](../2026-11-25/a-refresh-in-place.md).) At the time of this
+  page the writer refused a folder that was not empty, so re-exporting to the same
+  place rendered every frame.
 - **No cache of composited frames between runs.** A sequence folder IS the cache;
   keeping decoded or composited surfaces in a process that has exited is not.
 - **The session's memory of a delivery is not persisted.** The GUI remembers one

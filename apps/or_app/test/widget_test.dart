@@ -11671,6 +11671,89 @@ void main() {
     }
   });
 
+  /// Re-exporting to the SAME folder still reuses and still says so.
+  ///
+  /// This is the ordinary way an episode is delivered twice: the person edits,
+  /// exports again, and picks the folder that already holds yesterday's frames.
+  /// The dialog used to stay silent here and the request sent nothing, because
+  /// the writer refused a folder that was not empty — so the second delivery
+  /// rendered every frame and the person was never told why. The engine now
+  /// replaces the folder in place, and the sentence has to follow the request:
+  /// a permanent silence would read as "this build has no fast path".
+  testWidgets('delivering to the same folder again still copies what it can', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/same.orproj'
+      ..sequenceFolderOverride = '/tmp/same-frames';
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      deliveryProbe: (path) async => path == '/tmp/same-frames',
+      editorSettingsStore: _editorSettings(simpleMode: true),
+    );
+    await _createProject(tester, 'Same');
+
+    // The first delivery, to the folder the second one will also choose.
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('export-intent-sequence')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pump();
+    await tester.pump();
+    expect(gateway.lastExportDestination, '/tmp/same-frames');
+    expect(
+      gateway.lastExportReuseFrom,
+      isNull,
+      reason: 'the first delivery has nothing to copy from',
+    );
+    gateway.completeExport(detail: '/tmp/same-frames');
+    await _pumpSpan(tester);
+    await _pumpSpan(tester);
+    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+      await _pumpSpan(tester);
+    }
+
+    // The second delivery, to the very same folder.
+    final note = find.byKey(const ValueKey('export-reuse-note'));
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('export-intent-sequence')));
+    await tester.pumpAndSettle();
+    expect(
+      note,
+      findsOneWidget,
+      reason:
+          'the folder being written is the folder the frames come from, and '
+          'the engine replaces it in place, so the copy still happens',
+    );
+    await tester.tap(find.text('Continue'));
+    await tester.pump();
+    await tester.pump();
+    expect(
+      gateway.lastExportDestination,
+      '/tmp/same-frames',
+      reason: 'the lane has to deliver to the folder it promised to refresh',
+    );
+    expect(
+      gateway.lastExportReuseFrom,
+      '/tmp/same-frames',
+      reason:
+          'a destination that is also the source is a refresh, not a reason '
+          'to render every frame',
+    );
+    await _pumpSpan(tester);
+    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+      await _pumpSpan(tester);
+    }
+  });
+
   /// A sequence delivered by a PREVIOUS launch is still a delivery.
   ///
   /// The shell used to remember deliveries in a field, so quitting the window threw
@@ -13075,6 +13158,13 @@ class _FakeProjectPicker implements ProjectFilePicker {
 
   String? lastExportSuggestedName;
 
+  /// What a sequence export answers instead of the suggested folder.
+  ///
+  /// A lane about delivering to the SAME place twice has to be able to answer
+  /// with the folder the project already delivered to, which is the one thing the
+  /// suggested-name rule cannot produce.
+  String? sequenceFolderOverride;
+
   @override
   Future<String?> saveExportPath({
     required String suggestedName,
@@ -13088,7 +13178,8 @@ class _FakeProjectPicker implements ProjectFilePicker {
     // folder joined to the suggested name; returning the recorded file path
     // would let a flow that never asked for a folder look correct.
     if (profile.writesDirectory) {
-      return '/tmp/${suggestedName.replaceAll('/', '_')}';
+      return sequenceFolderOverride ??
+          '/tmp/${suggestedName.replaceAll('/', '_')}';
     }
     return exportPath;
   }

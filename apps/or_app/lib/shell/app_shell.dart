@@ -749,12 +749,15 @@ class _AppShellState extends State<AppShell> {
     return await widget.deliveryProbe(source) ? source : null;
   }
 
-  /// The reuse this export may use: the active project's last sequence, when it
-  /// delivered to a DIFFERENT folder than the one being asked for.
+  /// The reuse this export may use: the active project's last sequence.
   ///
-  /// A destination cannot also be the source — the writer refuses a folder that
-  /// is not empty — so re-exporting to the same place renders every frame, and
-  /// saying so is better than a refusal the person did not ask for.
+  /// The destination may BE this folder. Delivering to the same place twice is
+  /// the ordinary way to re-render an episode after an edit, and the writer
+  /// replaces the folder in place: it moves the old frames aside, copies the
+  /// ones the plan says still match, renders the rest, and only then puts the
+  /// new sequence where the old one was. A failed refresh puts the old delivery
+  /// back. So the address is offered without asking where it is going — the host
+  /// compares the two and chooses the in-place path itself.
   String? get _exportReuseFrom {
     final id = _activeProject?.projectId;
     if (id == null) return null;
@@ -5584,7 +5587,9 @@ class _AppShellState extends State<AppShell> {
                         Text(
                           'Frames this project has not changed are copied from '
                           'the last sequence it delivered, so only the edited '
-                          'part is rendered again.',
+                          'part is rendered again. Choosing the same folder '
+                          'again replaces it in place, once the new frames are '
+                          'written.',
                           key: const ValueKey('export-reuse-note'),
                           style: const TextStyle(
                             color: OrColors.textMuted,

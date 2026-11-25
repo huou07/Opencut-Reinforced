@@ -1,6 +1,6 @@
 # Agent-Facing UI Harness
 
-Last reviewed: 2026-11-07
+Last reviewed: 2026-11-25
 
 Scope: how to drive the real application by semantics instead of coordinates, and
 how to read the result. Prefer this over screenshots, MCP or vision.
@@ -30,8 +30,11 @@ checkout's `target/debug/or`), because a debug build has no packaged CLI beside
 it and its working directory is not the checkout.
 
 `--target linux` runs the same scenario on Debian under Xvfb, and `--target
-windows` runs it on the Windows host through `flutter test -d windows`. The
-Windows run needs three things the Mac does not: the Flutter entry point is
+windows` runs it on the Windows host through `flutter test -d windows`, from the
+SDK at `C:\orb\flutter\bin` — it is installed there and NOT on the default
+`PATH`, so a harness run on that host needs that directory added first, or
+`windows_flutter()` finds nothing and the target reports BLOCKED. The Windows run
+needs three things the Mac does not: the Flutter entry point is
 `flutter.bat` (a bare `flutter` never resolves through `subprocess`), the
 FFmpeg shared libraries the bridge links must be reachable (`FFMPEG_INSTALL_PREFIX`
 or `OR_FFMPEG_PREFIX`, whose `bin` the harness prepends to `PATH`), and a
@@ -40,6 +43,12 @@ because the Windows test binding has no raster surface for `RepaintBoundary`
 to read back. Everything the transcript reports — keys tapped, labels seen,
 timing — still comes from the real app, so behavioural evidence is complete and
 only the pixels are missing.
+
+Before any Windows run, clear the native-asset temp target the Flutter build
+leaves behind: a stale `%LOCALAPPDATA%\Temp\frb_native_assets_*` makes the run
+stop at `Building native assets failed` with no test line, which reads as a code
+defect and is not one (the real cargo error names a missing `bindgen.rs` under
+`libsqlite3-sys`). `docs/reference/testing.md` carries the full text.
 
 Run one scenario at a time: every run rewrites `apps/or_app/build/ui-harness/`,
 so two concurrent runs (or a run started while another is finishing) corrupt each
