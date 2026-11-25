@@ -1,6 +1,6 @@
 # Feature — Visual Settings, Effects, Colour and Audio Controls
 
-Last reviewed: 2026-11-24
+Last reviewed: 2026-11-25
 
 Scope: per-clip visual and audio parameters, the closed effect/transition set, and
 the colour assumptions behind preview and export.
@@ -157,13 +157,55 @@ A closed, typed set with typed parameters and presets that fill the fields befor
 Apply. An effect reference is part of clip state; it is not an arbitrary shader or
 a script. New effects require a typed parameter contract and render-path work.
 
+### The five stylize looks
+
+Pixelate, glitch, edge detect, sketch and VHS are one family: each takes the
+picture and returns a picture, with no second input and no state between frames.
+Two decisions hold the family together.
+
+**A look is a function of the pixel, never of the clock.** The glitch displaces
+horizontal bands, and each band's offset comes from a hash of the BAND INDEX, the
+same way film grain derives its noise from the cell it covers. Nothing reads a
+frame number or a random seed taken at draw time, so the preview and the export
+draw the same frame for a project that never changed, and a still export draws
+what a played one would. A glitch that moved with the clock would be a second,
+invisible input the project file does not record.
+
+**Each look answers a different question about the same picture.** Edge detect
+keeps where the picture CHANGES — a Sobel gradient, which is close to
+rotation-invariant, so a diagonal edge is drawn about as hard as a vertical one.
+A pair of axis differences would be simpler and would draw a diagonal `sqrt(2)`
+times as hard, which reads as an outline that thickens at the corners; the lane
+measures 1.12 for Sobel against 1.414 for axis differences and refuses anything
+at or above 1.25. The sketch is the same measurement read the other way, so its
+pencil lines fall exactly where the detector's edges are. VHS moves the colour
+channels against luma and leaves luma where it is: a whole-picture shift would be
+a slide, and a "retro" look built out of one is a defect wearing a name.
+
+The glitch's band height is a fraction of the PICTURE, not of the composition, so
+a look keeps its scale when the sequence changes shape. It was written wrong the
+first time — the smallest band was the whole frame, which meant no fault could
+ever be drawn — and the range is now 10 to 1 000 thousandths, with a lane that
+fails when the entire picture shifts as one band. Pixelate's block size, by
+contrast, is in composition milli-pixels, because a mosaic is a property of the
+frame a person is looking at.
+
+**Not claimed:** a pixelate that snaps to a fixed screen grid rather than the
+composition's pixels, and any look that needs a second frame (temporal VHS
+tracking, motion-blur accumulation) — that is its own row.
+
 ## Agent surface
 
 `or timeline set-clip-visual|set-clip-audio|set-clip-playback|add-keyframe|clear-animation|follow-motion|steady-shot` writes these
 fields through `timeline.clip.update`, the same command the inspector uses, so a
 CLI edit cannot produce state the UI rejects. The CLI names the model's units
 (milli-canvas, milli-degrees, basis points, millidecibels) and takes transitions
-as `KIND:NUM/DEN`; neutral effect values clear an effect. `or timeline
+as `KIND:NUM/DEN`; neutral effect values clear an effect, so `--glitch-distance 0`
+removes the glitch rather than storing a no-op and `--pixelate 1000` does the same
+for the mosaic. The stylize looks are `--pixelate`, `--glitch-distance` with
+`--glitch-band`, `--edge-detect`, `--sketch`, and `--vhs-chroma` with
+`--vhs-scanlines`, on both the clip and the track ladder; naming one number of a
+two-number look keeps the other from the clip. `or timeline
 set-canvas` sets the sequence shape. `follow-motion` and `steady-shot` open a
 project host in process rather than going over `--attach`: the IPC surface names
 a command, a query, an export, a motion render and a transcription, and none of

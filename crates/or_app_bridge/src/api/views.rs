@@ -923,6 +923,23 @@ pub struct ProjectTimelineVisualSettingsView {
     /// Block edge for the pixelate look, in milli-pixels of the composition.
     pub pixelate_size_milli: u32,
     pub update_pixelate: bool,
+    /// How far a displaced band of the glitch look may travel, in milli-pixels of
+    /// the composition, and how tall the bands are, in thousandths of the picture
+    /// height.
+    pub glitch_distance_milli: u32,
+    pub glitch_band_milli: u32,
+    pub update_glitch: bool,
+    /// How much of the sobel gradient the edge detector keeps, in basis points.
+    pub edge_detect_amount_basis_points: u16,
+    pub update_edge_detect: bool,
+    /// How dark the pencil lines of the sketch go, in basis points.
+    pub sketch_amount_basis_points: u16,
+    pub update_sketch: bool,
+    /// How far the tape look separates chroma from luma, in milli-pixels, and how
+    /// strongly its scanlines darken alternate rows, in basis points.
+    pub vhs_chroma_shift_milli: u32,
+    pub vhs_scanline_basis_points: u16,
+    pub update_vhs: bool,
     /// Which way the streak runs, in milli-degrees clockwise from the right.
     pub motion_blur_angle_milli_degrees: i32,
     /// The clip's effect stack in evaluation order, as `effect_kind_code` values.

@@ -662,6 +662,12 @@ class RustProjectGateway implements ProjectGateway {
         clarityAmountBasisPoints: settings.clarityAmountBasisPoints,
         clarityRadiusMilli: settings.clarityRadiusMilli,
         pixelateSizeMilli: settings.pixelateSizeMilli,
+        glitchDistanceMilli: settings.glitchDistanceMilli,
+        glitchBandMilli: settings.glitchBandMilli,
+        edgeDetectAmountBasisPoints: settings.edgeDetectAmountBasisPoints,
+        sketchAmountBasisPoints: settings.sketchAmountBasisPoints,
+        vhsChromaShiftMilli: settings.vhsChromaShiftMilli,
+        vhsScanlineBasisPoints: settings.vhsScanlineBasisPoints,
         bypassedEffects: settings.effectBypassedMask,
         effectStack: Uint8List.fromList(settings.effectStack),
         updateEffectStack: settings.updateEffectStack,
@@ -824,6 +830,24 @@ class RustProjectGateway implements ProjectGateway {
         pixelateSizeMilli: settings.pixelateSizeMilli,
         updatePixelate: settings.modifiedEffects.contains(
           ProjectTimelineEffectKind.pixelate,
+        ),
+        glitchDistanceMilli: settings.glitchDistanceMilli,
+        glitchBandMilli: settings.glitchBandMilli,
+        updateGlitch: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.glitch,
+        ),
+        edgeDetectAmountBasisPoints: settings.edgeDetectAmountBasisPoints,
+        updateEdgeDetect: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.edgeDetect,
+        ),
+        sketchAmountBasisPoints: settings.sketchAmountBasisPoints,
+        updateSketch: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.sketch,
+        ),
+        vhsChromaShiftMilli: settings.vhsChromaShiftMilli,
+        vhsScanlineBasisPoints: settings.vhsScanlineBasisPoints,
+        updateVhs: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.vhs,
         ),
         updateExposure: settings.modifiedEffects.contains(
           ProjectTimelineEffectKind.exposure,

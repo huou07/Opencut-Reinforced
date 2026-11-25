@@ -1507,6 +1507,12 @@ class ProjectTimelineVisualSettings {
     this.clarityAmountBasisPoints = 0,
     this.clarityRadiusMilli = 24000,
     this.pixelateSizeMilli = 8000,
+    this.glitchDistanceMilli = 0,
+    this.glitchBandMilli = 60,
+    this.edgeDetectAmountBasisPoints = 0,
+    this.sketchAmountBasisPoints = 0,
+    this.vhsChromaShiftMilli = 0,
+    this.vhsScanlineBasisPoints = 0,
     this.transitionIn = ProjectTimelineTransition.none,
     this.transitionInDuration,
     this.transitionInEasing = ProjectTimelineTransitionEasing.steady,
@@ -1751,6 +1757,22 @@ class ProjectTimelineVisualSettings {
   /// Block edge for the pixelate look, in milli-pixels of the composition.
   final int pixelateSizeMilli;
 
+  /// How far a displaced band of the glitch look travels, in milli-pixels of the
+  /// composition, and how tall the bands are, in thousandths of the picture
+  /// height.
+  final int glitchDistanceMilli;
+  final int glitchBandMilli;
+
+  /// How much of the picture's edges the detector and the sketch keep, in basis
+  /// points of 1.0.
+  final int edgeDetectAmountBasisPoints;
+  final int sketchAmountBasisPoints;
+
+  /// How far the tape look separates colour from luma, in milli-pixels, and how
+  /// strongly it darkens alternate rows, in basis points.
+  final int vhsChromaShiftMilli;
+  final int vhsScanlineBasisPoints;
+
   /// The clip's own sound, present on a video clip that carries audio. A
   /// visual update that leaves this null does not rewrite the clip's sound.
   final ProjectTimelineAudioSettings? audio;
@@ -1881,6 +1903,12 @@ class ProjectTimelineVisualSettings {
     int? clarityAmountBasisPoints,
     int? clarityRadiusMilli,
     int? pixelateSizeMilli,
+    int? glitchDistanceMilli,
+    int? glitchBandMilli,
+    int? edgeDetectAmountBasisPoints,
+    int? sketchAmountBasisPoints,
+    int? vhsChromaShiftMilli,
+    int? vhsScanlineBasisPoints,
     ProjectTimelineAudioSettings? audio,
     ProjectTimelineTransition? transitionIn,
     ProjectRationalTime? transitionInDuration,
@@ -1984,6 +2012,15 @@ class ProjectTimelineVisualSettings {
         clarityAmountBasisPoints ?? this.clarityAmountBasisPoints,
     clarityRadiusMilli: clarityRadiusMilli ?? this.clarityRadiusMilli,
     pixelateSizeMilli: pixelateSizeMilli ?? this.pixelateSizeMilli,
+    glitchDistanceMilli: glitchDistanceMilli ?? this.glitchDistanceMilli,
+    glitchBandMilli: glitchBandMilli ?? this.glitchBandMilli,
+    edgeDetectAmountBasisPoints:
+        edgeDetectAmountBasisPoints ?? this.edgeDetectAmountBasisPoints,
+    sketchAmountBasisPoints:
+        sketchAmountBasisPoints ?? this.sketchAmountBasisPoints,
+    vhsChromaShiftMilli: vhsChromaShiftMilli ?? this.vhsChromaShiftMilli,
+    vhsScanlineBasisPoints:
+        vhsScanlineBasisPoints ?? this.vhsScanlineBasisPoints,
     audio: clearAudio ? null : (audio ?? this.audio),
     transitionIn: transitionIn ?? this.transitionIn,
     transitionInDuration: clearTransitionInDuration
@@ -2528,6 +2565,10 @@ enum ProjectTimelineEffectKind {
   shadowHighlight,
   clarity,
   pixelate,
+  glitch,
+  edgeDetect,
+  sketch,
+  vhs,
 }
 
 /// How a keyframe hands its value to the next one.

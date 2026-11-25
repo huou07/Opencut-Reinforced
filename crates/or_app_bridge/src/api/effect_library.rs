@@ -245,6 +245,31 @@ fn entry_view(entry: EffectCatalogEntry) -> EffectCatalogEntryView {
         // One number, in the radius slot, because that is where
         // `from_wire_values` reads a size from.
         Some(or_core::EffectReference::Pixelate { size_milli }) => (None, Some(size_milli), None),
+        // The two stylize pairs take both slots in the order
+        // `from_wire_values` reads them back: the amount slot first, the radius
+        // slot second, whatever the two fields happen to be called.
+        Some(or_core::EffectReference::Glitch {
+            distance_milli,
+            band_milli,
+        }) => (
+            Some(i32::try_from(band_milli).unwrap_or(i32::MAX)),
+            Some(distance_milli),
+            None,
+        ),
+        Some(or_core::EffectReference::EdgeDetect {
+            amount_basis_points,
+        })
+        | Some(or_core::EffectReference::Sketch {
+            amount_basis_points,
+        }) => (Some(i32::from(amount_basis_points)), None, None),
+        Some(or_core::EffectReference::Vhs {
+            chroma_shift_milli,
+            scanline_basis_points,
+        }) => (
+            Some(i32::from(scanline_basis_points)),
+            Some(chroma_shift_milli),
+            None,
+        ),
         Some(or_core::EffectReference::Glow {
             radius_milli,
             amount_basis_points,
@@ -555,6 +580,28 @@ pub(crate) fn effect_values(
             None,
         ),
         or_core::EffectReference::Pixelate { size_milli } => (None, Some(size_milli), None),
+        or_core::EffectReference::Glitch {
+            distance_milli,
+            band_milli,
+        } => (
+            Some(i32::try_from(band_milli).unwrap_or(i32::MAX)),
+            Some(distance_milli),
+            None,
+        ),
+        or_core::EffectReference::EdgeDetect {
+            amount_basis_points,
+        }
+        | or_core::EffectReference::Sketch {
+            amount_basis_points,
+        } => (Some(i32::from(amount_basis_points)), None, None),
+        or_core::EffectReference::Vhs {
+            chroma_shift_milli,
+            scanline_basis_points,
+        } => (
+            Some(i32::from(scanline_basis_points)),
+            Some(chroma_shift_milli),
+            None,
+        ),
         or_core::EffectReference::Glow {
             radius_milli,
             amount_basis_points,

@@ -5097,6 +5097,181 @@ fn a_track_takes_every_effect_a_clip_takes_and_every_flag_keeps_the_others() {
     );
 }
 
+/// The four stylize looks reach the file through the same flag ladder
+/// everything else uses, and each keeps the number it was given.
+///
+/// Read back through the SAVED file rather than the echoed result, because the
+/// question is what a renderer will draw, not what the command said. The glitch
+/// and the tape look each carry two numbers, and the pair is asserted whole:
+/// naming one of them must not silently reset the other, which is the defect the
+/// clarity pair already had a lane for.
+#[test]
+fn the_stylize_looks_reach_the_file_with_the_numbers_they_were_given() {
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    create_project(&path, "Stylize looks");
+    let track_id = TrackId::generate();
+    add_track(&path, "text", track_id);
+    let clip_id = ClipId::generate();
+    insert_text_clip(&path, track_id, clip_id, "0/1", "2/1", "Graded");
+
+    let (_, _) = json_success(timeline_args(
+        &path,
+        &[
+            "set-clip-visual",
+            "--clip",
+            &clip_id.to_string(),
+            "--glitch-distance",
+            "6000",
+            "--glitch-band",
+            "125",
+            "--edge-detect",
+            "8000",
+            "--sketch",
+            "7000",
+            "--vhs-chroma",
+            "2500",
+            "--vhs-scanlines",
+            "3000",
+        ],
+    ));
+
+    let project = load_project_file(&path).unwrap();
+    let clip = project
+        .timeline()
+        .tracks()
+        .iter()
+        .find(|track| track.id() == track_id)
+        .unwrap()
+        .clips()
+        .iter()
+        .find(|clip| clip.id() == clip_id)
+        .unwrap();
+    let ClipSettings::Visual(visual) = clip.settings() else {
+        panic!("a text clip has visual settings");
+    };
+    let kinds: Vec<&str> = visual
+        .effects
+        .iter()
+        .map(|effect| effect.wire_name())
+        .collect();
+    assert_eq!(
+        kinds,
+        vec!["glitch", "edge_detect", "sketch", "vhs"],
+        "every look the CLI offered reached the file, in the order it was named"
+    );
+    let glitch = visual
+        .effects
+        .iter()
+        .find_map(|effect| match *effect {
+            EffectReference::Glitch {
+                distance_milli,
+                band_milli,
+            } => Some((distance_milli, band_milli)),
+            _ => None,
+        })
+        .expect("the glitch is on the clip");
+    assert_eq!(glitch, (6_000, 125), "both of the glitch's numbers arrived");
+    let vhs = visual
+        .effects
+        .iter()
+        .find_map(|effect| match *effect {
+            EffectReference::Vhs {
+                chroma_shift_milli,
+                scanline_basis_points,
+            } => Some((chroma_shift_milli, scanline_basis_points)),
+            _ => None,
+        })
+        .expect("the tape look is on the clip");
+    assert_eq!(vhs, (2_500, 3_000), "and both of the tape look's");
+
+    // Naming one number of a two-number look keeps the other, the rule the
+    // clarity pair already follows: a caller that moves the band must not lose
+    // the distance it set a moment ago.
+    let (_, _) = json_success(timeline_args(
+        &path,
+        &[
+            "set-clip-visual",
+            "--clip",
+            &clip_id.to_string(),
+            "--glitch-band",
+            "250",
+        ],
+    ));
+    let project = load_project_file(&path).unwrap();
+    let clip = project
+        .timeline()
+        .tracks()
+        .iter()
+        .find(|track| track.id() == track_id)
+        .unwrap()
+        .clips()
+        .iter()
+        .find(|clip| clip.id() == clip_id)
+        .unwrap();
+    let ClipSettings::Visual(visual) = clip.settings() else {
+        panic!("a text clip has visual settings");
+    };
+    let glitch = visual
+        .effects
+        .iter()
+        .find_map(|effect| match *effect {
+            EffectReference::Glitch {
+                distance_milli,
+                band_milli,
+            } => Some((distance_milli, band_milli)),
+            _ => None,
+        })
+        .expect("the glitch is still on the clip");
+    assert_eq!(
+        glitch,
+        (6_000, 250),
+        "moving the band kept the distance it was set with"
+    );
+    assert_eq!(
+        visual.effects.len(),
+        4,
+        "and the other three looks were not disturbed"
+    );
+
+    // A zero distance is the identity, so it is removed rather than stored: the
+    // neutral rule every effect in the ladder follows.
+    let (_, _) = json_success(timeline_args(
+        &path,
+        &[
+            "set-clip-visual",
+            "--clip",
+            &clip_id.to_string(),
+            "--glitch-distance",
+            "0",
+        ],
+    ));
+    let project = load_project_file(&path).unwrap();
+    let clip = project
+        .timeline()
+        .tracks()
+        .iter()
+        .find(|track| track.id() == track_id)
+        .unwrap()
+        .clips()
+        .iter()
+        .find(|clip| clip.id() == clip_id)
+        .unwrap();
+    let ClipSettings::Visual(visual) = clip.settings() else {
+        panic!("a text clip has visual settings");
+    };
+    let kinds: Vec<&str> = visual
+        .effects
+        .iter()
+        .map(|effect| effect.wire_name())
+        .collect();
+    assert_eq!(
+        kinds,
+        vec!["edge_detect", "sketch", "vhs"],
+        "a glitch told to travel nowhere is removed, not stored as a no-op"
+    );
+}
+
 /// A saved look must travel between clips without carrying one clip's framing.
 ///
 /// The point of a preset is the fifth time someone wants the same grade. If it

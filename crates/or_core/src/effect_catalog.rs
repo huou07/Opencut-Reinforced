@@ -382,7 +382,57 @@ fn effect_entries() -> Vec<EffectCatalogEntry> {
             "Turns the picture into blocks, each the average of what it covered, so the shape of a subject survives while its detail does not.",
             &[
                 "pixelate", "pixel", "mosaic", "block", "blocks", "8bit", "retro", "censor",
-                "stylize", "stylise", "glitch", "abstract",
+                "stylize", "stylise", "abstract",
+            ],
+        ),
+        entry_for_effect(
+            // A visible default: the catalogue offers a fault, not the identity.
+            EffectReference::Glitch {
+                distance_milli: 6_000,
+                band_milli: 60,
+            },
+            "Glitch",
+            EffectCategory::Stylize,
+            "Displaces horizontal bands of the picture sideways by different amounts, the tear a failing signal leaves.",
+            &[
+                "glitch", "tear", "corrupt", "signal", "broken", "datamosh", "digital", "fault",
+                "stylize", "stylise", "retro",
+            ],
+        ),
+        entry_for_effect(
+            EffectReference::EdgeDetect {
+                amount_basis_points: 8_000,
+            },
+            "Edge detect",
+            EffectCategory::Stylize,
+            "Keeps only where the picture changes, drawn as bright lines on black.",
+            &[
+                "edge", "outline", "contour", "sobel", "line", "trace", "sketch", "stylize",
+                "stylise",
+            ],
+        ),
+        entry_for_effect(
+            EffectReference::Sketch {
+                amount_basis_points: 7_000,
+            },
+            "Sketch",
+            EffectCategory::Stylize,
+            "Draws the picture as pencil lines over a pale wash of its own tone.",
+            &[
+                "sketch", "pencil", "draw", "drawing", "line", "art", "paper", "stylize", "stylise",
+            ],
+        ),
+        entry_for_effect(
+            EffectReference::Vhs {
+                chroma_shift_milli: 2_500,
+                scanline_basis_points: 3_000,
+            },
+            "VHS",
+            EffectCategory::Stylize,
+            "Separates colour from the brightness it sits on and darkens alternate rows, the way a tape recording fails.",
+            &[
+                "vhs", "tape", "video", "retro", "80s", "analog", "analogue", "scanline", "chroma",
+                "stylize", "stylise",
             ],
         ),
         entry_for_effect(
@@ -550,6 +600,20 @@ mod tests {
             EffectReference::MotionBlur {
                 distance_milli: 1,
                 angle_milli_degrees: 1,
+            },
+            EffectReference::Glitch {
+                distance_milli: 1,
+                band_milli: 10,
+            },
+            EffectReference::EdgeDetect {
+                amount_basis_points: 1,
+            },
+            EffectReference::Sketch {
+                amount_basis_points: 1,
+            },
+            EffectReference::Vhs {
+                chroma_shift_milli: 1,
+                scanline_basis_points: 1,
             },
         ] {
             assert!(

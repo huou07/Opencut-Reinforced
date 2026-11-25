@@ -2666,6 +2666,12 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
     let mut clarity_amount_basis_points = 0;
     let mut clarity_radius_milli = 8_000;
     let mut pixelate_size_milli = 8_000;
+    let mut glitch_distance_milli = 0;
+    let mut glitch_band_milli = 60;
+    let mut edge_detect_amount_basis_points = 0;
+    let mut sketch_amount_basis_points = 0;
+    let mut vhs_chroma_shift_milli = 0;
+    let mut vhs_scanline_basis_points = 0;
     for effect in &settings.effects {
         match *effect {
             EffectReference::Brightness { amount_milli } => {
@@ -2740,6 +2746,26 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
                 clarity_radius_milli = radius_milli;
             }
             EffectReference::Pixelate { size_milli } => pixelate_size_milli = size_milli,
+            EffectReference::Glitch {
+                distance_milli,
+                band_milli,
+            } => {
+                glitch_distance_milli = distance_milli;
+                glitch_band_milli = band_milli;
+            }
+            EffectReference::EdgeDetect {
+                amount_basis_points,
+            } => edge_detect_amount_basis_points = amount_basis_points,
+            EffectReference::Sketch {
+                amount_basis_points,
+            } => sketch_amount_basis_points = amount_basis_points,
+            EffectReference::Vhs {
+                chroma_shift_milli,
+                scanline_basis_points,
+            } => {
+                vhs_chroma_shift_milli = chroma_shift_milli;
+                vhs_scanline_basis_points = scanline_basis_points;
+            }
         }
     }
     ProjectTimelineVisualSettingsView {
@@ -2859,6 +2885,16 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
         clarity_radius_milli,
         pixelate_size_milli,
         update_pixelate: false,
+        glitch_distance_milli,
+        glitch_band_milli,
+        update_glitch: false,
+        edge_detect_amount_basis_points,
+        update_edge_detect: false,
+        sketch_amount_basis_points,
+        update_sketch: false,
+        vhs_chroma_shift_milli,
+        vhs_scanline_basis_points,
+        update_vhs: false,
         update_clarity: false,
         motion_blur_angle_milli_degrees,
         effect_stack: settings
@@ -3033,7 +3069,7 @@ pub(crate) fn effect_entries_view(
 /// `effect_kind_code` and `effect_from_view` must agree about it: this constant,
 /// the match arms and the append loop above are one table in three places, and a
 /// kind that appears in one but not the others is a control that writes nothing.
-const LAST_EFFECT_KIND: u8 = 20;
+const LAST_EFFECT_KIND: u8 = 24;
 
 /// The stable code for an effect kind, used by the bridge to decide which one a
 /// caller is updating. Never renumber: a saved view carries these.
@@ -3059,6 +3095,10 @@ fn effect_kind_code(effect: EffectReference) -> u8 {
         EffectReference::ShadowHighlight { .. } => 18,
         EffectReference::Clarity { .. } => 19,
         EffectReference::Pixelate { .. } => 20,
+        EffectReference::Glitch { .. } => 21,
+        EffectReference::EdgeDetect { .. } => 22,
+        EffectReference::Sketch { .. } => 23,
+        EffectReference::Vhs { .. } => 24,
     }
 }
 
@@ -3084,6 +3124,10 @@ fn effect_kind_modified(settings: &ProjectTimelineVisualSettingsView, kind: u8) 
         18 => settings.update_shadow_highlight,
         19 => settings.update_clarity,
         20 => settings.update_pixelate,
+        21 => settings.update_glitch,
+        22 => settings.update_edge_detect,
+        23 => settings.update_sketch,
+        24 => settings.update_vhs,
         _ => false,
     }
 }
@@ -3167,6 +3211,22 @@ fn effect_from_view(
             amount_basis_points: settings.clarity_amount_basis_points,
             radius_milli: settings.clarity_radius_milli,
         }),
+        21 if settings.glitch_distance_milli != 0 => Some(EffectReference::Glitch {
+            distance_milli: settings.glitch_distance_milli,
+            band_milli: settings.glitch_band_milli,
+        }),
+        22 if settings.edge_detect_amount_basis_points != 0 => Some(EffectReference::EdgeDetect {
+            amount_basis_points: settings.edge_detect_amount_basis_points,
+        }),
+        23 if settings.sketch_amount_basis_points != 0 => Some(EffectReference::Sketch {
+            amount_basis_points: settings.sketch_amount_basis_points,
+        }),
+        24 if settings.vhs_chroma_shift_milli != 0 || settings.vhs_scanline_basis_points != 0 => {
+            Some(EffectReference::Vhs {
+                chroma_shift_milli: settings.vhs_chroma_shift_milli,
+                scanline_basis_points: settings.vhs_scanline_basis_points,
+            })
+        }
         _ => None,
     }
 }
@@ -4960,6 +5020,20 @@ mod effect_kind_table_tests {
                 radius_milli: 1,
             },
             EffectReference::Pixelate { size_milli: 1_000 },
+            EffectReference::Glitch {
+                distance_milli: 1,
+                band_milli: 10,
+            },
+            EffectReference::EdgeDetect {
+                amount_basis_points: 1,
+            },
+            EffectReference::Sketch {
+                amount_basis_points: 1,
+            },
+            EffectReference::Vhs {
+                chroma_shift_milli: 1,
+                scanline_basis_points: 1,
+            },
         ]
         .iter()
         .map(|effect| effect_kind_code(*effect))
@@ -5109,6 +5183,20 @@ mod effect_kind_table_tests {
                 radius_milli: 24_000,
             },
             20 => EffectReference::Pixelate { size_milli: 24_000 },
+            21 => EffectReference::Glitch {
+                distance_milli: 6_000,
+                band_milli: 125,
+            },
+            22 => EffectReference::EdgeDetect {
+                amount_basis_points: 8_000,
+            },
+            23 => EffectReference::Sketch {
+                amount_basis_points: 7_000,
+            },
+            24 => EffectReference::Vhs {
+                chroma_shift_milli: 2_500,
+                scanline_basis_points: 3_000,
+            },
             other => panic!("sample_effect_of has no entry for kind {other}"),
         }
     }
@@ -5135,6 +5223,10 @@ mod effect_kind_table_tests {
             18 => view.update_shadow_highlight = stated,
             19 => view.update_clarity = stated,
             20 => view.update_pixelate = stated,
+            21 => view.update_glitch = stated,
+            22 => view.update_edge_detect = stated,
+            23 => view.update_sketch = stated,
+            24 => view.update_vhs = stated,
             other => panic!("set_modified has no entry for kind {other}"),
         }
     }

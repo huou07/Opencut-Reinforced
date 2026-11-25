@@ -4403,6 +4403,12 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--clarity",
                     "--clarity-radius",
                     "--pixelate",
+                    "--glitch-distance",
+                    "--glitch-band",
+                    "--edge-detect",
+                    "--sketch",
+                    "--vhs-chroma",
+                    "--vhs-scanlines",
                     "--bypass",
                     "--transition-in",
                     "--transition-out",
@@ -5737,6 +5743,12 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--clarity",
                     "--clarity-radius",
                     "--pixelate",
+                    "--glitch-distance",
+                    "--glitch-band",
+                    "--edge-detect",
+                    "--sketch",
+                    "--vhs-chroma",
+                    "--vhs-scanlines",
                     "--bypass",
                 ],
                 // The effect stack flags: naming a track's grade must not require
@@ -7496,6 +7508,70 @@ fn apply_effect_flags(
     if let Some(size_milli) = optional_u32(options, "--pixelate", json)? {
         upsert_effect(effects, bypassed, EffectReference::Pixelate { size_milli });
     }
+    // Glitch: two numbers, read the same way clarity's pair is, because naming
+    // one of them must not reset the other. The band defaults to sixty
+    // thousandths of the picture height, which is a fault rather than a tear.
+    let glitch_distance = optional_u32(options, "--glitch-distance", json)?;
+    let glitch_band = optional_u32(options, "--glitch-band", json)?;
+    if glitch_distance.is_some() || glitch_band.is_some() {
+        let existing = effects.iter().find_map(|effect| match *effect {
+            EffectReference::Glitch {
+                distance_milli,
+                band_milli,
+            } => Some((distance_milli, band_milli)),
+            _ => None,
+        });
+        let (distance_milli, band_milli) = existing.unwrap_or((0, 60));
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::Glitch {
+                distance_milli: glitch_distance.unwrap_or(distance_milli),
+                band_milli: glitch_band.unwrap_or(band_milli),
+            },
+        );
+    }
+    // The three one-number looks.
+    if let Some(amount_basis_points) = optional_u16(options, "--edge-detect", json)? {
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::EdgeDetect {
+                amount_basis_points,
+            },
+        );
+    }
+    if let Some(amount_basis_points) = optional_u16(options, "--sketch", json)? {
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::Sketch {
+                amount_basis_points,
+            },
+        );
+    }
+    // The tape look's two faults, on the clarity pattern: a caller that sets the
+    // scanlines keeps the chroma error the clip already had.
+    let vhs_chroma = optional_u32(options, "--vhs-chroma", json)?;
+    let vhs_scanlines = optional_u16(options, "--vhs-scanlines", json)?;
+    if vhs_chroma.is_some() || vhs_scanlines.is_some() {
+        let existing = effects.iter().find_map(|effect| match *effect {
+            EffectReference::Vhs {
+                chroma_shift_milli,
+                scanline_basis_points,
+            } => Some((chroma_shift_milli, scanline_basis_points)),
+            _ => None,
+        });
+        let (chroma_shift_milli, scanline_basis_points) = existing.unwrap_or((0, 0));
+        upsert_effect(
+            effects,
+            bypassed,
+            EffectReference::Vhs {
+                chroma_shift_milli: vhs_chroma.unwrap_or(chroma_shift_milli),
+                scanline_basis_points: vhs_scanlines.unwrap_or(scanline_basis_points),
+            },
+        );
+    }
     // Bypassing names the effect by the same word a caller used to set it, so
     // "-1" and "bypass-1" address the same entry without the caller having to
     // learn an index.
@@ -7913,6 +7989,22 @@ fn upsert_effect(effects: &mut Vec<EffectReference>, bypassed: &mut u32, effect:
             ..
         } => amount_basis_points == 0,
         EffectReference::Pixelate { size_milli } => size_milli <= 1_000,
+        // A distance of zero is a displacement of nothing, and the band alone
+        // draws the picture it was given.
+        EffectReference::Glitch {
+            distance_milli,
+            band_milli,
+        } => distance_milli == 0 || band_milli == 0,
+        EffectReference::EdgeDetect {
+            amount_basis_points,
+        }
+        | EffectReference::Sketch {
+            amount_basis_points,
+        } => amount_basis_points == 0,
+        EffectReference::Vhs {
+            chroma_shift_milli,
+            scanline_basis_points,
+        } => chroma_shift_milli == 0 && scanline_basis_points == 0,
     };
     let kind = std::mem::discriminant(&effect);
     let existing = effects

@@ -155,6 +155,14 @@ int? _pixelsToMilliPixels(String text) {
   // Basis points of 1.0, so the field reads as a percentage.
   'clarity_amount' => (0, 100),
   'pixelate_size' => (1, 200),
+  // Milli-pixels of the composition, so the field reads in pixels.
+  'glitch_distance' => (0, 200),
+  // Thousandths of the picture height, read as a percentage of it.
+  'glitch_band' => (1, 100),
+  'edge_detect_amount' => (0, 100),
+  'sketch_amount' => (0, 100),
+  'vhs_chroma' => (0, 100),
+  'vhs_scanlines' => (0, 100),
   _ => (-1000, 1000),
 };
 
@@ -237,6 +245,22 @@ Map<String, String> effectFieldText(
     // One number, in the radius slot: a size has no percentage form.
     case 'pixelate':
       return {'pixelate_size': pixels};
+    // The same pair shape the clarity look already uses: the amount slot first,
+    // the radius slot second, in the order the catalogue reports them.
+    case 'glitch':
+      return {
+        'glitch_distance': pixels,
+        'glitch_band': _plainNumber((amountMilli ?? 0) / 10),
+      };
+    case 'edge_detect':
+      return {'edge_detect_amount': _basisPercentText(amountMilli)};
+    case 'sketch':
+      return {'sketch_amount': _basisPercentText(amountMilli)};
+    case 'vhs':
+      return {
+        'vhs_scanlines': _basisPercentText(amountMilli),
+        'vhs_chroma': pixels,
+      };
     case 'spin_blur':
       return {'spin_blur_sweep': _plainNumber((amountMilli ?? 0) / 1000)};
     case 'zoom_blur':
@@ -1127,6 +1151,22 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _fields['pixelate_size']!.text = _plainNumber(
       settings.pixelateSizeMilli / 1000,
     );
+    _fields['glitch_distance']!.text = _plainNumber(
+      settings.glitchDistanceMilli / 1000,
+    );
+    _fields['glitch_band']!.text = _plainNumber(settings.glitchBandMilli / 10);
+    _fields['edge_detect_amount']!.text = _basisPercentLabel(
+      settings.edgeDetectAmountBasisPoints,
+    );
+    _fields['sketch_amount']!.text = _basisPercentLabel(
+      settings.sketchAmountBasisPoints,
+    );
+    _fields['vhs_chroma']!.text = _plainNumber(
+      settings.vhsChromaShiftMilli / 1000,
+    );
+    _fields['vhs_scanlines']!.text = _basisPercentLabel(
+      settings.vhsScanlineBasisPoints,
+    );
     final mask = settings.mask;
     if (mask != null) {
       _fields['mask_centre_x']!.text = _basisPercentLabel(
@@ -1324,6 +1364,24 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         ((double.tryParse(_fields['pixelate_size']!.text.trim()) ?? 8) * 1000)
             .round()
             .clamp(1000, 200000);
+    final glitchDistance =
+        ((double.tryParse(_fields['glitch_distance']!.text.trim()) ?? 0) * 1000)
+            .round()
+            .clamp(0, 200000);
+    final glitchBand =
+        ((double.tryParse(_fields['glitch_band']!.text.trim()) ?? 6) * 10)
+            .round()
+            .clamp(10, 1000);
+    final edgeDetectAmount =
+        _basisPercentToBasisPoints(_fields['edge_detect_amount']!.text) ?? 0;
+    final sketchAmount =
+        _basisPercentToBasisPoints(_fields['sketch_amount']!.text) ?? 0;
+    final vhsChroma =
+        ((double.tryParse(_fields['vhs_chroma']!.text.trim()) ?? 0) * 1000)
+            .round()
+            .clamp(0, 100000);
+    final vhsScanlines =
+        _basisPercentToBasisPoints(_fields['vhs_scanlines']!.text) ?? 0;
     final zoomBlurAmount = _basisPercentToBasisPoints(
       _fields['zoom_blur_amount']!.text,
     )?.clamp(0, _maxZoomBlurBasisPoints);
@@ -1457,6 +1515,12 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       clarityAmountBasisPoints: clarityAmount,
       clarityRadiusMilli: clarityRadius,
       pixelateSizeMilli: pixelateSize,
+      glitchDistanceMilli: glitchDistance,
+      glitchBandMilli: glitchBand,
+      edgeDetectAmountBasisPoints: edgeDetectAmount,
+      sketchAmountBasisPoints: sketchAmount,
+      vhsChromaShiftMilli: vhsChroma,
+      vhsScanlineBasisPoints: vhsScanlines,
       transitionIn: ProjectTimelineTransition.values[transitionInKind],
       transitionInDuration: transitionInDuration,
       transitionInEasing: _transitionInEasing,
@@ -2452,6 +2516,11 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
           'clarity_amount' ||
           'clarity_radius' => ProjectTimelineEffectKind.clarity,
           'pixelate_size' => ProjectTimelineEffectKind.pixelate,
+          'glitch_distance' ||
+          'glitch_band' => ProjectTimelineEffectKind.glitch,
+          'edge_detect_amount' => ProjectTimelineEffectKind.edgeDetect,
+          'sketch_amount' => ProjectTimelineEffectKind.sketch,
+          'vhs_chroma' || 'vhs_scanlines' => ProjectTimelineEffectKind.vhs,
           _ => null,
         };
         if (effect != null) _modifiedEffects.add(effect);
@@ -4681,6 +4750,41 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   ),
                   const SizedBox(height: OrSpacing.x3),
                   Text(
+                    'STYLIZE',
+                    style: TextStyle(
+                      color: OrColors.textMuted,
+                      fontSize: OrType.tinySize,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  _pair(
+                    'glitch_distance',
+                    'Glitch shift (px)',
+                    false,
+                    'glitch_band',
+                    'Band height (%)',
+                    false,
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  _numberField(
+                    'edge_detect_amount',
+                    'Edge detect (%)',
+                    signed: false,
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  _numberField('sketch_amount', 'Sketch (%)', signed: false),
+                  const SizedBox(height: OrSpacing.x1),
+                  _pair(
+                    'vhs_chroma',
+                    'VHS chroma (px)',
+                    false,
+                    'vhs_scanlines',
+                    'Scanlines (%)',
+                    false,
+                  ),
+                  const SizedBox(height: OrSpacing.x3),
+                  Text(
                     'TRANSITIONS',
                     style: TextStyle(
                       color: OrColors.textMuted,
@@ -4880,6 +4984,12 @@ const _visualFieldKeys = [
   'clarity_amount',
   'clarity_radius',
   'pixelate_size',
+  'glitch_distance',
+  'glitch_band',
+  'edge_detect_amount',
+  'sketch_amount',
+  'vhs_chroma',
+  'vhs_scanlines',
   'transition_in_kind',
   'transition_out_kind',
   'mask_centre_x',

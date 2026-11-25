@@ -4736,6 +4736,104 @@ pub fn process_visual_rgba_fully_graded(
                     }
                 }
             }
+            // A row-displacement glitch: horizontal bands of the picture are
+            // pushed sideways, each band by its own amount. The displacement is a
+            // function of the band's INDEX and nothing else — not of the clock, not
+            // of the frame number. A glitch that moved with time would be a second
+            // input the project file does not record, so a preview and an export of
+            // the same moment would disagree, and a still export would freeze a
+            // look the timeline claimed was moving.
+            EffectReference::Glitch {
+                distance_milli,
+                band_milli,
+            } => {
+                let distance = usize::try_from(scale.scale_milli(distance_milli).div_ceil(1_000))
+                    .map_err(|_| RenderError::InvalidVideoSettings)?;
+                // The band is authored as a fraction of the picture height, so a
+                // band is the same share of the frame at any resolution.
+                let band = ((f64::from(band_milli) / 1_000.0) * f64::from(height))
+                    .round()
+                    .max(1.0) as usize;
+                if distance != 0 && band != 0 && width != 0 && height != 0 {
+                    let mut source = allocate_rgba(length)?;
+                    source.copy_from_slice(&output);
+                    glitch_rows(
+                        &mut output,
+                        &source,
+                        width as usize,
+                        height as usize,
+                        distance,
+                        band,
+                    );
+                }
+            }
+            // Edges by Sobel gradient: the magnitude of the two-axis derivative,
+            // drawn as brightness over black. A pair of axis differences would draw
+            // a vertical edge twice as hard as a diagonal one, which is the visible
+            // defect of the cheaper gradient.
+            EffectReference::EdgeDetect {
+                amount_basis_points,
+            } => {
+                if amount_basis_points != 0 && width != 0 && height != 0 {
+                    let mut source = allocate_rgba(length)?;
+                    source.copy_from_slice(&output);
+                    edge_pixels(
+                        &mut output,
+                        &source,
+                        width as usize,
+                        height as usize,
+                        amount_basis_points,
+                        false,
+                    );
+                }
+            }
+            // A sketch is the same gradient read the other way round: the edges
+            // become dark lines on light paper instead of light lines on black, and
+            // a faint wash of the picture stays underneath so the drawing reads as
+            // this subject rather than as its outline.
+            EffectReference::Sketch {
+                amount_basis_points,
+            } => {
+                if amount_basis_points != 0 && width != 0 && height != 0 {
+                    let mut source = allocate_rgba(length)?;
+                    source.copy_from_slice(&output);
+                    edge_pixels(
+                        &mut output,
+                        &source,
+                        width as usize,
+                        height as usize,
+                        amount_basis_points,
+                        true,
+                    );
+                }
+            }
+            // Two faults that belong to one look. The chroma error is a horizontal
+            // offset between the colour channels and the green they sit on, which is
+            // what a tape's narrower colour bandwidth does to every vertical edge;
+            // the scanlines are the alternating darkening of the field structure. A
+            // picture with the chroma error but no scanlines reads as a compositing
+            // mistake, and scanlines without the chroma error read as a filter, so
+            // they travel as one effect with two amounts rather than as two effects
+            // a user is expected to stack in the right order.
+            EffectReference::Vhs {
+                chroma_shift_milli,
+                scanline_basis_points,
+            } => {
+                let chroma = usize::try_from(scale.scale_milli(chroma_shift_milli).div_ceil(1_000))
+                    .map_err(|_| RenderError::InvalidVideoSettings)?;
+                if (chroma != 0 || scanline_basis_points != 0) && width != 0 && height != 0 {
+                    let mut source = allocate_rgba(length)?;
+                    source.copy_from_slice(&output);
+                    vhs_pixels(
+                        &mut output,
+                        &source,
+                        width as usize,
+                        height as usize,
+                        chroma,
+                        scanline_basis_points,
+                    );
+                }
+            }
             // Vignette darkens by normalised distance from the centre, squared so
             // the middle of the frame stays untouched and only the corners fall
             // away. Distances are measured against the half-diagonal, so a corner
@@ -5696,6 +5794,138 @@ fn shadow_highlight_pixels(pixels: &mut [u8], lift: u16, recover: u16) {
                 value = knee + (value - knee) * span / (1.0 - knee);
             }
             *channel = (value * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+/// Pushes horizontal bands of the picture sideways, each band by its own amount.
+///
+/// The amount comes from the band's index through the same integer mixer
+/// `grain_pixels` uses, so the look is a property of the frame rather than of the
+/// moment it was drawn. A sample that leaves the row is clamped to the edge it
+/// left from: repeating the last column reads as a tape smear, while black bars
+/// would read as a renderer that forgot to fill the frame.
+fn glitch_rows(
+    output: &mut [u8],
+    source: &[u8],
+    width: usize,
+    height: usize,
+    distance: usize,
+    band: usize,
+) {
+    for band_start in (0..height).step_by(band) {
+        let index = (band_start / band) as u32;
+        let mut value = index.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
+        value ^= value >> 13;
+        value = value.wrapping_mul(0xC2B2_AE35);
+        value ^= value >> 16;
+        // Mapped to -1..1, then to a whole number of pixels. Rounding to whole
+        // pixels keeps an integer displacement exact, so the same band lands on the
+        // same column in the preview and in the export.
+        let signed = ((value as f32 / u32::MAX as f32) * 2.0 - 1.0) * distance as f32;
+        let shift = signed.round() as i64;
+        let rows = band.min(height - band_start);
+        for row in band_start..band_start + rows {
+            let start = row * width * 4;
+            for column in 0..width {
+                let sample = (column as i64 - shift).clamp(0, width as i64 - 1) as usize;
+                let from = start + sample * 4;
+                let to = start + column * 4;
+                output[to..to + 4].copy_from_slice(&source[from..from + 4]);
+            }
+        }
+    }
+}
+
+/// Sobel gradient magnitude, drawn either as light lines on black or — with
+/// `sketch` — as dark lines on paper over a faint wash of the picture.
+///
+/// The two look like one function because they are one measurement read two ways.
+/// Splitting them into two Sobel implementations would let the two answers drift
+/// apart, and a Sketch that found different edges than EdgeDetect would be a
+/// defect nobody could name.
+fn edge_pixels(
+    output: &mut [u8],
+    source: &[u8],
+    width: usize,
+    height: usize,
+    amount_basis_points: u16,
+    sketch: bool,
+) {
+    let strength = f32::from(amount_basis_points) / 10_000.0;
+    let luma_at = |column: usize, row: usize| -> f32 {
+        let at = (row * width + column) * 4;
+        (0.299 * f32::from(source[at])
+            + 0.587 * f32::from(source[at + 1])
+            + 0.114 * f32::from(source[at + 2]))
+        .clamp(0.0, 255.0)
+    };
+    for row in 0..height {
+        // The border rows and columns have no neighbours on one side, so they are
+        // sampled from the edge rather than left black: a black frame around a
+        // sketch reads as a crop, not as a border.
+        let above = row.saturating_sub(1);
+        let below = (row + 1).min(height - 1);
+        for column in 0..width {
+            let left = column.saturating_sub(1);
+            let right = (column + 1).min(width - 1);
+            let gx = (luma_at(right, above) + 2.0 * luma_at(right, row) + luma_at(right, below))
+                - (luma_at(left, above) + 2.0 * luma_at(left, row) + luma_at(left, below));
+            let gy = (luma_at(left, below) + 2.0 * luma_at(column, below) + luma_at(right, below))
+                - (luma_at(left, above) + 2.0 * luma_at(column, above) + luma_at(right, above));
+            // The normalising divisor makes a full-scale black/white edge measure
+            // 255 rather than 1020, so the amount is read as a fraction of the
+            // strongest edge a picture can hold.
+            let magnitude = ((gx * gx + gy * gy).sqrt() / 4.0).clamp(0.0, 255.0) * strength;
+            let value = if sketch {
+                let tone = 255.0 - (255.0 - luma_at(column, row)) * 0.22;
+                (tone - magnitude).clamp(0.0, 255.0)
+            } else {
+                magnitude
+            };
+            let at = (row * width + column) * 4;
+            let byte = value.round() as u8;
+            output[at] = byte;
+            output[at + 1] = byte;
+            output[at + 2] = byte;
+        }
+    }
+}
+
+/// The two faults of a tape picture: a horizontal colour error and the field
+/// structure.
+///
+/// The colour error is the one a narrower chroma bandwidth produces: red and blue
+/// are displaced in opposite directions while green — which carries most of the
+/// luma — stays put, so a vertical edge grows a coloured fringe on both sides
+/// instead of the whole picture sliding. The scanlines darken alternate rows.
+fn vhs_pixels(
+    output: &mut [u8],
+    source: &[u8],
+    width: usize,
+    height: usize,
+    chroma: usize,
+    scanline_basis_points: u16,
+) {
+    let darkening = f32::from(scanline_basis_points) / 10_000.0 * 0.6;
+    for row in 0..height {
+        // Alternate rows, not every third: a field is two lines interleaved, and a
+        // gap of three lines stops reading as a field and starts reading as
+        // stripes.
+        let line = if row % 2 == 0 { 1.0 } else { 1.0 - darkening };
+        let start = row * width * 4;
+        for column in 0..width {
+            let to = start + column * 4;
+            let red = (column + chroma).min(width - 1);
+            let blue = column.saturating_sub(chroma);
+            let red_at = start + red * 4;
+            let blue_at = start + blue * 4;
+            output[to] = (f32::from(source[red_at]) * line).round().clamp(0.0, 255.0) as u8;
+            output[to + 1] = (f32::from(source[to + 1]) * line).round().clamp(0.0, 255.0) as u8;
+            output[to + 2] = (f32::from(source[blue_at + 2]) * line)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            output[to + 3] = source[to + 3];
         }
     }
 }

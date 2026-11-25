@@ -1448,6 +1448,62 @@ pub enum EffectReference {
         /// slider to its left end has asked for no pixelation.
         size_milli: u32,
     },
+    /// Displaces horizontal bands of the picture sideways, the corrupted-signal
+    /// look.
+    ///
+    /// The displacement is a function of the band's ROW and never of the frame's
+    /// position in time, because an effect is drawn from the values it carries:
+    /// a `Glitch` in the stack must draw the same frame for the preview and for
+    /// the export, and for a still export as for a played one. A glitch that
+    /// moved with the clock would be a second, invisible input the project file
+    /// does not record.
+    Glitch {
+        /// How far a displaced band may travel, in milli-pixels of the composition.
+        /// Zero is a no-op.
+        distance_milli: u32,
+        /// How tall the displaced bands are, in thousandths of the picture
+        /// height. Smaller bands read as a digital fault; at the top of the range
+        /// the whole picture is one band, which is a tear rather than a fault.
+        band_milli: u32,
+    },
+    /// Outlines edges and flattens the rest, the drawn-with-a-pencil look.
+    ///
+    /// The gradient is Sobel's, which is what makes an edge at any angle read
+    /// equally strongly; a pair of axis differences would draw a vertical edge
+    /// twice as hard as a diagonal one.
+    EdgeDetect {
+        /// How much of the edge to keep, in basis points of 1.0. Zero is the
+        /// identity — the picture passes through untouched — because an effect
+        /// whose value is the identity must draw the frame it was given rather
+        /// than a frame of its own invention.
+        amount_basis_points: u16,
+    },
+    /// Edge outlines over a grey ground, the pencil-sketch look.
+    ///
+    /// Distinct from [`Self::EdgeDetect`] because it INVERTS the edge strength
+    /// and keeps a light fill: an edge detector answers "where are the edges", a
+    /// sketch answers "what would this look like drawn", and the two pictures
+    /// differ everywhere except exactly on an edge.
+    Sketch {
+        /// How dark the pencil lines go, in basis points of 1.0.
+        amount_basis_points: u16,
+    },
+    /// The worn-tape look: chroma displaced from luma, and the field structure
+    /// darkening alternate rows.
+    ///
+    /// The two faults are one effect rather than two because they are one look: a
+    /// VHS picture with the chroma error but no scanlines reads as a compositing
+    /// mistake, and scanlines without the chroma error read as a filter.
+    ///
+    /// A row wobble is NOT drawn. It would be a displacement of whole rows, which
+    /// is what [`Self::Glitch`] already does, and a second one here would give two
+    /// controls the same picture for different prices.
+    Vhs {
+        /// How far the chroma is displaced from the luma, in milli-pixels.
+        chroma_shift_milli: u32,
+        /// How strongly the scanlines darken alternating rows, in basis points.
+        scanline_basis_points: u16,
+    },
 }
 
 /// One control an effect exposes, and the range a project will accept for it.
@@ -1585,6 +1641,57 @@ impl EffectReference {
                 max: 200_000,
                 unit: "milli",
             }],
+            Self::Glitch { .. } => &[
+                EffectParameterSpec {
+                    name: "distance_milli",
+                    label: "Displacement",
+                    min: 0,
+                    max: 200_000,
+                    unit: "milli",
+                },
+                EffectParameterSpec {
+                    name: "band_milli",
+                    label: "Band height",
+                    // Thousandths of the picture height, so the band scales with
+                    // the frame rather than with the composition: ten is one per
+                    // cent of the picture, and a thousand is the whole picture as
+                    // one band. The upper end was two hundred frames tall in the
+                    // first draft, which is not a band anybody can see.
+                    min: 10,
+                    max: 1_000,
+                    unit: "milli",
+                },
+            ],
+            Self::EdgeDetect { .. } => &[EffectParameterSpec {
+                name: "amount_basis_points",
+                label: "Edge strength",
+                min: 0,
+                max: 10_000,
+                unit: "basis_points",
+            }],
+            Self::Sketch { .. } => &[EffectParameterSpec {
+                name: "amount_basis_points",
+                label: "Pencil strength",
+                min: 0,
+                max: 10_000,
+                unit: "basis_points",
+            }],
+            Self::Vhs { .. } => &[
+                EffectParameterSpec {
+                    name: "chroma_shift_milli",
+                    label: "Chroma bleed",
+                    min: 0,
+                    max: 100_000,
+                    unit: "milli",
+                },
+                EffectParameterSpec {
+                    name: "scanline_basis_points",
+                    label: "Scanlines",
+                    min: 0,
+                    max: 10_000,
+                    unit: "basis_points",
+                },
+            ],
             Self::ShadowHighlight { .. } => &[
                 EffectParameterSpec {
                     name: "lift_basis_points",
@@ -1704,6 +1811,20 @@ impl EffectReference {
                 radius_milli,
             } => [amount_basis_points as i64, radius_milli as i64],
             Self::Pixelate { size_milli } => [size_milli as i64, 0],
+            Self::Glitch {
+                distance_milli,
+                band_milli,
+            } => [distance_milli as i64, band_milli as i64],
+            Self::EdgeDetect {
+                amount_basis_points,
+            } => [amount_basis_points as i64, 0],
+            Self::Sketch {
+                amount_basis_points,
+            } => [amount_basis_points as i64, 0],
+            Self::Vhs {
+                chroma_shift_milli,
+                scanline_basis_points,
+            } => [chroma_shift_milli as i64, scanline_basis_points as i64],
         }
     }
 
@@ -1783,6 +1904,22 @@ impl EffectReference {
             // A block smaller than one pixel would average each pixel with
             // itself, so it is a no-op rather than a valid effect.
             Self::Pixelate { size_milli } => size_milli > 1_000,
+            // A displacement of zero, or a band taller than any displacement
+            // could show, draws the frame it was given.
+            Self::Glitch {
+                distance_milli,
+                band_milli,
+            } => distance_milli != 0 && band_milli != 0,
+            Self::EdgeDetect {
+                amount_basis_points,
+            } => amount_basis_points != 0,
+            Self::Sketch {
+                amount_basis_points,
+            } => amount_basis_points != 0,
+            Self::Vhs {
+                chroma_shift_milli,
+                scanline_basis_points,
+            } => chroma_shift_milli != 0 || scanline_basis_points != 0,
         }
     }
 
@@ -1861,6 +1998,20 @@ impl EffectReference {
             "pixelate" => Self::Pixelate {
                 size_milli: radius_milli?,
             },
+            "glitch" => Self::Glitch {
+                distance_milli: radius_milli?,
+                band_milli: u32::try_from(amount_milli?).ok()?,
+            },
+            "edge_detect" => Self::EdgeDetect {
+                amount_basis_points: amount_u16()?,
+            },
+            "sketch" => Self::Sketch {
+                amount_basis_points: amount_u16()?,
+            },
+            "vhs" => Self::Vhs {
+                chroma_shift_milli: radius_milli?,
+                scanline_basis_points: amount_u16()?,
+            },
             "clarity" => Self::Clarity {
                 amount_basis_points: amount_u16()?,
                 radius_milli: radius_milli?,
@@ -1895,6 +2046,10 @@ impl EffectReference {
             Self::ShadowHighlight { .. } => "shadow_highlight",
             Self::Clarity { .. } => "clarity",
             Self::Pixelate { .. } => "pixelate",
+            Self::Glitch { .. } => "glitch",
+            Self::EdgeDetect { .. } => "edge_detect",
+            Self::Sketch { .. } => "sketch",
+            Self::Vhs { .. } => "vhs",
         }
     }
 }
@@ -5143,6 +5298,29 @@ mod tests {
                 radius_milli: 0,
             },
             EffectReference::Posterize { levels: 2 },
+            EffectReference::Clarity {
+                amount_basis_points: 0,
+                radius_milli: 1_000,
+            },
+            EffectReference::ShadowHighlight {
+                lift_basis_points: 0,
+                recover_basis_points: 0,
+            },
+            EffectReference::Pixelate { size_milli: 1_000 },
+            EffectReference::Glitch {
+                distance_milli: 0,
+                band_milli: 1_000,
+            },
+            EffectReference::EdgeDetect {
+                amount_basis_points: 0,
+            },
+            EffectReference::Sketch {
+                amount_basis_points: 0,
+            },
+            EffectReference::Vhs {
+                chroma_shift_milli: 0,
+                scanline_basis_points: 0,
+            },
         ]);
 
         for effect in effects {
@@ -5187,8 +5365,8 @@ mod tests {
             }
         }
         // The count is the guard against a variant added to the enum and forgotten in the
-        // sample list. It must move with the enum, and 20 is Pixelate.
-        assert_eq!(seen.len(), 20, "every effect variant is covered once");
+        // sample list. It must move with the enum, and 24 is Vhs.
+        assert_eq!(seen.len(), 24, "every effect variant is covered once");
     }
 
     /// A value just outside a spec's range is refused, and the value just inside
@@ -5281,6 +5459,20 @@ mod tests {
                 radius_milli: 24_000,
             },
             EffectReference::Pixelate { size_milli: 12_000 },
+            EffectReference::Glitch {
+                distance_milli: 9_000,
+                band_milli: 250,
+            },
+            EffectReference::EdgeDetect {
+                amount_basis_points: 6_000,
+            },
+            EffectReference::Sketch {
+                amount_basis_points: 7_500,
+            },
+            EffectReference::Vhs {
+                chroma_shift_milli: 3_000,
+                scanline_basis_points: 2_500,
+            },
         ];
         for effect in samples {
             let (amount, radius, levels) = match effect {
@@ -5347,6 +5539,28 @@ mod tests {
                     None,
                 ),
                 EffectReference::Pixelate { size_milli } => (None, Some(size_milli), None),
+                EffectReference::Glitch {
+                    distance_milli,
+                    band_milli,
+                } => (
+                    Some(i32::try_from(band_milli).unwrap_or(i32::MAX)),
+                    Some(distance_milli),
+                    None,
+                ),
+                EffectReference::EdgeDetect {
+                    amount_basis_points,
+                }
+                | EffectReference::Sketch {
+                    amount_basis_points,
+                } => (Some(i32::from(amount_basis_points)), None, None),
+                EffectReference::Vhs {
+                    chroma_shift_milli,
+                    scanline_basis_points,
+                } => (
+                    Some(i32::from(scanline_basis_points)),
+                    Some(chroma_shift_milli),
+                    None,
+                ),
                 EffectReference::Contrast { amount_milli }
                 | EffectReference::Saturation { amount_milli }
                 | EffectReference::Vignette { amount_milli } => {

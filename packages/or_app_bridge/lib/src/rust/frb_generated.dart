@@ -80,7 +80,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1893602254;
+  int get rustContentHash => 731195389;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -1118,6 +1118,10 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<ProjectHostHandle> crateApiProjectOpenProject({required String path});
+
+  Future<ProjectHostHandle> crateApiProjectOpenProjectInProcess({
+    required String path,
+  });
 
   Future<PerformanceReportView> crateApiPerformancePerformanceReport();
 
@@ -8099,6 +8103,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "open_project", argNames: ["path"]);
 
   @override
+  Future<ProjectHostHandle> crateApiProjectOpenProjectInProcess({
+    required String path,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(path, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 145,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle,
+          decodeErrorData: sse_decode_project_bridge_error,
+        ),
+        constMeta: kCrateApiProjectOpenProjectInProcessConstMeta,
+        argValues: [path],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiProjectOpenProjectInProcessConstMeta =>
+      const TaskConstMeta(
+        debugName: "open_project_in_process",
+        argNames: ["path"],
+      );
+
+  @override
   Future<PerformanceReportView> crateApiPerformancePerformanceReport() {
     return handler.executeNormal(
       NormalTask(
@@ -8107,7 +8145,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 145,
+            funcId: 146,
             port: port_,
           );
         },
@@ -8141,7 +8179,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 146,
+            funcId: 147,
             port: port_,
           );
         },
@@ -8180,7 +8218,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 147,
+            funcId: 148,
             port: port_,
           );
         },
@@ -8211,7 +8249,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 148,
+            funcId: 149,
             port: port_,
           );
         },
@@ -8243,7 +8281,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 149,
+            funcId: 150,
             port: port_,
           );
         },
@@ -8273,7 +8311,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 150,
+            funcId: 151,
             port: port_,
           );
         },
@@ -8303,7 +8341,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 151,
+            funcId: 152,
             port: port_,
           );
         },
@@ -8342,7 +8380,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 152,
+            funcId: 153,
             port: port_,
           );
         },
@@ -8386,7 +8424,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 153,
+            funcId: 154,
             port: port_,
           );
         },
@@ -8425,7 +8463,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 154,
+            funcId: 155,
             port: port_,
           );
         },
@@ -8458,7 +8496,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 155,
+            funcId: 156,
             port: port_,
           );
         },
@@ -8488,7 +8526,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 156,
+            funcId: 157,
             port: port_,
           );
         },
@@ -8521,7 +8559,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 157,
+            funcId: 158,
             port: port_,
           );
         },
@@ -8554,7 +8592,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 158,
+            funcId: 159,
             port: port_,
           );
         },
@@ -8586,7 +8624,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 159,
+            funcId: 160,
             port: port_,
           );
         },
@@ -8619,7 +8657,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 160,
+            funcId: 161,
             port: port_,
           );
         },
@@ -8649,7 +8687,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 161,
+            funcId: 162,
             port: port_,
           );
         },
@@ -8679,7 +8717,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 162,
+            funcId: 163,
             port: port_,
           );
         },
@@ -8709,7 +8747,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 163,
+            funcId: 164,
             port: port_,
           );
         },
@@ -10885,9 +10923,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_project_timeline_visual_settings_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 120)
+    if (arr.length != 130)
       throw Exception(
-        'unexpected arr length: expect 120 but see ${arr.length}',
+        'unexpected arr length: expect 130 but see ${arr.length}',
       );
     return ProjectTimelineVisualSettingsView(
       xMilliCanvas: dco_decode_i_32(arr[0]),
@@ -10983,34 +11021,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       updateClarity: dco_decode_bool(arr[90]),
       pixelateSizeMilli: dco_decode_u_32(arr[91]),
       updatePixelate: dco_decode_bool(arr[92]),
-      motionBlurAngleMilliDegrees: dco_decode_i_32(arr[93]),
-      effectStack: dco_decode_list_prim_u_8_strict(arr[94]),
-      updateEffectStack: dco_decode_bool(arr[95]),
-      effectBypassedMask: dco_decode_u_32(arr[96]),
-      updateEffectBypass: dco_decode_bool(arr[97]),
-      updateBrightness: dco_decode_bool(arr[98]),
-      updateContrast: dco_decode_bool(arr[99]),
-      updateSaturation: dco_decode_bool(arr[100]),
-      updateGaussianBlur: dco_decode_bool(arr[101]),
-      updateExposure: dco_decode_bool(arr[102]),
-      updateTemperature: dco_decode_bool(arr[103]),
-      updateTint: dco_decode_bool(arr[104]),
-      updateVibrance: dco_decode_bool(arr[105]),
-      updateVignette: dco_decode_bool(arr[106]),
-      updateSharpen: dco_decode_bool(arr[107]),
-      updatePosterize: dco_decode_bool(arr[108]),
-      updateHueRotate: dco_decode_bool(arr[109]),
-      updateMotionBlur: dco_decode_bool(arr[110]),
-      transitionInKind: dco_decode_u_8(arr[111]),
-      transitionInDuration: dco_decode_rational_time_view(arr[112]),
-      transitionInEasing: dco_decode_u_8(arr[113]),
-      transitionOutKind: dco_decode_u_8(arr[114]),
-      transitionOutDuration: dco_decode_rational_time_view(arr[115]),
-      transitionOutEasing: dco_decode_u_8(arr[116]),
-      updateTransitionIn: dco_decode_bool(arr[117]),
-      updateTransitionOut: dco_decode_bool(arr[118]),
+      glitchDistanceMilli: dco_decode_u_32(arr[93]),
+      glitchBandMilli: dco_decode_u_32(arr[94]),
+      updateGlitch: dco_decode_bool(arr[95]),
+      edgeDetectAmountBasisPoints: dco_decode_u_16(arr[96]),
+      updateEdgeDetect: dco_decode_bool(arr[97]),
+      sketchAmountBasisPoints: dco_decode_u_16(arr[98]),
+      updateSketch: dco_decode_bool(arr[99]),
+      vhsChromaShiftMilli: dco_decode_u_32(arr[100]),
+      vhsScanlineBasisPoints: dco_decode_u_16(arr[101]),
+      updateVhs: dco_decode_bool(arr[102]),
+      motionBlurAngleMilliDegrees: dco_decode_i_32(arr[103]),
+      effectStack: dco_decode_list_prim_u_8_strict(arr[104]),
+      updateEffectStack: dco_decode_bool(arr[105]),
+      effectBypassedMask: dco_decode_u_32(arr[106]),
+      updateEffectBypass: dco_decode_bool(arr[107]),
+      updateBrightness: dco_decode_bool(arr[108]),
+      updateContrast: dco_decode_bool(arr[109]),
+      updateSaturation: dco_decode_bool(arr[110]),
+      updateGaussianBlur: dco_decode_bool(arr[111]),
+      updateExposure: dco_decode_bool(arr[112]),
+      updateTemperature: dco_decode_bool(arr[113]),
+      updateTint: dco_decode_bool(arr[114]),
+      updateVibrance: dco_decode_bool(arr[115]),
+      updateVignette: dco_decode_bool(arr[116]),
+      updateSharpen: dco_decode_bool(arr[117]),
+      updatePosterize: dco_decode_bool(arr[118]),
+      updateHueRotate: dco_decode_bool(arr[119]),
+      updateMotionBlur: dco_decode_bool(arr[120]),
+      transitionInKind: dco_decode_u_8(arr[121]),
+      transitionInDuration: dco_decode_rational_time_view(arr[122]),
+      transitionInEasing: dco_decode_u_8(arr[123]),
+      transitionOutKind: dco_decode_u_8(arr[124]),
+      transitionOutDuration: dco_decode_rational_time_view(arr[125]),
+      transitionOutEasing: dco_decode_u_8(arr[126]),
+      updateTransitionIn: dco_decode_bool(arr[127]),
+      updateTransitionOut: dco_decode_bool(arr[128]),
       audio: dco_decode_opt_box_autoadd_project_timeline_audio_settings_view(
-        arr[119],
+        arr[129],
       ),
     );
   }
@@ -14586,6 +14634,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_updateClarity = sse_decode_bool(deserializer);
     var var_pixelateSizeMilli = sse_decode_u_32(deserializer);
     var var_updatePixelate = sse_decode_bool(deserializer);
+    var var_glitchDistanceMilli = sse_decode_u_32(deserializer);
+    var var_glitchBandMilli = sse_decode_u_32(deserializer);
+    var var_updateGlitch = sse_decode_bool(deserializer);
+    var var_edgeDetectAmountBasisPoints = sse_decode_u_16(deserializer);
+    var var_updateEdgeDetect = sse_decode_bool(deserializer);
+    var var_sketchAmountBasisPoints = sse_decode_u_16(deserializer);
+    var var_updateSketch = sse_decode_bool(deserializer);
+    var var_vhsChromaShiftMilli = sse_decode_u_32(deserializer);
+    var var_vhsScanlineBasisPoints = sse_decode_u_16(deserializer);
+    var var_updateVhs = sse_decode_bool(deserializer);
     var var_motionBlurAngleMilliDegrees = sse_decode_i_32(deserializer);
     var var_effectStack = sse_decode_list_prim_u_8_strict(deserializer);
     var var_updateEffectStack = sse_decode_bool(deserializer);
@@ -14710,6 +14768,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       updateClarity: var_updateClarity,
       pixelateSizeMilli: var_pixelateSizeMilli,
       updatePixelate: var_updatePixelate,
+      glitchDistanceMilli: var_glitchDistanceMilli,
+      glitchBandMilli: var_glitchBandMilli,
+      updateGlitch: var_updateGlitch,
+      edgeDetectAmountBasisPoints: var_edgeDetectAmountBasisPoints,
+      updateEdgeDetect: var_updateEdgeDetect,
+      sketchAmountBasisPoints: var_sketchAmountBasisPoints,
+      updateSketch: var_updateSketch,
+      vhsChromaShiftMilli: var_vhsChromaShiftMilli,
+      vhsScanlineBasisPoints: var_vhsScanlineBasisPoints,
+      updateVhs: var_updateVhs,
       motionBlurAngleMilliDegrees: var_motionBlurAngleMilliDegrees,
       effectStack: var_effectStack,
       updateEffectStack: var_updateEffectStack,
@@ -17765,6 +17833,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.updateClarity, serializer);
     sse_encode_u_32(self.pixelateSizeMilli, serializer);
     sse_encode_bool(self.updatePixelate, serializer);
+    sse_encode_u_32(self.glitchDistanceMilli, serializer);
+    sse_encode_u_32(self.glitchBandMilli, serializer);
+    sse_encode_bool(self.updateGlitch, serializer);
+    sse_encode_u_16(self.edgeDetectAmountBasisPoints, serializer);
+    sse_encode_bool(self.updateEdgeDetect, serializer);
+    sse_encode_u_16(self.sketchAmountBasisPoints, serializer);
+    sse_encode_bool(self.updateSketch, serializer);
+    sse_encode_u_32(self.vhsChromaShiftMilli, serializer);
+    sse_encode_u_16(self.vhsScanlineBasisPoints, serializer);
+    sse_encode_bool(self.updateVhs, serializer);
     sse_encode_i_32(self.motionBlurAngleMilliDegrees, serializer);
     sse_encode_list_prim_u_8_strict(self.effectStack, serializer);
     sse_encode_bool(self.updateEffectStack, serializer);

@@ -1237,6 +1237,20 @@ mod visual_write_tests {
                     radius_milli: 24_000,
                 },
                 20 => EffectReference::Pixelate { size_milli: 24_000 },
+                21 => EffectReference::Glitch {
+                    distance_milli: 6_000,
+                    band_milli: 125,
+                },
+                22 => EffectReference::EdgeDetect {
+                    amount_basis_points: 8_000,
+                },
+                23 => EffectReference::Sketch {
+                    amount_basis_points: 7_000,
+                },
+                24 => EffectReference::Vhs {
+                    chroma_shift_milli: 2_500,
+                    scanline_basis_points: 3_000,
+                },
                 other => panic!("this lane has no entry for kind {other}"),
             })
             .collect();
@@ -1275,6 +1289,10 @@ mod visual_write_tests {
                 matches!(wanted, EffectReference::ShadowHighlight { .. });
             view.update_clarity = matches!(wanted, EffectReference::Clarity { .. });
             view.update_pixelate = matches!(wanted, EffectReference::Pixelate { .. });
+            view.update_glitch = matches!(wanted, EffectReference::Glitch { .. });
+            view.update_edge_detect = matches!(wanted, EffectReference::EdgeDetect { .. });
+            view.update_sketch = matches!(wanted, EffectReference::Sketch { .. });
+            view.update_vhs = matches!(wanted, EffectReference::Vhs { .. });
             let mut visual = VisualSettings::default();
             apply_visual_settings(&mut visual, &view, None).expect("one stated effect is valid");
             assert_eq!(
@@ -1334,6 +1352,42 @@ mod visual_write_tests {
                 EffectReference::Pixelate { size_milli: 12_000 },
                 EffectReference::Pixelate { size_milli: 24_000 },
             ),
+            (
+                EffectReference::Glitch {
+                    distance_milli: 3_000,
+                    band_milli: 125,
+                },
+                EffectReference::Glitch {
+                    distance_milli: 6_000,
+                    band_milli: 250,
+                },
+            ),
+            (
+                EffectReference::EdgeDetect {
+                    amount_basis_points: 4_000,
+                },
+                EffectReference::EdgeDetect {
+                    amount_basis_points: 8_000,
+                },
+            ),
+            (
+                EffectReference::Sketch {
+                    amount_basis_points: 4_000,
+                },
+                EffectReference::Sketch {
+                    amount_basis_points: 7_000,
+                },
+            ),
+            (
+                EffectReference::Vhs {
+                    chroma_shift_milli: 1_000,
+                    scanline_basis_points: 1_500,
+                },
+                EffectReference::Vhs {
+                    chroma_shift_milli: 2_500,
+                    scanline_basis_points: 3_000,
+                },
+            ),
         ];
         for (before, after) in changes {
             let mut visual = VisualSettings {
@@ -1368,6 +1422,10 @@ mod visual_write_tests {
             view.update_shadow_highlight = matches!(after, EffectReference::ShadowHighlight { .. });
             view.update_clarity = matches!(after, EffectReference::Clarity { .. });
             view.update_pixelate = matches!(after, EffectReference::Pixelate { .. });
+            view.update_glitch = matches!(after, EffectReference::Glitch { .. });
+            view.update_edge_detect = matches!(after, EffectReference::EdgeDetect { .. });
+            view.update_sketch = matches!(after, EffectReference::Sketch { .. });
+            view.update_vhs = matches!(after, EffectReference::Vhs { .. });
             apply_visual_settings(&mut visual, &view, None).expect("one stated change is valid");
             assert_eq!(
                 visual.effects,

@@ -46,7 +46,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1893602254;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 731195389;
 
 // Section: executor
 
@@ -7462,6 +7462,40 @@ fn wire__crate__api__project__open_project_impl(
         },
     )
 }
+fn wire__crate__api__project__open_project_in_process_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "open_project_in_process",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_path = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::views::ProjectBridgeError>((move || {
+                    let output_ok = crate::api::project::open_project_in_process(api_path)?;
+                    std::result::Result::Ok(output_ok)
+                })(
+                ))
+            }
+        },
+    )
+}
 fn wire__crate__api__performance__performance_report_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -11072,6 +11106,16 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
         let mut var_updateClarity = <bool>::sse_decode(deserializer);
         let mut var_pixelateSizeMilli = <u32>::sse_decode(deserializer);
         let mut var_updatePixelate = <bool>::sse_decode(deserializer);
+        let mut var_glitchDistanceMilli = <u32>::sse_decode(deserializer);
+        let mut var_glitchBandMilli = <u32>::sse_decode(deserializer);
+        let mut var_updateGlitch = <bool>::sse_decode(deserializer);
+        let mut var_edgeDetectAmountBasisPoints = <u16>::sse_decode(deserializer);
+        let mut var_updateEdgeDetect = <bool>::sse_decode(deserializer);
+        let mut var_sketchAmountBasisPoints = <u16>::sse_decode(deserializer);
+        let mut var_updateSketch = <bool>::sse_decode(deserializer);
+        let mut var_vhsChromaShiftMilli = <u32>::sse_decode(deserializer);
+        let mut var_vhsScanlineBasisPoints = <u16>::sse_decode(deserializer);
+        let mut var_updateVhs = <bool>::sse_decode(deserializer);
         let mut var_motionBlurAngleMilliDegrees = <i32>::sse_decode(deserializer);
         let mut var_effectStack = <Vec<u8>>::sse_decode(deserializer);
         let mut var_updateEffectStack = <bool>::sse_decode(deserializer);
@@ -11196,6 +11240,16 @@ impl SseDecode for crate::api::views::ProjectTimelineVisualSettingsView {
             update_clarity: var_updateClarity,
             pixelate_size_milli: var_pixelateSizeMilli,
             update_pixelate: var_updatePixelate,
+            glitch_distance_milli: var_glitchDistanceMilli,
+            glitch_band_milli: var_glitchBandMilli,
+            update_glitch: var_updateGlitch,
+            edge_detect_amount_basis_points: var_edgeDetectAmountBasisPoints,
+            update_edge_detect: var_updateEdgeDetect,
+            sketch_amount_basis_points: var_sketchAmountBasisPoints,
+            update_sketch: var_updateSketch,
+            vhs_chroma_shift_milli: var_vhsChromaShiftMilli,
+            vhs_scanline_basis_points: var_vhsScanlineBasisPoints,
+            update_vhs: var_updateVhs,
             motion_blur_angle_milli_degrees: var_motionBlurAngleMilliDegrees,
             effect_stack: var_effectStack,
             update_effect_stack: var_updateEffectStack,
@@ -12623,109 +12677,115 @@ fn pde_ffi_dispatcher_primary_impl(
             data_len,
         ),
         144 => wire__crate__api__project__open_project_impl(port, ptr, rust_vec_len, data_len),
-        145 => wire__crate__api__performance__performance_report_impl(
+        145 => wire__crate__api__project__open_project_in_process_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        146 => {
+        146 => wire__crate__api__performance__performance_report_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        147 => {
             wire__crate__api__effect_library__preview_effect_impl(port, ptr, rust_vec_len, data_len)
         }
-        147 => wire__crate__api__effect_library__preview_transition_impl(
+        148 => wire__crate__api__effect_library__preview_transition_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        148 => wire__crate__api__project_animation__project_clip_animation_view_default_impl(
+        149 => wire__crate__api__project_animation__project_clip_animation_view_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        149 => wire__crate__api__external_tools__ready_external_tools_impl(
+        150 => wire__crate__api__external_tools__ready_external_tools_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        150 => wire__crate__api__effect_library__record_effect_use_impl(
+        151 => wire__crate__api__effect_library__record_effect_use_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        151 => wire__crate__api__asset_library__render_asset_bytes_impl(
+        152 => wire__crate__api__asset_library__render_asset_bytes_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        152 => wire__crate__api__effect_library__save_effect_preset_impl(
+        153 => wire__crate__api__effect_library__save_effect_preset_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        153 => wire__crate__api__effect_library__save_transition_preset_impl(
+        154 => wire__crate__api__effect_library__save_transition_preset_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        154 => wire__crate__api__workspace_session__save_workspace_session_impl(
+        155 => wire__crate__api__workspace_session__save_workspace_session_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        155 => {
+        156 => {
             wire__crate__api__workspace__scan_workspace_view_impl(port, ptr, rust_vec_len, data_len)
         }
-        156 => wire__crate__api__asset_library__search_asset_library_impl(
+        157 => wire__crate__api__asset_library__search_asset_library_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        157 => wire__crate__api__performance__set_graphics_preference_impl(
+        158 => wire__crate__api__performance__set_graphics_preference_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        158 => wire__crate__api__external_tools__start_companion_job_impl(
+        159 => wire__crate__api__external_tools__start_companion_job_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        159 => wire__crate__api__external_tools__start_companion_job_with_input_impl(
+        160 => wire__crate__api__external_tools__start_companion_job_with_input_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        160 => wire__crate__api__external_tools__stop_companion_job_impl(
+        161 => wire__crate__api__external_tools__stop_companion_job_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        161 => wire__crate__api__effect_library__toggle_effect_favourite_impl(
+        162 => wire__crate__api__effect_library__toggle_effect_favourite_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        162 => wire__crate__api__effect_library__transition_preset_root_impl(
+        163 => wire__crate__api__effect_library__transition_preset_root_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        163 => wire__crate__api__effect_library__transition_reference_for_impl(
+        164 => wire__crate__api__effect_library__transition_reference_for_impl(
             port,
             ptr,
             rust_vec_len,
@@ -14962,6 +15022,18 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineVisualS
             self.update_clarity.into_into_dart().into_dart(),
             self.pixelate_size_milli.into_into_dart().into_dart(),
             self.update_pixelate.into_into_dart().into_dart(),
+            self.glitch_distance_milli.into_into_dart().into_dart(),
+            self.glitch_band_milli.into_into_dart().into_dart(),
+            self.update_glitch.into_into_dart().into_dart(),
+            self.edge_detect_amount_basis_points
+                .into_into_dart()
+                .into_dart(),
+            self.update_edge_detect.into_into_dart().into_dart(),
+            self.sketch_amount_basis_points.into_into_dart().into_dart(),
+            self.update_sketch.into_into_dart().into_dart(),
+            self.vhs_chroma_shift_milli.into_into_dart().into_dart(),
+            self.vhs_scanline_basis_points.into_into_dart().into_dart(),
+            self.update_vhs.into_into_dart().into_dart(),
             self.motion_blur_angle_milli_degrees
                 .into_into_dart()
                 .into_dart(),
@@ -17776,6 +17848,16 @@ impl SseEncode for crate::api::views::ProjectTimelineVisualSettingsView {
         <bool>::sse_encode(self.update_clarity, serializer);
         <u32>::sse_encode(self.pixelate_size_milli, serializer);
         <bool>::sse_encode(self.update_pixelate, serializer);
+        <u32>::sse_encode(self.glitch_distance_milli, serializer);
+        <u32>::sse_encode(self.glitch_band_milli, serializer);
+        <bool>::sse_encode(self.update_glitch, serializer);
+        <u16>::sse_encode(self.edge_detect_amount_basis_points, serializer);
+        <bool>::sse_encode(self.update_edge_detect, serializer);
+        <u16>::sse_encode(self.sketch_amount_basis_points, serializer);
+        <bool>::sse_encode(self.update_sketch, serializer);
+        <u32>::sse_encode(self.vhs_chroma_shift_milli, serializer);
+        <u16>::sse_encode(self.vhs_scanline_basis_points, serializer);
+        <bool>::sse_encode(self.update_vhs, serializer);
         <i32>::sse_encode(self.motion_blur_angle_milli_degrees, serializer);
         <Vec<u8>>::sse_encode(self.effect_stack, serializer);
         <bool>::sse_encode(self.update_effect_stack, serializer);

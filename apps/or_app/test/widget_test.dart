@@ -3970,6 +3970,94 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the four stylize looks reach the clip through the inspector', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final clip = ProjectTimelineClip(
+      clipId: 'stylize-clip',
+      mediaId: 'stylize-media',
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'stylize-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'stylize-track': [clip],
+      };
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/stylize.orproj'
+      ..exportPath = '/tmp/stylize.mp4';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Stylize section');
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-stylize-clip')));
+    await tester.pumpAndSettle();
+
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    // Every field below the fold, one at a time: a lazy list does not build what
+    // was never scrolled into view, and six fields are more than one screen.
+    for (final (key, text) in [
+      ('inspector-visual-glitch_distance', '6'),
+      ('inspector-visual-glitch_band', '12.5'),
+      ('inspector-visual-edge_detect_amount', '80'),
+      ('inspector-visual-sketch_amount', '70'),
+      ('inspector-visual-vhs_chroma', '2.5'),
+      ('inspector-visual-vhs_scanlines', '30'),
+    ]) {
+      await _scrollInspectorTo(tester, scrollable, ValueKey(key));
+      await tester.ensureVisible(find.byKey(ValueKey(key)));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(ValueKey(key)), text);
+    }
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-visual-apply'),
+    );
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-apply')));
+    await tester.pumpAndSettle();
+
+    final written = gateway.lastVisualSettings;
+    // Each field's own unit: pixels become milli-pixels, a percentage of the
+    // picture height becomes thousandths of it, and a percentage of 1.0 becomes
+    // basis points. A lane that only compared "not zero" would pass for a panel
+    // that sent every field through the same conversion.
+    expect(written?.glitchDistanceMilli, 6000);
+    expect(
+      written?.glitchBandMilli,
+      125,
+      reason: '12.5 % of the picture height is 125 thousandths',
+    );
+    expect(written?.edgeDetectAmountBasisPoints, 8000);
+    expect(written?.sketchAmountBasisPoints, 7000);
+    expect(written?.vhsChromaShiftMilli, 2500);
+    expect(written?.vhsScanlineBasisPoints, 3000);
+    expect(
+      written?.modifiedEffects,
+      containsAll([
+        ProjectTimelineEffectKind.glitch,
+        ProjectTimelineEffectKind.edgeDetect,
+        ProjectTimelineEffectKind.sketch,
+        ProjectTimelineEffectKind.vhs,
+      ]),
+      reason:
+          'a value alone changes nothing unless its effect is marked as set',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a stack row names its effect instead of its kind code', (
     tester,
   ) async {

@@ -2278,6 +2278,27 @@ class ProjectTimelineVisualSettingsView {
   final int pixelateSizeMilli;
   final bool updatePixelate;
 
+  /// How far a displaced band of the glitch look may travel, in milli-pixels of
+  /// the composition, and how tall the bands are, in thousandths of the picture
+  /// height.
+  final int glitchDistanceMilli;
+  final int glitchBandMilli;
+  final bool updateGlitch;
+
+  /// How much of the sobel gradient the edge detector keeps, in basis points.
+  final int edgeDetectAmountBasisPoints;
+  final bool updateEdgeDetect;
+
+  /// How dark the pencil lines of the sketch go, in basis points.
+  final int sketchAmountBasisPoints;
+  final bool updateSketch;
+
+  /// How far the tape look separates chroma from luma, in milli-pixels, and how
+  /// strongly its scanlines darken alternate rows, in basis points.
+  final int vhsChromaShiftMilli;
+  final int vhsScanlineBasisPoints;
+  final bool updateVhs;
+
   /// Which way the streak runs, in milli-degrees clockwise from the right.
   final int motionBlurAngleMilliDegrees;
 
@@ -2423,6 +2444,16 @@ class ProjectTimelineVisualSettingsView {
     required this.updateClarity,
     required this.pixelateSizeMilli,
     required this.updatePixelate,
+    required this.glitchDistanceMilli,
+    required this.glitchBandMilli,
+    required this.updateGlitch,
+    required this.edgeDetectAmountBasisPoints,
+    required this.updateEdgeDetect,
+    required this.sketchAmountBasisPoints,
+    required this.updateSketch,
+    required this.vhsChromaShiftMilli,
+    required this.vhsScanlineBasisPoints,
+    required this.updateVhs,
     required this.motionBlurAngleMilliDegrees,
     required this.effectStack,
     required this.updateEffectStack,
@@ -2547,6 +2578,16 @@ class ProjectTimelineVisualSettingsView {
       updateClarity.hashCode ^
       pixelateSizeMilli.hashCode ^
       updatePixelate.hashCode ^
+      glitchDistanceMilli.hashCode ^
+      glitchBandMilli.hashCode ^
+      updateGlitch.hashCode ^
+      edgeDetectAmountBasisPoints.hashCode ^
+      updateEdgeDetect.hashCode ^
+      sketchAmountBasisPoints.hashCode ^
+      updateSketch.hashCode ^
+      vhsChromaShiftMilli.hashCode ^
+      vhsScanlineBasisPoints.hashCode ^
+      updateVhs.hashCode ^
       motionBlurAngleMilliDegrees.hashCode ^
       effectStack.hashCode ^
       updateEffectStack.hashCode ^
@@ -2679,6 +2720,16 @@ class ProjectTimelineVisualSettingsView {
           updateClarity == other.updateClarity &&
           pixelateSizeMilli == other.pixelateSizeMilli &&
           updatePixelate == other.updatePixelate &&
+          glitchDistanceMilli == other.glitchDistanceMilli &&
+          glitchBandMilli == other.glitchBandMilli &&
+          updateGlitch == other.updateGlitch &&
+          edgeDetectAmountBasisPoints == other.edgeDetectAmountBasisPoints &&
+          updateEdgeDetect == other.updateEdgeDetect &&
+          sketchAmountBasisPoints == other.sketchAmountBasisPoints &&
+          updateSketch == other.updateSketch &&
+          vhsChromaShiftMilli == other.vhsChromaShiftMilli &&
+          vhsScanlineBasisPoints == other.vhsScanlineBasisPoints &&
+          updateVhs == other.updateVhs &&
           motionBlurAngleMilliDegrees == other.motionBlurAngleMilliDegrees &&
           effectStack == other.effectStack &&
           updateEffectStack == other.updateEffectStack &&

@@ -649,6 +649,32 @@ CLI without a second code path.
     that asserts smaller corrections, or less jitter in the corrections, asserts
     a tautology.
 
+- **R5b** The stylize looks — glitch, edge detect, sketch and VHS — MUST be
+  ordinary `EffectReference` variants, so each one reaches the project through
+  the same `timeline.clip.update` an inspector edit uses, carries its schema in
+  the one `parameters()` table, and appears in the effect library, the CLI's
+  flag ladder and the inspector without a second write path.
+  - A look that displaces pixels MUST be a function of the PIXEL and the effect's
+    own numbers, never of a clock or a random seed taken at draw time. A glitch
+    that moved between two draws would make the preview and the export disagree
+    about a project that never changed.
+  - The glitch MUST displace whole bands of uniform height, each band by its own
+    amount, and the band height MUST be expressible smaller than the picture:
+    a band control whose smallest value covers the whole frame offers one band
+    and cannot draw a fault at all.
+  - Edge detection MUST use a gradient whose magnitude is close to
+    rotation-invariant — the Sobel operator, not a pair of axis differences. A
+    pair of axis differences draws a diagonal edge `sqrt(2)` times as hard as a
+    vertical one, which reads as an outline that thickens in the corners.
+  - The sketch MUST be the same measurement read the other way, so its pencil
+    lines fall where the detector's edges are rather than in different places.
+  - VHS MUST move the colour channels against luma and leave luma itself where
+    it is: a whole-picture shift is a slide, and it is what a defect looks like
+    when a "retro" effect is built out of one.
+  - Every one of these MUST report a neutral value through
+    `changes_the_picture()` and MUST be removed from the stack rather than
+    stored when the CLI is given that value.
+
 - **R6** Keyframe time is an offset from the clip start, so trimming the head
   keeps keyframes attached to the picture they animate, and a seek samples the
   same value in preview and export.
@@ -1067,6 +1093,15 @@ CLI without a second code path.
   a correction is by construction the negative of the shake, so both of those
   hold for any stabiliser at all, including one that does nothing.
 
+- **AC35** The four stylize looks MUST reach a clip from all three surfaces, each
+  with the numbers it was given. Asserted through the SAVED project rather than
+  the command's reply for the CLI, and through the settings the app hands the
+  bridge for the inspector. Two facts must hold beyond "the value arrived":
+  a diagonal edge MUST NOT be drawn 1.25 times as hard as a vertical one (Sobel
+  measures 1.12 on the lane's fixture, a pair of axis differences 1.414), and
+  naming one number of a two-number look MUST keep the other number the clip
+  already carried.
+
 
 ## Test mapping
 
@@ -1141,7 +1176,9 @@ CLI without a second code path.
 | AC13 | `crates/or_app_bridge/src/preview.rs::a_reversed_video_clip_drops_its_own_soundtrack_from_the_program` (a clip with sound loses it when reversed and gets it back when played forwards), `::a_reversed_audio_clip_is_silent`, `::undoing_a_reverse_restores_the_soundtrack`; `apps/or_app/test/widget_test.dart::reversing a clip with sound asks before it silences it` (dialog present, `reversedCalls` still 0 before it, cancel leaves the switch off), `::a clip with no sound reverses without asking`; `scripts/ui_scenarios/reverse-audio.json` | unit + widget + journey |
 | R5a | `crates/or_track/src/estimate.rs::tests::{a_picture_smaller_than_the_canvas_moves_the_layer_further_than_it_measured, a_layer_scaled_down_moves_less_than_its_picture_travelled, the_transform_channel_is_the_shift_in_canvas_units_with_y_flipped}` (the conversion: a 960-wide picture moves the layer ten milli-units for ten pixels whatever the canvas, a half-scale layer moves five, and the vertical channel is flipped once); `crates/or_track/src/estimate.rs::grid_tests` (five lanes on the patch grid: a textured patch among blank ones says it cannot tell, the whole frame follows the shift every patch agreed on); `crates/or_track/src/analysis.rs::tests::{a_walk_that_sees_one_frame_cannot_describe_a_path, a_gap_is_reported_rather_than_bridged, an_unusable_frame_rate_is_refused_before_any_decoding, the_stride_is_honoured_and_reported_through_the_sample_times, a_pan_longer_than_the_search_radius_is_still_followed_all_the_way, a_still_shot_produces_a_flat_channel_that_says_the_layer_did_not_move, the_reference_frame_is_a_zero_on_the_channel_rather_than_the_first_shift, a_channel_never_writes_a_value_the_validator_would_refuse}`; `crates/or_track/src/luma.rs::downscale_tests::the_working_factor_leaves_a_patch_that_can_still_be_measured`; `crates/or_app_bridge/src/api/project_tracking.rs::tracking_tests::{a_pan_written_into_a_file_comes_back_as_keyframes_on_the_clip, a_sequence_with_no_frame_rate_is_refused_rather_than_guessed_at, a_text_clip_has_no_picture_to_follow}`; `crates/or_cli/tests/semantic_cli.rs::headless_follow_motion_writes_position_keyframes_to_the_file` (the saved file, not the reply); `apps/or_app/test/clip_tracking_panel_test.dart` (four lanes: the two buttons ask for different walks, a walk reports frames and travel, a refusal says why) | unit, integration, cli, widget |
 | AC33 | `crates/or_app_bridge/src/api/project_tracking.rs::tracking_tests::a_pan_written_into_a_file_comes_back_as_keyframes_on_the_clip` (a generated 320x240 panning file, walked back out of the real decoder: twenty measurements, twenty keyframes, `moved_pixels_x` −108 against a 114-pixel pan and the last `x_milli_canvas` in −420..=−280; **proven red** by deleting the dispatch — `left: 0 right: 20`); `crates/or_cli/tests/semantic_cli.rs::{headless_follow_motion_writes_position_keyframes_to_the_file, headless_follow_motion_refuses_an_attached_project, headless_follow_motion_refuses_a_clip_with_no_picture}` | integration, cli |
-| AC34 | `crates/or_track/src/analysis.rs::tests::{a_correction_is_a_track_that_holds_the_shot_still, a_panning_shot_moves_the_channel_the_way_the_picture_moved}` and `crates/or_track/src/stabilise.rs::tests::a_shake_is_pushed_back_towards_the_average`, which assert on the corrected PATH's travel rather than on the corrections. Two earlier forms of this lane were red for exactly the reason AC34 names — asserting `fought < drift` measured 12 tracked against 19.38 corrected, and asserting less jitter among the corrections measured 3 raw against 3.19 corrected; the passing form asserts `jitter(corrected) < jitter(walked) / 2.0` | unit |
+| AC34 | `crates/or_track/src/analysis.rs::tests::{a_correction_is_a_track_that_holds_the_shot_still, a_panning_shot_moves_the_channel_the_way_the_picture_moved}` and `crates/or_track/src/stabilise.rs::tests::a_shake_is_pushed_back_towards_the_average`, which assert on the corrected PATH's travel rather than on the corrections. Two earlier forms of this lane were red for exactly the reason AC34 names — asserting `fought < drift` measured 12 tracked against 19.38 corrected, and asserting less jitter among the corrections measured 3 raw against 3.19 corrected; the passing form asserts `jitter(corrected) < jitter(walked) / 2.0` | unit || AC34 | `crates/or_track/src/analysis.rs::tests::{a_correction_is_a_track_that_holds_the_shot_still, a_panning_shot_moves_the_channel_the_way_the_picture_moved}` and `crates/or_track/src/stabilise.rs::tests::a_shake_is_pushed_back_towards_the_average`, which assert on the corrected PATH's travel rather than on the corrections. Two earlier forms of this lane were red for exactly the reason AC34 names — asserting `fought < drift` measured 12 tracked against 19.38 corrected, and asserting less jitter among the corrections measured 3 raw against 3.19 corrected; the passing form asserts `jitter(corrected) < jitter(walked) / 2.0` | unit |
+| R5b | `crates/or_core/src/timeline.rs::{effect_schema::every_effect_schema_covers_every_value_it_carries, effect_schema::every_effect_round_trips_through_its_wire_values}` (24 kinds, and the four new ones round-trip through their own two slots); `crates/or_render/tests/stylize.rs` (nine lanes: bands displaced independently and drawn identically twice, a flat picture has no edges, an edge lands where it is, a sketch inverts the same edges, the tape look separates colour from luma and darkens alternate rows); `crates/or_core/src/effect_catalog.rs::tests::every_effect_the_renderer_draws_is_in_the_catalog`; `crates/or_app_bridge/src/api/project.rs::effect_kind_table_tests::{every_effect_kind_code_is_distinct_and_reaches_the_last_kind, every_kind_the_writer_knows_is_appended_when_a_caller_names_it}`; `crates/or_app_bridge/src/api/project_clip_settings.rs::visual_write_tests::{a_caller_that_names_one_effect_ends_with_that_effect_on_the_clip, a_caller_that_changes_one_effect_replaces_only_that_entry}` | unit, integration |
+| AC35 | `crates/or_render/tests/stylize.rs::an_edge_detector_draws_a_diagonal_almost_as_hard_as_a_vertical` (**proven red**: replacing Sobel with axis differences measured `1.400` against a bound of 1.25), `crates/or_render/tests/stylize.rs::a_glitch_displaces_each_band_by_its_own_amount` (**proven red**: shifting the whole picture produced `[-1, -1, -1, -1]`); `crates/or_cli/tests/semantic_cli.rs::the_stylize_looks_reach_the_file_with_the_numbers_they_were_given` (the saved file, the two-number pairs kept when only one is named, and a zero distance removed rather than stored; **proven red** by not reading the value already on the clip); `apps/or_app/test/widget_test.dart::the_four_stylize_looks_reach_the_clip_through_the_inspector` (**proven red** on the band unit: `Expected: <125> Actual: <13>`); `apps/or_app/test/effect_kind_naming_test.dart::every effect the engine can send has a kind here` (reads `wire_name` out of the engine's source, and was red until the app's table learned the four kinds) | unit, cli, widget |
 
 Recorded test gaps: no CPU-cost measurement of keyframe sampling under load; no
 Debian or Windows noise-gate run. The transition parity gap recorded here was

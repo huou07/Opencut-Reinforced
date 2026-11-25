@@ -54,6 +54,10 @@ const List<(ProjectTimelineEffectKind, String, String)> _kinds = [
   ),
   (ProjectTimelineEffectKind.clarity, 'clarity', 'Clarity'),
   (ProjectTimelineEffectKind.pixelate, 'pixelate', 'Pixelate'),
+  (ProjectTimelineEffectKind.glitch, 'glitch', 'Glitch'),
+  (ProjectTimelineEffectKind.edgeDetect, 'edge_detect', 'Edge detect'),
+  (ProjectTimelineEffectKind.sketch, 'sketch', 'Sketch'),
+  (ProjectTimelineEffectKind.vhs, 'vhs', 'VHS'),
 ];
 
 /// Every catalogue id an effect entry can carry, in kind order.
