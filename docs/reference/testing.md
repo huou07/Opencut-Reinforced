@@ -220,11 +220,14 @@ lines (not by trusting one host's total), after the loudness round added 9 lanes
 the glow/grain round added 7.
 
 Those numbers are from before the round that grew the suite; the current shape,
-measured 2026-11-25 at `8c88a92f`, is macOS 961, Debian 955, Windows **954
-passed and 7 skipped** (`All tests passed!`, exit 0). Windows runs the Flutter
-lane in full — it is not a host where the UI suite is unverified. Reaching it
-takes the three-part recipe above plus the temp-cache clearing in the traps
-below, which is why an earlier revision of this page reported it as never run.
+measured 2026-11-25 at `ab1c9291`, is macOS **964**, Debian **958**, Windows
+**957 passed and 7 skipped** (`All tests passed!`, exit 0). Windows runs the
+Flutter lane in full — it is not a host where the UI suite is unverified.
+Reaching it takes the three-part recipe above plus the temp-cache clearing in the
+traps below, which is why an earlier revision of this page reported it as never
+run. The Windows number was measured at three revisions in a row (`954` at
+`8c88a92f`, `955` at `51281fc5`, `957` at `ab1c9291`), so the earlier "954"
+recorded here was a measurement, not a guess that happened to be close.
 
 Every host discovers 33 ignored tests, so the ignored set is identical and the
 whole difference is in what is compiled at all. (This table is re-taken at each
