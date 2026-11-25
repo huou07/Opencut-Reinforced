@@ -3689,6 +3689,13 @@ fn run_effects_list(args: &[OsString], json: bool) -> Result<String, CliError> {
                     // The controls this entry applies and the range each accepts,
                     // so a caller can build a valid stack without guessing a
                     // bound and being refused at save time.
+                    // The controls this entry applies, in the effect's OWN schema
+                    // order with the names that schema publishes, and the value
+                    // each one writes. A caller that wanted one number used to have
+                    // to know which positional wire slot it landed in — `glitch`
+                    // carries its band through the amount slot and its distance
+                    // through the radius one — and the names here are what makes
+                    // that question go away.
                     "parameters": entry.effect.map(|effect| effect
                         .parameters()
                         .iter()
@@ -3698,6 +3705,7 @@ fn run_effects_list(args: &[OsString], json: bool) -> Result<String, CliError> {
                             "min": spec.min,
                             "max": spec.max,
                             "unit": spec.unit,
+                            "value": effect.parameter_named(spec.name),
                         }))
                         .collect::<Vec<_>>()),
                 }))

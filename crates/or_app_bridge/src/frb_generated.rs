@@ -8975,6 +8975,8 @@ impl SseDecode for crate::api::effect_library::EffectCatalogEntryView {
         let mut var_amountMilli = <Option<i32>>::sse_decode(deserializer);
         let mut var_radiusMilli = <Option<u32>>::sse_decode(deserializer);
         let mut var_levels = <Option<u8>>::sse_decode(deserializer);
+        let mut var_parameters =
+            <Vec<crate::api::effect_library::EffectParameterValueView>>::sse_decode(deserializer);
         return crate::api::effect_library::EffectCatalogEntryView {
             id: var_id,
             label: var_label,
@@ -8986,6 +8988,27 @@ impl SseDecode for crate::api::effect_library::EffectCatalogEntryView {
             amount_milli: var_amountMilli,
             radius_milli: var_radiusMilli,
             levels: var_levels,
+            parameters: var_parameters,
+        };
+    }
+}
+
+impl SseDecode for crate::api::effect_library::EffectParameterValueView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_label = <String>::sse_decode(deserializer);
+        let mut var_min = <i64>::sse_decode(deserializer);
+        let mut var_max = <i64>::sse_decode(deserializer);
+        let mut var_unit = <String>::sse_decode(deserializer);
+        let mut var_value = <i64>::sse_decode(deserializer);
+        return crate::api::effect_library::EffectParameterValueView {
+            name: var_name,
+            label: var_label,
+            min: var_min,
+            max: var_max,
+            unit: var_unit,
+            value: var_value,
         };
     }
 }
@@ -9372,6 +9395,20 @@ impl SseDecode for Vec<crate::api::effect_library::EffectCatalogEntryView> {
         for idx_ in 0..len_ {
             ans_.push(
                 <crate::api::effect_library::EffectCatalogEntryView>::sse_decode(deserializer),
+            );
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::effect_library::EffectParameterValueView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(
+                <crate::api::effect_library::EffectParameterValueView>::sse_decode(deserializer),
             );
         }
         return ans_;
@@ -13799,6 +13836,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::effect_library::EffectCatalog
             self.amount_milli.into_into_dart().into_dart(),
             self.radius_milli.into_into_dart().into_dart(),
             self.levels.into_into_dart().into_dart(),
+            self.parameters.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -13811,6 +13849,31 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::effect_library::EffectCatalog
     for crate::api::effect_library::EffectCatalogEntryView
 {
     fn into_into_dart(self) -> crate::api::effect_library::EffectCatalogEntryView {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::effect_library::EffectParameterValueView {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.name.into_into_dart().into_dart(),
+            self.label.into_into_dart().into_dart(),
+            self.min.into_into_dart().into_dart(),
+            self.max.into_into_dart().into_dart(),
+            self.unit.into_into_dart().into_dart(),
+            self.value.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::effect_library::EffectParameterValueView
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::effect_library::EffectParameterValueView>
+    for crate::api::effect_library::EffectParameterValueView
+{
+    fn into_into_dart(self) -> crate::api::effect_library::EffectParameterValueView {
         self
     }
 }
@@ -16887,6 +16950,22 @@ impl SseEncode for crate::api::effect_library::EffectCatalogEntryView {
         <Option<i32>>::sse_encode(self.amount_milli, serializer);
         <Option<u32>>::sse_encode(self.radius_milli, serializer);
         <Option<u8>>::sse_encode(self.levels, serializer);
+        <Vec<crate::api::effect_library::EffectParameterValueView>>::sse_encode(
+            self.parameters,
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::effect_library::EffectParameterValueView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.name, serializer);
+        <String>::sse_encode(self.label, serializer);
+        <i64>::sse_encode(self.min, serializer);
+        <i64>::sse_encode(self.max, serializer);
+        <String>::sse_encode(self.unit, serializer);
+        <i64>::sse_encode(self.value, serializer);
     }
 }
 
@@ -17156,6 +17235,16 @@ impl SseEncode for Vec<crate::api::effect_library::EffectCatalogEntryView> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::effect_library::EffectCatalogEntryView>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::effect_library::EffectParameterValueView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::effect_library::EffectParameterValueView>::sse_encode(item, serializer);
         }
     }
 }

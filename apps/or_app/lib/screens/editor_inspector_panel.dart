@@ -192,7 +192,15 @@ Map<String, String> effectFieldText(
   int? amountMilli,
   int? radiusMilli,
   int? levels,
+  Map<String, int> named = const {},
 }) {
+  // The engine publishes each value under the NAME its schema gives it, and the
+  // three slots are only a wire shape: `glitch` carries its band through the
+  // amount slot and its distance through the radius one, the opposite of the
+  // order its schema lists. An arm that reads by name cannot be transposed, so
+  // every arm that has two numbers does — and falls back to the slots only when
+  // the caller had no names to give.
+  int slot(String name, int fallback) => named[name] ?? fallback;
   final pixels = _plainNumber((radiusMilli ?? 0) / 1000);
   final amount = _percentText(amountMilli);
   switch (id) {
@@ -227,8 +235,10 @@ Map<String, String> effectFieldText(
       };
     case 'grain':
       return {
-        'grain_amount': _basisPercentText(amountMilli),
-        'grain_size': '${radiusMilli ?? 2}',
+        'grain_amount': _basisPercentText(
+          slot('amount_basis_points', amountMilli ?? 0),
+        ),
+        'grain_size': '${slot('size_hundredths', radiusMilli ?? 2)}',
       };
     case 'shadow_highlight':
       // The two slots the catalogue reports are the lift and the recovery, in
@@ -249,8 +259,10 @@ Map<String, String> effectFieldText(
     // the radius slot second, in the order the catalogue reports them.
     case 'glitch':
       return {
-        'glitch_distance': pixels,
-        'glitch_band': _plainNumber((amountMilli ?? 0) / 10),
+        'glitch_distance': _plainNumber(
+          slot('distance_milli', radiusMilli ?? 0) / 1000,
+        ),
+        'glitch_band': _plainNumber(slot('band_milli', amountMilli ?? 0) / 10),
       };
     case 'edge_detect':
       return {'edge_detect_amount': _basisPercentText(amountMilli)};
@@ -258,8 +270,12 @@ Map<String, String> effectFieldText(
       return {'sketch_amount': _basisPercentText(amountMilli)};
     case 'vhs':
       return {
-        'vhs_scanlines': _basisPercentText(amountMilli),
-        'vhs_chroma': pixels,
+        'vhs_scanlines': _basisPercentText(
+          slot('scanline_basis_points', amountMilli ?? 0),
+        ),
+        'vhs_chroma': _plainNumber(
+          slot('chroma_shift_milli', radiusMilli ?? 0) / 1000,
+        ),
       };
     case 'spin_blur':
       return {'spin_blur_sweep': _plainNumber((amountMilli ?? 0) / 1000)};
@@ -267,10 +283,17 @@ Map<String, String> effectFieldText(
       return {'zoom_blur_amount': _basisPercentText(amountMilli)};
     case 'motion_blur':
       // The catalogue carries the distance in milli-pixels and the angle in
-      // milli-degrees; the fields are pixels and degrees.
+      // milli-degrees; the fields are pixels and degrees. Read by name, because
+      // this is the one kind whose amount slot holds the distance while its
+      // schema lists the distance first as well: the two orders agree here, and
+      // naming them is what keeps them agreeing.
       return {
-        'motion_blur_distance': _plainNumber((amountMilli ?? 0) / 1000),
-        'motion_blur_angle': pixels,
+        'motion_blur_distance': _plainNumber(
+          slot('distance_milli', amountMilli ?? 0) / 1000,
+        ),
+        'motion_blur_angle': _plainNumber(
+          slot('angle_milli_degrees', radiusMilli ?? 0) / 1000,
+        ),
       };
     default:
       return const {};
@@ -983,6 +1006,10 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       amountMilli: entry.amountMilli,
       radiusMilli: entry.radiusMilli,
       levels: entry.levels,
+      named: {
+        for (final parameter in entry.parameters)
+          if (parameter.value case final value) parameter.name: value.toInt(),
+      },
     )) {
       return;
     }
@@ -1002,12 +1029,14 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     required int? amountMilli,
     required int? radiusMilli,
     required int? levels,
+    Map<String, int> named = const {},
   }) {
     final fields = effectFieldText(
       id,
       amountMilli: amountMilli,
       radiusMilli: radiusMilli,
       levels: levels,
+      named: named,
     );
     if (fields.isEmpty) return false;
     fields.forEach(_setFieldText);

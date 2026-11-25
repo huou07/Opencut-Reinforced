@@ -323,6 +323,39 @@ obstacle. The licence table recognises the names this project's catalogue ships
 under and treats everything else as closed; it does not read a licence deed and it
 does not check that a typed name is real.
 
+### A value has a name, not only a position
+
+Every effect declares its controls once: a table of names, labels, bounds and
+units, which the inspector draws, the CLI validates against and the renderer
+honours. What was missing is a way to READ one of those values by the name that
+table gives it. The values travelled as a positional wire shape, and for one kind
+the two orders disagree — `Glitch` carries its band through the amount slot and
+its distance through the radius slot, exactly the opposite of the order its schema
+lists. A caller holding the schema and reading the slots therefore gave the
+displacement the band's slot and the band the displacement's, and nothing failed:
+both are legal numbers for where they landed, so the clip simply looked different.
+
+A value is now reachable by name (`parameter_named`), writable by name
+(`with_parameter`) and listable by name (`parameters_named`). Writing refuses a
+name the effect does not publish and a value outside the bound that name declares,
+and rebuilding an effect from its named values reproduces the effect it was read
+from exactly — which is the property that makes the table trustworthy rather than
+decorative.
+
+**Where a person meets it.** The effect library has always listed what an effect
+does; each entry now also lists the controls it would write, in the schema's
+order, under the schema's names, with the value it would apply. `or effects list
+--json` carries the same list, so an agent reads a value without knowing which slot
+it landed in. In the inspector, a pick from the library fills the field the NAME
+owns rather than the field the position happened to be, and the fallback to
+positions only applies where an older caller supplies no names.
+
+**Not claimed:** a value is still a struct field rather than a keyed map on disk.
+Adding a parameter to a kind is a schema change, and the frozen
+`DurableClipSettings` mirror must follow it; two entries of the same kind cannot
+hold different parameter names. The table says what a value IS, not what it means
+— an effect that named a value badly would still be badly named.
+
 ## Agent surface
 
 `or timeline set-clip-visual|set-clip-audio|set-clip-playback|add-keyframe|clear-animation|follow-motion|steady-shot` writes these

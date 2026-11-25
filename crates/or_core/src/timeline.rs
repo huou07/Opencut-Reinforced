@@ -1868,6 +1868,157 @@ impl EffectReference {
         }
     }
 
+    /// One parameter's value, addressed by the NAME its schema publishes.
+    ///
+    /// The names were decoration before this. `from_wire_values` reads three
+    /// positional slots — `amount_milli`, `radius_milli`, `levels` — which are a
+    /// WIRE shape, not the effect's own: `Glitch` carries its band through the
+    /// amount slot and its distance through the radius one, the exact opposite of
+    /// the order its schema publishes, and `Grain` carries its amount through the
+    /// amount slot but its grain size through the radius one. Every caller that
+    /// wanted one number had to know which of those two it landed in. A name
+    /// cannot be transposed, and the schema already publishes the names.
+    pub fn parameter_named(&self, name: &str) -> Option<i64> {
+        let specs = self.parameters();
+        let values = self.parameter_values();
+        let index = specs.iter().position(|spec| spec.name == name)?;
+        values.get(index).copied()
+    }
+
+    /// This effect with one parameter replaced, addressed by name.
+    ///
+    /// `None` when the effect has no such parameter or the value is outside the
+    /// range its schema declares: a bound checked here is a bound no caller can
+    /// forget, and the alternative is a project that saves and then fails to
+    /// render.
+    pub fn with_parameter(self, name: &str, value: i64) -> Option<Self> {
+        let specs = self.parameters();
+        let index = specs.iter().position(|spec| spec.name == name)?;
+        if !specs[index].holds(value) {
+            return None;
+        }
+        let mut values = self.parameter_values();
+        values[index] = value;
+        self.with_parameter_values(&values)
+    }
+
+    /// Rebuilds this effect from its values, in `parameter_values` order.
+    ///
+    /// Private on purpose: the public route is `with_parameter`, which takes a
+    /// name. A caller outside this module that wrote a position would be free to
+    /// write the wrong one.
+    ///
+    /// Written per kind rather than routed through `from_wire_values`, because
+    /// the two orders differ: this one follows the SCHEMA, and `from_wire_values`
+    /// follows the wire slots. `Glitch` is the effect where that matters —
+    /// schema `(distance, band)`, slots `(band, distance)` — and delegating would
+    /// put each number in the other's field, silently, because both are numbers.
+    /// A table that can be wrong needs a lane that says when it is:
+    /// `every_effect_reads_back_the_values_it_publishes` walks the catalogue.
+    fn with_parameter_values(self, values: &[i64; 2]) -> Option<Self> {
+        let [first, second] = *values;
+        let i16_first = || i16::try_from(first).ok();
+        let u16_first = || u16::try_from(first).ok();
+        let u32_second = || u32::try_from(second).ok();
+        let u16_second = || u16::try_from(second).ok();
+        let u8_first = || u8::try_from(first).ok();
+        let u8_second = || u8::try_from(second).ok();
+        Some(match self {
+            Self::Brightness { .. } => Self::Brightness {
+                amount_milli: i16_first()?,
+            },
+            Self::Contrast { .. } => Self::Contrast {
+                amount_milli: u16_first()?,
+            },
+            Self::Saturation { .. } => Self::Saturation {
+                amount_milli: u16_first()?,
+            },
+            Self::Vignette { .. } => Self::Vignette {
+                amount_milli: u16_first()?,
+            },
+            Self::GaussianBlur { .. } => Self::GaussianBlur {
+                radius_milli: u32::try_from(first).ok()?,
+            },
+            Self::Exposure { .. } => Self::Exposure {
+                stops_milli: i16_first()?,
+            },
+            Self::Temperature { .. } => Self::Temperature {
+                amount_milli: i16_first()?,
+            },
+            Self::Tint { .. } => Self::Tint {
+                amount_milli: i16_first()?,
+            },
+            Self::Vibrance { .. } => Self::Vibrance {
+                amount_milli: i16_first()?,
+            },
+            Self::HueRotate { .. } => Self::HueRotate {
+                degrees_milli: i32::try_from(first).ok()?,
+            },
+            Self::MotionBlur { .. } => Self::MotionBlur {
+                distance_milli: u32::try_from(first).ok()?,
+                angle_milli_degrees: i32::try_from(second).ok()?,
+            },
+            Self::SpinBlur { .. } => Self::SpinBlur {
+                sweep_milli_degrees: i32::try_from(first).ok()?,
+            },
+            Self::ZoomBlur { .. } => Self::ZoomBlur {
+                amount_basis_points: u16_first()?,
+            },
+            // The radius comes FIRST in this effect's schema, because a glow with
+            // no radius has nothing to spread however strong it is.
+            Self::Glow { .. } => Self::Glow {
+                radius_milli: u32::try_from(first).ok()?,
+                amount_basis_points: u16_second()?,
+            },
+            Self::Grain { .. } => Self::Grain {
+                amount_basis_points: u16_first()?,
+                size_hundredths: u8_second()?,
+            },
+            Self::Sharpen { .. } => Self::Sharpen {
+                amount_milli: u16_first()?,
+                radius_milli: u32::try_from(second).ok()?,
+            },
+            Self::Posterize { .. } => Self::Posterize {
+                levels: u8_first()?,
+            },
+            Self::ShadowHighlight { .. } => Self::ShadowHighlight {
+                lift_basis_points: u16_first()?,
+                recover_basis_points: u16_second()?,
+            },
+            Self::Clarity { .. } => Self::Clarity {
+                amount_basis_points: u16_first()?,
+                radius_milli: u32::try_from(second).ok()?,
+            },
+            Self::Pixelate { .. } => Self::Pixelate {
+                size_milli: u32::try_from(first).ok()?,
+            },
+            Self::Glitch { .. } => Self::Glitch {
+                distance_milli: u32::try_from(first).ok()?,
+                band_milli: u32_second()?,
+            },
+            Self::EdgeDetect { .. } => Self::EdgeDetect {
+                amount_basis_points: u16_first()?,
+            },
+            Self::Sketch { .. } => Self::Sketch {
+                amount_basis_points: u16_first()?,
+            },
+            Self::Vhs { .. } => Self::Vhs {
+                chroma_shift_milli: u32::try_from(first).ok()?,
+                scanline_basis_points: u16_second()?,
+            },
+        })
+    }
+
+    /// Every parameter, as the pairs a caller asked for.
+    pub fn parameters_named(&self) -> Vec<(&'static str, i64)> {
+        let values = self.parameter_values();
+        self.parameters()
+            .iter()
+            .enumerate()
+            .map(|(index, spec)| (spec.name, values.get(index).copied().unwrap_or(0)))
+            .collect()
+    }
+
     /// Whether every value this effect carries is inside the range its own
     /// schema declares.
     ///
@@ -6925,6 +7076,205 @@ mod tests {
         let parsed: VisualSettings = serde_json::from_value(value).expect("settings parse");
         assert!(parsed.animation.is_empty());
     }
+}
+
+/// Every effect reads back the values it publishes, by name.
+///
+/// The names were decoration while the only accessors were positional: a
+/// caller that wanted one number had to know which of `amount_milli` and
+/// `radius_milli` the field landed in, and `Glitch` puts them the opposite way
+/// round from the order its own schema lists. Keyed access removes the
+/// question, and this lane is what keeps the keyed table honest: it walks
+/// every effect the catalogue can apply AND a hand-written variant of each, so
+/// a kind with no catalogue entry is still covered.
+#[test]
+fn every_effect_reads_back_the_values_it_publishes() {
+    use crate::effect_catalog;
+
+    let mut effects: Vec<EffectReference> = effect_catalog::catalog()
+        .into_iter()
+        .filter_map(|entry| entry.effect)
+        .collect();
+    effects.extend([
+        EffectReference::Brightness { amount_milli: 0 },
+        EffectReference::Contrast {
+            amount_milli: 1_000,
+        },
+        EffectReference::Saturation {
+            amount_milli: 1_000,
+        },
+        EffectReference::Vignette { amount_milli: 500 },
+        EffectReference::GaussianBlur {
+            radius_milli: 2_000,
+        },
+        EffectReference::Exposure {
+            stops_milli: -1_000,
+        },
+        EffectReference::Temperature { amount_milli: 200 },
+        EffectReference::Tint { amount_milli: -200 },
+        EffectReference::Vibrance { amount_milli: 300 },
+        EffectReference::HueRotate {
+            degrees_milli: 90_000,
+        },
+        EffectReference::MotionBlur {
+            distance_milli: 5_000,
+            angle_milli_degrees: 45_000,
+        },
+        EffectReference::SpinBlur {
+            sweep_milli_degrees: 30_000,
+        },
+        EffectReference::ZoomBlur {
+            amount_basis_points: 1_500,
+        },
+        EffectReference::Glow {
+            radius_milli: 8_000,
+            amount_basis_points: 2_500,
+        },
+        EffectReference::Grain {
+            amount_basis_points: 1_200,
+            size_hundredths: 8,
+        },
+        EffectReference::Sharpen {
+            amount_milli: 2_500,
+            radius_milli: 1_500,
+        },
+        EffectReference::Posterize { levels: 8 },
+        EffectReference::ShadowHighlight {
+            lift_basis_points: 2_000,
+            recover_basis_points: 3_000,
+        },
+        EffectReference::Clarity {
+            amount_basis_points: 4_000,
+            radius_milli: 12_000,
+        },
+        EffectReference::Pixelate { size_milli: 24_000 },
+        EffectReference::Glitch {
+            distance_milli: 12_000,
+            band_milli: 250,
+        },
+        EffectReference::EdgeDetect {
+            amount_basis_points: 6_000,
+        },
+        EffectReference::Sketch {
+            amount_basis_points: 7_000,
+        },
+        EffectReference::Vhs {
+            chroma_shift_milli: 3_000,
+            scanline_basis_points: 4_500,
+        },
+    ]);
+
+    for effect in effects {
+        let published = effect.parameters_named();
+        assert_eq!(
+            published.len(),
+            effect.parameters().len(),
+            "{} publishes a value for every control its schema names",
+            effect.wire_name()
+        );
+        for (name, value) in published {
+            assert_eq!(
+                effect.parameter_named(name),
+                Some(value),
+                "{} reads its own {} back by name",
+                effect.wire_name(),
+                name
+            );
+            // Rebuilding with the value it already carries is the identity,
+            // which is the property that catches a table whose fields were
+            // transposed: a swap changes the value even when both numbers are
+            // legal.
+            let rebuilt = effect
+                .with_parameter(name, value)
+                .unwrap_or_else(|| panic!("{} cannot rebuild {}", effect.wire_name(), name));
+            assert_eq!(
+                rebuilt,
+                effect,
+                "{} rebuilt from its published {} must equal itself",
+                effect.wire_name(),
+                name
+            );
+        }
+        assert_eq!(
+            effect.parameter_named("no_such_parameter"),
+            None,
+            "a name the effect does not publish is not invented"
+        );
+        assert_eq!(
+            effect.with_parameter("no_such_parameter", 1),
+            None,
+            "and it cannot be set either"
+        );
+    }
+}
+
+/// A value outside the published range is refused at the write.
+#[test]
+fn a_parameter_outside_its_published_range_is_refused() {
+    let glow = EffectReference::Glow {
+        radius_milli: 8_000,
+        amount_basis_points: 2_500,
+    };
+    let spec = glow
+        .parameters()
+        .iter()
+        .find(|spec| spec.name == "amount_basis_points")
+        .expect("the glow publishes an amount");
+    assert_eq!(
+        glow.with_parameter("amount_basis_points", spec.max + 1),
+        None,
+        "a value past the bound its own schema declares must not be buildable"
+    );
+    assert_eq!(
+        glow.with_parameter("amount_basis_points", spec.min),
+        Some(EffectReference::Glow {
+            radius_milli: 8_000,
+            amount_basis_points: spec.min as u16,
+        }),
+        "and the bound itself is inside it"
+    );
+}
+
+/// The two numbers a two-value effect carries do not swap when addressed by
+/// name.
+///
+/// `Glitch` is the effect that proves the case: its schema lists
+/// `distance_milli` first and `band_milli` second, while the wire slots the
+/// rest of the codebase reads put the band in `amount_milli` and the distance
+/// in `radius_milli`. Both are legal numbers, so a transposition renders a
+/// wrong picture rather than failing, which is the shape of defect that needs
+/// a lane of its own rather than a comment.
+#[test]
+fn a_glitch_keeps_its_distance_and_its_band_apart() {
+    let glitch = EffectReference::Glitch {
+        distance_milli: 12_000,
+        band_milli: 250,
+    };
+    assert_eq!(glitch.parameter_named("distance_milli"), Some(12_000));
+    assert_eq!(glitch.parameter_named("band_milli"), Some(250));
+
+    let wider_band = glitch
+        .with_parameter("band_milli", 400)
+        .expect("a legal band");
+    assert_eq!(
+        wider_band,
+        EffectReference::Glitch {
+            distance_milli: 12_000,
+            band_milli: 400,
+        },
+        "setting the band must leave the distance alone"
+    );
+    let further = glitch
+        .with_parameter("distance_milli", 20_000)
+        .expect("a legal distance");
+    assert_eq!(
+        further,
+        EffectReference::Glitch {
+            distance_milli: 20_000,
+            band_milli: 250,
+        },
+        "and setting the distance must leave the band alone"
+    );
 }
 
 #[cfg(test)]

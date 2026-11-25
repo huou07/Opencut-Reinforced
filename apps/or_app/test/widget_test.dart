@@ -3801,6 +3801,7 @@ void main() {
       final applied = <String>[];
       final catalogue = <rust.EffectCatalogEntryView>[
         const rust.EffectCatalogEntryView(
+          parameters: [],
           id: 'temperature',
           label: 'Temperature',
           category: 'colour',
@@ -3811,6 +3812,7 @@ void main() {
           amountMilli: 300,
         ),
         const rust.EffectCatalogEntryView(
+          parameters: [],
           id: 'contrast',
           label: 'Contrast',
           category: 'colour',
@@ -3821,6 +3823,7 @@ void main() {
           amountMilli: 200,
         ),
         const rust.EffectCatalogEntryView(
+          parameters: [],
           id: 'glitch_transition',
           label: 'Glitch',
           category: 'transform',
@@ -4118,6 +4121,7 @@ void main() {
     final applied = <String>[];
     final catalogue = <rust.EffectCatalogEntryView>[
       const rust.EffectCatalogEntryView(
+        parameters: [],
         id: 'temperature',
         label: 'Temperature',
         category: 'colour',
@@ -4128,6 +4132,7 @@ void main() {
         amountMilli: 300,
       ),
       const rust.EffectCatalogEntryView(
+        parameters: [],
         id: 'contrast',
         label: 'Contrast',
         category: 'colour',

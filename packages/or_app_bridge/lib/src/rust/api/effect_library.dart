@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'project.dart';
 
 // These functions are ignored because they are not marked as `pub`: `effect_values`, `entry_view`, `failed`, `failed`, `from_usage`, `known_usage`, `preset_view`, `transition_preset_view`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// The catalogue, filtered by a query, a category and a target.
 ///
@@ -177,6 +177,17 @@ class EffectCatalogEntryView {
   /// A posterize step count.
   final int? levels;
 
+  /// The same values, each under the NAME its schema publishes.
+  ///
+  /// The three slots above are a wire shape, not the effect's own: `Glitch`
+  /// carries its band through the amount slot and its distance through the
+  /// radius one, which is the opposite of the order a panel draws them in. A
+  /// caller that read the slots and labelled them from the schema would show
+  /// two right-looking numbers under the wrong names. This list is the schema's
+  /// order with the schema's names, so a surface that builds a control from it
+  /// cannot transpose anything.
+  final List<EffectParameterValueView> parameters;
+
   const EffectCatalogEntryView({
     required this.id,
     required this.label,
@@ -188,6 +199,7 @@ class EffectCatalogEntryView {
     this.amountMilli,
     this.radiusMilli,
     this.levels,
+    required this.parameters,
   });
 
   @override
@@ -201,7 +213,8 @@ class EffectCatalogEntryView {
       tags.hashCode ^
       amountMilli.hashCode ^
       radiusMilli.hashCode ^
-      levels.hashCode;
+      levels.hashCode ^
+      parameters.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -217,7 +230,53 @@ class EffectCatalogEntryView {
           tags == other.tags &&
           amountMilli == other.amountMilli &&
           radiusMilli == other.radiusMilli &&
-          levels == other.levels;
+          levels == other.levels &&
+          parameters == other.parameters;
+}
+
+/// One published control and the value this entry applies at.
+class EffectParameterValueView {
+  /// The name in the effect's own wire shape, which is also the CLI's key.
+  final String name;
+
+  /// The word a panel puts beside the slider.
+  final String label;
+  final PlatformInt64 min;
+  final PlatformInt64 max;
+  final String unit;
+
+  /// What this catalogue entry would write, already inside `[min, max]`.
+  final PlatformInt64 value;
+
+  const EffectParameterValueView({
+    required this.name,
+    required this.label,
+    required this.min,
+    required this.max,
+    required this.unit,
+    required this.value,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      label.hashCode ^
+      min.hashCode ^
+      max.hashCode ^
+      unit.hashCode ^
+      value.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EffectParameterValueView &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          label == other.label &&
+          min == other.min &&
+          max == other.max &&
+          unit == other.unit &&
+          value == other.value;
 }
 
 /// One effect inside a saved look or a track stack, with the value it carries.

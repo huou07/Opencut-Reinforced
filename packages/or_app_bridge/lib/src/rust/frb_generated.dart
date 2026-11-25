@@ -9775,8 +9775,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   EffectCatalogEntryView dco_decode_effect_catalog_entry_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return EffectCatalogEntryView(
       id: dco_decode_String(arr[0]),
       label: dco_decode_String(arr[1]),
@@ -9788,6 +9788,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       amountMilli: dco_decode_opt_box_autoadd_i_32(arr[7]),
       radiusMilli: dco_decode_opt_box_autoadd_u_32(arr[8]),
       levels: dco_decode_opt_box_autoadd_u_8(arr[9]),
+      parameters: dco_decode_list_effect_parameter_value_view(arr[10]),
+    );
+  }
+
+  @protected
+  EffectParameterValueView dco_decode_effect_parameter_value_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return EffectParameterValueView(
+      name: dco_decode_String(arr[0]),
+      label: dco_decode_String(arr[1]),
+      min: dco_decode_i_64(arr[2]),
+      max: dco_decode_i_64(arr[3]),
+      unit: dco_decode_String(arr[4]),
+      value: dco_decode_i_64(arr[5]),
     );
   }
 
@@ -10062,6 +10079,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>)
         .map(dco_decode_effect_catalog_entry_view)
+        .toList();
+  }
+
+  @protected
+  List<EffectParameterValueView> dco_decode_list_effect_parameter_value_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_effect_parameter_value_view)
         .toList();
   }
 
@@ -12766,6 +12793,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_amountMilli = sse_decode_opt_box_autoadd_i_32(deserializer);
     var var_radiusMilli = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_levels = sse_decode_opt_box_autoadd_u_8(deserializer);
+    var var_parameters = sse_decode_list_effect_parameter_value_view(
+      deserializer,
+    );
     return EffectCatalogEntryView(
       id: var_id,
       label: var_label,
@@ -12777,6 +12807,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       amountMilli: var_amountMilli,
       radiusMilli: var_radiusMilli,
       levels: var_levels,
+      parameters: var_parameters,
+    );
+  }
+
+  @protected
+  EffectParameterValueView sse_decode_effect_parameter_value_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_label = sse_decode_String(deserializer);
+    var var_min = sse_decode_i_64(deserializer);
+    var var_max = sse_decode_i_64(deserializer);
+    var var_unit = sse_decode_String(deserializer);
+    var var_value = sse_decode_i_64(deserializer);
+    return EffectParameterValueView(
+      name: var_name,
+      label: var_label,
+      min: var_min,
+      max: var_max,
+      unit: var_unit,
+      value: var_value,
     );
   }
 
@@ -13146,6 +13198,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <EffectCatalogEntryView>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_effect_catalog_entry_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<EffectParameterValueView> sse_decode_list_effect_parameter_value_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <EffectParameterValueView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_effect_parameter_value_view(deserializer));
     }
     return ans_;
   }
@@ -16819,6 +16885,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_i_32(self.amountMilli, serializer);
     sse_encode_opt_box_autoadd_u_32(self.radiusMilli, serializer);
     sse_encode_opt_box_autoadd_u_8(self.levels, serializer);
+    sse_encode_list_effect_parameter_value_view(self.parameters, serializer);
+  }
+
+  @protected
+  void sse_encode_effect_parameter_value_view(
+    EffectParameterValueView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.label, serializer);
+    sse_encode_i_64(self.min, serializer);
+    sse_encode_i_64(self.max, serializer);
+    sse_encode_String(self.unit, serializer);
+    sse_encode_i_64(self.value, serializer);
   }
 
   @protected
@@ -17103,6 +17184,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_effect_catalog_entry_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_effect_parameter_value_view(
+    List<EffectParameterValueView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_effect_parameter_value_view(item, serializer);
     }
   }
 

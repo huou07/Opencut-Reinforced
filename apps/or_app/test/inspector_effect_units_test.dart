@@ -142,6 +142,57 @@ void main() {
     });
   });
 
+  test('a glitch from the library writes its distance and its band apart', () {
+    // The engine publishes both numbers under their own names, and its schema is
+    // the OPPOSITE order from the wire slots the rest of the code reads: the band
+    // travels in the amount slot and the distance in the radius slot. An arm that
+    // read the slots therefore swapped them, and the swap is invisible because
+    // both are legal numbers — a 12 000 milli-pixel displacement and a 250
+    // thousandth band would land in each other's field.
+    //
+    // The named map is what a catalogue pick carries now, so this is the path a
+    // person's tap takes.
+    // The slots carry the values in SCHEMA order here — displacement first — which
+    // is what a caller reading the schema would pass and is the WRONG way round for
+    // the wire shape. Only an arm that reads by name answers correctly.
+    final fields = effectFieldText(
+      'glitch',
+      amountMilli: 12000,
+      radiusMilli: 250,
+      named: const {'distance_milli': 12000, 'band_milli': 250},
+    );
+    expect(
+      fields['glitch_distance'],
+      '12',
+      reason: 'the displacement is 12 px',
+    );
+    expect(fields['glitch_band'], '25', reason: 'the band is 25 per cent');
+
+    // And when no names are given the slots still work, because a saved look
+    // records what the catalogue published rather than the names.
+    final fromSlots = effectFieldText(
+      'glitch',
+      amountMilli: 250,
+      radiusMilli: 12000,
+    );
+    expect(fromSlots['glitch_distance'], '12');
+    expect(fromSlots['glitch_band'], '25');
+  });
+
+  test('a motion blur writes the angle in degrees from the name it publishes', () {
+    // `angle_milli_degrees` is a NAME the schema publishes; the radius slot is
+    // where it happens to travel. Reading the slot and dividing by 1 000 gave
+    // degrees, which is right — but only because nothing renamed the field.
+    final fields = effectFieldText(
+      'motion_blur',
+      amountMilli: 5000,
+      radiusMilli: 45000,
+      named: const {'distance_milli': 5000, 'angle_milli_degrees': 45000},
+    );
+    expect(fields['motion_blur_distance'], '5');
+    expect(fields['motion_blur_angle'], '45');
+  });
+
   test('an entry the panel does not fill is reported, not guessed', () {
     // A transition entry lives in the same catalogue and has no field of its
     // own; the mapper says so rather than writing a number into whatever field

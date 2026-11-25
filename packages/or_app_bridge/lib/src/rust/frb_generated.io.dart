@@ -227,6 +227,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EffectCatalogEntryView dco_decode_effect_catalog_entry_view(dynamic raw);
 
   @protected
+  EffectParameterValueView dco_decode_effect_parameter_value_view(dynamic raw);
+
+  @protected
   EffectPresetEntryView dco_decode_effect_preset_entry_view(dynamic raw);
 
   @protected
@@ -299,6 +302,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<EffectCatalogEntryView> dco_decode_list_effect_catalog_entry_view(
+    dynamic raw,
+  );
+
+  @protected
+  List<EffectParameterValueView> dco_decode_list_effect_parameter_value_view(
     dynamic raw,
   );
 
@@ -1111,6 +1119,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  EffectParameterValueView sse_decode_effect_parameter_value_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   EffectPresetEntryView sse_decode_effect_preset_entry_view(
     SseDeserializer deserializer,
   );
@@ -1199,6 +1212,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<EffectCatalogEntryView> sse_decode_list_effect_catalog_entry_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<EffectParameterValueView> sse_decode_list_effect_parameter_value_view(
     SseDeserializer deserializer,
   );
 
@@ -2218,6 +2236,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_effect_parameter_value_view(
+    EffectParameterValueView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_effect_preset_entry_view(
     EffectPresetEntryView self,
     SseSerializer serializer,
@@ -2337,6 +2361,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_effect_catalog_entry_view(
     List<EffectCatalogEntryView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_effect_parameter_value_view(
+    List<EffectParameterValueView> self,
     SseSerializer serializer,
   );
 

@@ -5585,6 +5585,66 @@ fn a_saved_preset_carries_the_grade_and_never_the_framing() {
     );
 }
 
+/// The catalogue publishes each effect's values under the NAMES its schema gives.
+///
+/// The three wire slots are not the effect's own shape: `glitch` carries its band
+/// through the amount slot and its distance through the radius one, the exact
+/// opposite of the order its schema lists. A caller building a control from the
+/// listing used to have to know that, and the mistake is invisible — both numbers
+/// are legal — so it draws a wrong picture rather than failing.
+#[test]
+fn the_catalogue_publishes_its_values_under_their_own_names() {
+    let listed = cli([
+        OsString::from("effects"),
+        OsString::from("list"),
+        OsString::from("--json"),
+    ]);
+    assert!(
+        listed.status.success(),
+        "effects list failed: {}",
+        String::from_utf8_lossy(&listed.stdout)
+    );
+    let body: Value = serde_json::from_slice(&listed.stdout).expect("JSON");
+    let entries = body["entries"].as_array().expect("entries");
+    let glitch = entries
+        .iter()
+        .find(|entry| entry["id"] == "glitch")
+        .expect("the catalogue carries a glitch");
+    let parameters = glitch["parameters"].as_array().expect("parameters");
+    assert_eq!(
+        parameters.len(),
+        2,
+        "the glitch names two controls: {glitch}"
+    );
+    assert_eq!(
+        parameters[0]["name"], "distance_milli",
+        "the schema lists the displacement first, whatever slot it travels in"
+    );
+    assert_eq!(parameters[1]["name"], "band_milli");
+    // And each one says what it would actually write, so a caller does not have to
+    // fall back to a schema default that may be a no-op.
+    for parameter in parameters {
+        let value = parameter["value"].as_i64().expect("a value");
+        let min = parameter["min"].as_i64().expect("a bound");
+        let max = parameter["max"].as_i64().expect("a bound");
+        assert!(
+            (min..=max).contains(&value),
+            "glitch.{} applies {value} outside [{min}, {max}]",
+            parameter["name"]
+        );
+    }
+    let distance = parameters[0]["value"].as_i64().expect("a value");
+    let band = parameters[1]["value"].as_i64().expect("a value");
+    assert_ne!(
+        distance, band,
+        "the two numbers differ, so a transposition would be visible in the answer"
+    );
+    assert!(
+        band <= 1_000,
+        "the band is a fraction of the picture height, not a displacement: {band}"
+    );
+}
+
 /// A saved look records the licence it came under, and the verb says so.
 ///
 /// A preset is not always the person's own work, and the obligation used to be

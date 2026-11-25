@@ -305,6 +305,22 @@ CLI without a second code path.
   that names no entry are each refused with a message that says what to do. A
   preset this build cannot parse MUST be skipped by a listing rather than hiding
   the presets beside it.
+- **R3am** An effect's values MUST be reachable by the NAME the catalogue
+  publishes for them, not only by the position they occupy in a wire shape. One
+  table already declares each effect's parameter names, labels, bounds and units
+  (`EffectReference::parameters`), and a caller that has that table does not need
+  to know that `Glitch` carries its band through the amount slot and its distance
+  through the radius slot. Reading a value MUST answer by name, writing one MUST
+  refuse a name the effect does not publish and a value outside the bound that
+  name declares, and rebuilding an effect from named values MUST reproduce the
+  effect it was read from exactly. The catalogue listing MUST publish, for each
+  entry, every control in the SCHEMA's order under the SCHEMA's names together
+  with the value that entry would write, on the bridge and in the CLI, because a
+  surface that labelled the positional slots from the schema would draw two
+  right-looking numbers under the wrong names — and both numbers are legal, so
+  the mistake renders a different picture rather than failing. The window MUST
+  read an entry's values by name where it has them, falling back to the slots
+  only where it does not.
 - **R3al** A saved look MUST record the terms it came under, and MUST NOT claim
   terms nobody stated. A look is not always the person's own work — a grade built
   on a bought LUT, a look a colourist suggested, a transition from a template
@@ -1239,6 +1255,38 @@ CLI without a second code path.
   link check — is refused rather than deferred: no rule the model can state
   exists to add.
 
+- **AC41** An effect's values MUST be reachable by name, and the listing MUST
+  publish them that way. Verified in four places. In the engine,
+  `crates/or_core/src/timeline.rs::{every_effect_reads_back_the_values_it_publishes,
+  a_parameter_outside_its_published_range_is_refused,
+  a_glitch_keeps_its_distance_and_its_band_apart}` walk the catalogue and a
+  hand-written variant of all twenty-three kinds, require the value read by name
+  to equal the value the effect publishes, require the rebuild to be the
+  identity, and require an unknown name and an out-of-range value to answer
+  `None`. In the CLI,
+  `crates/or_cli/tests/semantic_cli.rs::the_catalogue_publishes_its_values_under_their_own_names`
+  reads `effects list --json` and requires the glitch's two controls in schema
+  order with each value inside its own bound. In the bridge,
+  `crates/or_app_bridge/src/api/effect_library.rs::{every_entry_publishes_its_values_under_their_own_names,
+  a_two_value_entry_publishes_both_of_its_numbers_apart}` require one published
+  value per named control, the schema's order, and the value the effect actually
+  carries. In the window, `apps/or_app/test/inspector_effect_units_test.dart::{a
+  glitch from the library writes its distance and its band apart, a motion blur
+  writes the angle in degrees from the name it publishes}` pass the slots in
+  SCHEMA order — so only an arm that reads by name fills the right field — and
+  **proven red** with the name lookup replaced by the fallback (`Expected: '12' /
+  Actual: '0.25'`). The engine's per-name table is **proven red** four ways: the
+  glitch's two values transposed on rebuild (`left: Glitch { distance_milli: 400,
+  band_milli: 12000 }`), the grain's transposed (`grain cannot rebuild
+  amount_basis_points`), the bound check dropped (`left: Some(Glow { …
+  amount_basis_points: 10001 }) / right: None`), and every name reading the first
+  slot (`left: Some(1200) / right: Some(2000)`). The bridge's listing is
+  **proven red** by publishing the first slot under every name (`sharpen
+  publishes the value it would actually write: left: Some(1200) / right:
+  Some(2000)`) and by publishing the label instead of the name (`left: "amount" /
+  right: "amount_milli"`); the CLI's is **proven red** the same way
+  (`glitch."band_milli" applies 6000 outside [10, 1000]`).
+
 - **AC40** A saved look MUST answer for the terms it came under, on every surface
   that touches it. Verified in four places. In the engine,
   `crates/or_core/src/effect_preset.rs::{a_preset_remembers_the_licence_its_look_came_with,
@@ -1363,6 +1411,8 @@ CLI without a second code path.
 | R3n | `crates/or_render/tests/effect_golden_frames.rs::a_streak_smears_along_its_own_axis_and_nowhere_else` (a horizontal streak lands on the pixels beside the subject and a vertical one leaves a single-row picture untouched, which is the claim that pins the axis; a zero distance is the identity at every angle — proven red by removing the half-length centring), `::a_streak_keeps_an_opaque_pixel_lit_beside_empty_space` (a straight-alpha average would drive the lit pixel's colour toward zero with its alpha); `crates/or_core/src/effect_catalog.rs::every_entry_changes_the_picture_at_its_own_default` (proven red by shipping the entry with a zero distance: `motion_blur would apply and do nothing`), `::every_effect_the_renderer_draws_is_in_the_catalog`; `crates/or_core/src/timeline.rs::every_effect_round_trips_through_its_wire_values` | unit, golden |
 | R3m | `crates/or_core/src/effect_usage.rs` (ten tests: starring is order-preserving and reversible, a recent moves to the front and never appears twice, the recents are capped, an id the catalogue no longer holds is dropped, a duplicate in a hand-edited file is folded away, a favourite survives a write and a read, a broken file is an empty history that can still be written over, starring something the catalogue does not hold changes nothing, an implausible id never reaches the file, and the default path lives under the usage root); `apps/or_app/test/widget_test.dart` "the effect library remembers what a person stars and used" (proven red by disabling the shortcut groups: `Found 0 widgets with key [<'effect-browser-group-favourites'>]`); `scripts/ui_scenarios/effect-favourites.json` (stars temperature in the inspector, asserts no FAVOURITES group before the star and both the group and `effect-browser-favourite-entry-temperature` after it) | unit, widget, journey |
 | R3i | `crates/or_core/src/effect_preset.rs::a_preset_carries_the_look_and_not_the_layer` (the target carries its own placement before the apply, so the claim is not vacuous), `::a_bypass_bit_that_names_no_entry_is_refused_rather_than_trimmed`, `::a_preset_from_a_newer_build_is_unreadable_rather_than_misread`, `::a_file_that_is_not_a_preset_is_skipped_and_the_others_still_list`; `crates/or_cli/tests/semantic_cli.rs::a_saved_preset_carries_the_grade_and_never_the_framing` (proven red by making `apply_to` write the saved transform); `scripts/ui_scenarios/effect-preset.json` (saved from a graded clip, the grade wiped and the clip moved, then applied: the file holds `effects.0.kind = vignette` and `transform.x_milli_canvas = -200`) | unit, CLI, journey |
+| R3am | `crates/or_core/src/timeline.rs::{every_effect_reads_back_the_values_it_publishes, a_parameter_outside_its_published_range_is_refused, a_glitch_keeps_its_distance_and_its_band_apart}`; `crates/or_app_bridge/src/api/effect_library.rs::{every_entry_publishes_its_values_under_their_own_names, a_two_value_entry_publishes_both_of_its_numbers_apart}`; `crates/or_cli/tests/semantic_cli.rs::the_catalogue_publishes_its_values_under_their_own_names`; `apps/or_app/test/inspector_effect_units_test.dart::{a glitch from the library writes its distance and its band apart, a motion blur writes the angle in degrees from the name it publishes}`. **Proven red** seven ways: the glitch transposed on rebuild, the grain transposed, the bound check dropped, every name reading the first slot, the listing's value taken from the first slot, the listing's name taken from the label, and the window's name lookup replaced by the fallback | unit, cli, widget |
+| AC41 | The same lanes as R3am, split by surface: engine (three timeline lanes over the catalogue and all twenty-three kinds), bridge (two listing lanes), CLI (`the_catalogue_publishes_its_values_under_their_own_names`), window (the two mapper lanes, whose slots are passed in schema order so only a name-reading arm answers right) | unit, cli, widget |
 | R3al | `crates/or_core/src/user_asset.rs::UserAssetLicence::from_name` with `::{a_licence_name_decides_the_permissions_and_never_assumes_the_generous_answer, a_blank_licence_is_empty_rather_than_reserved}` (one vocabulary for the preset store, the asset library and the CLI), `crates/or_core/src/effect_preset.rs::{a_preset_remembers_the_licence_its_look_came_with, a_credit_a_preset_cannot_name_is_absent_rather_than_blank, a_preset_with_no_provenance_writes_no_key_and_one_with_it_does, a_licence_with_no_name_is_refused_rather_than_defaulted}`, `crates/or_app_bridge/src/api/effect_library.rs::preset_tests::a_saved_look_lists_the_licence_it_was_saved_with`, `crates/or_cli/tests/semantic_cli.rs::a_saved_look_records_the_licence_it_came_under`, `apps/or_app/test/widget_test.dart` (the save dialog asks for the terms and hands them over; a credited row is marked). **Proven red eight ways**: an unknown licence assumed permissive, a blank one defaulted to "All rights reserved", `from_visual` filling the default licence, the credit line collapsed to the licence name, the omission key dropped, provenance validation disabled, the CLI flags parsed and dropped, the CLI sentence always bare, the dialog dropping what it collected, and the chip marker removed | unit, cli, widget |
 | AC40 | The same lanes as R3al, split by surface: engine (four effect-preset lanes and three transition-preset lanes), vocabulary (two licence lanes), bridge (`a_saved_look_lists_the_licence_it_was_saved_with`, `a_saved_cut_lists_the_licence_it_was_saved_with`), CLI (`a_saved_look_records_the_licence_it_came_under`, `a_saved_cut_records_the_licence_it_came_under`), window (both save dialogs hand the terms over; both credited chips carry the glyph and the line). Each has its own proven-red result recorded in the criterion | unit, cli, widget |
 | R3h | `crates/or_core/src/effect_catalog.rs::every_effect_the_renderer_draws_is_in_the_catalog`, `::every_transition_the_renderer_draws_is_in_the_catalog`, `::every_entry_changes_the_picture_at_its_own_default`, `::a_search_matches_tags_and_summaries_not_only_labels`; `crates/or_render/src/lib.rs::effect_preview_tests::every_catalog_entry_changes_its_own_preview`; `apps/or_app/test/widget_test.dart` "the effect library finds an effect by what it does, not only by its label"; `scripts/ui_scenarios/effect-library.json` (the saved project holds `effects.0.kind = temperature`, `amount_milli = 300`) | unit, widget, journey |

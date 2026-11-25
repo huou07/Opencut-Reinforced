@@ -1,7 +1,7 @@
 # Capability matrix — what OR can actually do today
 
 Last reviewed: 2026-11-25
-Revision audited: `5c78a596`, refreshed after the render-knows-its-files round;
+Revision audited: `9062f9fb`, refreshed after the effect-values-by-name round;
 the mask-placement rows were reviewed again at `9d4b8524` on 2026-11-24
 
 Current tally: **88 EXISTING_GOOD, 8 PARTIAL, 6 MISSING** of 102 rows.
@@ -77,7 +77,7 @@ Classification:
 | Blur variants (directional, radial, zoom) | **EXISTING_GOOD** | `MotionBlur` (streak), `SpinBlur` (arc), `ZoomBlur` (radius) in `crates/or_core/src/timeline.rs`; kernels `streak_line`/`spin_line`/`zoom_line` in `crates/or_render/src/lib.rs`; inspector fields `spin_blur_sweep`/`zoom_blur_amount`; CLI `--motion-blur-*`, `--spin-blur`, `--zoom-blur` | Three kernels because they are three questions; spec R3o; journey `spin-zoom-blur` |
 | Effect search / categories / favourites | EXISTING_GOOD | `effect_browser_panel.dart` in the inspector EFFECT LIBRARY | one row above, seen from the browsing side |
 | Effect-stack reorder, saved presets | EXISTING_GOOD | inspector stack rows, `_moveEffect`/`_removeEffect`, `or_core::EffectPreset` | reorder is **arrow buttons, not drag**: a stack row names an effect by its kind code, so a drag would have to disambiguate two rows of one kind. Copy/paste of a stack is not implemented — saving a look and applying it is the reachable form. Journey `effect-reorder-remove.json` |
-| Typed effect graph with scope + versioning | **PARTIAL** | discovery, bounds and the CLI schema are one table (`EffectReference::parameters`); the renderer's duplicate bounds table is gone; and the on-disk settings shape is now a frozen `DurableClipSettings` mirror, so a domain rename fails a drift lane instead of silently rewriting the format | a mirror is not yet a ledger: effect parameters are still per-variant struct fields, so one effect kind cannot vary its parameter names, and a render still does not pin its own settings snapshot |
+| Typed effect graph with scope + versioning | **PARTIAL** | discovery, bounds and the CLI schema are one table (`EffectReference::parameters`); the renderer's duplicate bounds table is gone; and the on-disk settings shape is now a frozen `DurableClipSettings` mirror, so a domain rename fails a drift lane instead of silently rewriting the format | every value is now reachable by the name its schema publishes (`EffectReference::{parameter_named, with_parameter, parameters_named}`, `R3am`/`AC41`), the listing publishes each control's name with the value it would write on the bridge and in the CLI, and the window reads by name, so a caller no longer has to know that `Glitch` carries its band in the amount slot while its schema lists the distance first. A render also pins its own settings snapshot (`crates/or_core/src/render_snapshot.rs`, `<output>.snapshot.json`) | a value is still a struct FIELD rather than a keyed map on disk: adding a parameter to a kind is a schema change the frozen `DurableClipSettings` mirror must follow, and two entries of the same kind cannot hold different parameter NAMES |
 
 ## 4. Transitions
 

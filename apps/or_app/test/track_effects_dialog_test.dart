@@ -36,6 +36,7 @@ const _track = ProjectTimelineTrack(
 
 rust.EffectCatalogEntryView _entry(String id, {int? amountMilli}) =>
     rust.EffectCatalogEntryView(
+      parameters: const [],
       id: id,
       label: id,
       category: 'colour',

@@ -36,6 +36,30 @@ pub struct EffectCatalogEntryView {
     pub radius_milli: Option<u32>,
     /// A posterize step count.
     pub levels: Option<u8>,
+    /// The same values, each under the NAME its schema publishes.
+    ///
+    /// The three slots above are a wire shape, not the effect's own: `Glitch`
+    /// carries its band through the amount slot and its distance through the
+    /// radius one, which is the opposite of the order a panel draws them in. A
+    /// caller that read the slots and labelled them from the schema would show
+    /// two right-looking numbers under the wrong names. This list is the schema's
+    /// order with the schema's names, so a surface that builds a control from it
+    /// cannot transpose anything.
+    pub parameters: Vec<EffectParameterValueView>,
+}
+
+/// One published control and the value this entry applies at.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EffectParameterValueView {
+    /// The name in the effect's own wire shape, which is also the CLI's key.
+    pub name: String,
+    /// The word a panel puts beside the slider.
+    pub label: String,
+    pub min: i64,
+    pub max: i64,
+    pub unit: String,
+    /// What this catalogue entry would write, already inside `[min, max]`.
+    pub value: i64,
 }
 
 /// A rendered swatch: the entry, the picture, and its size.
@@ -296,6 +320,25 @@ fn entry_view(entry: EffectCatalogEntry) -> EffectCatalogEntryView {
         Some(or_core::EffectReference::Posterize { levels }) => (None, None, Some(levels)),
         None => (None, None, None),
     };
+    // The schema's order with the schema's names, read straight off the effect, so
+    // a control built from this cannot label the band slot "distance".
+    let parameters = entry
+        .effect
+        .map(|effect| {
+            effect
+                .parameters()
+                .iter()
+                .map(|spec| EffectParameterValueView {
+                    name: spec.name.to_owned(),
+                    label: spec.label.to_owned(),
+                    min: spec.min,
+                    max: spec.max,
+                    unit: spec.unit.to_owned(),
+                    value: effect.parameter_named(spec.name).unwrap_or(spec.min),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     EffectCatalogEntryView {
         id: entry.id,
         label: entry.label,
@@ -307,12 +350,85 @@ fn entry_view(entry: EffectCatalogEntry) -> EffectCatalogEntryView {
         amount_milli,
         radius_milli,
         levels,
+        parameters,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every entry publishes its values under its schema's names, in its order.
+    ///
+    /// The three slots above are a wire shape and a panel that labelled them from
+    /// the schema would show two right-looking numbers under the wrong names:
+    /// `Glitch` carries its band through the amount slot and its distance through
+    /// the radius one, the exact opposite of the order its schema publishes.
+    #[test]
+    fn every_entry_publishes_its_values_under_their_own_names() {
+        for view in list_effects(String::new(), None, None) {
+            let Some(effect) = or_core::catalog_entry(&view.id).and_then(|entry| entry.effect)
+            else {
+                continue;
+            };
+            let specs = effect.parameters();
+            assert_eq!(
+                view.parameters.len(),
+                specs.len(),
+                "{} publishes one value per control it names",
+                view.id
+            );
+            for (spec, published) in specs.iter().zip(&view.parameters) {
+                assert_eq!(
+                    published.name, spec.name,
+                    "{} names its controls in order",
+                    view.id
+                );
+                assert_eq!(published.label, spec.label);
+                assert_eq!(published.min, spec.min);
+                assert_eq!(published.max, spec.max);
+                assert_eq!(published.unit, spec.unit);
+                assert_eq!(
+                    Some(published.value),
+                    effect.parameter_named(spec.name),
+                    "{} publishes the value it would actually write",
+                    view.id
+                );
+                assert!(
+                    (published.min..=published.max).contains(&published.value),
+                    "{} applies a value inside its own bound",
+                    view.id
+                );
+            }
+        }
+    }
+
+    /// A value the entry applies is the one the effect carries, not a schema default.
+    #[test]
+    fn a_two_value_entry_publishes_both_of_its_numbers_apart() {
+        let glitch = list_effects("glitch".to_owned(), None, None)
+            .into_iter()
+            .find(|view| view.id == "glitch")
+            .expect("the catalogue lists a glitch");
+        let distance = glitch
+            .parameters
+            .iter()
+            .find(|parameter| parameter.name == "distance_milli")
+            .expect("a displacement");
+        let band = glitch
+            .parameters
+            .iter()
+            .find(|parameter| parameter.name == "band_milli")
+            .expect("a band height");
+        // A zero displacement would be a button that does nothing, and the band is
+        // a fraction of the picture rather than a distance: the two are not
+        // interchangeable, and the one bound proves it.
+        assert!(distance.value > 0, "the glitch applies a real displacement");
+        assert!(
+            band.max <= 1_000,
+            "the band is a fraction of the picture height, not a distance"
+        );
+    }
 
     /// The browser sees exactly what the renderer can draw: a filter that hides an
     /// entry the CLI lists would be a browser with a hole in it.
