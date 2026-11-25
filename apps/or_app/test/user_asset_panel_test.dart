@@ -181,6 +181,44 @@ void main() {
     expect(find.byKey(const ValueKey('user-asset-notice')), findsOneWidget);
   });
 
+  // A path this build is handed did not necessarily come from this platform. The
+  // defect this lane exists for was invisible on Debian and macOS and failed on
+  // Windows: splitting on `Platform.pathSeparator` alone left the whole of
+  // `/tmp/knock.wav` in the name, so the library entry was called `/tmp/knock` —
+  // and the name is what the store keys on.
+  testWidgets(
+    'a name is taken from the file whatever separators the path has',
+    (tester) async {
+      for (final path in const [
+        '/tmp/library/knock.wav',
+        r'C:\Users\hp\Music\knock.wav',
+        r'C:/Users/hp/Music/knock.wav',
+      ]) {
+        await _pump(
+          tester,
+          entries: const [],
+          pickFile: () async => path,
+          addFile: (picked, draft) async => draft.name,
+        );
+        await tester.tap(find.byKey(const ValueKey('user-asset-add')));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<TextField>(
+                find.byKey(const ValueKey('user-asset-facts-name')),
+              )
+              .controller!
+              .text,
+          'knock',
+          reason:
+              'the last segment is the file, whatever separator precedes it',
+        );
+        await tester.tap(find.byKey(const ValueKey('user-asset-facts-cancel')));
+        await tester.pumpAndSettle();
+      }
+    },
+  );
+
   testWidgets('removing a row asks the library and says what happened', (
     tester,
   ) async {

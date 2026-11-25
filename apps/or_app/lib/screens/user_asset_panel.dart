@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import '../design/or_colors.dart';
@@ -565,8 +563,17 @@ class _UserAssetFactsDialogState extends State<_UserAssetFactsDialog> {
 }
 
 /// A file's name without its extension, as the default for a person to edit.
+/// The last segment of a path, without its extension.
+///
+/// Split on BOTH separators rather than on the running platform's own, because a path
+/// this build is handed did not necessarily come from this platform: a project file
+/// written on a Mac names its media with forward slashes, a Windows share names it
+/// with backslashes, and a picker on either platform may return the other. Splitting
+/// on the running platform's separator alone leaves the whole path in the name, so a
+/// person on Windows adding `/tmp/knock.wav` gets a library entry called `/tmp/knock`
+/// — and the name is what the store keys on.
 String _stemOf(String path) {
-  final name = path.split(Platform.pathSeparator).last;
+  final name = path.split(RegExp(r'[\\/]')).last;
   final dot = name.lastIndexOf('.');
   return dot > 0 ? name.substring(0, dot) : name;
 }

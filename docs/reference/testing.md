@@ -220,14 +220,34 @@ lines (not by trusting one host's total), after the loudness round added 9 lanes
 the glow/grain round added 7.
 
 Those numbers are from before the round that grew the suite; the current shape,
-measured 2026-11-25 at `ab1c9291`, is macOS **964**, Debian **958**, Windows
-**957 passed and 7 skipped** (`All tests passed!`, exit 0). Windows runs the
-Flutter lane in full — it is not a host where the UI suite is unverified.
-Reaching it takes the three-part recipe above plus the temp-cache clearing in the
-traps below, which is why an earlier revision of this page reported it as never
-run. The Windows number was measured at three revisions in a row (`954` at
+measured 2026-11-25 after that round, is macOS **PENDING**, Debian **969**,
+Windows **PENDING passed and 7 skipped** — and the Windows run at `e15f5586` was
+the one that FAILED (`957 passed, 7 skipped, 1 failed`), which is the case for
+running this lane on that host rather than reasoning about portability. Windows runs the Flutter lane
+in full — it is not a host where the UI suite is unverified. Reaching it takes the
+three-part recipe above plus the temp-cache clearing in the traps below, which is
+why an earlier revision of this page reported it as never run.
+
+The Windows numbers are measured at several revisions in a row (`954` at
 `8c88a92f`, `955` at `51281fc5`, `957` at `ab1c9291`), so the earlier "954"
 recorded here was a measurement, not a guess that happened to be close.
+
+**What Windows found that three other hosts could not.** At `e15f5586` the lane
+`user_asset_panel_test.dart::the facts a person states are the facts that are
+stored` failed on Windows alone:
+
+```text
+Expected: 'knock'
+  Actual: '/tmp/knock'
+```
+
+The entry name was taken with `path.split(Platform.pathSeparator).last`, and a
+forward slash is not this host's separator, so the whole path stayed in the name.
+Debian and macOS passed because their separator is `/`. A path a build is handed
+did not necessarily come from that build's platform, so the split is on both
+separators now, and `a name is taken from the file whatever separators the path
+has` runs a POSIX path, a backslash path and a Windows path with forward slashes
+through the same dialog.
 
 Every host discovers 33 ignored tests, so the ignored set is identical and the
 whole difference is in what is compiled at all. (This table is re-taken at each

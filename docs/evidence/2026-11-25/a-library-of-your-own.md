@@ -86,6 +86,46 @@ where an unknown kind filters nothing so a stale saved query still shows the
 library. Filtering and storing are different acts: a stored entry under a kind no
 filter offers is an entry nobody finds again.
 
+## The defect only Windows could find
+
+The path stem was taken by splitting on `Platform.pathSeparator`:
+
+```dart
+final name = path.split(Platform.pathSeparator).last;
+```
+
+On Debian and macOS every path in the tests used `/`, so every lane passed. On
+Windows the same lane failed with
+
+```text
+Expected: 'knock'
+  Actual: '/tmp/knock'
+```
+
+because the separator on that host is `\` and `/tmp/knock.wav` contains none of
+it: the whole path stayed in the name, and the name is what the store keys on. A
+person adding `/tmp/knock.wav` would have got a library entry called
+`/tmp/knock` — one that cannot be typed back, cannot be slugged into a sensible
+file name, and cannot be found by the name they think they gave it.
+
+A path a build is handed did not necessarily come from that build's platform: a
+project written on a Mac names its media with `/`, a Windows share names it with
+`\`, and a picker on either host can return the other. The split is on both:
+
+```dart
+final name = path.split(RegExp(r'[\\/]')).last;
+```
+
+The lane that would have caught it now runs three paths through the dialog — one
+POSIX, one with backslashes, one with forward slashes under a Windows-looking
+prefix — and asserts each produces `knock`. Restoring the platform-only split
+fails it with `Actual: 'C:\\Users\\hp\\Music\\knock'`.
+
+This is the case for running the UI gate on more than one host rather than
+reasoning about portability: the defect is a single-character difference in a
+standard library's constant, invisible to any amount of reading on a POSIX
+machine.
+
 ## What travels where
 
 | Surface | What it answers |
@@ -106,7 +146,7 @@ and "nothing was checked", and the check is the reason the digest is stored at a
 cargo test -p or_core --offline --lib user_asset                     12 passed
 cargo test -p or_app_bridge --offline --lib user_asset                7 passed
 cargo test -p or_cli --offline --test commands  (three new lanes)     3 passed
-flutter test --no-pub test/user_asset_panel_test.dart                 8 passed
+flutter test --no-pub test/user_asset_panel_test.dart                 9 passed
 flutter test --no-pub test/library_screen_test.dart                  20 passed
 ```
 
@@ -126,6 +166,7 @@ flutter test --no-pub test/library_screen_test.dart                  20 passed
 | the facts dialog bypassed (widget) | two lanes: `adding a file asks for its facts...`, `the facts a person states are the facts that are stored` |
 | a failed read answered as an empty list | `a library that cannot be read says so rather than looking empty` |
 | the section gate removed (library screen) | `the person's own library is its own section of the assets tab` |
+| the name taken by splitting on `Platform.pathSeparator` alone | `a name is taken from the file whatever separators the path has` — `Expected: 'knock' / Actual: 'C:\\Users\\hp\\Music\\knock'`, and on Windows `Actual: '/tmp/knock'` |
 
 **A lesson kept from the dedup row.** Nine of the ten engine sabotage rows were
 proven red on the first attempt. The tenth — removing the credit deduplication —
