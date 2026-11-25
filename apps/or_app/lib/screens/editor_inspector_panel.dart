@@ -415,6 +415,14 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// Whether the last transition save or delete failed, and why.
   String? _transitionPresetError;
 
+  /// The saved preset being looked at, if any.
+  ///
+  /// Kept apart from the form on purpose: looking at a preset must not choose
+  /// it. Tapping the chip loads the kind, the length and the curve into the
+  /// form, and that is a decision; the eye beside it only draws the join, so a
+  /// person can compare two saved cuts without writing either of them down.
+  String? _previewingTransitionSlug;
+
   Future<void> _loadTransitionPresets() async {
     final capability = widget.session is ProjectTransitionHandle
         ? widget.session! as ProjectTransitionHandle
@@ -701,25 +709,72 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
           runSpacing: OrSpacing.x1,
           children: [
             for (final preset in _savedTransitions)
-              ActionChip(
-                key: ValueKey('transition-saved-${preset.slug}'),
-                label: Text(
-                  preset.name,
-                  style: const TextStyle(
-                    color: OrColors.textSecondary,
-                    fontSize: OrType.tinySize,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ActionChip(
+                    key: ValueKey('transition-saved-${preset.slug}'),
+                    label: Text(
+                      preset.name,
+                      style: const TextStyle(
+                        color: OrColors.textSecondary,
+                        fontSize: OrType.tinySize,
+                      ),
+                    ),
+                    tooltip: preset.summary,
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    backgroundColor: OrColors.backgroundRaised,
+                    side: const BorderSide(color: OrColors.border),
+                    onPressed: () => _applySavedTransition(preset),
                   ),
-                ),
-                tooltip: preset.summary,
-                visualDensity: VisualDensity.compact,
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                backgroundColor: OrColors.backgroundRaised,
-                side: const BorderSide(color: OrColors.border),
-                onPressed: () => _applySavedTransition(preset),
+                  InkResponse(
+                    key: ValueKey('transition-preview-saved-${preset.slug}'),
+                    onTap: () => setState(
+                      () => _previewingTransitionSlug =
+                          _previewingTransitionSlug == preset.slug
+                          ? null
+                          : preset.slug,
+                    ),
+                    radius: 12,
+                    child: Icon(
+                      _previewingTransitionSlug == preset.slug
+                          ? Icons.visibility_off
+                          : Icons.visibility,
+                      size: 14,
+                      color: OrColors.textSecondary,
+                    ),
+                  ),
+                ],
               ),
           ],
         ),
         const SizedBox(height: OrSpacing.x1),
+        for (final preset in _savedTransitions)
+          if (preset.slug == _previewingTransitionSlug) ...[
+            // Keyed by the slug, not by the kind: two presets can share a kind
+            // and differ only in length and curve, and a reused cache would show
+            // the first one's frames under the second one's name.
+            TransitionPreview(
+              key: ValueKey('transition-saved-preview-${preset.slug}'),
+              kind: preset.kind,
+              loadFrame: _loadTransitionFrame,
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                preset.summary,
+                key: ValueKey(
+                  'transition-saved-preview-caption-${preset.slug}',
+                ),
+                style: const TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                ),
+              ),
+            ),
+            const SizedBox(height: OrSpacing.x1),
+          ],
       ],
       Wrap(
         spacing: OrSpacing.x1,
@@ -2751,10 +2806,58 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
 
   /// One frame of the chosen join, drawn by the renderer's own transition pass.
   ///
+  /// Over the clip's OWN footage when there is any, because the question a
+  /// person is answering is "how does my cut arrive", not "what does a wipe look
+  /// like". A dissolve between two near-identical frames is invisible, and that
+  /// is exactly what the picker exists to show before a choice is made.
+  ///
+  /// The gateway falls back to the reference swatch for a clip with no picture
+  /// (a title, a caption) and returns null when the picture cannot be read, so a
+  /// join is never drawn over footage the export will not produce.
+  ///
   /// Returns null rather than throwing: the widget already knows how to say
   /// "this join could not be drawn", and an exception from a preview would take
   /// the whole inspector down for a decoration.
   Future<Uint8List?> _loadTransitionFrame(
+    String kind,
+    int progressBasisPoints,
+  ) async {
+    final project = widget.project;
+    final gateway = widget.gateway;
+    final session = widget.session;
+    final trackId = widget.trackId;
+    final clipId = widget.clipId;
+    if (project != null &&
+        gateway != null &&
+        session != null &&
+        trackId != null &&
+        clipId != null) {
+      try {
+        final png = await gateway.previewClipTransition(
+          session,
+          project,
+          trackId: trackId,
+          clipId: clipId,
+          kind: kind,
+          progressBasisPoints: progressBasisPoints,
+        );
+        if (png != null) return png;
+      } catch (_) {
+        return null;
+      }
+      // A clip with no picture still gets the reference swatch, which is a
+      // picture drawn AS a picture: honest for a title, and the only thing a
+      // picker can show for a gap.
+      if (widget.clip != null &&
+          widget.clip!.contentKind != ProjectTimelineClipContentKind.media) {
+        return _loadReferenceTransitionFrame(kind, progressBasisPoints);
+      }
+      return null;
+    }
+    return _loadReferenceTransitionFrame(kind, progressBasisPoints);
+  }
+
+  Future<Uint8List?> _loadReferenceTransitionFrame(
     String kind,
     int progressBasisPoints,
   ) async {

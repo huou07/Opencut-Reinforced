@@ -191,6 +191,105 @@ void main() {
     },
   );
 
+  testWidgets('a drag on the scrubber holds the frame it lands on', (
+    tester,
+  ) async {
+    final asked = <int>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TransitionPreview(
+            kind: 'wipe',
+            steps: 4,
+            loadFrame: (kind, progress) async {
+              asked.add(progress);
+              return frame(progress);
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // Dragged past the end on purpose: the slider clamps to its last division,
+    // so the frame the drag lands on is the whole picture and the assertion
+    // does not depend on how wide the track happened to be.
+    await tester.drag(
+      find.byKey(const ValueKey('transition-preview-scrub')),
+      const Offset(600, 0),
+    );
+    await tester.pump();
+
+    expect(
+      asked,
+      contains(10_000),
+      reason: 'the dragged-to frame must be drawn',
+    );
+    final status = tester.widget<Text>(
+      find.byKey(const ValueKey('transition-preview-status')),
+    );
+    expect(status.data, '100% through the join, held');
+  });
+
+  testWidgets('a held frame does not move when the pass would have ticked', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TransitionPreview(
+            kind: 'wipe',
+            steps: 4,
+            loadFrame: (kind, progress) async => frame(progress),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.drag(
+      find.byKey(const ValueKey('transition-preview-scrub')),
+      const Offset(600, 0),
+    );
+    await tester.pump();
+
+    // One tick's worth of time, which is well inside the 1800 ms pass. A
+    // controller still running here would recompute the step from its own
+    // progress and show a quarter of the way through, which is exactly the
+    // defect the scrubber exists to avoid. Waiting for the whole pass would
+    // hide it: the controller would finish on the last step, which is the frame
+    // the drag landed on anyway.
+    await tester.pump(const Duration(milliseconds: 450));
+
+    final status = tester.widget<Text>(
+      find.byKey(const ValueKey('transition-preview-status')),
+    );
+    expect(
+      status.data,
+      '100% through the join, held',
+      reason: 'a tick must not move the frame out from under the pointer',
+    );
+  });
+
+  testWidgets('a paused preview offers no scrubber to drag', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TransitionPreview(
+            kind: 'iris_circle',
+            paused: true,
+            loadFrame: (kind, progress) async => frame(progress),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('transition-preview-scrub')),
+      findsNothing,
+      reason: 'one frame has nothing to scrub through',
+    );
+  });
+
   testWidgets('with no join chosen the tile explains itself', (tester) async {
     await tester.pumpWidget(
       MaterialApp(

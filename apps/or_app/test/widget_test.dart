@@ -4603,6 +4603,186 @@ void main() {
     },
   );
 
+  testWidgets('the join is drawn over the clip the picker is standing on', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final clip = ProjectTimelineClip(
+      clipId: 'footage-clip',
+      mediaId: 'footage-media',
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'footage-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'footage-track': [clip],
+      }
+      // The frame the fake hands back. The content does not matter — what the
+      // lane asserts is WHICH call was made, because a preview drawn over the
+      // reference swatch and one drawn over the clip are the same size and the
+      // same opacity, and only the request distinguishes them.
+      // A fake frame still has to BE a frame: Image.memory rejects anything
+      // that is not a decodable image, so a placeholder like [1, 2, 3, 4] throws
+      // "Invalid image data" and takes the whole tile down.
+      ..clipTransitionPng = _onePixelPng;
+    final picker = _FakeProjectPicker()..savePath = '/tmp/footage.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Footage');
+
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-footage-clip')));
+    await tester.pumpAndSettle();
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+
+    // Ask for a join by choosing one in the picker above the tile.
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-visual-transition_in_kind'),
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('inspector-visual-transition_in_kind')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('inspector-visual-transition_in_kind')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cross dissolve').last);
+    await tester.pumpAndSettle();
+
+    expect(
+      gateway.clipTransitionPreviews,
+      isNotEmpty,
+      reason: 'a media clip must be previewed over its own footage',
+    );
+    final asked = gateway.clipTransitionPreviews.first;
+    expect(asked.$1, 'footage-track');
+    expect(asked.$2, 'footage-clip');
+    expect(
+      asked.$3,
+      isNotEmpty,
+      reason: 'the join being drawn is the one chosen in the picker',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a saved transition can be looked at without being chosen', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final clip = ProjectTimelineClip(
+      clipId: 'glance-clip',
+      mediaId: 'glance-media',
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'glance-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'glance-track': [clip],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/glance.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Glance');
+    gateway.lastSession!.transitionPresets.add(
+      ProjectTransitionPreset(
+        name: 'Burn out',
+        slug: 'burn-out',
+        kind: 'dissolve',
+        kindLabel: 'Dissolve',
+        duration: ProjectRationalTime(BigInt.one, 4),
+        summary: 'Dissolve for 1/4',
+      ),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-glance-clip')));
+    await tester.pumpAndSettle();
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+
+    // Nothing is drawn for a saved preset until it is asked for: a picker
+    // that drew every saved join while the list was open would decode sixteen
+    // frames per preset to answer a question nobody asked yet.
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('transition-preview-saved-burn-out'),
+    );
+    expect(
+      find.byKey(const ValueKey('transition-saved-preview-burn-out')),
+      findsNothing,
+    );
+
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('transition-preview-saved-burn-out')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('transition-preview-saved-burn-out')),
+    );
+    await tester.pump();
+
+    // The join is drawn, and it is drawn from the PRESET's kind rather than
+    // from the form's: the form still holds whatever the clip has.
+    expect(
+      find.byKey(const ValueKey('transition-saved-preview-burn-out')),
+      findsOneWidget,
+      reason: 'looking at a saved transition must draw it',
+    );
+    final caption = tester.widget<Text>(
+      find.byKey(const ValueKey('transition-saved-preview-caption-burn-out')),
+    );
+    expect(caption.data, 'Dissolve for 1/4');
+    // The tile must be drawing the PRESET's join. The form still holds "no
+    // transition", so a tile wired to the form would be the empty one, which
+    // says so in its own words rather than in an assertion about pixels.
+    final savedStatus = tester.widget<Text>(
+      find.descendant(
+        of: find.byKey(const ValueKey('transition-saved-preview-burn-out')),
+        matching: find.byKey(const ValueKey('transition-preview-status')),
+      ),
+    );
+    expect(
+      savedStatus.data,
+      isNot('Choose a join to see how it arrives.'),
+      reason: 'the saved kind must be the one being drawn',
+    );
+
+    // And looking is all it did. A preview that wrote through to the clip
+    // would make "show me" and "choose this" the same button.
+    expect(
+      gateway.lastVisualSettings,
+      isNull,
+      reason:
+          'a glance must not reach the project; only applying a preset does',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'the pace of a transition reaches the clip, and can be left alone',
     (tester) async {
@@ -12701,6 +12881,83 @@ Future<void> _openAdvancedClipActions(WidgetTester tester, Finder clip) async {
   await tester.pumpAndSettle();
 }
 
+/// One real, decodable 1x1 PNG.
+///
+/// A fake preview frame still has to BE a frame: `Image.memory` rejects
+/// anything it cannot decode, so a placeholder byte list throws "Invalid image
+/// data" and takes the whole tile down — a failure in the fixture, not in the
+/// code under test.
+final Uint8List _onePixelPng = Uint8List.fromList(<int>[
+  0x89,
+  0x50,
+  0x4e,
+  0x47,
+  0x0d,
+  0x0a,
+  0x1a,
+  0x0a,
+  0x00,
+  0x00,
+  0x00,
+  0x0d,
+  0x49,
+  0x48,
+  0x44,
+  0x52,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x08,
+  0x06,
+  0x00,
+  0x00,
+  0x00,
+  0x1f,
+  0x15,
+  0xc4,
+  0x89,
+  0x00,
+  0x00,
+  0x00,
+  0x0b,
+  0x49,
+  0x44,
+  0x41,
+  0x54,
+  0x78,
+  0x9c,
+  0x63,
+  0x60,
+  0x00,
+  0x02,
+  0x00,
+  0x00,
+  0x05,
+  0x00,
+  0x01,
+  0x7a,
+  0x5e,
+  0xab,
+  0x3f,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x49,
+  0x45,
+  0x4e,
+  0x44,
+  0xae,
+  0x42,
+  0x60,
+  0x82,
+]);
+
 class _FakeProjectGateway implements ProjectGateway {
   /// Lets a widget test exercise the installable-runtime path.
   bool transcriptionProviderAvailable = false;
@@ -13507,6 +13764,28 @@ class _FakeProjectGateway implements ProjectGateway {
     required String trackId,
     required String clipId,
   }) async => lastAnimation;
+
+  /// Join frames asked for through the clip's own footage.
+  final List<(String, String, String)> clipTransitionPreviews = [];
+
+  /// What `previewClipTransition` answers; null means "this join could not be
+  /// drawn", which is a real answer the tile has to be able to show.
+  Uint8List? clipTransitionPng;
+
+  @override
+  Future<Uint8List?> previewClipTransition(
+    ProjectSessionHandle handle,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required String kind,
+    required int progressBasisPoints,
+    int width = 192,
+    int height = 108,
+  }) async {
+    clipTransitionPreviews.add((trackId, clipId, kind));
+    return clipTransitionPng;
+  }
 
   @override
   Future<ProjectClipTracking> trackTimelineClip(

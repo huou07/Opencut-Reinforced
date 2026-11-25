@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `count`, `media_item`, `media_picture_size`, `open`, `plane_of`, `track_frame_rate`, `track_target`, `track_timeline_clip_inner`, `tracking_error`, `walk`
+// These functions are ignored because they are not marked as `pub`: `clip_picture_source`, `count`, `media_item`, `media_picture_size`, `open`, `plane_of`, `track_frame_rate`, `track_target`, `track_timeline_clip_inner`, `tracking_error`, `walk`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DecodedFrames`, `TrackTarget`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `eq`, `fmt`, `frame_at`
 

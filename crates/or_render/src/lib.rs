@@ -8376,6 +8376,125 @@ pub fn transition_preview(
     )
 }
 
+/// One frame of a join over a picture the caller supplies.
+///
+/// [`transition_preview`] draws its own reference picture, which is right for a
+/// catalogue and wrong for a picker: a person choosing how a cut arrives is
+/// asking about their footage, and a checkerboard answers a different question.
+/// The pixels are the caller's, so the clip's own frame can be handed in.
+pub fn transition_preview_from(
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    kind: or_core::TransitionKind,
+    progress_basis_points: u16,
+) -> Result<Vec<u8>, RenderError> {
+    if progress_basis_points > 10_000 || pixels.len() != rgba_length(width, height)? {
+        return Err(RenderError::InvalidSourceFrame);
+    }
+    process_visual_rgba(
+        width,
+        height,
+        pixels,
+        &[],
+        &[VisualTransition {
+            kind,
+            visibility_basis_points: progress_basis_points,
+            entering: true,
+        }],
+    )
+}
+
+/// BT.709 limited-range NV12, as one buffer of luma then interleaved chroma,
+/// converted to packed RGBA.
+///
+/// The decoder produces this layout for every frame it is asked for at a size,
+/// and the renderer's transition pass consumes RGBA, so the conversion has to
+/// live somewhere shared rather than in each caller. The coefficients are the
+/// documented BT.709 ones the export path's readback inverts; a lane pins them
+/// against a grey ramp so a change here cannot pass unnoticed.
+pub fn nv12_to_rgba(width: u32, height: u32, bytes: &[u8]) -> Result<Vec<u8>, RenderError> {
+    let luma_len = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or(RenderError::ReadbackSizeOverflow)?;
+    if bytes.len() < luma_len + luma_len / 2 {
+        return Err(RenderError::InvalidSourceFrame);
+    }
+    let mut output = allocate_rgba(rgba_length(width, height)?)?;
+    let (luma, chroma) = bytes.split_at(luma_len);
+    let width = width as usize;
+    for row in 0..height as usize {
+        for column in 0..width {
+            let luma_index = row * width + column;
+            // Chroma is shared by a 2x2 block, so the sample is the block's own
+            // first byte pair rather than this pixel's.
+            let chroma_index = (row / 2) * width + (column / 2) * 2;
+            let l = f32::from(luma[luma_index]) - 16.0;
+            let u = f32::from(chroma[chroma_index]) - 128.0;
+            let v = f32::from(chroma[chroma_index + 1]) - 128.0;
+            let index = luma_index * 4;
+            output[index] = (1.164 * l + 1.793 * v).round().clamp(0.0, 255.0) as u8;
+            output[index + 1] = (1.164 * l - 0.213 * u - 0.533 * v)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            output[index + 2] = (1.164 * l + 2.112 * u).round().clamp(0.0, 255.0) as u8;
+            output[index + 3] = 255;
+        }
+    }
+    Ok(output)
+}
+
+/// Box-averages a packed RGBA picture down (or up) to another size.
+///
+/// Used where a decoder hands back a picture at its own resolution: rotated
+/// media cannot be scaled by the decoder's own scaler, so the frame arrives
+/// full-size and something has to fit it to a swatch. Averaging rather than
+/// nearest-neighbour because a swatch is 192 px wide, and picking single pixels
+/// out of a 1080p frame makes a fine grid vanish into an accidental sample.
+pub fn resample_rgba(
+    source_width: u32,
+    source_height: u32,
+    pixels: &[u8],
+    target_width: u32,
+    target_height: u32,
+) -> Result<Vec<u8>, RenderError> {
+    if pixels.len() != rgba_length(source_width, source_height)?
+        || target_width == 0
+        || target_height == 0
+    {
+        return Err(RenderError::InvalidSourceFrame);
+    }
+    let mut output = allocate_rgba(rgba_length(target_width, target_height)?)?;
+    let (source_width, source_height) = (source_width as usize, source_height as usize);
+    let (target_width, target_height) = (target_width as usize, target_height as usize);
+    for row in 0..target_height {
+        // The source rows this target row covers, at least one.
+        let top = row * source_height / target_height;
+        let bottom = (((row + 1) * source_height).div_ceil(target_height)).max(top + 1);
+        for column in 0..target_width {
+            let left = column * source_width / target_width;
+            let right = (((column + 1) * source_width).div_ceil(target_width)).max(left + 1);
+            let mut sums = [0u32; 4];
+            let mut count = 0u32;
+            for y in top..bottom.min(source_height) {
+                for x in left..right.min(source_width) {
+                    let index = (y * source_width + x) * 4;
+                    for channel in 0..4 {
+                        sums[channel] += u32::from(pixels[index + channel]);
+                    }
+                    count += 1;
+                }
+            }
+            let count = count.max(1);
+            let index = (row * target_width + column) * 4;
+            for channel in 0..4 {
+                output[index + channel] = ((sums[channel] + count / 2) / count) as u8;
+            }
+        }
+    }
+    Ok(output)
+}
+
 /// The picture every preview starts from.
 ///
 /// Deliberately not flat: a flat colour hides a blur, a poster step and a hue

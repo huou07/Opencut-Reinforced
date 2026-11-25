@@ -3634,6 +3634,23 @@ abstract interface class ProjectGateway {
     required bool stabilise,
     int strideFrames = 1,
   });
+
+  /// One frame of a join, drawn over this clip's own footage.
+  ///
+  /// Returns a PNG, or null when the join could not be drawn. The picture is
+  /// the clip's own source instant, so a clip trimmed to start at 00:12 shows
+  /// the frame at 00:12 — the join a person is choosing is the one their cut
+  /// will actually make.
+  Future<Uint8List?> previewClipTransition(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required String kind,
+    required int progressBasisPoints,
+    int width = 192,
+    int height = 108,
+  });
   Future<ProjectActionResult> updateTimelineClipAnimation(
     ProjectSessionHandle session,
     ProjectReadModel current, {

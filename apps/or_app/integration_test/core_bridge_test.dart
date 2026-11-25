@@ -2297,6 +2297,27 @@ class _ObservedRustProjectGateway implements ProjectGateway {
   );
 
   @override
+  Future<Uint8List?> previewClipTransition(
+    ProjectSessionHandle handle,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required String kind,
+    required int progressBasisPoints,
+    int width = 192,
+    int height = 108,
+  }) => _gateway.previewClipTransition(
+    handle,
+    current,
+    trackId: trackId,
+    clipId: clipId,
+    kind: kind,
+    progressBasisPoints: progressBasisPoints,
+    width: width,
+    height: height,
+  );
+
+  @override
   Future<ProjectClipTracking> trackTimelineClip(
     ProjectSessionHandle session,
     ProjectReadModel current, {

@@ -234,6 +234,33 @@ impl ProjectHostHandle {
         })
     }
 
+    /// Where a clip's picture decodes from, and when it starts.
+    ///
+    /// A narrow door onto [`Self::track_target`] for the surfaces that need a
+    /// frame but not a walk — the transition picker draws its join over this
+    /// clip's own footage instead of a reference swatch. Returning the three
+    /// facts rather than the target keeps `TrackTarget` private: a caller that
+    /// could reach its `Picture` would be a caller free to redo the tracker's
+    /// own conversion.
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "windows",
+        target_os = "android"
+    ))]
+    pub(crate) fn clip_picture_source(
+        &self,
+        clip: &or_core::TimelineClipState,
+    ) -> Result<(or_core::MediaSourceRef, or_core::RationalTime, (u32, u32)), ProjectBridgeError>
+    {
+        let target = self.track_target(clip)?;
+        Ok((
+            target.source,
+            target.start,
+            (target.picture.source_width, target.picture.source_height),
+        ))
+    }
+
     /// The sequence's frame rate, which is what the walk samples at.
     fn track_frame_rate(&self) -> Result<or_core::RationalRate, ProjectBridgeError> {
         let settings = self.timeline_sequence_settings()?;

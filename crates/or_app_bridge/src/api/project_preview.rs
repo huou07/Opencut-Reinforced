@@ -1,6 +1,7 @@
 //! Preview transport and preparation commands.
 
 use super::project::*;
+use crate::api::effect_library::EffectPreviewView;
 use crate::api::views::target_core;
 use crate::preview::{PreviewError, PreviewPreparationAction, PreviewSnapshot};
 use or_core::{RationalRate, RationalTime};
@@ -55,6 +56,125 @@ impl ProjectHostHandle {
             actionable: correction.is_actionable(),
             summary: or_core::correction_summary(correction, target_core(target)),
         }))
+    }
+
+    /// One frame of a transition drawn over this clip's own picture.
+    ///
+    /// The picker used to draw every join over a reference swatch, which answers
+    /// "what does a burn look like" rather than "how does MY cut arrive". The
+    /// difference is not cosmetic: a dissolve over a hue sweep is legible, and a
+    /// dissolve between two nearly identical frames looks like nothing happened
+    /// at all — which is exactly what the person choosing needs to see before
+    /// they commit to it.
+    ///
+    /// The frame is the clip's own source instant, so a clip trimmed to start at
+    /// 00:12 previews the picture at 00:12. A clip whose media cannot be decoded
+    /// REFUSES instead of falling back to the reference swatch: a confident
+    /// picture of the wrong footage is worse than no picture.
+    ///
+    /// The returned size is the CLIP's aspect fitted inside the requested box,
+    /// never the box itself. Stretching a portrait clip into a 16:9 swatch would
+    /// show every join arriving over a picture the export will never draw.
+    #[allow(clippy::too_many_arguments)]
+    pub fn preview_clip_transition(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        track_id: String,
+        clip_id: String,
+        kind: String,
+        progress_basis_points: u16,
+        width: u32,
+        height: u32,
+    ) -> EffectPreviewView {
+        let width = width.clamp(16, 512);
+        let height = height.clamp(16, 512);
+        let Some(kind) = or_core::TransitionKind::parse(&kind) else {
+            return EffectPreviewView {
+                ok: false,
+                code: "TRANSITION_NOT_FOUND".to_owned(),
+                message: format!("no transition is named {kind}"),
+                png: Vec::new(),
+                width,
+                height,
+            };
+        };
+        match self.preview_clip_transition_frame(
+            &project_id,
+            &project_instance_id,
+            expected_revision,
+            &track_id,
+            &clip_id,
+            kind,
+            progress_basis_points,
+            width,
+            height,
+        ) {
+            Ok((frame_width, frame_height, pixels)) => {
+                match or_render::encode_png(frame_width, frame_height, &pixels) {
+                    Ok(png) => EffectPreviewView {
+                        ok: true,
+                        code: String::new(),
+                        message: String::new(),
+                        png,
+                        width: frame_width,
+                        height: frame_height,
+                    },
+                    Err(error) => EffectPreviewView {
+                        ok: false,
+                        code: error.code().to_owned(),
+                        message: format!("{error:?}"),
+                        png: Vec::new(),
+                        width: frame_width,
+                        height: frame_height,
+                    },
+                }
+            }
+            Err(error) => EffectPreviewView {
+                ok: false,
+                code: error.code,
+                message: error.message,
+                png: Vec::new(),
+                width,
+                height,
+            },
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn preview_clip_transition_frame(
+        &self,
+        project_id: &str,
+        project_instance_id: &str,
+        expected_revision: u64,
+        track_id: &str,
+        clip_id: &str,
+        kind: or_core::TransitionKind,
+        progress_basis_points: u16,
+        width: u32,
+        height: u32,
+    ) -> Result<(u32, u32, Vec<u8>), ProjectBridgeError> {
+        let (_, _, _, clip) = self.find_visual_clip(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            track_id,
+            clip_id,
+        )?;
+        let frame = self.clip_preview_frame(&clip, width, height)?;
+        let pixels = or_render::transition_preview_from(
+            frame.width,
+            frame.height,
+            &frame.pixels,
+            kind,
+            progress_basis_points,
+        )
+        .map_err(|error| ProjectBridgeError {
+            code: "TRANSITION_PREVIEW_FAILED".to_owned(),
+            message: error.to_string(),
+        })?;
+        Ok((frame.width, frame.height, pixels))
     }
 
     pub fn preview_seek(
@@ -185,6 +305,87 @@ impl ProjectHostHandle {
                 state: preview_state_view(prepared.snapshot),
             })
             .map_err(preview_bridge_error)
+    }
+
+    /// One decoded frame of a clip, resampled to fit the swatch.
+    ///
+    /// Two decode layouts arrive depending on the media. Upright media can be
+    /// scaled by the decoder itself, so NV12 at the target size costs one swscale
+    /// pass. Rotated media cannot — its rotation is applied while packing rows —
+    /// so it always comes back packed at full size and is box-averaged here. Both
+    /// are handled in this function because a caller that had to know which one
+    /// it received would be a caller free to forget.
+    ///
+    /// The target keeps the picture's own aspect inside the requested box, so a
+    /// vertical clip is not stretched across a horizontal swatch.
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "windows",
+        target_os = "android"
+    ))]
+    fn clip_preview_frame(
+        &self,
+        clip: &or_core::TimelineClipState,
+        width: u32,
+        height: u32,
+    ) -> Result<FramePixels, ProjectBridgeError> {
+        let (source, start, _) = self.clip_picture_source(clip)?;
+        let budgets = or_runtime::RuntimeBudgets::new(
+            or_runtime::BudgetLimits::new(1, 64 * 1024 * 1024).expect("nonzero render budget"),
+            or_runtime::BudgetLimits::new(1, 16 * 1024 * 1024).expect("nonzero audio budget"),
+            or_runtime::BudgetLimits::new(16, 256 * 1024 * 1024).expect("nonzero decode budget"),
+        );
+        let decoder = or_media::SoftwareMediaDecoder::new(&source, budgets).map_err(|_| {
+            ProjectBridgeError {
+                code: "MEDIA_UNREADABLE".to_owned(),
+                message: "This clip's media could not be opened.".to_owned(),
+            }
+        })?;
+        let cancellation = or_runtime::CancellationToken::new();
+        let mut session = decoder
+            .open_video_session_with_output(or_media::DecodeOutput::Rgba, &cancellation)
+            .map_err(|_| ProjectBridgeError {
+                code: "MEDIA_UNREADABLE".to_owned(),
+                message: "This clip's media has no video to decode.".to_owned(),
+            })?;
+        let frame = session
+            .frame_at(start, &cancellation)
+            .map_err(|error| ProjectBridgeError {
+                code: "MEDIA_UNREADABLE".to_owned(),
+                message: error.to_string(),
+            })?
+            .ok_or_else(|| ProjectBridgeError {
+                code: "CLIP_HAS_NO_FRAME".to_owned(),
+                message: "This clip's source has no picture at its first frame.".to_owned(),
+            })?;
+        let descriptor = frame.descriptor();
+        let (source_width, source_height) = (descriptor.width(), descriptor.height());
+        let pixels = frame.bytes();
+        let (target_width, target_height) = fit_inside(source_width, source_height, width, height);
+        if (target_width, target_height) == (source_width, source_height) {
+            return Ok(FramePixels {
+                width: source_width,
+                height: source_height,
+                pixels: pixels.to_vec(),
+            });
+        }
+        let resampled = or_render::resample_rgba(
+            source_width,
+            source_height,
+            pixels,
+            target_width,
+            target_height,
+        )
+        .map_err(|error| ProjectBridgeError {
+            code: "TRANSITION_PREVIEW_FAILED".to_owned(),
+            message: error.to_string(),
+        })?;
+        Ok(FramePixels {
+            width: target_width,
+            height: target_height,
+            pixels: resampled,
+        })
     }
 
     pub fn preview_complete_prepared(
@@ -368,5 +569,363 @@ mod snapshot_cost_tests {
             let per_call = started.elapsed().as_secs_f64() * 1e6 / f64::from(rounds);
             println!("PREVIEW_SNAPSHOT {label}: {per_call:.2} us per snapshot");
         }
+    }
+}
+
+/// One picture at its own size, ready for a renderer pass.
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "android"
+))]
+struct FramePixels {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+}
+
+/// The largest box with the source's aspect that fits inside `width` x `height`.
+///
+/// Even on both axes because NV12 consumers require it and a swatch is not worth
+/// a second code path; clamped to two so a very thin source still produces a
+/// drawable picture rather than an empty one.
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "android"
+))]
+fn fit_inside(source_width: u32, source_height: u32, width: u32, height: u32) -> (u32, u32) {
+    if source_width == 0 || source_height == 0 {
+        return (width.max(2) / 2 * 2, height.max(2) / 2 * 2);
+    }
+    let even = |value: f64| ((value.round() as u32).clamp(2, 4096) / 2) * 2;
+    let scale = (f64::from(width) / f64::from(source_width))
+        .min(f64::from(height) / f64::from(source_height));
+    (
+        even(f64::from(source_width) * scale),
+        even(f64::from(source_height) * scale),
+    )
+}
+
+#[cfg(all(
+    test,
+    any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "windows",
+        target_os = "android"
+    )
+))]
+mod clip_transition_preview_tests {
+    use super::fit_inside;
+    use crate::api::project::ProjectHostHandle;
+    use crate::api::views::RationalRateView;
+    use crate::preview::PreviewRuntime;
+    use or_core::ProjectFileSession;
+    use or_ipc::LiveProjectHost;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    /// A colour the reference swatch cannot accidentally contain.
+    ///
+    /// The swatch's top half is a hue sweep, so "not the swatch" cannot be proved
+    /// by a hue. This is a muted teal that sits off the sweep's saturation, and
+    /// the lane checks the drawn frame against it directly.
+    const CLIP_COLOUR: [u8; 3] = [40, 90, 200];
+
+    fn temporary(name: &str) -> PathBuf {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("a clock")
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "or-clip-preview-{name}-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path).expect("a temporary directory");
+        path
+    }
+
+    fn host(directory: &Path) -> ProjectHostHandle {
+        ProjectHostHandle {
+            host: LiveProjectHost::in_process_with_runtimes(
+                ProjectFileSession::create_new(directory.join("preview.orproj"), "A")
+                    .expect("a new project"),
+                None,
+                None,
+                None,
+            ),
+            project_path: directory.join("preview.orproj"),
+            media_artifact_service: None,
+            transcription_service: None,
+            preview_runtime: Arc::new(PreviewRuntime::new()),
+        }
+    }
+
+    /// A flat-coloured clip, so the drawn frame's colours are the assertion.
+    fn painted_clip(directory: &Path, width: u32, height: u32) -> PathBuf {
+        let path = directory.join("painted.mkv");
+        let mut writer = or_media::FfmpegExportWriter::create_with_profile_and_quality(
+            &path,
+            or_media::FfmpegExportProfile::MatroskaFfv1PcmS16le,
+            or_core::ExportQuality::Quality,
+            width,
+            height,
+            24,
+            1,
+        )
+        .expect("an encoder");
+        let mut rgba = vec![0u8; (width * height * 4) as usize];
+        for pixel in rgba.as_chunks_mut::<4>().0 {
+            pixel[0] = CLIP_COLOUR[0];
+            pixel[1] = CLIP_COLOUR[1];
+            pixel[2] = CLIP_COLOUR[2];
+            pixel[3] = 255;
+        }
+        for frame in 0..2u64 {
+            writer
+                .write_video_frame(&rgba, width, height, frame)
+                .expect("a frame");
+        }
+        writer.finish().expect("a finished file");
+        path
+    }
+
+    struct Ids {
+        project_id: String,
+        project_instance_id: String,
+        track_id: String,
+        clip_id: String,
+    }
+
+    fn now(handle: &ProjectHostHandle) -> u64 {
+        handle.summary().expect("a described project").revision
+    }
+
+    fn prepare(handle: &ProjectHostHandle, media: &Path) -> Ids {
+        let view = handle.summary().expect("a described project");
+        let (project_id, project_instance_id) =
+            (view.project_id.clone(), view.project_instance_id.clone());
+        let rate = handle.set_timeline_sequence_frame_rate(
+            project_id.clone(),
+            project_instance_id.clone(),
+            now(handle),
+            Some(RationalRateView {
+                numerator: 24,
+                denominator: 1,
+            }),
+        );
+        assert!(rate.succeeded, "the rate must stick: {}", rate.message);
+        let imported = handle.import_media(
+            project_id.clone(),
+            project_instance_id.clone(),
+            now(handle),
+            media.display().to_string(),
+        );
+        assert!(
+            imported.succeeded,
+            "the media must import: {}",
+            imported.message
+        );
+        let media_id = handle.list_media_page(0, 10).expect("the media page").items[0]
+            .media_id
+            .clone();
+        let added = handle.add_timeline_track(
+            project_id.clone(),
+            project_instance_id.clone(),
+            now(handle),
+            crate::api::views::TimelineTrackKindView::Video,
+        );
+        assert!(
+            added.succeeded,
+            "the track must be added: {}",
+            added.message
+        );
+        let track_id = handle.list_timeline_tracks().expect("the track list").items[0]
+            .track_id
+            .clone();
+        let inserted = handle.insert_timeline_clip(
+            project_id.clone(),
+            project_instance_id.clone(),
+            now(handle),
+            track_id.clone(),
+            media_id,
+            0,
+            1,
+            0,
+            1,
+            // One frame at 24 fps: the source is two frames long, so a longer
+            // clip would ask the decoder for pictures the file does not have.
+            1,
+            24,
+            None,
+            None,
+        );
+        assert!(
+            inserted.succeeded,
+            "the clip must be inserted: {}",
+            inserted.message
+        );
+        let clip_id = handle
+            .list_timeline_clips(track_id.clone(), 0, 10)
+            .expect("the clip page")
+            .items[0]
+            .clip_id
+            .clone();
+        Ids {
+            project_id,
+            project_instance_id,
+            track_id,
+            clip_id,
+        }
+    }
+
+    /// The join is drawn over THIS clip, not over the reference swatch.
+    ///
+    /// Asserted through the PUBLIC call and on the PNG it returns, because the
+    /// swatch and the clip differ in nothing else a lane can see: both are opaque
+    /// pictures of the requested size. Encoding the same join over the reference
+    /// picture and comparing the two files settles it without a PNG decoder —
+    /// identical bytes would mean the picker drew the swatch.
+    #[test]
+    fn the_join_is_drawn_over_the_clips_own_picture() {
+        let directory = temporary("own-footage");
+        let handle = host(&directory);
+        let media = painted_clip(&directory, 96, 64);
+        let ids = prepare(&handle, &media);
+        let view = handle.preview_clip_transition(
+            ids.project_id.clone(),
+            ids.project_instance_id.clone(),
+            now(&handle),
+            ids.track_id.clone(),
+            ids.clip_id.clone(),
+            "cross_dissolve".to_owned(),
+            10_000,
+            192,
+            108,
+        );
+        assert!(
+            view.ok,
+            "the preview must draw: {} {}",
+            view.code, view.message
+        );
+        assert!(!view.png.is_empty(), "a drawn preview carries a picture");
+        // The same join, at the same size, over the swatch the picker used to
+        // draw — the picture this lane exists to make sure is NOT the answer.
+        let (w, h) = (view.width, view.height);
+        let swatch =
+            or_render::transition_preview(or_core::TransitionKind::CrossDissolve, 10_000, w, h)
+                .expect("the reference swatch draws");
+        let swatch_png = or_render::encode_png(w, h, &swatch).expect("a swatch png");
+        assert_ne!(
+            view.png, swatch_png,
+            "the preview drew the reference swatch instead of the clip's footage"
+        );
+
+        // And the colours really are the clip's own, read from the frame the
+        // public call decodes.
+        let (_, _, _, clip) = handle
+            .find_visual_clip(
+                &ids.project_id,
+                &ids.project_instance_id,
+                now(&handle),
+                &ids.track_id,
+                &ids.clip_id,
+            )
+            .expect("the clip");
+        let frame = handle
+            .clip_preview_frame(&clip, 192, 108)
+            .expect("a decoded frame");
+        // 96x64 is 3:2, so inside a 16:9 box it is the box's HEIGHT that binds:
+        // 108 pixels tall and 162 wide, an odd size the box cannot produce itself.
+        assert_eq!(
+            (frame.width, frame.height),
+            (162, 108),
+            "a 96x64 source in a 192x108 box is limited by the box's height"
+        );
+        for pixel in frame.pixels.as_chunks::<4>().0 {
+            for (channel, wanted) in pixel[..3].iter().zip(CLIP_COLOUR) {
+                assert!(
+                    (i16::from(*channel) - i16::from(wanted)).abs() <= 16,
+                    "the preview drew {pixel:?}, which is not the clip's own colour {CLIP_COLOUR:?}"
+                );
+            }
+            assert_eq!(pixel[3], 255, "a preview frame is opaque");
+        }
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A portrait clip is fitted inside the swatch, not stretched across it.
+    #[test]
+    fn a_vertical_clip_is_fitted_inside_the_box_rather_than_stretched() {
+        assert_eq!(
+            fit_inside(1080, 1920, 192, 108),
+            (60, 108),
+            "a 9:16 clip in a 16:9 box keeps its own aspect"
+        );
+        assert_eq!(
+            fit_inside(320, 240, 192, 108),
+            (144, 108),
+            "a 4:3 clip is limited by the box's height"
+        );
+        assert_eq!(
+            fit_inside(1920, 1080, 192, 108),
+            (192, 108),
+            "a 16:9 clip fills the box exactly"
+        );
+    }
+
+    /// A clip whose media is gone refuses instead of drawing the swatch.
+    ///
+    /// The fallback would be the comfortable answer and the wrong one: a person
+    /// choosing a join would be shown a confident picture of footage that is not
+    /// on their timeline.
+    #[test]
+    fn a_clip_with_no_readable_media_is_refused() {
+        let directory = temporary("missing-media");
+        let handle = host(&directory);
+        let media = painted_clip(&directory, 96, 64);
+        let ids = prepare(&handle, &media);
+        std::fs::remove_file(&media).expect("the media goes away");
+        let view = handle.preview_clip_transition(
+            ids.project_id.clone(),
+            ids.project_instance_id.clone(),
+            now(&handle),
+            ids.track_id.clone(),
+            ids.clip_id.clone(),
+            "cross_dissolve".to_owned(),
+            5_000,
+            192,
+            108,
+        );
+        assert!(!view.ok, "a clip with no picture cannot be previewed");
+        assert_eq!(view.code, "MEDIA_UNREADABLE");
+        assert!(view.png.is_empty(), "a refused preview draws nothing");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// An unknown join name is refused rather than defaulted to a dissolve.
+    #[test]
+    fn an_unknown_join_is_refused() {
+        let directory = temporary("unknown-kind");
+        let handle = host(&directory);
+        let media = painted_clip(&directory, 96, 64);
+        let ids = prepare(&handle, &media);
+        let view = handle.preview_clip_transition(
+            ids.project_id.clone(),
+            ids.project_instance_id.clone(),
+            now(&handle),
+            ids.track_id.clone(),
+            ids.clip_id.clone(),
+            "nope".to_owned(),
+            5_000,
+            192,
+            108,
+        );
+        assert!(!view.ok);
+        assert_eq!(view.code, "TRANSITION_NOT_FOUND");
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }

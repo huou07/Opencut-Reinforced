@@ -66,6 +66,15 @@ class TransitionPreviewState extends State<TransitionPreview>
   int _step = 0;
   bool _failed = false;
 
+  /// Whether the animation has been stopped by a drag on the scrubber.
+  ///
+  /// Held apart from `_step` because they answer different questions: `_step`
+  /// says which frame is on screen, this says whether the pass is still
+  /// running. A preview that is being examined and one that is playing look
+  /// identical in a still, and the readout must not claim a join is arriving
+  /// while a person is holding it still.
+  bool _held = false;
+
   @override
   void initState() {
     super.initState();
@@ -86,6 +95,7 @@ class TransitionPreviewState extends State<TransitionPreview>
         _loading.clear();
         _failed = false;
         _step = 0;
+        _held = false;
       });
       _start();
     }
@@ -99,6 +109,7 @@ class TransitionPreviewState extends State<TransitionPreview>
   }
 
   void _start() {
+    if (!widget.paused) _held = false;
     if (widget.paused || widget.kind.isEmpty || widget.kind == 'none') {
       _controller.stop();
       // A paused preview still shows the frame the join starts from, so the tile
@@ -160,6 +171,23 @@ class TransitionPreviewState extends State<TransitionPreview>
     }
   }
 
+  /// Stops the pass on one step so a person can look at it.
+  ///
+  /// Scrubbing is not a slower replay: it is the only way to see the frame that
+  /// matters, which is usually the one where two shapes cross. The controller is
+  /// STOPPED rather than left running, because a tick would move the frame out
+  /// from under the pointer that is examining it.
+  void scrubTo(int step) {
+    if (!mounted) return;
+    final target = step.clamp(0, widget.steps - 1);
+    _controller.stop();
+    setState(() {
+      _step = target;
+      _held = true;
+    });
+    unawaited(_request(target));
+  }
+
   /// Plays the join again from the start.
   ///
   /// Needed because the animation runs once: without a way to ask for it a second
@@ -191,7 +219,13 @@ class TransitionPreviewState extends State<TransitionPreview>
     }
     if (_failed && _frames.isEmpty) return 'This join could not be drawn.';
     if (_frames.isEmpty) return 'Drawing the join…';
-    return '${(_progressFor(_step) / 100).round()}% through the join';
+    final percent = (_progressFor(_step) / 100).round();
+    // The word matters: a held frame and a played one are the same picture, and
+    // a readout that said "through the join" while nothing was moving would send
+    // a person looking for a broken animation.
+    return _held
+        ? '$percent% through the join, held'
+        : '$percent% through the join';
   }
 
   @override
@@ -235,6 +269,22 @@ class TransitionPreviewState extends State<TransitionPreview>
               ),
             ),
           ),
+          if (!widget.paused && widget.kind.isNotEmpty && widget.kind != 'none')
+            SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 2,
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+                overlayShape: SliderComponentShape.noOverlay,
+              ),
+              child: Slider(
+                key: const ValueKey('transition-preview-scrub'),
+                value: _step.toDouble(),
+                max: (widget.steps - 1).toDouble(),
+                divisions: widget.steps > 1 ? widget.steps - 1 : null,
+                label: '${(_progressFor(_step) / 100).round()}%',
+                onChanged: (value) => scrubTo(value.round()),
+              ),
+            ),
           const SizedBox(height: 4),
           Row(
             children: [

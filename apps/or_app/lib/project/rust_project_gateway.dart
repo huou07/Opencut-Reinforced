@@ -963,6 +963,32 @@ class RustProjectGateway implements ProjectGateway {
   }
 
   @override
+  Future<Uint8List?> previewClipTransition(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required String kind,
+    required int progressBasisPoints,
+    int width = 192,
+    int height = 108,
+  }) async {
+    final view = await _host(session).previewClipTransition(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      trackId: trackId,
+      clipId: clipId,
+      kind: kind,
+      progressBasisPoints: progressBasisPoints,
+      width: width,
+      height: height,
+    );
+    if (!view.ok) return null;
+    return Uint8List.fromList(view.png);
+  }
+
+  @override
   Future<ProjectActionResult> updateTimelineClipAnimation(
     ProjectSessionHandle session,
     ProjectReadModel current, {

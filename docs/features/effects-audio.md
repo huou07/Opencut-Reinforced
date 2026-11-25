@@ -194,6 +194,53 @@ frame a person is looking at.
 composition's pixels, and any look that needs a second frame (temporal VHS
 tracking, motion-blur accumulation) — that is its own row.
 
+### A join you can hold, and a join over your own picture
+
+The picker draws a transition by running it through the renderer's own transition
+pass, so what a person sees is what the export will do, not a UI animation that
+promises something nobody rendered. Three additions since the first version, each
+closing a gap the capability matrix named:
+
+**A scrubber that stops the pass.** Watching a one-pass animation answers "what
+does this join look like" and not "does my subject survive it". Dragging the
+scrubber STOPS the controller and holds the frame it lands on; a tick that kept
+running would move the frame out from under the pointer that is examining it. The
+readout says `… through the join, held`, because a held frame and a played one
+are the same still picture and a readout claiming the join was still arriving
+would send a person looking for a broken animation.
+
+**An eye beside each saved preset.** Tapping a preset chip loads its kind, length
+and curve into the form — that is a choice. The eye beside it draws the preset's
+join without writing anything, so two saved cuts can be compared before either is
+chosen. The preview is keyed by the preset's SLUG, not its kind: two presets can
+share a kind and differ only in length and curve, and a cache keyed by kind would
+show the first one's frames under the second one's name.
+
+**The clip's own footage.** The frame is now decoded from the clip's own source
+instant — trimmed to start at 00:12, it previews the picture at 00:12 — and the
+join is drawn over that. The old preview drew every join over a 16:9 reference
+swatch, which answers "what does a burn look like" and not "how does MY cut
+arrive"; a dissolve between two nearly identical frames, the case a person most
+needs to check, is invisible in a swatch. The swatch survives for clips with no
+picture at all (a title, a caption), where there is no footage to show — but media
+that cannot be DECODED is refused (`MEDIA_UNREADABLE`) rather than replaced by
+the swatch, because a confident picture of footage the export cannot produce is
+worse than no picture.
+
+**Cost.** The swatch is small (192 × 108), so the decoder is asked for NV12 at
+that size and its own scaler does the fitting for free. Rotated media cannot take
+that path — the decoder applies rotation while packing rows and can only do it at
+full size — so those frames arrive packed and are box-averaged down by
+`resample_rgba`. Box average, not nearest neighbour: a swatch is 192 px wide and
+picking one pixel would let a fine grid vanish into whichever pixel the sample
+landed on. The output is the picture's own aspect fitted inside the box, so a
+portrait clip is letterboxed by the widget rather than stretched into a frame the
+export never draws.
+
+**Not claimed:** the OUTGOING clip's frame beside the incoming one. OR's
+transitions are a per-layer visibility pass with no second input to blend, so the
+join is drawn on the incoming picture alone.
+
 ## Agent surface
 
 `or timeline set-clip-visual|set-clip-audio|set-clip-playback|add-keyframe|clear-animation|follow-motion|steady-shot` writes these
