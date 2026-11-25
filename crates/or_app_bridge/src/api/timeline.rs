@@ -1348,6 +1348,12 @@ mod bus_name_tests {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectCompositionView {
     pub id: String,
+    /// The media item the render went into, so a row can open its clip.
+    ///
+    /// Carried rather than derived in the window because the LEDGER is what knows
+    /// which media a link belongs to; a window that searched by source path would
+    /// have to guess, and two clips can hold the same file.
+    pub media_id: String,
     pub source_kind: String,
     pub source: String,
     pub output: String,

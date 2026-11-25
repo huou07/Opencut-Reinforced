@@ -31,7 +31,10 @@ class CompositionPanel extends StatelessWidget {
   /// Refresh that cannot refresh is a control that teaches people not to trust it.
   final VoidCallback? onRefresh;
 
-  /// Opens the clip a link rendered into, when the engine knows which clip that is.
+  /// Opens the clip a link rendered into, by the MEDIA ITEM the link names.
+  ///
+  /// A media id, not a link id: the clip is what the person wants to see, and the
+  /// link is how this panel knows about it. The host resolves one to the other.
   final ValueChanged<String>? onSelect;
 
   /// Only the rows that need attention, which is what the panel draws.
@@ -89,7 +92,9 @@ class CompositionPanel extends StatelessWidget {
               for (final row in rows)
                 _CompositionRow(
                   composition: row,
-                  onSelect: onSelect == null ? null : () => onSelect!(row.id),
+                  onSelect: onSelect == null
+                      ? null
+                      : () => onSelect!(row.mediaId),
                 ),
             ],
           ),

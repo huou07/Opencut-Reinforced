@@ -1444,6 +1444,7 @@ class RustProjectGateway implements ProjectGateway {
       for (final row in rows)
         ProjectComposition(
           id: row.id,
+          mediaId: row.mediaId,
           sourceKind: row.sourceKind,
           source: row.source,
           output: row.output,

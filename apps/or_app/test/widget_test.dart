@@ -919,6 +919,118 @@ void main() {
     },
   );
 
+  testWidgets('a stale render opens the clip it went into', (tester) async {
+    _setViewport(tester, const Size(1440, 900));
+    final media = _audioMediaFixture('rendered-media', '/tmp/rendered.wav');
+    final gateway = _FakeProjectGateway()
+      ..initialMedia = [media]
+      ..initialTimelineTracks = [
+        const ProjectTimelineTrack(
+          trackId: 'render-track',
+          kind: ProjectTimelineTrackKind.audio,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'render-track': [
+          ProjectTimelineClip(
+            clipId: 'render-clip',
+            mediaId: media.mediaId,
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            sourceStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+          ),
+        ],
+      }
+      // A render whose source moved on, against the media item that clip holds.
+      ..compositions = [
+        ProjectComposition(
+          id: 'link-openable',
+          mediaId: media.mediaId,
+          sourceKind: 'code',
+          source: 'title.rs',
+          output: '/tmp/rendered.wav',
+          state: 'stale',
+        ),
+      ];
+    final picker = _FakeProjectPicker()..savePath = '/tmp/compose-open.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Open the render');
+
+    await tester.tap(find.byKey(const ValueKey('editor-tool-levels')));
+    await tester.pumpAndSettle();
+
+    final row = find.byKey(const ValueKey('composition-link-openable'));
+    expect(
+      row,
+      findsOneWidget,
+      reason: 'a stale render must reach the panel a person actually opens',
+    );
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+
+    // Selecting IS opening: the timeline marks the clip, and — the part that
+    // matters — the SHELL follows, so the inspector is drawing that clip's own
+    // settings. A selection the shell never hears about would mark the clip and
+    // leave the panes on nothing, which is the wiring this asserts.
+    expect(
+      find.byKey(const ValueKey('timeline-selection-duplicate')),
+      findsOneWidget,
+      reason: 'the clip the render went into must become the selection',
+    );
+    // The audio clip's own inspector field is what only a selection can bring up,
+    // so a selection the shell never heard about would mark the clip and leave the
+    // panes on nothing.
+    expect(
+      find.byKey(const ValueKey('inspector-audio-gain_db')),
+      findsOneWidget,
+      reason: 'the shell must follow the selection, not only the timeline',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a row whose clip cannot be found says so instead of nothing', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    // A render whose media item no clip in this view holds — the honest case of a
+    // clip on a track whose page has not been loaded, which is what a long timeline
+    // looks like before it is scrolled.
+    final gateway = _FakeProjectGateway()
+      ..compositions = [
+        const ProjectComposition(
+          id: 'link-ghost',
+          mediaId: 'media-not-in-view',
+          sourceKind: 'code',
+          source: 'title.rs',
+          output: '/tmp/rendered.wav',
+          state: 'stale',
+        ),
+      ];
+    final picker = _FakeProjectPicker()..savePath = '/tmp/compose-ghost.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Ghost render');
+
+    await tester.tap(find.byKey(const ValueKey('editor-tool-levels')));
+    await tester.pumpAndSettle();
+    final row = find.byKey(const ValueKey('composition-link-ghost'));
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+
+    // A quiet no-op would read as a broken row; the person is told the clip exists
+    // somewhere this view has not looked.
+    expect(
+      find.textContaining('has not loaded yet'),
+      findsOneWidget,
+      reason: 'a row that cannot find its clip must say so',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'the speech model picker names a missing runtime and disables its use action',
     (tester) async {

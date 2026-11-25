@@ -10814,6 +10814,7 @@ impl SseDecode for crate::api::timeline::ProjectCompositionView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_mediaId = <String>::sse_decode(deserializer);
         let mut var_sourceKind = <String>::sse_decode(deserializer);
         let mut var_source = <String>::sse_decode(deserializer);
         let mut var_output = <String>::sse_decode(deserializer);
@@ -10821,6 +10822,7 @@ impl SseDecode for crate::api::timeline::ProjectCompositionView {
         let mut var_detail = <String>::sse_decode(deserializer);
         return crate::api::timeline::ProjectCompositionView {
             id: var_id,
+            media_id: var_mediaId,
             source_kind: var_sourceKind,
             source: var_source,
             output: var_output,
@@ -14842,6 +14844,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::timeline::ProjectCompositionV
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.id.into_into_dart().into_dart(),
+            self.media_id.into_into_dart().into_dart(),
             self.source_kind.into_into_dart().into_dart(),
             self.source.into_into_dart().into_dart(),
             self.output.into_into_dart().into_dart(),
@@ -18145,6 +18148,7 @@ impl SseEncode for crate::api::timeline::ProjectCompositionView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.media_id, serializer);
         <String>::sse_encode(self.source_kind, serializer);
         <String>::sse_encode(self.source, serializer);
         <String>::sse_encode(self.output, serializer);

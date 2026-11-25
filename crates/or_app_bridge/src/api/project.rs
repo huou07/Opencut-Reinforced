@@ -106,6 +106,7 @@ fn compositions_against(
         .filter_map(|status| {
             ledger.link(&status.id).map(|link| ProjectCompositionView {
                 id: status.id,
+                media_id: link.media_id().to_owned(),
                 source_kind: link.source_kind().wire_name().to_owned(),
                 source: link.source().to_owned(),
                 output: link.output().to_owned(),
@@ -5453,6 +5454,26 @@ mod composition_view_tests {
         assert_eq!(rows[0].state, "current");
         assert_eq!(rows[0].source_kind, "scene");
         assert_eq!(rows[0].source, "scene.json");
+    }
+
+    /// A row carries the media item it belongs to, so a window can open the clip
+    /// its render went into.
+    ///
+    /// The media id has to come from the LEDGER: the window holds clips, and a clip
+    /// names a media item, so searching the visible clips by source path would be a
+    /// guess at which of two clips holding the same file is meant.
+    #[test]
+    fn a_row_carries_the_media_item_its_render_went_into() {
+        let digest =
+            or_core::CompositionLink::digest_of(b"original", or_core::CompositionRender::DEFAULT);
+        let (_root, project) =
+            project_with_ledger("media-id", "original", &ledger_recording(&digest));
+        let rows = compositions_for(&project).expect("the row");
+        assert_eq!(rows.len(), 1);
+        // Not the link id, and not the output path: the media item, which is what a
+        // clip is a use of.
+        assert_eq!(rows[0].media_id, "media-1");
+        assert_eq!(rows[0].id, "link-1");
     }
 
     #[test]

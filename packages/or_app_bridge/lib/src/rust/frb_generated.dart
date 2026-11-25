@@ -10999,15 +10999,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectCompositionView dco_decode_project_composition_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return ProjectCompositionView(
       id: dco_decode_String(arr[0]),
-      sourceKind: dco_decode_String(arr[1]),
-      source: dco_decode_String(arr[2]),
-      output: dco_decode_String(arr[3]),
-      state: dco_decode_String(arr[4]),
-      detail: dco_decode_String(arr[5]),
+      mediaId: dco_decode_String(arr[1]),
+      sourceKind: dco_decode_String(arr[2]),
+      source: dco_decode_String(arr[3]),
+      output: dco_decode_String(arr[4]),
+      state: dco_decode_String(arr[5]),
+      detail: dco_decode_String(arr[6]),
     );
   }
 
@@ -14571,6 +14572,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_String(deserializer);
+    var var_mediaId = sse_decode_String(deserializer);
     var var_sourceKind = sse_decode_String(deserializer);
     var var_source = sse_decode_String(deserializer);
     var var_output = sse_decode_String(deserializer);
@@ -14578,6 +14580,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_detail = sse_decode_String(deserializer);
     return ProjectCompositionView(
       id: var_id,
+      mediaId: var_mediaId,
       sourceKind: var_sourceKind,
       source: var_source,
       output: var_output,
@@ -18222,6 +18225,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.id, serializer);
+    sse_encode_String(self.mediaId, serializer);
     sse_encode_String(self.sourceKind, serializer);
     sse_encode_String(self.source, serializer);
     sse_encode_String(self.output, serializer);

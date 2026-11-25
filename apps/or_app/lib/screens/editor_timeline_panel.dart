@@ -1612,6 +1612,43 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     onPaste(project, track, position);
   }
 
+  /// Selects one clip by id, from outside the timeline.
+  ///
+  /// The composition panel knows which clip a render went into and can name it;
+  /// until this existed the timeline had no way to be told, so a person reading
+  /// "this render's clip moved on" had to find that clip by eye. Selection is the
+  /// one thing it needs — the inspector, the viewer and the timeline all follow
+  /// the selected clip already, so selecting IS opening.
+  ///
+  /// Answers whether the clip was found. A clip on a track whose page has not
+  /// been loaded is NOT found, and the caller must say so rather than pretend the
+  /// selection happened.
+  bool selectClipById(String clipId) {
+    final clip = _clipById(clipId);
+    final track = _trackForClipId(clipId);
+    if (clip == null || track == null) return false;
+    setState(() {
+      _selectedClipIds
+        ..clear()
+        ..add(clipId);
+      _selectedClipId = clipId;
+    });
+    widget.onClipSelectionChanged?.call(track.trackId, clipId, track.kind);
+    // The clip may be off screen on a long timeline, so bring its lane into
+    // view. The lane key is the only per-track widget handle the timeline keeps.
+    final lane = _laneKeys[track.trackId];
+    if (lane?.currentContext != null) {
+      unawaited(
+        Scrollable.ensureVisible(
+          lane!.currentContext!,
+          alignment: 0.5,
+          duration: const Duration(milliseconds: 150),
+        ),
+      );
+    }
+    return true;
+  }
+
   void duplicateSelectedClip() {
     final project = widget.project;
     final clip = _selectedClip;

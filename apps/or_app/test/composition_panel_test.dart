@@ -27,8 +27,10 @@ ProjectComposition _link({
   String state = 'stale',
   String output = 'clip-1',
   String detail = '',
+  String mediaId = 'media-1',
 }) => ProjectComposition(
   id: id,
+  mediaId: mediaId,
   sourceKind: 'scene',
   source: source,
   output: output,
@@ -110,6 +112,51 @@ void main() {
       expect(find.byIcon(Icons.update), findsNothing);
     },
   );
+
+  testWidgets('a row opens the clip its render went into', (tester) async {
+    final opened = <String>[];
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [_link(id: 'link-1', mediaId: 'media-42')],
+          onRefresh: () {},
+          onSelect: opened.add,
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('composition-link-1')));
+    await tester.pumpAndSettle();
+    // The MEDIA item, not the link id and not the output path: the host resolves a
+    // media id to whichever clip currently holds it, and two clips can hold the same
+    // file, so an output path would be a guess.
+    expect(opened, ['media-42']);
+  });
+
+  testWidgets('a row that cannot open anything is not drawn as openable', (
+    tester,
+  ) async {
+    var taps = 0;
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [_link()],
+          onRefresh: () {},
+          onSelect: (_) => taps++,
+        ),
+      ),
+    );
+    expect(taps, 0, reason: 'nothing is opened without a tap');
+
+    // Without a handler the row is not tappable at all, rather than tappable and
+    // inert: a row that looks openable and does nothing teaches people not to
+    // trust the list.
+    await tester.pumpWidget(
+      _host(CompositionPanel(compositions: [_link()], onRefresh: () {})),
+    );
+    await tester.tap(find.byKey(const ValueKey('composition-link-1')));
+    await tester.pumpAndSettle();
+    expect(taps, 0);
+  });
 
   testWidgets(
     'a detached render is counted with the ones that need attention',

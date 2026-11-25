@@ -22,6 +22,13 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 /// only moment the answer matters.
 class ProjectCompositionView {
   final String id;
+
+  /// The media item the render went into, so a row can open its clip.
+  ///
+  /// Carried rather than derived in the window because the LEDGER is what knows
+  /// which media a link belongs to; a window that searched by source path would
+  /// have to guess, and two clips can hold the same file.
+  final String mediaId;
   final String sourceKind;
   final String source;
   final String output;
@@ -34,6 +41,7 @@ class ProjectCompositionView {
 
   const ProjectCompositionView({
     required this.id,
+    required this.mediaId,
     required this.sourceKind,
     required this.source,
     required this.output,
@@ -44,6 +52,7 @@ class ProjectCompositionView {
   @override
   int get hashCode =>
       id.hashCode ^
+      mediaId.hashCode ^
       sourceKind.hashCode ^
       source.hashCode ^
       output.hashCode ^
@@ -56,6 +65,7 @@ class ProjectCompositionView {
       other is ProjectCompositionView &&
           runtimeType == other.runtimeType &&
           id == other.id &&
+          mediaId == other.mediaId &&
           sourceKind == other.sourceKind &&
           source == other.source &&
           output == other.output &&

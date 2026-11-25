@@ -980,6 +980,43 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     }
   }
 
+  /// Opens the clip a render went into.
+  ///
+  /// The link names a MEDIA ITEM, not a clip, because a clip can be deleted and
+  /// re-added while the render is the same render. So the media id is resolved
+  /// against the clip pages this screen already holds, and the timeline is asked
+  /// to select it — selecting IS opening, since the inspector and the viewer both
+  /// follow the selection.
+  ///
+  /// Every way this can fail says so. A clip on a track whose page has not been
+  /// loaded is not "nowhere": it is a clip this screen cannot see yet, and a quiet
+  /// no-op would read as a broken row.
+  void _openCompositionClip(String mediaId) {
+    final clipId = _clipIdForMedia(mediaId);
+    if (clipId == null) {
+      OrSnackBar.show(
+        context,
+        'That clip is on a track this view has not loaded yet. Scroll the timeline and try again.',
+      );
+      return;
+    }
+    final timeline = _timelineKey.currentState;
+    if (timeline == null || !timeline.selectClipById(clipId)) {
+      OrSnackBar.show(context, 'That clip could not be selected.');
+    }
+  }
+
+  /// The clip currently holding a media item, out of the pages this screen holds.
+  String? _clipIdForMedia(String mediaId) {
+    if (mediaId.isEmpty) return null;
+    for (final page in widget.timelineClipPages.values) {
+      for (final clip in page.items) {
+        if (clip.mediaId == mediaId) return clip.clipId;
+      }
+    }
+    return null;
+  }
+
   Future<void> _loadMasterSettings() async {
     final gateway = widget.projectGateway;
     final session = widget.projectSession;
@@ -1497,6 +1534,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                           widget.projectSession != null
                       ? _loadCompositions
                       : null,
+                  // Absent when the timeline cannot be reached: the callback is
+                  // what finds the clip, and a row that opened nothing would be a
+                  // worse answer than a row that says it cannot.
+                  onOpenCompositionClip: _openCompositionClip,
                   masterGainMillidecibels: _masterGain,
                   masterCeilingMillidecibels: _masterCeiling,
                   loudnessCorrection: _loudnessCorrection,
@@ -2329,6 +2370,7 @@ class _EditorToolPanel extends StatelessWidget {
     this.onResetMeterHolds,
     this.compositions = const [],
     this.onReloadCompositions,
+    this.onOpenCompositionClip,
     this.masterGainMillidecibels,
     this.masterCeilingMillidecibels,
     this.loudnessCorrection,
@@ -2339,6 +2381,12 @@ class _EditorToolPanel extends StatelessWidget {
 
   final String selectedTool;
   final ValueChanged<String> onSelectedTool;
+
+  /// Opens the clip a render went into, by the media item the link names.
+  ///
+  /// Absent when the panel cannot reach the timeline, rather than inert: a row
+  /// that looks openable and does nothing teaches people not to trust the list.
+  final ValueChanged<String>? onOpenCompositionClip;
 
   /// Forgets every track's held level; null when there is no session.
   final Future<void> Function()? onResetMeterHolds;
@@ -2569,6 +2617,7 @@ class _EditorToolPanel extends StatelessWidget {
                       onRefresh: onReloadCompositions == null
                           ? null
                           : () => onReloadCompositions!(),
+                      onSelect: onOpenCompositionClip,
                     ),
                     MeterPanel(
                       levels: previewState?.trackLevels ?? const [],

@@ -180,6 +180,28 @@ the other renders that need attention, with their own glyph (`link_off`) and
 their own sentence, because a colour change alone is not a signal somebody
 reliably reads.
 
+## Opening the clip a row is about
+
+A row is a report about a clip, so the row opens that clip: tapping it selects the
+clip the render went into, and the inspector and viewer follow the selection.
+
+The row carries the MEDIA ITEM the link records, not the link's own id and not
+the output path. A clip can be deleted and re-added while the render is the same
+render, so a link id would be a stale handle; and two clips can hold the same
+file, so an output path would be a guess at which one is meant. The window
+resolves the media id against the clips it holds and hands the timeline a
+selection — selecting IS opening, because the panes already follow the selection.
+
+A media item no loaded clip holds is the honest case of a clip on a track whose
+page has not been loaded, which is what a long timeline looks like before it is
+scrolled. That is said in words ("on a track this view has not loaded yet")
+rather than swallowed: a quiet no-op reads as a broken row. A row with no handler
+is not drawn as openable at all, for the same reason.
+
+**Not claimed:** the row does not re-render, does not watch the filesystem, and
+does not open the clip on a track whose page has not been loaded — it says so and
+asks the person to scroll.
+
 ## Bounds
 
 Code and its highlight theme are untrusted input: bound the parser, never execute

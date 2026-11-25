@@ -882,6 +882,7 @@ class ProjectReadModel {
 class ProjectComposition {
   const ProjectComposition({
     required this.id,
+    this.mediaId = '',
     required this.sourceKind,
     required this.source,
     required this.output,
@@ -890,6 +891,13 @@ class ProjectComposition {
   });
 
   final String id;
+
+  /// The media item the render went into, so a row can open the clip it is about.
+  ///
+  /// The link names a media item rather than a clip because a clip can be deleted
+  /// and re-added while the render is the same render; the host resolves the media
+  /// id to whichever clip currently holds it.
+  final String mediaId;
 
   /// `code` or `scene`.
   final String sourceKind;
