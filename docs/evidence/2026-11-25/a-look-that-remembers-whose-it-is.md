@@ -80,6 +80,22 @@ and a look nobody licensed answers only the first line. Printing "credit owed"
 for a look that owes none is its own wrong answer, so the unlicensed half of the
 lane asserts the ABSENCE.
 
+## The same obligation on a cut
+
+A transition pulled from a template pack carries a licence exactly as a bought LUT
+does, so the round was not finished while `TransitionPreset` recorded none. The
+shape is deliberately the effect preset's own — the same `PresetProvenance`, the
+same `is_blank` predicate, the same `skip_serializing_if` — because two preset
+stores with two provenance shapes would be two places a licence has to be taught,
+and the second one always drifts.
+
+One design decision differs. `from_reference` keeps three arguments and a
+`with_provenance` chain sets the terms, because almost every caller is capturing
+from a clip and knows nothing about licences: a fourth positional argument would
+put a `PresetProvenance::default()` at twenty call sites, which reads as "nobody
+licensed this" rather than as "not asked yet". The chained form says which callers
+know.
+
 ## What travels where
 
 | surface | how the terms arrive |
@@ -89,6 +105,7 @@ lane asserts the ABSENCE.
 | bridge | `PresetTermsInput` — a struct, because clippy refused eight arguments and the fix is a struct, never `#[allow]` |
 | CLI | `--licence --author --origin --source` on `or effects presets save`, carried into `list` and `save` JSON |
 | window | the save dialog behind **Where did it come from?**, `ProjectPresetLicence`, `copyright_outlined` on a credited chip |
+| window, a cut | the same folded control on the transition dialog, `saveTransitionPreset(…, licence:)`, the same glyph on a `transition-saved-*` chip |
 
 ## Proven red
 
@@ -106,6 +123,15 @@ lane asserts the ABSENCE.
 | the dialog collecting the terms and passing `const ProjectPresetLicence()` | `Expected: 'CC BY 4.0' / Actual: ''` |
 | the chip marker removed | `Found 0 widgets with icon "IconData(U+0EF87)"`, "a credited look must be marked in the list" |
 | the chip tooltip reverted to the summary | `Expected: contains 'Teal Orange LUT by Sam Rivera (CC BY 4.0)' / Actual: 'Bought Teal — exposure'` |
+| the cut's chain setter dropping what it was given | `left: "" / right: "CC BY 4.0"` |
+| the cut's omission key dropped | `a cut nobody licensed writes no provenance key: {…"provenance":{"licence":{"name":""…}}…}` |
+| the cut's provenance validation disabled | `left: Ok(()) / right: Err(InvalidProvenance)` |
+| the transition view's `needs_credit` forced false | `assertion failed: view.needs_credit` |
+| the transition view's licence blanked | `left: "" / right: "CC BY 4.0"` |
+| the cut's CLI flags parsed and dropped | `left: String("") / right: "CC BY 4.0"` |
+| the cut's CLI sentence always bare | `the verb must name the credit it owes: Saved Bought whip 2 to … (in cut)` |
+| the transition dialog passing a constant | `Expected: 'CC BY 4.0' / Actual: ''` |
+| the transition chip marker removed | `Found 0 widgets with icon "IconData(U+0EF87)"` |
 
 The first row is the one that changed the code rather than a test. The bridge had
 its own copy of the licence table; the sabotage in the copy failed its own lane
@@ -129,22 +155,22 @@ error reads `The function 'PresetTermsInput' isn't defined`.
 
 ## Verification
 
-- `cargo test -p or_core --offline --lib effect_preset` → **17 passed**.
+- `cargo test -p or_core --offline --lib effect_preset` → **17 passed**, `transition_preset` → **12 passed**.
 - `cargo test -p or_core --offline --lib user_asset` → **14 passed**.
-- `LD_LIBRARY_PATH=… cargo test -p or_app_bridge --offline --lib preset_tests` → **5 passed**.
-- `LD_LIBRARY_PATH=… cargo test -p or_cli --offline --test semantic_cli a_saved_look_records` → **1 passed**.
+- `LD_LIBRARY_PATH=… cargo test -p or_app_bridge --offline --lib preset_tests` → **6 passed**.
+- `LD_LIBRARY_PATH=… cargo test -p or_cli --offline --test semantic_cli a_saved_look_records` and `a_saved_cut_records` → **1 passed each**.
 - `flutter test --no-pub` → **972 passed, 6 skipped**.
-- Workspace: **1845 passed, 0 failed, 40 ignored**.
+- Workspace: **1850 passed, 0 failed, 40 ignored**.
 - `cargo clippy --workspace --all-targets --offline -- -D warnings` → clean.
 - `cargo fmt --all -- --check` → `FMT_OK`.
 - `flutter analyze --no-pub` → "No issues found!".
 
 ## What is not claimed
 
-A TRANSITION preset still carries no licence: the same obligation exists for a
-saved cut, and it is not recorded yet. Nothing REFUSES a save that states no
-terms — the record is asked for, not enforced, because most looks are the
-person's own and a refusal would make the ordinary case an obstacle. The licence
-table recognises the names this project's catalogue ships under and treats
-everything else as closed; it does not read a licence DEED, and it does not
-check that a typed name is real.
+Nothing REFUSES a save that states no terms — the record is asked for, not
+enforced, because most looks and most cuts are the person's own and a refusal
+would make the ordinary case an obstacle. The licence table recognises the names
+this project's catalogue ships under and treats everything else as closed; it
+does not read a licence DEED, and it does not check that a typed name is real. An
+ORIGIN is recorded and listed but never fetched: a URL in a preset is a note to a
+person, not a claim the build verified.

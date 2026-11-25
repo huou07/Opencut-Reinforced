@@ -1212,6 +1212,7 @@ abstract class RustLibApi extends BaseApi {
     required String clipId,
     required String name,
     required bool outgoing,
+    required PresetTermsInput terms,
   });
 
   Future<void> crateApiWorkspaceSessionSaveWorkspaceSession({
@@ -8764,6 +8765,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String clipId,
     required String name,
     required bool outgoing,
+    required PresetTermsInput terms,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -8777,6 +8779,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(clipId, serializer);
           sse_encode_String(name, serializer);
           sse_encode_bool(outgoing, serializer);
+          sse_encode_box_autoadd_preset_terms_input(terms, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -8789,7 +8792,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiEffectLibrarySaveTransitionPresetConstMeta,
-        argValues: [handle, trackId, clipId, name, outgoing],
+        argValues: [handle, trackId, clipId, name, outgoing, terms],
         apiImpl: this,
       ),
     );
@@ -8798,7 +8801,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiEffectLibrarySaveTransitionPresetConstMeta =>
       const TaskConstMeta(
         debugName: "save_transition_preset",
-        argNames: ["handle", "trackId", "clipId", "name", "outgoing"],
+        argNames: ["handle", "trackId", "clipId", "name", "outgoing", "terms"],
       );
 
   @override
@@ -11972,8 +11975,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TransitionPresetView dco_decode_transition_preset_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 11)
-      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    if (arr.length != 18)
+      throw Exception('unexpected arr length: expect 18 but see ${arr.length}');
     return TransitionPresetView(
       name: dco_decode_String(arr[0]),
       slug: dco_decode_String(arr[1]),
@@ -11986,6 +11989,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       summary: dco_decode_String(arr[8]),
       side: dco_decode_String(arr[9]),
       sideLabel: dco_decode_String(arr[10]),
+      licence: dco_decode_String(arr[11]),
+      needsCredit: dco_decode_bool(arr[12]),
+      commercialUse: dco_decode_bool(arr[13]),
+      author: dco_decode_String(arr[14]),
+      origin: dco_decode_String(arr[15]),
+      source: dco_decode_String(arr[16]),
+      attribution: dco_decode_String(arr[17]),
     );
   }
 
@@ -15953,6 +15963,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_summary = sse_decode_String(deserializer);
     var var_side = sse_decode_String(deserializer);
     var var_sideLabel = sse_decode_String(deserializer);
+    var var_licence = sse_decode_String(deserializer);
+    var var_needsCredit = sse_decode_bool(deserializer);
+    var var_commercialUse = sse_decode_bool(deserializer);
+    var var_author = sse_decode_String(deserializer);
+    var var_origin = sse_decode_String(deserializer);
+    var var_source = sse_decode_String(deserializer);
+    var var_attribution = sse_decode_String(deserializer);
     return TransitionPresetView(
       name: var_name,
       slug: var_slug,
@@ -15965,6 +15982,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       summary: var_summary,
       side: var_side,
       sideLabel: var_sideLabel,
+      licence: var_licence,
+      needsCredit: var_needsCredit,
+      commercialUse: var_commercialUse,
+      author: var_author,
+      origin: var_origin,
+      source: var_source,
+      attribution: var_attribution,
     );
   }
 
@@ -19106,6 +19130,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.summary, serializer);
     sse_encode_String(self.side, serializer);
     sse_encode_String(self.sideLabel, serializer);
+    sse_encode_String(self.licence, serializer);
+    sse_encode_bool(self.needsCredit, serializer);
+    sse_encode_bool(self.commercialUse, serializer);
+    sse_encode_String(self.author, serializer);
+    sse_encode_String(self.origin, serializer);
+    sse_encode_String(self.source, serializer);
+    sse_encode_String(self.attribution, serializer);
   }
 
   @protected

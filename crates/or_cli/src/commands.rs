@@ -3297,6 +3297,13 @@ fn run_transition_presets(args: &[OsString], json: bool) -> Result<String, CliEr
                             // missing key would make it guess.
                             "easing": preset.easing.wire_name(),
                             "side": preset.side.wire_name(),
+                            "licence": preset.provenance.licence.name,
+                            "needs_credit": preset.provenance.needs_credit(),
+                            "commercial_use": preset.provenance.licence.allows_commercial_use,
+                            "author": preset.provenance.author,
+                            "origin": preset.provenance.origin,
+                            "source": preset.provenance.source,
+                            "attribution": preset.provenance.attribution_line(),
                         })
                     })
                     .collect();
@@ -3323,6 +3330,12 @@ fn run_transition_presets(args: &[OsString], json: bool) -> Result<String, CliEr
                     preset.easing.label().to_lowercase(),
                     preset.side.wire_name()
                 ));
+                // A listing is where a person finds out what a pack obliges them
+                // to, so the credit is printed beside the row rather than only
+                // when the cut is applied.
+                if let Some(line) = preset.provenance.attribution_line() {
+                    text.push_str(&format!("  Credit owed: {line}\n"));
+                }
             }
             Ok(text)
         }
@@ -3345,9 +3358,16 @@ fn run_transition_presets(args: &[OsString], json: bool) -> Result<String, CliEr
                     },
                     "easing": reference.easing.wire_name(),
                     "side": preset.side.wire_name(),
+                    "licence": preset.provenance.licence.name,
+                    "needs_credit": preset.provenance.needs_credit(),
+                    "commercial_use": preset.provenance.licence.allows_commercial_use,
+                    "author": preset.provenance.author,
+                    "origin": preset.provenance.origin,
+                    "source": preset.provenance.source,
+                    "attribution": preset.provenance.attribution_line(),
                 })));
             }
-            Ok(format!(
+            let mut said = format!(
                 "{} — {} for {}/{} ({}, {})",
                 preset.name,
                 reference.kind.label(),
@@ -3355,7 +3375,11 @@ fn run_transition_presets(args: &[OsString], json: bool) -> Result<String, CliEr
                 reference.duration.denominator(),
                 reference.easing.label().to_lowercase(),
                 preset.side.wire_name()
-            ))
+            );
+            if let Some(line) = preset.provenance.attribution_line() {
+                said.push_str(&format!("\nCredit owed: {line}"));
+            }
+            Ok(said)
         }
         "save" => {
             // Captured from a clip, for the same reason an effect preset is: a
@@ -3370,6 +3394,10 @@ fn run_transition_presets(args: &[OsString], json: bool) -> Result<String, CliEr
                     "--project",
                     "--attach",
                     "--which",
+                    "--licence",
+                    "--author",
+                    "--origin",
+                    "--source",
                 ],
                 &[],
                 json,
@@ -3406,7 +3434,19 @@ fn run_transition_presets(args: &[OsString], json: bool) -> Result<String, CliEr
                 )
             })?;
             let side = or_core::TransitionSide::from_outgoing(outgoing == "out");
-            let preset = or_core::TransitionPreset::from_reference(&name, side, reference);
+            // The same four flags the effect preset's save takes, answered by the
+            // same vocabulary: a licence a person types has one meaning at every
+            // surface, or it is not a licence.
+            let asked = |flag: &str| -> Result<String, CliError> {
+                Ok(optional_name(&options, flag, json)?.unwrap_or_default())
+            };
+            let preset = or_core::TransitionPreset::from_reference(&name, side, reference)
+                .with_provenance(or_core::PresetProvenance {
+                    licence: or_core::UserAssetLicence::from_name(&asked("--licence")?),
+                    author: asked("--author")?,
+                    origin: asked("--origin")?,
+                    source: asked("--source")?,
+                });
             let written = store
                 .save(&preset)
                 .map_err(|error| CliError::usage(json, error.message().to_owned()))?;
@@ -3422,14 +3462,25 @@ fn run_transition_presets(args: &[OsString], json: bool) -> Result<String, CliEr
                     },
                     "easing": preset.easing.wire_name(),
                     "side": preset.side.wire_name(),
+                    "licence": preset.provenance.licence.name,
+                    "needs_credit": preset.provenance.needs_credit(),
+                    "commercial_use": preset.provenance.licence.allows_commercial_use,
+                    "author": preset.provenance.author,
+                    "origin": preset.provenance.origin,
+                    "source": preset.provenance.source,
+                    "attribution": preset.provenance.attribution_line(),
                 })));
             }
-            Ok(format!(
+            let mut said = format!(
                 "Saved {} to {} ({} cut)",
                 preset.name,
                 written.display(),
                 preset.side.wire_name()
-            ))
+            );
+            if let Some(line) = preset.provenance.attribution_line() {
+                said.push_str(&format!("\nCredit owed: {line}"));
+            }
+            Ok(said)
         }
         "delete" => {
             let options = Options::parse(args[1..].to_vec().as_slice(), &["--name"], &[], json)?;

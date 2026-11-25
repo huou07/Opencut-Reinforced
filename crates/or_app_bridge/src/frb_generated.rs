@@ -8077,6 +8077,8 @@ fn wire__crate__api__effect_library__save_transition_preset_impl(
             let api_clip_id = <String>::sse_decode(&mut deserializer);
             let api_name = <String>::sse_decode(&mut deserializer);
             let api_outgoing = <bool>::sse_decode(&mut deserializer);
+            let api_terms =
+                <crate::api::effect_library::PresetTermsInput>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
@@ -8103,6 +8105,7 @@ fn wire__crate__api__effect_library__save_transition_preset_impl(
                             api_clip_id,
                             api_name,
                             api_outgoing,
+                            api_terms,
                         ))?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -12216,6 +12219,13 @@ impl SseDecode for crate::api::effect_library::TransitionPresetView {
         let mut var_summary = <String>::sse_decode(deserializer);
         let mut var_side = <String>::sse_decode(deserializer);
         let mut var_sideLabel = <String>::sse_decode(deserializer);
+        let mut var_licence = <String>::sse_decode(deserializer);
+        let mut var_needsCredit = <bool>::sse_decode(deserializer);
+        let mut var_commercialUse = <bool>::sse_decode(deserializer);
+        let mut var_author = <String>::sse_decode(deserializer);
+        let mut var_origin = <String>::sse_decode(deserializer);
+        let mut var_source = <String>::sse_decode(deserializer);
+        let mut var_attribution = <String>::sse_decode(deserializer);
         return crate::api::effect_library::TransitionPresetView {
             name: var_name,
             slug: var_slug,
@@ -12228,6 +12238,13 @@ impl SseDecode for crate::api::effect_library::TransitionPresetView {
             summary: var_summary,
             side: var_side,
             side_label: var_sideLabel,
+            licence: var_licence,
+            needs_credit: var_needsCredit,
+            commercial_use: var_commercialUse,
+            author: var_author,
+            origin: var_origin,
+            source: var_source,
+            attribution: var_attribution,
         };
     }
 }
@@ -16325,6 +16342,13 @@ impl flutter_rust_bridge::IntoDart for crate::api::effect_library::TransitionPre
             self.summary.into_into_dart().into_dart(),
             self.side.into_into_dart().into_dart(),
             self.side_label.into_into_dart().into_dart(),
+            self.licence.into_into_dart().into_dart(),
+            self.needs_credit.into_into_dart().into_dart(),
+            self.commercial_use.into_into_dart().into_dart(),
+            self.author.into_into_dart().into_dart(),
+            self.origin.into_into_dart().into_dart(),
+            self.source.into_into_dart().into_dart(),
+            self.attribution.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -19028,6 +19052,13 @@ impl SseEncode for crate::api::effect_library::TransitionPresetView {
         <String>::sse_encode(self.summary, serializer);
         <String>::sse_encode(self.side, serializer);
         <String>::sse_encode(self.side_label, serializer);
+        <String>::sse_encode(self.licence, serializer);
+        <bool>::sse_encode(self.needs_credit, serializer);
+        <bool>::sse_encode(self.commercial_use, serializer);
+        <String>::sse_encode(self.author, serializer);
+        <String>::sse_encode(self.origin, serializer);
+        <String>::sse_encode(self.source, serializer);
+        <String>::sse_encode(self.attribution, serializer);
     }
 }
 

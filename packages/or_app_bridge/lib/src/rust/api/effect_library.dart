@@ -130,12 +130,14 @@ Future<TransitionPresetSaveView> saveTransitionPreset({
   required String clipId,
   required String name,
   required bool outgoing,
+  required PresetTermsInput terms,
 }) => RustLib.instance.api.crateApiEffectLibrarySaveTransitionPreset(
   handle: handle,
   trackId: trackId,
   clipId: clipId,
   name: name,
   outgoing: outgoing,
+  terms: terms,
 );
 
 /// Removes a saved transition.
@@ -576,6 +578,18 @@ class TransitionPresetView {
   /// The side's word, for a list that has no chip to draw.
   final String sideLabel;
 
+  /// The licence this cut came under, as its own author names it; empty when
+  /// nobody stated one.
+  final String licence;
+  final bool needsCredit;
+  final bool commercialUse;
+  final String author;
+  final String origin;
+  final String source;
+
+  /// The line a credits page prints, empty when no credit is owed.
+  final String attribution;
+
   const TransitionPresetView({
     required this.name,
     required this.slug,
@@ -588,6 +602,13 @@ class TransitionPresetView {
     required this.summary,
     required this.side,
     required this.sideLabel,
+    required this.licence,
+    required this.needsCredit,
+    required this.commercialUse,
+    required this.author,
+    required this.origin,
+    required this.source,
+    required this.attribution,
   });
 
   @override
@@ -602,7 +623,14 @@ class TransitionPresetView {
       easingLabel.hashCode ^
       summary.hashCode ^
       side.hashCode ^
-      sideLabel.hashCode;
+      sideLabel.hashCode ^
+      licence.hashCode ^
+      needsCredit.hashCode ^
+      commercialUse.hashCode ^
+      author.hashCode ^
+      origin.hashCode ^
+      source.hashCode ^
+      attribution.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -619,7 +647,14 @@ class TransitionPresetView {
           easingLabel == other.easingLabel &&
           summary == other.summary &&
           side == other.side &&
-          sideLabel == other.sideLabel;
+          sideLabel == other.sideLabel &&
+          licence == other.licence &&
+          needsCredit == other.needsCredit &&
+          commercialUse == other.commercialUse &&
+          author == other.author &&
+          origin == other.origin &&
+          source == other.source &&
+          attribution == other.attribution;
 }
 
 /// A transition a caller can ask the host to write onto a clip.

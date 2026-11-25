@@ -4629,6 +4629,29 @@ void main() {
       'Burn out',
     );
     await tester.pumpAndSettle();
+    // The terms are folded away until the person says the cut is not their own.
+    expect(
+      find.byKey(const ValueKey('transition-preset-licence-field')),
+      findsNothing,
+      reason: 'nobody is asked for a licence before saying it is not theirs',
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('transition-preset-terms-toggle')),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('transition-preset-licence-field')),
+      'CC BY 4.0',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('transition-preset-author-field')),
+      'Sam Rivera',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('transition-preset-source-field')),
+      'Template Pack vol. 2',
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('transition-preset-name-save')));
     await tester.pumpAndSettle();
 
@@ -4643,6 +4666,15 @@ void main() {
       reason: 'Save out as… must save the cut at the end of the clip',
     );
     expect(saved.clipId, 'save-clip');
+    // The terms travel with the save, at the boundary a gateway receives.
+    expect(saved.licence.licence, 'CC BY 4.0');
+    expect(saved.licence.author, 'Sam Rivera');
+    expect(saved.licence.source, 'Template Pack vol. 2');
+    expect(
+      saved.licence.isEmpty,
+      isFalse,
+      reason: 'a stated licence must not read as nothing stated',
+    );
     // The store's answer comes back as a chip, so the next edit can use it.
     expect(
       find.byKey(const ValueKey('transition-saved-burn-out')),
@@ -4677,7 +4709,7 @@ void main() {
       final picker = _FakeProjectPicker()..savePath = '/tmp/transition.orproj';
       await _mount(tester, gateway: gateway, picker: picker);
       await _createProject(tester, 'Transition presets');
-      gateway.lastSession!.transitionPresets.add(
+      gateway.lastSession!.transitionPresets.addAll([
         ProjectTransitionPreset(
           name: 'Whip third',
           slug: 'whip-third',
@@ -4687,7 +4719,23 @@ void main() {
           summary: 'Whip pan for 1/3 (settling)',
           easing: ProjectTimelineTransitionEasing.settling,
         ),
-      );
+        // A cut pulled from a pack, so the picker has to say what picking it
+        // obliges the person to.
+        ProjectTransitionPreset(
+          name: 'Bought whip',
+          slug: 'bought-whip',
+          kind: 'whip_pan',
+          kindLabel: 'Whip pan',
+          duration: ProjectRationalTime(BigInt.one, 3),
+          summary: 'Whip pan for 1/3 (steady)',
+          licence: 'CC BY 4.0',
+          needsCredit: true,
+          commercialUse: true,
+          author: 'Sam Rivera',
+          source: 'Template Pack vol. 2',
+          attribution: 'Template Pack vol. 2 by Sam Rivera (CC BY 4.0)',
+        ),
+      ]);
 
       await tester.tap(
         find.byKey(const ValueKey('timeline-clip-transition-clip')),
@@ -4719,6 +4767,35 @@ void main() {
         find.byKey(const ValueKey('transition-saved-whip-third')),
       );
       await tester.pumpAndSettle();
+
+      // A cut that owes a credit is MARKED where it is picked, and a cut the
+      // person made is not: a licence nobody sees before the pick is a licence
+      // nobody honours.
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('transition-saved-bought-whip')),
+          matching: find.byIcon(Icons.copyright_outlined),
+        ),
+        findsOneWidget,
+        reason: 'a credited cut must be marked in the picker',
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('transition-saved-whip-third')),
+          matching: find.byIcon(Icons.copyright_outlined),
+        ),
+        findsNothing,
+        reason: 'a cut the person made owes nothing and must not be marked',
+      );
+      expect(
+        tester
+            .widget<ActionChip>(
+              find.byKey(const ValueKey('transition-saved-bought-whip')),
+            )
+            .tooltip,
+        contains('Template Pack vol. 2 by Sam Rivera (CC BY 4.0)'),
+        reason: 'the tooltip is where the credit line is readable',
+      );
 
       // Applying it writes the kind AND the length it was saved at: a preset that
       // wrote only a kind would come back half a second long.
@@ -16005,9 +16082,17 @@ class _FakeSession implements ProjectSessionHandle, ProjectTransitionHandle {
   /// The transitions this session says are saved, in the order it lists them.
   final List<ProjectTransitionPreset> transitionPresets = [];
 
-  /// Every save the surface asked for, so a lane can assert both the name and
-  /// which cut it meant.
-  final List<({String trackId, String clipId, String name, bool outgoing})>
+  /// Every save the surface asked for, so a lane can assert both the name, which
+  /// cut it meant AND the terms it was saved under.
+  final List<
+    ({
+      String trackId,
+      String clipId,
+      String name,
+      bool outgoing,
+      ProjectPresetLicence licence,
+    })
+  >
   savedTransitions = [];
 
   @override
@@ -16020,12 +16105,14 @@ class _FakeSession implements ProjectSessionHandle, ProjectTransitionHandle {
     required String clipId,
     required String name,
     required bool outgoing,
+    ProjectPresetLicence licence = const ProjectPresetLicence(),
   }) async {
     savedTransitions.add((
       trackId: trackId,
       clipId: clipId,
       name: name,
       outgoing: outgoing,
+      licence: licence,
     ));
     if (name.trim().isEmpty) {
       return const ProjectTransitionSave(

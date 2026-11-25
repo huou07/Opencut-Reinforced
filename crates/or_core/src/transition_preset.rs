@@ -16,7 +16,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::effect_preset::{MAX_PRESET_NAME_CHARS, MAX_PRESETS, PresetError, slugify};
+use crate::effect_preset::{
+    MAX_PRESET_NAME_CHARS, MAX_PRESETS, PresetError, PresetProvenance, slugify,
+};
 use crate::time::RationalTime;
 use crate::timeline::{TransitionEasing, TransitionKind, TransitionReference};
 
@@ -139,6 +141,20 @@ pub struct TransitionPreset {
     /// than silently applied to the wrong edge.
     #[serde(default, skip_serializing_if = "side_is_entering")]
     pub side: TransitionSide,
+    /// The terms this transition came under.
+    ///
+    /// A saved cut is not always the person's own work — a whip pan pulled from
+    /// a template pack is the ordinary case — and the obligation attaches to the
+    /// CUT, so it travels in the same file rather than in a conversation. The
+    /// shape is the effect presets' own, deliberately: two preset stores with two
+    /// provenance shapes would be two places a licence has to be taught.
+    ///
+    /// `#[serde(default)]` and omitted when blank, for the same reason as there:
+    /// a file written by this build still parses in a build that predates the
+    /// field, and a cut nobody licensed claims nothing rather than claiming a
+    /// reservation.
+    #[serde(default, skip_serializing_if = "PresetProvenance::is_blank")]
+    pub provenance: PresetProvenance,
 }
 
 const fn side_is_entering(side: &TransitionSide) -> bool {
@@ -180,7 +196,25 @@ impl TransitionPreset {
             },
             easing: reference.easing,
             side,
+            // A clip does not know where its transition came from. Inventing a
+            // licence here would be worse than the silence, exactly as it is for
+            // an effect preset captured from a clip; the caller that DOES know
+            // says so through `with_provenance`.
+            provenance: PresetProvenance::default(),
         }
+    }
+
+    /// The same preset, recording the terms it came under.
+    ///
+    /// Taken by chain rather than as another argument because almost every caller
+    /// is capturing from a clip and knows nothing about licences; a fourth
+    /// positional argument would put a `PresetProvenance::default()` at twenty
+    /// call sites, which reads as "nobody licensed this" rather than as "not
+    /// asked yet".
+    #[must_use]
+    pub fn with_provenance(mut self, provenance: PresetProvenance) -> Self {
+        self.provenance = provenance;
+        self
     }
 
     /// The reference this preset names, or why it cannot be built.
@@ -219,6 +253,9 @@ impl TransitionPreset {
         if !duration_is_sane(reference.duration) {
             return Err(PresetError::InvalidSettings);
         }
+        // The same rule the effect presets hold: nothing recorded is valid, and
+        // something recorded must name its licence.
+        self.provenance.validate()?;
         Ok(())
     }
 
@@ -379,6 +416,7 @@ mod tests {
             },
             easing: TransitionEasing::Linear,
             side: TransitionSide::Entering,
+            provenance: PresetProvenance::default(),
         }
     }
 
@@ -531,6 +569,91 @@ mod tests {
             encoded.get("side").and_then(|value| value.as_str()),
             Some("out"),
             "an outgoing preset writes the side it belongs to"
+        );
+    }
+
+    /// A saved cut remembers the terms it came under.
+    ///
+    /// A transition is the other place a licence most often comes due: a whip pan
+    /// pulled from a template pack is the ordinary case, and the pack's terms
+    /// belong to the file rather than to a conversation.
+    #[test]
+    fn a_saved_cut_remembers_the_licence_it_came_under() {
+        let (store, root) = scratch("provenance");
+        let terms = PresetProvenance {
+            licence: crate::user_asset::UserAssetLicence::from_name("CC BY 4.0"),
+            author: "Sam Rivera".to_owned(),
+            origin: "https://example.invalid/pack".to_owned(),
+            source: "Template Pack vol. 2".to_owned(),
+        };
+        let saved = TransitionPreset::from_reference(
+            "Whip third",
+            TransitionSide::Leaving,
+            reference(TransitionKind::WhipPan, 1, 3),
+        )
+        .with_provenance(terms.clone());
+        saved.validate().expect("a stated licence is valid");
+        let file = store.save(&saved).expect("saved");
+        let read = store.get("Whip third").expect("read back");
+        assert_eq!(read.provenance.licence.name, "CC BY 4.0");
+        assert_eq!(read.provenance.author, "Sam Rivera");
+        assert_eq!(read.provenance.source, "Template Pack vol. 2");
+        assert_eq!(
+            read.provenance.attribution_line().as_deref(),
+            Some("Template Pack vol. 2 by Sam Rivera (CC BY 4.0)")
+        );
+        // The side survived beside it, since both are facts about the same file.
+        assert_eq!(read.side, TransitionSide::Leaving);
+        // And it is a real file on disk, not a field the store dropped.
+        let text = std::fs::read_to_string(&file).expect("the file exists");
+        assert!(
+            text.contains("CC BY 4.0"),
+            "the licence must reach the file: {text}"
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// A cut nobody licensed claims nothing rather than claiming a reservation.
+    #[test]
+    fn a_cut_with_no_terms_writes_no_provenance_key() {
+        let entering = TransitionPreset::from_reference(
+            "Plain cut",
+            TransitionSide::Entering,
+            reference(TransitionKind::CrossDissolve, 1, 2),
+        );
+        let encoded = serde_json::to_value(&entering).expect("serialisable");
+        assert!(
+            encoded.get("provenance").is_none(),
+            "a cut nobody licensed writes no provenance key: {encoded}"
+        );
+        assert!(entering.provenance.attribution_line().is_none());
+
+        // A file from a build that predates the field parses and owes nothing.
+        let text = r#"{
+            "schema": "or.transition-preset/1",
+            "name": "Old cut",
+            "version": 1,
+            "kind": "whip_pan",
+            "duration": { "numerator": 1, "denominator": 3 }
+        }"#;
+        let decoded: TransitionPreset = serde_json::from_str(text).expect("an old file parses");
+        assert_eq!(decoded.provenance, PresetProvenance::default());
+        assert!(decoded.provenance.attribution_line().is_none());
+    }
+
+    /// A provenance that names an author but no licence is refused.
+    #[test]
+    fn a_cut_beside_a_licence_it_cannot_name_is_refused() {
+        let mut saved = TransitionPreset::from_reference(
+            "Their cut",
+            TransitionSide::Entering,
+            reference(TransitionKind::WhipPan, 1, 3),
+        );
+        saved.provenance.author = "Sam Rivera".to_owned();
+        assert_eq!(saved.validate(), Err(PresetError::InvalidProvenance));
+        assert_eq!(
+            PresetError::InvalidProvenance.code(),
+            "PRESET_INVALID_PROVENANCE"
         );
     }
 

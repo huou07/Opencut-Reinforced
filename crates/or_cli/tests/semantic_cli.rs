@@ -5780,6 +5780,184 @@ fn a_saved_look_records_the_licence_it_came_under() {
     let _ = &output;
 }
 
+/// A saved cut records the licence it came under, in the file and in the words.
+///
+/// A transition is where the other half of a licence obligation lands: a whip pan
+/// pulled from a template pack has terms, and they belong to the file rather than
+/// to a conversation. The lane drives the verb rather than the store, because the
+/// flags are the part a person can use.
+#[test]
+fn a_saved_cut_records_the_licence_it_came_under() {
+    let directory = TestDirectory::new();
+    let project_path = directory.project_path();
+    create_project(&project_path, "Transition licence");
+    let presets = directory.0.join("presets");
+
+    let srt_path = directory.0.join("one.srt");
+    fs::write(
+        &srt_path,
+        "1\n00:00:00,000 --> 00:00:06,000\nA caption behind a cut.\n\n",
+    )
+    .unwrap();
+    let (imported, _) = json_success(path_args(
+        &["timeline", "import-captions"],
+        "--project",
+        &project_path,
+        &["--file", srt_path.to_str().unwrap(), "--json"],
+    ));
+    let track = imported["track_id"].as_str().unwrap().to_owned();
+    let (listed, _) = json_success(path_args(
+        &["timeline", "clips"],
+        "--project",
+        &project_path,
+        &["--track", &track, "--json"],
+    ));
+    let clip_id = listed["timeline_clip_page_v2"]["items"][0]["clip_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    json_success(path_args(
+        &["timeline", "set-clip-visual"],
+        "--project",
+        &project_path,
+        &[
+            "--clip",
+            &clip_id,
+            "--transition-in",
+            "whip_pan:1/3:linear",
+            "--json",
+        ],
+    ));
+
+    // A cut the person bought.
+    let (saved, _) = json_success_with_env(
+        path_args(
+            &["effects", "transitions", "save"],
+            "--project",
+            &project_path,
+            &[
+                "--track",
+                &track,
+                "--from-clip",
+                &clip_id,
+                "--name",
+                "Bought whip",
+                "--licence",
+                "CC BY 4.0",
+                "--author",
+                "Sam Rivera",
+                "--source",
+                "Template Pack vol. 2",
+                "--json",
+            ],
+        ),
+        "OR_PRESET_ROOT",
+        &presets,
+    );
+    assert_eq!(saved["licence"], "CC BY 4.0");
+    assert_eq!(saved["needs_credit"], true);
+    assert_eq!(saved["commercial_use"], true);
+    assert_eq!(saved["author"], "Sam Rivera");
+    assert_eq!(saved["source"], "Template Pack vol. 2");
+    assert_eq!(
+        saved["attribution"], "Template Pack vol. 2 by Sam Rivera (CC BY 4.0)",
+        "the credit line a shipping check prints"
+    );
+
+    // The listing carries it too, since that is what a picker reads.
+    let (all, _) = json_success_with_env(
+        words(&["effects", "transitions", "list", "--json"]),
+        "OR_PRESET_ROOT",
+        &presets,
+    );
+    assert_eq!(all["transitions"][0]["licence"], "CC BY 4.0");
+
+    // A cut the person made writes no licence and claims none, which is not the
+    // same as claiming a restriction.
+    let (plain, _) = json_success_with_env(
+        path_args(
+            &["effects", "transitions", "save"],
+            "--project",
+            &project_path,
+            &[
+                "--track",
+                &track,
+                "--from-clip",
+                &clip_id,
+                "--name",
+                "House whip",
+                "--json",
+            ],
+        ),
+        "OR_PRESET_ROOT",
+        &presets,
+    );
+    assert_eq!(plain["licence"], "");
+    assert_eq!(plain["needs_credit"], false);
+    assert_eq!(
+        plain["attribution"],
+        serde_json::Value::Null,
+        "no credit is owed, so no line is offered"
+    );
+
+    // And the sentence a person reads names the credit only where one is owed.
+    // The sentence is a different code path from the JSON, so it is driven
+    // separately: a verb that answered only the machine must not pass for one that
+    // answers a person.
+    let credited = Command::new(env!("CARGO_BIN_EXE_or"))
+        .env("OR_PRESET_ROOT", &presets)
+        .args(path_args(
+            &["effects", "transitions", "save"],
+            "--project",
+            &project_path,
+            &[
+                "--track",
+                &track,
+                "--from-clip",
+                &clip_id,
+                "--name",
+                "Bought whip 2",
+                "--licence",
+                "CC BY-SA 4.0",
+                "--author",
+                "Sam Rivera",
+                "--source",
+                "Template Pack vol. 2",
+            ],
+        ))
+        .output()
+        .expect("run or executable");
+    assert!(credited.status.success());
+    let said = String::from_utf8_lossy(&credited.stdout).into_owned();
+    assert!(
+        said.contains("Credit owed: Template Pack vol. 2 by Sam Rivera (CC BY-SA 4.0)"),
+        "the verb must name the credit it owes: {said}"
+    );
+    let bare = Command::new(env!("CARGO_BIN_EXE_or"))
+        .env("OR_PRESET_ROOT", &presets)
+        .args(path_args(
+            &["effects", "transitions", "save"],
+            "--project",
+            &project_path,
+            &[
+                "--track",
+                &track,
+                "--from-clip",
+                &clip_id,
+                "--name",
+                "House whip 2",
+            ],
+        ))
+        .output()
+        .expect("run or executable");
+    assert!(bare.status.success());
+    let said = String::from_utf8_lossy(&bare.stdout).into_owned();
+    assert!(
+        !said.contains("Credit owed"),
+        "a cut nobody licensed owes nothing and must not claim otherwise: {said}"
+    );
+}
+
 /// A transition preset is saved from a real clip's cut and comes back with its
 /// kind and its exact duration.
 ///

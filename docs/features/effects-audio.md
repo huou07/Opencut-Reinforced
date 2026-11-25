@@ -308,9 +308,20 @@ signal people reliably read. `or effects presets save --licence CC BY 4.0
 nothing extra, because saying a credit is owed when it is not is its own wrong
 answer.
 
-**Not claimed:** a transition preset still carries no licence. Nothing REFUSES a
-save that states no terms, because most looks are the person's own and a refusal
-would make the ordinary case an obstacle.
+**A saved cut too.** A transition pulled from a template pack is the other place a
+licence most often comes due, and it is the same obligation, so a saved cut records
+the same four facts in the same shape, through the same vocabulary. "Save in as…"
+and "Save out as…" ask behind the same folded control; `or effects transitions save
+--licence …` records the same facts; the listing prints `Credit owed: …` under a
+row that owes one and nothing under a row that does not; and a credited chip in the
+inspector carries the `copyright_outlined` glyph with the line in its tooltip, beside
+the edge word that already tells incoming from outgoing.
+
+**Not claimed:** nothing REFUSES a save that states no terms, because most looks
+and most cuts are the person's own and a refusal would make the ordinary case an
+obstacle. The licence table recognises the names this project's catalogue ships
+under and treats everything else as closed; it does not read a licence deed and it
+does not check that a typed name is real.
 
 ## Agent surface
 

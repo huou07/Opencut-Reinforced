@@ -2903,6 +2903,13 @@ class _RustProjectSession
             summary: preset.summary,
             easing: RustProjectGateway._projectTransitionEasing(preset.easing),
             side: ProjectTransitionSide.fromWireName(preset.side),
+            licence: preset.licence,
+            needsCredit: preset.needsCredit,
+            commercialUse: preset.commercialUse,
+            author: preset.author,
+            origin: preset.origin,
+            source: preset.source,
+            attribution: preset.attribution,
           ),
         )
         .toList(growable: false);
@@ -2914,6 +2921,7 @@ class _RustProjectSession
     required String clipId,
     required String name,
     required bool outgoing,
+    ProjectPresetLicence licence = const ProjectPresetLicence(),
   }) async {
     final result = await rust.saveTransitionPreset(
       handle: host,
@@ -2921,6 +2929,12 @@ class _RustProjectSession
       clipId: clipId,
       name: name,
       outgoing: outgoing,
+      terms: rust.PresetTermsInput(
+        licence: licence.licence,
+        author: licence.author,
+        origin: licence.origin,
+        source: licence.source,
+      ),
     );
     return ProjectTransitionSave(
       ok: result.ok,

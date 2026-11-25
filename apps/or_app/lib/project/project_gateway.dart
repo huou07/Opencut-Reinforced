@@ -348,6 +348,13 @@ class ProjectTransitionPreset {
     required this.summary,
     this.easing = ProjectTimelineTransitionEasing.steady,
     this.side = ProjectTransitionSide.incoming,
+    this.licence = '',
+    this.needsCredit = false,
+    this.commercialUse = false,
+    this.author = '',
+    this.origin = '',
+    this.source = '',
+    this.attribution = '',
   });
 
   final String name;
@@ -379,6 +386,27 @@ class ProjectTransitionPreset {
   /// happens to write, which is how an outgoing join came back on the incoming
   /// cut.
   final ProjectTransitionSide side;
+
+  /// The licence this cut came under, as its own author names it.
+  ///
+  /// A transition is where the other half of a licence obligation lands: a whip
+  /// pan pulled from a template pack has terms, and they belong to the file.
+  final String licence;
+
+  /// Whether shipping a video that used this cut requires a credit.
+  final bool needsCredit;
+
+  /// Whether the terms allow a paid video.
+  final bool commercialUse;
+
+  final String author;
+  final String origin;
+
+  /// What the cut was built from, in the words the person would use.
+  final String source;
+
+  /// The line a credits page prints, empty when no credit is owed.
+  final String attribution;
 }
 
 /// Which edge of a clip a saved transition belongs to.
@@ -435,6 +463,7 @@ abstract interface class ProjectTransitionHandle {
     required String clipId,
     required String name,
     required bool outgoing,
+    ProjectPresetLicence licence = const ProjectPresetLicence(),
   });
 
   /// Removes a saved transition, answering whether a file went away.

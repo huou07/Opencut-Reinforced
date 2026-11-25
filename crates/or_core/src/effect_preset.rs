@@ -199,7 +199,7 @@ impl PresetProvenance {
     /// a look the person made carries no provenance object rather than one holding
     /// "All rights reserved", because a stored default is a claim that somebody
     /// reserved rights and "nobody said" is not that claim.
-    fn is_blank(&self) -> bool {
+    pub(crate) fn is_blank(&self) -> bool {
         self.licence.name.trim().is_empty()
             && self.author.is_empty()
             && self.origin.is_empty()
@@ -211,7 +211,7 @@ impl PresetProvenance {
     /// A licence whose name is blank is refused rather than defaulted: storing
     /// "no licence stated" as "All rights reserved" would turn a preset nobody
     /// licensed into one that forbids use, which is a different claim.
-    fn validate(&self) -> Result<(), PresetError> {
+    pub(crate) fn validate(&self) -> Result<(), PresetError> {
         // Nothing recorded is a valid state: it is what every preset saved before
         // this existed holds, and what a look the person made themselves keeps.
         if self.is_blank() {

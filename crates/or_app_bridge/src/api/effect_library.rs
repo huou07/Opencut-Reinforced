@@ -803,6 +803,16 @@ pub struct TransitionPresetView {
     pub side: String,
     /// The side's word, for a list that has no chip to draw.
     pub side_label: String,
+    /// The licence this cut came under, as its own author names it; empty when
+    /// nobody stated one.
+    pub licence: String,
+    pub needs_credit: bool,
+    pub commercial_use: bool,
+    pub author: String,
+    pub origin: String,
+    pub source: String,
+    /// The line a credits page prints, empty when no credit is owed.
+    pub attribution: String,
 }
 
 /// Every saved transition, sorted by name.
@@ -842,6 +852,13 @@ fn transition_preset_view(preset: &or_core::TransitionPreset) -> Option<Transiti
         ),
         side: preset.side.wire_name().to_owned(),
         side_label: preset.side.label().to_owned(),
+        licence: preset.provenance.licence.name.clone(),
+        needs_credit: preset.provenance.needs_credit(),
+        commercial_use: preset.provenance.licence.allows_commercial_use,
+        author: preset.provenance.author.clone(),
+        origin: preset.provenance.origin.clone(),
+        source: preset.provenance.source.clone(),
+        attribution: preset.provenance.attribution_line().unwrap_or_default(),
     })
 }
 
@@ -866,6 +883,7 @@ pub fn save_transition_preset(
     clip_id: String,
     name: String,
     outgoing: bool,
+    terms: PresetTermsInput,
 ) -> TransitionPresetSaveView {
     let track = TrackId::from_str(&track_id);
     let clip = ClipId::from_str(&clip_id);
@@ -906,7 +924,13 @@ pub fn save_transition_preset(
         &name,
         or_core::TransitionSide::from_outgoing(outgoing),
         reference,
-    );
+    )
+    .with_provenance(or_core::PresetProvenance {
+        licence: or_core::UserAssetLicence::from_name(&terms.licence),
+        author: terms.author,
+        origin: terms.origin,
+        source: terms.source,
+    });
     match or_core::TransitionPresetStore::default().save(&preset) {
         Ok(file) => TransitionPresetSaveView {
             ok: true,
@@ -1132,6 +1156,56 @@ mod preset_tests {
         std::fs::remove_dir_all(directory).ok();
     }
 
+    /// A saved cut lists the terms it came under, on the same rule as a look.
+    #[test]
+    fn a_saved_cut_lists_the_licence_it_was_saved_with() {
+        let terms = or_core::PresetProvenance {
+            licence: or_core::UserAssetLicence::from_name("CC BY 4.0"),
+            author: "Sam Rivera".to_owned(),
+            origin: "https://example.invalid/pack".to_owned(),
+            source: "Template Pack vol. 2".to_owned(),
+        };
+        let saved = or_core::TransitionPreset::from_reference(
+            "Licensed whip",
+            or_core::TransitionSide::Entering,
+            or_core::TransitionReference {
+                kind: or_core::TransitionKind::WhipPan,
+                duration: or_core::RationalTime::new(1, 3).unwrap(),
+                easing: or_core::TransitionEasing::Linear,
+            },
+        )
+        .with_provenance(terms);
+        let view = transition_preset_view(&saved).expect("a view");
+        assert_eq!(view.licence, "CC BY 4.0");
+        assert!(view.needs_credit);
+        assert!(view.commercial_use);
+        assert_eq!(view.author, "Sam Rivera");
+        assert_eq!(view.source, "Template Pack vol. 2");
+        assert_eq!(
+            view.attribution, "Template Pack vol. 2 by Sam Rivera (CC BY 4.0)",
+            "the line a credits page prints names the pack, its author and the licence"
+        );
+
+        // And a cut nobody licensed answers nothing rather than a reservation.
+        let plain = or_core::TransitionPreset::from_reference(
+            "Plain cut",
+            or_core::TransitionSide::Entering,
+            or_core::TransitionReference {
+                kind: or_core::TransitionKind::CrossDissolve,
+                duration: or_core::RationalTime::new(1, 2).unwrap(),
+                easing: or_core::TransitionEasing::Linear,
+            },
+        );
+        let plain = transition_preset_view(&plain).expect("a view");
+        assert!(plain.licence.is_empty());
+        assert!(!plain.needs_credit);
+        assert!(
+            plain.attribution.is_empty(),
+            "no credit is owed, so no line is offered: {}",
+            plain.attribution
+        );
+    }
+
     /// A preset captured from the outgoing cut is listed as outgoing.
     ///
     /// This is the whole defect the side fixes: the store took `outgoing` when
@@ -1192,6 +1266,7 @@ mod preset_tests {
             },
             easing: or_core::TransitionEasing::Linear,
             side: or_core::TransitionSide::Entering,
+            provenance: or_core::PresetProvenance::default(),
         };
         assert!(
             transition_preset_view(&unknown).is_none(),

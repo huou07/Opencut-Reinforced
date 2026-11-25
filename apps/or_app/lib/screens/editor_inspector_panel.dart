@@ -449,16 +449,17 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     final trackId = widget.trackId;
     final clipId = widget.clipId;
     if (capability == null || trackId == null || clipId == null) return;
-    final name = await showDialog<String>(
+    final draft = await showDialog<_TransitionDraft>(
       context: context,
       builder: (context) => const _TransitionNameDialog(),
     );
-    if (name == null || !mounted) return;
+    if (draft == null || !mounted) return;
     final result = await capability.saveTransitionPreset(
       trackId: trackId,
       clipId: clipId,
-      name: name,
+      name: draft.name,
       outgoing: outgoing,
+      licence: draft.licence,
     );
     if (!mounted) return;
     setState(() => _transitionPresetError = result.ok ? null : result.message);
@@ -753,7 +754,19 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                         ),
                       ],
                     ),
-                    tooltip: preset.summary,
+                    // A credited cut says so where a person picks it. A
+                    // licence nobody sees before the pick is a licence nobody
+                    // honours, and a colour alone is not a signal people read.
+                    avatar: preset.needsCredit
+                        ? const Icon(
+                            Icons.copyright_outlined,
+                            size: 12,
+                            color: OrColors.warning,
+                          )
+                        : null,
+                    tooltip: preset.needsCredit
+                        ? '${preset.summary}\nCredit: ${preset.attribution}'
+                        : preset.summary,
                     visualDensity: VisualDensity.compact,
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     backgroundColor: OrColors.backgroundRaised,
@@ -5275,6 +5288,19 @@ class _WheelPainter extends CustomPainter {
 /// different things and the sentence that explains one would be wrong about the
 /// other: a saved transition keeps a kind and an exact length, and nothing about
 /// the clip it came from.
+/// What a transition save asks for: the name, and the terms the cut came under.
+///
+/// A transition pulled from a template pack carries a licence exactly as a bought
+/// LUT does, so the same question is asked in the same shape — and, as there, the
+/// fields start empty rather than prefilled with a reservation the person never
+/// chose.
+class _TransitionDraft {
+  const _TransitionDraft({required this.name, required this.licence});
+
+  final String name;
+  final ProjectPresetLicence licence;
+}
+
 class _TransitionNameDialog extends StatefulWidget {
   const _TransitionNameDialog();
 
@@ -5284,12 +5310,28 @@ class _TransitionNameDialog extends StatefulWidget {
 
 class _TransitionNameDialogState extends State<_TransitionNameDialog> {
   final TextEditingController _controller = TextEditingController();
+  final TextEditingController _licence = TextEditingController();
+  final TextEditingController _author = TextEditingController();
+  final TextEditingController _source = TextEditingController();
+  bool _showTerms = false;
 
   @override
   void dispose() {
     _controller.dispose();
+    _licence.dispose();
+    _author.dispose();
+    _source.dispose();
     super.dispose();
   }
+
+  _TransitionDraft _draft() => _TransitionDraft(
+    name: _controller.text.trim(),
+    licence: ProjectPresetLicence(
+      licence: _licence.text.trim(),
+      author: _author.text.trim(),
+      source: _source.text.trim(),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -5297,29 +5339,74 @@ class _TransitionNameDialogState extends State<_TransitionNameDialog> {
     return AlertDialog(
       key: const ValueKey('transition-preset-name'),
       title: const Text('Save this transition'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'A saved transition keeps its kind and its exact length. It does not keep which clip it came from, so applying it to another cut gives that cut the same transition.',
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            key: const ValueKey('transition-preset-name-field'),
-            controller: _controller,
-            autofocus: true,
-            onChanged: (_) => setState(() {}),
-            onSubmitted: (text) {
-              final trimmed = text.trim();
-              if (trimmed.isNotEmpty) Navigator.of(context).pop(trimmed);
-            },
-            decoration: const InputDecoration(
-              labelText: 'Name',
-              hintText: 'Whip third',
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'A saved transition keeps its kind and its exact length. It does not keep which clip it came from, so applying it to another cut gives that cut the same transition.',
             ),
-          ),
-        ],
+            const SizedBox(height: 12),
+            TextField(
+              key: const ValueKey('transition-preset-name-field'),
+              controller: _controller,
+              autofocus: true,
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (text) {
+                final trimmed = text.trim();
+                if (trimmed.isNotEmpty) Navigator.of(context).pop(_draft());
+              },
+              decoration: const InputDecoration(
+                labelText: 'Name',
+                hintText: 'Whip third',
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextButton.icon(
+              key: const ValueKey('transition-preset-terms-toggle'),
+              onPressed: () => setState(() => _showTerms = !_showTerms),
+              icon: Icon(
+                _showTerms ? Icons.expand_less : Icons.expand_more,
+                size: 14,
+              ),
+              label: Text(
+                _showTerms
+                    ? 'Hide where it came from'
+                    : 'Where did it come from?',
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
+            if (_showTerms) ...[
+              TextField(
+                key: const ValueKey('transition-preset-licence-field'),
+                controller: _licence,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  labelText: 'Licence',
+                  hintText: 'CC BY 4.0',
+                  helperText: 'Leave empty when it is your own cut. A licence you type here is what a shipped video honours.',
+                ),
+              ),
+              TextField(
+                key: const ValueKey('transition-preset-author-field'),
+                controller: _author,
+                decoration: const InputDecoration(
+                  labelText: 'Author',
+                  hintText: 'Sam Rivera',
+                ),
+              ),
+              TextField(
+                key: const ValueKey('transition-preset-source-field'),
+                controller: _source,
+                decoration: const InputDecoration(
+                  labelText: 'Taken from',
+                  hintText: 'Template Pack vol. 2',
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
       actions: [
         TextButton(
@@ -5331,7 +5418,7 @@ class _TransitionNameDialogState extends State<_TransitionNameDialog> {
           key: const ValueKey('transition-preset-name-save'),
           onPressed: value.isEmpty
               ? null
-              : () => Navigator.of(context).pop(value),
+              : () => Navigator.of(context).pop(_draft()),
           child: const Text('Save'),
         ),
       ],
