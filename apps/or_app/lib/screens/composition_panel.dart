@@ -75,8 +75,9 @@ class CompositionPanel extends StatelessWidget {
               // used a render link has no reason to guess what "stale" means about a
               // clip they can see playing correctly.
               const Text(
-                'These clips came from code or a scene. Their source changed after '
-                'they were rendered, so the clip shows an older result.',
+                'These clips came from code or a scene. Something they were rendered '
+                'from has changed, or the clip they went into is gone, so the timeline '
+                'is not showing what the source says.',
                 key: ValueKey('composition-explain'),
                 style: TextStyle(
                   color: OrColors.textSecondary,
@@ -106,11 +107,20 @@ class _CompositionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // A missing source and a changed source are different problems: one wants the file
-    // found, the other wants a re-render. The colour says which without a sentence.
-    final colour = composition.state == 'missing'
-        ? OrColors.danger
-        : OrColors.warning;
+    // Three different problems with three different answers, and the colour says which
+    // without a sentence. A missing source wants the file found; a changed source wants a
+    // re-render; a DETACHED render wants its clip put back, and a re-render is the wrong
+    // move because there is nothing left in the project for the result to go into.
+    final colour = switch (composition.state) {
+      'missing' => OrColors.danger,
+      'detached' => OrColors.ai,
+      _ => OrColors.warning,
+    };
+    final glyph = switch (composition.state) {
+      'missing' => Icons.help_outline,
+      'detached' => Icons.link_off,
+      _ => Icons.update,
+    };
     return Padding(
       padding: const EdgeInsets.only(bottom: OrSpacing.x2),
       child: InkWell(
@@ -121,13 +131,7 @@ class _CompositionRow extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(
-                  composition.state == 'missing'
-                      ? Icons.help_outline
-                      : Icons.update,
-                  size: 12,
-                  color: colour,
-                ),
+                Icon(glyph, size: 12, color: colour),
                 const SizedBox(width: OrSpacing.x1),
                 Expanded(
                   child: Text(

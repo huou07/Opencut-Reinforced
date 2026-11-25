@@ -167,6 +167,15 @@ exported — with no executable payload and no model call.
 - **AC9** A re-render does not replace an existing canonical media item.
 - **AC10** `or motion materialize` without a live app fails with the reason.
 
+- **AC11** A render whose media item was deleted MUST read as DETACHED, separately from
+  STALE and MISSING, and MUST name the media a person has to put back. A project that
+  holds the media MUST still read the render by its source alone, and a caller that cannot
+  read the project MUST claim nothing about the media — not "detached" and not "current",
+  but the answer its source alone supports. `or composition record` MUST refuse an id the
+  project does not hold, naming the mistake. The editor MUST draw a detached render beside
+  the stale ones with its own glyph and its own sentence, because a clip that left the
+  project is invisible on the timeline and would otherwise be invisible here too.
+
 - **R21** A scene audit MUST check the WHOLE animation rather than a sampled instant:
   `or motion audit --file PATH [--samples N]` walks the duration and reports each
   (node, kind) finding ONCE with the first sample it appeared at, because "the title
@@ -190,13 +199,25 @@ exported — with no executable payload and no model call.
   rather than in it, so a project opens in a build that predates it; a missing ledger is
   empty and a broken one is refused, never replaced. Recording the same MEDIA ITEM twice
   MUST leave one row — keyed on the media item, not on the digest-derived id, because a
-  refresh is exactly the case where the id changes. The link REPORTS; it does not
-  re-render, re-import or claim the timeline is showing the new bytes.
+  refresh is exactly the case where the id changes. The link MUST also answer whether the
+  MEDIA ITEM it rendered into is still in the project: a clip can be deleted while the row
+  stays, and a build that reported the render current would be telling a person that a
+  clip they can no longer see is up to date. That state MUST be its own — DETACHED, apart
+  from STALE — because the two ask for different actions and a re-render is the wrong one
+  here: the source is fine and there is nowhere for a fresh render to go. A caller that
+  cannot read the project MUST NOT claim any clip is detached, because "the clip is gone"
+  and "I could not look" need different answers, and a record naming media the project
+  does not hold MUST be refused at the write rather than reported at every read after it.
+  The link REPORTS; it does not re-render, re-import or claim the timeline is showing the
+  new bytes.
 - **R20** The link's answer MUST reach a person WITHOUT a terminal. The editor MUST draw
   every render whose source has moved on, naming the source and separating STALE from
   MISSING in something other than colour alone (a glyph and a sentence), and MUST show
   nothing when every render is current — a panel that always reports "fine" stops being
-  read, and is not read on the day it matters. The state MUST be computed when the list
+  read, and is not read on the day it matters. A DETACHED render MUST be drawn with them,
+  with its own glyph and its own sentence, because it is exactly the case the panel exists
+  for: a clip that produced bytes and then left the project is invisible on the timeline
+  and would otherwise be invisible here too. The state MUST be computed when the list
   is read, not cached in the ledger, because the only moment it matters is the moment
   after somebody edited the source. A project with no ledger MUST report no renders
   rather than an error, and a ledger that exists but will not parse MUST be refused
@@ -220,6 +241,7 @@ exported — with no executable payload and no model call.
 | R19 | `crates/or_core/src/composition_link.rs` (ten lanes: the digest moves with the bytes and with EACH parameter, stale and missing stay apart, a re-record keeps ONE row, a round trip, a hand-edited ledger is refused, a climbing path is refused, a duration comes from its own clock, a source inside the project is stored relative, a malformed link is refused at the door), `crates/or_cli/tests/commands.rs::a_composition_link_reports_a_stale_source_and_a_refresh_keeps_one_row`. **Proven red three ways**: a digest ignoring the render parameters, a staleness test forced to `Current` (`left: Current right: Stale`), and replace-by-id (`composition_count` 1 -> 2) — the last one is why the lane goes through the VERB | unit, cli |
 | R21 | `crates/or_cli/tests/commands.rs::a_motion_audit_sweeps_the_animation_and_names_when_a_defect_starts` — a fixture clean at `0/1` that leaves the frame by `1/4 s`; asserts the onset is named, the grid is finer than whole seconds, and one row per (node, kind). **Proven red twice**: a grid collapsed to the duration's ends (`the sweep must find the title leaving the frame`) and dedupe removed (`left: 10 right: 1`), and the glyph report suppressed (`a character no face can draw must be reported`) | cli |
 | R20 | `crates/or_app_bridge/src/api/project.rs::composition_view_tests` (five lanes: no ledger is empty, a broken one is refused, a row carries the CURRENT state, editing the source turns it stale with the ledger untouched, a deleted source is missing WITH a reason), `apps/or_app/test/composition_panel_test.dart` (seven lanes: current draws nothing, stale is named, missing is not stale — by glyph as well as word, only the rows that need attention are listed, Refresh absent without a session, Refresh re-asks, a long source name does not overflow). **Proven red twice**: `unwrap_or_else(|_| CompositionLedger::empty())` (`a broken ledger must not read as empty: []`) and `state: "current"` hardcoded (`left: "current" right: "missing"`). A colour-only mutant SURVIVED, and is recorded as decoration rather than signal — the glyph and the sentence carry it | unit, widget |
+| AC11 | `crates/or_core/src/composition_link.rs::{a_render_whose_clip_is_gone_is_detached_rather_than_stale, the_whole_ledger_answers_the_way_one_link_does}` (four cases each: media present, media gone, source ALSO gone so detached wins, and a caller that cannot look so nothing is claimed), `crates/or_app_bridge/src/api/project.rs::composition_view_tests::{a_render_whose_clip_left_the_project_says_so_and_the_others_do_not, a_bridge_that_cannot_look_does_not_claim_a_clip_is_missing, the_bridge_method_asks_the_project_about_its_media}`, `crates/or_cli/tests/commands.rs::a_composition_link_follows_the_media_it_rendered_into` (both halves through the VERB: an id the project lacks is refused at the write with `holds no media item`, and a link whose media is removed reads `detached` from `list` AND from `status`), `apps/or_app/test/composition_panel_test.dart::{a render whose clip is gone is not reported as a changed source, a detached render is counted with the ones that need attention}`. **Proven red five ways**: the media check `if false` (`left: Current / right: Detached`), the lookup treating `None` as an empty set (`left: Detached / right: Missing`, i.e. a build that could not look claiming every clip was gone), `list_compositions` passing `None` — which left the two helper lanes GREEN and is why `the_bridge_method_asks_the_project_about_its_media` exists — the CLI `list` path dropping the media set, and the CLI `status` path doing the same. The panel's COLOUR change survived on its own, which is why the glyph and the sentence are what the lanes assert | unit, cli, widget |
 
 Recorded test gaps: no per-version golden-frame comparison is automated beyond
 parse-and-validate; byte-identity across thread counts is asserted by the raster

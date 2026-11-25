@@ -1,6 +1,6 @@
 # Feature — MotionScene (Deterministic Code-to-Video)
 
-Last reviewed: 2026-11-05
+Last reviewed: 2026-11-25
 
 Scope: turning source code into a short, deterministic illustration that can be
 previewed, materialised, inserted into an ordinary timeline and exported.
@@ -146,6 +146,40 @@ gallery: the library, not the bundle, is where user content lives. A template
 that wanted a composition used to be text overlays only; a starter is the
 materialised scene that fills that gap without a second asset pipeline.
 
+## A render that remembers what it went into
+
+Not an image — a link. A materialised render is an ordinary media item on the
+timeline, and `compositions.json` beside the project keeps one row per render:
+the source, its kind, the media item it went into, the output file, the render
+parameters and a digest over both. The state is computed on every read, never
+cached, because the only moment it matters is the moment after somebody edited
+the source.
+
+Four answers, and they are four because they ask for four different actions:
+
+| State | Means | What to do |
+|---|---|---|
+| `current` | the source still hashes to what was rendered | nothing |
+| `stale` | the source moved on | render again |
+| `missing` | the source cannot be read | find the file, or re-record |
+| `detached` | the render is fine, the clip it went into is gone | put the clip back, or remove the row |
+
+`detached` is deliberately not a flavour of `stale`: re-rendering a detached
+link would produce a fresh file with nowhere to land, because the media item the
+project was told about no longer exists. Detached wins over stale — a person
+whose clip is gone can see that before they fix the source.
+
+A caller that cannot read the project claims nothing about the media, so a
+build without the project says whatever the source alone supports rather than
+reporting every row as detached. The write side is where this is enforced:
+`or composition record` refuses an id the project does not hold rather than
+writing a row that could never read as current.
+
+The editor draws detached rows beside the stale ones — in the Levels panel with
+the other renders that need attention, with their own glyph (`link_off`) and
+their own sentence, because a colour change alone is not a signal somebody
+reliably reads.
+
 ## Bounds
 
 Code and its highlight theme are untrusted input: bound the parser, never execute
@@ -168,6 +202,7 @@ timeline has no scene clip type: that remains the deferred part.
 ## Where
 
 - `crates/or_app_bridge/src/api/motion.rs` — bridge surface
+- `crates/or_core/src/composition_link.rs` — the ledger of what produced each render, and the four states it answers
 - `crates/or_render/` — evaluation into the render spine
 - `apps/or_app/lib/` — Motion panel and insertion flow
 - ADR: [docs/adr/0007-declarative-motion-scenes-and-procedural-isolation.md](../adr/0007-declarative-motion-scenes-and-procedural-isolation.md),

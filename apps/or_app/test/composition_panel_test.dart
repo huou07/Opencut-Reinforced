@@ -89,6 +89,57 @@ void main() {
     expect(find.byIcon(Icons.update), findsNothing);
   });
 
+  testWidgets(
+    'a render whose clip is gone is not reported as a changed source',
+    (tester) async {
+      await tester.pumpWidget(
+        _host(
+          CompositionPanel(
+            compositions: [_link(state: 'detached', detail: 'media-1 is gone')],
+            onRefresh: () {},
+          ),
+        ),
+      );
+      // A detached render and a stale one ask for different actions, and re-rendering a
+      // detached link is the wrong one: the source is fine and the result would land
+      // nowhere. One word for both sends the person to re-render a scene that needs no
+      // re-rendering.
+      expect(find.textContaining('Detached'), findsOneWidget);
+      expect(find.textContaining('Stale'), findsNothing);
+      expect(find.byIcon(Icons.link_off), findsOneWidget);
+      expect(find.byIcon(Icons.update), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a detached render is counted with the ones that need attention',
+    (tester) async {
+      await tester.pumpWidget(
+        _host(
+          CompositionPanel(
+            compositions: [
+              _link(id: 'link-ok', state: 'current'),
+              _link(id: 'link-off', state: 'detached'),
+            ],
+            onRefresh: () {},
+          ),
+        ),
+      );
+      expect(find.byKey(const ValueKey('composition-link-ok')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('composition-link-off')),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Renders (1)'),
+        findsOneWidget,
+        reason:
+            'a detached render is a render whose clip cannot be seen, so it is exactly '
+            'what this panel is for',
+      );
+    },
+  );
+
   testWidgets('only the renders that need attention are listed', (
     tester,
   ) async {

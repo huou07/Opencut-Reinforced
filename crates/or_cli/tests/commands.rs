@@ -2011,7 +2011,27 @@ fn a_composition_link_reports_a_stale_source_and_a_refresh_keeps_one_row() {
     let output = root.join("out/scene.mp4");
     std::fs::write(&source, b"draw(1);\n").expect("write the source");
     std::fs::write(&output, b"rendered").expect("write the render");
-    let media = "00000000-0000-4000-8000-000000000001";
+    // A link says a render went INTO a media item, so the fixture needs one the
+    // project actually holds. A hand-written id would be refused at the write, which
+    // is the point: an id the project does not hold can never be `current`, and a
+    // panel would draw a clip that was just rendered as gone.
+    let wav = root.join("render.wav");
+    write_audit_wav(&wav, 1);
+    let imported = json(&[
+        "media",
+        "add",
+        "--project",
+        file.to_str().unwrap(),
+        "--source",
+        wav.to_str().unwrap(),
+        "--json",
+    ]);
+    let media = imported["media"]["media_id"]
+        .as_str()
+        .or_else(|| imported["media"]["id"].as_str())
+        .expect("the import answers the item it created")
+        .to_owned();
+    let media = media.as_str();
 
     let record = |label: &str| -> Value {
         let written = run(&[
@@ -2142,6 +2162,159 @@ fn a_composition_link_reports_a_stale_source_and_a_refresh_keeps_one_row() {
         "--json",
     ]);
     assert_eq!(removed["composition_count"], serde_json::json!(0));
+}
+
+/// A link can only be recorded against media the project HOLDS, and a link whose media
+/// is later deleted reads DETACHED rather than up to date.
+///
+/// Two halves that must both hold: refusing at the write is what stops a ledger full of
+/// answers that could never be current, and reporting detached at the read is what tells
+/// a person whose clip went away what actually happened. A build that refused the write
+/// and never checked the read would be silent about a deleted clip; one that checked the
+/// read and allowed the write would let somebody record a render into nothing.
+#[test]
+fn a_composition_link_follows_the_media_it_rendered_into() {
+    let project = AuditScratch::new("composition-detached");
+    let root = &project.0;
+    std::fs::create_dir_all(root.join("motion")).expect("motion directory");
+    std::fs::create_dir_all(root.join("out")).expect("out directory");
+    let file = root.join("episode.orproj");
+    let created = run(&[
+        "project",
+        "create",
+        "--file",
+        file.to_str().unwrap(),
+        "--name",
+        "Episode",
+        "--json",
+    ]);
+    assert!(created.status.success(), "the project must be created");
+    let source = root.join("motion/scene.js");
+    let output = root.join("out/scene.mp4");
+    std::fs::write(&source, b"draw(1);\n").expect("write the source");
+    std::fs::write(&output, b"rendered").expect("write the render");
+    let wav = root.join("render.wav");
+    write_audit_wav(&wav, 1);
+    let imported = json(&[
+        "media",
+        "add",
+        "--project",
+        file.to_str().unwrap(),
+        "--source",
+        wav.to_str().unwrap(),
+        "--json",
+    ]);
+    let media = imported["media"]["media_id"]
+        .as_str()
+        .or_else(|| imported["media"]["id"].as_str())
+        .expect("the import answers the item it created")
+        .to_owned();
+
+    // Half one: an id the project does not hold is REFUSED at the write.
+    let refused = run(&[
+        "composition",
+        "record",
+        "--project",
+        file.to_str().unwrap(),
+        "--source",
+        source.to_str().unwrap(),
+        "--kind",
+        "code",
+        "--media",
+        "00000000-0000-4000-8000-00000000dead",
+        "--output",
+        output.to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(
+        !refused.status.success(),
+        "a render into a media item this project does not hold must be refused"
+    );
+    let refusal: Value = serde_json::from_slice(&refused.stdout).expect("a JSON refusal");
+    let message = refusal["error"]["message"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the refusal must say why: {refusal}"));
+    assert!(
+        message.contains("holds no media item"),
+        "the sentence must name the mistake: {message}"
+    );
+
+    // Half two: a link whose media is deleted reads detached, and says which clip.
+    let recorded = json(&[
+        "composition",
+        "record",
+        "--project",
+        file.to_str().unwrap(),
+        "--source",
+        source.to_str().unwrap(),
+        "--kind",
+        "code",
+        "--media",
+        &media,
+        "--output",
+        output.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(recorded["composition_count"], serde_json::json!(1));
+    let listed = json(&[
+        "composition",
+        "list",
+        "--project",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        listed["compositions"][0]["state"],
+        serde_json::json!("current"),
+        "the media it rendered into is in the project: {listed}"
+    );
+
+    let removed = run(&[
+        "media",
+        "remove",
+        "--project",
+        file.to_str().unwrap(),
+        "--id",
+        &media,
+        "--json",
+    ]);
+    assert!(removed.status.success(), "the fixture removes the media");
+    let detached = json(&[
+        "composition",
+        "list",
+        "--project",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        detached["compositions"][0]["state"],
+        serde_json::json!("detached"),
+        "a render whose clip was deleted is not an up-to-date render: {detached}"
+    );
+    assert_eq!(
+        detached["stale_count"],
+        serde_json::json!(1),
+        "and it counts as needing attention, or the panel would not draw it"
+    );
+    let detail = detached["compositions"][0]["detail"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        detail.contains(&media),
+        "the sentence must name the clip a person has to put back: {detail}"
+    );
+
+    // `status` answers the same way as `list`, from the same project.
+    let status = json(&[
+        "composition",
+        "status",
+        "--project",
+        file.to_str().unwrap(),
+        "--id",
+        recorded["id"].as_str().expect("an id"),
+        "--json",
+    ]);
+    assert_eq!(status["state"], serde_json::json!("detached"));
 }
 
 /// One Enhance Audio control reaches a real clip, and resetting it is a real undo.

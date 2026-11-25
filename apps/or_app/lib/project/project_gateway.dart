@@ -828,7 +828,7 @@ class ProjectComposition {
   final String source;
   final String output;
 
-  /// `current`, `stale` or `missing`.
+  /// `current`, `stale`, `missing` or `detached`.
   final String state;
 
   /// Why the source could not be read, when it could not.
@@ -837,10 +837,18 @@ class ProjectComposition {
   /// Whether this render no longer matches what produced it.
   bool get needsAttention => state != 'current';
 
+  /// Whether the clip this render went into is no longer in the project.
+  ///
+  /// A state of its own rather than a flavour of stale, because the two ask for
+  /// different actions and a re-render is the wrong one here: the source is fine, the
+  /// render is fine, and there is nothing in the project for a fresh render to go into.
+  bool get isDetached => state == 'detached';
+
   /// One line a person reads: what it is and what happened to it.
   String get label => switch (state) {
     'stale' => 'Stale — $source changed since this was rendered',
     'missing' => 'Missing — $source cannot be read',
+    'detached' => 'Detached — the clip this rendered into is gone',
     _ => 'Current — matches $source',
   };
 }

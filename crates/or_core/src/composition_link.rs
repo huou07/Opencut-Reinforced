@@ -225,6 +225,16 @@ pub enum CompositionState {
     Stale,
     /// The source could not be read, so nothing can be claimed about it.
     Missing,
+    /// The media item this render went into is no longer in the project.
+    ///
+    /// A state of its own rather than a flavour of stale, because the two ask for
+    /// different actions and a re-render is the WRONG one here: the source is fine, the
+    /// render is fine, and there is nothing in the project for the result to be put
+    /// into. Reporting it as stale would send a person to re-render a scene that needs
+    /// no re-rendering, and the fresh file would land nowhere. It also wins over
+    /// `Stale`: a link whose media is gone is a link whose state on the timeline cannot
+    /// be seen at all, whatever its source says.
+    Detached,
 }
 
 impl CompositionState {
@@ -233,6 +243,7 @@ impl CompositionState {
             Self::Current => "current",
             Self::Stale => "stale",
             Self::Missing => "missing",
+            Self::Detached => "detached",
         }
     }
 
@@ -344,6 +355,48 @@ impl CompositionLedger {
         self.links.iter().map(|link| link.status_in(root)).collect()
     }
 
+    /// Checks one link against the filesystem AND the project's media.
+    ///
+    /// `media` is the set of media ids the project holds, or `None` when the caller
+    /// cannot see the project at all. The difference matters: a build that cannot read
+    /// the project must NOT report every link as detached, because "the clip is gone"
+    /// and "I could not look" are the two answers this whole module exists to keep
+    /// apart. `None` therefore claims nothing about the media, and only a set that
+    /// genuinely excludes the link's id produces
+    /// [`CompositionState::Detached`].
+    pub fn status_of_in_project(
+        &self,
+        id: &str,
+        root: &Path,
+        media: Option<&std::collections::HashSet<String>>,
+    ) -> Option<CompositionStatus> {
+        Some(self.link(id)?.status_in_project(root, media))
+    }
+
+    /// Checks every link against the filesystem and the project's media.
+    pub fn statuses_in_project(
+        &self,
+        root: &Path,
+        media: Option<&std::collections::HashSet<String>>,
+    ) -> Vec<CompositionStatus> {
+        self.links
+            .iter()
+            .map(|link| link.status_in_project(root, media))
+            .collect()
+    }
+
+    /// The links that need attention, against the project's media.
+    pub fn stale_in_project(
+        &self,
+        root: &Path,
+        media: Option<&std::collections::HashSet<String>>,
+    ) -> Vec<CompositionStatus> {
+        self.statuses_in_project(root, media)
+            .into_iter()
+            .filter(|status| status.state.needs_attention())
+            .collect()
+    }
+
     /// The links that need attention, in id order.
     pub fn stale(&self, root: &Path) -> Vec<CompositionStatus> {
         self.statuses(root)
@@ -373,6 +426,27 @@ impl CompositionLedger {
 }
 
 impl CompositionLink {
+    /// This link's state against the filesystem and the project's media.
+    ///
+    /// The media check comes FIRST: a render whose clip is gone has nowhere to go, so a
+    /// re-render is not the action it needs, and reporting it as stale would send a
+    /// person to do the wrong thing well.
+    fn status_in_project(
+        &self,
+        root: &Path,
+        media: Option<&std::collections::HashSet<String>>,
+    ) -> CompositionStatus {
+        let mut status = self.status_in(root);
+        if media.is_some_and(|ids| !ids.contains(&self.media_id)) {
+            status.state = CompositionState::Detached;
+            status.detail = format!(
+                "the media item {} this render went into is no longer in the project",
+                self.media_id
+            );
+        }
+        status
+    }
+
     /// This link's state against the filesystem under `root`.
     fn status_in(&self, root: &Path) -> CompositionStatus {
         let path = resolve(root, &self.source);
@@ -545,6 +619,112 @@ mod tests {
             CompositionRender::DEFAULT,
             digest.to_owned(),
         )
+    }
+
+    /// A render whose clip is gone is DETACHED, not stale.
+    ///
+    /// The distinction is the whole point: stale asks for a re-render, detached asks for
+    /// the media to be put back, and a re-render of a detached link writes a file that
+    /// lands nowhere. Four cases, because three of them can pass while one is broken:
+    /// a link whose media is present, one whose media is gone, one whose SOURCE is also
+    /// gone (detached must win, or a person chases a file that is not the problem), and
+    /// a caller that cannot see the project at all (`None` claims nothing).
+    #[test]
+    fn a_render_whose_clip_is_gone_is_detached_rather_than_stale() {
+        let root = scratch("detached");
+        std::fs::write(root.join("scene.js"), b"draw()").expect("the source");
+        let digest = CompositionLink::digest_of(b"draw()", CompositionRender::DEFAULT);
+        let mut ledger = CompositionLedger::empty();
+        ledger
+            .record(link("one", "scene.js", &digest))
+            .expect("record");
+
+        let present = std::collections::HashSet::from(["media-one".to_owned()]);
+        let status = ledger
+            .status_of_in_project("one", &root, Some(&present))
+            .expect("the link");
+        assert_eq!(
+            status.state,
+            CompositionState::Current,
+            "a link whose media is in the project is judged by its source alone"
+        );
+
+        let absent = std::collections::HashSet::new();
+        let status = ledger
+            .status_of_in_project("one", &root, Some(&absent))
+            .expect("the link");
+        assert_eq!(
+            status.state,
+            CompositionState::Detached,
+            "a clip that left the project cannot be shown as an up-to-date render"
+        );
+        assert!(
+            status.detail.contains("media-one"),
+            "the answer must name the media a person has to find: {}",
+            status.detail
+        );
+
+        // The source is edited away AND the media is gone. Detached still wins: the
+        // action it asks for is the one that exists.
+        std::fs::remove_file(root.join("scene.js")).expect("the source goes");
+        let status = ledger
+            .status_of_in_project("one", &root, Some(&absent))
+            .expect("the link");
+        assert_eq!(
+            status.state,
+            CompositionState::Detached,
+            "the media is the answer that matters when both are wrong"
+        );
+
+        // A caller that cannot read the project must not answer "detached": nothing was
+        // checked, and claiming a clip is gone is worse than claiming nothing.
+        let status = ledger
+            .status_of_in_project("one", &root, None)
+            .expect("the link");
+        assert_eq!(
+            status.state,
+            CompositionState::Missing,
+            "not being able to look is not the same answer as having looked"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The ledger-wide form has to agree with the one-link form.
+    ///
+    /// Two entry points that could disagree is how a panel and a verb come to show
+    /// different answers for the same project, so this asserts the whole list and the
+    /// attention-only list against the same fixture.
+    #[test]
+    fn the_whole_ledger_answers_the_way_one_link_does() {
+        let root = scratch("ledger-detached");
+        std::fs::write(root.join("scene.js"), b"draw()").expect("the source");
+        let digest = CompositionLink::digest_of(b"draw()", CompositionRender::DEFAULT);
+        let mut ledger = CompositionLedger::empty();
+        ledger
+            .record(link("one", "scene.js", &digest))
+            .expect("record");
+        ledger
+            .record(link("two", "scene.js", &digest))
+            .expect("record");
+
+        let only_one = std::collections::HashSet::from(["media-one".to_owned()]);
+        let statuses = ledger.statuses_in_project(&root, Some(&only_one));
+        let states: Vec<&str> = statuses.iter().map(|row| row.state.wire_name()).collect();
+        assert_eq!(
+            states,
+            vec!["current", "detached"],
+            "one link's media is in the project and the other's is not"
+        );
+        let attention = ledger.stale_in_project(&root, Some(&only_one));
+        assert_eq!(
+            attention.len(),
+            1,
+            "the attention list is the detached row alone, and saying it twice would be two rows for one problem"
+        );
+        assert_eq!(attention[0].id, "two");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The digest answers "did the inputs change", so every input has to move it.

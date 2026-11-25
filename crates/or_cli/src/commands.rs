@@ -2213,7 +2213,12 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
             let project = required_path(&options, "--project", json)?;
             let ledger = load_composition_ledger(&project, json)?;
             let root = project.parent().unwrap_or_else(|| Path::new("."));
-            let statuses = ledger.statuses(root);
+            // The project is read as well as the ledger, so a render whose clip was
+            // deleted answers `detached` rather than an up-to-date render nobody can
+            // see. A project that cannot be read leaves every link judged by its source
+            // alone, which is the honest answer: nothing was checked about the media.
+            let media = composition_media_ids(&project);
+            let statuses = ledger.statuses_in_project(root, media.as_ref());
             let stale_only = options.flag("--stale");
             let rows: Vec<Value> = ledger
                 .links
@@ -2262,9 +2267,12 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
             let id = required_name(&options, "--id", json)?;
             let ledger = load_composition_ledger(&project, json)?;
             let root = project.parent().unwrap_or_else(|| Path::new("."));
-            let status = ledger.status_of(&id, root).ok_or_else(|| {
-                CliError::usage(json, format!("no composition link has the id {id}"))
-            })?;
+            let media = composition_media_ids(&project);
+            let status = ledger
+                .status_of_in_project(&id, root, media.as_ref())
+                .ok_or_else(|| {
+                    CliError::usage(json, format!("no composition link has the id {id}"))
+                })?;
             if json {
                 return Ok(json_string(json!({
                     "id": status.id,
@@ -2317,6 +2325,23 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
                 // updates its own row instead of adding a second one.
                 None => format!("link-{}", &digest[..12]),
             };
+            // A link is a statement that a render went INTO a media item, so recording
+            // one against an id the project does not hold is recording an answer that
+            // can never be `current`: the panel would draw it detached the moment it was
+            // written, and the person would be told a clip they just rendered has gone.
+            // Refused at the write, where the mistake is, rather than reported at every
+            // read afterwards.
+            if let Some(ids) = composition_media_ids(&project)
+                && !ids.contains(&media_id)
+            {
+                return Err(CliError::usage(
+                    json,
+                    format!(
+                        "this project holds no media item {media_id}; import the render first, \
+                         or pass the id `media add` answered"
+                    ),
+                ));
+            }
             let mut ledger = load_composition_ledger(&project, json)?;
             ledger
                 .record(CompositionLink::new(
@@ -2364,6 +2389,24 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
             "unknown composition action; expected list, status, record or remove",
         )),
     }
+}
+
+/// Every media id the project holds.
+///
+/// `None` when the project cannot be read, which is a different answer from "it holds
+/// no media": a verb that could not look must not report every render as detached. The
+/// project these verbs need is the same one `composition_render_for` reads, so a caller
+/// that already decoded it passes the ids rather than decoding twice.
+fn composition_media_ids(project: &Path) -> Option<std::collections::HashSet<String>> {
+    let encoded = std::fs::read_to_string(project).ok()?;
+    let document = or_core::decode_project(&encoded).ok()?;
+    Some(
+        document
+            .media_items()
+            .iter()
+            .map(|item| item.id().to_string())
+            .collect(),
+    )
 }
 
 /// The ledger beside a project file.

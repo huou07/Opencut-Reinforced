@@ -62,13 +62,33 @@ pub struct ProjectHostHandle {
     pub(crate) preview_runtime: Arc<PreviewRuntime>,
 }
 
-/// The composition links beside one project, resolved against its own folder.
+/// The composition links beside one project, judged by their sources alone.
 ///
 /// A free function rather than a method body so the states are assertable without a
 /// live host: a host owns a project lock, and a lane that needs one to ask "does a
 /// missing source read as missing" tests the host instead of the answer.
+///
+/// `#[cfg(test)]` because the PRODUCT never asks this question: it always knows the
+/// project's media, and a build that called this one would be a build that never
+/// reported a detached render. It stays as the fixture's baseline — the "cannot look"
+/// answer — which is what one of the lanes below asserts against.
+#[cfg(test)]
 fn compositions_for(
     project_path: &std::path::Path,
+) -> Result<Vec<ProjectCompositionView>, ProjectBridgeError> {
+    compositions_against(project_path, None)
+}
+
+/// The same answer, checked against the media the project actually holds.
+///
+/// `media` is `None` when the caller cannot read the project. The two are separate
+/// functions rather than one with a default so that every call site STATES which
+/// question it is asking: a bridge method that quietly passed `None` would be a build
+/// that never reports a detached render, and one that passed an empty set on a read
+/// failure would report every render as detached at once.
+fn compositions_against(
+    project_path: &std::path::Path,
+    media: Option<&std::collections::HashSet<String>>,
 ) -> Result<Vec<ProjectCompositionView>, ProjectBridgeError> {
     let root = project_path
         .parent()
@@ -81,7 +101,7 @@ fn compositions_for(
             }
         })?;
     Ok(ledger
-        .statuses(root)
+        .statuses_in_project(root, media)
         .into_iter()
         .filter_map(|status| {
             ledger.link(&status.id).map(|link| ProjectCompositionView {
@@ -779,7 +799,47 @@ impl ProjectHostHandle {
     /// rendered a composition, and a bridge that failed for them would make every
     /// caller explain a state it does not have.
     pub fn list_compositions(&self) -> Result<Vec<ProjectCompositionView>, ProjectBridgeError> {
-        compositions_for(&self.project_path)
+        // Every media id the project holds, so a render whose clip was deleted reads as
+        // `detached` rather than as an up-to-date render nobody can see. Read as a SET
+        // over every page: a project with more media than one page would otherwise
+        // report the clips beyond the first page as gone.
+        let media = self.media_ids();
+        compositions_against(&self.project_path, Some(&media))
+    }
+
+    /// Every media id the project holds.
+    ///
+    /// An empty set when the project cannot be read, because a caller must not be told
+    /// that every clip is gone merely because a query failed; `list_compositions`
+    /// passes the set it got and a failure to page returns what was read so far.
+    fn media_ids(&self) -> std::collections::HashSet<String> {
+        let mut ids = std::collections::HashSet::new();
+        let Ok(described) = self.host.describe() else {
+            return ids;
+        };
+        let mut offset = 0usize;
+        loop {
+            let request = QueryEnvelope::media_list(
+                described.summary.project_id,
+                described.summary.project_instance_id,
+                offset,
+                or_core::MAX_MEDIA_PAGE_SIZE,
+            );
+            let Ok(result) = self.query(request) else {
+                break;
+            };
+            let Some(page) = result.media_page else {
+                break;
+            };
+            for item in &page.items {
+                ids.insert(item.id().to_string());
+            }
+            match page.next_offset {
+                Some(next) if next > offset => offset = next,
+                _ => break,
+            }
+        }
+        ids
     }
 
     pub fn list_timeline_tracks(&self) -> Result<ProjectTimelineTracksView, ProjectBridgeError> {
@@ -5316,7 +5376,7 @@ mod clip_link_view_tests {
 
 #[cfg(test)]
 mod composition_view_tests {
-    use super::compositions_for;
+    use super::{compositions_against, compositions_for};
 
     /// A project folder with a ledger beside it, so the bridge reads the same
     /// arrangement the product produces: `compositions.json` next to `project.orproj`.
@@ -5406,6 +5466,127 @@ mod composition_view_tests {
         // NOTHING rewrote the ledger: the state is computed on the way out, which is
         // the only way it can be true at the moment somebody asks.
         assert_eq!(rows[0].state, "stale");
+    }
+
+    /// A render whose clip was deleted is reported as DETACHED, and one whose clip is
+    /// still there is not — the two halves matter equally, because a check that marked
+    /// every row detached would pass the first half alone.
+    ///
+    /// Through `compositions_against`, the same function the bridge method calls, so the
+    /// lane covers the path a panel reads rather than a parallel one written for it.
+    #[test]
+    fn a_render_whose_clip_left_the_project_says_so_and_the_others_do_not() {
+        let digest =
+            or_core::CompositionLink::digest_of(b"original", or_core::CompositionRender::DEFAULT);
+        let (_root, project) =
+            project_with_ledger("detached", "original", &ledger_recording(&digest));
+
+        let present = std::collections::HashSet::from(["media-1".to_owned()]);
+        let rows = compositions_against(&project, Some(&present)).expect("the row");
+        assert_eq!(
+            rows[0].state, "current",
+            "a clip that is in the project leaves the render judged by its source"
+        );
+
+        let absent = std::collections::HashSet::new();
+        let rows = compositions_against(&project, Some(&absent)).expect("the row");
+        assert_eq!(
+            rows[0].state, "detached",
+            "a render whose clip was deleted is not an up-to-date render"
+        );
+        assert!(
+            rows[0].detail.contains("media-1"),
+            "the sentence must name the clip a person has to put back: {}",
+            rows[0].detail
+        );
+    }
+
+    /// A caller that cannot see the project must not be told every clip is gone.
+    #[test]
+    fn a_bridge_that_cannot_look_does_not_claim_a_clip_is_missing() {
+        let digest =
+            or_core::CompositionLink::digest_of(b"original", or_core::CompositionRender::DEFAULT);
+        let (_root, project) =
+            project_with_ledger("cannot-look", "original", &ledger_recording(&digest));
+        let rows = compositions_for(&project).expect("the row");
+        assert_eq!(
+            rows[0].state, "current",
+            "not being able to check the media is not the same answer as having checked"
+        );
+    }
+
+    /// The bridge METHOD itself, on a real host: a ledger naming a media item the
+    /// project does not hold must come back detached.
+    ///
+    /// The two lanes above call `compositions_against` directly, which is what a
+    /// sabotage taught this round: making `list_compositions` pass `None` — so the whole
+    /// feature was unreachable — left both of them GREEN, because neither touches the
+    /// line that decides. This one does. The project here holds NO media, which is the
+    /// same question as a deleted clip asked with a shorter fixture: if the method passes
+    /// a real set, the link is detached; if it passes `None`, the link reads current.
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "windows",
+        target_os = "android"
+    ))]
+    #[test]
+    fn the_bridge_method_asks_the_project_about_its_media() {
+        use crate::api::project::ProjectHostHandle;
+        use crate::preview::PreviewRuntime;
+        use or_core::ProjectFileSession;
+        use or_ipc::LiveProjectHost;
+        use std::sync::Arc;
+
+        let root = std::env::temp_dir().join(format!(
+            "or-composition-bridge-media-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("a scratch folder");
+        let project_path = root.join("project.orproj");
+        std::fs::write(root.join("scene.json"), b"original").expect("the source");
+        let digest =
+            or_core::CompositionLink::digest_of(b"original", or_core::CompositionRender::DEFAULT);
+        std::fs::write(
+            root.join("compositions.json"),
+            format!(
+                r#"{{"format":"opencut-reinforced-compositions","schema_version":1,"links":[{{
+                    "id":"link-1","source_kind":"scene","source":"scene.json",
+                    "media_id":"11111111-1111-4111-8111-111111111111",
+                    "output":"render.mkv",
+                    "render":{{"frame_rate_numerator":30,"frame_rate_denominator":1,"width":1920,"height":1080}},
+                    "digest":"{digest}"}}]}}"#
+            ),
+        )
+        .expect("the ledger");
+        let handle = ProjectHostHandle {
+            host: LiveProjectHost::in_process_with_runtimes(
+                ProjectFileSession::create_new(&project_path, "Media").expect("a new project"),
+                None,
+                None,
+                None,
+            ),
+            project_path: project_path.clone(),
+            media_artifact_service: None,
+            transcription_service: None,
+            preview_runtime: Arc::new(PreviewRuntime::new()),
+        };
+        let rows = handle.list_compositions().expect("the row");
+        assert_eq!(
+            rows[0].state, "detached",
+            "the method must ask the project about its media, not trust the ledger: \
+             a build that passes `None` here reports a deleted clip as an up-to-date render"
+        );
+        assert!(
+            rows[0]
+                .detail
+                .contains("11111111-1111-4111-8111-111111111111"),
+            "and it must name the clip: {}",
+            rows[0].detail
+        );
+        drop(handle);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
