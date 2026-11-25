@@ -139,14 +139,34 @@ class _CompositionRow extends StatelessWidget {
                 Icon(glyph, size: 12, color: colour),
                 const SizedBox(width: OrSpacing.x1),
                 Expanded(
-                  child: Text(
-                    composition.source,
-                    style: TextStyle(
-                      color: colour,
-                      fontSize: OrType.metadataCompactSize,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    overflow: TextOverflow.ellipsis,
+                  // The NAME first and the folder under it, because the row has
+                  // one line and truncates from the end: a long path loses exactly
+                  // the part a person recognises, so two scenes in different
+                  // folders would render as the same string.
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        composition.sourceName ?? composition.source,
+                        key: ValueKey('composition-name-${composition.id}'),
+                        style: TextStyle(
+                          color: colour,
+                          fontSize: OrType.metadataCompactSize,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (composition.sourceFolder.isNotEmpty)
+                        Text(
+                          composition.sourceFolder,
+                          key: ValueKey('composition-folder-${composition.id}'),
+                          style: const TextStyle(
+                            color: OrColors.textMuted,
+                            fontSize: OrType.tinySize,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                    ],
                   ),
                 ),
               ],

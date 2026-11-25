@@ -922,11 +922,34 @@ class ProjectComposition {
 
   /// One line a person reads: what it is and what happened to it.
   String get label => switch (state) {
-    'stale' => 'Stale — $source changed since this was rendered',
-    'missing' => 'Missing — $source cannot be read',
+    'stale' =>
+      'Stale — ${sourceName ?? source} changed since this was rendered',
+    'missing' => 'Missing — ${sourceName ?? source} cannot be read',
     'detached' => 'Detached — the clip this rendered into is gone',
-    _ => 'Current — matches $source',
+    _ => 'Current — matches ${sourceName ?? source}',
   };
+
+  /// The tail of the source path: what makes TWO scenes tellable apart.
+  ///
+  /// The row draws `source` and truncates it from the end, which is the wrong end:
+  /// the name a person recognises is in the tail, so a long path loses exactly the
+  /// part that identifies it and two scenes in different folders render as the same
+  /// string. Empty when the stored source is already a bare name, because repeating
+  /// `scene.json` twice in one row is noise rather than information.
+  String? get sourceName {
+    final name = source.split(RegExp(r'[\\/]')).last;
+    return name == source ? null : name;
+  }
+
+  /// The folder the source lives in, when the stored path names one.
+  ///
+  /// Shown BESIDE the name rather than instead of it: two scenes can share a file
+  /// name, and the folder is the only thing that tells them apart.
+  String get sourceFolder {
+    final parts = source.split(RegExp(r'[\\/]'));
+    if (parts.length < 2) return '';
+    return parts.sublist(0, parts.length - 1).join('/');
+  }
 }
 
 /// The answer to creating a group.

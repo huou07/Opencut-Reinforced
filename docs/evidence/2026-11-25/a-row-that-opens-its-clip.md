@@ -84,26 +84,69 @@ lane that calls the timeline state directly with an id no loaded page holds, whi
 needs a timeline-panel test host this suite does not have yet. Recorded rather than
 papered over.
 
+## The second gap, and why it was invisible
+
+Row 125 also said "two scenes sharing a file name in different folders read alike".
+That one turned out to be caused by a single widget property. The row drew the whole
+stored path in one line:
+
+```dart
+Text(composition.source, overflow: TextOverflow.ellipsis)
+```
+
+An ellipsis cuts from the **end**, and the end is the only part of a path a person
+recognises:
+
+```
+scenes/episode-01/shared/intro.scene.json
+scenes/episode-02/shared/intro.scene.json
+```
+
+Two different scenes, both rendering as `scenes/episode-01/shared/int…`. The row was
+not merely terse about which file it meant; at the width a side panel has, it was
+saying the same thing about both.
+
+The fix is a layout change with a rule behind it: the file NAME gets its own line,
+the folder goes under it, and `label` names the file rather than the path so the
+sentence reads as prose. A stored name with no folder gets no folder line — a row
+saying `scene.json` above `scene.json` is noise dressed as detail, and that
+distinction needed its own assertion because the first version of the lane would
+have passed either way.
+
+### Proven red
+
+| Sabotage | What went red |
+|---|---|
+| the row draws `composition.source` again | `Expected: 'intro.scene.json'` / `Actual: 'scenes/episode-01/shared/intro.scene.json'` |
+| `sourceFolder` returns the source for a parentless name | `Found 2 widgets with text "scene.json"` and an unexpected `composition-folder-link-1` |
+
+A third attempted sabotage — making `sourceName` always return the last segment
+instead of `null` for a bare name — stayed **GREEN**, and honestly so: a bare name's
+last segment IS the bare name, so the two rows draw identically. The guard is
+redundant at that layer and the lane that matters is the folder one. Recorded
+because a sabotage that survives is information about the code, not a gap in it.
+
 ## What the row still does not do
 
 The rest of row 125's sentence stands, and the matrix row keeps it: nothing
 re-renders or re-imports automatically, there is no Re-render control on a row, the
-list is read when the panel opens and on Refresh rather than watched, two scenes
-sharing a file name in different folders still read alike, there is no dependency
-graph, and there is no "refresh this link" verb that drives materialize.
+list is read when the panel opens and on Refresh rather than watched, there is no
+dependency graph, and there is no "refresh this link" verb that drives materialize.
 
 ## Verification
 
 - `crates/or_app_bridge/src/api/project.rs::composition_view_tests` — 9 lanes,
   including the new `a_row_carries_the_media_item_its_render_went_into`.
-- `apps/or_app/test/composition_panel_test.dart` — 11 lanes, including
-  `a row opens the clip its render went into` and
-  `a row that cannot open anything is not drawn as openable`.
+- `apps/or_app/test/composition_panel_test.dart` — 13 lanes, including
+  `a row opens the clip its render went into`,
+  `a row that cannot open anything is not drawn as openable`,
+  `two scenes sharing a name in different folders read apart` and
+  `a bare file name is not repeated twice in one row`.
 - `apps/or_app/test/widget_test.dart` — `a stale render opens the clip it went into`
   (through the whole shell: rail → Levels → row → selection → inspector) and
   `a row whose clip cannot be found says so instead of nothing`.
 - Debian: workspace **1851 passed, 0 failed, 40 ignored**; `flutter test`
-  **976 passed, 6 skipped**; `flutter analyze` clean; `dart format` 256 files
+  **978 passed, 6 skipped**; `flutter analyze` clean; `dart format` 256 files
   0 changed;
   clippy clean; `FMT_OK`; `check-repo.sh` passed; `acceptance.sh`
   `PROJECT_ACCEPTANCE=PASS`.
@@ -112,4 +155,5 @@ graph, and there is no "refresh this link" verb that drives materialize.
 
 - `docs/specs/features/motionscene/spec.md` — R20's opening clause and **AC12**.
 - `docs/features/motionscene.md` — `## Opening the clip a row is about`.
+- `docs/specs/features/motionscene/spec.md` — **AC13** for the name/folder rule.
 - `docs/reference/capability-matrix.md` row `Linked composition (re-render on demand)`.

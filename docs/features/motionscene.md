@@ -198,6 +198,13 @@ scrolled. That is said in words ("on a track this view has not loaded yet")
 rather than swallowed: a quiet no-op reads as a broken row. A row with no handler
 is not drawn as openable at all, for the same reason.
 
+A row names the file, and the folder apart from it. The one line it used to draw
+was the whole stored path with an ellipsis, and an ellipsis cuts from the END: a
+long path lost exactly the file name a person recognises, and two scenes called
+`intro.scene.json` in different episodes rendered as the same string. The name now
+has its own line with the folder under it, and a source stored as a bare name is
+not followed by a folder line repeating it.
+
 **Not claimed:** the row does not re-render, does not watch the filesystem, and
 does not open the clip on a track whose page has not been loaded — it says so and
 asks the person to scroll.

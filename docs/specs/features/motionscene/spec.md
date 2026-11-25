@@ -183,6 +183,12 @@ exported — with no executable payload and no model call.
   clip this view has not loaded yet, in words, rather than doing nothing. A row with no
   handler MUST NOT be drawn as openable.
 
+- **AC13** Two renders whose sources share a file name in different folders MUST be
+  drawn differently: the file name on its own line and the folder apart from it, so
+  neither is lost to truncation. A source stored as a bare name MUST NOT repeat itself
+  as its own folder, and the sentence beside a row MUST name the file rather than the
+  whole path.
+
 - **R21** A scene audit MUST check the WHOLE animation rather than a sampled instant:
   `or motion audit --file PATH [--samples N]` walks the duration and reports each
   (node, kind) finding ONCE with the first sample it appeared at, because "the title
@@ -237,7 +243,11 @@ exported — with no executable payload and no model call.
   same file so an output path would be a guess. Opening MUST be absent rather than
   inert when nothing can be reached, and a clip on a track this view has not loaded
   MUST be reported as that — not as a clip that does not exist and not as a quiet
-  no-op, which reads as a broken row.
+  no-op, which reads as a broken row. A row MUST name the FILE the render came from
+  and, apart from it, the folder — because a long path truncated on one line loses
+  the file name a person recognises, and two scenes with the same name in different
+  folders would then render as the same string. A stored parentless name MUST NOT be
+  followed by a folder line repeating it.
 
 ## Test mapping
 
@@ -258,6 +268,7 @@ exported — with no executable payload and no model call.
 | R20 | `crates/or_app_bridge/src/api/project.rs::composition_view_tests` (five lanes: no ledger is empty, a broken one is refused, a row carries the CURRENT state, editing the source turns it stale with the ledger untouched, a deleted source is missing WITH a reason), `apps/or_app/test/composition_panel_test.dart` (seven lanes: current draws nothing, stale is named, missing is not stale — by glyph as well as word, only the rows that need attention are listed, Refresh absent without a session, Refresh re-asks, a long source name does not overflow). **Proven red twice**: `unwrap_or_else(|_| CompositionLedger::empty())` (`a broken ledger must not read as empty: []`) and `state: "current"` hardcoded (`left: "current" right: "missing"`). A colour-only mutant SURVIVED, and is recorded as decoration rather than signal — the glyph and the sentence carry it | unit, widget |
 | AC11 | `crates/or_core/src/composition_link.rs::{a_render_whose_clip_is_gone_is_detached_rather_than_stale, the_whole_ledger_answers_the_way_one_link_does}` (four cases each: media present, media gone, source ALSO gone so detached wins, and a caller that cannot look so nothing is claimed), `crates/or_app_bridge/src/api/project.rs::composition_view_tests::{a_render_whose_clip_left_the_project_says_so_and_the_others_do_not, a_bridge_that_cannot_look_does_not_claim_a_clip_is_missing, the_bridge_method_asks_the_project_about_its_media}`, `crates/or_cli/tests/commands.rs::a_composition_link_follows_the_media_it_rendered_into` (both halves through the VERB: an id the project lacks is refused at the write with `holds no media item`, and a link whose media is removed reads `detached` from `list` AND from `status`), `apps/or_app/test/composition_panel_test.dart::{a render whose clip is gone is not reported as a changed source, a detached render is counted with the ones that need attention}`. **Proven red five ways**: the media check `if false` (`left: Current / right: Detached`), the lookup treating `None` as an empty set (`left: Detached / right: Missing`, i.e. a build that could not look claiming every clip was gone), `list_compositions` passing `None` — which left the two helper lanes GREEN and is why `the_bridge_method_asks_the_project_about_its_media` exists — the CLI `list` path dropping the media set, and the CLI `status` path doing the same. The panel's COLOUR change survived on its own, which is why the glyph and the sentence are what the lanes assert | unit, cli, widget |
 | AC12 | `crates/or_app_bridge/src/api/project.rs::composition_view_tests::a_row_carries_the_media_item_its_render_went_into` (the view names the media item, not the link id and not the output path), `apps/or_app/test/composition_panel_test.dart::{a row opens the clip its render went into, a row that cannot open anything is not drawn as openable}`, `apps/or_app/test/widget_test.dart::{a stale render opens the clip it went into, a row whose clip cannot be found says so instead of nothing}` (through the whole shell: the Levels tool draws the row, the tap selects the clip AND the inspector follows, and an unresolvable media item is said in words). **Proven red four ways**: the row opening the link id instead of the media item (`Expected: ['media-42'] / Actual: ['link-1']`), the panel mounted with no handler (`Found 0 widgets with key [<'timeline-selection-duplicate'>]`), the timeline selecting the clip without announcing it (`Found 0 widgets with key [<'inspector-audio-gain_db'>]` — the first version of the lane only checked the timeline's own marker and stayed green under this mutant, which is why the shell-follow assertion exists), and the unresolvable branch made a quiet no-op (`Found 0 widgets with text containing has not loaded yet`). The not-found RETURN of the timeline's own `selectClipById` is still unproven on its own: every lane reaches the window first, which filters by the same lookup | unit + widget |
+| AC13 | `apps/or_app/test/composition_panel_test.dart::{two scenes sharing a name in different folders read apart, a bare file name is not repeated twice in one row}`. **Proven red two ways**: the row drawing the whole stored path again (`Expected: 'intro.scene.json' / Actual: 'scenes/episode-01/shared/intro.scene.json'`), and the folder line drawn for a parentless name (`Expected: exactly one matching candidate / Actual: Found 2 widgets with text "scene.json"` plus the unexpected `composition-folder-link-1`). Truncation is what hid this: the row drew `source` with `TextOverflow.ellipsis`, which cuts from the END — the end being the only part a person recognises | widget |
 
 Recorded test gaps: no per-version golden-frame comparison is automated beyond
 parse-and-validate; byte-identity across thread counts is asserted by the raster

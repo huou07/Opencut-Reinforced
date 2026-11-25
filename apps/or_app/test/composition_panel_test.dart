@@ -229,6 +229,93 @@ void main() {
     expect(reloads, 1);
   });
 
+  testWidgets('two scenes sharing a name in different folders read apart', (
+    tester,
+  ) async {
+    // The row used to draw the whole stored path with an ellipsis, which truncates
+    // from the END: a long path lost exactly the file name a person recognises, so
+    // these two rows rendered as the same string.
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [
+            _link(
+              id: 'link-ep1',
+              source: 'scenes/episode-01/shared/intro.scene.json',
+            ),
+            _link(
+              id: 'link-ep2',
+              source: 'scenes/episode-02/shared/intro.scene.json',
+            ),
+          ],
+          onRefresh: () {},
+        ),
+      ),
+    );
+    // The NAME is what the eye reads first, and it is drawn on its own line.
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('composition-name-link-ep1')))
+          .data,
+      'intro.scene.json',
+    );
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('composition-name-link-ep2')))
+          .data,
+      'intro.scene.json',
+    );
+    // ...and the FOLDER is what tells them apart, so both are drawn.
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(const ValueKey('composition-folder-link-ep1')),
+          )
+          .data,
+      'scenes/episode-01/shared',
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(const ValueKey('composition-folder-link-ep2')),
+          )
+          .data,
+      'scenes/episode-02/shared',
+    );
+    // And the sentence names the file, not the path, so it reads as prose.
+    expect(
+      find.textContaining('Stale — intro.scene.json changed'),
+      findsNWidgets(2),
+    );
+  });
+
+  testWidgets('a bare file name is not repeated twice in one row', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [_link(source: 'scene.json')],
+          onRefresh: () {},
+        ),
+      ),
+    );
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('composition-name-link-1')))
+          .data,
+      'scene.json',
+    );
+    // No folder line for a stored name that has no folder: a row that says
+    // `scene.json` above `scene.json` is noise dressed as detail.
+    expect(
+      find.byKey(const ValueKey('composition-folder-link-1')),
+      findsNothing,
+      reason: 'a bare name has no folder to name',
+    );
+    expect(find.text('scene.json'), findsOneWidget);
+  });
+
   testWidgets('a long source name does not push the row out of the panel', (
     tester,
   ) async {
