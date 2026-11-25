@@ -1416,6 +1416,14 @@ class ProjectTimelineAudioSettingsView {
   /// How far the pitch sits from the recorded one, in hundredths of a semitone.
   final int pitchSemitonesHundredths;
   final int pitchMixHundredths;
+
+  /// Whether the shift keeps the recording's spectral envelope where it was.
+  ///
+  /// Read only when `update_pitch` is set, like every other value in this stage:
+  /// the caller that names the shift states the whole of it. A `false` here is a
+  /// real answer — "let the character move with the pitch" — not "unset", which
+  /// is why it is not an `Option`.
+  final bool pitchPreserveFormants;
   final bool updatePitch;
 
   const ProjectTimelineAudioSettingsView({
@@ -1472,6 +1480,7 @@ class ProjectTimelineAudioSettingsView {
     required this.pitchPresent,
     required this.pitchSemitonesHundredths,
     required this.pitchMixHundredths,
+    required this.pitchPreserveFormants,
     required this.updatePitch,
   });
 
@@ -1530,6 +1539,7 @@ class ProjectTimelineAudioSettingsView {
       pitchPresent.hashCode ^
       pitchSemitonesHundredths.hashCode ^
       pitchMixHundredths.hashCode ^
+      pitchPreserveFormants.hashCode ^
       updatePitch.hashCode;
 
   @override
@@ -1593,6 +1603,7 @@ class ProjectTimelineAudioSettingsView {
           pitchPresent == other.pitchPresent &&
           pitchSemitonesHundredths == other.pitchSemitonesHundredths &&
           pitchMixHundredths == other.pitchMixHundredths &&
+          pitchPreserveFormants == other.pitchPreserveFormants &&
           updatePitch == other.updatePitch;
 }
 

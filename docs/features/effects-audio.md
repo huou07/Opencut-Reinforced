@@ -356,6 +356,51 @@ Adding a parameter to a kind is a schema change, and the frozen
 hold different parameter names. The table says what a value IS, not what it means
 — an effect that named a value badly would still be badly named.
 
+### A voice that keeps its shape when the pitch moves
+
+Transposing a voice moves two things that a listener hears as separate. The pitch
+is the rate the vocal folds open and close. The formants are the resonances of the
+throat and mouth above them — the peaks that make one person's "ah" recognisable
+next to another's at the same note. A granular shifter moves both by the same
+ratio, because it is one operation: read the signal faster and everything in it
+rises. That is not a defect, it is the effect. A raised chipmunk voice IS formants
+moving, and a deepened trailer voice is the same thing downward, so the pitch
+section keeps doing exactly that unless somebody asks otherwise.
+
+Asking otherwise is now a switch. With `Keep voice` on, the correction estimates
+the spectral envelope of the recording and of the shifted signal and filters by the
+ratio between them, so the harmonics stay where the shift put them and the
+resonances return to the frequencies the recording had:
+
+| The shift | Formants | What it sounds like | Reach for it when |
+|---|---|---|---|
+| Any, `Keep voice` off | move with the pitch | a smaller or larger person | the change of character is the point |
+| Any, `Keep voice` on | stay where recorded | the same person, higher or lower | a performance is transposed and has to stay recognisable |
+| Two octaves, `Keep voice` on | corrected, near the model's limit | the same person, at the edge of useful | a line is doubled an octave up and must still sound like them |
+| No shift | untouched, bit for bit | nothing | — |
+
+Two properties make it usable rather than merely clever. It adds no delay, because
+the mix control blends the shifted signal with the dry one and a wet path that
+lagged would comb against the dry; an all-pole filter is causal, so the correction
+costs no latency at all. And it does not change the clip's level, because the two
+envelopes do not have the same total energy and a corrected line that jumped in the
+mix would be a worse defect than the one being fixed. The correction is measured,
+not assumed: on a synthesised vowel whose first formant sits at 721 Hz, an octave
+up without the correction puts it at 1 444 Hz, and with the correction it comes
+back to 721 Hz at the shifter's own level.
+
+**Where a person meets it.** `Keep voice` sits under the pitch sliders, and the
+sentence beneath it states which of the two effects is in force rather than
+repeating one fixed warning. `or timeline set-clip-audio --pitch-keep-voice
+true|false` writes the same flag, and a project that never asked writes no key for
+it, so an older build still opens the file.
+
+**Not claimed:** the correction is a model, and a model of a voice is an
+approximation. A shift large enough to move a formant off a harmonic still beats
+differently, a whisper has no pitch to move so there is nothing to correct, and the
+first 32 ms of a corrected clip are the shifter's own output because the model has
+not heard a whole frame yet. It corrects the envelope, not the fine structure.
+
 ## Agent surface
 
 `or timeline set-clip-visual|set-clip-audio|set-clip-playback|add-keyframe|clear-animation|follow-motion|steady-shot` writes these

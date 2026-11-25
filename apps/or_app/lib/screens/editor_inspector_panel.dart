@@ -3847,8 +3847,11 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
             (value) =>
                 setState(() => _pitch = pitch.copyWith(mixHundredths: value)),
           ),
+          _pitchKeepVoiceRow(pitch),
           Text(
-            'Formants move with the pitch: a large shift changes how a voice sounds, not only how high.',
+            pitch.preserveFormants
+                ? 'The shift keeps the resonances where the recording had them, so a voice sounds like the same person.'
+                : 'Formants move with the pitch: a large shift changes how a voice sounds, not only how high.',
             key: const ValueKey('inspector-pitch-note'),
             style: TextStyle(
               color: OrColors.textMuted,
@@ -3859,6 +3862,48 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       ],
     );
   }
+
+  /// Keeps the recording's resonances where they were, or lets them ride the pitch.
+  ///
+  /// A switch rather than a slider because it is a decision between two KINDS of
+  /// effect: a chipmunk voice is formants moving, and a transposed performance
+  /// that still sounds like the same person is formants staying. The note under it
+  /// states which of the two is in force, because the difference is not visible in
+  /// the shift's own number.
+  Widget _pitchKeepVoiceRow(ProjectTimelinePitch pitch) => Row(
+    children: [
+      Expanded(
+        child: Text(
+          'Keep voice',
+          style: TextStyle(
+            color: OrColors.textSecondary,
+            fontSize: OrType.tinySize,
+          ),
+        ),
+      ),
+      ActionChip(
+        key: const ValueKey('inspector-pitch-keep-voice'),
+        label: Text(
+          pitch.preserveFormants ? 'On' : 'Off',
+          style: TextStyle(
+            color: OrColors.textSecondary,
+            fontSize: OrType.tinySize,
+          ),
+        ),
+        visualDensity: VisualDensity.compact,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        backgroundColor: pitch.preserveFormants
+            ? OrColors.backgroundRaised
+            : OrColors.background,
+        side: const BorderSide(color: OrColors.border),
+        onPressed: () => setState(
+          () => _pitch = pitch.copyWith(
+            preserveFormants: !pitch.preserveFormants,
+          ),
+        ),
+      ),
+    ],
+  );
 
   Widget _eqSection() {
     final eq = _eq;

@@ -490,6 +490,7 @@ fn audio_stages(
         let candidate = or_core::PitchShiftSettings {
             semitones_hundredths: view.pitch_semitones_hundredths,
             mix_hundredths: view.pitch_mix_hundredths,
+            preserve_formants: view.pitch_preserve_formants,
         };
         (view.pitch_present && !candidate.is_silent()).then_some(candidate)
     } else {
@@ -921,6 +922,7 @@ mod pitch_stage_tests {
             pitch_present: false,
             pitch_semitones_hundredths: 0,
             pitch_mix_hundredths: 0,
+            pitch_preserve_formants: false,
             update_pitch: false,
         }
     }
@@ -939,6 +941,7 @@ mod pitch_stage_tests {
             Some(PitchShiftSettings {
                 semitones_hundredths: -700,
                 mix_hundredths: 9_000,
+                preserve_formants: false,
             }),
             "an asked-for shift must land in the settings"
         );
@@ -956,6 +959,58 @@ mod pitch_stage_tests {
         );
     }
 
+    /// The correction travels with the shift, and a write that ignores it keeps it.
+    ///
+    /// The flag is a field of the SHIFT, not a separate stage: a person who asked
+    /// for their voice to be kept while transposing meant it about that
+    /// transposition, and a later write that moved the semitones must not silently
+    /// drop the correction — nor silently add one.
+    #[test]
+    fn a_correction_travels_with_the_shift_it_was_asked_for() {
+        let mut asked = view();
+        asked.update_pitch = true;
+        asked.pitch_present = true;
+        asked.pitch_semitones_hundredths = 1_200;
+        asked.pitch_mix_hundredths = 10_000;
+        asked.pitch_preserve_formants = true;
+        let written = audio_stages(&asked, AudioSettings::DEFAULT);
+        assert_eq!(
+            written.pitch.map(|pitch| pitch.preserve_formants),
+            Some(true),
+            "the correction the view asked for must reach the settings"
+        );
+
+        // A write that names the shift again says the whole of it, exactly as it does
+        // for the semitones and the mix.
+        let mut off = view();
+        off.update_pitch = true;
+        off.pitch_present = true;
+        off.pitch_semitones_hundredths = 1_200;
+        off.pitch_mix_hundredths = 10_000;
+        off.pitch_preserve_formants = false;
+        assert_eq!(
+            audio_stages(&off, written.clone())
+                .pitch
+                .map(|pitch| pitch.preserve_formants),
+            Some(false),
+            "switching the correction off must write an uncorrected shift, not keep the old one"
+        );
+
+        // And a write about ANOTHER stage keeps both halves.
+        let mut other = view();
+        other.update_chorus = true;
+        other.chorus_present = true;
+        other.chorus_mix_hundredths = 3_000;
+        other.chorus_voices = 2;
+        assert_eq!(
+            audio_stages(&other, written)
+                .pitch
+                .map(|pitch| pitch.preserve_formants),
+            Some(true),
+            "a chorus write must not reset the correction"
+        );
+    }
+
     /// Asking for a shift and naming none removes the stage.
     ///
     /// `update_pitch` with `pitch_present` false is "remove it", and a shift of zero
@@ -967,6 +1022,7 @@ mod pitch_stage_tests {
             pitch: Some(PitchShiftSettings {
                 semitones_hundredths: 500,
                 mix_hundredths: 10_000,
+                preserve_formants: false,
             }),
             ..AudioSettings::DEFAULT
         };

@@ -3727,10 +3727,14 @@ pub struct AudioSettings {
 /// cents flat next to a tuned instrument is audible as beating, and a semitone field
 /// could not express the correction.
 ///
-/// **Formants are not preserved.** This is a shifting engine, not a
-/// voice-preserving one: raising a voice makes it sound smaller as well as higher,
-/// which is what the effect is for but is not neutral. Documented here because a
-/// person reaching for "make the voice higher" is entitled to know.
+/// **Formants move with the pitch by DEFAULT.** This is a shifting engine first: a
+/// raised voice sounds smaller as well as higher, which is what the effect is for
+/// but is not neutral, so it is documented here because a person reaching for "make
+/// the voice higher" is entitled to know. A shift can ASK for the correction
+/// (`preserve_formants`), which re-places the spectral envelope at the frequency the
+/// recording had: the pitch moves, the person keeps sounding like themselves. The
+/// default stays off because the character change is the effect most people want,
+/// and a correction nobody asked for is a second opinion about their material.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PitchShiftSettings {
@@ -3740,6 +3744,21 @@ pub struct PitchShiftSettings {
     /// percent. At `10_000` the dry signal is gone; below that the two are mixed,
     /// which turns the stage into a harmoniser.
     pub mix_hundredths: u16,
+    /// Whether the formants stay where the recording put them.
+    ///
+    /// Off by default, and that is a decision rather than an omission: the
+    /// character change — a voice that sounds smaller as it rises — is what most
+    /// people reach for this effect to get, and it is what a chipmunk or a
+    /// deepened trailer voice IS. Turning the correction on is for the other job,
+    /// where a performance is transposed and has to keep sounding like the same
+    /// person: two octaves of correction would otherwise turn a baritone into a
+    /// different speaker.
+    ///
+    /// The field is omitted from the file when false, so a project saved by a
+    /// build that predates it still parses, and a clip whose shift never asked
+    /// for the correction writes the document it always wrote.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub preserve_formants: bool,
 }
 
 impl PitchShiftSettings {
@@ -3747,6 +3766,7 @@ impl PitchShiftSettings {
     pub const NONE: Self = Self {
         semitones_hundredths: 0,
         mix_hundredths: 0,
+        preserve_formants: false,
     };
 
     /// The default an enabled stage starts from: fully wet, at no shift.
@@ -3757,6 +3777,7 @@ impl PitchShiftSettings {
     pub const DEFAULT: Self = Self {
         semitones_hundredths: 0,
         mix_hundredths: 10_000,
+        preserve_formants: false,
     };
 
     /// The furthest this engine will shift, in hundredths of a semitone.
@@ -3798,8 +3819,16 @@ impl PitchShiftSettings {
             return "no shift".to_owned();
         }
         let semitones = f32::from(self.semitones_hundredths) / 100.0;
+        // The correction is named only when it is on: a line that always listed the
+        // setting would make the ordinary case read as if something unusual was
+        // chosen.
+        let voice = if self.preserve_formants {
+            ", voice kept"
+        } else {
+            ""
+        };
         format!(
-            "{semitones:+.2} st at {}%",
+            "{semitones:+.2} st at {}%{voice}",
             f32::from(self.mix_hundredths) / 100.0
         )
     }

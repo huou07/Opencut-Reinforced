@@ -1078,6 +1078,13 @@ pub struct ProjectTimelineAudioSettingsView {
     /// How far the pitch sits from the recorded one, in hundredths of a semitone.
     pub pitch_semitones_hundredths: i16,
     pub pitch_mix_hundredths: u16,
+    /// Whether the shift keeps the recording's spectral envelope where it was.
+    ///
+    /// Read only when `update_pitch` is set, like every other value in this stage:
+    /// the caller that names the shift states the whole of it. A `false` here is a
+    /// real answer — "let the character move with the pitch" — not "unset", which
+    /// is why it is not an `Option`.
+    pub pitch_preserve_formants: bool,
     pub update_pitch: bool,
 }
 

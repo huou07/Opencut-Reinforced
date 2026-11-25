@@ -3315,18 +3315,28 @@ class ProjectTimelineChorus {
 /// How far a clip's pitch sits from the recorded one.
 ///
 /// A granular transposition: the clip keeps its length (an octave up is not half
-/// a clip) and its formants move with the pitch, because nothing separates them.
-/// The pair is the shift and how much of the shifted copy is mixed in, which is
-/// what lets a small correction sit under the original rather than replace it.
+/// a clip). Its formants move with the pitch by default, because nothing
+/// separates them; [preserveFormants] asks for the correction that keeps a voice
+/// sounding like the same person. The pair is the shift and how much of the
+/// shifted copy is mixed in, which is what lets a small correction sit under the
+/// original rather than replace it.
 class ProjectTimelinePitch {
   const ProjectTimelinePitch({
     this.semitonesHundredths = 0,
     this.mixHundredths = 10000,
+    this.preserveFormants = false,
   });
 
   /// The shift in hundredths of a semitone: -700 is a fifth down.
   final int semitonesHundredths;
   final int mixHundredths;
+
+  /// Whether the resonances of the recording stay where they are.
+  ///
+  /// Off by default: the character change is the effect most people reach for,
+  /// and a chipmunk voice IS formants moving. On, the shift keeps the person and
+  /// moves only the pitch.
+  final bool preserveFormants;
 
   /// True when the stage adds nothing, which is stored as no stage at all.
   bool get isSilent => mixHundredths == 0 || semitonesHundredths == 0;
@@ -3339,15 +3349,18 @@ class ProjectTimelinePitch {
     if (isSilent) return 'untransposed';
     final shift = semitones;
     final sign = shift > 0 ? '+' : '';
-    return '$sign${shift.toStringAsFixed(2)} st · mix ${mixHundredths ~/ 100}%';
+    final voice = preserveFormants ? ' · voice kept' : '';
+    return '$sign${shift.toStringAsFixed(2)} st · mix ${mixHundredths ~/ 100}%$voice';
   }
 
   ProjectTimelinePitch copyWith({
     int? semitonesHundredths,
     int? mixHundredths,
+    bool? preserveFormants,
   }) => ProjectTimelinePitch(
     semitonesHundredths: semitonesHundredths ?? this.semitonesHundredths,
     mixHundredths: mixHundredths ?? this.mixHundredths,
+    preserveFormants: preserveFormants ?? this.preserveFormants,
   );
 }
 

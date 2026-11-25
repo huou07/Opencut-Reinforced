@@ -3505,6 +3505,7 @@ pub(crate) fn audio_settings_view(settings: AudioSettings) -> ProjectTimelineAud
         pitch_present: settings.pitch.is_some(),
         pitch_semitones_hundredths: settings.pitch.map_or(0, |pitch| pitch.semitones_hundredths),
         pitch_mix_hundredths: settings.pitch.map_or(0, |pitch| pitch.mix_hundredths),
+        pitch_preserve_formants: settings.pitch.is_some_and(|pitch| pitch.preserve_formants),
         chorus_rate_millihertz: settings
             .chorus
             .unwrap_or(or_core::ChorusSettings::DEFAULT)

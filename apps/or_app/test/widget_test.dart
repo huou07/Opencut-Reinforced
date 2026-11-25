@@ -8489,6 +8489,11 @@ void main() {
         findsOneWidget,
         reason: 'the section must say that formants move with the pitch',
       );
+      expect(
+        find.textContaining('Formants move with the pitch'),
+        findsOneWidget,
+        reason: 'an uncorrected shift must state the character it changes',
+      );
       await _scrollInspectorTo(
         tester,
         scrollable,
@@ -8504,6 +8509,46 @@ void main() {
         reason: 'switching the section on states a shift upward',
       );
       expect(pitch.mixHundredths, greaterThan(0));
+      expect(
+        pitch.preserveFormants,
+        isFalse,
+        reason:
+            'an untouched switch must not correct a shift nobody asked about',
+      );
+
+      // Asking for the voice to be kept travels with the shift, and the note under
+      // the switch changes to say what the effect now is.
+      await _scrollInspectorTo(
+        tester,
+        scrollable,
+        const ValueKey('inspector-pitch-keep-voice'),
+      );
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('inspector-pitch-keep-voice')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('inspector-pitch-keep-voice')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('sounds like the same person'),
+        findsOneWidget,
+        reason:
+            'the note must state the effect in force, not one fixed sentence',
+      );
+      await _scrollInspectorTo(
+        tester,
+        scrollable,
+        const ValueKey('inspector-audio-apply'),
+      );
+      await tester.tap(find.byKey(const ValueKey('inspector-audio-apply')));
+      await tester.pumpAndSettle();
+      expect(
+        gateway.lastAudioSettings?.pitch?.preserveFormants,
+        isTrue,
+        reason: 'the correction the person asked for must reach the clip',
+      );
 
       // And switching it off clears it rather than storing a shift of nothing.
       await _scrollInspectorTo(

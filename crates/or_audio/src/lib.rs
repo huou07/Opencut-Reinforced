@@ -991,6 +991,7 @@ impl fmt::Display for AudioProcessError {
 
 impl Error for AudioProcessError {}
 
+mod formant;
 mod meter;
 pub mod sfx;
 mod spectrum;
@@ -998,6 +999,10 @@ mod spectrum;
 pub use spectrum::{
     SPECTRUM_BANDS, SPECTRUM_FFT_SIZE, SPECTRUM_HIGH_HZ, SPECTRUM_LOW_HZ, SpectrumAnalyser,
     fft_in_place,
+};
+
+pub use formant::{
+    FORMANT_ANALYSIS_FRAMES, FORMANT_ORDER, FORMANT_UPDATE_FRAMES, FormantCorrector,
 };
 
 pub use meter::{
@@ -2721,6 +2726,13 @@ pub struct ClipDsp {
     echo: Echo,
     chorus: Chorus,
     pitch: PitchShift,
+    formants: FormantCorrector,
+    /// The block as it arrived, kept so the corrector has both sides of the shift.
+    ///
+    /// Held rather than allocated per block: this runs on the audio thread's
+    /// timetable, and a `Vec` that grows every callback is a lock and a copy the
+    /// real-time path cannot afford.
+    source_block: Vec<f32>,
     reverb: Reverb,
 }
 
@@ -2766,7 +2778,21 @@ impl ClipDsp {
         // different effect from moving the performance's; before the room because the
         // room should diffuse the pitch the clip actually has, not be pitched itself.
         if let Some(pitch) = settings.pitch.as_ref() {
+            let ratio = pitch.ratio();
+            // The correction needs the SAME frames before and after the shift, so
+            // the source block is copied before the shifter overwrites it. Both
+            // models come from that pairing: the recording's envelope from one side
+            // and the transposition's from the other.
+            let corrected = pitch.preserve_formants && ratio.is_some();
+            if corrected {
+                self.source_block.clear();
+                self.source_block.extend_from_slice(samples);
+            }
             self.pitch.process(samples, pitch);
+            if corrected && let Some(ratio) = ratio {
+                self.formants
+                    .correct_block(&self.source_block, samples, ratio);
+            }
         }
         // The room is the outermost thing a listener hears, so it runs after the
         // echo: a repeat that never reaches the room would sound pasted on, while a
@@ -2859,6 +2885,7 @@ mod pitch_shift_tests {
         let settings = PitchShiftSettings {
             semitones_hundredths: 1_200,
             mix_hundredths: 10_000,
+            preserve_formants: false,
         };
         shifter.process(&mut shifted, &settings);
         assert_eq!(
@@ -2884,6 +2911,7 @@ mod pitch_shift_tests {
             &PitchShiftSettings {
                 semitones_hundredths: -700,
                 mix_hundredths: 10_000,
+                preserve_formants: false,
             },
         );
         let offset = detune_hz(&shifted, 220.0, 9_600, 16_384);
@@ -2905,10 +2933,12 @@ mod pitch_shift_tests {
             PitchShiftSettings {
                 semitones_hundredths: 0,
                 mix_hundredths: 10_000,
+                preserve_formants: false,
             },
             PitchShiftSettings {
                 semitones_hundredths: 1_200,
                 mix_hundredths: 0,
+                preserve_formants: false,
             },
         ] {
             let mut processed = source.clone();
@@ -2934,6 +2964,7 @@ mod pitch_shift_tests {
             &PitchShiftSettings {
                 semitones_hundredths: 1_200,
                 mix_hundredths: 5_000,
+                preserve_formants: false,
             },
         );
         // The dry signal is untouched at the original pitch, so an estimator asked
@@ -2969,6 +3000,7 @@ mod pitch_shift_tests {
             &PitchShiftSettings {
                 semitones_hundredths: 1_200,
                 mix_hundredths: 10_000,
+                preserve_formants: false,
             },
         );
         // 5 ms windows: a twentieth of a grain, so the envelope is sampled finely
@@ -3004,6 +3036,7 @@ mod pitch_shift_tests {
             PitchShiftSettings {
                 semitones_hundredths: PitchShiftSettings::MAX_SEMITONES_HUNDREDTHS,
                 mix_hundredths: 10_000,
+                preserve_formants: false,
             }
             .is_valid()
         );
@@ -3011,6 +3044,7 @@ mod pitch_shift_tests {
             !PitchShiftSettings {
                 semitones_hundredths: PitchShiftSettings::MAX_SEMITONES_HUNDREDTHS + 1,
                 mix_hundredths: 10_000,
+                preserve_formants: false,
             }
             .is_valid()
         );
@@ -3018,6 +3052,7 @@ mod pitch_shift_tests {
             !PitchShiftSettings {
                 semitones_hundredths: 0,
                 mix_hundredths: 10_001,
+                preserve_formants: false,
             }
             .is_valid()
         );
@@ -3025,6 +3060,7 @@ mod pitch_shift_tests {
             PitchShiftSettings {
                 semitones_hundredths: 1_200,
                 mix_hundredths: 10_000,
+                preserve_formants: false,
             }
             .ratio(),
             Some(2.0)
@@ -3047,6 +3083,7 @@ mod pitch_shift_tests {
             pitch: Some(PitchShiftSettings {
                 semitones_hundredths: 1_200,
                 mix_hundredths: 10_000,
+                preserve_formants: false,
             }),
             ..AudioSettings::DEFAULT
         };
@@ -4373,6 +4410,247 @@ mod chorus_tests {
             changed > 0,
             "an engaged chorus must change the clip's samples; none of {} differed",
             out.len()
+        );
+    }
+}
+
+#[cfg(test)]
+mod formant_tests {
+    use super::{ENGINE_SAMPLE_RATE, FormantCorrector, PitchShift, fft_in_place};
+    use or_core::PitchShiftSettings;
+
+    /// A vowel: harmonics of `f0` shaped by two resonances.
+    ///
+    /// The harmonics are what a glottal pulse train is, and the gains over them
+    /// are the vocal tract's response — which is exactly the decomposition the
+    /// correction works on. A "vowel" made any other way (a filtered noise band,
+    /// say) has no pitch to shift, so it could not tell the two apart.
+    fn vowel(f0: f32, formants: [(f32, f32); 2], seconds: f32) -> Vec<f32> {
+        let frames = (ENGINE_SAMPLE_RATE * seconds) as usize;
+        let bandwidth = 90.0_f32;
+        let gain = |hz: f32| {
+            formants
+                .iter()
+                .map(|(centre, peak)| {
+                    let distance = (hz - centre) / bandwidth;
+                    peak / (1.0 + distance * distance)
+                })
+                .sum::<f32>()
+        };
+        let harmonics = (4_000.0 / f0) as usize;
+        let mut mono = vec![0.0_f32; frames];
+        for harmonic in 1..=harmonics {
+            let hz = f0 * harmonic as f32;
+            let amplitude = gain(hz);
+            if amplitude <= 1e-4 {
+                continue;
+            }
+            for (frame, sample) in mono.iter_mut().enumerate() {
+                *sample += amplitude
+                    * (std::f32::consts::TAU * hz * frame as f32 / ENGINE_SAMPLE_RATE).sin();
+            }
+        }
+        let peak = mono
+            .iter()
+            .fold(0.0_f32, |loudest, value| loudest.max(value.abs()));
+        if peak > 0.0 {
+            for sample in &mut mono {
+                *sample *= 0.5 / peak;
+            }
+        }
+        mono.into_iter().flat_map(|value| [value, value]).collect()
+    }
+
+    /// The frequency of the loudest bin in a window, in hertz.
+    ///
+    /// The envelope's peak, which is what a formant IS: the region the resonances
+    /// lift above everything else. A correction that works puts this back where the
+    /// source had it, and one that does not leaves it an octave up.
+    fn loudest_hz(samples: &[f32], start: usize, len: usize) -> f32 {
+        let mut real = vec![0.0_f32; len];
+        let mut imaginary = vec![0.0_f32; len];
+        for (index, slot) in real.iter_mut().enumerate() {
+            let sample = samples.get((start + index) * 2).copied().unwrap_or(0.0);
+            let phase = std::f32::consts::TAU * index as f32 / len as f32;
+            let window = 0.5 - 0.5 * phase.cos();
+            *slot = sample * window;
+        }
+        fft_in_place(&mut real, &mut imaginary);
+        let mut loudest = 0.0_f32;
+        let mut loudest_bin = 1;
+        // Below 5 kHz: above that a vowel has nothing, and the window's own skirt
+        // would win the comparison.
+        let top = (5_000.0 / (ENGINE_SAMPLE_RATE / len as f32)) as usize;
+        for bin in 1..top.min(len / 2) {
+            let magnitude = (real[bin] * real[bin] + imaginary[bin] * imaginary[bin]).sqrt();
+            if magnitude > loudest {
+                loudest = magnitude;
+                loudest_bin = bin;
+            }
+        }
+        loudest_bin as f32 * ENGINE_SAMPLE_RATE / len as f32
+    }
+
+    /// The formant of a fixed source and a shifted one, as a ratio.
+    ///
+    /// `preserve` decides whether the correction runs, and every other number is
+    /// held still, so the two answers differ only in the thing under test.
+    fn formant_ratio(preserve: bool, source: &[f32]) -> f32 {
+        let before = loudest_hz(source, 24_000, 16_384);
+        let mut shifted = source.to_vec();
+        PitchShift::default().process(
+            &mut shifted,
+            &PitchShiftSettings {
+                semitones_hundredths: 1_200,
+                mix_hundredths: 10_000,
+                preserve_formants: preserve,
+            },
+        );
+        if preserve {
+            let mut corrector = FormantCorrector::default();
+            corrector.correct_block(source, &mut shifted, 2.0);
+        }
+        loudest_hz(&shifted, 24_000, 16_384) / before
+    }
+
+    /// The correction, and the thing it has to be measured AGAINST.
+    ///
+    /// Both halves are asserted in one lane on purpose. A lane that only demanded
+    /// "the formant stayed put" would pass for a corrector that did nothing to a
+    /// signal whose formant never moved, and one that measured only the shifter
+    /// would pass for a corrector that was never called. The uncorrected answer is
+    /// the CONTROL: an octave up moves a 721 Hz formant to 1 444 Hz, and the
+    /// corrected answer has to put it back.
+    #[test]
+    fn a_corrected_octave_keeps_the_formant_the_recording_had() {
+        let source = vowel(120.0, [(700.0, 1.0), (1_200.0, 0.6)], 1.5);
+        let uncorrected = formant_ratio(false, &source);
+        assert!(
+            (1.8..=2.2).contains(&uncorrected),
+            "an octave up must move the formant with the pitch — measured {uncorrected:.2}x — \
+             or this lane is measuring nothing"
+        );
+        let corrected = formant_ratio(true, &source);
+        assert!(
+            (0.85..=1.15).contains(&corrected),
+            "the correction must put the formant back where the recording had it, and it \
+             moved it {corrected:.2}x instead of 1.00x"
+        );
+    }
+
+    /// A correction must not change how loud the clip is.
+    ///
+    /// The first version of this engine corrected the formant exactly and made the
+    /// clip 2.8x louder, which is a worse defect than the one it fixed: a person
+    /// transposing a line would hear it jump in the mix. The level is a property of
+    /// the SIGNAL, so it is matched from the signal rather than from the model.
+    #[test]
+    fn a_correction_does_not_change_the_clip_level() {
+        let source = vowel(120.0, [(700.0, 1.0), (1_200.0, 0.6)], 1.5);
+        let rms = |samples: &[f32]| {
+            let window = &samples[48_000..80_000];
+            let sum: f64 = window.iter().map(|s| f64::from(*s) * f64::from(*s)).sum();
+            (sum / window.len() as f64).sqrt()
+        };
+        let mut shifted = source.clone();
+        PitchShift::default().process(
+            &mut shifted,
+            &PitchShiftSettings {
+                semitones_hundredths: 1_200,
+                mix_hundredths: 10_000,
+                preserve_formants: false,
+            },
+        );
+        let before = rms(&shifted);
+        let mut corrected = shifted.clone();
+        FormantCorrector::default().correct_block(&source, &mut corrected, 2.0);
+        let after = rms(&corrected);
+        let change = after / before;
+        assert!(
+            (0.75..=1.3).contains(&change),
+            "a correction must leave the level within a few tenths of a decibel of the \
+             shifter's own, and it moved it to {change:.2}x ({before:.4} -> {after:.4})"
+        );
+    }
+
+    /// Before it has heard a whole frame, the corrector passes the signal through.
+    ///
+    /// A model fitted to a partly-filled buffer is a model of a fade-in, so the
+    /// opening of a corrected clip is the shifter's own output. Asserted because the
+    /// alternative — correcting from the first sample — colours the first 32 ms with
+    /// a resonance the recording never had.
+    #[test]
+    fn a_correction_passes_the_signal_through_until_it_has_heard_a_frame() {
+        let source = vowel(120.0, [(700.0, 1.0), (1_200.0, 0.0)], 0.2);
+        let mut corrector = FormantCorrector::default();
+        let head = 512 * 2;
+        let original = source[..head].to_vec();
+        let mut block = original.clone();
+        assert!(!corrector.is_ready(), "nothing heard yet");
+        corrector.correct_block(&source[..head], &mut block, 2.0);
+        assert_eq!(
+            block, original,
+            "an unready corrector must not touch a sample"
+        );
+    }
+
+    /// A correction never leaves a clip silent, whatever the model does.
+    ///
+    /// The filter's coefficients are an ESTIMATE, and an estimate can be wrong. A
+    /// wrong correction that sounds slightly off is a bad effect; one that produces
+    /// `NaN` is a clip that has gone missing. This ran as a real defect: an
+    /// unbounded interpolation walked the coefficients off to infinity and the RMS
+    /// read `7.5e11` before becoming `NaN`.
+    #[test]
+    fn a_correction_never_leaves_a_clip_silent_or_infinite() {
+        // A signal with no resonance at all is the hardest case for a model that
+        // assumes one.
+        let mut noise: Vec<f32> = (0..96_000)
+            .map(|index| {
+                let phase = index as f32 * 12.9898;
+                ((phase.sin() * 43_758.547).fract() - 0.5) * 0.4
+            })
+            .collect();
+        let source = noise.clone();
+        let mut corrector = FormantCorrector::default();
+        corrector.correct_block(&source, &mut noise, 2.0);
+        let bad = noise.iter().filter(|sample| !sample.is_finite()).count();
+        assert_eq!(bad, 0, "a correction produced {bad} non-finite samples");
+        let energy: f32 = noise.iter().map(|sample| sample.abs()).sum();
+        assert!(energy > 0.0, "a noise block came out silent");
+    }
+
+    /// The correction reaches the mix through the clip chain, not only on its own.
+    #[test]
+    fn a_corrected_shift_reaches_the_mix_through_the_clip_chain() {
+        use super::ClipDsp;
+        use or_core::AudioSettings;
+
+        let source = vowel(120.0, [(700.0, 1.0), (1_200.0, 0.6)], 1.5);
+        let place = |preserve| {
+            let mut processed = source.clone();
+            ClipDsp::default().process(
+                &mut processed,
+                &AudioSettings {
+                    pitch: Some(PitchShiftSettings {
+                        semitones_hundredths: 1_200,
+                        mix_hundredths: 10_000,
+                        preserve_formants: preserve,
+                    }),
+                    ..AudioSettings::DEFAULT
+                },
+            );
+            loudest_hz(&processed, 24_000, 16_384)
+        };
+        let moved = place(false);
+        let kept = place(true);
+        assert!(
+            (1_300.0..=1_600.0).contains(&moved),
+            "the chain must move the formant when no correction is asked for, and put it at {moved:.0} Hz"
+        );
+        assert!(
+            (620.0..=820.0).contains(&kept),
+            "the chain must keep the formant when the correction is on, and it sits at {kept:.0} Hz"
         );
     }
 }

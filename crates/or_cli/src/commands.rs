@@ -5729,6 +5729,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--chorus-voices",
                     "--pitch-semitones",
                     "--pitch-mix",
+                    "--pitch-keep-voice",
                     "--gain-curve",
                     "--pan-curve",
                 ],
@@ -5924,6 +5925,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 audio.pitch = None;
             } else if options.value("--pitch-semitones").is_some()
                 || options.value("--pitch-mix").is_some()
+                || options.value("--pitch-keep-voice").is_some()
             {
                 // A partial write never resets the field it did not name, the same
                 // rule every other stage follows. Semitones arrive as a whole number
@@ -5952,6 +5954,12 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 }
                 if let Some(value) = optional_u16(&options, "--pitch-mix", json)? {
                     pitch.mix_hundredths = value;
+                }
+                // A switch, and it states the whole of the correction rather than
+                // flipping it: a partial write that never named this flag keeps the
+                // clip's answer, the same rule every other field of the stage follows.
+                if let Some(value) = optional_bool(&options, "--pitch-keep-voice", json)? {
+                    pitch.preserve_formants = value;
                 }
                 // A shift of nothing is no stage: storing one would make every clip
                 // run two read heads that do nothing at all.

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'package:or_app_bridge/or_app_bridge.dart' as rust;
@@ -694,7 +695,7 @@ class RustProjectGateway implements ProjectGateway {
         ),
         audio: settings.audio == null
             ? null
-            : _projectAudioSettings(settings.audio!),
+            : projectAudioSettings(settings.audio!),
       );
     } on rust.ProjectBridgeError catch (error) {
       throw ProjectGatewayException(error.code, error.message);
@@ -909,7 +910,7 @@ class RustProjectGateway implements ProjectGateway {
         updateTransitionOut: settings.updateTransitionOut,
         audio: settings.audio == null
             ? null
-            : _rustAudioSettings(settings.audio!),
+            : rustAudioSettings(settings.audio!),
       ),
     ),
   );
@@ -1046,7 +1047,7 @@ class RustProjectGateway implements ProjectGateway {
         trackId: trackId,
         clipId: clipId,
       );
-      return _projectAudioSettings(settings);
+      return projectAudioSettings(settings);
     } on rust.ProjectBridgeError catch (error) {
       throw ProjectGatewayException(error.code, error.message);
     }
@@ -1066,7 +1067,7 @@ class RustProjectGateway implements ProjectGateway {
       expectedRevision: current.revision,
       trackId: trackId,
       clipId: clipId,
-      settings: _rustAudioSettings(settings),
+      settings: rustAudioSettings(settings),
     ),
   );
 
@@ -2652,7 +2653,8 @@ class RustProjectGateway implements ProjectGateway {
       );
 
   /// Maps the app's audio model back to the bridge's view, stages included.
-  static rust.ProjectTimelineAudioSettingsView _rustAudioSettings(
+  @visibleForTesting
+  static rust.ProjectTimelineAudioSettingsView rustAudioSettings(
     ProjectTimelineAudioSettings settings,
   ) {
     final eq = settings.eq;
@@ -2715,6 +2717,7 @@ class RustProjectGateway implements ProjectGateway {
       pitchPresent: settings.pitch != null,
       pitchSemitonesHundredths: settings.pitch?.semitonesHundredths ?? 0,
       pitchMixHundredths: settings.pitch?.mixHundredths ?? 0,
+      pitchPreserveFormants: settings.pitch?.preserveFormants ?? false,
       updatePitch: true,
     );
   }
@@ -2724,7 +2727,8 @@ class RustProjectGateway implements ProjectGateway {
   /// The presence flags matter: `eq_present` false means the clip has no EQ, not
   /// a flat one, and the difference is whether a stage exists in the project at
   /// all.
-  static ProjectTimelineAudioSettings _projectAudioSettings(
+  @visibleForTesting
+  static ProjectTimelineAudioSettings projectAudioSettings(
     rust.ProjectTimelineAudioSettingsView settings,
   ) => ProjectTimelineAudioSettings(
     gainMilliDecibels: settings.gainMillidecibels,
@@ -2791,6 +2795,7 @@ class RustProjectGateway implements ProjectGateway {
         ? ProjectTimelinePitch(
             semitonesHundredths: settings.pitchSemitonesHundredths,
             mixHundredths: settings.pitchMixHundredths,
+            preserveFormants: settings.pitchPreserveFormants,
           )
         : null,
   );

@@ -11329,6 +11329,7 @@ impl SseDecode for crate::api::views::ProjectTimelineAudioSettingsView {
         let mut var_pitchPresent = <bool>::sse_decode(deserializer);
         let mut var_pitchSemitonesHundredths = <i16>::sse_decode(deserializer);
         let mut var_pitchMixHundredths = <u16>::sse_decode(deserializer);
+        let mut var_pitchPreserveFormants = <bool>::sse_decode(deserializer);
         let mut var_updatePitch = <bool>::sse_decode(deserializer);
         return crate::api::views::ProjectTimelineAudioSettingsView {
             gain_millidecibels: var_gainMillidecibels,
@@ -11384,6 +11385,7 @@ impl SseDecode for crate::api::views::ProjectTimelineAudioSettingsView {
             pitch_present: var_pitchPresent,
             pitch_semitones_hundredths: var_pitchSemitonesHundredths,
             pitch_mix_hundredths: var_pitchMixHundredths,
+            pitch_preserve_formants: var_pitchPreserveFormants,
             update_pitch: var_updatePitch,
         };
     }
@@ -15462,6 +15464,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineAudioSe
             self.pitch_present.into_into_dart().into_dart(),
             self.pitch_semitones_hundredths.into_into_dart().into_dart(),
             self.pitch_mix_hundredths.into_into_dart().into_dart(),
+            self.pitch_preserve_formants.into_into_dart().into_dart(),
             self.update_pitch.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -18634,6 +18637,7 @@ impl SseEncode for crate::api::views::ProjectTimelineAudioSettingsView {
         <bool>::sse_encode(self.pitch_present, serializer);
         <i16>::sse_encode(self.pitch_semitones_hundredths, serializer);
         <u16>::sse_encode(self.pitch_mix_hundredths, serializer);
+        <bool>::sse_encode(self.pitch_preserve_formants, serializer);
         <bool>::sse_encode(self.update_pitch, serializer);
     }
 }

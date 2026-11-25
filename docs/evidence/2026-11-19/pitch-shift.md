@@ -103,8 +103,10 @@ say so in the lane rather than hiding it behind a loose bound.
 
 ## What this is not
 
-- No formant preservation. A granular shifter moves the whole spectrum, so a large
-  upward shift makes a voice sound like a different person. The section says so.
+- Formant preservation was not here when this page was written. It is now, as an
+  opt-in switch — see `docs/evidence/2026-11-25/a-voice-that-keeps-its-shape.md` —
+  and the default still moves the whole spectrum, so this page's account of the
+  DEFAULT behaviour stands.
 - No phase vocoder, so no artefact-free transient handling: a hard consonant
   through a large shift smears by up to one grain.
 - No per-band or per-note editing, no time-stretch independent of pitch, no

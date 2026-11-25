@@ -11362,8 +11362,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_project_timeline_audio_settings_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 54)
-      throw Exception('unexpected arr length: expect 54 but see ${arr.length}');
+    if (arr.length != 55)
+      throw Exception('unexpected arr length: expect 55 but see ${arr.length}');
     return ProjectTimelineAudioSettingsView(
       gainMillidecibels: dco_decode_i_32(arr[0]),
       panBasisPoints: dco_decode_i_16(arr[1]),
@@ -11418,7 +11418,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       pitchPresent: dco_decode_bool(arr[50]),
       pitchSemitonesHundredths: dco_decode_i_16(arr[51]),
       pitchMixHundredths: dco_decode_u_16(arr[52]),
-      updatePitch: dco_decode_bool(arr[53]),
+      pitchPreserveFormants: dco_decode_bool(arr[53]),
+      updatePitch: dco_decode_bool(arr[54]),
     );
   }
 
@@ -15150,6 +15151,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_pitchPresent = sse_decode_bool(deserializer);
     var var_pitchSemitonesHundredths = sse_decode_i_16(deserializer);
     var var_pitchMixHundredths = sse_decode_u_16(deserializer);
+    var var_pitchPreserveFormants = sse_decode_bool(deserializer);
     var var_updatePitch = sse_decode_bool(deserializer);
     return ProjectTimelineAudioSettingsView(
       gainMillidecibels: var_gainMillidecibels,
@@ -15205,6 +15207,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       pitchPresent: var_pitchPresent,
       pitchSemitonesHundredths: var_pitchSemitonesHundredths,
       pitchMixHundredths: var_pitchMixHundredths,
+      pitchPreserveFormants: var_pitchPreserveFormants,
       updatePitch: var_updatePitch,
     );
   }
@@ -18739,6 +18742,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.pitchPresent, serializer);
     sse_encode_i_16(self.pitchSemitonesHundredths, serializer);
     sse_encode_u_16(self.pitchMixHundredths, serializer);
+    sse_encode_bool(self.pitchPreserveFormants, serializer);
     sse_encode_bool(self.updatePitch, serializer);
   }
 

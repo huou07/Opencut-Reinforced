@@ -2842,6 +2842,40 @@ fn a_pitch_shift_is_written_read_back_kept_and_cleared_through_the_verb() {
         "a fifth down is -7 semitones: {shifted}"
     );
     assert_eq!(shifted["pitch"]["mix_hundredths"], serde_json::json!(8_000));
+    // A shift nobody asked to correct writes no key for the correction, so a project
+    // saved by a build that predates the field still parses and a clip that never
+    // wanted it writes the document it always wrote.
+    assert!(
+        shifted["pitch"]["preserve_formants"].is_null(),
+        "an uncorrected shift must not write the correction key: {shifted}"
+    );
+
+    // Asking for the correction records it, and the read-back says so in words.
+    let kept = write(&[
+        "--pitch-semitones",
+        "-7",
+        "--pitch-mix",
+        "8000",
+        "--pitch-keep-voice",
+        "true",
+    ]);
+    assert_eq!(
+        kept["pitch"]["preserve_formants"],
+        serde_json::json!(true),
+        "the correction the verb was asked for must reach the project: {kept}"
+    );
+    // Turning it back off is a write, not an omission: a person who changed their
+    // mind must not have to clear the stage to say so.
+    let dropped = write(&["--pitch-keep-voice", "false"]);
+    assert!(
+        dropped["pitch"]["preserve_formants"].is_null(),
+        "switching the correction off must drop the key again: {dropped}"
+    );
+    assert_eq!(
+        dropped["pitch"]["semitones_hundredths"],
+        serde_json::json!(-700),
+        "and it must not disturb the shift it was asked about"
+    );
 
     // An unrelated write must not reset the pitch: a partial write never clears a
     // field it did not name.
