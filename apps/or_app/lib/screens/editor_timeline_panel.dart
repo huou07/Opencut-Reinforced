@@ -734,9 +734,20 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
           // committed position is the fallback for every other frame.
           final playhead = _scrubPosition ?? preview?.position;
           final trackRows = <Widget>[];
+          // Where each lane starts, measured from the top of the scrolling
+          // canvas. The lane column is a plain stack of fixed heights, so a
+          // group join can be drawn across lanes without asking for a render
+          // box: the alternative is a layout callback that runs after paint,
+          // and a connector that appears one frame late is a connector that
+          // flickers every time a clip is dropped.
+          final laneTops = <String, double>{};
+          var laneTop = _timelineRulerHeight;
           for (var walk = 0; walk < snapshot.items.length; walk += 1) {
             final track = snapshot.items[walk];
             final page = widget.clipPages[track.trackId];
+            laneTops[track.trackId] = laneTop;
+            laneTop += _timelineLaneHeight;
+            if (page?.nextOffset != null) laneTop += _timelineLoadMoreHeight;
             final loadedCount = page?.items.length ?? 0;
             final countLabel = loadedCount < track.clipCount
                 ? '$loadedCount / ${track.clipCount}'
@@ -809,181 +820,212 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                               scrollDirection: Axis.horizontal,
                               child: SizedBox(
                                 width: canvasWidth,
-                                child: Column(
+                                // The joins are drawn ABOVE the lane column
+                                // rather than inside a clip's own stack,
+                                // because the ordinary link is a picture and
+                                // its sound on two different tracks: nothing
+                                // drawn inside one lane can reach the other
+                                // one, which is why the only evidence of a
+                                // group used to be a badge per clip and a
+                                // promise in a tooltip.
+                                child: Stack(
                                   children: [
-                                    SizedBox(
-                                      height: _timelineRulerHeight,
-                                      child: _TimelineMarkerRuler(
-                                        markers:
-                                            widget.markerPage?.items ??
-                                            const [],
-                                        playhead: playhead,
-                                        contentEnd: preview?.contentEnd,
-                                        pixelsPerSecond: scale,
-                                        tickSeconds: tickSeconds,
-                                        width: canvasWidth,
-                                        onScrubTo: widget.onScrubTo == null
-                                            ? null
-                                            : _scrubAt,
-                                        onScrubEnd: _endScrub,
-                                        loadingMore: widget.loadingMoreMarkers,
-                                        onLoadMore:
-                                            widget.markerPage?.nextOffset ==
-                                                null
-                                            ? null
-                                            : widget.onLoadMoreMarkers,
-                                        busy: widget.busy,
-                                        snapGuide: _snapGuide,
-                                        onOpenMarker: (marker) => unawaited(
-                                          _showTimelineMarkerActions(
-                                            context: context,
-                                            project: widget.project,
-                                            marker: marker,
-                                            onMove: widget.onMoveMarker,
-                                            onRename: widget.onRenameMarker,
-                                            onDelete: widget.onDeleteMarker,
+                                    Column(
+                                      children: [
+                                        SizedBox(
+                                          height: _timelineRulerHeight,
+                                          child: _TimelineMarkerRuler(
+                                            markers:
+                                                widget.markerPage?.items ??
+                                                const [],
+                                            playhead: playhead,
+                                            contentEnd: preview?.contentEnd,
+                                            pixelsPerSecond: scale,
+                                            tickSeconds: tickSeconds,
+                                            width: canvasWidth,
+                                            onScrubTo: widget.onScrubTo == null
+                                                ? null
+                                                : _scrubAt,
+                                            onScrubEnd: _endScrub,
+                                            loadingMore:
+                                                widget.loadingMoreMarkers,
+                                            onLoadMore:
+                                                widget.markerPage?.nextOffset ==
+                                                    null
+                                                ? null
+                                                : widget.onLoadMoreMarkers,
                                             busy: widget.busy,
+                                            snapGuide: _snapGuide,
+                                            onOpenMarker: (marker) => unawaited(
+                                              _showTimelineMarkerActions(
+                                                context: context,
+                                                project: widget.project,
+                                                marker: marker,
+                                                onMove: widget.onMoveMarker,
+                                                onRename: widget.onRenameMarker,
+                                                onDelete: widget.onDeleteMarker,
+                                                busy: widget.busy,
+                                              ),
+                                            ),
+                                            onMoveMarker:
+                                                widget.onMoveMarker == null
+                                                ? null
+                                                : (marker, timelineTime) =>
+                                                      widget.onMoveMarker!(
+                                                        widget.project!,
+                                                        marker,
+                                                        timelineTime,
+                                                      ),
                                           ),
                                         ),
-                                        onMoveMarker:
-                                            widget.onMoveMarker == null
-                                            ? null
-                                            : (marker, timelineTime) =>
-                                                  widget.onMoveMarker!(
-                                                    widget.project!,
-                                                    marker,
-                                                    timelineTime,
-                                                  ),
-                                      ),
-                                    ),
-                                    for (final track in snapshot.items) ...[
-                                      _TimelineTrackLane(
-                                        laneKey: _laneKeys.putIfAbsent(
-                                          track.trackId,
-                                          GlobalKey.new,
-                                        ),
-                                        track: track,
-                                        clips:
-                                            widget
-                                                .clipPages[track.trackId]
-                                                ?.items ??
-                                            const [],
-                                        mediaItems: widget.mediaItems,
-                                        mediaPreviews: widget.mediaPreviews,
-                                        width: canvasWidth,
-                                        pixelsPerSecond: scale,
-                                        tickSeconds: tickSeconds,
-                                        playhead: playhead,
-                                        gesture: _gesture,
-                                        snapGuide: _snapGuide,
-                                        selectedClipId: _selectedClipId,
-                                        selectedClipIds: _selectedClipIds,
-                                        bladeMode: widget.bladeMode,
-                                        marqueeRect:
-                                            _marqueeTrackId == track.trackId &&
-                                                _marqueeAnchor != null &&
-                                                _marqueeCurrent != null
-                                            ? Rect.fromPoints(
-                                                _marqueeAnchor!,
-                                                _marqueeCurrent!,
-                                              )
-                                            : null,
-                                        onMarqueeStart: (local) =>
-                                            _beginMarquee(track.trackId, local),
-                                        onMarqueeUpdate: (local) =>
-                                            _updateMarquee(
+                                        for (final track in snapshot.items) ...[
+                                          _TimelineTrackLane(
+                                            laneKey: _laneKeys.putIfAbsent(
                                               track.trackId,
-                                              local,
+                                              GlobalKey.new,
                                             ),
-                                        onMarqueeEnd: () => _endMarquee(track),
-                                        // Pressing empty lane space moves the
-                                        // playhead, and the playhead line is
-                                        // itself a drag surface in every lane.
-                                        onScrubTo: widget.onScrubTo == null
-                                            ? null
-                                            : _scrubAt,
-                                        onScrubEnd: _endScrub,
-                                        onBladeSplit:
-                                            widget.project == null ||
-                                                widget.onSplitClip == null
-                                            ? null
-                                            : (clip, time) => unawaited(
-                                                widget.onSplitClip!(
-                                                  widget.project!,
-                                                  clip,
-                                                  time,
+                                            track: track,
+                                            clips:
+                                                widget
+                                                    .clipPages[track.trackId]
+                                                    ?.items ??
+                                                const [],
+                                            mediaItems: widget.mediaItems,
+                                            mediaPreviews: widget.mediaPreviews,
+                                            width: canvasWidth,
+                                            pixelsPerSecond: scale,
+                                            tickSeconds: tickSeconds,
+                                            playhead: playhead,
+                                            gesture: _gesture,
+                                            snapGuide: _snapGuide,
+                                            selectedClipId: _selectedClipId,
+                                            selectedClipIds: _selectedClipIds,
+                                            bladeMode: widget.bladeMode,
+                                            marqueeRect:
+                                                _marqueeTrackId ==
+                                                        track.trackId &&
+                                                    _marqueeAnchor != null &&
+                                                    _marqueeCurrent != null
+                                                ? Rect.fromPoints(
+                                                    _marqueeAnchor!,
+                                                    _marqueeCurrent!,
+                                                  )
+                                                : null,
+                                            onMarqueeStart: (local) =>
+                                                _beginMarquee(
+                                                  track.trackId,
+                                                  local,
                                                 ),
-                                              ),
-                                        onDropMedia:
-                                            widget.onAddMediaToTimeline ==
-                                                    null ||
+                                            onMarqueeUpdate: (local) =>
+                                                _updateMarquee(
+                                                  track.trackId,
+                                                  local,
+                                                ),
+                                            onMarqueeEnd: () =>
+                                                _endMarquee(track),
+                                            // Pressing empty lane space moves the
+                                            // playhead, and the playhead line is
+                                            // itself a drag surface in every lane.
+                                            onScrubTo: widget.onScrubTo == null
+                                                ? null
+                                                : _scrubAt,
+                                            onScrubEnd: _endScrub,
+                                            onBladeSplit:
                                                 widget.project == null ||
-                                                widget.busy
-                                            ? null
-                                            : (media, position) =>
-                                                  _dropMediaOnTrack(
-                                                    track,
-                                                    media,
-                                                    position,
-                                                    scale,
+                                                    widget.onSplitClip == null
+                                                ? null
+                                                : (clip, time) => unawaited(
+                                                    widget.onSplitClip!(
+                                                      widget.project!,
+                                                      clip,
+                                                      time,
+                                                    ),
                                                   ),
-                                        onOpenClip: (clip) =>
-                                            _selectClip(track, clip),
-                                        onOpenClipMenu: (clip, position) =>
-                                            unawaited(
-                                              _showClipMenu(
-                                                track,
-                                                clip,
-                                                position,
-                                              ),
-                                            ),
-                                        onMoveStart: track.state.locked
-                                            ? null
-                                            : (clip, details) =>
-                                                  _beginMoveGesture(
+                                            onDropMedia:
+                                                widget.onAddMediaToTimeline ==
+                                                        null ||
+                                                    widget.project == null ||
+                                                    widget.busy
+                                                ? null
+                                                : (media, position) =>
+                                                      _dropMediaOnTrack(
+                                                        track,
+                                                        media,
+                                                        position,
+                                                        scale,
+                                                      ),
+                                            onOpenClip: (clip) =>
+                                                _selectClip(track, clip),
+                                            onOpenClipMenu: (clip, position) =>
+                                                unawaited(
+                                                  _showClipMenu(
                                                     track,
                                                     clip,
-                                                    details,
+                                                    position,
                                                   ),
-                                        onMoveUpdate: (clip, details) =>
-                                            _updateMoveGesture(clip, details),
-                                        onMoveEnd: (clip, details) =>
-                                            _endMoveGesture(clip, details),
-                                        onMoveCancel: _cancelPointerGesture,
-                                        onTrimStart: track.state.locked
-                                            ? null
-                                            : (
-                                                clip,
-                                                details,
-                                              ) => _beginTrimGesture(
-                                                track,
-                                                clip,
-                                                ProjectTimelineTrimEdge.start,
-                                                details,
-                                              ),
-                                        onTrimEnd: track.state.locked
-                                            ? null
-                                            : (clip, details) =>
-                                                  _beginTrimGesture(
+                                                ),
+                                            onMoveStart: track.state.locked
+                                                ? null
+                                                : (clip, details) =>
+                                                      _beginMoveGesture(
+                                                        track,
+                                                        clip,
+                                                        details,
+                                                      ),
+                                            onMoveUpdate: (clip, details) =>
+                                                _updateMoveGesture(
+                                                  clip,
+                                                  details,
+                                                ),
+                                            onMoveEnd: (clip, details) =>
+                                                _endMoveGesture(clip, details),
+                                            onMoveCancel: _cancelPointerGesture,
+                                            onTrimStart: track.state.locked
+                                                ? null
+                                                : (clip, details) =>
+                                                      _beginTrimGesture(
+                                                        track,
+                                                        clip,
+                                                        ProjectTimelineTrimEdge
+                                                            .start,
+                                                        details,
+                                                      ),
+                                            onTrimEnd: track.state.locked
+                                                ? null
+                                                : (
+                                                    clip,
+                                                    details,
+                                                  ) => _beginTrimGesture(
                                                     track,
                                                     clip,
                                                     ProjectTimelineTrimEdge.end,
                                                     details,
                                                   ),
-                                        onTrimUpdate: (clip, details) =>
-                                            _updateTrimGesture(clip, details),
-                                        onTrimFinish: (clip, details) =>
-                                            _endTrimGesture(clip, details),
-                                        onTrimCancel: _cancelPointerGesture,
-                                      ),
-                                      if (widget
-                                              .clipPages[track.trackId]
-                                              ?.nextOffset !=
-                                          null)
-                                        _TimelineLoadMoreLane(
-                                          width: canvasWidth,
-                                        ),
-                                    ],
+                                            onTrimUpdate: (clip, details) =>
+                                                _updateTrimGesture(
+                                                  clip,
+                                                  details,
+                                                ),
+                                            onTrimFinish: (clip, details) =>
+                                                _endTrimGesture(clip, details),
+                                            onTrimCancel: _cancelPointerGesture,
+                                          ),
+                                          if (widget
+                                                  .clipPages[track.trackId]
+                                                  ?.nextOffset !=
+                                              null)
+                                            _TimelineLoadMoreLane(
+                                              width: canvasWidth,
+                                            ),
+                                        ],
+                                      ],
+                                    ),
+                                    ..._linkedGroupJoins(
+                                      snapshot.items,
+                                      laneTops,
+                                      scale,
+                                      canvasWidth,
+                                    ),
                                   ],
                                 ),
                               ),
@@ -1011,6 +1053,80 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     padding: EdgeInsets.zero,
     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
   );
+
+  /// One bracket per link group, drawn across the lanes its members live on.
+  ///
+  /// The badge on a clip says the clip is in a group; this says WHICH clips are
+  /// in it. Without it a group of a picture and its sound has two badges and no
+  /// visible pairing, so a person has to drag one to find out what moves with
+  /// it — and a drag is a change to the project, which is a lot to spend on a
+  /// question a line can answer.
+  ///
+  /// A bracket rather than a line joining the two clip bodies: the members are
+  /// usually at different times as well as on different lanes (a picture and a
+  /// sound trimmed to it), and a diagonal between two clip centres would cross
+  /// every clip in between and read as a relationship with those too.
+  List<Widget> _linkedGroupJoins(
+    List<ProjectTimelineTrack> tracks,
+    Map<String, double> laneTops,
+    double pixelsPerSecond,
+    double canvasWidth,
+  ) {
+    final groups = <String, List<(double, double, double, double)>>{};
+    for (final track in tracks) {
+      final laneTop = laneTops[track.trackId];
+      final clips = widget.clipPages[track.trackId]?.items ?? const [];
+      if (laneTop == null) continue;
+      for (final clip in clips) {
+        final link = clip.link;
+        if (link == null) continue;
+        final start = clip.timelineStart.secondsForDisplay;
+        final end = clip.timelineEnd.secondsForDisplay;
+        if (!start.isFinite || !end.isFinite || end <= start) continue;
+        groups.putIfAbsent(link, () => []).add((
+          start * pixelsPerSecond,
+          end * pixelsPerSecond,
+          laneTop + 5,
+          laneTop + 5 + (_timelineLaneHeight - 10),
+        ));
+      }
+    }
+    final joins = <Widget>[];
+    for (final entry in groups.entries) {
+      final members = entry.value;
+      // A group of one is a file the engine refuses to read, but a page that
+      // has loaded one member of a two-member group is ordinary: drawing a
+      // bracket for it would claim a pairing the strip cannot show.
+      if (members.length < 2) continue;
+      var left = members.first.$1;
+      var right = members.first.$2;
+      var top = members.first.$3;
+      var bottom = members.first.$4;
+      for (final member in members) {
+        left = math.min(left, member.$1);
+        right = math.max(right, member.$2);
+        top = math.min(top, member.$3);
+        bottom = math.max(bottom, member.$4);
+      }
+      left = left.clamp(0.0, canvasWidth).toDouble();
+      right = right.clamp(0.0, math.max(0.0, canvasWidth)).toDouble();
+      if (right - left < 2) continue;
+      final runY = bottom + 2;
+      joins.add(
+        Positioned(
+          key: ValueKey('timeline-link-join-${entry.key}'),
+          left: left,
+          top: top,
+          width: right - left,
+          height: runY - top + 2,
+          child: const IgnorePointer(
+            child: CustomPaint(painter: _LinkJoinPainter()),
+          ),
+        ),
+      );
+    }
+    return joins;
+  }
 
   Widget _timelineViewControls() {
     final selectedClip = _selectedClip;
@@ -2446,6 +2562,9 @@ double _timelineTrackHeaderWidthFor(double availableWidth) =>
 const double _timelineRulerHeight = 38;
 const double _timelineLaneHeight = 58;
 
+/// Height of the strip that says a lane has more clips to load.
+const double _timelineLoadMoreHeight = 32;
+
 /// The largest text scale a track header's two lines can honour.
 ///
 /// The lane is a fixed [_timelineLaneHeight] because every clip on it is drawn
@@ -3326,13 +3445,44 @@ class _TimelineLoadMoreLane extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    height: 32,
+    height: _timelineLoadMoreHeight,
     width: width,
     decoration: const BoxDecoration(
       color: OrColors.background,
       border: Border(bottom: BorderSide(color: OrColors.border)),
     ),
   );
+}
+
+/// The bracket that ties a link group's clips together across lanes.
+///
+/// Drawn with a cap at each end so it reads as a span with two ends rather than
+/// as a rule: the two ends are the members, and the run underneath them is what
+/// says those two go together. Faint on purpose — a strip is where a person
+/// looks at their clips, and a connector that competed with them for attention
+/// would be a second thing to read on every frame.
+class _LinkJoinPainter extends CustomPainter {
+  const _LinkJoinPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
+    final paint = Paint()
+      ..color = OrColors.selection.withValues(alpha: 0.55)
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    final runY = size.height - 2;
+    final path = Path()
+      ..moveTo(0.5, 0)
+      ..lineTo(0.5, runY)
+      ..lineTo(math.max(1.0, size.width - 0.5), runY)
+      ..lineTo(math.max(1.0, size.width - 0.5), 0);
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _LinkJoinPainter oldDelegate) => false;
 }
 
 enum _ClipMenuChoice {

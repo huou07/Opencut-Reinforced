@@ -254,6 +254,64 @@ fn a_group_of_one_is_refused_when_the_file_is_read() {
 }
 
 #[test]
+fn linking_a_clip_that_is_already_in_a_group_does_not_strand_its_old_partner() {
+    // A clip holds one id, so re-linking it is a MOVE from one group to
+    // another. The clip that stays behind would name a group of one - the state
+    // the file reader refuses - so the command has to reach it too, or a link
+    // writes a project that cannot be opened again.
+    let mut session = session_with_state("link-relink", 0);
+    seed_media_and_track(&mut session, MEDIA_A, TRACK_A);
+    add_track(&mut session, TRACK_B, "audio").unwrap();
+    add_track(&mut session, TRACK_C, "audio").unwrap();
+    execute(
+        &mut session,
+        "media.add",
+        json!({ "item": audio_media_item(MEDIA_B, "file:///missing/sound.wav") }),
+    )
+    .unwrap();
+    execute(
+        &mut session,
+        "media.add",
+        json!({ "item": audio_media_item(MEDIA_C, "file:///missing/other.wav") }),
+    )
+    .unwrap();
+    for (clip, track, media) in [
+        (CLIP_A, TRACK_A, MEDIA_A),
+        (CLIP_B, TRACK_B, MEDIA_B),
+        (CLIP_C, TRACK_C, MEDIA_C),
+    ] {
+        insert_clip(&mut session, clip, track, media, (0, 1), (0, 1), (4, 1)).unwrap();
+    }
+    execute(
+        &mut session,
+        "timeline.clips.link",
+        json!({ "clip_ids": [CLIP_A, CLIP_B] }),
+    )
+    .unwrap();
+    let first = link_group(&session, CLIP_A).expect("the pair must share a group");
+
+    execute(
+        &mut session,
+        "timeline.clips.link",
+        json!({ "clip_ids": [CLIP_A, CLIP_C] }),
+    )
+    .unwrap();
+    let second = link_group(&session, CLIP_A).expect("the new pair must share a group");
+    assert_ne!(first, second, "the clip must have MOVED to the new group");
+    assert_eq!(link_group(&session, CLIP_C), Some(second));
+    let stranded = link_group(&session, CLIP_B);
+    assert_ne!(
+        stranded,
+        Some(first),
+        "the clip left in the old group would name a group of one, which the file reader refuses"
+    );
+    // The real proof is that the project can still be read: encoding and
+    // decoding runs the whole-timeline validation the command does not.
+    let encoded = encode_project(&session.project).unwrap();
+    decode_project(&encoded).expect("a link must not write a project that cannot be opened");
+}
+
+#[test]
 fn unlinking_one_of_a_pair_leaves_the_other_in_a_valid_project() {
     // The clip that stays behind names a group nobody else carries, which is the
     // state the validation rule above refuses. So unlinking must clear the WHOLE

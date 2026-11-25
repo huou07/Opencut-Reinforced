@@ -6679,6 +6679,127 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a group draws a bracket around the clips it holds', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    ProjectTimelineClip clip(String id, int start, {String? link}) =>
+        ProjectTimelineClip(
+          clipId: id,
+          timelineStart: ProjectRationalTime(BigInt.from(start), 1),
+          sourceStart: ProjectRationalTime(BigInt.zero, 1),
+          timelineDuration: ProjectRationalTime(BigInt.from(1), 1),
+          link: link,
+        );
+    // A picture and its sound sit on different tracks, which is the ordinary
+    // reason two clips are linked. The bracket has to reach across the lanes,
+    // so a lane cannot draw it.
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'pair-picture',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+        ProjectTimelineTrack(
+          trackId: 'pair-sound',
+          kind: ProjectTimelineTrackKind.audio,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'pair-picture': [clip('pair-video', 0, link: 'pair-group')],
+        'pair-sound': [clip('pair-audio', 0, link: 'pair-group')],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/pair.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Pair');
+
+    expect(
+      find.byKey(const ValueKey('timeline-link-join-pair-group')),
+      findsOneWidget,
+      reason:
+          'the strip must say WHICH clips move together, not only that '
+          'each one is in some group',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an unlinked clip draws no bracket', (tester) async {
+    _setViewport(tester, const Size(1440, 900));
+    ProjectTimelineClip clip(String id, int start) => ProjectTimelineClip(
+      clipId: id,
+      timelineStart: ProjectRationalTime(BigInt.from(start), 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(1), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'alone-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 2,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'alone-track': [clip('alone-one', 0), clip('alone-two', 2)],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/alone.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Alone');
+
+    // Two clips standing next to each other are not a group, and a bracket
+    // there would claim a pairing the project does not hold.
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget.key is ValueKey<String> &&
+            (widget.key! as ValueKey<String>).value.startsWith(
+              'timeline-link-join-',
+            ),
+      ),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a group with one member loaded draws no bracket', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    // Paging: a two-member group whose second member has not been loaded yet.
+    // A bracket here would claim a pairing the strip cannot show.
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'paged-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'paged-track': [
+          ProjectTimelineClip(
+            clipId: 'paged-clip',
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            sourceStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.one, 1),
+            link: 'paged-group',
+          ),
+        ],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/paged.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Paged');
+
+    expect(
+      find.byKey(const ValueKey('timeline-link-join-paged-group')),
+      findsNothing,
+      reason: 'a bracket around one clip is a shape with nothing to span',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('unlinking a selection asks for the group to be cleared', (
     tester,
   ) async {

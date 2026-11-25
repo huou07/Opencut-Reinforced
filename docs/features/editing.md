@@ -1,6 +1,6 @@
 # Feature — Timeline Editing
 
-Last reviewed: 2026-11-02
+Last reviewed: 2026-11-25
 
 Scope: the editing core — tracks, clips, exact-time operations, selection,
 snapping, undo, and the interaction surface that drives them.
@@ -58,11 +58,33 @@ trim/split behave normally; preview maps every offset to `source_start`.
   project-instance guards; a snap shows visible ruler feedback before dispatch.
 - Pages are bounded (at most 100 clips per track page) with explicit "load more".
 
+## Linked clips
+
+A link group is a set of clips that move and trim together — the ordinary case is
+a picture and the sound that came with it. The group id lives on the clips, so a
+clip is in at most one group.
+
+- Dragging one member dispatches ONE command for the whole group, so one undo puts
+  the picture and its sound back together.
+- The strip draws a bracket around the union of a group's spans, across tracks,
+  keyed `timeline-link-join-<id>`. A group with only one member loaded draws none:
+  that is paging, not a pairing.
+- Relinking a clip that is already in a group MOVES it and clears the group it
+  left in the same change. Before that, the abandoned member named a group of one
+  — a project the file reader refuses, written by the command that wrote it.
+- Unlinking clears every member, not only the clips named, for the same reason.
+- A ripple trim of a member is refused with `TIMELINE_LINKED_RIPPLE_UNSUPPORTED`
+  rather than approximated: closing the gap would shift clips the person did not
+  select.
+- There is deliberately no per-kind rule. Two picture clips or two sound clips
+  link as well as a pair, and a restriction the model cannot state would refuse a
+  pairing the engine holds.
+
 ## Deferred
 
 The graph editor and effect-parameter keyframes (transform and opacity
 keyframes ship; see [effects-audio.md](effects-audio.md)), nested/compound
-clips, linked-clip semantics, speed ramps, multicam, adjustment layers. Do not add these without an approved
+clips, speed ramps, multicam, adjustment layers. Do not add these without an approved
 scope and typed migration rules.
 
 ## Where

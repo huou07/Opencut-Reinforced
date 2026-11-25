@@ -399,7 +399,18 @@ CLI without a second code path.
   code rather than approximated, because closing the gap would shift every later
   clip on every member's track — clips the person did not select. A group
   reaching a locked track MUST refuse the whole trim, and one undo MUST restore
-  every member.
+  every member. Linking a clip that is ALREADY in a group MUST clear the group
+  it leaves in the same change: a clip holds one id, so a re-link moves it, and
+  a command that moved it alone would leave the abandoned members naming a group
+  of one — a project refused when it is read, written by the command that wrote
+  it. The strip MUST show WHICH clips move together, not only that each one is
+  in some group: a group of two or more loaded members MUST draw one join
+  spanning their union, across tracks, because the ordinary link is a picture
+  and its sound on two different lanes; a group with a single member loaded MUST
+  draw none, because that is paging rather than a pairing. There MUST NOT be a
+  per-kind rule: two picture clips and two sound clips link as well as a pair,
+  and a restriction the model cannot state would refuse a pairing the engine
+  holds.
 
 - **R3ai** An effect whose value IS its identity MUST NOT rewrite the frame, and the
   renderer MUST ask the effect whether its value is the identity rather than keeping a
@@ -1161,6 +1172,27 @@ CLI without a second code path.
   not 0 in every channel`); and the resampler sampling one pixel instead of averaging
   (`a one-pixel checkerboard averaged to 0, which is a sample rather than an average`).
 
+- **AC38** A link group MUST show which clips it holds, and relinking MUST NOT
+  strand the clips it left. Verified in three places. In the engine,
+  `crates/or_core/src/application/tests/linking.rs::linking_a_clip_that_is_already_in_a_group_does_not_strand_its_old_partner`
+  links A to B, then links A to C, requires A to have MOVED to the new group,
+  requires B to no longer carry the old one, and finally encodes and decodes the
+  project — the read-side validation is what refuses a group of one, and it is
+  the proof that the command did not write a project nobody can open (**proven
+  red** against the unfixed command: `left: Some(LinkId(d639cebe-...)) right:
+  Some(LinkId(d639cebe-...))`, 16 passed / 1 failed). In the strip,
+  `apps/or_app/test/widget_test.dart::a group draws a bracket around the clips
+  it holds` mounts one picture clip and one sound clip on different tracks
+  sharing a link id and requires `timeline-link-join-<id>`, **proven red** when
+  the walk skips every named group; `::an unlinked clip draws no bracket`
+  requires no such key when two clips simply stand next to each other; and
+  `::a group with one member loaded draws no bracket` requires none for a
+  two-member group with a single member loaded, **proven red** when the
+  `members.length < 2` guard is removed (`Found 1 widget with key
+  [<'timeline-link-join-paged-group'>]`). The row's other clause — a per-kind
+  link check — is refused rather than deferred: no rule the model can state
+  exists to add.
+
 - **AC37** A saved transition MUST come back on the cut it was captured from.
   Verified in three places, because the fact travels three surfaces. In the
   engine, `crates/or_core/src/transition_preset.rs::a_preset_remembers_which_cut_it_was_captured_from`
@@ -1268,6 +1300,7 @@ CLI without a second code path.
 | R3ak | `crates/or_core/src/transition_preset.rs::tests::{a_preset_remembers_which_cut_it_was_captured_from, a_preset_file_without_a_side_reads_as_the_incoming_cut}` (both directions, because a field that always answered `Entering` would pass a one-sided check; and the old file that has no side reads as the incoming cut), `crates/or_app_bridge/src/api/effect_library.rs::tests::{the_cut_a_preset_was_captured_from_survives_into_the_view, a_saved_transition_is_listed_with_a_line_a_menu_can_show}` (the view a picker applies from carries the side, and the line names it), `crates/or_cli/tests/semantic_cli.rs::a_transition_preset_is_saved_from_a_cut_and_comes_back_exact` (**proven red**: `save` storing `TransitionSide::Entering` whatever `--which` said, `left: String("in") right: "out"`), `apps/or_app/test/widget_test.dart::a preset saved from the outgoing cut lands on the outgoing cut` (**proven red**: the inspector applying every preset to the incoming cut, `Expected: fadeThroughBlack Actual: none`) | unit, cli, widget |
 | AC36 | `crates/or_app_bridge/src/api/project_preview.rs::clip_transition_preview_tests::the_join_is_drawn_over_the_clips_own_picture` (**proven red**: the cheater drew the swatch at the clip's shape, so the PNG comparison failed and the media refusal lane reported `a clip with no picture cannot be previewed`), `::a_vertical_clip_is_fitted_inside_the_box_rather_than_stretched`, `::a_clip_with_no_readable_media_is_refused` (`MEDIA_UNREADABLE`, empty png), `::an_unknown_join_is_refused` (`TRANSITION_NOT_FOUND`); `crates/or_render/tests/transition_preview_footage.rs` (seven lanes: the join runs over the pixels it was given, a wrong-size picture and a past-the-end progress are refused, NV12 converts through the documented limited-range coefficients on a FOUR-POINT curve 16→0 / 40→28 / 126→128 / 235→255 which rejects a full-range mapping — **proven red** by dropping the `- 16.0`, `luma 16 converted to [19, 19, 19, 255]` — a short NV12 buffer is refused, resampling AVERAGES — **proven red** by sampling one corner, `a one-pixel checkerboard averaged to 0, which is a sample rather than an average` — and a wrong-size buffer is refused); `apps/or_app/test/transition_preview_test.dart::{a drag on the scrubber holds the frame it lands on, a held frame does not move when the pass would have ticked, a paused preview offers no scrubber to drag}` (**proven red** by deleting `_controller.stop()`, which let a tick recompute the step: `Expected: '100% through the join, held' / Actual: '33% through the join, held'`); `apps/or_app/test/widget_test.dart::{the join is drawn over the clip the picker is standing on (**proven red**: `Expected: non-empty / Actual: []`), a saved transition can be looked at without being chosen (**proven red**: the tile drawn from the form's kind instead of the preset's, `the saved kind must be the one being drawn`)}` | unit, widget |
 | AC37 | `crates/or_core/src/transition_preset.rs::tests::{a_preset_remembers_which_cut_it_was_captured_from, a_preset_file_without_a_side_reads_as_the_incoming_cut}`, `crates/or_app_bridge/src/api/effect_library.rs::tests::the_cut_a_preset_was_captured_from_survives_into_the_view`, `crates/or_cli/tests/semantic_cli.rs::a_transition_preset_is_saved_from_a_cut_and_comes_back_exact` (both edges through one clip; **proven red** on the side being dropped at save), `apps/or_app/test/widget_test.dart::a preset saved from the outgoing cut lands on the outgoing cut` (**proven red**: `Expected: fadeThroughBlack / Actual: none`) | unit, cli, widget |
+| AC38 | `crates/or_core/src/application/tests/linking.rs::linking_a_clip_that_is_already_in_a_group_does_not_strand_its_old_partner` (**proven red**: the abandoned member kept the old group id and the file would not decode), `apps/or_app/test/widget_test.dart::{a group draws a bracket around the clips it holds, an unlinked clip draws no bracket, a group with one member loaded draws no bracket}` (**proven red** twice: the walk skipping every named group draws no join; removing the `members.length < 2` guard draws a bracket around a single loaded clip) | unit, widget |
 
 
 Recorded test gaps: no CPU-cost measurement of keyframe sampling under load; no

@@ -1607,9 +1607,32 @@ impl ProjectSession {
         } else {
             Some(arguments.link.unwrap_or_else(crate::LinkId::generate))
         };
+        // The groups the named clips are leaving. A clip holds one id, so
+        // linking a clip that is already in a group MOVES it, and the members it
+        // left behind would each name a group of one - the state validation
+        // refuses when the file is read. So a link reaches the old group as well
+        // as the new one, and clears it there: the alternative is a command that
+        // writes a project nobody can open again.
+        let mut vacated: Vec<crate::LinkId> = Vec::new();
+        if !arguments.unlink {
+            for track in self.project.timeline().tracks() {
+                for clip in track.clips() {
+                    if !arguments.clip_ids.contains(&clip.id()) {
+                        continue;
+                    }
+                    if let Some(held) = clip.link()
+                        && Some(held) != link
+                        && !vacated.contains(&held)
+                    {
+                        vacated.push(held);
+                    }
+                }
+            }
+        }
         let joins = |state: &TimelineClipState| -> bool {
             if !arguments.unlink {
-                return arguments.clip_ids.contains(&state.clip_id);
+                return arguments.clip_ids.contains(&state.clip_id)
+                    || state.link.is_some_and(|held| vacated.contains(&held));
             }
             state.link.is_some_and(|held| links.contains(&held))
         };
@@ -1648,7 +1671,11 @@ impl ProjectSession {
                 if !joins(state) {
                     continue;
                 }
-                state.link = link;
+                state.link = if !arguments.unlink && !arguments.clip_ids.contains(&state.clip_id) {
+                    None
+                } else {
+                    link
+                };
             }
             if after == before {
                 continue;
