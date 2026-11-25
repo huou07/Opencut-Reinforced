@@ -278,6 +278,26 @@ impl CompositionLink {
         &self.dependencies
     }
 
+    /// The source's path on this machine, resolved against the project's folder.
+    ///
+    /// `status_in` resolves the path for itself, because judging a source needs to read
+    /// it. A caller that has to DO something with the path — re-render it, open it, copy
+    /// it — needs the same resolution, and a second implementation of it at the call
+    /// site is how a ledger that refuses a path climbing out of the project gets read by
+    /// something that does not.
+    pub fn resolved_source(&self, root: &Path) -> std::path::PathBuf {
+        resolve(root, &self.source)
+    }
+
+    /// The output's path on this machine, resolved against the project's folder.
+    ///
+    /// The output is what a re-render REPLACES, so a refresh that guessed the path
+    /// would either write a second file beside the first or overwrite a file the ledger
+    /// does not describe.
+    pub fn resolved_output(&self, root: &Path) -> std::path::PathBuf {
+        resolve(root, &self.output)
+    }
+
     /// The dependencies that no longer match what the render recorded.
     ///
     /// Two lists, because the two answers ask for different work. An EDITED image is a
@@ -1170,6 +1190,55 @@ mod tests {
             climbing.status_of("up", &root).expect("link").state,
             CompositionState::Missing,
             "a path climbing out of the project must not be read"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The paths a caller acts on are resolved the same way the state is judged.
+    ///
+    /// `status_in` resolves for itself, so a caller that re-renders or opens a link has
+    /// to resolve too — and a second implementation at the call site is exactly how a
+    /// climb this module refuses gets followed by something that does not refuse it. The
+    /// lane asserts the walk-out is refused HERE, at the accessor a caller would reach
+    /// for, rather than trusting that the reader remembered.
+    #[test]
+    fn a_link_hands_out_resolved_paths_and_refuses_the_same_ones() {
+        let root = scratch("resolve");
+        std::fs::create_dir_all(root.join("inside")).expect("inside");
+        let digest = CompositionLink::digest_of(b"draw();", CompositionRender::DEFAULT);
+        let inside = link("inside", "inside/scene.js", &digest);
+        assert_eq!(
+            inside.resolved_source(&root),
+            root.join("inside/scene.js"),
+            "a relative source is resolved against the project's folder"
+        );
+        assert_eq!(
+            inside.resolved_output(&root),
+            root.join("inside.mp4"),
+            "and so is the file the render wrote"
+        );
+
+        // An absolute source is taken as it is, because a code file may live in a
+        // repository outside the project.
+        let outside = link("outside", "/opt/repo/scene.js", &digest);
+        assert_eq!(
+            outside.resolved_source(&root),
+            std::path::PathBuf::from("/opt/repo/scene.js")
+        );
+
+        // A climb is refused by pointing at a path that cannot exist, which is what
+        // makes the caller's failure "the source could not be read" — true — rather
+        // than a read of another project's file.
+        let climbing = link("up", "../../etc/passwd", &digest);
+        let resolved = climbing.resolved_source(&root);
+        assert!(
+            !resolved.starts_with(std::path::Path::new("/etc")),
+            "a climb must not resolve outside the project, and it resolved to {}",
+            resolved.display()
+        );
+        assert!(
+            !resolved.exists(),
+            "and it must name a path that cannot exist, not one a read would succeed on"
         );
         let _ = std::fs::remove_dir_all(&root);
     }

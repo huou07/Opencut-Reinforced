@@ -237,9 +237,45 @@ long path lost exactly the file name a person recognises, and two scenes called
 has its own line with the folder under it, and a source stored as a bare name is
 not followed by a folder line repeating it.
 
-**Not claimed:** the row does not re-render, does not watch the filesystem, and
-does not open the clip on a track whose page has not been loaded — it says so and
-asks the person to scroll.
+**Not claimed:** the row does not re-render on its own, does not watch the
+filesystem, and does not open the clip on a track whose page has not been loaded —
+it says so and asks the person to scroll.
+
+## Asking a render to happen again
+
+`or composition refresh --project PATH --attach DESCRIPTOR (--id LINK_ID | --all)`
+re-renders a link whose source has moved, through the same materialiser a first
+render goes through.
+
+The verb is the whole difference between a report and a fix. A row could already
+say "stale"; nothing could act on it without recording the link again by hand,
+which is a person doing bookkeeping to recover from a file edit.
+
+| The row says | `--id` | `--all` |
+|---|---|---|
+| `current` | refused: its source has not moved, so a render would write the same file again | skipped, with that sentence as the reason |
+| `stale` | re-rendered, and re-recorded, so the row reads `current` afterwards | re-rendered, and re-recorded |
+| `missing` | refused: restore the file, then refresh | skipped, naming the cause |
+| `detached` | refused: bring the clip back first | skipped, naming the cause |
+
+Two details decide whether the verb is usable:
+
+- **The re-record is the point.** A refresh that rendered but did not write the
+  new digest leaves the row stale forever — a control that looks like it works and
+  never settles. The digest AND the dependency list are recomputed from the bytes
+  that were just read.
+- **A sweep accounts for what it left alone.** `--all` walks every link, not only
+  the stale ones, so "the others are current" is an answer rather than an absence.
+  A sweep where nothing moved succeeds with a message, because that is exactly the
+  moment somebody reaches for it.
+
+A failed render leaves the ledger untouched: a recorded digest after a write that
+did not happen would report a file current that was never written.
+
+**Not claimed:** the verb is not yet a button on the row — a render is a job with
+progress and cancel, and wiring one into a side panel is its own increment. Nothing
+runs a refresh on a timer, and nothing watches the filesystem for the edit that made
+the row stale in the first place.
 
 ## Bounds
 
@@ -263,7 +299,8 @@ timeline has no scene clip type: that remains the deferred part.
 ## Where
 
 - `crates/or_app_bridge/src/api/motion.rs` — bridge surface
-- `crates/or_core/src/composition_link.rs` — the ledger of what produced each render, the files each one read, and the four states it answers
+- `crates/or_core/src/composition_link.rs` — the ledger of what produced each render, the files each one read, the four states it answers, and the resolved paths a caller acts on
+- `crates/or_cli/src/commands.rs::run_composition_refresh` — the one verb that turns a stale row back into a render
 - `crates/or_render/` — evaluation into the render spine
 - `apps/or_app/lib/` — Motion panel and insertion flow
 - ADR: [docs/adr/0007-declarative-motion-scenes-and-procedural-isolation.md](../adr/0007-declarative-motion-scenes-and-procedural-isolation.md),

@@ -7183,3 +7183,221 @@ fn headless_follow_motion_refuses_a_clip_with_no_picture() {
         "applies to video clips",
     );
 }
+
+/// A real, probeable one-second WAV, so `media add` accepts the clip a render lands in.
+fn write_refresh_wav(path: &Path) {
+    let rate = 48_000u32;
+    let frames = rate;
+    let data_bytes = frames * 4;
+    let mut bytes = Vec::with_capacity(44 + data_bytes as usize);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&rate.to_le_bytes());
+    bytes.extend_from_slice(&(rate * 4).to_le_bytes());
+    bytes.extend_from_slice(&4u16.to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_bytes.to_le_bytes());
+    for _ in 0..frames {
+        bytes.extend_from_slice(&0i16.to_le_bytes());
+        bytes.extend_from_slice(&0i16.to_le_bytes());
+    }
+    fs::write(path, bytes).expect("write the wav");
+}
+
+#[test]
+fn motion_publish_refreshes_a_render_whose_source_moved() {
+    let directory = TestDirectory::new();
+    let project_path = directory.project_path();
+    create_project(&project_path, "Refresh");
+    // A media item for the render to land in, added through the verb and BEFORE the
+    // host opens the project: a render names a clip, and the render into a clip this
+    // project does not hold is refused.
+    let clip_source = directory.0.join("clip.wav");
+    write_refresh_wav(&clip_source);
+    let mut add_args = path_args(&["media", "add"], "--project", &project_path, &[]);
+    add_args.extend(words(&["--source"]));
+    add_args.push(clip_source.as_os_str().to_owned());
+    add_args.push("--json".into());
+    let (added, _) = json_success(add_args);
+    let media_id = added["media"]["id"]
+        .as_str()
+        .or_else(|| added["media"]["media_id"].as_str())
+        .expect("the import answers the item it created")
+        .to_owned();
+
+    let descriptor = directory.0.join("endpoint.json");
+    let session = ProjectFileSession::open(&project_path).unwrap();
+    let _host = LiveProjectHost::start_with_handlers(
+        session,
+        Some(&descriptor),
+        None,
+        Some(Arc::new(FixtureMaterializer)),
+    )
+    .unwrap();
+
+    let source = directory.0.join("motion/scene.js");
+    fs::create_dir_all(directory.0.join("motion")).unwrap();
+    fs::write(&source, b"draw(1);\n").unwrap();
+    let output = directory.0.join("out/scene.mkv");
+    fs::create_dir_all(directory.0.join("out")).unwrap();
+    let mut record_args = path_args(&["composition", "record"], "--project", &project_path, &[]);
+    record_args.extend(words(&["--source"]));
+    record_args.push(source.as_os_str().to_owned());
+    record_args.extend(words(&["--kind", "code", "--media", &media_id, "--output"]));
+    record_args.push(output.as_os_str().to_owned());
+    record_args.push("--json".into());
+    let (recorded, _) = json_success(record_args);
+    let link_id = recorded["id"].as_str().unwrap().to_owned();
+
+    // Nothing has moved, so a refresh has nothing to render — and it SAYS so rather
+    // than writing the same file again and reporting a change.
+    let mut current_args = path_args(&["composition", "refresh"], "--project", &project_path, &[]);
+    current_args.extend(words(&["--attach"]));
+    current_args.push(descriptor.as_os_str().to_owned());
+    current_args.extend(words(&["--id", &link_id, "--json"]));
+    let current = cli(current_args);
+    assert!(
+        !current.status.success(),
+        "refreshing a current render must be refused: {}",
+        String::from_utf8_lossy(&current.stdout)
+    );
+    let refusal: Value = serde_json::from_slice(&current.stdout).expect("a JSON refusal");
+    let message = refusal["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("has not moved"),
+        "the refusal must say why there is nothing to render: {message}"
+    );
+    assert!(!output.exists(), "a refused refresh must write no file");
+
+    // Edit the source: the row goes stale, and a refresh renders it again.
+    fs::write(&source, b"draw(2);\n").unwrap();
+    let mut stale_args = path_args(&["composition", "status"], "--project", &project_path, &[]);
+    stale_args.extend(words(&["--id", &link_id, "--json"]));
+    let (stale, _) = json_success(stale_args.clone());
+    assert_eq!(stale["state"], serde_json::json!("stale"));
+
+    let mut refresh_args = path_args(&["composition", "refresh"], "--project", &project_path, &[]);
+    refresh_args.extend(words(&["--attach"]));
+    refresh_args.push(descriptor.as_os_str().to_owned());
+    refresh_args.extend(words(&["--id", &link_id, "--json"]));
+    let (refreshed, _) = json_success(refresh_args);
+    assert_eq!(refreshed["refreshed"][0]["id"], serde_json::json!(link_id));
+    assert!(
+        output.is_file(),
+        "the refresh must have written the render the link names"
+    );
+
+    // The row is CURRENT again, and it is current about the file that was just
+    // written: a refresh that rendered but did not re-record would report stale
+    // forever, which is the failure mode that makes a refresh button useless.
+    let (after, _) = json_success(stale_args.clone());
+    assert_eq!(
+        after["state"],
+        serde_json::json!("current"),
+        "a refreshed link must be current again: {after}"
+    );
+
+    // And the ledger records that the render happened: editing again goes stale,
+    // which proves the digest was recomputed rather than left alone.
+    fs::write(&source, b"draw(3);\n").unwrap();
+    let (stale_again, _) = json_success(stale_args);
+    assert_eq!(stale_again["state"], serde_json::json!("stale"));
+
+    // A SWEEP re-renders everything that moved and leaves the rest alone, which is
+    // the shape `--all` has to have: a project with one stale link and one current
+    // one must render the first and account for the second, not fail on it.
+    // A link is keyed by the media item it renders into, so a second link needs a
+    // second clip: recording two renders into one clip replaces the first, which is
+    // the rule that keeps a re-record from adding a row.
+    let second_clip = directory.0.join("clip-two.wav");
+    write_refresh_wav(&second_clip);
+    let mut second_add = path_args(&["media", "add"], "--project", &project_path, &[]);
+    second_add.extend(words(&["--source"]));
+    second_add.push(second_clip.as_os_str().to_owned());
+    second_add.push("--json".into());
+    let (second_media, _) = json_success(second_add);
+    let second_media_id = second_media["media"]["id"]
+        .as_str()
+        .or_else(|| second_media["media"]["media_id"].as_str())
+        .expect("the import answers the item it created")
+        .to_owned();
+
+    let resting = directory.0.join("motion/resting.js");
+    fs::write(&resting, b"draw(9);\n").unwrap();
+    let resting_output = directory.0.join("out/resting.mkv");
+    let mut second_args = path_args(&["composition", "record"], "--project", &project_path, &[]);
+    second_args.extend(words(&["--source"]));
+    second_args.push(resting.as_os_str().to_owned());
+    second_args.extend(words(&[
+        "--kind",
+        "code",
+        "--media",
+        &second_media_id,
+        "--output",
+    ]));
+    second_args.push(resting_output.as_os_str().to_owned());
+    second_args.push("--json".into());
+    let (second, _) = json_success(second_args);
+    assert_eq!(second["composition_count"], serde_json::json!(2));
+
+    let mut sweep_args = path_args(&["composition", "refresh"], "--project", &project_path, &[]);
+    sweep_args.extend(words(&["--attach"]));
+    sweep_args.push(descriptor.as_os_str().to_owned());
+    sweep_args.extend(words(&["--all", "--json"]));
+    let (swept, _) = json_success(sweep_args);
+    assert_eq!(
+        swept["refreshed"].as_array().map(Vec::len),
+        Some(1),
+        "a sweep must render the link that moved, and only that one: {swept}"
+    );
+    assert_eq!(
+        swept["refreshed"][0]["id"],
+        serde_json::json!(link_id),
+        "and it must be the one whose source moved"
+    );
+    assert_eq!(
+        swept["skipped"].as_array().map(Vec::len),
+        Some(1),
+        "the link that did not move must be accounted for rather than rendered: {swept}"
+    );
+    let skipped_message = swept["skipped"][0]["detail"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        skipped_message.contains("has not moved"),
+        "a skipped row must say why it was left alone, and it reads {skipped_message:?}"
+    );
+    assert!(
+        !resting_output.is_file(),
+        "a sweep must not write a file for a link that needed no render"
+    );
+
+    // A sweep over a project where nothing moved is a sweep with nothing to do, not a
+    // failure: that is the only moment a person reaches for it.
+    let (swept_again, _) = json_success(
+        path_args(&["composition", "refresh"], "--project", &project_path, &[])
+            .into_iter()
+            .chain(words(&["--attach"]))
+            .chain(std::iter::once(descriptor.as_os_str().to_owned()))
+            .chain(words(&["--all", "--json"]))
+            .collect::<Vec<OsString>>(),
+    );
+    assert_eq!(
+        swept_again["refreshed"].as_array().map(Vec::len),
+        Some(0),
+        "a second sweep has nothing to render: {swept_again}"
+    );
+    assert!(
+        swept_again["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("No render has moved on"),
+        "and it says so: {swept_again}"
+    );
+}

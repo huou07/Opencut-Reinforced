@@ -201,7 +201,16 @@ exported — with no executable payload and no model call.
   forever. A scene that does not parse MUST record no dependencies rather than failing
   the write. A ledger written before dependencies existed MUST load and be judged by its
   source alone.
-
+- **AC15** `or composition refresh` MUST render a stale link and leave a current one
+  alone. Proven by one lane through the VERB: a current link is refused with a sentence
+  saying its source has not moved and writes no file; after the source is edited the row
+  reads `stale`, a refresh answers with the rendered id and the output file exists, and
+  the row reads `current` again — which is only true if the digest was recomputed rather
+  than left as it was. Editing once more MUST go stale again, so the re-record is the
+  thing that made it current and not the render alone. A second link into a second clip
+  that has not moved MUST be skipped by `--all` with a reason, and its output MUST NOT be
+  written; a second sweep MUST answer with no renders and a message. Every one of those
+  MUST be reachable from a project that has never been opened by a person.
 - **R21** A scene audit MUST check the WHOLE animation rather than a sampled instant:
   `or motion audit --file PATH [--samples N]` walks the duration and reports each
   (node, kind) finding ONCE with the first sample it appeared at, because "the title
@@ -214,6 +223,27 @@ exported — with no executable payload and no model call.
   `motion validate` and the materialiser use, naming its code points, because
   `.notdef` paints nothing and the gap is otherwise silent.
 
+- **R22** A stale link MUST be re-renderable on request, through the same materialiser a
+  first render goes through, by ONE verb rather than by a person re-recording by hand:
+  `or composition refresh --project PATH --attach DESCRIPTOR (--id LINK_ID | --all)`. The
+  re-render MUST read the source's CURRENT bytes and MUST recompute both the digest and
+  the dependency list from them, because a refresh that rendered and did not re-record
+  leaves the row stale forever — a control that appears to work and never settles. A link
+  that is NOT stale MUST be refused rather than rendered (`--id`) or accounted for rather
+  than rendered (`--all`): the state is the only thing that says whether a re-render is
+  what the row needs, and re-rendering a current link writes the same bytes and reports a
+  change that did not happen. The refusal MUST say why in terms of the row's own state —
+  a current render needs no render, a missing source needs the file found and not a
+  re-render, and a DETACHED render needs its clip back, because there is nowhere for a
+  fresh render to go. A sweep MUST consider EVERY link rather than only the stale ones,
+  so a person can tell "the others are current" from "the others were never looked at",
+  and it MUST answer for the links it left alone as well as the ones it rendered. A sweep
+  where nothing moved MUST succeed with a message rather than fail, because that is the
+  moment a person reaches for it. A failed render MUST leave the ledger untouched: a
+  recorded digest after a write that did not happen would report a file current that was
+  never written. A path the ledger stores MUST be resolved through the same refusal the
+  state is judged with, so a caller acting on a link cannot read a file the ledger itself
+  would refuse.
 - **R19** A rendered composition MUST be able to carry a LINK to what produced it, and
   the link MUST answer whether its source has changed since. The record MUST hold the
   source, the media item it became, the output file, the render parameters and a digest
@@ -234,8 +264,10 @@ exported — with no executable payload and no model call.
   cannot read the project MUST NOT claim any clip is detached, because "the clip is gone"
   and "I could not look" need different answers, and a record naming media the project
   does not hold MUST be refused at the write rather than reported at every read after it.
-  The link REPORTS; it does not re-render, re-import or claim the timeline is showing the
-  new bytes.
+  The link REPORTS a state whenever it is read; a re-render happens only when a person
+  or a script ASKS for one (`R22`), never as a side effect of opening the panel or of a
+  read. A link never claims the timeline is showing the new bytes: a render is a file on
+  disk, and replacing the media item's source is a separate decision.
 - **R20** The link's answer MUST reach a person WITHOUT a terminal. The editor MUST draw
   every render whose source has moved on, naming the source and separating STALE from
   MISSING in something other than colour alone (a glyph and a sentence), and MUST show
@@ -283,6 +315,8 @@ exported — with no executable payload and no model call.
 | AC12 | `crates/or_app_bridge/src/api/project.rs::composition_view_tests::a_row_carries_the_media_item_its_render_went_into` (the view names the media item, not the link id and not the output path), `apps/or_app/test/composition_panel_test.dart::{a row opens the clip its render went into, a row that cannot open anything is not drawn as openable}`, `apps/or_app/test/widget_test.dart::{a stale render opens the clip it went into, a row whose clip cannot be found says so instead of nothing}` (through the whole shell: the Levels tool draws the row, the tap selects the clip AND the inspector follows, and an unresolvable media item is said in words). **Proven red four ways**: the row opening the link id instead of the media item (`Expected: ['media-42'] / Actual: ['link-1']`), the panel mounted with no handler (`Found 0 widgets with key [<'timeline-selection-duplicate'>]`), the timeline selecting the clip without announcing it (`Found 0 widgets with key [<'inspector-audio-gain_db'>]` — the first version of the lane only checked the timeline's own marker and stayed green under this mutant, which is why the shell-follow assertion exists), and the unresolvable branch made a quiet no-op (`Found 0 widgets with text containing has not loaded yet`). The not-found RETURN of the timeline's own `selectClipById` is still unproven on its own: every lane reaches the window first, which filters by the same lookup | unit + widget |
 | AC13 | `apps/or_app/test/composition_panel_test.dart::{two scenes sharing a name in different folders read apart, a bare file name is not repeated twice in one row}`. **Proven red two ways**: the row drawing the whole stored path again (`Expected: 'intro.scene.json' / Actual: 'scenes/episode-01/shared/intro.scene.json'`), and the folder line drawn for a parentless name (`Expected: exactly one matching candidate / Actual: Found 2 widgets with text "scene.json"` plus the unexpected `composition-folder-link-1`). Truncation is what hid this: the row drew `source` with `TextOverflow.ellipsis`, which cuts from the END — the end being the only part a person recognises | widget |
 | AC14 | `crates/or_core/src/composition_link.rs::tests::{an_image_a_scene_reads_is_part_of_what_was_rendered, an_image_a_scene_reads_that_is_gone_asks_for_the_file_not_a_render, a_dependency_path_is_part_of_the_digest, a_ledger_written_before_dependencies_still_reads, a_dependency_list_that_cannot_be_checked_is_refused}` (5 lanes), `crates/or_cli/tests/commands.rs::{a_scene_render_notices_an_image_the_scene_reads, a_scene_asset_that_leaves_the_scene_folder_is_not_watched}`, `crates/or_app_bridge/src/api/project.rs::composition_view_tests::{a_scene_row_counts_its_images_and_names_the_one_that_moved, an_unknown_link_has_no_dependencies_rather_than_an_error}`, `apps/or_app/test/composition_panel_test.dart::{a row says how many files its render read, a stale row names the file that moved, not only the source, a row lists the files it read when somebody asks, a render that reads nothing offers no list to open}`, `apps/or_app/test/widget_test.dart::a scene row names the image that moved, not the scene`. **Proven red six ways**: the judge not consulting the dependencies at all (`left: Current / right: Stale` and `left: Current / right: Missing`), a deleted image called stale (`left: Stale / right: Missing`), the digest folding in a dependency's PATH but not its CONTENT (`left: "717cd0ce15e22fb8" / right: "717cd0ce15e22fb8"` — a mutant that stayed GREEN until the content assertion was written), the dependency caps dropped (`left: Ok(()) / right: Err(InvalidLink)`), the field made mandatory (`an older ledger loads: UnsupportedFormat`), the empty list always written (`...\"dependencies\":[]`), the CLI collecting no dependencies (`\"dependencies\":0` where 1 was expected), the CLI's `..` guard removed (`\"dependencies\":1` where 0 was expected), the row's count hardcoded (`left: 0 / right: 1`), the view never reporting a change (`the second answer says WHICH file moved`), and the row's sentence naming the source again (`Expected: 'Stale — images/logo.png changed since this was rendered' / Actual: 'Stale — title.ormotion.json changed since this was rendered'`). Two mutants stayed green and are recorded rather than papered over: dropping `skip_serializing_if` on the dependency list on its own (nothing asserted the omission until the assertion was added to `a_dependency_path_is_part_of_the_digest`), and recording the count but never reading a dependency's content | unit + CLI + widget |
+| R22 | `crates/or_cli/tests/semantic_cli.rs::motion_publish_refreshes_a_render_whose_source_moved`, `crates/or_core/src/composition_link.rs::tests::a_link_hands_out_resolved_paths_and_refuses_the_same_ones`. **Proven red three ways**: the refresh rendering without re-recording (`a refreshed link must be current again: {"state":"stale"}` / `left: String("stale") right: String("current")`), the state check removed so a current render is rendered again (`refreshing a current render must be refused`), the sweep collecting only the stale links (`the link that did not move must be accounted for rather than rendered` / `left: Some(0) right: Some(1)`), and the resolver bypassed (`and it must name a path that cannot exist, not one a read would succeed on`). A fifth attempt — `root.join(&link.source)` at the call site — did not compile at all, the fields being private, which is the reason the resolvers exist rather than being a defect found by a lane | cli + unit |
+| AC15 | `crates/or_cli/tests/semantic_cli.rs::motion_publish_refreshes_a_render_whose_source_moved` (one lane through the whole verb: refusal before, render, `current` after, stale again after a second edit, the sweep's skip with its reason, and the empty sweep's message). **Proven red four ways**: not re-recording (`left: String("stale") right: String("current")`), rendering a current link (`refreshing a current render must be refused`), sweeping only the stale links (`left: Some(0) right: Some(1)`), and no message on an empty sweep (`and it says so: {"refreshed":[],"skipped":[…]}`) | cli |
 
 Recorded test gaps: no per-version golden-frame comparison is automated beyond
 parse-and-validate; byte-identity across thread counts is asserted by the raster

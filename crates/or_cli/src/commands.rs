@@ -2,9 +2,9 @@ use or_core::{
     ApplicationRequest, ApplicationResponse, AudioBus, AudioBusStages, BlendMode, BusId,
     CaptionFileFormat, ClipAnimation, ClipContent, ClipId, ClipSettings, CommandEnvelope,
     CommandResult, CompositionDependency, CompositionLedger, CompositionLink, CompositionRender,
-    CompositionSourceKind, CompressorSettings, EchoSettings, EffectReference, EqSettings,
-    ExportProfile, ExportQuality, ExportRequest, ExportResponse, FontIdentity, ImportedCaption,
-    JobId, JobSnapshot, JobState, Keyframe, KeyframeEasing, KeyframeTrack, LinkId,
+    CompositionSourceKind, CompositionState, CompressorSettings, EchoSettings, EffectReference,
+    EqSettings, ExportProfile, ExportQuality, ExportRequest, ExportResponse, FontIdentity,
+    ImportedCaption, JobId, JobSnapshot, JobState, Keyframe, KeyframeEasing, KeyframeTrack, LinkId,
     MAX_TIMELINE_CLIP_PAGE_SIZE, MAX_TIMELINE_MARKER_PAGE_SIZE, MarkerId, Mask, MaskShape, MediaId,
     MediaItem, MotionMaterializeRequest, Opacity, OperationError, PitchShiftSettings,
     ProjectFileMediaImportError, ProjectFileMediaRelinkError, ProjectFileSession,
@@ -2203,7 +2203,7 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
         return Err(CliError::usage(
             json,
-            "expected composition list, status, dependencies, record or remove",
+            "expected composition list, status, dependencies, record, refresh or remove",
         ));
     };
     let action_args = &args[1..];
@@ -2444,6 +2444,7 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
                 ))
             }
         }
+        "refresh" => run_composition_refresh(action_args, json),
         "remove" => {
             let options = Options::parse(action_args, &["--project", "--id"], &[], json)?;
             let project = required_path(&options, "--project", json)?;
@@ -2466,8 +2467,254 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
         }
         _ => Err(CliError::usage(
             json,
-            "unknown composition action; expected list, status, dependencies, record or remove",
+            "unknown composition action; expected list, status, dependencies, record, refresh or remove",
         )),
+    }
+}
+
+/// Re-renders one link's source into the file the link already names.
+///
+/// The row's own gap said the ledger REPORTS and nothing drives a render, and the
+/// reason a button was the wrong shape is that a render is a job: it needs the
+/// application's FFmpeg encoder, an output path, and a decision about what to do when
+/// it fails. This verb is the "refresh this link" the gap asked for, and it drives the
+/// SAME materialiser the app calls — over the same local IPC — rather than reaching for
+/// a second encoding path in the CLI.
+///
+/// It refuses every state that is not a stale render, and each refusal says what to do
+/// instead, because the three states want three different actions: a `missing` source
+/// is a file to restore (rendering cannot invent it), a `detached` link is a clip to
+/// bring back (the render would land nowhere), and a `current` link has nothing to
+/// render — re-rendering it would rewrite a file with identical content and report a
+/// change that did not happen.
+fn run_composition_refresh(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(args, &["--project", "--id", "--attach"], &["--all"], json)?;
+    let project = required_path(&options, "--project", json)?;
+    let root = project
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let attach = required_path(&options, "--attach", json)?;
+    let ledger = load_composition_ledger(&project, json)?;
+    if ledger.links.is_empty() {
+        return Err(CliError::usage(
+            json,
+            "this project has no composition links to refresh",
+        ));
+    }
+    // The media set is read ONCE for the whole command: a render that deleted its own
+    // clip between two links would otherwise report the second one differently from the
+    // first, and the answer would depend on the order of the list.
+    let media = composition_media_ids(&project);
+    let ids: Vec<String> = match options.value("--id") {
+        Some(value) => vec![value.to_string_lossy().into_owned()],
+        // EVERY link, not only the stale ones. A sweep that collected the stale links
+        // would render the right files and say nothing about the rest, so a person
+        // could not tell "the others are current" from "the others were never
+        // considered" — and the second is what a sweep over a shared project has to
+        // answer, because somebody else's render may be the one that needs nothing.
+        None if options.flag("--all") => ledger
+            .links
+            .iter()
+            .map(|link| link.id().to_owned())
+            .collect(),
+        None => {
+            return Err(CliError::usage(
+                json,
+                "expected --id for composition refresh, or --all for every render that moved",
+            ));
+        }
+    };
+    if ids.is_empty() {
+        return Ok(if json {
+            json_string(json!({
+                "refreshed": Vec::<Value>::new(),
+                "skipped": Vec::<Value>::new(),
+                "message": "No render has moved on, so there is nothing to refresh.",
+            }))
+        } else {
+            "No render has moved on, so there is nothing to refresh.".to_owned()
+        });
+    }
+    let client = attached_client(&attach, json)?;
+    let description = client
+        .describe()
+        .map_err(|error| CliError::ipc(error, json))?;
+    let mut ledger = ledger;
+    let mut refreshed: Vec<Value> = Vec::new();
+    let mut skipped: Vec<Value> = Vec::new();
+    for id in ids {
+        let status = ledger
+            .status_of_in_project(&id, &root, media.as_ref())
+            .ok_or_else(|| CliError::usage(json, format!("no composition link has the id {id}")))?;
+        if status.state != CompositionState::Stale {
+            // Not an error under `--all`: a sweep over a project whose renders are all
+            // current is a sweep with nothing to do, and failing it would make the
+            // command unusable at the only moment a person would reach for it. An
+            // explicit `--id` that names a link needing no render IS reported as a
+            // refusal, because somebody asked about THAT link.
+            if options.flag("--all") {
+                skipped.push(json!({
+                    "id": id,
+                    "state": status.state.wire_name(),
+                    "detail": refresh_refusal(status.state, &status.detail),
+                }));
+                continue;
+            }
+            return Err(CliError::usage(
+                json,
+                format!(
+                    "{id} is {}: {}",
+                    status.state.wire_name(),
+                    refresh_refusal(status.state, &status.detail)
+                ),
+            ));
+        }
+        let link = ledger
+            .link(&id)
+            .ok_or_else(|| CliError::usage(json, format!("no composition link has the id {id}")))?
+            .clone();
+        let source = link.resolved_source(&root);
+        let output = link.resolved_output(&root);
+        let render = link.render();
+        let request = match link.source_kind() {
+            CompositionSourceKind::Code => MotionMaterializeRequest::FromCode {
+                project_id: description.project_id,
+                project_instance_id: description.project_instance_id,
+                source_path: source.display().to_string(),
+                destination: output.display().to_string(),
+                frame_rate_numerator: render.frame_rate_numerator,
+                frame_rate_denominator: render.frame_rate_denominator,
+                width: render.width,
+                height: render.height,
+                // The title the render already used, taken from the source's own name,
+                // so a refresh produces the same picture rather than a differently
+                // titled one.
+                title: source
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            },
+            CompositionSourceKind::Scene => MotionMaterializeRequest::FromScene {
+                project_id: description.project_id,
+                project_instance_id: description.project_instance_id,
+                scene_path: source.display().to_string(),
+                destination: output.display().to_string(),
+                frame_rate_numerator: render.frame_rate_numerator,
+                frame_rate_denominator: render.frame_rate_denominator,
+                width: render.width,
+                height: render.height,
+            },
+        };
+        let response = client
+            .application(ApplicationRequest::MotionMaterialize(request))
+            .map_err(|error| CliError::ipc(error, json))?;
+        let response = match response {
+            ApplicationSuccess::MotionMaterialize(response) => response,
+            _ => {
+                return Err(CliError::ipc_message(
+                    json,
+                    "the project host returned an unexpected response",
+                ));
+            }
+        };
+        if !response.succeeded {
+            // The ledger is NOT touched, so the row still says stale and the next
+            // attempt starts from the same place. A failed refresh that updated the
+            // digest would be a ledger claiming a file matches a render that never
+            // finished.
+            return Err(CliError::application_failure(
+                json,
+                response.error_code,
+                response.message,
+                None,
+            ));
+        }
+        // Re-read the source AFTER the render, so an edit that landed while the encoder
+        // was running is folded into the digest the row then carries. Anything else
+        // would record a digest of inputs the file was not rendered from.
+        let bytes = std::fs::read(&source).map_err(|error| {
+            CliError::usage(
+                json,
+                format!("the source cannot be read back after the render: {error}"),
+            )
+        })?;
+        let dependencies = composition_dependencies(&source, link.source_kind(), &bytes);
+        let digest = CompositionLink::digest_of_inputs(&bytes, render, &dependencies);
+        ledger
+            .record(link.with_digest(digest).with_dependencies(dependencies))
+            .map_err(|error| CliError::usage(json, error.message().to_owned()))?;
+        refreshed.push(json!({
+            "id": id,
+            "output": response.output_path,
+            "frame_count": response.frame_count,
+            "bytes_written": response.bytes_written,
+        }));
+    }
+    // Saved once, after every link in the sweep: a sweep that failed halfway leaves the
+    // ledger as it was rather than half-advanced through a list a person cannot see.
+    save_composition_ledger(&project, &ledger, json)?;
+    if json {
+        let mut answer = json!({
+            "refreshed": refreshed,
+            "skipped": skipped,
+            "composition_count": ledger.links.len(),
+        });
+        // Said in the same shape whether the sweep had no links to consider or links
+        // that needed no render, because from the caller's side those are one answer:
+        // nothing was rendered, and here is why.
+        if refreshed.is_empty() {
+            answer["message"] = json!("No render has moved on, so there is nothing to refresh.");
+        }
+        return Ok(json_string(answer));
+    }
+    if refreshed.is_empty() {
+        return Ok(format!(
+            "Nothing to refresh ({} render(s) already current).",
+            skipped.len()
+        ));
+    }
+    let lines: Vec<String> = refreshed
+        .iter()
+        .map(|row| {
+            format!(
+                "Re-rendered {} ({} frames) to {}.",
+                row["id"].as_str().unwrap_or(""),
+                row["frame_count"],
+                row["output"].as_str().unwrap_or("")
+            )
+        })
+        .collect();
+    let mut answer = lines.join("\n");
+    if !skipped.is_empty() {
+        answer.push_str(&format!(
+            "\n{} further render(s) were left alone because they need no render.",
+            skipped.len()
+        ));
+    }
+    Ok(answer)
+}
+
+/// What to do about a link that is not a stale render.
+///
+/// Three states, three different actions, and the sentence says which: telling a person
+/// only that a refresh was refused leaves them to guess whether to re-render, restore a
+/// file or bring back a clip.
+fn refresh_refusal(state: CompositionState, detail: &str) -> String {
+    match state {
+        CompositionState::Current => {
+            "its source has not moved, so a render would write the same file again".to_owned()
+        }
+        CompositionState::Missing => {
+            let cause = if detail.is_empty() {
+                "the source cannot be read".to_owned()
+            } else {
+                detail.to_owned()
+            };
+            format!("{cause} — restore the file, then refresh")
+        }
+        CompositionState::Detached => format!("{detail} — bring the clip back first"),
+        CompositionState::Stale => "it has moved on".to_owned(),
     }
 }
 
