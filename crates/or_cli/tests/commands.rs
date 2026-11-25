@@ -2317,6 +2317,259 @@ fn a_composition_link_follows_the_media_it_rendered_into() {
     assert_eq!(status["state"], serde_json::json!("detached"));
 }
 
+/// A path that leaves the scene's folder is not a dependency, because no render reads it.
+///
+/// The renderer refuses an asset path that climbs out with `..`, so a link that recorded
+/// one would watch a file nothing ever opened and report the row stale forever over it.
+/// A guard nobody has watched fail is a guard nobody knows works.
+#[test]
+fn a_scene_asset_that_leaves_the_scene_folder_is_not_watched() {
+    let project = AuditScratch::new("composition-escape");
+    let root = &project.0;
+    std::fs::create_dir_all(root.join("scenes")).expect("the scene folder");
+    std::fs::create_dir_all(root.join("out")).expect("out directory");
+    let file = root.join("episode.orproj");
+    let created = run(&[
+        "project",
+        "create",
+        "--file",
+        file.to_str().unwrap(),
+        "--name",
+        "Episode",
+        "--json",
+    ]);
+    assert!(created.status.success(), "project create failed");
+
+    // A real file the escaping path WOULD find, so a build that read it would succeed
+    // and the lane could not pass by accident on a missing file.
+    std::fs::write(root.join("secret.png"), b"outside").expect("the outside file");
+    let scene = root.join("scenes/title.ormotion.json");
+    let document = serde_json::json!({
+        "format": "opencut-reinforced-motion-scene",
+        "schema_version": 1,
+        "scene_id": "scene-escape",
+        "name": "Title",
+        "duration": {"numerator": 2, "denominator": 1},
+        "canvas": {"width": 1920, "height": 1080},
+        "assets": [{"asset_id": "outside", "path": "../secret.png"}],
+        "nodes": [],
+    });
+    std::fs::write(&scene, document.to_string()).expect("the scene");
+
+    let output = root.join("out/title.mp4");
+    std::fs::write(&output, b"rendered").expect("the render");
+    let wav = root.join("render.wav");
+    write_audit_wav(&wav, 1);
+    let imported = json(&[
+        "media",
+        "add",
+        "--project",
+        file.to_str().unwrap(),
+        "--source",
+        wav.to_str().unwrap(),
+        "--json",
+    ]);
+    let media = imported["media"]["media_id"]
+        .as_str()
+        .or_else(|| imported["media"]["id"].as_str())
+        .expect("the import answers the item it created")
+        .to_owned();
+
+    let recorded = run(&[
+        "composition",
+        "record",
+        "--project",
+        file.to_str().unwrap(),
+        "--source",
+        scene.to_str().unwrap(),
+        "--kind",
+        "scene",
+        "--media",
+        &media,
+        "--output",
+        output.to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(
+        recorded.status.success(),
+        "record failed: {}",
+        String::from_utf8_lossy(&recorded.stdout)
+    );
+
+    let listed = json(&[
+        "composition",
+        "list",
+        "--project",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        listed["compositions"][0]["dependencies"],
+        serde_json::json!(0),
+        "a path the renderer refuses is not a file the render read: {listed}"
+    );
+    assert_eq!(
+        listed["compositions"][0]["state"],
+        serde_json::json!("current"),
+        "and it must not make the row stale over a file no render opened: {listed}"
+    );
+}
+
+/// A scene's images are inputs to its render, and the verb says so when they move.
+///
+/// The scene renderer reads each asset from the scene's own folder, so editing an
+/// image changes the picture without changing one byte of the scene. Before this, the
+/// digest stayed equal and the row kept answering `current` about a render that no
+/// longer matched — a wrong answer rather than a missing one, which is why the lane
+/// goes through the VERB: only the record path can see the scene's asset list.
+#[test]
+fn a_scene_render_notices_an_image_the_scene_reads() {
+    let project = AuditScratch::new("composition-assets");
+    let root = &project.0;
+    std::fs::create_dir_all(root.join("scenes/images")).expect("the scene folders");
+    std::fs::create_dir_all(root.join("out")).expect("out directory");
+    let file = root.join("episode.orproj");
+    let created = run(&[
+        "project",
+        "create",
+        "--file",
+        file.to_str().unwrap(),
+        "--name",
+        "Episode",
+        "--json",
+    ]);
+    assert!(created.status.success(), "project create failed");
+
+    let scene = root.join("scenes/title.ormotion.json");
+    let image = root.join("scenes/images/logo.png");
+    std::fs::write(&image, b"one").expect("the image");
+    let document = serde_json::json!({
+        "format": "opencut-reinforced-motion-scene",
+        "schema_version": 1,
+        "scene_id": "scene-assets",
+        "name": "Title",
+        "duration": {"numerator": 2, "denominator": 1},
+        "canvas": {"width": 1920, "height": 1080},
+        "assets": [{"asset_id": "logo", "path": "images/logo.png"}],
+        "nodes": [],
+    });
+    std::fs::write(&scene, document.to_string()).expect("the scene");
+
+    let output = root.join("out/title.mp4");
+    std::fs::write(&output, b"rendered").expect("the render");
+    let wav = root.join("render.wav");
+    write_audit_wav(&wav, 1);
+    let imported = json(&[
+        "media",
+        "add",
+        "--project",
+        file.to_str().unwrap(),
+        "--source",
+        wav.to_str().unwrap(),
+        "--json",
+    ]);
+    let media = imported["media"]["media_id"]
+        .as_str()
+        .or_else(|| imported["media"]["id"].as_str())
+        .expect("the import answers the item it created")
+        .to_owned();
+
+    let recorded = run(&[
+        "composition",
+        "record",
+        "--project",
+        file.to_str().unwrap(),
+        "--source",
+        scene.to_str().unwrap(),
+        "--kind",
+        "scene",
+        "--media",
+        &media,
+        "--output",
+        output.to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(
+        recorded.status.success(),
+        "record failed: {}",
+        String::from_utf8_lossy(&recorded.stdout)
+    );
+    let recorded: Value = serde_json::from_slice(&recorded.stdout).expect("JSON");
+    let id = recorded["id"].as_str().expect("an id").to_owned();
+
+    let listed = json(&[
+        "composition",
+        "list",
+        "--project",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        listed["compositions"][0]["dependencies"],
+        serde_json::json!(1),
+        "the scene reads one image, so the link watches one file: {listed}"
+    );
+    assert_eq!(
+        listed["compositions"][0]["state"],
+        serde_json::json!("current"),
+        "an untouched image leaves the render current: {listed}"
+    );
+
+    let unchanged = json(&[
+        "composition",
+        "dependencies",
+        "--project",
+        file.to_str().unwrap(),
+        "--id",
+        &id,
+        "--json",
+    ]);
+    assert_eq!(
+        unchanged["dependencies"][0]["path"],
+        serde_json::json!("images/logo.png"),
+        "the dependency is named relative to the scene, which is where it is read: {unchanged}"
+    );
+    assert_eq!(
+        unchanged["dependencies"][0]["changed"],
+        serde_json::json!(false)
+    );
+
+    // Edit the IMAGE, not the scene: the picture changes and the scene's bytes do not.
+    std::fs::write(&image, b"two").expect("the edit");
+    let stale = json(&[
+        "composition",
+        "list",
+        "--project",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        stale["compositions"][0]["state"],
+        serde_json::json!("stale"),
+        "an image the scene reads is an input, so editing it makes the render stale: {stale}"
+    );
+    assert_eq!(
+        stale["compositions"][0]["detail"],
+        serde_json::json!("images/logo.png changed since this was rendered"),
+        "the row names the file that moved: {stale}"
+    );
+
+    // A deleted image asks for the file rather than for a re-render.
+    std::fs::remove_file(&image).expect("the delete");
+    let missing = json(&[
+        "composition",
+        "list",
+        "--project",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        missing["compositions"][0]["state"],
+        serde_json::json!("missing"),
+        "a deleted image is a file to put back, not an edit to re-render: {missing}"
+    );
+}
+
 /// One Enhance Audio control reaches a real clip, and resetting it is a real undo.
 ///
 /// Through the VERB because two of this slice's defects were only visible there: the

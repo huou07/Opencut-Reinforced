@@ -1,12 +1,12 @@
 use or_core::{
     ApplicationRequest, ApplicationResponse, AudioBus, AudioBusStages, BlendMode, BusId,
     CaptionFileFormat, ClipAnimation, ClipContent, ClipId, ClipSettings, CommandEnvelope,
-    CommandResult, CompositionLedger, CompositionLink, CompositionRender, CompositionSourceKind,
-    CompressorSettings, EchoSettings, EffectReference, EqSettings, ExportProfile, ExportQuality,
-    ExportRequest, ExportResponse, FontIdentity, ImportedCaption, JobId, JobSnapshot, JobState,
-    Keyframe, KeyframeEasing, KeyframeTrack, LinkId, MAX_TIMELINE_CLIP_PAGE_SIZE,
-    MAX_TIMELINE_MARKER_PAGE_SIZE, MarkerId, Mask, MaskShape, MediaId, MediaItem,
-    MotionMaterializeRequest, Opacity, OperationError, PitchShiftSettings,
+    CommandResult, CompositionDependency, CompositionLedger, CompositionLink, CompositionRender,
+    CompositionSourceKind, CompressorSettings, EchoSettings, EffectReference, EqSettings,
+    ExportProfile, ExportQuality, ExportRequest, ExportResponse, FontIdentity, ImportedCaption,
+    JobId, JobSnapshot, JobState, Keyframe, KeyframeEasing, KeyframeTrack, LinkId,
+    MAX_TIMELINE_CLIP_PAGE_SIZE, MAX_TIMELINE_MARKER_PAGE_SIZE, MarkerId, Mask, MaskShape, MediaId,
+    MediaItem, MotionMaterializeRequest, Opacity, OperationError, PitchShiftSettings,
     ProjectFileMediaImportError, ProjectFileMediaRelinkError, ProjectFileSession,
     ProjectFileSessionError, QueryEnvelope, QueryResult, RationalRate, RationalTime,
     RecoveryApplyOutcome, RecoveryConflictReason, RecoveryInspection, ReverbSettings,
@@ -2203,7 +2203,7 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
         return Err(CliError::usage(
             json,
-            "expected composition list, status, record or remove",
+            "expected composition list, status, dependencies, record or remove",
         ));
     };
     let action_args = &args[1..];
@@ -2234,6 +2234,9 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
                         "output": link.output(),
                         "state": status.state.wire_name(),
                         "detail": status.detail,
+                        // How many files beside the source this render depends on. Zero
+                        // for a code artefact, which reads only itself.
+                        "dependencies": link.dependencies().len(),
                     })
                 })
                 .collect();
@@ -2293,6 +2296,60 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
                 }
             ))
         }
+        "dependencies" => {
+            let options = Options::parse(action_args, &["--project", "--id"], &[], json)?;
+            let project = required_path(&options, "--project", json)?;
+            let ledger = load_composition_ledger(&project, json)?;
+            let root = project.parent().unwrap_or_else(|| Path::new("."));
+            let id = match options.value("--id") {
+                Some(value) => value.to_string_lossy().into_owned(),
+                None => {
+                    return Err(CliError::usage(
+                        json,
+                        "expected --id for composition dependencies",
+                    ));
+                }
+            };
+            let link = ledger.link(&id).ok_or_else(|| {
+                CliError::usage(json, format!("no composition link has the id {id}"))
+            })?;
+            let (changed, missing) = link.dependency_states(root);
+            if json {
+                return Ok(json_string(json!({
+                    "id": id,
+                    "dependencies": link
+                        .dependencies()
+                        .iter()
+                        .map(|dependency| json!({
+                            "path": dependency.path(),
+                            "digest": dependency.digest(),
+                            "changed": changed.iter().any(|path| path == dependency.path()),
+                            "missing": missing.iter().any(|path| path == dependency.path()),
+                        }))
+                        .collect::<Vec<_>>(),
+                })));
+            }
+            if link.dependencies().is_empty() {
+                return Ok(format!(
+                    "{id} reads nothing beside its source, so there is nothing to check"
+                ));
+            }
+            Ok(link
+                .dependencies()
+                .iter()
+                .map(|dependency| {
+                    let state = if missing.iter().any(|path| path == dependency.path()) {
+                        "gone"
+                    } else if changed.iter().any(|path| path == dependency.path()) {
+                        "changed"
+                    } else {
+                        "unchanged"
+                    };
+                    format!("{} {state}", dependency.path())
+                })
+                .collect::<Vec<_>>()
+                .join("\n"))
+        }
         "record" => {
             let options = Options::parse(
                 action_args,
@@ -2318,7 +2375,12 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
                 CliError::usage(json, format!("the source cannot be read: {error}"))
             })?;
             let render = composition_render_for(&project, json)?;
-            let digest = CompositionLink::digest_of(&bytes, render);
+            // A scene reads its image assets from its own folder, so those files are
+            // inputs to the render even though they are not the scene. Collected at
+            // record time, when the scene is at hand and the files are the ones the
+            // render actually used.
+            let dependencies = composition_dependencies(&source, kind, &bytes);
+            let digest = CompositionLink::digest_of_inputs(&bytes, render, &dependencies);
             let id = match options.value("--id") {
                 Some(value) => value.to_string_lossy().into_owned(),
                 // Deterministic from the media, so a re-render of the same clip
@@ -2344,15 +2406,18 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
             }
             let mut ledger = load_composition_ledger(&project, json)?;
             ledger
-                .record(CompositionLink::new(
-                    id.clone(),
-                    kind,
-                    stored_source_path(root, &source),
-                    media_id,
-                    stored_source_path(root, &output),
-                    render,
-                    digest,
-                ))
+                .record(
+                    CompositionLink::new(
+                        id.clone(),
+                        kind,
+                        stored_source_path(root, &source),
+                        media_id,
+                        stored_source_path(root, &output),
+                        render,
+                        digest,
+                    )
+                    .with_dependencies(dependencies),
+                )
                 .map_err(|error| CliError::usage(json, error.message().to_owned()))?;
             save_composition_ledger(&project, &ledger, json)?;
             if json {
@@ -2362,7 +2427,22 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "composition_count": ledger.links.len(),
                 })));
             }
-            Ok(format!("Recorded {} ({}).", id, ledger.links.len()))
+            let count = ledger.links.len();
+            let watched = ledger
+                .link(&id)
+                .map(|link| link.dependencies().len())
+                .unwrap_or(0);
+            // Said out loud only when there is something to say: a code render reads
+            // nothing but its own source, and "watches 0 files" on every such record is
+            // noise that trains a person to stop reading the line.
+            if watched == 0 {
+                Ok(format!("Recorded {id} ({count})."))
+            } else {
+                Ok(format!(
+                    "Recorded {id} ({count}). It reads {watched} file{} beside the source.",
+                    if watched == 1 { "" } else { "s" }
+                ))
+            }
         }
         "remove" => {
             let options = Options::parse(action_args, &["--project", "--id"], &[], json)?;
@@ -2386,7 +2466,7 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
         }
         _ => Err(CliError::usage(
             json,
-            "unknown composition action; expected list, status, record or remove",
+            "unknown composition action; expected list, status, dependencies, record or remove",
         )),
     }
 }
@@ -2431,9 +2511,59 @@ fn save_composition_ledger(
         .map_err(|error| CliError::operation_message(json, error.to_string()))
 }
 
+/// The files a source reads besides itself.
+///
+/// A scene names image assets and the renderer reads each one from the scene's own
+/// folder, so editing an image changes the picture without changing one byte of the
+/// scene. Only a SCENE has them: a code artefact is executed as text and reads nothing,
+/// and reporting its absent list as "nothing to watch" would be true by accident rather
+/// than by design.
+///
+/// A scene that does not parse yields an EMPTY list rather than an error: the record
+/// verb's job is to write the link, and a scene the renderer would refuse is a failure
+/// the render path already reports with the format's own code. Refusing here would
+/// make `record` the place a broken scene is discovered, which is not where the person
+/// was looking.
+fn composition_dependencies(
+    source: &Path,
+    kind: CompositionSourceKind,
+    bytes: &[u8],
+) -> Vec<CompositionDependency> {
+    if kind != CompositionSourceKind::Scene {
+        return Vec::new();
+    }
+    let Ok(scene) = or_motion::parse_motion_scene(bytes) else {
+        return Vec::new();
+    };
+    let base = source.parent().unwrap_or_else(|| Path::new("."));
+    scene
+        .assets
+        .iter()
+        .filter_map(|asset| {
+            // A path that leaves the scene's folder is one the renderer refuses, so it
+            // is not a dependency: recording it would make the row stale forever over a
+            // file no render ever read.
+            if asset.path.is_empty()
+                || asset.path.starts_with('/')
+                || asset.path.starts_with('\\')
+                || asset.path.contains("://")
+                || asset.path.split(['/', '\\']).any(|part| part == "..")
+            {
+                return None;
+            }
+            let bytes = std::fs::read(base.join(&asset.path)).ok()?;
+            Some(CompositionDependency::new(
+                asset.path.clone(),
+                CompositionDependency::digest_of(&bytes),
+            ))
+        })
+        .take(CompositionDependency::MAX_DEPENDENCIES)
+        .collect()
+}
+
 /// The render parameters a project asks for, so a link records what a render used.
 ///
-/// Read from the project's own sequence settings when it has them, because a link
+/// Read from the project's own sequence settings when they have them, because a link
 /// that recorded 30 fps for a project rendered at 25 would report every render stale
 /// the moment it was made.
 fn composition_render_for(project: &Path, json: bool) -> Result<CompositionRender, CliError> {

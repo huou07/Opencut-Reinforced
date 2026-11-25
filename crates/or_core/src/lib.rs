@@ -74,9 +74,9 @@ pub use colour_wheels::{
 };
 pub use composition_link::{
     COMPOSITION_LEDGER_FILE, COMPOSITION_LEDGER_FORMAT, CURRENT_COMPOSITION_SCHEMA_VERSION,
-    CompositionLedger, CompositionLedgerError, CompositionLink, CompositionRender,
-    CompositionSourceKind, CompositionState, CompositionStatus, load_ledger, render_duration,
-    save_ledger, stored_source_path,
+    CompositionDependency, CompositionLedger, CompositionLedgerError, CompositionLink,
+    CompositionRender, CompositionSourceKind, CompositionState, CompositionStatus, load_ledger,
+    render_duration, save_ledger, stored_source_path,
 };
 pub use digest::sha256_hex;
 pub use effect_catalog::{

@@ -83,6 +83,64 @@ impl CompositionRender {
     }
 }
 
+/// One file a source reads, and the digest of what it held at render time.
+///
+/// A scene names image assets, and the renderer reads them from the scene's own
+/// folder. Editing one of those files changes the picture without changing one byte
+/// of the scene, so a digest over the scene alone stays equal and the row keeps
+/// saying `current` about a render that no longer matches. This is the dependency
+/// the old ledger could not see.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompositionDependency {
+    /// Relative to the SOURCE's folder, which is where the renderer reads it from.
+    path: String,
+    /// What the file held when the render ran.
+    digest: String,
+}
+
+impl CompositionDependency {
+    /// Most dependencies one link may carry.
+    pub const MAX_DEPENDENCIES: usize = 64;
+
+    pub fn new(path: String, digest: String) -> Self {
+        Self { path, digest }
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+
+    /// A digest of one dependency file's bytes.
+    ///
+    /// The same FNV-1a the source digest uses, without the render parameters: a file
+    /// an asset was rendered FROM does not care what frame rate the render used.
+    pub fn digest_of(bytes: &[u8]) -> String {
+        const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+        const PRIME: u64 = 0x0000_0100_0000_01b3;
+        let mut hash = OFFSET;
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(PRIME);
+        }
+        format!("{hash:016x}")
+    }
+
+    pub fn is_valid(&self) -> bool {
+        !self.path.is_empty()
+            && self.path.len() <= 512
+            && self.digest.len() == 16
+            && self
+                .digest
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    }
+}
+
 /// One rendered composition and the facts that produced it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -101,11 +159,20 @@ pub struct CompositionLink {
     /// The file the render wrote, relative to the project when possible.
     output: String,
     render: CompositionRender,
-    /// Digest of the source bytes and the render parameters at the last render.
+    /// Digest of the source bytes, the render parameters and every dependency at the
+    /// last render.
     ///
-    /// Over BOTH, because a frame-rate change makes the existing file wrong just as
-    /// surely as an edit to the code does.
+    /// Over all three, because a frame-rate change makes the existing file wrong just
+    /// as surely as an edit to the code does, and an asset the source reads is an
+    /// input even though it lives in a different file.
     digest: String,
+    /// The files this source reads, and what they held when it was rendered.
+    ///
+    /// Absent in ledgers written before this existed, which is why it defaults: an
+    /// older link simply has no dependencies to check, and it is not wrong — it was
+    /// recorded by a build that could not see them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    dependencies: Vec<CompositionDependency>,
 }
 
 impl CompositionLink {
@@ -122,6 +189,20 @@ impl CompositionLink {
     /// parameters are separated from the bytes by a marker so a source ending in the
     /// digits of a frame rate cannot produce the same digest as a different rate.
     pub fn digest_of(source_bytes: &[u8], render: CompositionRender) -> String {
+        Self::digest_of_inputs(source_bytes, render, &[])
+    }
+
+    /// A digest of every input to a render: the source, its parameters and the files
+    /// it reads.
+    ///
+    /// A dependency is folded in by PATH as well as digest, so swapping which file an
+    /// asset points at is visible even when both files happen to hold the same bytes
+    /// today: the next edit to either one lands on a different input.
+    pub fn digest_of_inputs(
+        source_bytes: &[u8],
+        render: CompositionRender,
+        dependencies: &[CompositionDependency],
+    ) -> String {
         const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
         const PRIME: u64 = 0x0000_0100_0000_01b3;
         let mut hash = OFFSET;
@@ -136,6 +217,21 @@ impl CompositionLink {
         for byte in render.digest_fields().as_bytes() {
             hash ^= u64::from(*byte);
             hash = hash.wrapping_mul(PRIME);
+        }
+        for dependency in dependencies {
+            // Named, so a path swap cannot hash the same as the file it replaced.
+            for byte in b"\x00or-dep\x00" {
+                hash ^= u64::from(*byte);
+                hash = hash.wrapping_mul(PRIME);
+            }
+            for byte in dependency.path.as_bytes() {
+                hash ^= u64::from(*byte);
+                hash = hash.wrapping_mul(PRIME);
+            }
+            for byte in dependency.digest.as_bytes() {
+                hash ^= u64::from(*byte);
+                hash = hash.wrapping_mul(PRIME);
+            }
         }
         format!("{hash:016x}")
     }
@@ -159,7 +255,50 @@ impl CompositionLink {
             output,
             render,
             digest,
+            dependencies: Vec::new(),
         }
+    }
+
+    /// Records the files this source reads.
+    ///
+    /// A chain rather than another argument, for the same reason the provenance is a
+    /// chain on a preset: the callers that capture a link know the source and the
+    /// parameters, and only the one that walked the scene knows what it needs from
+    /// disk. A defaulted argument at every call site would read as "this source reads
+    /// nothing", which is a claim about the scene rather than a statement about the
+    /// caller.
+    #[must_use]
+    pub fn with_dependencies(mut self, dependencies: Vec<CompositionDependency>) -> Self {
+        self.dependencies = dependencies;
+        self
+    }
+
+    /// The files this source reads, and what they held at render time.
+    pub fn dependencies(&self) -> &[CompositionDependency] {
+        &self.dependencies
+    }
+
+    /// The dependencies that no longer match what the render recorded.
+    ///
+    /// Two lists, because the two answers ask for different work. An EDITED image is a
+    /// re-render; a DELETED one is a file to put back, and calling it stale would send
+    /// a person to a render button that cannot succeed. A dependency that cannot be
+    /// read for any other reason is reported with the missing ones: the renderer would
+    /// not read it either.
+    pub fn dependency_states(&self, root: &Path) -> (Vec<String>, Vec<String>) {
+        let base = resolve(root, &self.source);
+        let base = base.parent().unwrap_or(root);
+        let mut changed = Vec::new();
+        let mut missing = Vec::new();
+        for dependency in &self.dependencies {
+            let path = base.join(&dependency.path);
+            match std::fs::read(&path) {
+                Ok(bytes) if CompositionDependency::digest_of(&bytes) == dependency.digest => {}
+                Ok(_) => changed.push(dependency.path.clone()),
+                Err(_) => missing.push(dependency.path.clone()),
+            }
+        }
+        (changed, missing)
     }
 
     pub fn id(&self) -> &str {
@@ -212,6 +351,12 @@ impl CompositionLink {
                 .digest
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            // Recorded by this build, so a link can carry a dependency list; a
+            // list longer than the cap, or one entry that is not a path and a
+            // sixteen-hex digest, is a file somebody edited rather than one this
+            // build wrote.
+            && self.dependencies.len() <= CompositionDependency::MAX_DEPENDENCIES
+            && self.dependencies.iter().all(CompositionDependency::is_valid)
     }
 }
 
@@ -452,12 +597,35 @@ impl CompositionLink {
         let path = resolve(root, &self.source);
         match std::fs::read(&path) {
             Ok(bytes) => {
-                let observed = CompositionLink::digest_of(&bytes, self.render);
-                let state = if observed == self.digest {
-                    CompositionState::Current
-                } else {
+                let observed =
+                    CompositionLink::digest_of_inputs(&bytes, self.render, &self.dependencies);
+                // A dependency that moved makes a row STALE even when the source bytes
+                // still agree, and one that is GONE makes it MISSING: a deleted image is
+                // a file to put back, not an edit to re-render. Checked before the
+                // digest comparison, because the digest already folds the dependencies
+                // in and would otherwise report every such case as the same flat "stale".
+                let (changed, missing) = self.dependency_states(root);
+                if !missing.is_empty() {
+                    return CompositionStatus {
+                        id: self.id.clone(),
+                        state: CompositionState::Missing,
+                        observed_digest: observed,
+                        detail: format!("{} this render reads is gone", missing.join(", ")),
+                    };
+                }
+                let state = if !changed.is_empty() || observed != self.digest {
                     CompositionState::Stale
+                } else {
+                    CompositionState::Current
                 };
+                if !changed.is_empty() {
+                    return CompositionStatus {
+                        id: self.id.clone(),
+                        state,
+                        observed_digest: observed,
+                        detail: format!("{} changed since this was rendered", changed.join(", ")),
+                    };
+                }
                 CompositionStatus {
                     id: self.id.clone(),
                     state,
@@ -590,9 +758,9 @@ pub fn stored_source_path(root: &Path, source: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        COMPOSITION_LEDGER_FORMAT, CompositionLedger, CompositionLedgerError, CompositionLink,
-        CompositionRender, CompositionSourceKind, CompositionState, load_ledger, render_duration,
-        save_ledger, stored_source_path,
+        COMPOSITION_LEDGER_FORMAT, CompositionDependency, CompositionLedger,
+        CompositionLedgerError, CompositionLink, CompositionRender, CompositionSourceKind,
+        CompositionState, load_ledger, render_duration, save_ledger, stored_source_path,
     };
     use std::path::Path;
 
@@ -1075,6 +1243,231 @@ mod tests {
             )),
             Err(CompositionLedgerError::InvalidLink),
             "a render with no width is not a render"
+        );
+        assert!(ledger.links.is_empty(), "a refused link must not be stored");
+    }
+
+    /// A file the source reads is an input to the render, even though it is not the
+    /// source.
+    ///
+    /// The scene renderer reads a scene's images from the scene's own folder, so editing
+    /// one changes the picture without changing one byte of the scene. Before this, the
+    /// digest stayed equal and the row kept saying `current` about a render that no
+    /// longer matched — the one gap in the graph that produced a WRONG answer rather
+    /// than a missing one.
+    #[test]
+    fn an_image_a_scene_reads_is_part_of_what_was_rendered() {
+        let root = scratch("dep-edited");
+        std::fs::write(root.join("scene.json"), br#"{"layers":[]}"#).expect("the scene");
+        std::fs::create_dir_all(root.join("images")).expect("the images folder");
+        std::fs::write(root.join("images/logo.png"), b"one").expect("the image");
+
+        let dependency = CompositionDependency::new(
+            "images/logo.png".to_owned(),
+            CompositionDependency::digest_of(b"one"),
+        );
+        let dependencies = vec![dependency];
+        let digest = CompositionLink::digest_of_inputs(
+            br#"{"layers":[]}"#,
+            CompositionRender::DEFAULT,
+            &dependencies,
+        );
+        let mut ledger = CompositionLedger::empty();
+        ledger
+            .record(link("one", "scene.json", &digest).with_dependencies(dependencies))
+            .expect("record");
+
+        let status = ledger.status_of("one", &root).expect("the link");
+        assert_eq!(
+            status.state,
+            CompositionState::Current,
+            "an untouched image leaves the render current"
+        );
+
+        std::fs::write(root.join("images/logo.png"), b"two").expect("the edit");
+        let status = ledger.status_of("one", &root).expect("the link");
+        assert_eq!(
+            status.state,
+            CompositionState::Stale,
+            "an image the scene reads is an input, so editing it makes the render stale"
+        );
+        assert_eq!(
+            status.detail, "images/logo.png changed since this was rendered",
+            "the row has to name the file that moved, or a person re-renders to find out"
+        );
+        assert!(
+            !status.detail.contains("scene.json"),
+            "the scene itself did not change, and naming it would send a person to the wrong file"
+        );
+    }
+
+    /// A dependency that was deleted asks for the file, not for a re-render.
+    ///
+    /// The two are different work. Re-rendering a scene whose image is gone either fails
+    /// or silently drops the layer, so a state that offers a render button for a missing
+    /// file is an answer that cannot be acted on.
+    #[test]
+    fn an_image_a_scene_reads_that_is_gone_asks_for_the_file_not_a_render() {
+        let root = scratch("dep-missing");
+        std::fs::write(root.join("scene.json"), b"scene").expect("the scene");
+        std::fs::create_dir_all(root.join("images")).expect("the images folder");
+        std::fs::write(root.join("images/logo.png"), b"one").expect("the image");
+
+        let dependencies = vec![CompositionDependency::new(
+            "images/logo.png".to_owned(),
+            CompositionDependency::digest_of(b"one"),
+        )];
+        let digest =
+            CompositionLink::digest_of_inputs(b"scene", CompositionRender::DEFAULT, &dependencies);
+        let mut ledger = CompositionLedger::empty();
+        ledger
+            .record(link("one", "scene.json", &digest).with_dependencies(dependencies))
+            .expect("record");
+
+        std::fs::remove_file(root.join("images/logo.png")).expect("the delete");
+        let status = ledger.status_of("one", &root).expect("the link");
+        assert_eq!(
+            status.state,
+            CompositionState::Missing,
+            "a deleted image is a file to put back, not an edit to re-render"
+        );
+        assert_eq!(
+            status.detail, "images/logo.png this render reads is gone",
+            "the answer names the file rather than the source a person would have to guess"
+        );
+        let (changed, missing) = ledger
+            .link("one")
+            .expect("the link")
+            .dependency_states(&root);
+        assert!(changed.is_empty(), "nothing was edited: {changed:?}");
+        assert_eq!(missing, vec!["images/logo.png".to_owned()]);
+    }
+
+    /// The name a dependency is recorded under is part of the digest.
+    ///
+    /// Two files holding the same bytes are not interchangeable: the scene reads one
+    /// path, so pointing the asset at the other is a change, and folding only the digest
+    /// would make the swap invisible until the next edit to either file.
+    #[test]
+    fn a_dependency_path_is_part_of_the_digest() {
+        let render = CompositionRender::DEFAULT;
+        let logo = CompositionDependency::digest_of(b"same");
+        let left = vec![CompositionDependency::new(
+            "images/logo.png".to_owned(),
+            logo.clone(),
+        )];
+        let right = vec![CompositionDependency::new(
+            "images/other.png".to_owned(),
+            logo,
+        )];
+        assert_ne!(
+            CompositionLink::digest_of_inputs(b"scene", render, &left),
+            CompositionLink::digest_of_inputs(b"scene", render, &right),
+            "two different files with the same bytes are two different inputs"
+        );
+        assert_eq!(
+            CompositionLink::digest_of_inputs(b"scene", render, &[]),
+            CompositionLink::digest_of(b"scene", render),
+            "a source that reads nothing digests exactly as it did before dependencies existed"
+        );
+
+        // And a link that reads nothing writes no key, so a ledger of code renders is
+        // exactly the document it was before this existed rather than the same document
+        // with a `dependencies: []` on every row.
+        let plain =
+            serde_json::to_string(&link("one", "scene.js", "0000000000000001")).expect("serialise");
+        assert!(
+            !plain.contains("dependencies"),
+            "a link with no dependencies writes no key: {plain}"
+        );
+
+        // And the CONTENT of each dependency is folded in, not only its name: a digest
+        // that called itself a digest of the inputs while ignoring what they held would
+        // be claiming a check it does not perform.
+        let one = vec![CompositionDependency::new(
+            "images/logo.png".to_owned(),
+            CompositionDependency::digest_of(b"one"),
+        )];
+        let two = vec![CompositionDependency::new(
+            "images/logo.png".to_owned(),
+            CompositionDependency::digest_of(b"two"),
+        )];
+        assert_ne!(
+            CompositionLink::digest_of_inputs(b"scene", render, &one),
+            CompositionLink::digest_of_inputs(b"scene", render, &two),
+            "the bytes a dependency holds are an input to the render"
+        );
+    }
+
+    /// An older ledger has no dependency list, and that is not a broken ledger.
+    #[test]
+    fn a_ledger_written_before_dependencies_still_reads() {
+        let root = scratch("dep-old");
+        std::fs::write(root.join("scene.js"), b"draw()").expect("the source");
+        let digest = CompositionLink::digest_of(b"draw()", CompositionRender::DEFAULT);
+        // Built as a document rather than a literal so it is exactly what a build
+        // without the dependency field wrote: the key is absent, not empty.
+        let written = serde_json::json!({
+            "format": COMPOSITION_LEDGER_FORMAT,
+            "schema_version": 1,
+            "links": [{
+                "id": "one",
+                "source_kind": "code",
+                "source": "scene.js",
+                "media_id": "media-one",
+                "output": "one.mp4",
+                "render": {
+                    "frame_rate_numerator": 30,
+                    "frame_rate_denominator": 1,
+                    "width": 1920,
+                    "height": 1080,
+                },
+                "digest": digest,
+            }],
+        })
+        .to_string();
+        let path = root.join(super::COMPOSITION_LEDGER_FILE);
+        std::fs::write(&path, written).expect("the ledger");
+
+        let ledger = load_ledger(&path).expect("an older ledger loads");
+        let link = ledger.link("one").expect("the link");
+        assert!(
+            link.dependencies().is_empty(),
+            "a link recorded by a build that could not see dependencies has none"
+        );
+        let status = ledger.status_of("one", &root).expect("the status");
+        assert_eq!(
+            status.state,
+            CompositionState::Current,
+            "an older link is judged by its source alone, which is what it recorded"
+        );
+    }
+
+    /// A dependency list this build would not write is refused, not loaded blind.
+    #[test]
+    fn a_dependency_list_that_cannot_be_checked_is_refused() {
+        let mut ledger = CompositionLedger::empty();
+        let many: Vec<_> = (0..=CompositionDependency::MAX_DEPENDENCIES)
+            .map(|index| {
+                CompositionDependency::new(
+                    format!("images/{index}.png"),
+                    CompositionDependency::digest_of(b"x"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            ledger.record(link("one", "scene.json", "0000000000000001").with_dependencies(many)),
+            Err(CompositionLedgerError::InvalidLink),
+            "a list past the cap is a file somebody wrote by hand"
+        );
+        assert_eq!(
+            ledger.record(
+                link("two", "scene.json", "0000000000000001").with_dependencies(vec![
+                    CompositionDependency::new(String::new(), String::new())
+                ])
+            ),
+            Err(CompositionLedgerError::InvalidLink),
+            "an entry with no path and no digest describes nothing to check"
         );
         assert!(ledger.links.is_empty(), "a refused link must not be stored");
     }

@@ -980,6 +980,20 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     }
   }
 
+  /// Reads the files one render read when it ran, and which moved since.
+  ///
+  /// Answered on demand rather than with the list: the row already carries how many
+  /// files there are, and stating every one of them on open would stat the whole
+  /// folder each time the panel is drawn.
+  Future<List<ProjectCompositionDependency>> _loadCompositionDependencies(
+    String id,
+  ) async {
+    final gateway = widget.projectGateway;
+    final session = widget.projectSession;
+    if (gateway == null || session == null) return const [];
+    return gateway.compositionDependencies(session, id);
+  }
+
   /// Opens the clip a render went into.
   ///
   /// The link names a MEDIA ITEM, not a clip, because a clip can be deleted and
@@ -1538,6 +1552,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   // what finds the clip, and a row that opened nothing would be a
                   // worse answer than a row that says it cannot.
                   onOpenCompositionClip: _openCompositionClip,
+                  onLoadCompositionDependencies: _loadCompositionDependencies,
                   masterGainMillidecibels: _masterGain,
                   masterCeilingMillidecibels: _masterCeiling,
                   loudnessCorrection: _loudnessCorrection,
@@ -2371,6 +2386,7 @@ class _EditorToolPanel extends StatelessWidget {
     this.compositions = const [],
     this.onReloadCompositions,
     this.onOpenCompositionClip,
+    this.onLoadCompositionDependencies,
     this.masterGainMillidecibels,
     this.masterCeilingMillidecibels,
     this.loudnessCorrection,
@@ -2387,6 +2403,13 @@ class _EditorToolPanel extends StatelessWidget {
   /// Absent when the panel cannot reach the timeline, rather than inert: a row
   /// that looks openable and does nothing teaches people not to trust the list.
   final ValueChanged<String>? onOpenCompositionClip;
+
+  /// Reads the files one render read, when a row is expanded.
+  ///
+  /// Absent rather than inert without a session: a control that cannot answer is a
+  /// control that teaches people not to trust the ones beside it.
+  final Future<List<ProjectCompositionDependency>> Function(String id)?
+  onLoadCompositionDependencies;
 
   /// Forgets every track's held level; null when there is no session.
   final Future<void> Function()? onResetMeterHolds;
@@ -2618,6 +2641,7 @@ class _EditorToolPanel extends StatelessWidget {
                           ? null
                           : () => onReloadCompositions!(),
                       onSelect: onOpenCompositionClip,
+                      onLoadDependencies: onLoadCompositionDependencies,
                     ),
                     MeterPanel(
                       levels: previewState?.trackLevels ?? const [],

@@ -879,6 +879,38 @@ class ProjectReadModel {
 /// code that made them is not part of what a person sees. This is the row that says
 /// so, and the STATE is computed by the engine rather than cached, because the only
 /// moment the answer matters is the moment somebody edited the source.
+/// One file a render reads beside its own source.
+class ProjectCompositionDependency {
+  const ProjectCompositionDependency({
+    required this.path,
+    required this.digest,
+    this.changed = false,
+    this.missing = false,
+  });
+
+  /// Relative to the source's folder, which is where the renderer reads it.
+  final String path;
+
+  /// What the file held when the render ran.
+  final String digest;
+
+  /// Whether the file has been edited since that render.
+  final bool changed;
+
+  /// Whether the file is no longer there at all.
+  ///
+  /// Separate from [changed] because the two ask for different work: an edited image
+  /// is a re-render, a deleted one is a file to put back.
+  final bool missing;
+
+  /// One word a row can draw.
+  String get stateLabel => missing
+      ? 'gone'
+      : changed
+      ? 'changed'
+      : 'unchanged';
+}
+
 class ProjectComposition {
   const ProjectComposition({
     required this.id,
@@ -888,6 +920,7 @@ class ProjectComposition {
     required this.output,
     required this.state,
     this.detail = '',
+    this.dependencies = 0,
   });
 
   final String id;
@@ -910,6 +943,12 @@ class ProjectComposition {
   /// Why the source could not be read, when it could not.
   final String detail;
 
+  /// How many files beside the source this render reads.
+  ///
+  /// A scene reads its images from its own folder, so editing one changes the picture
+  /// without changing the scene. Zero for a code artefact, which reads only itself.
+  final int dependencies;
+
   /// Whether this render no longer matches what produced it.
   bool get needsAttention => state != 'current';
 
@@ -921,13 +960,37 @@ class ProjectComposition {
   bool get isDetached => state == 'detached';
 
   /// One line a person reads: what it is and what happened to it.
-  String get label => switch (state) {
-    'stale' =>
-      'Stale — ${sourceName ?? source} changed since this was rendered',
-    'missing' => 'Missing — ${sourceName ?? source} cannot be read',
-    'detached' => 'Detached — the clip this rendered into is gone',
-    _ => 'Current — matches ${sourceName ?? source}',
-  };
+  ///
+  /// A stale row prefers the engine's [detail], because the row used to say the SOURCE
+  /// had changed and that is now only one of the ways a render goes stale: a scene
+  /// reads its images from its own folder, so an edited image makes the render stale
+  /// while the scene is untouched. The engine names the file that actually moved, and a
+  /// sentence that guessed would send a person to edit the wrong one.
+  String get label {
+    final named = detail.isNotEmpty;
+    return switch (state) {
+      'stale' =>
+        named
+            ? 'Stale — $detail'
+            : 'Stale — ${sourceName ?? source} changed since this was rendered',
+      'missing' =>
+        named
+            ? 'Missing — $detail'
+            : 'Missing — ${sourceName ?? source} cannot be read',
+      'detached' => 'Detached — the clip this rendered into is gone',
+      _ => 'Current — matches ${sourceName ?? source}',
+    };
+  }
+
+  /// What this render read beside its own source, when it read anything.
+  ///
+  /// Absent rather than "reads 0 files" for a code render: a line that is always there
+  /// and always says nothing is a line people stop reading.
+  String? get watchedLabel => dependencies == 0
+      ? null
+      : dependencies == 1
+      ? 'Reads 1 file beside the source'
+      : 'Reads $dependencies files beside the source';
 
   /// The tail of the source path: what makes TWO scenes tellable apart.
   ///
@@ -4038,6 +4101,16 @@ abstract interface class ProjectGateway {
   );
   Future<List<ProjectComposition>> listCompositions(
     ProjectSessionHandle session,
+  );
+
+  /// The files one render read when it ran, and which of them have moved since.
+  ///
+  /// Apart from [listCompositions] on purpose: the row already carries how MANY files
+  /// there are, and reading every dependency of every row to draw the list would stat
+  /// the whole folder each time the panel refreshes.
+  Future<List<ProjectCompositionDependency>> compositionDependencies(
+    ProjectSessionHandle session,
+    String id,
   );
 
   Future<ProjectBusResult> addTimelineBus(

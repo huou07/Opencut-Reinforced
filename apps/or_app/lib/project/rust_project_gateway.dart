@@ -1436,6 +1436,23 @@ class RustProjectGateway implements ProjectGateway {
 
   @override
   @override
+  Future<List<ProjectCompositionDependency>> compositionDependencies(
+    ProjectSessionHandle session,
+    String id,
+  ) async {
+    final rows = await _host(session).compositionDependencies(id: id);
+    return [
+      for (final row in rows)
+        ProjectCompositionDependency(
+          path: row.path,
+          digest: row.digest,
+          changed: row.changed,
+          missing: row.missing,
+        ),
+    ];
+  }
+
+  @override
   Future<List<ProjectComposition>> listCompositions(
     ProjectSessionHandle session,
   ) async {
@@ -1450,6 +1467,7 @@ class RustProjectGateway implements ProjectGateway {
           output: row.output,
           state: row.state,
           detail: row.detail,
+          dependencies: row.dependencies,
         ),
     ];
   }

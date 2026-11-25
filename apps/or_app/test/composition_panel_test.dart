@@ -28,6 +28,7 @@ ProjectComposition _link({
   String output = 'clip-1',
   String detail = '',
   String mediaId = 'media-1',
+  int dependencies = 0,
 }) => ProjectComposition(
   id: id,
   mediaId: mediaId,
@@ -36,6 +37,7 @@ ProjectComposition _link({
   output: output,
   state: state,
   detail: detail,
+  dependencies: dependencies,
 );
 
 void main() {
@@ -286,6 +288,154 @@ void main() {
     expect(
       find.textContaining('Stale — intro.scene.json changed'),
       findsNWidgets(2),
+    );
+  });
+
+  testWidgets('a row says how many files its render read', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [
+            _link(id: 'link-two', dependencies: 2),
+            _link(id: 'link-none'),
+            _link(id: 'link-one', dependencies: 1),
+          ],
+          onRefresh: () {},
+        ),
+      ),
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(const ValueKey('composition-watched-link-two')),
+          )
+          .data,
+      'Reads 2 files beside the source',
+      reason: 'a scene that reads two images says so, in the plural',
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(const ValueKey('composition-watched-link-one')),
+          )
+          .data,
+      'Reads 1 file beside the source',
+      reason: 'one file is not "1 files"',
+    );
+    expect(
+      find.byKey(const ValueKey('composition-watched-link-none')),
+      findsNothing,
+      reason: 'a code render reads nothing but itself, and a line saying so is noise',
+    );
+  });
+
+  testWidgets('a stale row names the file that moved, not only the source', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [
+            // What the engine answers when an IMAGE changed and the scene did not:
+            // the detail names the image, and the source is still the scene.
+            _link(
+              id: 'link-image',
+              source: 'scenes/title.ormotion.json',
+              detail: 'images/logo.png changed since this was rendered',
+              dependencies: 1,
+            ),
+          ],
+          onRefresh: () {},
+        ),
+      ),
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(const ValueKey('composition-label-link-image')),
+          )
+          .data,
+      'Stale — images/logo.png changed since this was rendered',
+      reason:
+          'the row must name the file a person has to look at, or it sends them to '
+          'the scene, which did not change',
+    );
+  });
+
+  testWidgets('a row lists the files it read when somebody asks', (
+    tester,
+  ) async {
+    var asked = 0;
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [_link(id: 'link-files', dependencies: 2)],
+          onRefresh: () {},
+          onLoadDependencies: (id) async {
+            asked += 1;
+            expect(
+              id,
+              'link-files',
+              reason: 'the list is asked for by link id',
+            );
+            return const [
+              ProjectCompositionDependency(
+                path: 'images/logo.png',
+                digest: 'aaaa',
+                changed: true,
+              ),
+              ProjectCompositionDependency(
+                path: 'images/backdrop.png',
+                digest: 'bbbb',
+                missing: true,
+              ),
+            ];
+          },
+        ),
+      ),
+    );
+    expect(asked, 0, reason: 'nothing is read until somebody asks');
+    expect(
+      find.byKey(const ValueKey('composition-file-link-files-images/logo.png')),
+      findsNothing,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey('composition-files-link-files')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(asked, 1);
+    expect(
+      find.text('images/logo.png — changed'),
+      findsOneWidget,
+      reason: 'an edited image is named as changed',
+    );
+    expect(
+      find.text('images/backdrop.png — gone'),
+      findsOneWidget,
+      reason: 'a deleted image is gone, which is a different answer',
+    );
+  });
+
+  testWidgets('a render that reads nothing offers no list to open', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [_link(id: 'link-code')],
+          onRefresh: () {},
+          onLoadDependencies: (id) async => const [],
+        ),
+      ),
+    );
+    expect(
+      find.byKey(const ValueKey('composition-files-link-code')),
+      findsNothing,
+      reason:
+          'a code render reads only itself, so a control that opened an empty list '
+          'would teach people it does nothing',
     );
   });
 

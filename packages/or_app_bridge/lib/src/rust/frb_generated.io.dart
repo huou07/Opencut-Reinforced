@@ -359,6 +359,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ProjectCompositionDependencyView>
+  dco_decode_list_project_composition_dependency_view(dynamic raw);
+
+  @protected
   List<ProjectCompositionView> dco_decode_list_project_composition_view(
     dynamic raw,
   );
@@ -632,6 +636,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectClipTrackingView dco_decode_project_clip_tracking_view(dynamic raw);
+
+  @protected
+  ProjectCompositionDependencyView
+  dco_decode_project_composition_dependency_view(dynamic raw);
 
   @protected
   ProjectCompositionView dco_decode_project_composition_view(dynamic raw);
@@ -1263,6 +1271,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ProjectCompositionDependencyView>
+  sse_decode_list_project_composition_dependency_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ProjectCompositionView> sse_decode_list_project_composition_view(
     SseDeserializer deserializer,
   );
@@ -1622,6 +1636,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectClipTrackingView sse_decode_project_clip_tracking_view(
     SseDeserializer deserializer,
   );
+
+  @protected
+  ProjectCompositionDependencyView
+  sse_decode_project_composition_dependency_view(SseDeserializer deserializer);
 
   @protected
   ProjectCompositionView sse_decode_project_composition_view(
@@ -2416,6 +2434,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_project_composition_dependency_view(
+    List<ProjectCompositionDependencyView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_project_composition_view(
     List<ProjectCompositionView> self,
     SseSerializer serializer,
@@ -2847,6 +2871,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_clip_tracking_view(
     ProjectClipTrackingView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_composition_dependency_view(
+    ProjectCompositionDependencyView self,
     SseSerializer serializer,
   );
 

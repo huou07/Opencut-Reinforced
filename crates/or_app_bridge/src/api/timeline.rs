@@ -1361,6 +1361,29 @@ pub struct ProjectCompositionView {
     pub state: String,
     /// Why the source could not be read, when it could not.
     pub detail: String,
+    /// How many files beside the source this render depends on.
+    ///
+    /// A scene reads its images from its own folder, and editing one changes the
+    /// picture without changing the scene. The row says how many such files there are
+    /// so a person can tell a render that watches nothing from one that watches four;
+    /// WHICH files, and which of them moved, is `composition_dependencies`' answer.
+    pub dependencies: u32,
+}
+
+/// One file a render reads beside its own source.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectCompositionDependencyView {
+    /// Relative to the source's folder, which is where the renderer reads it.
+    pub path: String,
+    /// What the file held when the render ran.
+    pub digest: String,
+    /// Whether the file has been edited since.
+    pub changed: bool,
+    /// Whether the file is no longer there at all.
+    ///
+    /// Separate from `changed` because the two ask for different work: an edited image
+    /// is a re-render, a deleted one is a file to put back.
+    pub missing: bool,
 }
 
 #[cfg(test)]

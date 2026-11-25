@@ -8,7 +8,46 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `buses_now`, `room_updated`, `track_state_now`, `usable_bus_name`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `eq`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
+
+/// One file a render reads beside its own source.
+class ProjectCompositionDependencyView {
+  /// Relative to the source's folder, which is where the renderer reads it.
+  final String path;
+
+  /// What the file held when the render ran.
+  final String digest;
+
+  /// Whether the file has been edited since.
+  final bool changed;
+
+  /// Whether the file is no longer there at all.
+  ///
+  /// Separate from `changed` because the two ask for different work: an edited image
+  /// is a re-render, a deleted one is a file to put back.
+  final bool missing;
+
+  const ProjectCompositionDependencyView({
+    required this.path,
+    required this.digest,
+    required this.changed,
+    required this.missing,
+  });
+
+  @override
+  int get hashCode =>
+      path.hashCode ^ digest.hashCode ^ changed.hashCode ^ missing.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectCompositionDependencyView &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          digest == other.digest &&
+          changed == other.changed &&
+          missing == other.missing;
+}
 
 /// The composition links beside one project, with what each source says now.
 ///
@@ -39,6 +78,14 @@ class ProjectCompositionView {
   /// Why the source could not be read, when it could not.
   final String detail;
 
+  /// How many files beside the source this render depends on.
+  ///
+  /// A scene reads its images from its own folder, and editing one changes the
+  /// picture without changing the scene. The row says how many such files there are
+  /// so a person can tell a render that watches nothing from one that watches four;
+  /// WHICH files, and which of them moved, is `composition_dependencies`' answer.
+  final int dependencies;
+
   const ProjectCompositionView({
     required this.id,
     required this.mediaId,
@@ -47,6 +94,7 @@ class ProjectCompositionView {
     required this.output,
     required this.state,
     required this.detail,
+    required this.dependencies,
   });
 
   @override
@@ -57,7 +105,8 @@ class ProjectCompositionView {
       source.hashCode ^
       output.hashCode ^
       state.hashCode ^
-      detail.hashCode;
+      detail.hashCode ^
+      dependencies.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -70,5 +119,6 @@ class ProjectCompositionView {
           source == other.source &&
           output == other.output &&
           state == other.state &&
-          detail == other.detail;
+          detail == other.detail &&
+          dependencies == other.dependencies;
 }

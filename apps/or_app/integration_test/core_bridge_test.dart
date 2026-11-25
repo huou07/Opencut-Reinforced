@@ -2556,6 +2556,12 @@ class _ObservedRustProjectGateway implements ProjectGateway {
   ) => _gateway.listCompositions(session);
 
   @override
+  Future<List<ProjectCompositionDependency>> compositionDependencies(
+    ProjectSessionHandle session,
+    String id,
+  ) => _gateway.compositionDependencies(session, id);
+
+  @override
   Future<ProjectBusResult> updateTimelineBusRoom(
     ProjectSessionHandle session,
     ProjectReadModel current, {

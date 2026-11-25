@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use super::media_artifact_config::create_media_artifact_service;
 #[cfg(target_os = "android")]
 use crate::android_media_io::capability_for;
-use crate::api::timeline::ProjectCompositionView;
+use crate::api::timeline::{ProjectCompositionDependencyView, ProjectCompositionView};
 use crate::frb_generated::StreamSink;
 use crate::preview::PreviewRuntime;
 use crate::transcription::TranscriptionService;
@@ -112,7 +112,43 @@ fn compositions_against(
                 output: link.output().to_owned(),
                 state: status.state.wire_name().to_owned(),
                 detail: status.detail,
+                dependencies: link.dependencies().len() as u32,
             })
+        })
+        .collect())
+}
+
+/// The files one link reads beside its source, and which of them moved.
+///
+/// An unknown id is an EMPTY list rather than an error: a link removed between the
+/// panel's read and the click is a row that has gone, and a caller that had to tell
+/// "no id" from "no dependencies" would need a second call to find out.
+fn compositions_dependencies(
+    project_path: &std::path::Path,
+    id: &str,
+) -> Result<Vec<ProjectCompositionDependencyView>, ProjectBridgeError> {
+    let root = project_path
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let ledger =
+        or_core::load_ledger(&root.join(or_core::COMPOSITION_LEDGER_FILE)).map_err(|error| {
+            ProjectBridgeError {
+                code: "COMPOSITION_LEDGER_UNREADABLE".to_owned(),
+                message: error.message().to_owned(),
+            }
+        })?;
+    let Some(link) = ledger.link(id) else {
+        return Ok(Vec::new());
+    };
+    let (changed, missing) = link.dependency_states(root);
+    Ok(link
+        .dependencies()
+        .iter()
+        .map(|dependency| ProjectCompositionDependencyView {
+            path: dependency.path().to_owned(),
+            digest: dependency.digest().to_owned(),
+            changed: changed.iter().any(|path| path == dependency.path()),
+            missing: missing.iter().any(|path| path == dependency.path()),
         })
         .collect())
 }
@@ -806,6 +842,19 @@ impl ProjectHostHandle {
         // report the clips beyond the first page as gone.
         let media = self.media_ids();
         compositions_against(&self.project_path, Some(&media))
+    }
+
+    /// The files one render reads beside its own source, and which of them moved.
+    ///
+    /// Answering per link rather than with the list because the answer is only wanted
+    /// when a person asks what changed: a panel that read every dependency of every
+    /// link to draw a row would stat the whole folder on each refresh for a number the
+    /// row already carries.
+    pub fn composition_dependencies(
+        &self,
+        id: String,
+    ) -> Result<Vec<ProjectCompositionDependencyView>, ProjectBridgeError> {
+        compositions_dependencies(&self.project_path, &id)
     }
 
     /// Every media id the project holds.
@@ -5377,7 +5426,7 @@ mod clip_link_view_tests {
 
 #[cfg(test)]
 mod composition_view_tests {
-    use super::{compositions_against, compositions_for};
+    use super::{compositions_against, compositions_dependencies, compositions_for};
 
     /// A project folder with a ledger beside it, so the bridge reads the same
     /// arrangement the product produces: `compositions.json` next to `project.orproj`.
@@ -5625,6 +5674,90 @@ mod composition_view_tests {
             !rows[0].detail.is_empty(),
             "a missing source must say why it could not be read"
         );
+    }
+    /// A row says how many files beside the source its render reads, and the second
+    /// answer says which of them moved.
+    ///
+    /// Two questions, two answers: the COUNT is on the row because a panel draws it
+    /// without touching the filesystem, and the LIST is a separate call because reading
+    /// every dependency of every link to draw a row would stat the whole folder on each
+    /// refresh.
+    #[test]
+    fn a_scene_row_counts_its_images_and_names_the_one_that_moved() {
+        let root =
+            std::env::temp_dir().join(format!("or-composition-view-deps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // A dependency lives beside the SOURCE, which is where the renderer reads it.
+        std::fs::create_dir_all(root.join("scenes/images")).expect("the scene folder");
+        std::fs::write(root.join("scenes/title.json"), b"scene").expect("the scene");
+        std::fs::write(root.join("scenes/images/logo.png"), b"one").expect("the image");
+
+        let dependency = or_core::CompositionDependency::new(
+            "images/logo.png".to_owned(),
+            or_core::CompositionDependency::digest_of(b"one"),
+        );
+        let digest = or_core::CompositionLink::digest_of_inputs(
+            b"scene",
+            or_core::CompositionRender::DEFAULT,
+            std::slice::from_ref(&dependency),
+        );
+        let link = or_core::CompositionLink::new(
+            "link-1".to_owned(),
+            or_core::CompositionSourceKind::Scene,
+            "scenes/title.json".to_owned(),
+            "media-1".to_owned(),
+            "clip-1".to_owned(),
+            or_core::CompositionRender::DEFAULT,
+            digest,
+        )
+        .with_dependencies(vec![dependency]);
+        let mut ledger = or_core::CompositionLedger::empty();
+        ledger.record(link).expect("record");
+        let ledger_path = root.join("compositions.json");
+        or_core::save_ledger(&ledger_path, &ledger).expect("the ledger");
+        let project = root.join("project.orproj");
+        std::fs::write(&project, b"{}").expect("a placeholder project file");
+
+        let rows = compositions_for(&project).expect("the row");
+        assert_eq!(
+            rows[0].dependencies, 1,
+            "the row says the render reads one file beside its source"
+        );
+        assert_eq!(rows[0].state, "current", "an untouched image is current");
+
+        let named = compositions_dependencies(&project, "link-1").expect("the files");
+        assert_eq!(named.len(), 1);
+        assert_eq!(named[0].path, "images/logo.png");
+        assert!(!named[0].changed && !named[0].missing);
+
+        std::fs::write(root.join("scenes/images/logo.png"), b"two").expect("the edit");
+        let rows = compositions_for(&project).expect("the row");
+        assert_eq!(
+            rows[0].state, "stale",
+            "an edited image makes the render stale"
+        );
+        assert_eq!(
+            rows[0].detail, "images/logo.png changed since this was rendered",
+            "and the row names the file, so a person does not have to ask twice"
+        );
+        let named = compositions_dependencies(&project, "link-1").expect("the files");
+        assert!(named[0].changed, "the second answer says WHICH file moved");
+        assert!(!named[0].missing);
+    }
+
+    /// An id that no longer exists answers an empty list, not an error.
+    ///
+    /// A link removed between the panel's read and the click is a row that has gone,
+    /// which is a normal race rather than a failure; a caller that had to tell "no id"
+    /// from "no dependencies" would need a second call to find out.
+    #[test]
+    fn an_unknown_link_has_no_dependencies_rather_than_an_error() {
+        let digest =
+            or_core::CompositionLink::digest_of(b"original", or_core::CompositionRender::DEFAULT);
+        let (_root, project) =
+            project_with_ledger("unknown-id", "original", &ledger_recording(&digest));
+        let rows = compositions_dependencies(&project, "link-that-went").expect("an empty list");
+        assert!(rows.is_empty(), "expected no rows, got {rows:?}");
     }
 }
 

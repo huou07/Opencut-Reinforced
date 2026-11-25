@@ -180,6 +180,38 @@ the other renders that need attention, with their own glyph (`link_off`) and
 their own sentence, because a colour change alone is not a signal somebody
 reliably reads.
 
+## What a render read, not only what it ran
+
+A scene can name images, and the renderer reads each one from the scene's own folder.
+That makes the images INPUTS to the render even though they are not the scene: replacing
+a logo changes the picture without changing one byte of the scene file.
+
+The ledger used to digest the scene alone, so that edit was invisible — the row kept
+saying *current* about a render that no longer matched. That is the worst kind of wrong
+answer, because it is a confident one. A link now carries every file the scene named,
+with the digest each held when the render ran, and the digest folds them in by path as
+well as content.
+
+| The answer | What happened | What a person does |
+|---|---|---|
+| *current* | every file matches what the render recorded | nothing |
+| *stale*, naming the file | an image was edited | render again |
+| *missing*, naming the file | an image was deleted | put the file back |
+
+The two failure answers are separate because they ask for different work. Re-rendering a
+scene whose image is gone either fails or quietly drops the layer, so offering a render
+button for a file that is not there would be an answer nobody can act on.
+
+The panel says how many files a render reads, and lists them — which moved and which did
+not — only when somebody asks, because stating every dependency of every link on open
+would read the whole folder each time the panel is drawn. A path the renderer itself
+refuses (absolute, a remote URL, or one that climbs out of the scene's folder with `..`)
+is not recorded: no render read it, and watching it would keep the row stale forever.
+
+**Not claimed:** a dependency is a file the *scene* names. A code artefact that imports
+another module still has no graph — the renderer executes text, and nothing walks what
+that text names.
+
 ## Opening the clip a row is about
 
 A row is a report about a clip, so the row opens that clip: tapping it selects the
@@ -231,7 +263,7 @@ timeline has no scene clip type: that remains the deferred part.
 ## Where
 
 - `crates/or_app_bridge/src/api/motion.rs` — bridge surface
-- `crates/or_core/src/composition_link.rs` — the ledger of what produced each render, and the four states it answers
+- `crates/or_core/src/composition_link.rs` — the ledger of what produced each render, the files each one read, and the four states it answers
 - `crates/or_render/` — evaluation into the render spine
 - `apps/or_app/lib/` — Motion panel and insertion flow
 - ADR: [docs/adr/0007-declarative-motion-scenes-and-procedural-isolation.md](../adr/0007-declarative-motion-scenes-and-procedural-isolation.md),

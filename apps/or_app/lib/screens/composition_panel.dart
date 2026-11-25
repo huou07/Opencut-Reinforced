@@ -23,6 +23,7 @@ class CompositionPanel extends StatelessWidget {
     required this.compositions,
     this.onRefresh,
     this.onSelect,
+    this.onLoadDependencies,
   });
 
   final List<ProjectComposition> compositions;
@@ -36,6 +37,14 @@ class CompositionPanel extends StatelessWidget {
   /// A media id, not a link id: the clip is what the person wants to see, and the
   /// link is how this panel knows about it. The host resolves one to the other.
   final ValueChanged<String>? onSelect;
+
+  /// Asks what one render read beside its own source.
+  ///
+  /// Asked when a person expands a row rather than when the panel opens: the row
+  /// already carries how MANY files there are, and reading every dependency of every
+  /// link to draw the list would stat the whole folder on each refresh.
+  final Future<List<ProjectCompositionDependency>> Function(String id)?
+  onLoadDependencies;
 
   /// Only the rows that need attention, which is what the panel draws.
   List<ProjectComposition> get attention =>
@@ -91,10 +100,14 @@ class CompositionPanel extends StatelessWidget {
               const SizedBox(height: OrSpacing.x2),
               for (final row in rows)
                 _CompositionRow(
+                  key: ValueKey('composition-row-${row.id}'),
                   composition: row,
                   onSelect: onSelect == null
                       ? null
                       : () => onSelect!(row.mediaId),
+                  onLoadDependencies: onLoadDependencies == null
+                      ? null
+                      : () => onLoadDependencies!(row.id),
                 ),
             ],
           ),
@@ -104,14 +117,54 @@ class CompositionPanel extends StatelessWidget {
   }
 }
 
-class _CompositionRow extends StatelessWidget {
-  const _CompositionRow({required this.composition, this.onSelect});
+class _CompositionRow extends StatefulWidget {
+  const _CompositionRow({
+    super.key,
+    required this.composition,
+    this.onSelect,
+    this.onLoadDependencies,
+  });
 
   final ProjectComposition composition;
   final VoidCallback? onSelect;
 
+  /// Reads the files this render read, on the first expand.
+  final Future<List<ProjectCompositionDependency>> Function()?
+  onLoadDependencies;
+
+  @override
+  State<_CompositionRow> createState() => _CompositionRowState();
+}
+
+class _CompositionRowState extends State<_CompositionRow> {
+  /// The files, once somebody has asked. Null means "not asked yet", which is a
+  /// different thing from "asked and there are none".
+  List<ProjectCompositionDependency>? _dependencies;
+  bool _loading = false;
+
+  Future<void> _expand() async {
+    final load = widget.onLoadDependencies;
+    if (load == null) return;
+    setState(() => _loading = true);
+    try {
+      final rows = await load();
+      if (!mounted) return;
+      setState(() {
+        _dependencies = rows;
+        _loading = false;
+      });
+    } catch (_) {
+      // A ledger that cannot be read is not a render that is wrong. Closing the
+      // list keeps the last answer off screen rather than claiming the render read
+      // nothing, which would be a statement about the scene.
+      if (!mounted) return;
+      setState(() => _loading = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final composition = widget.composition;
     // Three different problems with three different answers, and the colour says which
     // without a sentence. A missing source wants the file found; a changed source wants a
     // re-render; a DETACHED render wants its clip put back, and a re-render is the wrong
@@ -130,7 +183,7 @@ class _CompositionRow extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: OrSpacing.x2),
       child: InkWell(
         key: ValueKey('composition-${composition.id}'),
-        onTap: onSelect,
+        onTap: widget.onSelect,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -169,17 +222,73 @@ class _CompositionRow extends StatelessWidget {
                     ],
                   ),
                 ),
+                // Only when there is something to list. A render that reads nothing
+                // beside its source has no files to show, and a control that opened an
+                // empty list would teach people it does nothing.
+                if (composition.dependencies > 0 &&
+                    widget.onLoadDependencies != null)
+                  IconButton(
+                    key: ValueKey('composition-files-${composition.id}'),
+                    tooltip:
+                        composition.watchedLabel ?? 'Files this render read',
+                    onPressed: _loading ? null : _expand,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 24,
+                      height: 24,
+                    ),
+                    icon: Icon(
+                      _dependencies == null ? Icons.folder_open : Icons.folder,
+                      size: 12,
+                      color: OrColors.textSecondary,
+                    ),
+                  ),
               ],
             ),
             const SizedBox(height: 2),
             Text(
               composition.label,
+              key: ValueKey('composition-label-${composition.id}'),
               style: const TextStyle(
                 color: OrColors.textMuted,
                 fontSize: OrType.tinySize,
                 height: 1.3,
               ),
             ),
+            // Only when there is something to say. A code render reads nothing but
+            // itself, and "reads 0 files" on every one of those rows is a line that
+            // teaches people to stop reading the lines.
+            if (composition.watchedLabel case final watched?)
+              Text(
+                watched,
+                key: ValueKey('composition-watched-${composition.id}'),
+                style: const TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                  height: 1.3,
+                ),
+              ),
+            if (_dependencies case final rows?)
+              for (final dependency in rows)
+                Padding(
+                  key: ValueKey(
+                    'composition-file-${composition.id}-${dependency.path}',
+                  ),
+                  padding: const EdgeInsets.only(left: OrSpacing.x3, top: 2),
+                  child: Text(
+                    '${dependency.path} — ${dependency.stateLabel}',
+                    style: TextStyle(
+                      color: dependency.missing
+                          ? OrColors.danger
+                          : dependency.changed
+                          ? OrColors.warning
+                          : OrColors.textMuted,
+                      fontSize: OrType.tinySize,
+                      height: 1.3,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
           ],
         ),
       ),

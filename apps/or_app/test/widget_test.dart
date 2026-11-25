@@ -991,6 +991,72 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a scene row names the image that moved, not the scene', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    final media = _audioMediaFixture('rendered-media', '/tmp/rendered.wav');
+    final gateway = _FakeProjectGateway()
+      ..initialMedia = [media]
+      ..initialTimelineTracks = [
+        const ProjectTimelineTrack(
+          trackId: 'render-track',
+          kind: ProjectTimelineTrackKind.audio,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'render-track': [
+          ProjectTimelineClip(
+            clipId: 'render-clip',
+            mediaId: media.mediaId,
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            sourceStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+          ),
+        ],
+      }
+      // A scene whose IMAGE moved on while the scene itself did not.
+      ..compositions = [
+        ProjectComposition(
+          id: 'link-image',
+          mediaId: media.mediaId,
+          sourceKind: 'scene',
+          source: '/tmp/scenes/title.ormotion.json',
+          output: '/tmp/rendered.wav',
+          state: 'stale',
+          detail: 'images/logo.png changed since this was rendered',
+          dependencies: 1,
+        ),
+      ];
+    final picker = _FakeProjectPicker()..savePath = '/tmp/compose-image.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Image moved');
+    await tester.tap(find.byKey(const ValueKey('editor-tool-levels')));
+    await tester.pumpAndSettle();
+
+    // The whole point of the dependency graph: an image the scene reads changed, and
+    // the SCENE did not. A row that names the scene sends a person to edit a file that
+    // is already right.
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(const ValueKey('composition-label-link-image')),
+          )
+          .data,
+      'Stale — images/logo.png changed since this was rendered',
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(const ValueKey('composition-watched-link-image')),
+          )
+          .data,
+      'Reads 1 file beside the source',
+      reason: 'and the row says the render reads something beside its source',
+    );
+  });
+
   testWidgets('a row whose clip cannot be found says so instead of nothing', (
     tester,
   ) async {
@@ -14906,10 +14972,19 @@ class _FakeProjectGateway implements ProjectGateway {
   /// Compositions this fake reports, so a lane can drive the stale-render surface.
   List<ProjectComposition> compositions = const [];
 
+  /// The files each render reads, keyed by link id.
+  Map<String, List<ProjectCompositionDependency>> dependenciesByLink = const {};
+
   @override
   Future<List<ProjectComposition>> listCompositions(
     ProjectSessionHandle handle,
   ) async => compositions;
+
+  @override
+  Future<List<ProjectCompositionDependency>> compositionDependencies(
+    ProjectSessionHandle handle,
+    String id,
+  ) async => dependenciesByLink[id] ?? const [];
 
   @override
   Future<ProjectBusResult> updateTimelineBusRoom(
