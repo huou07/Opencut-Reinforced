@@ -585,6 +585,19 @@ pub struct ProjectTimelineTrackStateView {
     /// the share this track has", and writing zero instead would silence a group
     /// every time somebody moved a fader.
     pub update_send: bool,
+    /// Whether that share leaves before this track's fader rather than after it.
+    ///
+    /// `false` is the post-fader send every project written before the field had:
+    /// the room follows the fader. `true` is a parallel tap — the fader stops
+    /// deciding how much reaches the bus, and its own output still reaches the
+    /// master in full.
+    pub send_is_pre_fader: bool,
+    /// Whether an update writes `send_is_pre_fader`.
+    ///
+    /// A third flag rather than a value folded into the share, because how much
+    /// leaves and where it leaves from are separate decisions: a control that
+    /// moved the send level must not silently make a tap a split.
+    pub update_send_pre_fader: bool,
 }
 
 /// The answer to a group being created.

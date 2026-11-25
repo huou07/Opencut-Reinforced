@@ -465,6 +465,13 @@ class RustProjectGateway implements ProjectGateway {
                       ),
                   ],
                   bus: track.state.bus,
+                  // Read back, not only written: the send had a value in the
+                  // domain and a control in the dialog, but this read path left
+                  // it out, so reopening the mixer showed the share at 0 % after
+                  // somebody had set it. A control that forgets its own value is
+                  // a control that makes the next edit an overwrite.
+                  sendBasisPoints: track.state.sendBasisPoints,
+                  sendIsPreFader: track.state.sendIsPreFader,
                 ),
               ),
             )
@@ -1544,6 +1551,8 @@ class RustProjectGateway implements ProjectGateway {
         updateBus: state.updateBus,
         sendBasisPoints: state.sendBasisPoints,
         updateSend: state.updateSend,
+        sendIsPreFader: state.sendIsPreFader,
+        updateSendPreFader: state.updateSendPreFader,
       ),
     ),
   );

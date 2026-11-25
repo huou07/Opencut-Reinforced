@@ -156,11 +156,23 @@ impl ProjectHostHandle {
             (Some(_), false) if current.bus() == bus => current.send_basis_points(),
             (Some(_), false) => 10_000,
         };
+        // Where the send is taken from follows the same rule as the share: a
+        // track with no bus has nowhere to tap, so it is post-fader whatever the
+        // view said, and a write that does not name the tap keeps the one the
+        // track has. Reading the stored value rather than defaulting to "post"
+        // is what stops a fader move from quietly turning a tap into a split.
+        let pre_fader = bus.is_some()
+            && if state.update_send_pre_fader {
+                state.send_is_pre_fader
+            } else {
+                current.bus() == bus && current.send_is_pre_fader()
+            };
         let state = TrackState::new(state.locked, state.visible, state.muted, state.solo)
             .with_mix(state.gain_millidecibels, state.pan_basis_points)
             .with_effects(effects, bypassed)
             .with_bus(bus)
-            .with_send_basis_points(send);
+            .with_send_basis_points(send)
+            .with_send_pre_fader(pre_fader);
         self.timeline_command(
             project_id,
             project_instance_id,

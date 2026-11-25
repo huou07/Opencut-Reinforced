@@ -1256,6 +1256,8 @@ class ProjectTimelineTrackState {
     this.updateBus = false,
     this.sendBasisPoints = 0,
     this.updateSend = false,
+    this.sendIsPreFader = false,
+    this.updateSendPreFader = false,
   });
 
   static const defaults = ProjectTimelineTrackState(
@@ -1305,6 +1307,20 @@ class ProjectTimelineTrackState {
   /// next time somebody moved a fader.
   final bool updateSend;
 
+  /// Whether that share leaves BEFORE this track's fader instead of after it.
+  ///
+  /// False is the post-fader send every project written before the field had:
+  /// pulling the track down pulls the room down with it. True is a parallel tap,
+  /// where the fader stops deciding how much reaches the bus and its own output
+  /// still reaches the master in full.
+  final bool sendIsPreFader;
+
+  /// Whether an update writes [sendIsPreFader].
+  ///
+  /// A separate flag because how much leaves and where it leaves from are two
+  /// decisions: a control that moved the send level must not make a tap a split.
+  final bool updateSendPreFader;
+
   /// Effects this track applies to everything it draws, in evaluation order.
   final List<ProjectTrackEffect> effects;
 
@@ -1328,6 +1344,8 @@ class ProjectTimelineTrackState {
     bool updateBus = false,
     int? sendBasisPoints,
     bool updateSend = false,
+    bool? sendIsPreFader,
+    bool updateSendPreFader = false,
   }) => ProjectTimelineTrackState(
     locked: locked ?? this.locked,
     visible: visible ?? this.visible,
@@ -1341,6 +1359,10 @@ class ProjectTimelineTrackState {
     updateBus: updateBus || bus != null,
     sendBasisPoints: updateSend ? (sendBasisPoints ?? 0) : this.sendBasisPoints,
     updateSend: updateSend || sendBasisPoints != null,
+    sendIsPreFader: updateSendPreFader
+        ? (sendIsPreFader ?? false)
+        : this.sendIsPreFader,
+    updateSendPreFader: updateSendPreFader || sendIsPreFader != null,
   );
 }
 

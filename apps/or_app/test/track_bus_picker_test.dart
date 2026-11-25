@@ -185,6 +185,115 @@ void main() {
     );
   });
 
+  testWidgets('the send says where it is taken from, and writing it tells the '
+      'engine so', (tester) async {
+    ProjectTimelineTrackState? written;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () => showTrackMixDialog(
+                context: context,
+                project: _project,
+                // IN the group with a PARTIAL share, so the switch has something
+                // to be about: a tap only means anything if a share leaves.
+                track: _track(bus: 'bus-1', sendBasisPoints: 4000),
+                label: 'Dialogue',
+                buses: _buses,
+                onSetState: (_, _, state) async => written = state,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    // The default is the send every project written before this field had, and
+    // the words beside the switch have to say which one is in force — a bare
+    // toggle with no label is a control whose two positions look identical.
+    expect(
+      find.text('Tap after the fader'),
+      findsOneWidget,
+      reason: 'a post-fader send is what this track has, and it must say so',
+    );
+    expect(find.text('Tap before the fader'), findsNothing);
+
+    final toggle = find.byKey(const ValueKey('timeline-track-mix-send-pre'));
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Tap before the fader'),
+      findsOneWidget,
+      reason: 'flipping the switch must change what the row says',
+    );
+
+    final apply = find.byKey(const ValueKey('timeline-track-mix-apply'));
+    await tester.ensureVisible(apply);
+    await tester.pumpAndSettle();
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+    expect(written, isNotNull, reason: 'Apply must write something');
+    expect(
+      written!.sendIsPreFader,
+      isTrue,
+      reason: 'the tap the person chose must be the tap that is written',
+    );
+    expect(
+      written!.updateSendPreFader,
+      isTrue,
+      reason:
+          'a write that does not claim the tap would be read as "keep where the '
+          'send is taken from", and the switch would flip back on the next read',
+    );
+    // Turning the tap around is NOT a change of how much leaves: a control that
+    // also wrote the share would silently undo a level somebody had set.
+    expect(
+      written!.sendBasisPoints,
+      4000,
+      reason: 'moving the tap must not move the level',
+    );
+    expect(written!.updateSend, isFalse);
+  });
+
+  testWidgets('a track outside every group is not offered a tap', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () => showTrackMixDialog(
+                context: context,
+                project: _project,
+                track: _track(),
+                label: 'Dialogue',
+                buses: _buses,
+                onSetState: (_, _, state) async {},
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    // No group, no send, so nothing to take a tap from: a switch here would be
+    // a control that writes a routing decision nothing routes through.
+    expect(
+      find.byKey(const ValueKey('timeline-track-mix-send-pre')),
+      findsNothing,
+      reason: 'a tap with no send is a setting with no signal',
+    );
+  });
+
   testWidgets('Master is a real choice, not "do not touch it"', (tester) async {
     ProjectTimelineTrackState? written;
     await tester.pumpWidget(

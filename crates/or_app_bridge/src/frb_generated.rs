@@ -11028,6 +11028,8 @@ impl SseDecode for crate::api::views::ProjectTimelineTrackStateView {
         let mut var_updateBus = <bool>::sse_decode(deserializer);
         let mut var_sendBasisPoints = <u16>::sse_decode(deserializer);
         let mut var_updateSend = <bool>::sse_decode(deserializer);
+        let mut var_sendIsPreFader = <bool>::sse_decode(deserializer);
+        let mut var_updateSendPreFader = <bool>::sse_decode(deserializer);
         return crate::api::views::ProjectTimelineTrackStateView {
             locked: var_locked,
             visible: var_visible,
@@ -11041,6 +11043,8 @@ impl SseDecode for crate::api::views::ProjectTimelineTrackStateView {
             update_bus: var_updateBus,
             send_basis_points: var_sendBasisPoints,
             update_send: var_updateSend,
+            send_is_pre_fader: var_sendIsPreFader,
+            update_send_pre_fader: var_updateSendPreFader,
         };
     }
 }
@@ -14904,6 +14908,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineTrackSt
             self.update_bus.into_into_dart().into_dart(),
             self.send_basis_points.into_into_dart().into_dart(),
             self.update_send.into_into_dart().into_dart(),
+            self.send_is_pre_fader.into_into_dart().into_dart(),
+            self.update_send_pre_fader.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -17811,6 +17817,8 @@ impl SseEncode for crate::api::views::ProjectTimelineTrackStateView {
         <bool>::sse_encode(self.update_bus, serializer);
         <u16>::sse_encode(self.send_basis_points, serializer);
         <bool>::sse_encode(self.update_send, serializer);
+        <bool>::sse_encode(self.send_is_pre_fader, serializer);
+        <bool>::sse_encode(self.update_send_pre_fader, serializer);
     }
 }
 

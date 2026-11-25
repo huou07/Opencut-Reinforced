@@ -1988,6 +1988,21 @@ class ProjectTimelineTrackStateView {
   /// every time somebody moved a fader.
   final bool updateSend;
 
+  /// Whether that share leaves before this track's fader rather than after it.
+  ///
+  /// `false` is the post-fader send every project written before the field had:
+  /// the room follows the fader. `true` is a parallel tap — the fader stops
+  /// deciding how much reaches the bus, and its own output still reaches the
+  /// master in full.
+  final bool sendIsPreFader;
+
+  /// Whether an update writes `send_is_pre_fader`.
+  ///
+  /// A third flag rather than a value folded into the share, because how much
+  /// leaves and where it leaves from are separate decisions: a control that
+  /// moved the send level must not silently make a tap a split.
+  final bool updateSendPreFader;
+
   const ProjectTimelineTrackStateView({
     required this.locked,
     required this.visible,
@@ -2001,6 +2016,8 @@ class ProjectTimelineTrackStateView {
     required this.updateBus,
     required this.sendBasisPoints,
     required this.updateSend,
+    required this.sendIsPreFader,
+    required this.updateSendPreFader,
   });
 
   @override
@@ -2016,7 +2033,9 @@ class ProjectTimelineTrackStateView {
       bus.hashCode ^
       updateBus.hashCode ^
       sendBasisPoints.hashCode ^
-      updateSend.hashCode;
+      updateSend.hashCode ^
+      sendIsPreFader.hashCode ^
+      updateSendPreFader.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2034,7 +2053,9 @@ class ProjectTimelineTrackStateView {
           bus == other.bus &&
           updateBus == other.updateBus &&
           sendBasisPoints == other.sendBasisPoints &&
-          updateSend == other.updateSend;
+          updateSend == other.updateSend &&
+          sendIsPreFader == other.sendIsPreFader &&
+          updateSendPreFader == other.updateSendPreFader;
 }
 
 class ProjectTimelineTrackView {

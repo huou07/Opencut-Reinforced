@@ -4959,6 +4959,133 @@ fn removing_a_live_effect_does_not_switch_off_a_different_one() {
 /// second way: the clip reader cleared its stack BEFORE reading the flags beside
 /// `--clear-effects`, so `--clear-effects --vignette 800` kept the vignette,
 /// while the track reader cleared first and threw it away.
+/// A send says where it is taken from, and the two decisions stay apart.
+///
+/// A pre-fader send is a parallel tap: riding the fader stops changing how much
+/// reaches the group, while the fader's own output still reaches the master. The
+/// CLI could name a group and a share but not this, so "keep the voice in the
+/// room while I pull it down" was a thing only another program could ask for.
+///
+/// Two properties are pinned here, and the second is the one a naive reader
+/// breaks: naming the TAP must not move the LEVEL, and naming the LEVEL must not
+/// move the tap. A single option would make each write an overwrite of the other.
+#[test]
+fn a_track_remembers_where_its_send_is_taken_from() {
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    create_project(&path, "Tap");
+    let track_id = TrackId::generate();
+    add_track(&path, "audio", track_id);
+
+    let (added, _) = json_success(timeline_args(&path, &["add-bus", "--name", "Voice room"]));
+    let bus = added["command"]["change_set"]["changes"][0]["after"][0]["id"]
+        .as_str()
+        .expect("the new bus carries an id")
+        .to_owned();
+
+    // Joining a group is a post-fader, full send: the behaviour every project
+    // written before this field had, and what a track routed into a group means.
+    let (_, _) = json_success(timeline_args(
+        &path,
+        &[
+            "set-track-state",
+            "--track",
+            &track_id.to_string(),
+            "--bus",
+            &bus,
+        ],
+    ));
+    let state = loaded_track_state(&path, track_id);
+    assert!(
+        !state.send_is_pre_fader(),
+        "a track that just joined a group sends after its fader"
+    );
+    assert_eq!(state.send_basis_points(), 10_000, "and all of it");
+
+    // A partial share, still post-fader.
+    let (_, _) = json_success(timeline_args(
+        &path,
+        &[
+            "set-track-state",
+            "--track",
+            &track_id.to_string(),
+            "--send",
+            "4000",
+        ],
+    ));
+    let state = loaded_track_state(&path, track_id);
+    assert_eq!(state.send_basis_points(), 4000);
+    assert!(!state.send_is_pre_fader());
+
+    // Naming the TAP alone leaves the LEVEL exactly where it was. This is the
+    // assertion that a command which rebuilt the state from defaults would fail,
+    // and it is the reason the option exists apart from `--send`.
+    let (_, _) = json_success(timeline_args(
+        &path,
+        &[
+            "set-track-state",
+            "--track",
+            &track_id.to_string(),
+            "--send-pre-fader",
+            "true",
+        ],
+    ));
+    let state = loaded_track_state(&path, track_id);
+    assert!(
+        state.send_is_pre_fader(),
+        "the tap the caller named must be the tap that was stored"
+    );
+    assert_eq!(
+        state.send_basis_points(),
+        4000,
+        "moving the tap must not move the level"
+    );
+    assert_eq!(
+        state.bus(),
+        Some(bus.parse().expect("a bus id the CLI printed"))
+    );
+
+    // And the other way round: naming the LEVEL alone leaves the tap.
+    let (_, _) = json_success(timeline_args(
+        &path,
+        &[
+            "set-track-state",
+            "--track",
+            &track_id.to_string(),
+            "--send",
+            "7000",
+        ],
+    ));
+    let state = loaded_track_state(&path, track_id);
+    assert_eq!(state.send_basis_points(), 7000);
+    assert!(
+        state.send_is_pre_fader(),
+        "moving the level must not turn a tap into a split"
+    );
+
+    // Leaving the group clears the tap, because a tap is a place a send is taken
+    // from and a track with no send has nowhere to take one from. The state
+    // validation refuses that pair, so keeping the flag would write a project
+    // whose next read fails.
+    let (_, _) = json_success(timeline_args(
+        &path,
+        &[
+            "set-track-state",
+            "--track",
+            &track_id.to_string(),
+            "--bus",
+            "none",
+        ],
+    ));
+    let state = loaded_track_state(&path, track_id);
+    assert!(state.bus().is_none(), "the track is back on the master");
+    assert_eq!(state.send_basis_points(), 0, "and sends nothing");
+    assert!(
+        !state.send_is_pre_fader(),
+        "a track with no send has no tap, and the state must be one the engine can hold"
+    );
+}
+
 #[test]
 fn a_track_takes_every_effect_a_clip_takes_and_every_flag_keeps_the_others() {
     let directory = TestDirectory::new();

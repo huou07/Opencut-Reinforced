@@ -234,6 +234,20 @@ pub struct TrackState {
     /// send exists rather than a single routing switch.
     #[serde(default, skip_serializing_if = "is_zero_u16")]
     send_basis_points: u16,
+    /// Whether the send is taken BEFORE this track's fader instead of after it.
+    ///
+    /// A post-fader send is the one every project written before this field had:
+    /// the share leaves after the fader, so pulling the track down pulls the room
+    /// down with it and the dry remainder of the same signal stays in the master.
+    /// A pre-fader send is a parallel tap: the share leaves from the signal the
+    /// clip chain produced, so the fader no longer decides how much reaches the
+    /// room, and the fader's own output still reaches the master in full.
+    ///
+    /// That difference is the whole reason to have both. A voice that has to stay
+    /// audible in a room while the front-of-house fader rides is a pre-fader send;
+    /// a group whose reverb should follow its own level is a post-fader one.
+    #[serde(default, skip_serializing_if = "is_false")]
+    send_is_pre_fader: bool,
 }
 
 impl TrackState {
@@ -248,6 +262,7 @@ impl TrackState {
         pan_basis_points: 0,
         bus: None,
         send_basis_points: 0,
+        send_is_pre_fader: false,
     };
 
     pub const fn new(locked: bool, visible: bool, muted: bool, solo: bool) -> Self {
@@ -258,6 +273,7 @@ impl TrackState {
             solo,
             bus: None,
             send_basis_points: 0,
+            send_is_pre_fader: false,
             gain_millidecibels: 0,
             pan_basis_points: 0,
             effects: Vec::new(),
@@ -335,6 +351,25 @@ impl TrackState {
         self
     }
 
+    /// Whether this track's send is taken before its fader.
+    ///
+    /// `false` is the post-fader send every project written before the field had.
+    pub const fn send_is_pre_fader(&self) -> bool {
+        self.send_is_pre_fader
+    }
+
+    /// Chooses where the send is taken from.
+    ///
+    /// Separate from [`Self::with_send_basis_points`] because the two are separate
+    /// decisions: how much of the signal leaves, and which signal it leaves from.
+    /// A caller that had to set both to change one would make the other an
+    /// accidental value.
+    #[must_use]
+    pub const fn with_send_pre_fader(mut self, pre_fader: bool) -> Self {
+        self.send_is_pre_fader = pre_fader;
+        self
+    }
+
     /// Whether this state is a state a track can hold.
     ///
     /// The fader shares the clip gain range so a track cannot reach a level no
@@ -364,6 +399,11 @@ impl TrackState {
             // the screen says.
             && (self.bus.is_none() || self.send_basis_points <= 10_000)
             && (self.bus.is_some() || self.send_basis_points == 0)
+            // Where a send is taken from only means something if there is a send.
+            // A pre-fader tap with no bus and no share would be a routing decision
+            // that routes nothing, and reading it back as "post, no send" would
+            // hide the half-written state the caller left behind.
+            && (self.bus.is_some() || !self.send_is_pre_fader)
     }
 
     pub const fn locked(&self) -> bool {
@@ -5597,6 +5637,55 @@ mod tests {
         let unity = serde_json::to_string(&super::TrackState::DEFAULT).expect("serialize");
         assert!(!unity.contains("gain_millidecibels"), "{unity}");
         assert!(!unity.contains("pan_basis_points"), "{unity}");
+    }
+
+    /// A send remembers WHERE it was taken from, not only how much of it leaves.
+    ///
+    /// Both sides are checked, because a field that always read back `false`
+    /// would pass a lane that only looked at a post-fader send — and a post-fader
+    /// send is what every project written before the field had, which is exactly
+    /// the value a broken accessor would return.
+    #[test]
+    fn a_send_remembers_where_it_was_taken_from() {
+        let bus = super::BusId::generate();
+        let post = super::TrackState::DEFAULT
+            .with_bus(Some(bus))
+            .with_send_basis_points(4_000);
+        assert!(!post.send_is_pre_fader(), "a send is post-fader by default");
+        let pre = post.with_send_pre_fader(true);
+        assert!(pre.send_is_pre_fader());
+        assert_eq!(pre.send_basis_points(), 4_000, "the share must not move");
+
+        let carried = serde_json::to_string(&pre).expect("serialize");
+        assert!(carried.contains(r#""send_is_pre_fader":true"#), "{carried}");
+        let read_back: super::TrackState = serde_json::from_str(&carried).expect("reparse");
+        assert_eq!(read_back, pre);
+        assert!(read_back.send_is_pre_fader());
+
+        // A project written before the field existed reads as the post-fader send
+        // it was saved as, and writes no key for it.
+        let old: super::TrackState =
+            serde_json::from_str(r#"{"locked":false,"visible":true,"muted":false,"solo":false}"#)
+                .expect("an old track state");
+        assert!(!old.send_is_pre_fader());
+        let unity = serde_json::to_string(&super::TrackState::DEFAULT).expect("serialize");
+        assert!(!unity.contains("send_is_pre_fader"), "{unity}");
+    }
+
+    /// A pre-fader tap with nothing to tap is refused rather than read as "none".
+    ///
+    /// The rule is the one the send itself follows: the two fields describe one
+    /// routing decision, and a half-written one would read back as a track that
+    /// has nobody to send to and nothing leaving.
+    #[test]
+    fn a_pre_fader_send_without_a_bus_is_refused() {
+        let orphan = super::TrackState::DEFAULT.with_send_pre_fader(true);
+        assert!(
+            !orphan.is_valid(),
+            "a pre-fader tap with no bus routes nothing"
+        );
+        let wired = orphan.with_bus(Some(super::BusId::generate()));
+        assert!(wired.is_valid(), "a tap with somewhere to go is a state");
     }
 
     #[test]

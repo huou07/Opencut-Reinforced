@@ -1766,6 +1766,39 @@ Future<void> showTrackMixDialog({
                         ),
                       ],
                     ),
+                    // Where the send is TAKEN FROM. A post-fader send follows the
+                    // fader, which is what a group usually wants; a pre-fader one
+                    // is a parallel tap, so riding the fader no longer changes how
+                    // much reaches the room. Before this the second was not
+                    // expressible at all, and "keep the voice in the room while I
+                    // pull it down" — the reason a mixer has both — was a thing
+                    // only a different program could do.
+                    Row(
+                      key: const ValueKey('timeline-track-mix-send-tap'),
+                      children: [
+                        Expanded(
+                          child: Text(
+                            state.sendIsPreFader
+                                ? 'Tap before the fader'
+                                : 'Tap after the fader',
+                            style: const TextStyle(
+                              fontSize: OrType.tinySize,
+                              color: OrColors.textSecondary,
+                            ),
+                          ),
+                        ),
+                        Switch(
+                          key: const ValueKey('timeline-track-mix-send-pre'),
+                          value: state.sendIsPreFader,
+                          onChanged: (value) => setDialogState(
+                            () => state = state.copyWith(
+                              sendIsPreFader: value,
+                              updateSendPreFader: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
                   // What the chosen group DOES, editable where it is chosen. The CLI
                   // could already set a room after the group existed; without this the

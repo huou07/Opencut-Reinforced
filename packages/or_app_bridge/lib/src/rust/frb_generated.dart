@@ -10962,8 +10962,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 14)
+      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
     return ProjectTimelineTrackStateView(
       locked: dco_decode_bool(arr[0]),
       visible: dco_decode_bool(arr[1]),
@@ -10977,6 +10977,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       updateBus: dco_decode_bool(arr[9]),
       sendBasisPoints: dco_decode_u_16(arr[10]),
       updateSend: dco_decode_bool(arr[11]),
+      sendIsPreFader: dco_decode_bool(arr[12]),
+      updateSendPreFader: dco_decode_bool(arr[13]),
     );
   }
 
@@ -14578,6 +14580,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_updateBus = sse_decode_bool(deserializer);
     var var_sendBasisPoints = sse_decode_u_16(deserializer);
     var var_updateSend = sse_decode_bool(deserializer);
+    var var_sendIsPreFader = sse_decode_bool(deserializer);
+    var var_updateSendPreFader = sse_decode_bool(deserializer);
     return ProjectTimelineTrackStateView(
       locked: var_locked,
       visible: var_visible,
@@ -14591,6 +14595,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       updateBus: var_updateBus,
       sendBasisPoints: var_sendBasisPoints,
       updateSend: var_updateSend,
+      sendIsPreFader: var_sendIsPreFader,
+      updateSendPreFader: var_updateSendPreFader,
     );
   }
 
@@ -17806,6 +17812,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.updateBus, serializer);
     sse_encode_u_16(self.sendBasisPoints, serializer);
     sse_encode_bool(self.updateSend, serializer);
+    sse_encode_bool(self.sendIsPreFader, serializer);
+    sse_encode_bool(self.updateSendPreFader, serializer);
   }
 
   @protected

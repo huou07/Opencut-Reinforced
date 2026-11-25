@@ -310,6 +310,47 @@ Clip gain and mute are canonical clip state; gain, pan, fades and later DSP belo
 to the audio engine (`or_audio`), never to Flutter widgets. Desktop audio output
 is available; Android audio output is explicitly unavailable.
 
+### Groups, sends, and where a send is taken from
+
+A track can feed one named group (a bus), which runs its room once on the sum of
+everything that feeds it. A track in a group sends a SHARE of itself rather than
+switching wholesale: `send_basis_points` is how much of the track goes through the
+group, and the rest stays in the master, so a voice can go through a room and keep
+its dry signal. Joining a group without naming a share means all of it, which is
+what every project written before sends existed hears.
+
+The share is taken from the clip chain's OUTPUT, never by scaling the bus buffer
+afterwards. The chain is not linear — a gate, a compressor and a limiter all
+depend on the level they are fed — so a share applied later would describe a path
+that never ran.
+
+A send also says **where** it is taken from, and that is a separate decision:
+
+- **After the fader** (`send_is_pre_fader: false`, the default) is what a group
+  usually wants. Pulling the track down pulls the room down with it, and the
+  remaining share is what reaches the master.
+- **Before the fader** is a parallel tap. The share leaves from the signal the
+  clip chain produced, so the fader stops deciding how much reaches the room, and
+  the fader's own output still reaches the master in full. That is the case a
+  mixer has both taps for: a voice that must stay audible in a room while the
+  front-of-house fader rides.
+
+A tap is not a split. Subtracting a dry share from the master looks identical at a
+full send — the dry remainder is zero — which is exactly the value a careless
+implementation gets tested at, so the lane measures a half send as well.
+
+Leaving a group clears the tap: a tap is a place a send is taken from, and a track
+with no send has nowhere to take one from. The state validation refuses that pair,
+so `set-track-state --bus none` cannot write a project the next read rejects.
+
+The three surfaces write the same two fields: `or timeline set-track-state --bus
+--send --send-pre-fader`, the mixer dialog's group chips, Send slider and tap
+switch, and the bridge view's `send_is_pre_fader` / `update_send_pre_fader` pair.
+Naming one of the two never moves the other.
+
+**Not claimed:** a send level in dB, two sends from one track, bus-to-bus routing,
+and a sidechain.
+
 ### Reduce noise
 
 `AudioSettings.noise_reduction_decibels` (0..=24, absent meaning 0) is canonical

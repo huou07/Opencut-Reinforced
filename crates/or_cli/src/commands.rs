@@ -5726,6 +5726,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--pan",
                     "--bus",
                     "--send",
+                    "--send-pre-fader",
                     // The same effect flags a clip takes, because a track can hold
                     // the same twelve effects the inspector offers.
                     "--brightness",
@@ -5808,16 +5809,28 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             // when the track is joining a bus in this same call: a track routed
             // into a group is normally all the way in, and 0 would mean the group
             // hears nothing.
-            .with_send_basis_points(
-                optional_u16(&options, "--send", json)?.unwrap_or_else(|| {
-                    if bus.is_none() {
-                        0
-                    } else if existing.bus() == bus {
-                        existing.send_basis_points()
-                    } else {
-                        10_000
-                    }
-                }),
+            .with_send_basis_points(optional_u16(&options, "--send", json)?.unwrap_or_else(|| {
+                if bus.is_none() {
+                    0
+                } else if existing.bus() == bus {
+                    existing.send_basis_points()
+                } else {
+                    10_000
+                }
+            }))
+            // Where the send is taken from defaults to where it is taken from
+            // now, for the same reason every switch above does: a command that
+            // changes the level must not move the tap, and a command that moves
+            // the tap must not change the level.
+            .with_send_pre_fader(
+                // Cleared when the track leaves every group: a tap is a place a
+                // SEND is taken from, so a track with no send cannot have one,
+                // and the state validation refuses that combination. Keeping the
+                // flag would make "back to the master" a command that writes a
+                // state the next read refuses.
+                bus.is_some()
+                    && optional_bool(&options, "--send-pre-fader", json)?
+                        .unwrap_or_else(|| existing.send_is_pre_fader()),
             );
             let result = timeline_mutation(
                 &path,

@@ -3762,6 +3762,13 @@ mod desktop {
         /// How much of the track's signal goes through that bus, in basis points.
         /// `10 000` is the whole track; the rest stays in the master.
         bus_send_basis_points: u16,
+        /// Whether that share is taken BEFORE the track fader.
+        ///
+        /// Carried per clip for the same reason as the share itself: the mixer
+        /// works clip by clip, so a pre-fader tap has to be taken inside the
+        /// clip's own chain — before `apply_track_mix` — rather than at the point
+        /// where the share is folded into the bus.
+        bus_send_is_pre_fader: bool,
     }
 
     /// The named channels a programme mixes through.
@@ -3830,32 +3837,61 @@ mod desktop {
         /// worse answer than a slightly wrong mix, and validation refuses the
         /// state anyway.
         ///
-        /// A track with a PARTIAL send needs both halves, so its samples land in a
-        /// third buffer, are mixed once, and are then folded twice: `send` of the
-        /// signal into the bus and the rest into the master. Mixing straight into
-        /// the bus and subtracting afterwards would be wrong for anything
-        /// non-linear, and the clip chain is not linear — a gate, a compressor and
-        /// a limiter all depend on the level they are fed.
+        /// A track with a PARTIAL POST-FADER send needs both halves, so its samples
+        /// land in a third buffer, are mixed once, and are then folded twice:
+        /// `send` of the signal into the bus and the rest into the master. Mixing
+        /// straight into the bus and subtracting afterwards would be wrong for
+        /// anything non-linear, and the clip chain is not linear — a gate, a
+        /// compressor and a limiter all depend on the level they are fed.
+        ///
+        /// A PRE-FADER send is a parallel tap, not a split, so it is handled the
+        /// other way round: the master keeps the whole post-fader signal and the
+        /// bus additionally receives `send` of the signal as it was before the
+        /// fader. The tap has to be taken inside the clip's chain, which is why
+        /// the mixer closure is handed a second buffer to fill rather than a
+        /// finished signal to divide — by the time the signal reaches this
+        /// function the fader has already been applied to it.
         fn mix_into<T>(
             &mut self,
             bus: Option<or_core::BusId>,
             send_basis_points: u16,
+            pre_fader: bool,
             output: &mut [f32],
-            mix: impl FnOnce(&mut [f32]) -> Result<T, String>,
+            mix: impl FnOnce(&mut [f32], Option<&mut [f32]>) -> Result<T, String>,
         ) -> Result<T, String> {
             let Some(id) = bus.filter(|id| self.scratch.contains_key(id)) else {
-                return mix(output);
+                return mix(output, None);
             };
             let send = send_basis_points.min(10_000);
+            if pre_fader {
+                // A tap, not a split: the master keeps everything the fader let
+                // through and the bus ALSO receives the share, taken before the
+                // fader. Nothing leaves the master, which is the difference a
+                // person hears when they ride a fader with a pre-fader send.
+                let mut tap = std::mem::take(&mut self.send_scratch);
+                tap.clear();
+                tap.resize(output.len(), 0.0);
+                let result = mix(output, Some(&mut tap));
+                if result.is_ok() {
+                    let wet = f32::from(send) / 10_000.0;
+                    let buffer = self.scratch.get_mut(&id).expect("checked above");
+                    for (destination, sample) in buffer.iter_mut().zip(tap.iter()) {
+                        *destination += sample * wet;
+                    }
+                }
+                tap.clear();
+                self.send_scratch = tap;
+                return result;
+            }
             if send >= 10_000 {
                 let buffer = self.scratch.get_mut(&id).expect("checked above");
-                return mix(buffer);
+                return mix(buffer, None);
             }
             let mut scratch = std::mem::take(&mut self.send_scratch);
             scratch.clear();
             scratch.resize(output.len(), 0.0);
-            let result = mix(&mut scratch);
-            if let Ok(()) = result.as_ref().map(|_| ()) {
+            let result = mix(&mut scratch, None);
+            if result.is_ok() {
                 let wet = f32::from(send) / 10_000.0;
                 let dry = 1.0 - wet;
                 for (destination, sample) in output.iter_mut().zip(scratch.iter()) {
@@ -4151,7 +4187,11 @@ mod desktop {
             for clip in std::mem::take(&mut track_clips[index]) {
                 add_clip(
                     track.track_id,
-                    (track.state.bus(), track.state.send_basis_points()),
+                    (
+                        track.state.bus(),
+                        track.state.send_basis_points(),
+                        track.state.send_is_pre_fader(),
+                    ),
                     (
                         track.state.gain_millidecibels(),
                         track.state.pan_basis_points(),
@@ -4249,7 +4289,7 @@ mod desktop {
     #[allow(clippy::too_many_arguments)]
     fn add_clip(
         track_id: or_core::TrackId,
-        routing: (Option<or_core::BusId>, u16),
+        routing: (Option<or_core::BusId>, u16, bool),
         track_mix: (i32, i16),
         content_end: &mut Option<RationalTime>,
         video_clips: &mut Vec<VideoClip>,
@@ -4306,6 +4346,7 @@ mod desktop {
                     track_id,
                     bus: routing.0,
                     bus_send_basis_points: routing.1,
+                    bus_send_is_pre_fader: routing.2,
                 });
             }
             return Ok(());
@@ -4378,6 +4419,7 @@ mod desktop {
                         track_id,
                         bus: routing.0,
                         bus_send_basis_points: routing.1,
+                        bus_send_is_pre_fader: routing.2,
                     });
                 }
             }
@@ -4455,6 +4497,7 @@ mod desktop {
                     track_id,
                     bus: routing.0,
                     bus_send_basis_points: routing.1,
+                    bus_send_is_pre_fader: routing.2,
                 });
             }
             _ => {
@@ -5663,16 +5706,22 @@ mod desktop {
                 }
                 // A clip feeding a bus writes into that bus's buffer rather than
                 // into the mix, so the bus's room can hear the whole block.
-                let levels =
-                    buses.mix_into(clip.bus, clip.bus_send_basis_points, output, |target| {
+                let levels = buses.mix_into(
+                    clip.bus,
+                    clip.bus_send_basis_points,
+                    clip.bus_send_is_pre_fader,
+                    output,
+                    |target, tap| {
                         mix_audio_samples(
                             target,
+                            tap,
                             clip,
                             block_start,
                             chunk.timestamp,
                             &chunk.samples,
                         )
-                    })?;
+                    },
+                )?;
                 merge_track_level(track_levels, clip.track_id, levels);
             }
         }
@@ -6785,10 +6834,12 @@ mod desktop {
                             let mixed = buses.mix_into(
                                 clip.bus,
                                 clip.bus_send_basis_points,
+                                clip.bus_send_is_pre_fader,
                                 output,
-                                |target| {
+                                |target, tap| {
                                     mix_audio_chunk(
                                         target,
+                                        tap,
                                         clip,
                                         gates,
                                         block_start,
@@ -6862,6 +6913,7 @@ mod desktop {
 
     fn mix_audio_chunk(
         output: &mut [f32],
+        tap: Option<&mut [f32]>,
         clip: &AudioClip,
         gates: &mut HashMap<String, ClipDsp>,
         block_start: RationalTime,
@@ -6870,6 +6922,7 @@ mod desktop {
         process_clip_audio(clip, gates, chunk.samples_mut());
         mix_audio_samples(
             output,
+            tap,
             clip,
             block_start,
             chunk.timestamp(),
@@ -6884,8 +6937,15 @@ mod desktop {
     /// a clip's source level would tell a person nothing about the fader they are
     /// moving, and the mix's level would tell them nothing about which track did
     /// it.
+    ///
+    /// `tap`, when given, is filled with the signal as it stood BEFORE the track
+    /// fader — the source of a pre-fader send. It is written inside this
+    /// function rather than derived from `output` afterwards because the fader is
+    /// applied here: once this returns, the pre-fader signal no longer exists
+    /// anywhere.
     fn mix_audio_samples(
         output: &mut [f32],
+        tap: Option<&mut [f32]>,
         clip: &AudioClip,
         block_start: RationalTime,
         source_timestamp: RationalTime,
@@ -7027,6 +7087,18 @@ mod desktop {
         }
         process_audio_clip(&mut resampled, clip_offset, clip.duration, &clip.settings)
             .map_err(|error| error.to_string())?;
+        // A pre-fader send leaves from HERE — before the fader, after the clip's
+        // own chain. Taking it any later would make the fader decide how much
+        // reaches the bus, which is exactly what a pre-fader send must not do;
+        // taking it any earlier would send the signal before the clip's own EQ,
+        // gate and compressor, which is the raw source rather than the clip.
+        if let Some(tap) = tap {
+            for (frame, stereo) in resampled.as_chunks::<2>().0.iter().enumerate() {
+                let destination = (first_frame + frame) * 2;
+                tap[destination] += stereo[0];
+                tap[destination + 1] += stereo[1];
+            }
+        }
         apply_track_mix(
             &mut resampled,
             clip.track_gain_millidecibels,
@@ -7355,6 +7427,7 @@ mod desktop {
                 track_id: or_core::TrackId::generate(),
                 bus: None,
                 bus_send_basis_points: 10_000,
+                bus_send_is_pre_fader: false,
             };
             let source_samples = (0..8)
                 .flat_map(|sample| [sample as f32, sample as f32])
@@ -7362,6 +7435,7 @@ mod desktop {
             let mut fast_output = vec![0.0; 8];
             mix_audio_samples(
                 &mut fast_output,
+                None,
                 &fast_clip,
                 RationalTime::ZERO,
                 RationalTime::ZERO,
@@ -7383,6 +7457,7 @@ mod desktop {
                 track_id: or_core::TrackId::generate(),
                 bus: None,
                 bus_send_basis_points: 10_000,
+                bus_send_is_pre_fader: false,
             };
             let slow_source_samples = (0..4)
                 .flat_map(|sample| [sample as f32, sample as f32])
@@ -7390,6 +7465,7 @@ mod desktop {
             let mut slow_output = vec![0.0; 16];
             mix_audio_samples(
                 &mut slow_output,
+                None,
                 &slow_clip,
                 RationalTime::ZERO,
                 RationalTime::ZERO,
@@ -7426,6 +7502,7 @@ mod desktop {
                 track_id: or_core::TrackId::generate(),
                 bus: None,
                 bus_send_basis_points: 10_000,
+                bus_send_is_pre_fader: false,
             };
             let frames = AUDIO_SAMPLE_RATE as usize;
             let mut burst = vec![0.0_f32; frames * 2];
@@ -7572,6 +7649,7 @@ mod desktop {
                 track_id: or_core::TrackId::generate(),
                 bus: None,
                 bus_send_basis_points: 10_000,
+                bus_send_is_pre_fader: false,
             };
             let key = ProgramKey {
                 project_id: or_core::ProjectId::generate(),
@@ -7729,6 +7807,7 @@ mod desktop {
                 track_id: or_core::TrackId::generate(),
                 bus: None,
                 bus_send_basis_points: 10_000,
+                bus_send_is_pre_fader: false,
             };
             let program = Arc::new(PreviewProgram {
                 canvas: None,
@@ -7844,6 +7923,7 @@ mod desktop {
                 track_id: or_core::TrackId::generate(),
                 bus: None,
                 bus_send_basis_points: 10_000,
+                bus_send_is_pre_fader: false,
             };
             let source_samples = (0..8)
                 .flat_map(|sample| [sample as f32, sample as f32])
@@ -7851,6 +7931,7 @@ mod desktop {
             let mut direct = vec![0.0; 8];
             mix_audio_samples(
                 &mut direct,
+                None,
                 &clip,
                 RationalTime::ZERO,
                 RationalTime::ZERO,
@@ -7992,6 +8073,7 @@ mod desktop {
                     track_id: or_core::TrackId::generate(),
                     bus,
                     bus_send_basis_points: 10_000,
+                    bus_send_is_pre_fader: false,
                 };
                 let cached = CachedAudioClip {
                     chunks: vec![CachedAudioChunk {
@@ -8100,6 +8182,7 @@ mod desktop {
                     track_id: or_core::TrackId::generate(),
                     bus: Some(bus_id),
                     bus_send_basis_points: send,
+                    bus_send_is_pre_fader: false,
                 };
                 let cached = CachedAudioClip {
                     chunks: vec![CachedAudioChunk {
@@ -8163,6 +8246,149 @@ mod desktop {
             );
         }
 
+        /// A pre-fader send is not decided by the fader; a post-fader one is.
+        ///
+        /// This is the whole difference between the two, so the lane measures the
+        /// same clip twice with the ONLY change being where the tap is taken. A
+        /// pre-fader tap must reach the bus at the same level with the fader at
+        /// unity and pulled down 20 dB, while a post-fader tap must lose exactly
+        /// the 20 dB — and the master must keep the fader's own signal in the
+        /// pre-fader case, because a tap is a parallel branch and not a reroute.
+        #[test]
+        fn a_pre_fader_send_does_not_follow_the_track_fader() {
+            let frames = (AUDIO_SAMPLE_RATE / 2) as usize;
+            let bus_id = or_core::BusId::generate();
+            // A DRY bus on purpose: with a room on it the tail would be the thing
+            // measured, and this lane is about the level that reaches the bus.
+            let bus = or_core::AudioBus::new(
+                bus_id,
+                "branch".to_owned(),
+                or_core::AudioBusStages::default(),
+                0,
+                0,
+            );
+            let run = |pre_fader: bool, send: u16, gain_millidecibels: i32| -> (f32, f32) {
+                let mut samples = vec![0.0_f32; frames * 2];
+                for frame in 0..frames {
+                    let value = if frame % 2 == 0 { 0.5 } else { -0.5 };
+                    samples[frame * 2] = value;
+                    samples[frame * 2 + 1] = value;
+                }
+                let clip = AudioClip {
+                    id: "tapped".to_owned(),
+                    source: MediaSourceRef::local_file("file:///tmp/tapped.wav").unwrap(),
+                    timeline_start: RationalTime::ZERO,
+                    source_start: RationalTime::ZERO,
+                    duration: audio_time_for_frames(frames as u64).unwrap(),
+                    playback_rate: RationalRate::new(1, 1).unwrap(),
+                    settings: AudioSettings::DEFAULT,
+                    track_gain_millidecibels: gain_millidecibels,
+                    track_pan_basis_points: 0,
+                    track_id: or_core::TrackId::generate(),
+                    bus: Some(bus_id),
+                    bus_send_basis_points: send,
+                    bus_send_is_pre_fader: pre_fader,
+                };
+                let cached = CachedAudioClip {
+                    chunks: vec![CachedAudioChunk {
+                        timestamp: RationalTime::ZERO,
+                        end: audio_time_for_frames(frames as u64).unwrap(),
+                        samples,
+                    }],
+                };
+                let mut output = vec![0.0_f32; frames * 2];
+                let mut levels = std::collections::HashMap::new();
+                let mut mixer = BusMixer::new(vec![bus.clone()]);
+                mix_audio_window_cached_bussed(
+                    &mut output,
+                    std::slice::from_ref(&clip),
+                    std::slice::from_ref(&cached),
+                    RationalTime::ZERO,
+                    &mut levels,
+                    &mut mixer,
+                )
+                .unwrap();
+                let bus_peak = mixer
+                    .take_levels()
+                    .get(&bus_id)
+                    .expect("a bus that received samples must be measured")
+                    .peak_db;
+                // The master's own peak, measured the way the meter measures.
+                let master_peak = measure_levels(&output).peak_db;
+                (bus_peak, master_peak)
+            };
+            let (post_unity, post_unity_master) = run(false, 10_000, 0);
+            let (post_quiet, post_quiet_master) = run(false, 10_000, -20_000);
+            let (pre_unity, pre_unity_master) = run(true, 10_000, 0);
+            let (pre_quiet, pre_quiet_master) = run(true, 10_000, -20_000);
+
+            let post_drop = post_unity - post_quiet;
+            assert!(
+                (post_drop - 20.0).abs() < 0.5,
+                "a post-fader send must fall with the fader: {post_unity} against \
+                 {post_quiet}, a drop of {post_drop}"
+            );
+            let pre_drop = pre_unity - pre_quiet;
+            assert!(
+                pre_drop.abs() < 0.1,
+                "a pre-fader send must reach the bus at the same level whatever the \
+                 fader does: {pre_unity} against {pre_quiet}, a change of {pre_drop}"
+            );
+            // And the two agree at unity, so the difference above is the tap and
+            // not some other asymmetry between the paths.
+            assert!(
+                (pre_unity - post_unity).abs() < 0.1,
+                "with the fader at unity the two taps must deliver the same level: \
+                 {pre_unity} against {post_unity}"
+            );
+            // The finished mix tells the same story from the other side. A full
+            // POST-fader send moved the whole channel into the bus, so pulling the
+            // fader down takes the entire contribution down with it. A PRE-fader
+            // tap leaves the channel in the mix at its fader level and adds the
+            // tap on top, so with the fader down 20 dB the two cases are far
+            // apart — which is the audible difference between them and not a
+            // rounding difference between two paths.
+            let (post_unity_mix, post_quiet_mix) = (post_unity_master, post_quiet_master);
+            let (pre_unity_mix, pre_quiet_mix) = (pre_unity_master, pre_quiet_master);
+            assert!(
+                (post_unity_mix - post_quiet_mix - 20.0).abs() < 0.5,
+                "a full post-fader send must take the whole channel with the fader: \
+                 {post_unity_mix} against {post_quiet_mix}"
+            );
+            assert!(
+                pre_quiet_mix > post_quiet_mix + 10.0,
+                "a pre-fader tap must leave the channel in the mix under the tap, so \
+                 a pulled-down fader still leaves far more than the post-fader case: \
+                 {pre_quiet_mix} against {post_quiet_mix}"
+            );
+            assert!(
+                pre_unity_mix > pre_quiet_mix,
+                "the channel the tap sits beside still follows its own fader: \
+                 {pre_unity_mix} against {pre_quiet_mix}"
+            );
+
+            // A tap and a SPLIT look alike everywhere except in the master, and
+            // there they are 6 dB apart: a tap leaves the channel in the mix and
+            // adds the bus's output beside it, while a split takes the channel's
+            // share out first. Checking the bus alone cannot tell them apart,
+            // because the share that reaches the bus is the same either way —
+            // which is exactly why this lane measures the complete mix.
+            let (_, post_half_master) = run(false, 5_000, 0);
+            let (_, pre_half_master) = run(true, 5_000, 0);
+            assert!(
+                pre_unity_master > post_unity_master + 3.0,
+                "a full PRE-fader tap must leave its channel in the master beside the \
+                 bus, unlike a full send which moved it: {pre_unity_master} against \
+                 {post_unity_master}"
+            );
+            assert!(
+                pre_half_master > post_half_master + 3.0,
+                "a half PRE-fader tap must still leave the whole channel in the \
+                 master, unlike a half send which divided it: {pre_half_master} \
+                 against {post_half_master}"
+            );
+        }
+
         /// A bus's meter reads what the GROUP contributes, not what its tracks sent.
         ///
         /// The two values are different on purpose: the bus owns a fader and a
@@ -8193,6 +8419,7 @@ mod desktop {
                     track_id: or_core::TrackId::generate(),
                     bus,
                     bus_send_basis_points: 10_000,
+                    bus_send_is_pre_fader: false,
                 };
                 let cached = CachedAudioClip {
                     chunks: vec![CachedAudioChunk {
@@ -8298,6 +8525,7 @@ mod desktop {
                     track_id: or_core::TrackId::generate(),
                     bus: None,
                     bus_send_basis_points: 10_000,
+                    bus_send_is_pre_fader: false,
                 };
                 let frames = audio_frames_ceil(duration).unwrap() as usize;
                 let cached = CachedAudioClip {
@@ -8337,6 +8565,7 @@ mod desktop {
                     let chunk = &entry.chunks[0];
                     mix_audio_samples(
                         &mut streamed,
+                        None,
                         clip,
                         block_start,
                         chunk.timestamp,
@@ -8488,6 +8717,7 @@ mod desktop {
                         track_id,
                         bus: None,
                         bus_send_basis_points: 10_000,
+                        bus_send_is_pre_fader: false,
                     },
                     CachedAudioClip {
                         chunks: vec![CachedAudioChunk {
@@ -8832,6 +9062,7 @@ mod desktop {
                 track_id,
                 bus: None,
                 bus_send_basis_points: 10_000,
+                bus_send_is_pre_fader: false,
             };
             let cached = CachedAudioClip {
                 chunks: vec![CachedAudioChunk {
@@ -8895,6 +9126,7 @@ mod desktop {
                     track_id,
                     bus: None,
                     bus_send_basis_points: 10_000,
+                    bus_send_is_pre_fader: false,
                 };
                 let cached = CachedAudioClip {
                     chunks: vec![CachedAudioChunk {
@@ -8958,6 +9190,7 @@ mod desktop {
                 track_id,
                 bus: None,
                 bus_send_basis_points: 10_000,
+                bus_send_is_pre_fader: false,
             };
             let meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>> =
                 Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
@@ -9015,6 +9248,7 @@ mod desktop {
                     track_id: or_core::TrackId::generate(),
                     bus: None,
                     bus_send_basis_points: 10_000,
+                    bus_send_is_pre_fader: false,
                 };
                 let cached = CachedAudioClip {
                     chunks: vec![CachedAudioChunk {
@@ -9112,6 +9346,7 @@ mod desktop {
                 track_id: or_core::TrackId::generate(),
                 bus: None,
                 bus_send_basis_points: 10_000,
+                bus_send_is_pre_fader: false,
             };
             let samples = (0..4)
                 .flat_map(|sample| [0.25 + sample as f32, 0.25 + sample as f32])
@@ -9197,6 +9432,7 @@ mod desktop {
                 track_id: or_core::TrackId::generate(),
                 bus: None,
                 bus_send_basis_points: 10_000,
+                bus_send_is_pre_fader: false,
             };
             let key = ProgramKey {
                 project_id: ProjectId::generate(),
@@ -9257,6 +9493,7 @@ mod desktop {
                 track_id: or_core::TrackId::generate(),
                 bus: None,
                 bus_send_basis_points: 10_000,
+                bus_send_is_pre_fader: false,
             };
             let first = (0..4)
                 .flat_map(|sample| [sample as f32, sample as f32])
@@ -9284,6 +9521,7 @@ mod desktop {
             let mut expected = vec![0.0; 4];
             mix_audio_samples(
                 &mut expected,
+                None,
                 &clip,
                 block_start,
                 RationalTime::ZERO,
@@ -9292,6 +9530,7 @@ mod desktop {
             .unwrap();
             mix_audio_samples(
                 &mut expected,
+                None,
                 &clip,
                 block_start,
                 audio_time_for_frames(4).unwrap(),
