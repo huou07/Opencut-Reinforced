@@ -269,6 +269,49 @@ fields) rather than applying it to the wrong edge.
 **Not claimed:** a preset that holds BOTH edges. One chip applies one cut; a
 two-sided preset would need a control that writes both, and there is none.
 
+### A look remembers whose it is
+
+A saved look is not always the person's own work. A grade built on a bought LUT,
+a look a colourist suggested, a transition pulled from a template pack — each of
+those carries a licence, and the licence attaches to the LOOK. The file used to
+record the values and nothing about where they came from, so a look built on a
+licensed LUT shipped with no credit and no warning, and the person had no way to
+find out afterwards.
+
+A preset now records four facts: the licence as its own author names it, who made
+the thing the look came from, where it came from, and what the look was built
+from in the words the person would use. The last one is what makes the line
+readable — "Teal Orange, Sam Rivera" says nothing about why.
+
+**The name decides the terms.** A person types `CC BY 4.0` and the engine derives
+whether a credit is owed, whether a paid video may use it, whether a derivative
+may be made and whether it is share-alike. One vocabulary, shared by the preset
+store, the asset library and the CLI, because a licence that means two things at
+two surfaces is not a licence. A name this build cannot interpret is recorded
+with every permission CLOSED and kept as written: assuming the generous reading
+of a licence nobody understands is the expensive mistake, and the person still
+gets their own words back.
+
+**A blank licence is not "All rights reserved".** The second is a claim and the
+first is the absence of one. Writing the default would make every look a person
+made look like somebody else's restriction, so a look with nothing recorded
+writes no provenance key at all — which also keeps the file readable by an older
+build, since its parser denies unknown fields.
+
+**Where a person meets it.** The save dialog asks for the terms behind a "Where
+did it come from?" control rather than four fields in the face of somebody who is
+saving their own grade. A look that owes a credit carries a `copyright_outlined`
+glyph in the list and the credit line in its tooltip — colour alone is not a
+signal people reliably read. `or effects presets save --licence CC BY 4.0
+--author … --source …` records the same facts, and the verb prints
+`Credit owed: …` rather than a bare "Saved"; a look nobody licensed prints
+nothing extra, because saying a credit is owed when it is not is its own wrong
+answer.
+
+**Not claimed:** a transition preset still carries no licence. Nothing REFUSES a
+save that states no terms, because most looks are the person's own and a refusal
+would make the ordinary case an obstacle.
+
 ## Agent surface
 
 `or timeline set-clip-visual|set-clip-audio|set-clip-playback|add-keyframe|clear-animation|follow-motion|steady-shot` writes these

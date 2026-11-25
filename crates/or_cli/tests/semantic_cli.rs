@@ -5585,6 +5585,201 @@ fn a_saved_preset_carries_the_grade_and_never_the_framing() {
     );
 }
 
+/// A saved look records the licence it came under, and the verb says so.
+///
+/// A preset is not always the person's own work, and the obligation used to be
+/// invisible: the file held the values and nothing about where they came from, so
+/// a look built on a bought LUT shipped with no credit and no warning. Three
+/// halves, because they can break independently — the name decides the
+/// permissions, the facts reach the file, and the verb answers with the credit it
+/// owes rather than a bare "Saved".
+#[test]
+fn a_saved_look_records_the_licence_it_came_under() {
+    let directory = TestDirectory::new();
+    let project_path = directory.project_path();
+    create_project(&project_path, "Preset licence");
+    let presets = directory.0.join("presets");
+
+    let srt_path = directory.0.join("one.srt");
+    fs::write(
+        &srt_path,
+        "1\n00:00:00,000 --> 00:00:06,000\nA caption to grade.\n\n",
+    )
+    .unwrap();
+    let (_, _) = json_success(path_args(
+        &["timeline", "import-captions"],
+        "--project",
+        &project_path,
+        &["--file", srt_path.to_str().unwrap(), "--json"],
+    ));
+    let (tracks, _) = json_success(path_args(
+        &["timeline", "tracks"],
+        "--project",
+        &project_path,
+        &["--json"],
+    ));
+    let track = tracks["timeline_tracks_v2"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|track| track["kind"] == "caption")
+        .expect("the caption track")["track_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (clips, _) = json_success(path_args(
+        &["timeline", "clips"],
+        "--project",
+        &project_path,
+        &["--track", &track, "--json"],
+    ));
+    let clip_id = clips["timeline_clip_page_v2"]["items"][0]["clip_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (_, _) = json_success(path_args(
+        &["timeline", "set-clip-visual"],
+        "--project",
+        &project_path,
+        &["--clip", &clip_id, "--exposure", "1000", "--json"],
+    ));
+
+    let (saved, output) = json_success_with_env(
+        path_args(
+            &["effects", "presets", "save"],
+            "--project",
+            &project_path,
+            &[
+                "--track",
+                &track,
+                "--from-clip",
+                &clip_id,
+                "--name",
+                "Teal Orange",
+                "--licence",
+                "CC BY 4.0",
+                "--author",
+                "Sam Rivera",
+                "--origin",
+                "https://example.invalid/shop",
+                "--source",
+                "Teal Orange LUT",
+                "--json",
+            ],
+        ),
+        "OR_PRESET_ROOT",
+        &presets,
+    );
+    assert_eq!(saved["licence"], "CC BY 4.0");
+    assert_eq!(saved["needs_credit"], true);
+    assert_eq!(saved["commercial_use"], true);
+    assert_eq!(saved["author"], "Sam Rivera");
+    assert_eq!(saved["source"], "Teal Orange LUT");
+    assert_eq!(
+        saved["attribution"], "Teal Orange LUT by Sam Rivera (CC BY 4.0)",
+        "the credit line a shipping check prints"
+    );
+
+    // The file is where the obligation has to survive: a licence in memory and
+    // lost on save is a licence no later read can honour.
+    let written = PathBuf::from(saved["file"].as_str().unwrap());
+    let text = fs::read_to_string(&written).expect("the preset file");
+    assert!(
+        text.contains("CC BY 4.0") && text.contains("Sam Rivera"),
+        "the licence must reach the file: {text}"
+    );
+
+    // The listing answers for it too, since that is what a picker and a credits
+    // page read.
+    let (listed, _) = json_success_with_env(
+        path_args(
+            &["effects", "presets", "list"],
+            "--project",
+            &project_path,
+            &["--json"],
+        ),
+        "OR_PRESET_ROOT",
+        &presets,
+    );
+    let row = listed["presets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|preset| preset["name"] == "Teal Orange")
+        .expect("the saved look");
+    assert_eq!(row["licence"], "CC BY 4.0");
+    assert_eq!(
+        row["attribution"],
+        "Teal Orange LUT by Sam Rivera (CC BY 4.0)"
+    );
+
+    // A look the person made themselves claims nothing, which is not the same as
+    // claiming a restriction. The plain-text answer says no credit is owed.
+    // Plain text, not `--json`, because the sentence a person reads is the whole
+    // point of this half: a person who is owed a credit learns it here.
+    let plain = Command::new(env!("CARGO_BIN_EXE_or"))
+        .env("OR_PRESET_ROOT", &presets)
+        .args(path_args(
+            &["effects", "presets", "save"],
+            "--project",
+            &project_path,
+            &[
+                "--track",
+                &track,
+                "--from-clip",
+                &clip_id,
+                "--name",
+                "House Look",
+            ],
+        ))
+        .output()
+        .expect("run or executable");
+    assert!(
+        plain.status.success(),
+        "the save must succeed: {}",
+        String::from_utf8_lossy(&plain.stderr)
+    );
+    let said = String::from_utf8_lossy(&plain.stdout).into_owned();
+    assert!(
+        !said.contains("Credit owed"),
+        "a look nobody licensed owes no credit, and saying so would be a false claim: {said}"
+    );
+
+    // And a licensed look DOES say it, in the words a person can act on. The
+    // JSON answer above carries the line as a field; this is the sentence a person
+    // reads in a terminal, and it is a different code path.
+    let credited = Command::new(env!("CARGO_BIN_EXE_or"))
+        .env("OR_PRESET_ROOT", &presets)
+        .args(path_args(
+            &["effects", "presets", "save"],
+            "--project",
+            &project_path,
+            &[
+                "--track",
+                &track,
+                "--from-clip",
+                &clip_id,
+                "--name",
+                "Teal Orange 2",
+                "--licence",
+                "CC BY 4.0",
+                "--author",
+                "Sam Rivera",
+                "--source",
+                "Teal Orange LUT",
+            ],
+        ))
+        .output()
+        .expect("run or executable");
+    assert!(credited.status.success());
+    let said = String::from_utf8_lossy(&credited.stdout).into_owned();
+    assert!(
+        said.contains("Credit owed: Teal Orange LUT by Sam Rivera (CC BY 4.0)"),
+        "the verb must name the credit it owes: {said}"
+    );
+    let _ = &output;
+}
+
 /// A transition preset is saved from a real clip's cut and comes back with its
 /// kind and its exact duration.
 ///

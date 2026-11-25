@@ -305,6 +305,32 @@ CLI without a second code path.
   that names no entry are each refused with a message that says what to do. A
   preset this build cannot parse MUST be skipped by a listing rather than hiding
   the presets beside it.
+- **R3n** A saved look MUST record the terms it came under, and MUST NOT claim
+  terms nobody stated. A look is not always the person's own work — a grade built
+  on a bought LUT, a look a colourist suggested, a transition from a template
+  pack — and the obligation attaches to the LOOK, so it MUST travel with the file
+  rather than living in a conversation: the preset records a licence, an author,
+  an origin and what the look was built from. The licence name MUST decide the
+  four facts a shipping decision reads (whether a credit is owed, whether a paid
+  video may use it, whether a derivative may be made, whether it is share-alike)
+  through ONE vocabulary shared by the preset store, the asset library and the
+  CLI, because a licence that means two things at two surfaces is not a licence.
+  A name this build cannot interpret MUST be recorded with every permission
+  CLOSED rather than assumed permissive, and MUST be kept as written so the person
+  can look it up. A blank name MUST mean "nobody stated one" and MUST NOT be
+  stored as "All rights reserved", which is a claim the person did not make:
+  writing the default would make every look a person made look like somebody
+  else's restriction. A preset with nothing recorded MUST write no provenance key
+  at all, so a file this build saves still parses in a build that predates the
+  field, and a file from that older build MUST read as a look that owes nothing.
+  A provenance that names an author but no licence MUST be refused, because a
+  shipping check that finds one without the other cannot answer. The credit line
+  MUST name what the look was built from and its author when both are known, and
+  MUST be ABSENT rather than blank when the licence demands a credit the preset
+  cannot name — a blank line reads as a discharged obligation. Every surface MUST
+  say so where a person acts: the save asks for the terms, the listing carries
+  them, a row that owes a credit is MARKED in something other than colour alone,
+  and the verb prints the credit it owes rather than a bare success.
 - **R3m** The library MUST remember what a person reaches for, and MUST stop
   offering what it can no longer do. Two lists, both the person's own:
   **favourites**, starred explicitly and never reordered, because a list that
@@ -1210,6 +1236,47 @@ CLI without a second code path.
   link check — is refused rather than deferred: no rule the model can state
   exists to add.
 
+- **AC40** A saved look MUST answer for the terms it came under, on every surface
+  that touches it. Verified in four places. In the engine,
+  `crates/or_core/src/effect_preset.rs::{a_preset_remembers_the_licence_its_look_came_with,
+  a_credit_a_preset_cannot_name_is_absent_rather_than_blank,
+  a_preset_with_no_provenance_writes_no_key_and_one_with_it_does,
+  a_licence_with_no_name_is_refused_rather_than_defaulted}` round-trip a CC-BY-4.0
+  look and an unlicensed one, require the credit line to name the look and its
+  author, require a blank provenance to write NO key and an older keyless file to
+  read as owing nothing, and require an author-with-no-licence to be refused
+  (**proven red four ways**: `from_visual` filling the default licence —
+  `a look the person made carries no empty licence object: {…"provenance":…}`, the
+  credit line collapsed to the licence name alone — `left: Some("a saved preset
+  (CC BY 4.0)") right: Some("Teal Orange LUT by Sam Rivera (CC BY 4.0)")`, the
+  `skip_serializing_if` dropped, and provenance validation disabled — `left:
+  Ok(()) right: Err(InvalidProvenance)`). In the vocabulary,
+  `crates/or_core/src/user_asset.rs::{a_licence_name_decides_the_permissions_and_never_assumes_the_generous_answer,
+  a_blank_licence_is_empty_rather_than_reserved}` require an unknown name to close
+  commercial use AND be kept as written (**proven red**: `_ => (false, true, true,
+  false)` fails `!unknown.allows_commercial_use`), and a blank name NOT to read as
+  the default (**proven red**: `return Self::default()` fails `left: "All rights
+  reserved" right: ""`). In the bridge,
+  `crates/or_app_bridge/src/api/effect_library.rs::preset_tests::a_saved_look_lists_the_licence_it_was_saved_with`
+  requires the view to carry the licence, the credit flag and the printed line
+  (**proven red**: the view's `attribution` taken from the licence name gives
+  `left: "CC BY 4.0" right: "Teal Orange LUT by Sam Rivera (CC BY 4.0)"`). And on
+  the two surfaces a person uses,
+  `crates/or_cli/tests/semantic_cli.rs::a_saved_look_records_the_licence_it_came_under`
+  saves through the VERB with `--licence/--author/--source`, requires the facts in
+  the file and in the listing, and requires the plain-text answer to print
+  `Credit owed: …` for a licensed look and no such line for an unlicensed one
+  (**proven red twice**: the flags parsed and dropped — `left: String("") right:
+  "CC BY 4.0"`, and the sentence always bare — "the verb must name the credit it
+  owes: Saved Teal Orange 2 to …"); and
+  `apps/or_app/test/widget_test.dart` holds both halves of the window — the save
+  dialog asking for the terms only when unfolded and handing them to the gateway
+  (**proven red**: the dialog collecting them and passing `const
+  ProjectPresetLicence()` gives `Expected: 'CC BY 4.0' Actual: ''`), and a
+  credited row MARKED in the list with a `copyright_outlined` glyph and a tooltip
+  carrying the line (**proven red**: the marker removed finds 0 widgets, the
+  tooltip reverted answers `Actual: 'Bought Teal — exposure'`).
+
 - **AC39** A pre-fader send MUST NOT follow the track's fader, and a post-fader
   send MUST. Verified by measuring the same feed twice with the only change being
   where the tap is taken: `crates/or_app_bridge/src/preview.rs::a_pre_fader_send_does_not_follow_the_track_fader`
@@ -1293,6 +1360,8 @@ CLI without a second code path.
 | R3n | `crates/or_render/tests/effect_golden_frames.rs::a_streak_smears_along_its_own_axis_and_nowhere_else` (a horizontal streak lands on the pixels beside the subject and a vertical one leaves a single-row picture untouched, which is the claim that pins the axis; a zero distance is the identity at every angle — proven red by removing the half-length centring), `::a_streak_keeps_an_opaque_pixel_lit_beside_empty_space` (a straight-alpha average would drive the lit pixel's colour toward zero with its alpha); `crates/or_core/src/effect_catalog.rs::every_entry_changes_the_picture_at_its_own_default` (proven red by shipping the entry with a zero distance: `motion_blur would apply and do nothing`), `::every_effect_the_renderer_draws_is_in_the_catalog`; `crates/or_core/src/timeline.rs::every_effect_round_trips_through_its_wire_values` | unit, golden |
 | R3m | `crates/or_core/src/effect_usage.rs` (ten tests: starring is order-preserving and reversible, a recent moves to the front and never appears twice, the recents are capped, an id the catalogue no longer holds is dropped, a duplicate in a hand-edited file is folded away, a favourite survives a write and a read, a broken file is an empty history that can still be written over, starring something the catalogue does not hold changes nothing, an implausible id never reaches the file, and the default path lives under the usage root); `apps/or_app/test/widget_test.dart` "the effect library remembers what a person stars and used" (proven red by disabling the shortcut groups: `Found 0 widgets with key [<'effect-browser-group-favourites'>]`); `scripts/ui_scenarios/effect-favourites.json` (stars temperature in the inspector, asserts no FAVOURITES group before the star and both the group and `effect-browser-favourite-entry-temperature` after it) | unit, widget, journey |
 | R3i | `crates/or_core/src/effect_preset.rs::a_preset_carries_the_look_and_not_the_layer` (the target carries its own placement before the apply, so the claim is not vacuous), `::a_bypass_bit_that_names_no_entry_is_refused_rather_than_trimmed`, `::a_preset_from_a_newer_build_is_unreadable_rather_than_misread`, `::a_file_that_is_not_a_preset_is_skipped_and_the_others_still_list`; `crates/or_cli/tests/semantic_cli.rs::a_saved_preset_carries_the_grade_and_never_the_framing` (proven red by making `apply_to` write the saved transform); `scripts/ui_scenarios/effect-preset.json` (saved from a graded clip, the grade wiped and the clip moved, then applied: the file holds `effects.0.kind = vignette` and `transform.x_milli_canvas = -200`) | unit, CLI, journey |
+| R3n | `crates/or_core/src/user_asset.rs::UserAssetLicence::from_name` with `::{a_licence_name_decides_the_permissions_and_never_assumes_the_generous_answer, a_blank_licence_is_empty_rather_than_reserved}` (one vocabulary for the preset store, the asset library and the CLI), `crates/or_core/src/effect_preset.rs::{a_preset_remembers_the_licence_its_look_came_with, a_credit_a_preset_cannot_name_is_absent_rather_than_blank, a_preset_with_no_provenance_writes_no_key_and_one_with_it_does, a_licence_with_no_name_is_refused_rather_than_defaulted}`, `crates/or_app_bridge/src/api/effect_library.rs::preset_tests::a_saved_look_lists_the_licence_it_was_saved_with`, `crates/or_cli/tests/semantic_cli.rs::a_saved_look_records_the_licence_it_came_under`, `apps/or_app/test/widget_test.dart` (the save dialog asks for the terms and hands them over; a credited row is marked). **Proven red eight ways**: an unknown licence assumed permissive, a blank one defaulted to "All rights reserved", `from_visual` filling the default licence, the credit line collapsed to the licence name, the omission key dropped, provenance validation disabled, the CLI flags parsed and dropped, the CLI sentence always bare, the dialog dropping what it collected, and the chip marker removed | unit, cli, widget |
+| AC40 | The same lanes as R3n, split by surface: engine (four preset lanes), vocabulary (two licence lanes), bridge (`a_saved_look_lists_the_licence_it_was_saved_with`), CLI (`a_saved_look_records_the_licence_it_came_under`), window (the dialog hands the terms to the gateway; the credited chip carries the glyph and the line). Each has its own proven-red result recorded in the criterion | unit, cli, widget |
 | R3h | `crates/or_core/src/effect_catalog.rs::every_effect_the_renderer_draws_is_in_the_catalog`, `::every_transition_the_renderer_draws_is_in_the_catalog`, `::every_entry_changes_the_picture_at_its_own_default`, `::a_search_matches_tags_and_summaries_not_only_labels`; `crates/or_render/src/lib.rs::effect_preview_tests::every_catalog_entry_changes_its_own_preview`; `apps/or_app/test/widget_test.dart` "the effect library finds an effect by what it does, not only by its label"; `scripts/ui_scenarios/effect-library.json` (the saved project holds `effects.0.kind = temperature`, `amount_milli = 300`) | unit, widget, journey |
 | R3p | `crates/or_render/tests/glow_and_grain.rs` (a glow lights beside the source and not the corner; a frame below the threshold is byte-identical; a glow never darkens; zero is the identity; **the grain is the same grain every time — proven red with an atomic counter: `the grain must not change between renders`**; grain is monochrome; a coarse grain shares its value across a cell); `scripts/ui_scenarios/glow-and-grain.json` (the saved project holds `glow` with `12 000` milli-pixels and `4 500` basis points, then `grain` with a size of 3) | unit, journey |
 | R3w | `crates/or_render/tests/clarity.rs` (six lanes: a flat picture is left alone, an edge separates with bounded movement, a soft gradient is not a subject, zero is the identity and alpha survives, the radius decides what counts as local, a coloured edge keeps its hue). **Proven red twice**: the unit defect (`4320 vs 4320` — dividing by 1 000 instead of 10 000 saturated every pixel) and a per-channel gain replacing the luminance shift (`pixel 30 80 -> 116`). The per-channel mutant initially SURVIVED because every fixture was grey; the hue lane exists because of it | unit |

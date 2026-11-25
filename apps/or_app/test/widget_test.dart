@@ -3693,6 +3693,30 @@ void main() {
           blend: 'multiply',
           summary: 'Warm Film — exposure, vignette',
           effects: [],
+          licence: '',
+          needsCredit: false,
+          commercialUse: false,
+          author: '',
+          origin: '',
+          source: '',
+          attribution: '',
+        ),
+        // A look under somebody else's licence, so the panel has to say so.
+        const rust.EffectPresetView(
+          name: 'Bought Teal',
+          slug: 'bought-teal',
+          effectCount: 1,
+          bypassedCount: 0,
+          blend: 'normal',
+          summary: 'Bought Teal — exposure',
+          effects: [],
+          licence: 'CC BY 4.0',
+          needsCredit: true,
+          commercialUse: true,
+          author: 'Sam Rivera',
+          origin: 'https://example.invalid/shop',
+          source: 'Teal Orange LUT',
+          attribution: 'Teal Orange LUT by Sam Rivera (CC BY 4.0)',
         ),
       ];
       final appliedPresets = <String>[];
@@ -3774,9 +3798,140 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('effect-preset-warm-film')));
       await tester.pumpAndSettle();
       expect(appliedPresets, ['Warm Film']);
+
+      // A look that owes a credit is MARKED where a person picks it, not only
+      // after they have already used it: a licence nobody sees before the pick is
+      // a licence nobody honours.
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('effect-preset-bought-teal')),
+          matching: find.byIcon(Icons.copyright_outlined),
+        ),
+        findsOneWidget,
+        reason: 'a credited look must be marked in the list',
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('effect-preset-warm-film')),
+          matching: find.byIcon(Icons.copyright_outlined),
+        ),
+        findsNothing,
+        reason: 'a look the person made owes nothing and must not be marked',
+      );
+      final credited = tester.widget<InputChip>(
+        find.byKey(const ValueKey('effect-preset-bought-teal')),
+      );
+      expect(
+        credited.tooltip,
+        contains('Teal Orange LUT by Sam Rivera (CC BY 4.0)'),
+        reason: 'the tooltip is where the credit line is readable',
+      );
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('a saved look asks where it came from and shows the credit', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(900, 700));
+    // Records what the panel handed the save path, so the licence is asserted at
+    // the boundary a gateway actually receives rather than on a widget's state.
+    final saved = <(String, ProjectPresetLicence)>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: EffectBrowserPanel(
+            loadEntries: ({required query, category}) async =>
+                const <rust.EffectCatalogEntryView>[],
+            loadPresets: () async => const <rust.EffectPresetView>[],
+            canSavePreset: true,
+            savePreset: (name, licence) async {
+              saved.add((name, licence));
+              return const rust.EffectPresetSaveView(
+                ok: true,
+                code: '',
+                message: 'Saved',
+                file: '',
+              );
+            },
+            onApply: (id) async {},
+            onApplyTransition: (id) async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // The terms are folded away: most looks are the person's own work, and four
+    // questions every time would train them to dismiss the one that matters.
+    await tester.tap(find.byKey(const ValueKey('effect-preset-save')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('effect-preset-licence-field')),
+      findsNothing,
+      reason: 'the terms must not be asked for until the person says it is not theirs',
+    );
+
+    await tester.enterText(
+      find.byKey(const ValueKey('effect-preset-name-field')),
+      'Teal Orange',
+    );
+    await tester.tap(find.byKey(const ValueKey('effect-preset-terms-toggle')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('effect-preset-licence-field')),
+      'CC BY 4.0',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('effect-preset-author-field')),
+      'Sam Rivera',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('effect-preset-source-field')),
+      'Teal Orange LUT',
+    );
+    await tester.tap(find.byKey(const ValueKey('effect-preset-name-save')));
+    await tester.pumpAndSettle();
+
+    expect(saved.length, 1);
+    expect(saved.single.$1, 'Teal Orange');
+    expect(saved.single.$2.licence, 'CC BY 4.0');
+    expect(saved.single.$2.author, 'Sam Rivera');
+    expect(saved.single.$2.source, 'Teal Orange LUT');
+    expect(
+      saved.single.$2.isEmpty,
+      isFalse,
+      reason: 'a stated licence must not read as nothing stated',
+    );
+
+    // And a look nobody licensed saves with nothing stated rather than with a
+    // restriction the person never chose.
+    final again = find.byKey(const ValueKey('effect-preset-save'));
+    await tester.ensureVisible(again);
+    await tester.pumpAndSettle();
+    await tester.tap(again);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('effect-preset-name-field')),
+      findsOneWidget,
+      reason: 'the dialog must open a second time',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('effect-preset-name-field')),
+      'House Look',
+    );
+    // The Save button is enabled by the field's own change, so the frame that
+    // carries the typed name has to be built before the tap can land on it.
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('effect-preset-name-save')));
+    await tester.pumpAndSettle();
+    expect(saved.length, 2);
+    expect(saved.last.$1, 'House Look');
+    expect(saved.last.$2.licence, isEmpty);
+    expect(saved.last.$2.isEmpty, isTrue);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('the effect library remembers what a person stars and used', (
     tester,

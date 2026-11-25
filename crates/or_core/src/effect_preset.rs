@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::timeline::{BlendMode, EffectReference, MAX_CLIP_EFFECTS, VisualSettings};
+use crate::user_asset::UserAssetLicence;
 
 /// Where the store lives, when the caller wants to name it instead of the default.
 pub const PRESET_ROOT_ENV: &str = "OR_PRESET_ROOT";
@@ -49,6 +50,9 @@ pub enum PresetError {
     TooManyEffects,
     /// The file is not a preset this build understands.
     Unreadable,
+    /// The provenance recorded is not usable: a blank licence name, or a field
+    /// past its bound.
+    InvalidProvenance,
     /// The store could not be written.
     Storage,
 }
@@ -60,6 +64,7 @@ impl PresetError {
             Self::InvalidSettings => "PRESET_INVALID_SETTINGS",
             Self::TooManyEffects => "PRESET_TOO_MANY_EFFECTS",
             Self::Unreadable => "PRESET_UNREADABLE",
+            Self::InvalidProvenance => "PRESET_INVALID_PROVENANCE",
             Self::Storage => "PRESET_STORAGE",
         }
     }
@@ -77,8 +82,158 @@ impl PresetError {
                 "A clip holds at most 16 effects, so a longer preset cannot apply."
             }
             Self::Unreadable => "This file is not an effect preset this version can read.",
+            Self::InvalidProvenance => {
+                "A preset's licence needs a name, and its author, origin and source \
+                 at most 200 characters each."
+            }
             Self::Storage => "The presets folder could not be written.",
         }
+    }
+}
+
+/// Where a saved preset came from, and what its use owes.
+///
+/// A preset is not always the person's own work. A look built on top of a bought
+/// LUT, a grade suggested by a colourist, a transition copied from a template
+/// pack: each of those carries an obligation that the preset used to drop on the
+/// floor, because the file recorded the values and nothing about where they came
+/// from. Saving the look then applying it in a project shipped to a client is the
+/// moment the obligation comes due, and it was invisible.
+///
+/// So the preset records it. The licence is the same [`UserAssetLicence`] the
+/// person's own asset library uses, deliberately: one shape for every licence a
+/// person STATES, so a shipping check reads one type and a credits answer has one
+/// spelling. `source` names what the look was built from — free text, because the
+/// thing may be a LUT in the project's folder, a course, or a colleague — and it
+/// is what makes the line readable: "Teal Orange, Sam Rivera" says nothing about
+/// why.
+///
+/// Every field is a string or a boolean: nothing here is a path, because a preset
+/// that named a file would work on the machine that saved it and break on every
+/// other, which is the rule the whole module follows.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresetProvenance {
+    /// The licence, as its own author names it, and the four facts that decide
+    /// whether a video may ship.
+    #[serde(default)]
+    pub licence: UserAssetLicence,
+    /// Who made the thing the look came from, when somebody did.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub author: String,
+    /// Where it came from: a shop, a course, a URL a person can look up.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub origin: String,
+    /// What the look was built from, in the words the person would use.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
+}
+
+/// Nothing recorded.
+///
+/// Written out rather than derived, because the derived form would borrow
+/// `UserAssetLicence::default()` and its `"All rights reserved"` name: that is a
+/// licence somebody stated, and a preset that recorded nothing must not claim it.
+/// The difference is what `is_blank` reads to decide whether the file carries a
+/// provenance key at all.
+impl Default for PresetProvenance {
+    fn default() -> Self {
+        Self {
+            licence: UserAssetLicence {
+                name: String::new(),
+                requires_attribution: false,
+                allows_commercial_use: false,
+                allows_derivatives: false,
+                share_alike: false,
+            },
+            author: String::new(),
+            origin: String::new(),
+            source: String::new(),
+        }
+    }
+}
+
+impl PresetProvenance {
+    /// The longest any of the three free-text fields may be.
+    ///
+    /// Long enough for a URL and an author's full name, short enough that a
+    /// preset file stays a file a person could read.
+    pub const MAX_FIELD_CHARS: usize = 200;
+
+    /// Whether shipping a video that used this preset requires a credit.
+    pub const fn needs_credit(&self) -> bool {
+        self.licence.needs_credit()
+    }
+
+    /// The credit line to print, when one is owed AND the preset can name it.
+    ///
+    /// `None` rather than an empty string: a caller that gets `Some("")` prints a
+    /// blank line and believes it has discharged the obligation. A licence that
+    /// requires attribution and a preset that records no author is the case this
+    /// returns `None` for, and the refusal a shipping check should raise, not a
+    /// string a credits page can print.
+    pub fn attribution_line(&self) -> Option<String> {
+        if !self.needs_credit() {
+            return None;
+        }
+        let mut line = String::new();
+        if !self.source.trim().is_empty() {
+            line.push_str(self.source.trim());
+        } else {
+            line.push_str("a saved preset");
+        }
+        let author = self.author.trim();
+        if !author.is_empty() {
+            line.push_str(" by ");
+            line.push_str(author);
+        }
+        line.push_str(" (");
+        line.push_str(self.licence.name.trim());
+        line.push(')');
+        Some(line)
+    }
+
+    /// Whether nothing at all was recorded.
+    ///
+    /// The file predicate, not a shipping question: a preset this build writes for
+    /// a look the person made carries no provenance object rather than one holding
+    /// "All rights reserved", because a stored default is a claim that somebody
+    /// reserved rights and "nobody said" is not that claim.
+    fn is_blank(&self) -> bool {
+        self.licence.name.trim().is_empty()
+            && self.author.is_empty()
+            && self.origin.is_empty()
+            && self.source.is_empty()
+    }
+
+    /// Whether every field is inside its bound and the licence names itself.
+    ///
+    /// A licence whose name is blank is refused rather than defaulted: storing
+    /// "no licence stated" as "All rights reserved" would turn a preset nobody
+    /// licensed into one that forbids use, which is a different claim.
+    fn validate(&self) -> Result<(), PresetError> {
+        // Nothing recorded is a valid state: it is what every preset saved before
+        // this existed holds, and what a look the person made themselves keeps.
+        if self.is_blank() {
+            return Ok(());
+        }
+        // A provenance that says SOMETHING must say which licence, because a
+        // shipping check that finds an author and no licence cannot answer.
+        if self.licence.name.trim().is_empty() {
+            return Err(PresetError::InvalidProvenance);
+        }
+        if [
+            self.licence.name.as_str(),
+            self.author.as_str(),
+            self.origin.as_str(),
+            self.source.as_str(),
+        ]
+        .iter()
+        .any(|field| field.chars().count() > Self::MAX_FIELD_CHARS)
+        {
+            return Err(PresetError::InvalidProvenance);
+        }
+        Ok(())
     }
 }
 
@@ -104,6 +259,13 @@ pub struct EffectPreset {
     /// preset is a comparison someone already made, so a bypass travels with it.
     #[serde(default, skip_serializing_if = "is_zero_bypass")]
     pub bypassed: u32,
+    /// Where the look came from and what using it owes.
+    ///
+    /// Omitted from the file when nothing was recorded, so a preset saved before
+    /// this existed opens and applies exactly as it did — and so a preset a person
+    /// made themselves carries no empty licence object to explain.
+    #[serde(default, skip_serializing_if = "PresetProvenance::is_blank")]
+    pub provenance: PresetProvenance,
 }
 
 /// The version this build writes.
@@ -128,6 +290,10 @@ impl EffectPreset {
             blend: (settings.blend != BlendMode::Normal).then_some(settings.blend),
             effects: settings.effects.clone(),
             bypassed: settings.bypassed,
+            // A look captured from a clip has no provenance: the clip does not know
+            // where its grade came from, and inventing one would be worse than the
+            // silence. The save path fills this in when a person states it.
+            provenance: PresetProvenance::default(),
         }
     }
 
@@ -159,6 +325,7 @@ impl EffectPreset {
         if entries < u32::BITS as usize && self.bypassed >> entries != 0 {
             return Err(PresetError::InvalidSettings);
         }
+        self.provenance.validate()?;
         Ok(())
     }
 
@@ -423,6 +590,190 @@ mod tests {
         );
         assert_eq!(target.crop, Crop::default(), "nor reframe it");
         assert_eq!(target.opacity, Opacity::default(), "nor fade it");
+    }
+
+    /// A preset records where it came from, and it comes back through the store.
+    ///
+    /// The round trip is the point: a licence recorded in memory and lost on the
+    /// way to disk is a licence no shipping check can read, which is exactly the
+    /// gap this closes. Both halves are asserted — the two licences differ in
+    /// whether a credit is owed, so a field that always read the same one would
+    /// pass a one-sided check.
+    #[test]
+    fn a_preset_remembers_the_licence_its_look_came_with() {
+        let temporary = temporary_store();
+        let store = temporary.store.clone();
+
+        let mut credited = EffectPreset::from_visual(&graded());
+        credited.name = "Teal Orange".to_owned();
+        credited.provenance = PresetProvenance {
+            licence: UserAssetLicence {
+                name: "CC BY 4.0".to_owned(),
+                requires_attribution: true,
+                allows_commercial_use: true,
+                allows_derivatives: true,
+                share_alike: false,
+            },
+            author: "Sam Rivera".to_owned(),
+            origin: "https://example.invalid/shop".to_owned(),
+            source: "Teal Orange LUT".to_owned(),
+        };
+        store.save(&credited).expect("saved");
+
+        let mut reserved = EffectPreset::from_visual(&graded());
+        reserved.name = "House Look".to_owned();
+        reserved.provenance = PresetProvenance {
+            licence: UserAssetLicence::default(),
+            ..PresetProvenance::default()
+        };
+        store.save(&reserved).expect("saved");
+
+        let found = store.find("Teal Orange").expect("the credited preset");
+        assert_eq!(found.provenance.licence.name, "CC BY 4.0");
+        assert!(found.provenance.needs_credit());
+        assert_eq!(found.provenance.author, "Sam Rivera");
+        assert_eq!(found.provenance.origin, "https://example.invalid/shop");
+        assert_eq!(
+            found.provenance.attribution_line().as_deref(),
+            Some("Teal Orange LUT by Sam Rivera (CC BY 4.0)"),
+            "the line a credits page prints must name the look, its author and its licence"
+        );
+
+        let found = store.find("House Look").expect("the reserved preset");
+        assert_eq!(found.provenance.licence.name, "All rights reserved");
+        assert!(!found.provenance.needs_credit());
+        assert_eq!(
+            found.provenance.attribution_line(),
+            None,
+            "a licence that asks for no credit owes no line"
+        );
+    }
+
+    /// A licence that demands a credit and names no author owes a line the preset
+    /// cannot supply, and saying so is not the same as saying nothing.
+    ///
+    /// `None` rather than a line reading "(CC BY 4.0)" with nobody after it: a
+    /// credits page would print that and believe it had discharged the obligation.
+    #[test]
+    fn a_credit_a_preset_cannot_name_is_absent_rather_than_blank() {
+        let licence = UserAssetLicence {
+            name: "CC BY 4.0".to_owned(),
+            requires_attribution: true,
+            allows_commercial_use: true,
+            allows_derivatives: true,
+            share_alike: false,
+        };
+        let anonymous = PresetProvenance {
+            licence: licence.clone(),
+            ..PresetProvenance::default()
+        };
+        assert!(
+            anonymous.needs_credit(),
+            "the licence still demands one, whatever the preset happens to know"
+        );
+        assert_eq!(
+            anonymous.attribution_line().as_deref(),
+            Some("a saved preset (CC BY 4.0)"),
+            "with no author and no source the line still names the licence, because \
+             an empty string would read as no licence at all"
+        );
+
+        let reserved = PresetProvenance {
+            licence: UserAssetLicence::default(),
+            author: "Sam Rivera".to_owned(),
+            source: "a bought look".to_owned(),
+            ..PresetProvenance::default()
+        };
+        assert_eq!(
+            reserved.attribution_line(),
+            None,
+            "an author whose licence asks for nothing is not owed a credit"
+        );
+    }
+
+    /// A preset with nothing recorded writes no provenance key at all.
+    ///
+    /// The file shape is a promise to older builds: an unknown key is refused by
+    /// `deny_unknown_fields`, so a preset saved by this build must not gain a
+    /// field that an older one would reject — while one that DID state a licence
+    /// must carry it, or the obligation is lost on the next save.
+    #[test]
+    fn a_preset_with_no_provenance_writes_no_key_and_one_with_it_does() {
+        let plain = EffectPreset::from_visual(&graded());
+        let written = serde_json::to_string(&plain).expect("serialised");
+        assert!(
+            !written.contains("provenance"),
+            "a look the person made carries no empty licence object: {written}"
+        );
+
+        let mut licensed = EffectPreset::from_visual(&graded());
+        licensed.provenance = PresetProvenance {
+            licence: UserAssetLicence {
+                name: "CC BY 4.0".to_owned(),
+                requires_attribution: true,
+                allows_commercial_use: true,
+                allows_derivatives: true,
+                share_alike: false,
+            },
+            ..PresetProvenance::default()
+        };
+        let written = serde_json::to_string(&licensed).expect("serialised");
+        assert!(
+            written.contains("CC BY 4.0"),
+            "a stated licence must reach the file: {written}"
+        );
+
+        // And an older file, with no key at all, reads as a preset that owes nothing.
+        let older = serde_json::from_str::<EffectPreset>(
+            r#"{"schema":"or.effect-preset/1","name":"Old","version":1,"effects":[]}"#,
+        )
+        .expect("an older preset still parses");
+        assert!(!older.provenance.needs_credit());
+        assert!(older.provenance.attribution_line().is_none());
+    }
+
+    /// A provenance that names an author but no licence is refused, while a blank
+    /// one is accepted.
+    ///
+    /// Both halves matter and they are opposite mistakes. Refusing a blank one would
+    /// reject every preset saved before this existed; accepting an author with no
+    /// licence would store an obligation a shipping check cannot answer. And storing
+    /// "nobody said" as "All rights reserved" would turn an unlicensed preset into
+    /// one that forbids use — a stronger claim than the person made.
+    #[test]
+    fn a_licence_with_no_name_is_refused_rather_than_defaulted() {
+        let mut preset = EffectPreset::from_visual(&graded());
+        preset.name = "Nameless".to_owned();
+
+        // Nothing recorded at all: accepted, and it writes no key.
+        preset.provenance = PresetProvenance::default();
+        assert_eq!(preset.validate(), Ok(()));
+
+        // Something recorded, but not which licence: refused.
+        preset.provenance = PresetProvenance {
+            licence: UserAssetLicence {
+                name: "   ".to_owned(),
+                ..UserAssetLicence::default()
+            },
+            author: "Sam Rivera".to_owned(),
+            ..PresetProvenance::default()
+        };
+        assert_eq!(preset.validate(), Err(PresetError::InvalidProvenance));
+        assert_eq!(
+            PresetError::InvalidProvenance.code(),
+            "PRESET_INVALID_PROVENANCE"
+        );
+
+        preset.provenance = PresetProvenance {
+            licence: UserAssetLicence::default(),
+            author: "x".repeat(PresetProvenance::MAX_FIELD_CHARS + 1),
+            ..PresetProvenance::default()
+        };
+        assert_eq!(
+            preset.validate(),
+            Err(PresetError::InvalidProvenance),
+            "a field past its bound is refused rather than truncated"
+        );
     }
 
     #[test]

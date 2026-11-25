@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 
 import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 
+import '../project/project_gateway.dart';
+
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
@@ -86,7 +88,11 @@ class EffectBrowserPanel extends StatefulWidget {
   final Future<List<rust.EffectPresetView>> Function()? loadPresets;
 
   /// Saves the selected clip's current look under a name.
-  final Future<rust.EffectPresetSaveView> Function(String name)? savePreset;
+  final Future<rust.EffectPresetSaveView> Function(
+    String name,
+    ProjectPresetLicence licence,
+  )?
+  savePreset;
 
   /// Removes a saved look by name.
   final Future<bool> Function(String name)? deletePreset;
@@ -192,14 +198,14 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
   Future<void> _saveCurrentLook() async {
     final save = widget.savePreset;
     if (save == null || !widget.canSavePreset || _savingPreset) return;
-    final name = await showDialog<String>(
+    final draft = await showDialog<_PresetDraft>(
       context: context,
       builder: (context) => _PresetNameDialog(),
     );
-    if (name == null || !mounted) return;
+    if (draft == null || !mounted) return;
     setState(() => _savingPreset = true);
     try {
-      final result = await save(name);
+      final result = await save(draft.name, draft.licence);
       if (!mounted) return;
       if (!result.ok) {
         setState(() => _presetError = result.message);
@@ -509,7 +515,19 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
                     preset.name,
                     style: TextStyle(fontSize: OrType.tinySize),
                   ),
-                  tooltip: preset.summary,
+                  // The tooltip says what the look does AND what using it owes:
+                  // a licence that is only visible after opening something is a
+                  // licence nobody reads before they pick.
+                  tooltip: preset.needsCredit
+                      ? '${preset.summary}\nCredit: ${preset.attribution}'
+                      : preset.summary,
+                  avatar: preset.needsCredit
+                      ? Icon(
+                          Icons.copyright_outlined,
+                          size: 12,
+                          color: OrColors.warning,
+                        )
+                      : null,
                   onPressed: widget.enabled
                       ? () => unawaited(_applyPreset(preset))
                       : null,
@@ -728,19 +746,51 @@ class _EntryTile extends StatelessWidget {
 }
 
 /// Asks for a name for a new saved look.
+/// What a save asks for: the name, and the terms the look came under.
+///
+/// The licence is asked for at SAVE time rather than added afterwards, because a
+/// person knows where the look came from while they are saving it and not on the
+/// day somebody asks whether the video may be sold. An empty licence stays empty:
+/// the dialog does not prefill "All rights reserved", which would turn every look
+/// a person made into one that forbids use.
+class _PresetDraft {
+  const _PresetDraft({required this.name, required this.licence});
+
+  final String name;
+  final ProjectPresetLicence licence;
+}
+
 class _PresetNameDialog extends StatefulWidget {
+  const _PresetNameDialog();
+
   @override
   State<_PresetNameDialog> createState() => _PresetNameDialogState();
 }
 
 class _PresetNameDialogState extends State<_PresetNameDialog> {
   final TextEditingController _controller = TextEditingController();
+  final TextEditingController _licence = TextEditingController();
+  final TextEditingController _author = TextEditingController();
+  final TextEditingController _source = TextEditingController();
+  bool _showTerms = false;
 
   @override
   void dispose() {
     _controller.dispose();
+    _licence.dispose();
+    _author.dispose();
+    _source.dispose();
     super.dispose();
   }
+
+  _PresetDraft _draft() => _PresetDraft(
+    name: _controller.text.trim(),
+    licence: ProjectPresetLicence(
+      licence: _licence.text.trim(),
+      author: _author.text.trim(),
+      source: _source.text.trim(),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -748,30 +798,77 @@ class _PresetNameDialogState extends State<_PresetNameDialog> {
     return AlertDialog(
       key: const ValueKey('effect-preset-name'),
       title: const Text('Save this look'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'A saved look keeps the effects, their bypasses and the compositing mode. It does not keep the clip\'s position, scale, mask or keys, so applying it elsewhere leaves that clip where it is.',
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            key: const ValueKey('effect-preset-name-field'),
-            controller: _controller,
-            autofocus: true,
-            onChanged: (_) => setState(() {}),
-            onSubmitted: (text) {
-              if (text.trim().isNotEmpty) {
-                Navigator.of(context).pop(text.trim());
-              }
-            },
-            decoration: const InputDecoration(
-              labelText: 'Name',
-              hintText: 'Warm film',
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'A saved look keeps the effects, their bypasses and the compositing mode. It does not keep the clip\'s position, scale, mask or keys, so applying it elsewhere leaves that clip where it is.',
             ),
-          ),
-        ],
+            const SizedBox(height: 12),
+            TextField(
+              key: const ValueKey('effect-preset-name-field'),
+              controller: _controller,
+              autofocus: true,
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (text) {
+                if (text.trim().isNotEmpty) {
+                  Navigator.of(context).pop(_draft());
+                }
+              },
+              decoration: const InputDecoration(
+                labelText: 'Name',
+                hintText: 'Warm film',
+              ),
+            ),
+            const SizedBox(height: 8),
+            // Folded away by default: most looks are the person's own work, and
+            // asking four questions every time would train them to dismiss it.
+            TextButton.icon(
+              key: const ValueKey('effect-preset-terms-toggle'),
+              onPressed: () => setState(() => _showTerms = !_showTerms),
+              icon: Icon(
+                _showTerms ? Icons.expand_less : Icons.expand_more,
+                size: 14,
+              ),
+              label: Text(
+                _showTerms
+                    ? 'Hide where it came from'
+                    : 'Where did it come from?',
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
+            if (_showTerms) ...[
+              TextField(
+                key: const ValueKey('effect-preset-licence-field'),
+                controller: _licence,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  labelText: 'Licence',
+                  hintText: 'CC BY 4.0',
+                  helperText: 'Leave empty when it is your own look. A licence you type here is what a shipped video honours.',
+                ),
+              ),
+              TextField(
+                key: const ValueKey('effect-preset-author-field'),
+                controller: _author,
+                decoration: const InputDecoration(
+                  labelText: 'Author',
+                  hintText: 'Sam Rivera',
+                ),
+              ),
+              TextField(
+                key: const ValueKey('effect-preset-source-field'),
+                controller: _source,
+                decoration: const InputDecoration(
+                  labelText: 'Built from',
+                  hintText: 'Teal Orange LUT',
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
       actions: [
         TextButton(
@@ -783,7 +880,7 @@ class _PresetNameDialogState extends State<_PresetNameDialog> {
           key: const ValueKey('effect-preset-name-save'),
           onPressed: value.isEmpty
               ? null
-              : () => Navigator.of(context).pop(value),
+              : () => Navigator.of(context).pop(_draft()),
           child: const Text('Save'),
         ),
       ],

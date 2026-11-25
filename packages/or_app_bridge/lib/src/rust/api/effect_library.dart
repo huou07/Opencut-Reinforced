@@ -9,8 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'project.dart';
 
-// These functions are ignored because they are not marked as `pub`: `effect_values`, `entry_view`, `failed`, `failed`, `from_usage`, `known_usage`, `transition_preset_view`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `effect_values`, `entry_view`, `failed`, `failed`, `from_usage`, `known_usage`, `preset_view`, `transition_preset_view`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// The catalogue, filtered by a query, a category and a target.
 ///
@@ -96,11 +96,13 @@ Future<EffectPresetSaveView> saveEffectPreset({
   required String trackId,
   required String clipId,
   required String name,
+  required PresetTermsInput terms,
 }) => RustLib.instance.api.crateApiEffectLibrarySaveEffectPreset(
   handle: handle,
   trackId: trackId,
   clipId: clipId,
   name: name,
+  terms: terms,
 );
 
 /// Removes a saved look.
@@ -299,6 +301,32 @@ class EffectPresetView {
   /// same fields a catalogue pick fills.
   final List<EffectPresetEntryView> effects;
 
+  /// The licence a person stated for the look, or empty when they stated none.
+  ///
+  /// A separate string rather than folded into the summary: a browser row is
+  /// read at a glance and a shipping check is read by a program, and one string
+  /// cannot serve both. Empty means "nobody said", which is different from
+  /// "All rights reserved" and must not be rendered as it.
+  final String licence;
+
+  /// Whether using this look in a shipped video requires a credit line.
+  final bool needsCredit;
+
+  /// Whether the licence permits a paid video.
+  final bool commercialUse;
+
+  /// Who made the thing the look came from.
+  final String author;
+
+  /// Where it came from.
+  final String origin;
+
+  /// What the look was built from, in the person's own words.
+  final String source;
+
+  /// The credit line to print, or empty when none is owed or it cannot be named.
+  final String attribution;
+
   const EffectPresetView({
     required this.name,
     required this.slug,
@@ -307,6 +335,13 @@ class EffectPresetView {
     required this.blend,
     required this.summary,
     required this.effects,
+    required this.licence,
+    required this.needsCredit,
+    required this.commercialUse,
+    required this.author,
+    required this.origin,
+    required this.source,
+    required this.attribution,
   });
 
   @override
@@ -317,7 +352,14 @@ class EffectPresetView {
       bypassedCount.hashCode ^
       blend.hashCode ^
       summary.hashCode ^
-      effects.hashCode;
+      effects.hashCode ^
+      licence.hashCode ^
+      needsCredit.hashCode ^
+      commercialUse.hashCode ^
+      author.hashCode ^
+      origin.hashCode ^
+      source.hashCode ^
+      attribution.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -330,7 +372,14 @@ class EffectPresetView {
           bypassedCount == other.bypassedCount &&
           blend == other.blend &&
           summary == other.summary &&
-          effects == other.effects;
+          effects == other.effects &&
+          licence == other.licence &&
+          needsCredit == other.needsCredit &&
+          commercialUse == other.commercialUse &&
+          author == other.author &&
+          origin == other.origin &&
+          source == other.source &&
+          attribution == other.attribution;
 }
 
 /// A rendered swatch: the entry, the picture, and its size.
@@ -393,6 +442,46 @@ class EffectUsageView {
           runtimeType == other.runtimeType &&
           favourites == other.favourites &&
           recent == other.recent;
+}
+
+/// The terms a saved look came under, as one value.
+///
+/// A struct rather than four more parameters, for the reason the store's own
+/// facts are a struct: the licence, the author, the origin and the source travel
+/// together, and a caller passing them positionally is one transposition away
+/// from crediting the wrong person. It is also what keeps the save signature
+/// readable at the call site, where `name` and `licence` sit next to each other
+/// and both are free text.
+class PresetTermsInput {
+  /// The licence as its own author names it; empty means nobody stated one.
+  final String licence;
+  final String author;
+  final String origin;
+  final String source;
+
+  const PresetTermsInput({
+    required this.licence,
+    required this.author,
+    required this.origin,
+    required this.source,
+  });
+
+  static Future<PresetTermsInput> default_() =>
+      RustLib.instance.api.crateApiEffectLibraryPresetTermsInputDefault();
+
+  @override
+  int get hashCode =>
+      licence.hashCode ^ author.hashCode ^ origin.hashCode ^ source.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PresetTermsInput &&
+          runtimeType == other.runtimeType &&
+          licence == other.licence &&
+          author == other.author &&
+          origin == other.origin &&
+          source == other.source;
 }
 
 /// One table as the inspector names it.

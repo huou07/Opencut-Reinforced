@@ -429,6 +429,25 @@ pub struct EffectPresetView {
     /// The effects and the values they carry, so applying a look can fill the
     /// same fields a catalogue pick fills.
     pub effects: Vec<EffectPresetEntryView>,
+    /// The licence a person stated for the look, or empty when they stated none.
+    ///
+    /// A separate string rather than folded into the summary: a browser row is
+    /// read at a glance and a shipping check is read by a program, and one string
+    /// cannot serve both. Empty means "nobody said", which is different from
+    /// "All rights reserved" and must not be rendered as it.
+    pub licence: String,
+    /// Whether using this look in a shipped video requires a credit line.
+    pub needs_credit: bool,
+    /// Whether the licence permits a paid video.
+    pub commercial_use: bool,
+    /// Who made the thing the look came from.
+    pub author: String,
+    /// Where it came from.
+    pub origin: String,
+    /// What the look was built from, in the person's own words.
+    pub source: String,
+    /// The credit line to print, or empty when none is owed or it cannot be named.
+    pub attribution: String,
 }
 
 /// One effect inside a saved look or a track stack, with the value it carries.
@@ -497,49 +516,64 @@ pub fn list_effect_presets() -> Vec<EffectPresetView> {
     or_core::PresetStore::default()
         .list()
         .into_iter()
-        .map(|preset| {
-            let slug = preset.slug();
-            let bypassed = (0..preset.effects.len())
-                .filter(|index| preset.bypassed & (1 << index) != 0)
-                .count() as u32;
-            let labels: Vec<&str> = preset
-                .effects
-                .iter()
-                .map(|effect| effect.wire_name())
-                .collect();
-            let entries = preset
-                .effects
-                .iter()
-                .enumerate()
-                .map(|(index, effect)| {
-                    let (amount_milli, radius_milli, levels) = effect_values(effect);
-                    EffectPresetEntryView {
-                        id: effect.wire_name().to_owned(),
-                        amount_milli,
-                        radius_milli,
-                        levels,
-                        bypassed: preset.bypassed & (1 << index) != 0,
-                    }
-                })
-                .collect();
-            EffectPresetView {
-                effects: entries,
-                summary: if labels.is_empty() {
-                    format!("{} — no effects", preset.name)
-                } else {
-                    format!("{} — {}", preset.name, labels.join(", "))
-                },
-                name: preset.name,
-                slug,
-                effect_count: preset.effects.len() as u32,
-                bypassed_count: bypassed,
-                blend: preset
-                    .blend
-                    .map(|blend| blend.wire_name().to_owned())
-                    .unwrap_or_default(),
+        .map(preset_view)
+        .collect()
+}
+
+/// One saved look, in the shape a listing and a credits page both read.
+///
+/// Split out from the listing so a lane can ask what one preset says about itself
+/// without writing to the person's own preset store: `list_effect_presets` reads
+/// the default root, and a test that did the same would pass or fail depending on
+/// what the person running it has saved.
+fn preset_view(preset: or_core::EffectPreset) -> EffectPresetView {
+    let slug = preset.slug();
+    let bypassed = (0..preset.effects.len())
+        .filter(|index| preset.bypassed & (1 << index) != 0)
+        .count() as u32;
+    let labels: Vec<&str> = preset
+        .effects
+        .iter()
+        .map(|effect| effect.wire_name())
+        .collect();
+    let entries = preset
+        .effects
+        .iter()
+        .enumerate()
+        .map(|(index, effect)| {
+            let (amount_milli, radius_milli, levels) = effect_values(effect);
+            EffectPresetEntryView {
+                id: effect.wire_name().to_owned(),
+                amount_milli,
+                radius_milli,
+                levels,
+                bypassed: preset.bypassed & (1 << index) != 0,
             }
         })
-        .collect()
+        .collect();
+    EffectPresetView {
+        effects: entries,
+        summary: if labels.is_empty() {
+            format!("{} — no effects", preset.name)
+        } else {
+            format!("{} — {}", preset.name, labels.join(", "))
+        },
+        name: preset.name,
+        slug,
+        effect_count: preset.effects.len() as u32,
+        bypassed_count: bypassed,
+        blend: preset
+            .blend
+            .map(|blend| blend.wire_name().to_owned())
+            .unwrap_or_default(),
+        licence: preset.provenance.licence.name.clone(),
+        needs_credit: preset.provenance.needs_credit(),
+        commercial_use: preset.provenance.licence.allows_a_paid_video(),
+        author: preset.provenance.author.clone(),
+        origin: preset.provenance.origin.clone(),
+        source: preset.provenance.source.clone(),
+        attribution: preset.provenance.attribution_line().unwrap_or_default(),
+    }
 }
 
 /// The value one effect carries, in the shape a field expects.
@@ -655,6 +689,7 @@ pub fn save_effect_preset(
     track_id: String,
     clip_id: String,
     name: String,
+    terms: PresetTermsInput,
 ) -> EffectPresetSaveView {
     let track = TrackId::from_str(&track_id);
     let clip = ClipId::from_str(&clip_id);
@@ -672,6 +707,15 @@ pub fn save_effect_preset(
     };
     let mut preset = or_core::EffectPreset::from_visual(&visual);
     preset.name = name;
+    // The four booleans are not parameters: the licence NAME decides them, through
+    // the same vocabulary the catalogue and the asset library use, so a person who
+    // types "CC BY 4.0" does not also have to tick three boxes and get one wrong.
+    preset.provenance = or_core::PresetProvenance {
+        licence: or_core::UserAssetLicence::from_name(&terms.licence),
+        author: terms.author,
+        origin: terms.origin,
+        source: terms.source,
+    };
     match or_core::PresetStore::default().save(&preset) {
         Ok(file) => EffectPresetSaveView {
             ok: true,
@@ -681,6 +725,23 @@ pub fn save_effect_preset(
         },
         Err(error) => EffectPresetSaveView::failed(error.code(), error.message()),
     }
+}
+
+/// The terms a saved look came under, as one value.
+///
+/// A struct rather than four more parameters, for the reason the store's own
+/// facts are a struct: the licence, the author, the origin and the source travel
+/// together, and a caller passing them positionally is one transposition away
+/// from crediting the wrong person. It is also what keeps the save signature
+/// readable at the call site, where `name` and `licence` sit next to each other
+/// and both are free text.
+#[derive(Clone, Debug, Default)]
+pub struct PresetTermsInput {
+    /// The licence as its own author names it; empty means nobody stated one.
+    pub licence: String,
+    pub author: String,
+    pub origin: String,
+    pub source: String,
 }
 
 /// The result of saving a preset.
@@ -911,6 +972,59 @@ pub struct TransitionReferenceView {
 mod preset_tests {
     use super::*;
 
+    /// What a saved look says about itself comes back through the listing.
+    ///
+    /// The listing is what a picker and a credits page read, so the facts have to
+    /// survive the store and the view: a licence recorded in memory and lost on the
+    /// way out is a licence no export check can consult.
+    #[test]
+    fn a_saved_look_lists_the_licence_it_was_saved_with() {
+        let directory =
+            std::env::temp_dir().join(format!("or-preset-prov-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let store = or_core::PresetStore::at(&directory);
+
+        let mut credited = or_core::EffectPreset::from_visual(&or_core::VisualSettings::default());
+        credited.name = "Teal Orange".to_owned();
+        credited.provenance = or_core::PresetProvenance {
+            licence: or_core::UserAssetLicence::from_name("CC BY 4.0"),
+            author: "Sam Rivera".to_owned(),
+            origin: "https://example.invalid/shop".to_owned(),
+            source: "Teal Orange LUT".to_owned(),
+        };
+        store.save(&credited).expect("saved");
+
+        let mut own = or_core::EffectPreset::from_visual(&or_core::VisualSettings::default());
+        own.name = "House Look".to_owned();
+        store.save(&own).expect("saved");
+
+        let listed = store.list();
+        let _ = std::fs::remove_dir_all(&directory);
+
+        let listed: Vec<EffectPresetView> = listed.into_iter().map(preset_view).collect();
+        let credited = listed
+            .iter()
+            .find(|view| view.name == "Teal Orange")
+            .expect("the credited look");
+        assert_eq!(credited.licence, "CC BY 4.0");
+        assert!(credited.needs_credit);
+        assert!(credited.commercial_use);
+        assert_eq!(credited.author, "Sam Rivera");
+        assert_eq!(credited.origin, "https://example.invalid/shop");
+        assert_eq!(
+            credited.attribution, "Teal Orange LUT by Sam Rivera (CC BY 4.0)",
+            "a credits page prints this line as it stands"
+        );
+
+        let own = listed
+            .iter()
+            .find(|view| view.name == "House Look")
+            .expect("the look the person made");
+        assert_eq!(own.licence, "", "nothing was stated, so nothing is claimed");
+        assert!(!own.needs_credit);
+        assert_eq!(own.attribution, "");
+    }
+
     #[test]
     fn the_browser_lists_a_saved_look_with_a_line_that_says_what_it_does() {
         // A menu entry that only says "Warm Film" tells a person nothing about
@@ -951,6 +1065,13 @@ mod preset_tests {
                     effect_count: preset.effects.len() as u32,
                     bypassed_count: bypassed,
                     blend: String::new(),
+                    licence: String::new(),
+                    needs_credit: false,
+                    commercial_use: false,
+                    author: String::new(),
+                    origin: String::new(),
+                    source: String::new(),
+                    attribution: String::new(),
                 }
             })
             .collect();

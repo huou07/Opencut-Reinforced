@@ -3128,6 +3128,9 @@ fn run_effects_presets(args: &[OsString], json: bool) -> Result<String, CliError
                             "effects": preset.effects,
                             "bypassed": preset.bypassed,
                             "blend": preset.blend,
+                            "licence": preset.provenance.licence.name,
+                            "needs_credit": preset.provenance.needs_credit(),
+                            "attribution": preset.provenance.attribution_line().unwrap_or_default(),
                         })
                     })
                     .collect();
@@ -3161,7 +3164,17 @@ fn run_effects_presets(args: &[OsString], json: bool) -> Result<String, CliError
             // are reduced to the look, and the name is the only new thing.
             let options = Options::parse(
                 args[1..].to_vec().as_slice(),
-                &["--from-clip", "--name", "--track", "--project", "--attach"],
+                &[
+                    "--from-clip",
+                    "--name",
+                    "--track",
+                    "--project",
+                    "--attach",
+                    "--licence",
+                    "--author",
+                    "--origin",
+                    "--source",
+                ],
                 &[],
                 json,
             )?;
@@ -3178,6 +3191,20 @@ fn run_effects_presets(args: &[OsString], json: bool) -> Result<String, CliError
             };
             let mut preset = or_core::EffectPreset::from_visual(&visual);
             preset.name = name;
+            // A look is not always the person's own work, and the licence it came
+            // under is what a shipped video has to honour. The four booleans come
+            // from the licence NAME through the one vocabulary the library and the
+            // bridge also use, so "CC BY 4.0" cannot mean two things at two
+            // surfaces. Stating nothing keeps the preset free of any claim.
+            let asked = |flag: &str| -> Result<String, CliError> {
+                Ok(optional_name(&options, flag, json)?.unwrap_or_default())
+            };
+            preset.provenance = or_core::PresetProvenance {
+                licence: or_core::UserAssetLicence::from_name(&asked("--licence")?),
+                author: asked("--author")?,
+                origin: asked("--origin")?,
+                source: asked("--source")?,
+            };
             let store = or_core::PresetStore::default();
             let written = store
                 .save(&preset)
@@ -3190,9 +3217,27 @@ fn run_effects_presets(args: &[OsString], json: bool) -> Result<String, CliError
                     "effects": preset.effects,
                     "bypassed": preset.bypassed,
                     "blend": preset.blend,
+                    "licence": preset.provenance.licence.name,
+                    "needs_credit": preset.provenance.needs_credit(),
+                    "commercial_use": preset.provenance.licence.allows_a_paid_video(),
+                    "author": preset.provenance.author,
+                    "origin": preset.provenance.origin,
+                    "source": preset.provenance.source,
+                    "attribution": preset.provenance.attribution_line().unwrap_or_default(),
                 })));
             }
-            Ok(format!("Saved {} to {}", preset.name, written.display()))
+            // The licence is said out loud on the way out, because a preset saved
+            // under somebody else's terms and answered with a bare "Saved" is the
+            // moment the obligation became invisible.
+            let credit = preset.provenance.attribution_line();
+            Ok(match credit {
+                Some(line) => format!(
+                    "Saved {} to {}\nCredit owed: {line}",
+                    preset.name,
+                    written.display()
+                ),
+                None => format!("Saved {} to {}", preset.name, written.display()),
+            })
         }
         "delete" => {
             let options = Options::parse(args[1..].to_vec().as_slice(), &["--name"], &[], json)?;

@@ -46,7 +46,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -639147891;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1681107073;
 
 // Section: executor
 
@@ -7740,6 +7740,39 @@ fn wire__crate__api__performance__performance_report_impl(
         },
     )
 }
+fn wire__crate__api__effect_library__preset_terms_input_default_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "preset_terms_input_default",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok =
+                        Ok::<_, ()>(crate::api::effect_library::PresetTermsInput::default())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__effect_library__preview_effect_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -7981,6 +8014,8 @@ fn wire__crate__api__effect_library__save_effect_preset_impl(
             let api_track_id = <String>::sse_decode(&mut deserializer);
             let api_clip_id = <String>::sse_decode(&mut deserializer);
             let api_name = <String>::sse_decode(&mut deserializer);
+            let api_terms =
+                <crate::api::effect_library::PresetTermsInput>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
@@ -8005,6 +8040,7 @@ fn wire__crate__api__effect_library__save_effect_preset_impl(
                         api_track_id,
                         api_clip_id,
                         api_name,
+                        api_terms,
                     ))?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -8941,6 +8977,13 @@ impl SseDecode for crate::api::effect_library::EffectPresetView {
         let mut var_summary = <String>::sse_decode(deserializer);
         let mut var_effects =
             <Vec<crate::api::effect_library::EffectPresetEntryView>>::sse_decode(deserializer);
+        let mut var_licence = <String>::sse_decode(deserializer);
+        let mut var_needsCredit = <bool>::sse_decode(deserializer);
+        let mut var_commercialUse = <bool>::sse_decode(deserializer);
+        let mut var_author = <String>::sse_decode(deserializer);
+        let mut var_origin = <String>::sse_decode(deserializer);
+        let mut var_source = <String>::sse_decode(deserializer);
+        let mut var_attribution = <String>::sse_decode(deserializer);
         return crate::api::effect_library::EffectPresetView {
             name: var_name,
             slug: var_slug,
@@ -8949,6 +8992,13 @@ impl SseDecode for crate::api::effect_library::EffectPresetView {
             blend: var_blend,
             summary: var_summary,
             effects: var_effects,
+            licence: var_licence,
+            needs_credit: var_needsCredit,
+            commercial_use: var_commercialUse,
+            author: var_author,
+            origin: var_origin,
+            source: var_source,
+            attribution: var_attribution,
         };
     }
 }
@@ -10501,6 +10551,22 @@ impl SseDecode for crate::api::performance::PerformanceReportView {
             h264_encoders: var_h264Encoders,
             decoders: var_decoders,
             plans: var_plans,
+        };
+    }
+}
+
+impl SseDecode for crate::api::effect_library::PresetTermsInput {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_licence = <String>::sse_decode(deserializer);
+        let mut var_author = <String>::sse_decode(deserializer);
+        let mut var_origin = <String>::sse_decode(deserializer);
+        let mut var_source = <String>::sse_decode(deserializer);
+        return crate::api::effect_library::PresetTermsInput {
+            licence: var_licence,
+            author: var_author,
+            origin: var_origin,
+            source: var_source,
         };
     }
 }
@@ -13210,121 +13276,127 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        151 => {
+        151 => wire__crate__api__effect_library__preset_terms_input_default_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        152 => {
             wire__crate__api__effect_library__preview_effect_impl(port, ptr, rust_vec_len, data_len)
         }
-        152 => wire__crate__api__effect_library__preview_transition_impl(
+        153 => wire__crate__api__effect_library__preview_transition_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        153 => wire__crate__api__project_animation__project_clip_animation_view_default_impl(
+        154 => wire__crate__api__project_animation__project_clip_animation_view_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        154 => wire__crate__api__external_tools__ready_external_tools_impl(
+        155 => wire__crate__api__external_tools__ready_external_tools_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        155 => wire__crate__api__effect_library__record_effect_use_impl(
+        156 => wire__crate__api__effect_library__record_effect_use_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        156 => wire__crate__api__asset_library__render_asset_bytes_impl(
+        157 => wire__crate__api__asset_library__render_asset_bytes_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        157 => wire__crate__api__effect_library__save_effect_preset_impl(
+        158 => wire__crate__api__effect_library__save_effect_preset_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        158 => wire__crate__api__effect_library__save_transition_preset_impl(
+        159 => wire__crate__api__effect_library__save_transition_preset_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        159 => wire__crate__api__workspace_session__save_workspace_session_impl(
+        160 => wire__crate__api__workspace_session__save_workspace_session_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        160 => {
+        161 => {
             wire__crate__api__workspace__scan_workspace_view_impl(port, ptr, rust_vec_len, data_len)
         }
-        161 => wire__crate__api__asset_library__search_asset_library_impl(
+        162 => wire__crate__api__asset_library__search_asset_library_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        162 => wire__crate__api__performance__set_graphics_preference_impl(
+        163 => wire__crate__api__performance__set_graphics_preference_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        163 => wire__crate__api__external_tools__start_companion_job_impl(
+        164 => wire__crate__api__external_tools__start_companion_job_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        164 => wire__crate__api__external_tools__start_companion_job_with_input_impl(
+        165 => wire__crate__api__external_tools__start_companion_job_with_input_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        165 => wire__crate__api__external_tools__stop_companion_job_impl(
+        166 => wire__crate__api__external_tools__stop_companion_job_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        166 => wire__crate__api__effect_library__toggle_effect_favourite_impl(
+        167 => wire__crate__api__effect_library__toggle_effect_favourite_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        167 => wire__crate__api__effect_library__transition_preset_root_impl(
+        168 => wire__crate__api__effect_library__transition_preset_root_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        168 => wire__crate__api__effect_library__transition_reference_for_impl(
+        169 => wire__crate__api__effect_library__transition_reference_for_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        169 => {
+        170 => {
             wire__crate__api__user_asset__user_asset_bytes_impl(port, ptr, rust_vec_len, data_len)
         }
-        170 => {
+        171 => {
             wire__crate__api__user_asset__user_asset_credits_impl(port, ptr, rust_vec_len, data_len)
         }
-        171 => {
+        172 => {
             wire__crate__api__user_asset__user_asset_entry_impl(port, ptr, rust_vec_len, data_len)
         }
-        172 => {
+        173 => {
             wire__crate__api__user_asset__user_asset_library_impl(port, ptr, rust_vec_len, data_len)
         }
-        173 => wire__crate__api__user_asset__user_asset_library_root_impl(
+        174 => wire__crate__api__user_asset__user_asset_library_root_impl(
             port,
             ptr,
             rust_vec_len,
@@ -13688,6 +13760,13 @@ impl flutter_rust_bridge::IntoDart for crate::api::effect_library::EffectPresetV
             self.blend.into_into_dart().into_dart(),
             self.summary.into_into_dart().into_dart(),
             self.effects.into_into_dart().into_dart(),
+            self.licence.into_into_dart().into_dart(),
+            self.needs_credit.into_into_dart().into_dart(),
+            self.commercial_use.into_into_dart().into_dart(),
+            self.author.into_into_dart().into_dart(),
+            self.origin.into_into_dart().into_dart(),
+            self.source.into_into_dart().into_dart(),
+            self.attribution.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -14436,6 +14515,29 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::performance::PerformanceRepor
     for crate::api::performance::PerformanceReportView
 {
     fn into_into_dart(self) -> crate::api::performance::PerformanceReportView {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::effect_library::PresetTermsInput {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.licence.into_into_dart().into_dart(),
+            self.author.into_into_dart().into_dart(),
+            self.origin.into_into_dart().into_dart(),
+            self.source.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::effect_library::PresetTermsInput
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::effect_library::PresetTermsInput>
+    for crate::api::effect_library::PresetTermsInput
+{
+    fn into_into_dart(self) -> crate::api::effect_library::PresetTermsInput {
         self
     }
 }
@@ -16678,6 +16780,13 @@ impl SseEncode for crate::api::effect_library::EffectPresetView {
             self.effects,
             serializer,
         );
+        <String>::sse_encode(self.licence, serializer);
+        <bool>::sse_encode(self.needs_credit, serializer);
+        <bool>::sse_encode(self.commercial_use, serializer);
+        <String>::sse_encode(self.author, serializer);
+        <String>::sse_encode(self.origin, serializer);
+        <String>::sse_encode(self.source, serializer);
+        <String>::sse_encode(self.attribution, serializer);
     }
 }
 
@@ -17812,6 +17921,16 @@ impl SseEncode for crate::api::performance::PerformanceReportView {
         );
         <Vec<crate::api::performance::DecoderProbeView>>::sse_encode(self.decoders, serializer);
         <Vec<crate::api::performance::EncodingPlanView>>::sse_encode(self.plans, serializer);
+    }
+}
+
+impl SseEncode for crate::api::effect_library::PresetTermsInput {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.licence, serializer);
+        <String>::sse_encode(self.author, serializer);
+        <String>::sse_encode(self.origin, serializer);
+        <String>::sse_encode(self.source, serializer);
     }
 }
 

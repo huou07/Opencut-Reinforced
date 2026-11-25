@@ -128,6 +128,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PresetTermsInput dco_decode_box_autoadd_preset_terms_input(dynamic raw);
+
+  @protected
   PreviewScopesView dco_decode_box_autoadd_preview_scopes_view(dynamic raw);
 
   @protected
@@ -592,6 +595,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PerformanceReportView dco_decode_performance_report_view(dynamic raw);
 
   @protected
+  PresetTermsInput dco_decode_preset_terms_input(dynamic raw);
+
+  @protected
   PreviewFrameStepView dco_decode_preview_frame_step_view(dynamic raw);
 
   @protected
@@ -962,6 +968,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MediaArtifactBytesView sse_decode_box_autoadd_media_artifact_bytes_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PresetTermsInput sse_decode_box_autoadd_preset_terms_input(
     SseDeserializer deserializer,
   );
 
@@ -1558,6 +1569,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PresetTermsInput sse_decode_preset_terms_input(SseDeserializer deserializer);
+
+  @protected
   PreviewFrameStepView sse_decode_preview_frame_step_view(
     SseDeserializer deserializer,
   );
@@ -2026,6 +2040,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_media_artifact_bytes_view(
     MediaArtifactBytesView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_preset_terms_input(
+    PresetTermsInput self,
     SseSerializer serializer,
   );
 
@@ -2755,6 +2775,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_performance_report_view(
     PerformanceReportView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_preset_terms_input(
+    PresetTermsInput self,
     SseSerializer serializer,
   );
 

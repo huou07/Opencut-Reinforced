@@ -30,6 +30,7 @@ export 'src/rust/api/effect_library.dart'
         EffectPresetSaveView,
         EffectPresetView,
         EffectPreviewView,
+        PresetTermsInput,
         EffectUsageView,
         deleteEffectPreset,
         effectCategories,

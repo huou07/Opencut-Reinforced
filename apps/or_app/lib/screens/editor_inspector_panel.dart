@@ -4712,7 +4712,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                         widget.trackId != null && widget.clipId != null,
                     // Saving goes through the session, which owns the host
                     // handle; the panel does not reach for a global.
-                    savePreset: (name) async {
+                    savePreset: (name, licence) async {
                       final ProjectPresetHandle? session =
                           widget.session is ProjectPresetHandle
                           ? widget.session! as ProjectPresetHandle
@@ -4729,6 +4729,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                         trackId: widget.trackId!,
                         clipId: widget.clipId!,
                         name: name,
+                        licence: licence,
                       );
                       return rust.EffectPresetSaveView(
                         ok: saved.ok,

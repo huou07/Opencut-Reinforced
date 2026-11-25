@@ -160,6 +160,75 @@ impl Default for UserAssetLicence {
 }
 
 impl UserAssetLicence {
+    /// The licence a person typed, as the four facts a shipping decision reads.
+    ///
+    /// A blank name is "nobody stated one" — an empty licence, not `Default`,
+    /// because the default says "All rights reserved" and that is a claim the
+    /// person did not make. This lives here rather than in a caller because three
+    /// surfaces ask the same question (the preset store, the asset library and the
+    /// CLI) and a vocabulary with two copies is a vocabulary that drifts.
+    ///
+    /// The recognised names are the ones this project's catalogue ships under,
+    /// matched case-insensitively on a normalised form so "CC-BY-4.0" and
+    /// "cc by 4.0" are one licence. An unrecognised name is kept as written with
+    /// every permission CLOSED: a licence this build cannot interpret must not be
+    /// assumed permissive, and a person who typed something unusual still gets
+    /// their own words back.
+    pub fn from_name(name: &str) -> Self {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Self {
+                name: String::new(),
+                requires_attribution: false,
+                allows_commercial_use: false,
+                allows_derivatives: false,
+                share_alike: false,
+            };
+        }
+        let key: String = trimmed
+            .to_lowercase()
+            .chars()
+            .filter(|character| character.is_alphanumeric())
+            .collect();
+        let (requires_attribution, allows_commercial_use, allows_derivatives, share_alike) =
+            match key.as_str() {
+                // Public domain and the spellings people use for it: no obligations.
+                "cc0" | "cczero" | "publicdomain" => (false, true, true, false),
+                // Attribution only.
+                "ccby" | "ccby10" | "ccby20" | "ccby25" | "ccby30" | "ccby40" => {
+                    (true, true, true, false)
+                }
+                // Attribution, share alike.
+                "ccbysa" | "ccbysa10" | "ccbysa20" | "ccbysa25" | "ccbysa30" | "ccbysa40" => {
+                    (true, true, true, true)
+                }
+                // Attribution, no derivatives.
+                "ccbynd" | "ccbynd10" | "ccbynd20" | "ccbynd25" | "ccbynd30" | "ccbynd40" => {
+                    (true, true, false, false)
+                }
+                // Attribution, non-commercial.
+                "ccbync" | "ccbync10" | "ccbync20" | "ccbync25" | "ccbync30" | "ccbync40" => {
+                    (true, false, true, false)
+                }
+                "ccbyncsa" | "ccbyncsa10" | "ccbyncsa20" | "ccbyncsa25" | "ccbyncsa30"
+                | "ccbyncsa40" => (true, false, true, true),
+                "ccbyncnd" | "ccbyncnd10" | "ccbyncnd20" | "ccbyncnd25" | "ccbyncnd30"
+                | "ccbyncnd40" => (true, false, false, false),
+                // The permissive software licences the catalogue ships under.
+                "mit" | "apache20" | "bsd3clause" => (true, true, true, false),
+                "gpl3" | "gplv3" | "agpl3" => (true, true, true, true),
+                // A name this build does not know: everything closed, name kept.
+                _ => (false, false, false, false),
+            };
+        Self {
+            name: trimmed.to_owned(),
+            requires_attribution,
+            allows_commercial_use,
+            allows_derivatives,
+            share_alike,
+        }
+    }
+
     /// Whether a paid video may use the asset.
     pub const fn allows_a_paid_video(&self) -> bool {
         self.allows_commercial_use
@@ -1034,5 +1103,63 @@ mod tests {
             "the asset library must not live in the preset folder"
         );
         assert_eq!(USER_ASSET_DIRECTORY, "assets");
+    }
+
+    /// A licence a person typed decides the four facts a shipping check reads.
+    ///
+    /// Both directions matter. A permissive-looking licence that silently closed
+    /// commercial use would refuse work somebody is allowed to do; an unknown name
+    /// that silently opened it would permit work somebody is not. And the name is
+    /// kept verbatim in both cases, because the person typed it and a listing that
+    /// renamed their licence would be lying about the terms.
+    #[test]
+    fn a_licence_name_decides_the_permissions_and_never_assumes_the_generous_answer() {
+        let permissive = UserAssetLicence::from_name("cc by 4.0");
+        assert_eq!(permissive.name, "cc by 4.0", "the name is kept as typed");
+        assert!(permissive.requires_attribution);
+        assert!(permissive.allows_a_paid_video());
+
+        // Case and punctuation are not part of the name.
+        let shouted = UserAssetLicence::from_name("CC-BY-SA-4.0");
+        assert!(shouted.requires_attribution);
+        assert!(shouted.allows_a_paid_video());
+        assert!(
+            shouted.share_alike,
+            "share-alike is the whole point of that one"
+        );
+
+        let public = UserAssetLicence::from_name("CC0");
+        assert!(!public.requires_attribution, "CC0 asks for nothing");
+        assert!(public.allows_a_paid_video());
+        assert!(!public.share_alike);
+
+        let non_commercial = UserAssetLicence::from_name("CC BY-NC 4.0");
+        assert!(non_commercial.requires_attribution);
+        assert!(
+            !non_commercial.allows_a_paid_video(),
+            "non-commercial must close paid work, or the licence means nothing"
+        );
+
+        // The important one: an unknown name is not a licence to do as you like.
+        let unknown = UserAssetLicence::from_name("Studio Licence v3");
+        assert_eq!(unknown.name, "Studio Licence v3");
+        assert!(!unknown.allows_commercial_use);
+        assert!(!unknown.allows_derivatives);
+        assert!(!unknown.allows_a_paid_video());
+    }
+
+    /// A blank name means "nobody stated one", which is not "All rights reserved".
+    ///
+    /// The two are different claims and only one of them was made. Writing the
+    /// default would make a person's own look look like somebody else's licensed
+    /// one, and would make every plan-made preset look reserved.
+    #[test]
+    fn a_blank_licence_is_empty_rather_than_reserved() {
+        let blank = UserAssetLicence::from_name("   ");
+        assert_eq!(
+            blank.name, "",
+            "a licence nobody stated names none, rather than naming a restriction"
+        );
+        assert!(!blank.name.eq(&UserAssetLicence::default().name));
     }
 }

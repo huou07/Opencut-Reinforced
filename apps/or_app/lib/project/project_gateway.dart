@@ -285,12 +285,51 @@ abstract interface class ProjectLutHandle {
   Future<List<String>> listLuts();
 }
 
+/// The terms a saved look came under, as a person states them.
+///
+/// A look is not always the person's own work: a grade built on a bought LUT, a
+/// look a colourist suggested, a transition from a template pack. The licence is
+/// what a shipped video has to honour, and it is a shape rather than four
+/// booleans plus a name because it travels as one thing — a dialog collects it, a
+/// gateway passes it, and a listing shows it back.
+///
+/// `licence` empty means "nobody stated one", which is not "All rights reserved":
+/// the second is a claim and the first is its absence.
+class ProjectPresetLicence {
+  const ProjectPresetLicence({
+    this.licence = '',
+    this.author = '',
+    this.origin = '',
+    this.source = '',
+  });
+
+  /// The licence as its own author names it, e.g. `CC BY 4.0`.
+  final String licence;
+
+  /// Who made the thing the look came from.
+  final String author;
+
+  /// Where it came from: a shop, a course, a URL.
+  final String origin;
+
+  /// What the look was built from, in the words the person would use.
+  final String source;
+
+  /// Whether anything at all was stated.
+  bool get isEmpty =>
+      licence.trim().isEmpty &&
+      author.trim().isEmpty &&
+      origin.trim().isEmpty &&
+      source.trim().isEmpty;
+}
+
 abstract interface class ProjectPresetHandle {
-  /// Saves the clip's current look under a name.
+  /// Saves the clip's current look under a name, with the terms it came under.
   Future<ProjectPresetSave> savePreset({
     required String trackId,
     required String clipId,
     required String name,
+    ProjectPresetLicence licence = const ProjectPresetLicence(),
   });
 }
 

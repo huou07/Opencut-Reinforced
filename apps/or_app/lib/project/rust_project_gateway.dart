@@ -2865,12 +2865,19 @@ class _RustProjectSession
     required String trackId,
     required String clipId,
     required String name,
+    ProjectPresetLicence licence = const ProjectPresetLicence(),
   }) async {
     final result = await rust.saveEffectPreset(
       handle: host,
       trackId: trackId,
       clipId: clipId,
       name: name,
+      terms: rust.PresetTermsInput(
+        licence: licence.licence,
+        author: licence.author,
+        origin: licence.origin,
+        source: licence.source,
+      ),
     );
     return ProjectPresetSave(
       ok: result.ok,
