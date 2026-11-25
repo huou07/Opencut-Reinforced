@@ -4603,6 +4603,161 @@ void main() {
     },
   );
 
+  testWidgets(
+    'a preset saved from the outgoing cut lands on the outgoing cut',
+    (tester) async {
+      _setViewport(tester, const Size(1280, 800));
+      final clip = ProjectTimelineClip(
+        clipId: 'transition-clip',
+        mediaId: 'transition-media',
+        timelineStart: ProjectRationalTime(BigInt.zero, 1),
+        sourceStart: ProjectRationalTime(BigInt.zero, 1),
+        timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+      );
+      final gateway = _FakeProjectGateway()
+        ..initialTimelineTracks = const [
+          ProjectTimelineTrack(
+            trackId: 'transition-track',
+            kind: ProjectTimelineTrackKind.video,
+            clipCount: 1,
+          ),
+        ]
+        ..initialTimelineClips = {
+          'transition-track': [clip],
+        };
+      final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Cuts');
+
+      gateway.lastSession!.transitionPresets.addAll([
+        ProjectTransitionPreset(
+          name: 'Fade out',
+          slug: 'fade-out',
+          kind: 'fade_through_black',
+          kindLabel: 'Fade through black',
+          duration: ProjectRationalTime(BigInt.one, 2),
+          summary: 'Fade through black for 1/2 (accelerating), outgoing',
+          easing: ProjectTimelineTransitionEasing.accelerating,
+          side: ProjectTransitionSide.outgoing,
+        ),
+        ProjectTransitionPreset(
+          name: 'Wipe in',
+          slug: 'wipe-in',
+          kind: 'wipe',
+          kindLabel: 'Wipe',
+          duration: ProjectRationalTime(BigInt.one, 4),
+          summary: 'Wipe for 1/4 (steady), incoming',
+          side: ProjectTransitionSide.incoming,
+        ),
+      ]);
+
+      await tester.tap(
+        find.byKey(const ValueKey('timeline-clip-transition-clip')),
+      );
+      await tester.pumpAndSettle();
+      final scrollable = find
+          .descendant(
+            of: find.byKey(const ValueKey('inspector-scroll')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+
+      // The edge is legible before anything is applied: two presets can be the
+      // same join saved for each side, and a chip that did not say which would
+      // make the person guess.
+      await _scrollInspectorTo(
+        tester,
+        scrollable,
+        const ValueKey('transition-saved-fade-out'),
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('transition-saved-side-fade-out')),
+            )
+            .data,
+        'out',
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('transition-saved-side-wipe-in')),
+            )
+            .data,
+        'in',
+      );
+
+      // Applying the outgoing one writes the OUTGOING fields.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('transition-saved-fade-out')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('transition-saved-fade-out')));
+      await tester.pumpAndSettle();
+      await _scrollInspectorTo(
+        tester,
+        scrollable,
+        const ValueKey('inspector-visual-apply'),
+      );
+      await tester.tap(find.byKey(const ValueKey('inspector-visual-apply')));
+      await tester.pumpAndSettle();
+      final applied = gateway.lastVisualSettings;
+      expect(applied, isNotNull);
+      expect(
+        applied!.transitionOut,
+        ProjectTimelineTransition.fadeThroughBlack,
+        reason: 'a preset captured from the outgoing cut belongs on that cut',
+      );
+      expect(
+        applied.transitionOutDuration,
+        isNotNull,
+        reason: 'the outgoing cut needs its own length',
+      );
+      expect(
+        applied.transitionOutDuration!.numerator.toDouble() /
+            applied.transitionOutDuration!.denominator,
+        closeTo(1 / 2, 0.0001),
+      );
+      expect(
+        applied.transitionOutEasing,
+        ProjectTimelineTransitionEasing.accelerating,
+      );
+      expect(
+        applied.transitionIn,
+        ProjectTimelineTransition.none,
+        reason:
+            'the incoming cut must be left alone: writing both would give one '
+            'saved preset two edges',
+      );
+
+      // And the incoming one still goes where it always did.
+      await _scrollInspectorTo(
+        tester,
+        scrollable,
+        const ValueKey('transition-saved-wipe-in'),
+      );
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('transition-saved-wipe-in')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('transition-saved-wipe-in')));
+      await tester.pumpAndSettle();
+      await _scrollInspectorTo(
+        tester,
+        scrollable,
+        const ValueKey('inspector-visual-apply'),
+      );
+      await tester.tap(find.byKey(const ValueKey('inspector-visual-apply')));
+      await tester.pumpAndSettle();
+      expect(
+        gateway.lastVisualSettings!.transitionIn,
+        ProjectTimelineTransition.wipe,
+        reason: 'the incoming preset still writes the incoming cut',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('the join is drawn over the clip the picker is standing on', (
     tester,
   ) async {

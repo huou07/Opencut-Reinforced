@@ -11795,6 +11795,8 @@ impl SseDecode for crate::api::effect_library::TransitionPresetView {
         let mut var_easing = <u8>::sse_decode(deserializer);
         let mut var_easingLabel = <String>::sse_decode(deserializer);
         let mut var_summary = <String>::sse_decode(deserializer);
+        let mut var_side = <String>::sse_decode(deserializer);
+        let mut var_sideLabel = <String>::sse_decode(deserializer);
         return crate::api::effect_library::TransitionPresetView {
             name: var_name,
             slug: var_slug,
@@ -11805,6 +11807,8 @@ impl SseDecode for crate::api::effect_library::TransitionPresetView {
             easing: var_easing,
             easing_label: var_easingLabel,
             summary: var_summary,
+            side: var_side,
+            side_label: var_sideLabel,
         };
     }
 }
@@ -15757,6 +15761,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::effect_library::TransitionPre
             self.easing.into_into_dart().into_dart(),
             self.easing_label.into_into_dart().into_dart(),
             self.summary.into_into_dart().into_dart(),
+            self.side.into_into_dart().into_dart(),
+            self.side_label.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -18326,6 +18332,8 @@ impl SseEncode for crate::api::effect_library::TransitionPresetView {
         <u8>::sse_encode(self.easing, serializer);
         <String>::sse_encode(self.easing_label, serializer);
         <String>::sse_encode(self.summary, serializer);
+        <String>::sse_encode(self.side, serializer);
+        <String>::sse_encode(self.side_label, serializer);
     }
 }
 

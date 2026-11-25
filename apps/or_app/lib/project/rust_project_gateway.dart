@@ -2886,6 +2886,7 @@ class _RustProjectSession
             ),
             summary: preset.summary,
             easing: RustProjectGateway._projectTransitionEasing(preset.easing),
+            side: ProjectTransitionSide.fromWireName(preset.side),
           ),
         )
         .toList(growable: false);

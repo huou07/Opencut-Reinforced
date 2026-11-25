@@ -41,6 +41,72 @@ pub const TRANSITION_PRESET_DIRECTORY: &str = "transitions";
 pub const MIN_TRANSITION_SECONDS: f64 = 1.0 / 30.0;
 pub const MAX_TRANSITION_SECONDS: f64 = 10.0;
 
+/// Which of a clip's two cuts a preset was captured from, and therefore which
+/// one applying it writes.
+///
+/// A clip has a transition on its way IN and one on its way OUT, and they are
+/// different joins on different edges. The store used to accept a side when
+/// saving and then forget it, which meant a preset captured from the outgoing
+/// cut came back applying to the incoming one: the person saved "a whip pan out"
+/// and got a whip pan in. Recording the side is the whole fix — a preset that
+/// does not say which cut it belongs to is a preset that has to guess.
+///
+/// The wire names are `in` and `out` rather than the variant spelling, so the
+/// file, the CLI's `--which in|out` and the settings fields `transition_in` /
+/// `transition_out` all use one word for one side. A `snake_case` rename would
+/// have written `entering` / `leaving` into the file while the CLI answered
+/// `out`, which is two vocabularies for one fact.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub enum TransitionSide {
+    /// The cut at the clip's start.
+    #[default]
+    #[serde(rename = "in")]
+    Entering,
+    /// The cut at the clip's end.
+    #[serde(rename = "out")]
+    Leaving,
+}
+
+impl TransitionSide {
+    pub const ALL: [Self; 2] = [Self::Entering, Self::Leaving];
+
+    /// The wire name. It matches `--which in|out` and the field names
+    /// `transition_in` / `transition_out`, so one word means one side everywhere.
+    pub const fn wire_name(self) -> &'static str {
+        match self {
+            Self::Entering => "in",
+            Self::Leaving => "out",
+        }
+    }
+
+    /// The word a picker puts on the control.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Entering => "Incoming",
+            Self::Leaving => "Outgoing",
+        }
+    }
+
+    /// Parses a wire name, accepting the words a person types.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "in" | "entering" | "incoming" | "start" => Some(Self::Entering),
+            "out" | "leaving" | "outgoing" | "end" => Some(Self::Leaving),
+            _ => None,
+        }
+    }
+
+    /// The side an `outgoing` flag names, so a caller holding a boolean from the
+    /// panel does not carry its own copy of the rule.
+    pub const fn from_outgoing(outgoing: bool) -> Self {
+        if outgoing {
+            Self::Leaving
+        } else {
+            Self::Entering
+        }
+    }
+}
+
 /// One saved transition.
 ///
 /// The duration is stored as an exact rational rather than a float, because a
@@ -63,6 +129,20 @@ pub struct TransitionPreset {
     /// existed still reads.
     #[serde(default, skip_serializing_if = "easing_is_linear")]
     pub easing: TransitionEasing,
+    /// Which cut this was captured from.
+    ///
+    /// `#[serde(default)]` because a file written before the side existed is a
+    /// file whose only possible meaning is the incoming cut — that is the one
+    /// applying it always wrote. Reading it as `Entering` is therefore not a
+    /// guess but the same behaviour the old build had, and a file naming the
+    /// OUTGOING cut is dropped by `deny_unknown_fields` on an older build rather
+    /// than silently applied to the wrong edge.
+    #[serde(default, skip_serializing_if = "side_is_entering")]
+    pub side: TransitionSide,
+}
+
+const fn side_is_entering(side: &TransitionSide) -> bool {
+    matches!(side, TransitionSide::Entering)
 }
 
 const fn easing_is_linear(easing: &TransitionEasing) -> bool {
@@ -79,8 +159,16 @@ pub struct DurationFields {
 }
 
 impl TransitionPreset {
-    /// The preset a clip's transition holds, under a name.
-    pub fn from_reference(name: &str, reference: TransitionReference) -> Self {
+    /// The preset a clip's transition holds, under a name, on a named side.
+    ///
+    /// The side is an argument rather than a default because only the caller
+    /// knows which cut it read: a function that assumed the incoming one is how
+    /// the outgoing cut came to be saved and then applied to the wrong edge.
+    pub fn from_reference(
+        name: &str,
+        side: TransitionSide,
+        reference: TransitionReference,
+    ) -> Self {
         Self {
             schema: TRANSITION_PRESET_SCHEMA.to_owned(),
             name: name.to_owned(),
@@ -91,6 +179,7 @@ impl TransitionPreset {
                 denominator: reference.duration.denominator(),
             },
             easing: reference.easing,
+            side,
         }
     }
 
@@ -289,6 +378,7 @@ mod tests {
                 denominator,
             },
             easing: TransitionEasing::Linear,
+            side: TransitionSide::Entering,
         }
     }
 
@@ -308,6 +398,7 @@ mod tests {
         let (store, root) = scratch("round-trip");
         let saved = TransitionPreset::from_reference(
             "Whip third",
+            TransitionSide::Entering,
             reference(TransitionKind::WhipPan, 1, 3),
         );
         store.save(&saved).expect("the preset is stored");
@@ -336,6 +427,7 @@ mod tests {
         let (store, root) = scratch("easing");
         let mut saved = TransitionPreset::from_reference(
             "Settling whip",
+            TransitionSide::Entering,
             reference(TransitionKind::WhipPan, 1, 3),
         );
         saved.easing = TransitionEasing::EaseOut;
@@ -357,6 +449,7 @@ mod tests {
         // reads as steady rather than as a missing field.
         let steady = TransitionPreset::from_reference(
             "Plain cut",
+            TransitionSide::Entering,
             reference(TransitionKind::CrossDissolve, 1, 2),
         );
         let encoded = serde_json::to_value(&steady).expect("serialisable");
@@ -365,6 +458,80 @@ mod tests {
             "a steady preset writes no easing key: {encoded}"
         );
         std::fs::remove_dir_all(root).ok();
+    }
+
+    /// The side a preset was captured from survives the file, and is the side
+    /// applying it must write.
+    ///
+    /// Without this a person saved "a whip pan out" and got a whip pan IN: the
+    /// store took the side as an argument when saving and then had nowhere to
+    /// put it, so every preset came back belonging to the incoming cut. The lane
+    /// checks both directions, because a field that always read `Entering` would
+    /// pass a one-sided check.
+    #[test]
+    fn a_preset_remembers_which_cut_it_was_captured_from() {
+        let (store, root) = scratch("side");
+        let leaving = TransitionPreset::from_reference(
+            "Whip out",
+            TransitionSide::Leaving,
+            reference(TransitionKind::WhipPan, 1, 3),
+        );
+        let entering = TransitionPreset::from_reference(
+            "Whip in",
+            TransitionSide::Entering,
+            reference(TransitionKind::WhipPan, 1, 3),
+        );
+        store.save(&leaving).expect("stored");
+        store.save(&entering).expect("stored");
+
+        assert_eq!(
+            store.get("whip out").expect("found").side,
+            TransitionSide::Leaving,
+            "a preset captured from the outgoing cut must come back outgoing"
+        );
+        assert_eq!(
+            store.get("whip in").expect("found").side,
+            TransitionSide::Entering,
+            "and one captured from the incoming cut must come back incoming"
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// A file written before the side existed reads as the incoming cut.
+    ///
+    /// That is not a guess: the incoming cut is the one every build before this
+    /// one wrote when applying a preset, so reading the old files this way keeps
+    /// the behaviour they were saved under. A missing field that read as
+    /// `Leaving` would move every old preset to the other edge.
+    #[test]
+    fn a_preset_file_without_a_side_reads_as_the_incoming_cut() {
+        let text = r#"{
+            "schema": "or.transition-preset/1",
+            "name": "Old cut",
+            "version": 1,
+            "kind": "whip_pan",
+            "duration": { "numerator": 1, "denominator": 3 }
+        }"#;
+        let decoded: TransitionPreset = serde_json::from_str(text).expect("an old file parses");
+        assert_eq!(decoded.side, TransitionSide::Entering);
+        // And an incoming preset still writes no side key, so a new build's files
+        // stay readable by the build before it whenever the side is the default.
+        let encoded = serde_json::to_value(&decoded).expect("serialisable");
+        assert!(
+            encoded.get("side").is_none(),
+            "an incoming preset writes no side key: {encoded}"
+        );
+        let leaving = TransitionPreset::from_reference(
+            "Whip out",
+            TransitionSide::Leaving,
+            reference(TransitionKind::WhipPan, 1, 3),
+        );
+        let encoded = serde_json::to_value(&leaving).expect("serialisable");
+        assert_eq!(
+            encoded.get("side").and_then(|value| value.as_str()),
+            Some("out"),
+            "an outgoing preset writes the side it belongs to"
+        );
     }
 
     /// A kind this build does not know is refused rather than replaced.

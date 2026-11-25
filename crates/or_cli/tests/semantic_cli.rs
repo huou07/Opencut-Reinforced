@@ -5535,6 +5535,10 @@ fn a_transition_preset_is_saved_from_a_cut_and_comes_back_exact() {
         saved["easing"], "ease_out",
         "the easing travels with the transition it was captured from"
     );
+    assert_eq!(
+        saved["side"], "in",
+        "a preset captured from the incoming cut says so"
+    );
     let written = PathBuf::from(saved["file"].as_str().unwrap());
     assert!(
         written.exists(),
@@ -5624,6 +5628,74 @@ fn a_transition_preset_is_saved_from_a_cut_and_comes_back_exact() {
     assert!(
         message.contains("carries no out transition"),
         "the refusal must say which cut is missing: {message}"
+    );
+
+    // The other cut. A clip has a transition on each edge and they are
+    // different joins, so a preset captured from the outgoing one has to come
+    // back naming that edge: the store used to take the side when saving and
+    // then forget it, which made every preset apply to the incoming cut.
+    json_success(path_args(
+        &["timeline", "set-clip-visual"],
+        "--project",
+        &project_path,
+        &[
+            "--clip",
+            &clip_id,
+            "--transition-out",
+            "fade_through_black:1/2:ease_in",
+            "--json",
+        ],
+    ));
+    let (out_saved, _) = json_success_with_env(
+        path_args(
+            &["effects", "transitions", "save"],
+            "--project",
+            &project_path,
+            &[
+                "--track",
+                &track,
+                "--from-clip",
+                &clip_id,
+                "--name",
+                "Fade out",
+                "--which",
+                "out",
+                "--json",
+            ],
+        ),
+        "OR_PRESET_ROOT",
+        &presets,
+    );
+    assert_eq!(out_saved["kind"], "fade_through_black");
+    assert_eq!(
+        out_saved["side"], "out",
+        "the cut it was captured from is stored, not just used to read the clip"
+    );
+
+    // And the listing carries the side, so a picker can decide where to apply
+    // it without re-reading the file.
+    let (listed_again, _) = json_success_with_env(
+        words(&["effects", "transitions", "list", "--json"]),
+        "OR_PRESET_ROOT",
+        &presets,
+    );
+    assert_eq!(listed_again["count"], 1);
+    assert_eq!(listed_again["transitions"][0]["side"], "out");
+    let (got_again, _) = json_success_with_env(
+        words(&[
+            "effects",
+            "transitions",
+            "get",
+            "--name",
+            "Fade out",
+            "--json",
+        ]),
+        "OR_PRESET_ROOT",
+        &presets,
+    );
+    assert_eq!(
+        got_again["side"], "out",
+        "one read of one preset names the edge it belongs to"
     );
 }
 

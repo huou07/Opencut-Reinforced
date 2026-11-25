@@ -2938,6 +2938,7 @@ fn run_transition_presets(args: &[OsString], json: bool) -> Result<String, CliEr
                             // is read by a program that decides what to draw, and a
                             // missing key would make it guess.
                             "easing": preset.easing.wire_name(),
+                            "side": preset.side.wire_name(),
                         })
                     })
                     .collect();
@@ -2956,12 +2957,13 @@ fn run_transition_presets(args: &[OsString], json: bool) -> Result<String, CliEr
             let mut text = String::new();
             for preset in presets {
                 text.push_str(&format!(
-                    "{} — {} for {}/{} ({})\n",
+                    "{} — {} for {}/{} ({}, {})\n",
                     preset.name,
                     preset.kind,
                     preset.duration.numerator,
                     preset.duration.denominator,
-                    preset.easing.label().to_lowercase()
+                    preset.easing.label().to_lowercase(),
+                    preset.side.wire_name()
                 ));
             }
             Ok(text)
@@ -2984,15 +2986,17 @@ fn run_transition_presets(args: &[OsString], json: bool) -> Result<String, CliEr
                         "denominator": reference.duration.denominator(),
                     },
                     "easing": reference.easing.wire_name(),
+                    "side": preset.side.wire_name(),
                 })));
             }
             Ok(format!(
-                "{} — {} for {}/{} ({})",
+                "{} — {} for {}/{} ({}, {})",
                 preset.name,
                 reference.kind.label(),
                 reference.duration.numerator(),
                 reference.duration.denominator(),
-                reference.easing.label().to_lowercase()
+                reference.easing.label().to_lowercase(),
+                preset.side.wire_name()
             ))
         }
         "save" => {
@@ -3043,7 +3047,8 @@ fn run_transition_presets(args: &[OsString], json: bool) -> Result<String, CliEr
                     format!("that clip carries no {outgoing} transition to save"),
                 )
             })?;
-            let preset = or_core::TransitionPreset::from_reference(&name, reference);
+            let side = or_core::TransitionSide::from_outgoing(outgoing == "out");
+            let preset = or_core::TransitionPreset::from_reference(&name, side, reference);
             let written = store
                 .save(&preset)
                 .map_err(|error| CliError::usage(json, error.message().to_owned()))?;
@@ -3058,9 +3063,15 @@ fn run_transition_presets(args: &[OsString], json: bool) -> Result<String, CliEr
                         "denominator": preset.duration.denominator,
                     },
                     "easing": preset.easing.wire_name(),
+                    "side": preset.side.wire_name(),
                 })));
             }
-            Ok(format!("Saved {} to {}", preset.name, written.display()))
+            Ok(format!(
+                "Saved {} to {} ({} cut)",
+                preset.name,
+                written.display(),
+                preset.side.wire_name()
+            ))
         }
         "delete" => {
             let options = Options::parse(args[1..].to_vec().as_slice(), &["--name"], &[], json)?;

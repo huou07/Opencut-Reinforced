@@ -734,6 +734,14 @@ pub struct TransitionPresetView {
     pub easing_label: String,
     /// One line naming the transition, its length and its curve.
     pub summary: String,
+    /// Which cut this preset belongs to, as the engine's wire name.
+    ///
+    /// A preset is a transition ON AN EDGE: the same kind and length read
+    /// differently arriving and leaving, and applying an outgoing preset to the
+    /// incoming cut is a different join from the one that was saved.
+    pub side: String,
+    /// The side's word, for a list that has no chip to draw.
+    pub side_label: String,
 }
 
 /// Every saved transition, sorted by name.
@@ -764,12 +772,15 @@ fn transition_preset_view(preset: &or_core::TransitionPreset) -> Option<Transiti
         easing: crate::api::project::transition_easing_code(reference.easing),
         easing_label: reference.easing.label().to_owned(),
         summary: format!(
-            "{} for {}/{} ({})",
+            "{} for {}/{} ({}), {}",
             reference.kind.label(),
             reference.duration.numerator(),
             reference.duration.denominator(),
-            reference.easing.label().to_lowercase()
+            reference.easing.label().to_lowercase(),
+            preset.side.label().to_lowercase()
         ),
+        side: preset.side.wire_name().to_owned(),
+        side_label: preset.side.label().to_owned(),
     })
 }
 
@@ -827,7 +838,14 @@ pub fn save_transition_preset(
             },
         );
     };
-    let preset = or_core::TransitionPreset::from_reference(&name, reference);
+    // The side the caller named is STORED, not merely used to pick the
+    // reference: a preset that forgot it came back applying to the incoming cut
+    // whatever edge it was captured from.
+    let preset = or_core::TransitionPreset::from_reference(
+        &name,
+        or_core::TransitionSide::from_outgoing(outgoing),
+        reference,
+    );
     match or_core::TransitionPresetStore::default().save(&preset) {
         Ok(file) => TransitionPresetSaveView {
             ok: true,
@@ -963,6 +981,7 @@ mod preset_tests {
         let store = or_core::TransitionPresetStore::at(&directory);
         let saved = or_core::TransitionPreset::from_reference(
             "Whip third",
+            or_core::TransitionSide::Leaving,
             or_core::TransitionReference {
                 kind: or_core::TransitionKind::WhipPan,
                 duration: or_core::RationalTime::new(1, 3).unwrap(),
@@ -980,12 +999,58 @@ mod preset_tests {
         assert_eq!(view.easing, 2, "settling");
         assert_eq!(view.easing_label, "Settling");
         assert_eq!(
-            view.summary, "Whip pan for 1/3 (settling)",
-            "the line must name the transition, its length AND its curve: a menu \
-             entry that says only the kind and the length does not say how the \
-             join moves, which is now a thing the person chose"
+            view.summary, "Whip pan for 1/3 (settling), outgoing",
+            "the line must name the transition, its length, its curve AND the cut \
+             it belongs to: a menu entry that said only the kind and the length \
+             would let somebody apply an outgoing join to an incoming edge"
         );
+        // The side is a field as well as a word in the line, because applying a
+        // preset reads the field and the line is only what a menu prints.
+        assert_eq!(view.side, "out");
+        assert_eq!(view.side_label, "Outgoing");
         std::fs::remove_dir_all(directory).ok();
+    }
+
+    /// A preset captured from the outgoing cut is listed as outgoing.
+    ///
+    /// This is the whole defect the side fixes: the store took `outgoing` when
+    /// saving, used it to pick which reference to read, and then threw it away,
+    /// so every preset came back belonging to the incoming edge. The lane reads
+    /// the VIEW, because that is what a picker applies from.
+    #[test]
+    fn the_cut_a_preset_was_captured_from_survives_into_the_view() {
+        let leaving = or_core::TransitionPreset::from_reference(
+            "Whip out",
+            or_core::TransitionSide::Leaving,
+            or_core::TransitionReference {
+                kind: or_core::TransitionKind::WhipPan,
+                duration: or_core::RationalTime::new(1, 3).unwrap(),
+                easing: or_core::TransitionEasing::Linear,
+            },
+        );
+        let entering = or_core::TransitionPreset::from_reference(
+            "Whip in",
+            or_core::TransitionSide::Entering,
+            or_core::TransitionReference {
+                kind: or_core::TransitionKind::WhipPan,
+                duration: or_core::RationalTime::new(1, 3).unwrap(),
+                easing: or_core::TransitionEasing::Linear,
+            },
+        );
+        let out = transition_preset_view(&leaving).expect("a view");
+        let incoming = transition_preset_view(&entering).expect("a view");
+        assert_eq!(out.side, "out");
+        assert_eq!(incoming.side, "in");
+        assert!(
+            out.summary.ends_with("outgoing"),
+            "the menu line says which edge: {}",
+            out.summary
+        );
+        assert!(
+            incoming.summary.ends_with("incoming"),
+            "the menu line says which edge: {}",
+            incoming.summary
+        );
     }
 
     /// A file naming a kind this build cannot draw is DROPPED from the listing.
@@ -1005,6 +1070,7 @@ mod preset_tests {
                 denominator: 2,
             },
             easing: or_core::TransitionEasing::Linear,
+            side: or_core::TransitionSide::Entering,
         };
         assert!(
             transition_preset_view(&unknown).is_none(),

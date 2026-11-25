@@ -207,7 +207,7 @@ pub use tool_provenance::{PROVENANCE_SCHEMA, ProvenanceError, ToolProvenance};
 pub use transition_preset::{
     DurationFields, MAX_TRANSITION_SECONDS, MIN_TRANSITION_SECONDS, TRANSITION_PRESET_DIRECTORY,
     TRANSITION_PRESET_SCHEMA, TRANSITION_PRESET_VERSION, TransitionPreset, TransitionPresetStore,
-    transition_preset_root,
+    TransitionSide, transition_preset_root,
 };
 pub use workspace::{
     CURRENT_WORKSPACE_SCHEMA_VERSION, GroupId, MAX_WORKSPACE_FILE_BYTES, MAX_WORKSPACE_GROUPS,

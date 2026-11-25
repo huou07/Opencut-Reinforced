@@ -222,6 +222,7 @@ class ProjectTransitionPreset {
     required this.duration,
     required this.summary,
     this.easing = ProjectTimelineTransitionEasing.steady,
+    this.side = ProjectTransitionSide.incoming,
   });
 
   final String name;
@@ -244,6 +245,41 @@ class ProjectTransitionPreset {
   /// How the join spends its time. Applying the preset writes this too, so a
   /// settling whip pan comes back settling instead of steady.
   final ProjectTimelineTransitionEasing easing;
+
+  /// Which of the clip's two cuts this preset was captured from.
+  ///
+  /// A clip has a join on its way in and another on its way out, and they are
+  /// different edges: a cue that reads as a settle arriving reads as a cut
+  /// leaving. A preset that forgets this applies to whichever edge the picker
+  /// happens to write, which is how an outgoing join came back on the incoming
+  /// cut.
+  final ProjectTransitionSide side;
+}
+
+/// Which edge of a clip a saved transition belongs to.
+enum ProjectTransitionSide {
+  /// The join on the clip's way in.
+  incoming('in'),
+
+  /// The join on the clip's way out.
+  outgoing('out');
+
+  const ProjectTransitionSide(this.wireName);
+
+  /// The engine's word for this edge, as the preset file and the CLI say it.
+  final String wireName;
+
+  /// The edge a preset's stored side names, defaulting to the incoming one.
+  ///
+  /// A file written before the side existed has no `side` at all, and the
+  /// incoming edge is what every build before this one applied it to, so that
+  /// is the reading that keeps the behaviour those files were saved under.
+  static ProjectTransitionSide fromWireName(String? name) {
+    for (final side in values) {
+      if (side.wireName == name) return side;
+    }
+    return ProjectTransitionSide.incoming;
+  }
 }
 
 /// The outcome of saving a transition.

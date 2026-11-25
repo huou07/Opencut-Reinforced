@@ -507,6 +507,19 @@ CLI without a second code path.
   both the kind and the length it was saved at. Saving MUST read the clip's real
   transition and MUST refuse with a message naming the missing side. The
   transition store MUST NOT share a directory with the effect store.
+- **R3ak** A saved transition MUST record WHICH of a clip's two cuts it was
+  captured from, and applying it MUST write that cut. A clip's joins are its
+  incoming and its outgoing edge; they are different transitions on different
+  moments, and the store used to take the side when saving and then keep nowhere
+  to put it, so a preset captured from the outgoing cut came back written onto
+  the incoming one. The side MUST be the engine's own word — `in` / `out`, the
+  same word the CLI's `--which` and the settings fields use — rather than a
+  second vocabulary for one fact. A file written before the side existed MUST
+  read as the INCOMING cut and an incoming preset MUST write no side key, so the
+  reading matches what every earlier build did and a new file stays readable by
+  the build before it. A listing MUST say which edge each preset belongs to,
+  because two presets can be the same join saved for each side of a clip.
+
 - **R3aa** Pixelate MUST replace each block with the AVERAGE of the pixels it
   covered, not with one corner pixel: a corner sample makes a block's colour
   depend on where the block grid happens to land, so a subject moving one pixel
@@ -1148,6 +1161,32 @@ CLI without a second code path.
   not 0 in every channel`); and the resampler sampling one pixel instead of averaging
   (`a one-pixel checkerboard averaged to 0, which is a sample rather than an average`).
 
+- **AC37** A saved transition MUST come back on the cut it was captured from.
+  Verified in three places, because the fact travels three surfaces. In the
+  engine, `crates/or_core/src/transition_preset.rs::a_preset_remembers_which_cut_it_was_captured_from`
+  saves one preset for each edge and reads each back as its own side (a field
+  that always answered `Entering` would pass a one-sided check), and
+  `::a_preset_file_without_a_side_reads_as_the_incoming_cut` decodes a hand-written
+  file with no `side`, requires it to read as the incoming cut, requires an
+  incoming preset to write NO `side` key, and requires an outgoing one to write
+  `"side": "out"` — the wire words are `in` / `out`, the same ones the CLI's
+  `--which` takes, not the variant spelling. In the bridge,
+  `crates/or_app_bridge/src/api/effect_library.rs::tests::the_cut_a_preset_was_captured_from_survives_into_the_view`
+  requires the VIEW (what a picker applies from) to carry `side == "out"` / `"in"`
+  and a summary line ending `outgoing` / `incoming`. Through the CLI,
+  `crates/or_cli/tests/semantic_cli.rs::a_transition_preset_is_saved_from_a_cut_and_comes_back_exact`
+  saves from a clip whose INCOMING cut is a whip pan and asserts `side == "in"`,
+  then sets an outgoing fade and saves that too, asserting `side == "out"` in the
+  save reply, in `list` and in `get`. In the app,
+  `apps/or_app/test/widget_test.dart::a preset saved from the outgoing cut lands on the
+  outgoing cut` applies an outgoing preset and requires the settings handed to the
+  bridge to carry `transitionOut` with that preset's length and curve while
+  `transitionIn` stays `none`, then applies an incoming preset and requires it to
+  write `transitionIn`; the chip's own `in` / `out` label is asserted before
+  either. Proven red: the CLI `save` taking `TransitionSide::Entering` whatever
+  `--which` said (`left: String("in") / right: "out"`), and the inspector applying
+  every preset to the incoming cut (`Expected: fadeThroughBlack / Actual: none`).
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -1226,7 +1265,9 @@ CLI without a second code path.
 | AC34 | `crates/or_track/src/analysis.rs::tests::{a_correction_is_a_track_that_holds_the_shot_still, a_panning_shot_moves_the_channel_the_way_the_picture_moved}` and `crates/or_track/src/stabilise.rs::tests::a_shake_is_pushed_back_towards_the_average`, which assert on the corrected PATH's travel rather than on the corrections. Two earlier forms of this lane were red for exactly the reason AC34 names — asserting `fought < drift` measured 12 tracked against 19.38 corrected, and asserting less jitter among the corrections measured 3 raw against 3.19 corrected; the passing form asserts `jitter(corrected) < jitter(walked) / 2.0` | unit || AC34 | `crates/or_track/src/analysis.rs::tests::{a_correction_is_a_track_that_holds_the_shot_still, a_panning_shot_moves_the_channel_the_way_the_picture_moved}` and `crates/or_track/src/stabilise.rs::tests::a_shake_is_pushed_back_towards_the_average`, which assert on the corrected PATH's travel rather than on the corrections. Two earlier forms of this lane were red for exactly the reason AC34 names — asserting `fought < drift` measured 12 tracked against 19.38 corrected, and asserting less jitter among the corrections measured 3 raw against 3.19 corrected; the passing form asserts `jitter(corrected) < jitter(walked) / 2.0` | unit |
 | R5b | `crates/or_core/src/timeline.rs::{effect_schema::every_effect_schema_covers_every_value_it_carries, effect_schema::every_effect_round_trips_through_its_wire_values}` (24 kinds, and the four new ones round-trip through their own two slots); `crates/or_render/tests/stylize.rs` (nine lanes: bands displaced independently and drawn identically twice, a flat picture has no edges, an edge lands where it is, a sketch inverts the same edges, the tape look separates colour from luma and darkens alternate rows); `crates/or_core/src/effect_catalog.rs::tests::every_effect_the_renderer_draws_is_in_the_catalog`; `crates/or_app_bridge/src/api/project.rs::effect_kind_table_tests::{every_effect_kind_code_is_distinct_and_reaches_the_last_kind, every_kind_the_writer_knows_is_appended_when_a_caller_names_it}`; `crates/or_app_bridge/src/api/project_clip_settings.rs::visual_write_tests::{a_caller_that_names_one_effect_ends_with_that_effect_on_the_clip, a_caller_that_changes_one_effect_replaces_only_that_entry}` | unit, integration |
 | AC35 | `crates/or_render/tests/stylize.rs::an_edge_detector_draws_a_diagonal_almost_as_hard_as_a_vertical` (**proven red**: replacing Sobel with axis differences measured `1.400` against a bound of 1.25), `crates/or_render/tests/stylize.rs::a_glitch_displaces_each_band_by_its_own_amount` (**proven red**: shifting the whole picture produced `[-1, -1, -1, -1]`); `crates/or_cli/tests/semantic_cli.rs::the_stylize_looks_reach_the_file_with_the_numbers_they_were_given` (the saved file, the two-number pairs kept when only one is named, and a zero distance removed rather than stored; **proven red** by not reading the value already on the clip); `apps/or_app/test/widget_test.dart::the_four_stylize_looks_reach_the_clip_through_the_inspector` (**proven red** on the band unit: `Expected: <125> Actual: <13>`); `apps/or_app/test/effect_kind_naming_test.dart::every effect the engine can send has a kind here` (reads `wire_name` out of the engine's source, and was red until the app's table learned the four kinds) | unit, cli, widget |
+| R3ak | `crates/or_core/src/transition_preset.rs::tests::{a_preset_remembers_which_cut_it_was_captured_from, a_preset_file_without_a_side_reads_as_the_incoming_cut}` (both directions, because a field that always answered `Entering` would pass a one-sided check; and the old file that has no side reads as the incoming cut), `crates/or_app_bridge/src/api/effect_library.rs::tests::{the_cut_a_preset_was_captured_from_survives_into_the_view, a_saved_transition_is_listed_with_a_line_a_menu_can_show}` (the view a picker applies from carries the side, and the line names it), `crates/or_cli/tests/semantic_cli.rs::a_transition_preset_is_saved_from_a_cut_and_comes_back_exact` (**proven red**: `save` storing `TransitionSide::Entering` whatever `--which` said, `left: String("in") right: "out"`), `apps/or_app/test/widget_test.dart::a preset saved from the outgoing cut lands on the outgoing cut` (**proven red**: the inspector applying every preset to the incoming cut, `Expected: fadeThroughBlack Actual: none`) | unit, cli, widget |
 | AC36 | `crates/or_app_bridge/src/api/project_preview.rs::clip_transition_preview_tests::the_join_is_drawn_over_the_clips_own_picture` (**proven red**: the cheater drew the swatch at the clip's shape, so the PNG comparison failed and the media refusal lane reported `a clip with no picture cannot be previewed`), `::a_vertical_clip_is_fitted_inside_the_box_rather_than_stretched`, `::a_clip_with_no_readable_media_is_refused` (`MEDIA_UNREADABLE`, empty png), `::an_unknown_join_is_refused` (`TRANSITION_NOT_FOUND`); `crates/or_render/tests/transition_preview_footage.rs` (seven lanes: the join runs over the pixels it was given, a wrong-size picture and a past-the-end progress are refused, NV12 converts through the documented limited-range coefficients on a FOUR-POINT curve 16→0 / 40→28 / 126→128 / 235→255 which rejects a full-range mapping — **proven red** by dropping the `- 16.0`, `luma 16 converted to [19, 19, 19, 255]` — a short NV12 buffer is refused, resampling AVERAGES — **proven red** by sampling one corner, `a one-pixel checkerboard averaged to 0, which is a sample rather than an average` — and a wrong-size buffer is refused); `apps/or_app/test/transition_preview_test.dart::{a drag on the scrubber holds the frame it lands on, a held frame does not move when the pass would have ticked, a paused preview offers no scrubber to drag}` (**proven red** by deleting `_controller.stop()`, which let a tick recompute the step: `Expected: '100% through the join, held' / Actual: '33% through the join, held'`); `apps/or_app/test/widget_test.dart::{the join is drawn over the clip the picker is standing on (**proven red**: `Expected: non-empty / Actual: []`), a saved transition can be looked at without being chosen (**proven red**: the tile drawn from the form's kind instead of the preset's, `the saved kind must be the one being drawn`)}` | unit, widget |
+| AC37 | `crates/or_core/src/transition_preset.rs::tests::{a_preset_remembers_which_cut_it_was_captured_from, a_preset_file_without_a_side_reads_as_the_incoming_cut}`, `crates/or_app_bridge/src/api/effect_library.rs::tests::the_cut_a_preset_was_captured_from_survives_into_the_view`, `crates/or_cli/tests/semantic_cli.rs::a_transition_preset_is_saved_from_a_cut_and_comes_back_exact` (both edges through one clip; **proven red** on the side being dropped at save), `apps/or_app/test/widget_test.dart::a preset saved from the outgoing cut lands on the outgoing cut` (**proven red**: `Expected: fadeThroughBlack / Actual: none`) | unit, cli, widget |
 
 
 Recorded test gaps: no CPU-cost measurement of keyframe sampling under load; no

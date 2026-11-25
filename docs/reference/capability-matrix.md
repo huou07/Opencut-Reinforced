@@ -1,10 +1,10 @@
 # Capability matrix — what OR can actually do today
 
 Last reviewed: 2026-11-25
-Revision audited: `0ee1d6f5`, refreshed after the join-preview round;
+Revision audited: `7cc854b2`, refreshed after the transition-preset side round;
 the mask-placement rows were reviewed again at `9d4b8524` on 2026-11-24
 
-Current tally: **82 EXISTING_GOOD, 14 PARTIAL, 6 MISSING** of 102 rows.
+Current tally: **83 EXISTING_GOOD, 13 PARTIAL, 6 MISSING** of 102 rows.
 
 This page is the honest inventory the production mission asks for. Every row was
 classified from **three** sources, not one: the Rust model and its validation, the
@@ -134,7 +134,7 @@ Classification:
 |---|---|---|---|
 | Template library on Home | EXISTING_GOOD | `templates` spec | starter projects |
 | Companion tools (ffmpeg, node, lottie, gltf) | EXISTING_GOOD | `external-tools` spec | install/launch/provenance |
-| Transition presets saved by a user | **PARTIAL** | `or_core::TransitionPreset` / `TransitionPresetStore`, `or effects transitions list\|get\|save\|delete`, the inspector's saved-transition chips with "Save in as…" / "Save out as…". A preset keeps the engine's wire kind and an EXACT rational length (`1/3` stays `1/3`), never a float, because the preview and the encoder round a decimal differently and a preset that applies a length other than the one it was saved with is worse than none. An unknown kind is refused on write and dropped from the listing rather than defaulted to a dissolve, so a menu entry that would fail when chosen is never offered. Six core lanes, one CLI lane, two bridge lanes and two widget lanes; **no curve is stored** (a transition's shape is its kind), and applying a preset targets the incoming cut only — naming the outgoing side is a save, not an apply |
+| Transition presets saved by a user | **EXISTING_GOOD** | `or_core::TransitionPreset` / `TransitionPresetStore` / `TransitionSide`, `or effects transitions list\|get\|save\|delete`, the inspector's saved-transition chips with "Save in as…" / "Save out as…", each chip labelled `in` or `out`. A preset keeps the engine's wire kind, an EXACT rational length (`1/3` stays `1/3`), the easing it was captured with, and the CUT it was captured from — never a float, because the preview and the encoder round a decimal differently and a preset that applies a length other than the one it was saved with is worse than none. Applying one writes the edge it belongs to: an outgoing preset writes `transition_out`, so the join somebody saved comes back on the same side of the clip. A file written before the side existed reads as the incoming cut, which is what every build before this one applied it to, and it writes no `side` key, so a new file with an incoming preset stays readable by the build before it. An unknown kind is refused on write and dropped from the listing rather than defaulted to a dissolve, so a menu entry that would fail when chosen is never offered. Nine core lanes, one CLI lane (both edges), three bridge lanes and three widget lanes; **what this is not**: a preset stores a transition, not a pair of them — a two-sided preset would apply both cuts from one chip and there is no such control |
 | Creative asset library (SFX, LUTs, overlays, models) | PARTIAL | same catalogue | Nine entries now: seven SoundEffects WITH bytes (a recorded digest and size, checked by the renderer that produces them), two Templates that are recipes, and the Animation kind retired from the claim because no entry carries one. LUT and Model kinds are DECLARED in `AssetKind` with no entries. The in-app browser draws all of it and an entry with a file inserts into the open project. Resolved since: **project linkage** — a media item carries `asset_id`, the build resolves the credit, and `or assets credits --project` answers from the file (`AC16`). Still missing: a download path and user-supplied libraries |
 | Plugin system (OpenFX/LV2/CLAP/VST3) | **MISSING** | — | |
 | Asset provenance + licence metadata | PARTIAL | media provenance exists | not enforced for presets/assets |

@@ -11485,8 +11485,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TransitionPresetView dco_decode_transition_preset_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return TransitionPresetView(
       name: dco_decode_String(arr[0]),
       slug: dco_decode_String(arr[1]),
@@ -11497,6 +11497,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       easing: dco_decode_u_8(arr[6]),
       easingLabel: dco_decode_String(arr[7]),
       summary: dco_decode_String(arr[8]),
+      side: dco_decode_String(arr[9]),
+      sideLabel: dco_decode_String(arr[10]),
     );
   }
 
@@ -15304,6 +15306,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_easing = sse_decode_u_8(deserializer);
     var var_easingLabel = sse_decode_String(deserializer);
     var var_summary = sse_decode_String(deserializer);
+    var var_side = sse_decode_String(deserializer);
+    var var_sideLabel = sse_decode_String(deserializer);
     return TransitionPresetView(
       name: var_name,
       slug: var_slug,
@@ -15314,6 +15318,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       easing: var_easing,
       easingLabel: var_easingLabel,
       summary: var_summary,
+      side: var_side,
+      sideLabel: var_sideLabel,
     );
   }
 
@@ -18280,6 +18286,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_8(self.easing, serializer);
     sse_encode_String(self.easingLabel, serializer);
     sse_encode_String(self.summary, serializer);
+    sse_encode_String(self.side, serializer);
+    sse_encode_String(self.sideLabel, serializer);
   }
 
   @protected

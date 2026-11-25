@@ -477,6 +477,16 @@ class TransitionPresetView {
   /// One line naming the transition, its length and its curve.
   final String summary;
 
+  /// Which cut this preset belongs to, as the engine's wire name.
+  ///
+  /// A preset is a transition ON AN EDGE: the same kind and length read
+  /// differently arriving and leaving, and applying an outgoing preset to the
+  /// incoming cut is a different join from the one that was saved.
+  final String side;
+
+  /// The side's word, for a list that has no chip to draw.
+  final String sideLabel;
+
   const TransitionPresetView({
     required this.name,
     required this.slug,
@@ -487,6 +497,8 @@ class TransitionPresetView {
     required this.easing,
     required this.easingLabel,
     required this.summary,
+    required this.side,
+    required this.sideLabel,
   });
 
   @override
@@ -499,7 +511,9 @@ class TransitionPresetView {
       durationDenominator.hashCode ^
       easing.hashCode ^
       easingLabel.hashCode ^
-      summary.hashCode;
+      summary.hashCode ^
+      side.hashCode ^
+      sideLabel.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -514,7 +528,9 @@ class TransitionPresetView {
           durationDenominator == other.durationDenominator &&
           easing == other.easing &&
           easingLabel == other.easingLabel &&
-          summary == other.summary;
+          summary == other.summary &&
+          side == other.side &&
+          sideLabel == other.sideLabel;
 }
 
 /// A transition a caller can ask the host to write onto a clip.

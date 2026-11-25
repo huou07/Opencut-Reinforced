@@ -241,6 +241,34 @@ export never draws.
 transitions are a per-layer visibility pass with no second input to blend, so the
 join is drawn on the incoming picture alone.
 
+### A saved cut comes back on the cut it was saved from
+
+A clip has two joins: one on its way in and one on its way out. They are
+different moments on different edges, so they are different transitions — a cue
+that reads as a settle arriving reads as a cut leaving. "Save in as…" and
+"Save out as…" captured the right one from the clip, and then the store had
+nowhere to keep the side, so every preset came back applied to the incoming cut.
+A person who saved "a whip pan out" got a whip pan in.
+
+A preset now records its side, in the engine's own words — `in` and `out`, the
+same words `--which` takes and the same ones the settings fields use, rather than
+a second vocabulary for one fact. Applying a preset writes the fields of the edge
+it belongs to: an outgoing preset writes `transition_out` with its own length and
+its own curve, and leaves the incoming cut alone. Each chip carries its side, so
+two presets that are the same join saved for opposite edges are told apart before
+anything is applied.
+
+**The old files.** A preset file written before the side existed has no `side`
+key, and it reads as the INCOMING cut — not as a guess, but because the incoming
+cut is what every build before this one applied those files to, so the reading
+keeps the behaviour they were saved under. An incoming preset still writes no
+`side` key, so a new file stays readable by the build before it; an outgoing one
+writes `"side": "out"`, and an older build drops it (its parser denies unknown
+fields) rather than applying it to the wrong edge.
+
+**Not claimed:** a preset that holds BOTH edges. One chip applies one cut; a
+two-sided preset would need a control that writes both, and there is none.
+
 ## Agent surface
 
 `or timeline set-clip-visual|set-clip-audio|set-clip-playback|add-keyframe|clear-animation|follow-motion|steady-shot` writes these

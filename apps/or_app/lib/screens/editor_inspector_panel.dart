@@ -465,11 +465,16 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     if (result.ok) await _loadTransitionPresets();
   }
 
-  /// Applies a saved transition by writing its kind AND its own length.
+  /// Applies a saved transition to the cut it was captured from.
   ///
   /// The length is the point of saving one: a preset that wrote only a kind
   /// would come back half a second long whatever it was saved at, and half a
   /// second is a different cut.
+  ///
+  /// So is the edge. A clip's two joins are different cuts, and a preset
+  /// captured from the outgoing one used to be written onto the incoming one,
+  /// because the store took the side and then had nowhere to keep it. The
+  /// fields written below therefore follow the preset rather than the form.
   void _applySavedTransition(ProjectTransitionPreset preset) {
     final kind = ProjectTimelineTransition.values.firstWhere(
       (transition) => transition.wireName == preset.kind,
@@ -482,17 +487,24 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       );
       return;
     }
-    _setFieldText('transition_in_kind', '${kind.code}');
+    final outgoing = preset.side == ProjectTransitionSide.outgoing;
+    final side = outgoing ? 'transition_out' : 'transition_in';
+    _setFieldText('${side}_kind', '${kind.code}');
     _setFieldText(
-      'transition_in_duration',
+      '${side}_duration',
       '${preset.duration.numerator}/${preset.duration.denominator}',
     );
     setState(() {
       // The curve comes back with the kind and the length: a preset that
       // reproduced two of the three things it saved would apply a join nobody
       // tuned.
-      _transitionInEasing = preset.easing;
-      _updateTransitionIn = true;
+      if (outgoing) {
+        _transitionOutEasing = preset.easing;
+        _updateTransitionOut = true;
+      } else {
+        _transitionInEasing = preset.easing;
+        _updateTransitionIn = true;
+      }
       _transitionPresetError = null;
     });
   }
@@ -714,12 +726,32 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                 children: [
                   ActionChip(
                     key: ValueKey('transition-saved-${preset.slug}'),
-                    label: Text(
-                      preset.name,
-                      style: const TextStyle(
-                        color: OrColors.textSecondary,
-                        fontSize: OrType.tinySize,
-                      ),
+                    // The edge is on the chip, not only in the tooltip: two
+                    // presets can be the same join saved for each side of a
+                    // clip, and applying one to the wrong edge is the whole
+                    // defect this label exists to prevent.
+                    label: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          preset.name,
+                          style: const TextStyle(
+                            color: OrColors.textSecondary,
+                            fontSize: OrType.tinySize,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          preset.side == ProjectTransitionSide.outgoing
+                              ? 'out'
+                              : 'in',
+                          key: ValueKey('transition-saved-side-${preset.slug}'),
+                          style: const TextStyle(
+                            color: OrColors.textMuted,
+                            fontSize: OrType.tinySize,
+                          ),
+                        ),
+                      ],
                     ),
                     tooltip: preset.summary,
                     visualDensity: VisualDensity.compact,
