@@ -24,6 +24,7 @@ class CompositionPanel extends StatelessWidget {
     this.onRefresh,
     this.onSelect,
     this.onLoadDependencies,
+    this.onRender,
   });
 
   final List<ProjectComposition> compositions;
@@ -45,6 +46,14 @@ class CompositionPanel extends StatelessWidget {
   /// link to draw the list would stat the whole folder on each refresh.
   final Future<List<ProjectCompositionDependency>> Function(String id)?
   onLoadDependencies;
+
+  /// Asks the engine to render one link again, and answers what came of it.
+  ///
+  /// Absent rather than inert without a session, the same rule Refresh follows. It is
+  /// only offered on a [ProjectComposition.isStale] row: a render is a job the app runs,
+  /// and running one for a link that needs no render is the failure mode the verb itself
+  /// refuses (`R22`).
+  final Future<ProjectCompositionRefresh> Function(String id)? onRender;
 
   /// Only the rows that need attention, which is what the panel draws.
   List<ProjectComposition> get attention =>
@@ -108,6 +117,9 @@ class CompositionPanel extends StatelessWidget {
                   onLoadDependencies: onLoadDependencies == null
                       ? null
                       : () => onLoadDependencies!(row.id),
+                  onRender: onRender == null || !row.isStale
+                      ? null
+                      : () => onRender!(row.id),
                 ),
             ],
           ),
@@ -123,10 +135,14 @@ class _CompositionRow extends StatefulWidget {
     required this.composition,
     this.onSelect,
     this.onLoadDependencies,
+    this.onRender,
   });
 
   final ProjectComposition composition;
   final VoidCallback? onSelect;
+
+  /// Renders this link again. Present only on a stale row.
+  final Future<ProjectCompositionRefresh> Function()? onRender;
 
   /// Reads the files this render read, on the first expand.
   final Future<List<ProjectCompositionDependency>> Function()?
@@ -141,6 +157,31 @@ class _CompositionRowState extends State<_CompositionRow> {
   /// different thing from "asked and there are none".
   List<ProjectCompositionDependency>? _dependencies;
   bool _loading = false;
+
+  /// True while a render is running, so the button cannot be pressed twice and the row
+  /// says what is happening instead of looking inert.
+  bool _rendering = false;
+
+  /// Starts the render.
+  ///
+  /// The "once" guarantee is the BUTTON's: `_rendering` disables it, so there is no path
+  /// to a second call while the first is running. A guard here as well would be a second
+  /// mechanism for one rule, and a sabotage that removed it stayed green — which is what
+  /// a redundant guard looks like from a lane. Removed rather than left looking load
+  /// bearing.
+  Future<void> _render() async {
+    final render = widget.onRender;
+    if (render == null) return;
+    setState(() => _rendering = true);
+    try {
+      await render();
+    } catch (_) {
+      // A render that failed is not this panel's to report: the engine's own message is
+      // where the reason lives, and the row stays stale, which is the honest state.
+    } finally {
+      if (mounted) setState(() => _rendering = false);
+    }
+  }
 
   Future<void> _expand() async {
     final load = widget.onLoadDependencies;
@@ -225,6 +266,33 @@ class _CompositionRowState extends State<_CompositionRow> {
                 // Only when there is something to list. A render that reads nothing
                 // beside its source has no files to show, and a control that opened an
                 // empty list would teach people it does nothing.
+                // Only on a stale row, and only when a session can render: an inert
+                // control teaches people the button does not work.
+                if (widget.onRender != null)
+                  IconButton(
+                    key: ValueKey('composition-render-${composition.id}'),
+                    tooltip: 'Render this again from its source',
+                    onPressed: _rendering ? null : _render,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 24,
+                      height: 24,
+                    ),
+                    icon: _rendering
+                        ? const SizedBox(
+                            width: 10,
+                            height: 10,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.5,
+                              color: OrColors.warning,
+                            ),
+                          )
+                        : Icon(
+                            Icons.play_circle_outline,
+                            size: 12,
+                            color: OrColors.warning,
+                          ),
+                  ),
                 if (composition.dependencies > 0 &&
                     widget.onLoadDependencies != null)
                   IconButton(
@@ -247,7 +315,7 @@ class _CompositionRowState extends State<_CompositionRow> {
             ),
             const SizedBox(height: 2),
             Text(
-              composition.label,
+              _rendering ? 'Rendering again…' : composition.label,
               key: ValueKey('composition-label-${composition.id}'),
               style: const TextStyle(
                 color: OrColors.textMuted,

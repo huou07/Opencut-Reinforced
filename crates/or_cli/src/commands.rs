@@ -2557,7 +2557,7 @@ fn run_composition_refresh(args: &[OsString], json: bool) -> Result<String, CliE
                 skipped.push(json!({
                     "id": id,
                     "state": status.state.wire_name(),
-                    "detail": refresh_refusal(status.state, &status.detail),
+                    "detail": status.state.refresh_refusal(&status.detail),
                 }));
                 continue;
             }
@@ -2566,7 +2566,7 @@ fn run_composition_refresh(args: &[OsString], json: bool) -> Result<String, CliE
                 format!(
                     "{id} is {}: {}",
                     status.state.wire_name(),
-                    refresh_refusal(status.state, &status.detail)
+                    status.state.refresh_refusal(&status.detail)
                 ),
             ));
         }
@@ -2695,29 +2695,6 @@ fn run_composition_refresh(args: &[OsString], json: bool) -> Result<String, CliE
     Ok(answer)
 }
 
-/// What to do about a link that is not a stale render.
-///
-/// Three states, three different actions, and the sentence says which: telling a person
-/// only that a refresh was refused leaves them to guess whether to re-render, restore a
-/// file or bring back a clip.
-fn refresh_refusal(state: CompositionState, detail: &str) -> String {
-    match state {
-        CompositionState::Current => {
-            "its source has not moved, so a render would write the same file again".to_owned()
-        }
-        CompositionState::Missing => {
-            let cause = if detail.is_empty() {
-                "the source cannot be read".to_owned()
-            } else {
-                detail.to_owned()
-            };
-            format!("{cause} — restore the file, then refresh")
-        }
-        CompositionState::Detached => format!("{detail} — bring the clip back first"),
-        CompositionState::Stale => "it has moved on".to_owned(),
-    }
-}
-
 /// Every media id the project holds.
 ///
 /// `None` when the project cannot be read, which is a different answer from "it holds
@@ -2782,30 +2759,16 @@ fn composition_dependencies(
     let Ok(scene) = or_motion::parse_motion_scene(bytes) else {
         return Vec::new();
     };
-    let base = source.parent().unwrap_or_else(|| Path::new("."));
-    scene
+    let paths: Vec<String> = scene
         .assets
         .iter()
-        .filter_map(|asset| {
-            // A path that leaves the scene's folder is one the renderer refuses, so it
-            // is not a dependency: recording it would make the row stale forever over a
-            // file no render ever read.
-            if asset.path.is_empty()
-                || asset.path.starts_with('/')
-                || asset.path.starts_with('\\')
-                || asset.path.contains("://")
-                || asset.path.split(['/', '\\']).any(|part| part == "..")
-            {
-                return None;
-            }
-            let bytes = std::fs::read(base.join(&asset.path)).ok()?;
-            Some(CompositionDependency::new(
-                asset.path.clone(),
-                CompositionDependency::digest_of(&bytes),
-            ))
-        })
-        .take(CompositionDependency::MAX_DEPENDENCIES)
-        .collect()
+        .map(|asset| asset.path.clone())
+        .collect();
+    // The rule that decides which of those paths counts lives in the ledger, next to the
+    // state it protects, because the refresh verb re-records through the same function:
+    // two implementations of "which file is a dependency" is how a refresh starts
+    // watching a file the record refused.
+    CompositionDependency::read_beside(source, &paths)
 }
 
 /// The render parameters a project asks for, so a link records what a render used.

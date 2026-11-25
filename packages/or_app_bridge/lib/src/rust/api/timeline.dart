@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `buses_now`, `room_updated`, `track_state_now`, `usable_bus_name`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`
 
 /// One file a render reads beside its own source.
 class ProjectCompositionDependencyView {
@@ -47,6 +47,62 @@ class ProjectCompositionDependencyView {
           digest == other.digest &&
           changed == other.changed &&
           missing == other.missing;
+}
+
+/// What one request to re-render a link answered.
+///
+/// `rendered` false is not a failure: a link that needs no render is a normal answer to
+/// a normal question, and `refusal` says which of the four states asked for something
+/// else. A render that was asked for and did not finish IS a failure, and arrives as an
+/// error with the engine's own code — the two must not be the same value, or a caller
+/// cannot tell "nothing to do" from "it tried and broke".
+class ProjectCompositionRefreshView {
+  final String id;
+  final bool rendered;
+
+  /// Why nothing was rendered, empty when something was.
+  final String refusal;
+
+  /// The link's state AFTER the call: `current` once a render was recorded.
+  final String state;
+
+  /// The file the render wrote, empty when nothing was rendered.
+  final String output;
+  final BigInt frameCount;
+  final BigInt bytesWritten;
+
+  const ProjectCompositionRefreshView({
+    required this.id,
+    required this.rendered,
+    required this.refusal,
+    required this.state,
+    required this.output,
+    required this.frameCount,
+    required this.bytesWritten,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      rendered.hashCode ^
+      refusal.hashCode ^
+      state.hashCode ^
+      output.hashCode ^
+      frameCount.hashCode ^
+      bytesWritten.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectCompositionRefreshView &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          rendered == other.rendered &&
+          refusal == other.refusal &&
+          state == other.state &&
+          output == other.output &&
+          frameCount == other.frameCount &&
+          bytesWritten == other.bytesWritten;
 }
 
 /// The composition links beside one project, with what each source says now.

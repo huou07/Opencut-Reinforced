@@ -994,6 +994,22 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     return gateway.compositionDependencies(session, id);
   }
 
+  /// Renders one link again and re-reads the list.
+  ///
+  /// The list is re-read because the answer to "did it work" is the LEDGER's, not this
+  /// function's: a render can succeed and the source move on again in the same second,
+  /// and a row drawn as `current` from an assumption would be a claim nobody checked.
+  Future<ProjectCompositionRefresh> _renderComposition(String id) async {
+    final gateway = widget.projectGateway;
+    final session = widget.projectSession;
+    if (gateway == null || session == null) {
+      return ProjectCompositionRefresh(id: id, rendered: false);
+    }
+    final answer = await gateway.refreshComposition(session, id);
+    await _loadCompositions();
+    return answer;
+  }
+
   /// Opens the clip a render went into.
   ///
   /// The link names a MEDIA ITEM, not a clip, because a clip can be deleted and
@@ -1553,6 +1569,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   // worse answer than a row that says it cannot.
                   onOpenCompositionClip: _openCompositionClip,
                   onLoadCompositionDependencies: _loadCompositionDependencies,
+                  onRenderComposition: _renderComposition,
                   masterGainMillidecibels: _masterGain,
                   masterCeilingMillidecibels: _masterCeiling,
                   loudnessCorrection: _loudnessCorrection,
@@ -2387,6 +2404,7 @@ class _EditorToolPanel extends StatelessWidget {
     this.onReloadCompositions,
     this.onOpenCompositionClip,
     this.onLoadCompositionDependencies,
+    this.onRenderComposition,
     this.masterGainMillidecibels,
     this.masterCeilingMillidecibels,
     this.loudnessCorrection,
@@ -2410,6 +2428,12 @@ class _EditorToolPanel extends StatelessWidget {
   /// control that teaches people not to trust the ones beside it.
   final Future<List<ProjectCompositionDependency>> Function(String id)?
   onLoadCompositionDependencies;
+
+  /// Renders one link again, on request.
+  ///
+  /// Absent rather than inert without a session, the same rule the files button follows.
+  final Future<ProjectCompositionRefresh> Function(String id)?
+  onRenderComposition;
 
   /// Forgets every track's held level; null when there is no session.
   final Future<void> Function()? onResetMeterHolds;
@@ -2642,6 +2666,7 @@ class _EditorToolPanel extends StatelessWidget {
                           : () => onReloadCompositions!(),
                       onSelect: onOpenCompositionClip,
                       onLoadDependencies: onLoadCompositionDependencies,
+                      onRender: onRenderComposition,
                     ),
                     MeterPanel(
                       levels: previewState?.trackLevels ?? const [],

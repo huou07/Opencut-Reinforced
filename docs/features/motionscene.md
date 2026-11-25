@@ -272,10 +272,35 @@ Two details decide whether the verb is usable:
 A failed render leaves the ledger untouched: a recorded digest after a write that
 did not happen would report a file current that was never written.
 
-**Not claimed:** the verb is not yet a button on the row — a render is a job with
-progress and cancel, and wiring one into a side panel is its own increment. Nothing
-runs a refresh on a timer, and nothing watches the filesystem for the edit that made
-the row stale in the first place.
+### The same verb, where the row is
+
+A stale row draws a play button. It drives the same materialiser the verb does, and
+the two share every rule that decides what a render means: which state refuses,
+which paths are resolved and how, and which files beside the source count. They do
+not share the transport — the verb asks an attached app over `or_ipc`, the button
+calls the engine in process — so the rules live in `or_core` and each side carries
+its own request. A rule copied into the button instead would be the second
+implementation this arrangement exists to avoid.
+
+The button is drawn only on a **stale** row, and only when a session exists:
+
+- a `current` row needs no render, and pressing a button that writes the same bytes
+  again teaches people the button does not work;
+- a `missing` row needs its file found and a `detached` row needs its clip back —
+  neither is a render, and a render in either case fails or lands nowhere;
+- absent rather than inert without a session, the rule Refresh already follows.
+
+While a render runs the row says "Rendering again…" and the button is disabled, which
+is the whole once-only guarantee: a second tap would queue a second job for the same
+file. When it finishes the list is **re-read**, because whether the row settled is the
+LEDGER's answer and not the button's — a render can succeed and the source move on
+again in the same second. A render that failed leaves the row saying what it said; the
+engine's own message is where the reason lives.
+
+**Not claimed:** the button has no progress bar or cancel — a long render is one
+spinner and one disabled control, and the job surface that would carry a percentage
+is the export path's, not this one. Nothing runs a refresh on a timer, and nothing
+watches the filesystem for the edit that made the row stale.
 
 ## Bounds
 

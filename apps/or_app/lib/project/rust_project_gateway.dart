@@ -1474,6 +1474,23 @@ class RustProjectGateway implements ProjectGateway {
   }
 
   @override
+  Future<ProjectCompositionRefresh> refreshComposition(
+    ProjectSessionHandle session,
+    String id,
+  ) async {
+    final view = await _host(session).refreshComposition(id: id);
+    return ProjectCompositionRefresh(
+      id: view.id,
+      rendered: view.rendered,
+      refusal: view.refusal,
+      state: view.state,
+      output: view.output,
+      frameCount: view.frameCount.toInt(),
+      bytesWritten: view.bytesWritten.toInt(),
+    );
+  }
+
+  @override
   Future<ProjectBusResult> updateTimelineBusRoom(
     ProjectSessionHandle session,
     ProjectReadModel current, {

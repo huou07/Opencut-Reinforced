@@ -1386,6 +1386,27 @@ pub struct ProjectCompositionDependencyView {
     pub missing: bool,
 }
 
+/// What one request to re-render a link answered.
+///
+/// `rendered` false is not a failure: a link that needs no render is a normal answer to
+/// a normal question, and `refusal` says which of the four states asked for something
+/// else. A render that was asked for and did not finish IS a failure, and arrives as an
+/// error with the engine's own code — the two must not be the same value, or a caller
+/// cannot tell "nothing to do" from "it tried and broke".
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectCompositionRefreshView {
+    pub id: String,
+    pub rendered: bool,
+    /// Why nothing was rendered, empty when something was.
+    pub refusal: String,
+    /// The link's state AFTER the call: `current` once a render was recorded.
+    pub state: String,
+    /// The file the render wrote, empty when nothing was rendered.
+    pub output: String,
+    pub frame_count: u64,
+    pub bytes_written: u64,
+}
+
 #[cfg(test)]
 mod bus_room_tests {
     use super::room_updated;

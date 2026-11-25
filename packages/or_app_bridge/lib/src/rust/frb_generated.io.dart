@@ -650,6 +650,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_project_composition_dependency_view(dynamic raw);
 
   @protected
+  ProjectCompositionRefreshView dco_decode_project_composition_refresh_view(
+    dynamic raw,
+  );
+
+  @protected
   ProjectCompositionView dco_decode_project_composition_view(dynamic raw);
 
   @protected
@@ -1658,6 +1663,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   ProjectCompositionDependencyView
   sse_decode_project_composition_dependency_view(SseDeserializer deserializer);
+
+  @protected
+  ProjectCompositionRefreshView sse_decode_project_composition_refresh_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ProjectCompositionView sse_decode_project_composition_view(
@@ -2907,6 +2917,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_composition_dependency_view(
     ProjectCompositionDependencyView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_composition_refresh_view(
+    ProjectCompositionRefreshView self,
     SseSerializer serializer,
   );
 

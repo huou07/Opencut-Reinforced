@@ -115,6 +115,28 @@ impl CompositionDependency {
         &self.digest
     }
 
+    /// The dependencies a source names, read beside it, refusing what the renderer refuses.
+    ///
+    /// Kept next to the rule rather than at each call site, because the CLI records a
+    /// link and the refresh re-records it: two implementations of "which file counts"
+    /// is how a refresh starts watching a file the record refused.
+    ///
+    /// A file that cannot be read is LEFT OUT rather than recorded with a digest of
+    /// nothing: a missing dependency is not an input, and a link that recorded one would
+    /// report the row missing over a scene the renderer would refuse for the same reason.
+    pub fn read_beside(source: &std::path::Path, paths: &[String]) -> Vec<Self> {
+        let base = source.parent().unwrap_or_else(|| std::path::Path::new("."));
+        paths
+            .iter()
+            .filter(|path| Self::is_watchable(path))
+            .filter_map(|path| {
+                let bytes = std::fs::read(base.join(path)).ok()?;
+                Some(Self::new(path.clone(), Self::digest_of(&bytes)))
+            })
+            .take(Self::MAX_DEPENDENCIES)
+            .collect()
+    }
+
     /// A digest of one dependency file's bytes.
     ///
     /// The same FNV-1a the source digest uses, without the render parameters: a file
@@ -128,6 +150,29 @@ impl CompositionDependency {
             hash = hash.wrapping_mul(PRIME);
         }
         format!("{hash:016x}")
+    }
+
+    /// Whether a scene may name this path as an asset at all.
+    ///
+    /// The rule the render path applies, in the one place a reader can find it: a path the
+    /// renderer refuses is not a dependency, because no render ever read it and watching
+    /// it would make a row stale forever over a file nothing depends on.
+    ///
+    /// Absolute, rooted, a URL, or one that climbs out with `..`. The leading-backslash
+    /// case is refused on EVERY host rather than only on the one whose path rules make it
+    /// rooted: a ledger is portable, and a scene authored on Windows must not become
+    /// watchable merely because it was opened on Linux, where the same string is an
+    /// ordinary file name that the renderer then fails to find.
+    pub fn is_watchable(path: &str) -> bool {
+        let relative = std::path::Path::new(path);
+        !path.is_empty()
+            && !relative.is_absolute()
+            && !relative.has_root()
+            && !path.starts_with('\\')
+            && !path.contains("://")
+            && !relative
+                .components()
+                .any(|component| matches!(component, std::path::Component::ParentDir))
     }
 
     pub fn is_valid(&self) -> bool {
@@ -409,6 +454,31 @@ impl CompositionState {
             Self::Stale => "stale",
             Self::Missing => "missing",
             Self::Detached => "detached",
+        }
+    }
+
+    /// What to DO about a state that is not a stale render.
+    ///
+    /// The sentence lives next to the state because two surfaces ask it — the CLI's
+    /// refresh verb and the window's re-render button — and a refusal that reads one way
+    /// in a terminal and another in the panel is two answers to one question. It is
+    /// phrased as the action, not as the state, because "stale" is already on the row and
+    /// repeating it explains nothing.
+    pub fn refresh_refusal(self, detail: &str) -> String {
+        match self {
+            Self::Current => {
+                "its source has not moved, so a render would write the same file again".to_owned()
+            }
+            Self::Missing => {
+                let cause = if detail.is_empty() {
+                    "the source cannot be read".to_owned()
+                } else {
+                    detail.to_owned()
+                };
+                format!("{cause} — restore the file, then refresh")
+            }
+            Self::Detached => format!("{detail} — bring the clip back first"),
+            Self::Stale => "it has moved on".to_owned(),
         }
     }
 
@@ -1248,6 +1318,65 @@ mod tests {
         assert!(
             !resolved.exists(),
             "and it must name a path that cannot exist, not one a read would succeed on"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Which paths a source is watched through, and which the renderer refuses.
+    ///
+    /// The rule lives in one function so the record verb and the refresh verb cannot
+    /// disagree about it: a refresh that watched a file the record refused would make a
+    /// row stale forever, and a refresh that refused one the record watched would leave a
+    /// row current about a picture that had changed.
+    #[test]
+    fn a_dependency_is_only_what_the_renderer_would_read() {
+        assert!(CompositionDependency::is_watchable("images/logo.png"));
+        assert!(CompositionDependency::is_watchable("logo.png"));
+        assert!(!CompositionDependency::is_watchable(""));
+        assert!(!CompositionDependency::is_watchable("/etc/passwd"));
+        assert!(!CompositionDependency::is_watchable("../secret.png"));
+        assert!(!CompositionDependency::is_watchable(
+            "images/../../secret.png"
+        ));
+        assert!(!CompositionDependency::is_watchable(
+            "https://example.com/a.png"
+        ));
+        assert!(
+            !CompositionDependency::is_watchable(r"\\host\share\a.png"),
+            "a rooted path is not absolute on Windows, and the renderer refuses it there"
+        );
+    }
+
+    /// Reading a dependency list keeps the order, refuses what the renderer refuses, and
+    /// skips a file that is not there.
+    #[test]
+    fn a_dependency_list_is_read_beside_its_source() {
+        let root = scratch("read-beside");
+        std::fs::create_dir_all(root.join("images")).expect("images");
+        std::fs::write(root.join("images/logo.png"), b"one").expect("logo");
+        std::fs::write(root.join("images/icon.png"), b"two").expect("icon");
+        let source = root.join("scene.json");
+        std::fs::write(&source, b"{}").expect("scene");
+        let read = CompositionDependency::read_beside(
+            &source,
+            &[
+                "images/logo.png".to_owned(),
+                "../secret.png".to_owned(),
+                "images/missing.png".to_owned(),
+                "images/icon.png".to_owned(),
+            ],
+        );
+        assert_eq!(
+            read.iter()
+                .map(CompositionDependency::path)
+                .collect::<Vec<_>>(),
+            vec!["images/logo.png", "images/icon.png"],
+            "a refusal and an absent file are both left out, and the rest keep their order"
+        );
+        assert_eq!(
+            read[0].digest(),
+            CompositionDependency::digest_of(b"one"),
+            "the digest is of the bytes that were read"
         );
         let _ = std::fs::remove_dir_all(&root);
     }

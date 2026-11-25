@@ -3,28 +3,31 @@ use std::path::PathBuf;
 use super::media_artifact_config::create_media_artifact_service;
 #[cfg(target_os = "android")]
 use crate::android_media_io::capability_for;
-use crate::api::timeline::{ProjectCompositionDependencyView, ProjectCompositionView};
+use crate::api::timeline::{
+    ProjectCompositionDependencyView, ProjectCompositionRefreshView, ProjectCompositionView,
+};
 use crate::frb_generated::StreamSink;
 use crate::preview::PreviewRuntime;
 use crate::transcription::TranscriptionService;
 use flutter_rust_bridge::frb;
 use or_core::{
     ApplicationRequest, ApplicationResponse, AudioSettings, CacheArtifactKind, CaptionFileFormat,
-    ClipContent, ClipId, ClipSettings, CommandEnvelope, CompressorSettings, EchoSettings,
-    EffectReference, EqSettings, ExportRequest, ExportResponse, FontIdentity, ImportedCaption,
-    JobId, JobSnapshot, JobState, KeyframeTrack, MediaArtifactEvent, MediaArtifactEventState,
-    MediaArtifactRequest, MediaArtifactRequestState, MediaArtifactService, MediaId, MediaItem,
-    MediaStreamMetadata, OperationError, OperationErrorCode, ProjectFileSession, ProjectId,
-    ProjectInstanceId, ProjectRecoveryError, ProjectRevision, ProjectSession, QueryEnvelope,
-    QueryResult, RationalRate, RationalTime, RecoveryApplyOutcome, RecoveryConflictReason,
-    RecoveryInspection, TextAlignment, TextColor, TextFormatting, TextWeight, TimelineClipPageV2,
-    TimelineClipState, TimelineMarkerPage, TimelineMarkerState, TimelineSnapMovingAnchor,
-    TimelineSnapOperation, TimelineSnapResult, TimelineSnapTargetKind, TimelineTrackSummaryV2,
-    TrackId, TrackKind, TranscriptionFailure, TranscriptionJobView, TranscriptionProposalView,
-    TranscriptionRequest, TranscriptionResponse, TranscriptionSegmentView, TransitionEasing,
-    TransitionKind, TransitionReference, VisualSettings, apply_project_recovery,
-    discard_project_recovery, encode_caption_file, inspect_project_recovery, parse_caption_file,
-    prepare_media_import, prepare_media_import_with_probe,
+    ClipContent, ClipId, ClipSettings, CommandEnvelope, CompositionSourceKind, CompositionState,
+    CompressorSettings, EchoSettings, EffectReference, EqSettings, ExportRequest, ExportResponse,
+    FontIdentity, ImportedCaption, JobId, JobSnapshot, JobState, KeyframeTrack, MediaArtifactEvent,
+    MediaArtifactEventState, MediaArtifactRequest, MediaArtifactRequestState, MediaArtifactService,
+    MediaId, MediaItem, MediaStreamMetadata, OperationError, OperationErrorCode,
+    ProjectFileSession, ProjectId, ProjectInstanceId, ProjectRecoveryError, ProjectRevision,
+    ProjectSession, QueryEnvelope, QueryResult, RationalRate, RationalTime, RecoveryApplyOutcome,
+    RecoveryConflictReason, RecoveryInspection, TextAlignment, TextColor, TextFormatting,
+    TextWeight, TimelineClipPageV2, TimelineClipState, TimelineMarkerPage, TimelineMarkerState,
+    TimelineSnapMovingAnchor, TimelineSnapOperation, TimelineSnapResult, TimelineSnapTargetKind,
+    TimelineTrackSummaryV2, TrackId, TrackKind, TranscriptionFailure, TranscriptionJobView,
+    TranscriptionProposalView, TranscriptionRequest, TranscriptionResponse,
+    TranscriptionSegmentView, TransitionEasing, TransitionKind, TransitionReference,
+    VisualSettings, apply_project_recovery, discard_project_recovery, encode_caption_file,
+    inspect_project_recovery, parse_caption_file, prepare_media_import,
+    prepare_media_import_with_probe,
 };
 #[cfg(target_os = "android")]
 use or_core::{MediaSourceRef, prepare_media_import_from_probe};
@@ -151,6 +154,154 @@ fn compositions_dependencies(
             missing: missing.iter().any(|path| path == dependency.path()),
         })
         .collect())
+}
+
+/// Re-renders one link, through the same materialiser a first render uses.
+///
+/// The work is the CLI verb's work, in the module the window already reaches rather than
+/// in a second implementation: a button that rendered by a different path would be a
+/// second way to produce a file the ledger describes, and the two would drift. The order
+/// below is the whole correctness of it — render, then re-read the source, then recompute
+/// the digest and the dependencies, then record. A step skipped leaves the row answering
+/// about inputs the file was not rendered from.
+fn compositions_refresh(
+    project_path: &std::path::Path,
+    id: &str,
+    media: Option<&std::collections::HashSet<String>>,
+) -> Result<ProjectCompositionRefreshView, ProjectBridgeError> {
+    let root = project_path
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let mut ledger =
+        or_core::load_ledger(&root.join(or_core::COMPOSITION_LEDGER_FILE)).map_err(|error| {
+            ProjectBridgeError {
+                code: "COMPOSITION_LEDGER_UNREADABLE".to_owned(),
+                message: error.message().to_owned(),
+            }
+        })?;
+    let status = ledger
+        .status_of_in_project(id, root, media)
+        .ok_or_else(|| ProjectBridgeError {
+            code: "COMPOSITION_NOT_FOUND".to_owned(),
+            message: format!("no composition link has the id {id}"),
+        })?;
+    let state = status.state.wire_name().to_owned();
+    if status.state != CompositionState::Stale {
+        return Ok(ProjectCompositionRefreshView {
+            id: id.to_owned(),
+            rendered: false,
+            refusal: status.state.refresh_refusal(&status.detail),
+            state,
+            output: String::new(),
+            frame_count: 0,
+            bytes_written: 0,
+        });
+    }
+    let link = ledger
+        .link(id)
+        .ok_or_else(|| ProjectBridgeError {
+            code: "COMPOSITION_NOT_FOUND".to_owned(),
+            message: format!("no composition link has the id {id}"),
+        })?
+        .clone();
+    let source = link.resolved_source(root);
+    let output = link.resolved_output(root);
+    let render = link.render();
+    let view = match link.source_kind() {
+        CompositionSourceKind::Code => crate::api::motion::materialize_motion_scene_from_code(
+            source.display().to_string(),
+            output.display().to_string(),
+            render.frame_rate_numerator,
+            render.frame_rate_denominator,
+            render.width,
+            render.height,
+            source
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        ),
+        CompositionSourceKind::Scene => crate::api::motion::materialize_motion_scene(
+            source.display().to_string(),
+            output.display().to_string(),
+            render.frame_rate_numerator,
+            render.frame_rate_denominator,
+            render.width,
+            render.height,
+        ),
+    };
+    if !view.succeeded {
+        // The ledger is NOT touched, so the row still says stale and the next attempt
+        // starts from the same place: a digest recorded after a write that did not happen
+        // would claim a file matched a render that never finished.
+        return Err(ProjectBridgeError {
+            code: if view.code.is_empty() {
+                "COMPOSITION_RENDER_FAILED".to_owned()
+            } else {
+                view.code.clone()
+            },
+            message: view.message,
+        });
+    }
+    // Read AFTER the render, so an edit that landed while the encoder was running is
+    // folded into the digest the row then carries.
+    let bytes = std::fs::read(&source).map_err(|error| ProjectBridgeError {
+        code: "COMPOSITION_SOURCE_UNREADABLE".to_owned(),
+        message: format!("the source cannot be read back after the render: {error}"),
+    })?;
+    let dependencies = source_dependencies(&source, link.source_kind(), &bytes);
+    let digest = or_core::CompositionLink::digest_of_inputs(&bytes, render, &dependencies);
+    ledger
+        .record(link.with_digest(digest).with_dependencies(dependencies))
+        .map_err(|error| ProjectBridgeError {
+            code: "COMPOSITION_LEDGER_UNREADABLE".to_owned(),
+            message: error.message().to_owned(),
+        })?;
+    or_core::save_ledger(&root.join(or_core::COMPOSITION_LEDGER_FILE), &ledger).map_err(
+        |error| ProjectBridgeError {
+            code: "COMPOSITION_LEDGER_UNWRITABLE".to_owned(),
+            message: error.to_string(),
+        },
+    )?;
+    Ok(ProjectCompositionRefreshView {
+        id: id.to_owned(),
+        rendered: true,
+        refusal: String::new(),
+        // Recomputed rather than assumed: a source edited between the render and this
+        // line has genuinely moved on again, and saying `current` would be a claim this
+        // function has not checked.
+        state: ledger
+            .status_of_in_project(id, root, media)
+            .map(|status| status.state.wire_name().to_owned())
+            .unwrap_or(state),
+        output: view.output_path,
+        frame_count: view.frame_count,
+        bytes_written: view.bytes_written,
+    })
+}
+
+/// The files a source reads besides itself, read beside it.
+///
+/// Only a SCENE names assets: a code artefact is executed as text and reads nothing, and
+/// reporting its empty list as "nothing to watch" would be true by accident rather than
+/// by design. A scene that does not parse names nothing, which is the same answer the
+/// record path gives.
+fn source_dependencies(
+    source: &std::path::Path,
+    kind: CompositionSourceKind,
+    bytes: &[u8],
+) -> Vec<or_core::CompositionDependency> {
+    if kind != CompositionSourceKind::Scene {
+        return Vec::new();
+    }
+    let Ok(scene) = or_motion::parse_motion_scene(bytes) else {
+        return Vec::new();
+    };
+    let paths: Vec<String> = scene
+        .assets
+        .iter()
+        .map(|asset| asset.path.clone())
+        .collect();
+    or_core::CompositionDependency::read_beside(source, &paths)
 }
 
 pub fn create_project(path: String, name: String) -> Result<ProjectHostHandle, ProjectBridgeError> {
@@ -855,6 +1006,20 @@ impl ProjectHostHandle {
         id: String,
     ) -> Result<Vec<ProjectCompositionDependencyView>, ProjectBridgeError> {
         compositions_dependencies(&self.project_path, &id)
+    }
+
+    /// Re-renders one link, on request.
+    ///
+    /// The media set is read first for the same reason `list_compositions` reads it: a
+    /// render whose clip is gone is DETACHED, and re-rendering it would write a file with
+    /// nowhere to land. Answering instead of rendering is the correct behaviour, not an
+    /// error, so it comes back as `rendered: false` with the reason.
+    pub fn refresh_composition(
+        &self,
+        id: String,
+    ) -> Result<ProjectCompositionRefreshView, ProjectBridgeError> {
+        let media = self.media_ids();
+        compositions_refresh(&self.project_path, &id, Some(&media))
     }
 
     /// Every media id the project holds.
@@ -5427,7 +5592,9 @@ mod clip_link_view_tests {
 
 #[cfg(test)]
 mod composition_view_tests {
-    use super::{compositions_against, compositions_dependencies, compositions_for};
+    use super::{
+        compositions_against, compositions_dependencies, compositions_for, compositions_refresh,
+    };
 
     /// A project folder with a ledger beside it, so the bridge reads the same
     /// arrangement the product produces: `compositions.json` next to `project.orproj`.
@@ -5458,6 +5625,84 @@ mod composition_view_tests {
                 "render":{{"frame_rate_numerator":30,"frame_rate_denominator":1,"width":1920,"height":1080}},
                 "digest":"{digest}"}}]}}"#
         )
+    }
+
+    /// A link that needs no render is ANSWERED, not rendered and not failed.
+    ///
+    /// The distinction is the whole contract of the button: "nothing to do" is a normal
+    /// answer to a normal question, and a caller that received an error for it would show
+    /// a person a failure where nothing was wrong.
+    #[test]
+    fn a_render_that_needs_nothing_is_refused_in_the_rows_own_words() {
+        let digest =
+            or_core::CompositionLink::digest_of(b"original", or_core::CompositionRender::DEFAULT);
+        let (_root, project) =
+            project_with_ledger("refresh-current", "original", &ledger_recording(&digest));
+        let refused = compositions_refresh(&project, "link-1", None).expect("an answer");
+        assert!(!refused.rendered, "a current render must not be rendered");
+        assert_eq!(refused.state, "current");
+        assert!(
+            refused.refusal.contains("has not moved"),
+            "the refusal must say why there is nothing to render, and it reads {:?}",
+            refused.refusal
+        );
+        assert!(refused.output.is_empty(), "and it must name no file");
+    }
+
+    /// A link whose clip left the project asks for the CLIP, not for a render.
+    ///
+    /// The media set is what decides it, and `None` means the caller could not look —
+    /// which must not be read as "the clip is gone". The one case that renders nothing
+    /// for a reason a person can act on is the one asserted here.
+    #[test]
+    fn a_render_whose_clip_left_asks_for_the_clip_rather_than_rendering() {
+        let digest =
+            or_core::CompositionLink::digest_of(b"original", or_core::CompositionRender::DEFAULT);
+        let (_root, project) =
+            project_with_ledger("refresh-detached", "edited", &ledger_recording(&digest));
+        let empty = std::collections::HashSet::new();
+        let refused = compositions_refresh(&project, "link-1", Some(&empty)).expect("an answer");
+        assert!(!refused.rendered, "a detached render must not be rendered");
+        assert_eq!(refused.state, "detached");
+        assert!(
+            refused.refusal.contains("bring the clip back"),
+            "the refusal must point at the clip, and it reads {:?}",
+            refused.refusal
+        );
+    }
+
+    /// A caller that cannot read the project is not told the clip is gone.
+    ///
+    /// Asked of the LIST rather than of the refresh, because the refresh would then go on
+    /// to render — the claim being asserted is about the state, and the state is what the
+    /// list answers. "The clip is gone" and "I could not look" send a person to two
+    /// different places, and a failed read must never produce the first.
+    #[test]
+    fn a_caller_that_cannot_look_is_not_told_the_clip_is_gone() {
+        let digest =
+            or_core::CompositionLink::digest_of(b"original", or_core::CompositionRender::DEFAULT);
+        let (_root, project) = project_with_ledger(
+            "refresh-unknown-media",
+            "edited",
+            &ledger_recording(&digest),
+        );
+        let rows = compositions_against(&project, None).expect("the row");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].state, "stale",
+            "a failed read must not claim a render is detached"
+        );
+    }
+
+    /// An id no link has is an error rather than a silent success.
+    #[test]
+    fn an_unknown_link_cannot_be_refreshed() {
+        let digest =
+            or_core::CompositionLink::digest_of(b"original", or_core::CompositionRender::DEFAULT);
+        let (_root, project) =
+            project_with_ledger("refresh-unknown", "original", &ledger_recording(&digest));
+        let error = compositions_refresh(&project, "link-404", None).expect_err("a refusal");
+        assert_eq!(error.code, "COMPOSITION_NOT_FOUND");
     }
 
     #[test]

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/design/or_colors.dart';
@@ -488,5 +490,122 @@ void main() {
     // whole panel deleted, which is the failure mode this lane exists to catch.
     expect(find.byKey(const ValueKey('composition-link-1')), findsOneWidget);
     expect(find.textContaining('Stale'), findsOneWidget);
+  });
+
+  testWidgets('a stale row offers to render again, and asks once', (
+    tester,
+  ) async {
+    final asked = <String>[];
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [_link(id: 'link-render', state: 'stale')],
+          onRefresh: () {},
+          onRender: (id) async {
+            asked.add(id);
+            return ProjectCompositionRefresh(
+              id: id,
+              rendered: true,
+              state: 'current',
+              frameCount: 30,
+            );
+          },
+        ),
+      ),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('composition-render-link-render')),
+    );
+    await tester.pumpAndSettle();
+    expect(asked, ['link-render']);
+  });
+
+  testWidgets('a row that needs no render does not offer one', (tester) async {
+    // Only a stale link asks for a render: a missing source wants its file found and a
+    // detached render wants its clip back, and a button in either case is one that
+    // either fails or lands nowhere — the failure the verb itself refuses.
+    for (final state in ['current', 'missing', 'detached']) {
+      await tester.pumpWidget(
+        _host(
+          CompositionPanel(
+            compositions: [_link(id: 'link-$state', state: state)],
+            onRefresh: () {},
+            onRender: (id) async =>
+                ProjectCompositionRefresh(id: id, rendered: true),
+          ),
+        ),
+      );
+      expect(
+        find.byKey(ValueKey('composition-render-link-$state')),
+        findsNothing,
+        reason: 'a $state row must not offer a render',
+      );
+    }
+  });
+
+  testWidgets('a render in flight says so and cannot be started twice', (
+    tester,
+  ) async {
+    var calls = 0;
+    final gate = Completer<void>();
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [_link(id: 'link-busy', state: 'stale')],
+          onRefresh: () {},
+          onRender: (id) async {
+            calls += 1;
+            await gate.future;
+            return ProjectCompositionRefresh(id: id, rendered: true);
+          },
+        ),
+      ),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('composition-render-link-busy')),
+    );
+    await tester.pump();
+    // A second tap while the first render is running would queue a second job for the
+    // The button is DISABLED while the first render runs, which is the whole once-only
+    // guarantee: a second tap would otherwise queue a second job for the same file.
+    final button = tester.widget<IconButton>(
+      find.byKey(const ValueKey('composition-render-link-busy')),
+    );
+    expect(
+      button.onPressed,
+      isNull,
+      reason: 'a render in flight must not be able to be started again',
+    );
+    expect(find.text('Rendering again…'), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey('composition-render-link-busy')),
+    );
+    await tester.pump();
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(calls, 1, reason: 'a render must be started once, not once per tap');
+  });
+
+  testWidgets('a render that failed leaves the row saying what it said', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [_link(id: 'link-broken', state: 'stale')],
+          onRefresh: () {},
+          onRender: (id) async => throw StateError('the engine refused'),
+        ),
+      ),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('composition-render-link-broken')),
+    );
+    await tester.pumpAndSettle();
+    // The row is still there and still stale: a failed render is not a state change,
+    // and the engine's own message is where the reason is reported.
+    expect(find.textContaining('Stale'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    expect(find.text('Rendering again…'), findsNothing);
   });
 }

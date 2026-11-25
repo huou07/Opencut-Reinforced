@@ -155,12 +155,55 @@ the accessor's own lane rather than being implied by the state lane.
 - `crates/or_cli/tests/semantic_cli.rs::motion_publish_refreshes_a_render_whose_source_moved`.
 - `crates/or_core/src/composition_link.rs::tests::a_link_hands_out_resolved_paths_and_refuses_the_same_ones`.
 - `docs/specs/features/motionscene/spec.md` — `R22`, `AC15`.
-- `docs/features/motionscene.md` — "Asking a render to happen again".
+- `docs/features/motionscene.md` — "Asking a render to happen again" and "The same
+  verb, where the row is".
+- `crates/or_app_bridge/src/api/project.rs::compositions_refresh` — the button's side of
+  the render. The verb asks an attached app over `or_ipc` and this calls the engine in
+  process, so the two carry their own requests; what they SHARE is every rule that decides
+  what a render means, which is why `CompositionState::refresh_refusal`,
+  `CompositionLink::resolved_source`/`resolved_output` and
+  `CompositionDependency::read_beside` live in `or_core` rather than at either call site.
+- `apps/or_app/lib/screens/composition_panel.dart` — the row's control, its disabled
+  state, and the re-read that makes a row settle.
+
+## The button, and the two things it took to make it honest
+
+The verb was a terminal away from the row that needed it. The button that closed the
+distance is small; getting it right took two decisions and one deletion.
+
+**The control is only on a stale row.** Every other state asks for something a render
+cannot give, and a button drawn anyway is a button that fails. Proven red by offering it
+everywhere: `a missing row must not offer a render`.
+
+**The list is re-read after a render, not assumed.** The panel draws from the ledger, so a
+shell that rendered and did not re-read left a row saying stale about a render that had
+just happened — "looks like it works and never settles", in the panel this time. The first
+version of the lane passed without that re-read because the fake gateway's list was
+constant; making the fake keep the real contract (a recorded render changes what the next
+list says) turned the lane red under the mutant:
+
+```
+Expected: no matching candidates
+  Actual: Found 1 widget with key [<'composition-link-renderable'>]
+a render that was recorded must stop being drawn as needing one
+```
+
+**One guard was deleted rather than kept.** The row's `_render` also refused to start when
+a render was already running — and a sabotage removing that check stayed GREEN, because the
+button's own `_rendering` disable means there is no path to a second call. A second guard
+for one rule reads as load bearing and is not, so it went, and the lane now asserts the
+mechanism that actually holds:
+
+```
+Expected: null
+  Actual: <Closure: () => Future<void> from Function '_render@…'>
+a render in flight must not be able to be started again
+```
 
 ## What is still not claimed
 
-- No button. The verb is not yet a control on the row: a render is a job with
-  progress and a cancel, and wiring one into a side panel is its own increment.
+- No progress or cancel on the button. A long render is one spinner and one disabled
+  control; the job surface that would carry a percentage is the export path's, not this.
 - No timer and no watcher. Nothing refreshes on its own; the edit that made a row
   stale is still discovered when somebody looks.
 - Nothing re-imports. A refresh re-renders the link's own output; replacing the media

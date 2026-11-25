@@ -991,6 +991,59 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a stale render can be rendered again from its row', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway()
+      ..compositions = [
+        ProjectComposition(
+          id: 'link-renderable',
+          mediaId: 'media-1',
+          sourceKind: 'code',
+          source: 'title.rs',
+          output: '/tmp/rendered.wav',
+          state: 'stale',
+        ),
+      ];
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/compose-render.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Render again');
+
+    await tester.tap(find.byKey(const ValueKey('editor-tool-levels')));
+    await tester.pumpAndSettle();
+
+    final button = find.byKey(
+      const ValueKey('composition-render-link-renderable'),
+    );
+    expect(
+      button,
+      findsOneWidget,
+      reason: 'a stale row in the panel a person opens must offer a render',
+    );
+    await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+
+    // The BUTTON is only half of it: the shell has to reach the gateway, and the list
+    // has to be re-read afterwards. A button wired to a callback nobody supplied looks
+    // exactly like a working one until it is pressed.
+    expect(gateway.refreshedLinks, [
+      'link-renderable',
+    ], reason: 'the shell must ask the engine to render the row it drew');
+    // And the row SETTLES: the panel is drawn from the ledger, so a shell that rendered
+    // without re-reading would leave a row saying stale about a render that just
+    // happened — "looks like it works and never settles", in the panel this time.
+    expect(
+      find.byKey(const ValueKey('composition-link-renderable')),
+      findsNothing,
+      reason: 'a render that was recorded must stop being drawn as needing one',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a scene row names the image that moved, not the scene', (
     tester,
   ) async {
@@ -15035,6 +15088,52 @@ class _FakeProjectGateway implements ProjectGateway {
     ProjectSessionHandle handle,
     String id,
   ) async => dependenciesByLink[id] ?? const [];
+
+  /// What a refresh answered, keyed by link id. An id that is absent answers the one
+  /// thing a stale link can say here: that it was rendered and is current now.
+  Map<String, ProjectCompositionRefresh> refreshesByLink = const {};
+
+  /// Every id a refresh was asked about, in order, so a lane can prove the button asked
+  /// once rather than on every rebuild.
+  final List<String> refreshedLinks = [];
+
+  @override
+  Future<ProjectCompositionRefresh> refreshComposition(
+    ProjectSessionHandle handle,
+    String id,
+  ) async {
+    refreshedLinks.add(id);
+    final answer =
+        refreshesByLink[id] ??
+        ProjectCompositionRefresh(
+          id: id,
+          rendered: true,
+          state: 'current',
+          frameCount: 30,
+        );
+    // The fake keeps the contract the real gateway has: a render that was recorded changes
+    // what the NEXT list says. A fake whose list never moved could not tell a shell that
+    // re-reads the ledger from one that assumed the answer.
+    if (answer.rendered) {
+      compositions = [
+        for (final row in compositions)
+          if (row.id == id)
+            ProjectComposition(
+              id: row.id,
+              mediaId: row.mediaId,
+              sourceKind: row.sourceKind,
+              source: row.source,
+              output: row.output,
+              state: answer.state,
+              detail: row.detail,
+              dependencies: row.dependencies,
+            )
+          else
+            row,
+      ];
+    }
+    return answer;
+  }
 
   @override
   Future<ProjectBusResult> updateTimelineBusRoom(

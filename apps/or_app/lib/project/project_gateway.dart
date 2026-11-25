@@ -879,6 +879,41 @@ class ProjectReadModel {
 /// code that made them is not part of what a person sees. This is the row that says
 /// so, and the STATE is computed by the engine rather than cached, because the only
 /// moment the answer matters is the moment somebody edited the source.
+/// What asking one render to happen again came back with.
+///
+/// `rendered` false is an ANSWER, not a failure: a link that needs no render is a normal
+/// answer to a normal question, and [refusal] says which state asked for something else.
+/// A render that was asked for and did not finish arrives as an exception instead, so a
+/// caller can never mistake "nothing to do" for "it tried and broke".
+class ProjectCompositionRefresh {
+  const ProjectCompositionRefresh({
+    required this.id,
+    required this.rendered,
+    this.refusal = '',
+    this.state = '',
+    this.output = '',
+    this.frameCount = 0,
+    this.bytesWritten = 0,
+  });
+
+  final String id;
+  final bool rendered;
+
+  /// Why nothing was rendered, empty when something was.
+  final String refusal;
+
+  /// The link's state after the call.
+  final String state;
+  final String output;
+  final int frameCount;
+  final int bytesWritten;
+
+  /// The one line a row can draw.
+  String get label => rendered
+      ? 'Rendered again ($frameCount frames).'
+      : 'Left alone — $refusal.';
+}
+
 /// One file a render reads beside its own source.
 class ProjectCompositionDependency {
   const ProjectCompositionDependency({
@@ -958,6 +993,12 @@ class ProjectComposition {
   /// different actions and a re-render is the wrong one here: the source is fine, the
   /// render is fine, and there is nothing in the project for a fresh render to go into.
   bool get isDetached => state == 'detached';
+
+  /// Whether a re-render is what this row needs.
+  ///
+  /// Only stale: a missing source asks for the file to be found and a detached render
+  /// asks for its clip, and a render in either case either fails or lands nowhere.
+  bool get isStale => state == 'stale';
 
   /// One line a person reads: what it is and what happened to it.
   ///
@@ -4122,6 +4163,16 @@ abstract interface class ProjectGateway {
   /// there are, and reading every dependency of every row to draw the list would stat
   /// the whole folder each time the panel refreshes.
   Future<List<ProjectCompositionDependency>> compositionDependencies(
+    ProjectSessionHandle session,
+    String id,
+  );
+
+  /// Asks one render to happen again, and says what came of it.
+  ///
+  /// A render that did not finish throws rather than answering: a link that needs no
+  /// render is a normal answer, and a failure is not one, so the two must arrive by
+  /// different routes.
+  Future<ProjectCompositionRefresh> refreshComposition(
     ProjectSessionHandle session,
     String id,
   );
