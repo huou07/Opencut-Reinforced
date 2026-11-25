@@ -22,6 +22,12 @@ pub use preview::host_handlers;
 pub use api::asset_library::{
     AssetBytesView, render_asset_bytes, search_asset_library as search_asset_catalogue,
 };
+/// The person's own asset library, exported flat for the same reason.
+pub use api::user_asset::{
+    UserAssetLicenceInput, UserAssetResult, UserAssetView, add_user_asset, add_user_asset_bytes,
+    delete_user_asset, user_asset_bytes, user_asset_credits, user_asset_entry, user_asset_library,
+    user_asset_library_root,
+};
 
 mod transcription;
 mod viewer_texture;

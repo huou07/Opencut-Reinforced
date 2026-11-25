@@ -81,6 +81,7 @@ pub mod project_preview;
 pub mod project_tracking;
 mod project_transcription;
 pub mod timeline;
+pub mod user_asset;
 pub mod views;
 pub mod workspace;
 pub mod workspace_session;

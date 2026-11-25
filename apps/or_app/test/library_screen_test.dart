@@ -8,6 +8,7 @@ import 'package:or_app/library/sound_library.dart';
 import 'package:or_app/library/text_presets.dart';
 import 'package:or_app/library/usage_guide.dart';
 import 'package:or_app/motion/motion_starters.dart';
+import 'package:or_app/project/project_gateway.dart';
 import 'package:or_app/screens/library_screen.dart';
 import 'package:or_app/support/host_platform.dart';
 
@@ -62,7 +63,66 @@ Future<void> _pump(
   await tester.pumpAndSettle();
 }
 
+/// The person's own library is a section of the assets tab, and it appears only
+/// when this build can read it.
+///
+/// A build without the bridge must not draw an empty list: that would tell a person
+/// who added a sound an hour ago that they never added anything.
+Future<void> _pumpAssets(
+  WidgetTester tester, {
+  required Future<List<UserAssetEntry>> Function()? listUserAssets,
+}) async {
+  tester.view.physicalSize = const Size(1600, 6000);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: OrTheme.dark,
+      home: Scaffold(
+        body: LibraryScreen(
+          canPickProjects: true,
+          projectOpen: false,
+          onUseTemplate: (_) {},
+          onApplyEditStyle: (_) {},
+          onReviewAgentPlan: () {},
+          onReadDirection: (_) {},
+          onAddTextPreset: (_) {},
+          onAddSoundEffect: (_) {},
+          onOpenEditor: () {},
+          initialTab: LibraryTab.assets,
+          hostPlatform: _host(macOS: true),
+          listUserAssets: listUserAssets,
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  testWidgets(
+    'the person\'s own library is its own section of the assets tab',
+    (tester) async {
+      await _pumpAssets(tester, listUserAssets: () async => const []);
+      expect(find.byKey(const ValueKey('user-asset-library')), findsOneWidget);
+      expect(find.byKey(const ValueKey('user-asset-empty')), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'a build that cannot read the person\'s library draws no section',
+    (tester) async {
+      await _pumpAssets(tester, listUserAssets: null);
+      expect(
+        find.byKey(const ValueKey('user-asset-library')),
+        findsNothing,
+        reason:
+            'an empty library would claim the person never added anything, which is '
+            'a different statement from "this build cannot read it"',
+      );
+    },
+  );
+
   testWidgets('the assistant plan entry is beside the styles, not hidden', (
     tester,
   ) async {

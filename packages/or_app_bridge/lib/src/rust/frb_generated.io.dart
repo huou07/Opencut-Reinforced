@@ -14,6 +14,7 @@ import 'api/project.dart';
 import 'api/project_animation.dart';
 import 'api/project_tracking.dart';
 import 'api/timeline.dart';
+import 'api/user_asset.dart';
 import 'api/views.dart';
 import 'api/workspace.dart';
 import 'api/workspace_session.dart';
@@ -194,6 +195,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_box_autoadd_u_8(dynamic raw);
 
   @protected
+  UserAssetLicenceInput dco_decode_box_autoadd_user_asset_licence_input(
+    dynamic raw,
+  );
+
+  @protected
+  UserAssetView dco_decode_box_autoadd_user_asset_view(dynamic raw);
+
+  @protected
   Capability dco_decode_capability(dynamic raw);
 
   @protected
@@ -333,6 +342,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint32List dco_decode_list_prim_u_32_strict(dynamic raw);
 
   @protected
+  List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
@@ -398,6 +410,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TransitionPresetView> dco_decode_list_transition_preset_view(
     dynamic raw,
   );
+
+  @protected
+  List<UserAssetView> dco_decode_list_user_asset_view(dynamic raw);
 
   @protected
   List<WorkspaceFindingView> dco_decode_list_workspace_finding_view(
@@ -566,6 +581,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? dco_decode_opt_box_autoadd_u_8(dynamic raw);
+
+  @protected
+  UserAssetView? dco_decode_opt_box_autoadd_user_asset_view(dynamic raw);
+
+  @protected
+  Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
 
   @protected
   PerformanceReportView dco_decode_performance_report_view(dynamic raw);
@@ -819,6 +840,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void dco_decode_unit(dynamic raw);
 
   @protected
+  UserAssetLicenceInput dco_decode_user_asset_licence_input(dynamic raw);
+
+  @protected
+  UserAssetResult dco_decode_user_asset_result(dynamic raw);
+
+  @protected
+  UserAssetView dco_decode_user_asset_view(dynamic raw);
+
+  @protected
   BigInt dco_decode_usize(dynamic raw);
 
   @protected
@@ -1023,6 +1053,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_box_autoadd_u_8(SseDeserializer deserializer);
 
   @protected
+  UserAssetLicenceInput sse_decode_box_autoadd_user_asset_licence_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  UserAssetView sse_decode_box_autoadd_user_asset_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Capability sse_decode_capability(SseDeserializer deserializer);
 
   @protected
@@ -1196,6 +1236,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer);
 
   @protected
+  List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
@@ -1275,6 +1318,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<TransitionPresetView> sse_decode_list_transition_preset_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<UserAssetView> sse_decode_list_user_asset_view(
     SseDeserializer deserializer,
   );
 
@@ -1495,6 +1543,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? sse_decode_opt_box_autoadd_u_8(SseDeserializer deserializer);
+
+  @protected
+  UserAssetView? sse_decode_opt_box_autoadd_user_asset_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
   PerformanceReportView sse_decode_performance_report_view(
@@ -1818,6 +1874,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_decode_unit(SseDeserializer deserializer);
 
   @protected
+  UserAssetLicenceInput sse_decode_user_asset_licence_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  UserAssetResult sse_decode_user_asset_result(SseDeserializer deserializer);
+
+  @protected
+  UserAssetView sse_decode_user_asset_view(SseDeserializer deserializer);
+
+  @protected
   BigInt sse_decode_usize(SseDeserializer deserializer);
 
   @protected
@@ -2062,6 +2129,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_u_8(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_user_asset_licence_input(
+    UserAssetLicenceInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_user_asset_view(
+    UserAssetView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_capability(Capability self, SseSerializer serializer);
 
   @protected
@@ -2296,6 +2375,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -2394,6 +2476,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_transition_preset_view(
     List<TransitionPresetView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_user_asset_view(
+    List<UserAssetView> self,
     SseSerializer serializer,
   );
 
@@ -2651,6 +2739,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_u_8(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_user_asset_view(
+    UserAssetView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_list_prim_u_8_strict(
+    Uint8List? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_performance_report_view(
@@ -3050,6 +3150,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_user_asset_licence_input(
+    UserAssetLicenceInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_user_asset_result(
+    UserAssetResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_user_asset_view(UserAssetView self, SseSerializer serializer);
 
   @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer);

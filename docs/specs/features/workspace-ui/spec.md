@@ -157,6 +157,27 @@ grow in Dart.
   and a recipe are told apart on the row rather than by pressing a button, and a
   refusal MUST say which of the four things went wrong rather than writing an
   unverifiable file into a project.
+- **R25** A person MUST be able to add a file of their own to a library the app
+  lists, and the library MUST own what it describes: the bytes are COPIED beside the
+  entry's record, never referenced, because an entry that stored a path into somebody's
+  Downloads folder goes quiet the first time they tidy up and a library that loses
+  entries without saying so is worse than no library. Each entry MUST record the
+  licence as the four facts a shipping decision reads — whether a credit is required,
+  whether a paid video may use it, whether a derivative may be shared and whether that
+  derivative must carry the same licence — rather than as one label, because
+  `CC BY-NC 4.0` cannot be acted on by a program. Each entry MUST record the digest of
+  the bytes it copied and a listing MUST report the state of every entry: intact,
+  missing, changed or unreadable. The state MUST be read out loud on every entry and
+  not only on the broken ones, because a list that speaks only when something is wrong
+  makes silence ambiguous between "all good" and "nothing was checked". A changed file
+  MUST NOT keep being described as intact: the licence line describes the file that was
+  added, and editing a copy in place produces a different file. A refused add MUST say
+  which rule it broke — an unknown KIND is refused as a kind, naming the kinds that
+  exist, rather than as a file name, because those are different mistakes and the second
+  answer sends a person to look at the wrong thing. Nothing in the library MUST be
+  downloaded on the app's own initiative: fetching content by itself is a licensing
+  decision made on the person's behalf, and adding a file they already have answers the
+  same need without making it.
 - **R23** A group MUST be addressable by every identifier this program prints
   for it: its display name, its folder (relative to the workspace root), the
   folder's last segment, and its id. A verb MUST NOT print an identifier that a
@@ -350,6 +371,20 @@ grow in Dart.
   has a receipt with no frames to copy. The two must be recorded as different
   facts, because a video named as a reusable folder is the defect that loses frames.
 
+- **AC21** A file a person adds to their own library MUST come back with its bytes, its
+  licence facts, its credit line and a digest that still matches, and the listing MUST
+  say on every row whether the stored copy is intact. A copy edited in place MUST be
+  reported as changed rather than intact. Removing an entry MUST remove the bytes it
+  owns and MUST say when there was nothing to remove; adding a file under a name that
+  already exists MUST replace that entry and MUST remove the file the old entry owned,
+  because one entry must not leave two files behind. A file with no usable extension
+  and an empty file MUST be refused rather than listed, and a library at its cap MUST
+  refuse a new entry while still accepting a replacement of one it already holds. A
+  library that cannot be read MUST be reported as unreadable rather than drawn empty,
+  and a build without the library MUST draw no section at all rather than an empty one:
+  "you added nothing" and "this build cannot see what you added" are different
+  statements.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -377,6 +412,8 @@ grow in Dart.
 | AC13 | `apps/or_app/test/assistant_workspace_test.dart::a settings change keeps a harness path pinned elsewhere` (the runtime panel's store pins a path, the controller then changes the workspace mode, both survive and the controller adopts the stored value). **Proven red** by restoring the cached-copy save: `Expected: '/opt/dsh/bin/dsh' / Actual: ''` | widget |
 | R21 | `crates/or_app_bridge/src/api/asset_library.rs::tests` (eleven lanes), `apps/or_app/test/asset_catalog_panel_test.dart` (eleven). **Proven red four ways**: the search ignoring its arguments (three lanes), a thrown read drawn as an empty catalogue, the licence badge saying the same word either way, and `parse_kind` ignoring its argument (two lanes) | unit + widget |
 | R24 | `crates/or_audio/src/sfx.rs` (seven lanes, including the cross-crate `the_catalogue_records_the_bytes_this_renderer_produces`), `crates/or_core/src/digest.rs` (two), `crates/or_core/src/asset_catalog.rs::a_recorded_digest_refuses_bytes_it_did_not_describe`, `crates/or_app_bridge/src/api/asset_library.rs::{a_generated_sound_renders_bytes_that_match_its_recorded_digest, every_sound_entry_renders_and_every_template_refuses}`, `apps/or_app/test/asset_bytes_write_test.dart` (five), `apps/or_app/test/library_catalog_test.dart::{the tab and the renderer name the same seven sounds, the catalogue describes every sound this tab inserts}`. **Proven red**: deleting the digest verdict from the app's plan (`Expected: false / Actual: <true>`) and the same seven hashes checked on macOS, Debian and Windows | unit + widget + three hosts |
+| R25 | `crates/or_core/src/user_asset.rs` (twelve lanes: a file comes back with its bytes and its licence; an edited copy is reported changed not intact; an entry with no credit line answers `None` rather than a blank line; a file with no extension is refused by name; an empty file is refused rather than listed; a name is refused by the preset stores' own rule; re-adding a name replaces it and removes the file it used to own; delete says whether there was anything to delete; a full library refuses a new entry and still accepts a replacement; a file beyond the cap is refused before it is copied; two unreadable files do not hide the good entry beside them; the library is a different folder from the preset stores), `crates/or_app_bridge/src/api/user_asset.rs::{a_file_added_through_the_bridge_is_listed_with_its_state_and_its_credit, one_credit_line_shared_by_two_entries_is_printed_once, a_refusal_says_which_rule_it_broke_rather_than_succeeding_quietly, a_blank_licence_name_reads_as_reserved_rather_than_as_no_licence, a_deleted_entry_is_deleted_and_deleting_it_twice_is_an_answer, a_file_edited_behind_the_entry_is_reported_in_the_listing, adding_a_file_from_disk_copies_it_so_the_source_can_go_away}`, `crates/or_cli/tests/commands.rs::{a_file_a_person_adds_is_listed_credited_and_can_be_removed, a_library_copy_that_changed_is_reported_by_the_verify_verb, an_unknown_kind_is_refused_as_a_kind_rather_than_as_a_file_name}`, `apps/or_app/test/user_asset_panel_test.dart` (eight lanes), `apps/or_app/test/library_screen_test.dart` (the section exists when the library is readable, and is absent when it is not). **Proven red ten ways**: `verify` always answering intact (`left: Intact / right: Changed`), the replaced file left behind, both schema guards removed (`left: 2 / right: 1`), the empty-file guard removed, the byte read-back stubbed (`left: Some([]) / right: Some([82, 73, 70, 70, 100, 105, 115, 107])`), the size guard removed, the cap removed, the extension guard answered `bin`, the credit deduplication removed only after a lane was written for it (`left: ["Knock by Sam.", "Knock by Sam."]`), and the removal prose claiming a removal that did not happen. The unknown-kind message is its own proven-red case: the first version answered `ASSET_INVALID_FILE` — "that file's name has no usable extension" — for a person who typed `--kind hologram` | unit + cli + widget |
+| AC21 | `apps/or_app/test/user_asset_panel_test.dart::{a file the person added is drawn with its licence and its state, a file that changed says so on its own row, an empty library says so rather than claiming a failure, adding a file asks for its facts and stores nothing on cancel, the facts a person states are the facts that are stored, removing a row asks the library and says what happened, the credits an entry owes can be read without leaving the panel, a library that cannot be read says so rather than looking empty}`, `apps/or_app/test/library_screen_test.dart::{the person's own library is its own section of the assets tab, a build that cannot read the person's library draws no section}`. **Proven red four ways** in the panel: the broken-state row gated off, the facts dialog bypassed with a fixed draft, a failed read answered as an empty list, and the section gate removed | widget |
 | R23 | `crates/or_cli/tests/semantic_cli.rs::a_group_answers_to_the_folder_and_the_id_it_was_printed_with` adds a project through the display name, the folder and the id, then asserts an unknown name is refused WITH the list of groups that exist. **Proven red** by restoring the display-name-only match (`a group printed as "groups/geometry-series" must be usable as "groups/geometry-series"`) | CLI |
 | R22 | `crates/or_runtime/src/lib.rs::{the_machine_budgets_are_one_allowance_not_many, explicit_budgets_are_independent_of_the_machine}`, `crates/or_app_bridge/src/preview.rs::export_gate_tests::two_runtimes_share_one_memory_allowance_instead_of_one_each`. **Proven red twice**: `machine_budgets` returning a fresh set each call (`left: 0 right: 1024`, "a second handle must see the bytes the first one charged") and the original inline-limits constructor restored in `PreviewRuntime::with_export_gate` ("the second project must see the memory the first one is holding") | unit |
 | R20 | `apps/or_app/test/job_center_test.dart` (seven lanes), `apps/or_app/test/widget_test.dart::the job centre lists work from every project, not only the one in front`. **Proven red five ways**: rows drawing the kind instead of the project (`Found 0 widgets with text "Episode 01"`), a bar drawn for an unmeasured job, cancel iterating every flow (`Actual: <2>`), cancel using the project in front (`Actual: <0>`), and rows keyed by display name | widget |

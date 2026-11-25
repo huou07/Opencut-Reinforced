@@ -138,6 +138,92 @@ class DeliveryReceipt {
   }
 }
 
+/// The facts a library entry records, as the person states them.
+///
+/// A value object rather than the gateway's generated types, for the reason the rest
+/// of the app's models are: the panel must not depend on the bridge's codegen.
+class UserAssetDraft {
+  const UserAssetDraft({
+    required this.name,
+    required this.kind,
+    this.summary = '',
+    this.licence = 'All rights reserved',
+    this.requiresAttribution = false,
+    this.allowsCommercialUse = false,
+    this.allowsDerivatives = false,
+    this.shareAlike = false,
+    this.attribution = '',
+    this.author = '',
+    this.origin = '',
+  });
+
+  final String name;
+  final String kind;
+  final String summary;
+  final String licence;
+  final bool requiresAttribution;
+  final bool allowsCommercialUse;
+  final bool allowsDerivatives;
+  final bool shareAlike;
+  final String attribution;
+  final String author;
+  final String origin;
+}
+
+/// One file a person added to their own library.
+///
+/// A separate class from [AssetEntry] on purpose: the bundled catalogue describes
+/// what this BUILD carries and can regenerate byte for byte, while this describes a
+/// copy of somebody's own file. Both are drawn as library rows, and a person reading
+/// the list needs to know which is which — "I added this" and "this ships with the
+/// app" are different promises about what happens when the file goes missing.
+class UserAssetEntry {
+  const UserAssetEntry({
+    required this.id,
+    required this.label,
+    required this.kind,
+    required this.summary,
+    required this.licence,
+    required this.commercialUse,
+    required this.needsCredit,
+    required this.attribution,
+    required this.author,
+    required this.origin,
+    required this.sha256,
+    required this.bytes,
+    required this.file,
+    required this.state,
+    required this.stateMessage,
+  });
+
+  /// The slug the library stores the entry under, which is what every call names.
+  final String id;
+  final String label;
+  final String kind;
+  final String summary;
+  final String licence;
+  final bool commercialUse;
+  final bool needsCredit;
+  final String attribution;
+  final String author;
+  final String origin;
+  final String sha256;
+  final int bytes;
+
+  /// The stored file's name inside the library folder.
+  final String file;
+
+  /// One of `intact`, `missing`, `changed`, `unreadable`.
+  final String state;
+
+  /// What is wrong, or empty when nothing is. Empty is the good answer: a row that
+  /// always carried a sentence would bury the one that mattered.
+  final String stateMessage;
+
+  /// Whether the stored bytes are still the ones that were added.
+  bool get isIntact => state == 'intact';
+}
+
 class AssetEntry {
   const AssetEntry({
     required this.id,

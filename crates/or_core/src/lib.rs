@@ -35,6 +35,7 @@ mod timeline;
 mod tone_curve;
 mod tool_provenance;
 mod transition_preset;
+mod user_asset;
 mod workspace;
 mod workspace_session;
 
@@ -208,6 +209,11 @@ pub use transition_preset::{
     DurationFields, MAX_TRANSITION_SECONDS, MIN_TRANSITION_SECONDS, TRANSITION_PRESET_DIRECTORY,
     TRANSITION_PRESET_SCHEMA, TRANSITION_PRESET_VERSION, TransitionPreset, TransitionPresetStore,
     TransitionSide, transition_preset_root,
+};
+pub use user_asset::{
+    MAX_USER_ASSET_BYTES, MAX_USER_ASSET_NAME_CHARS, MAX_USER_ASSETS, USER_ASSET_DIRECTORY,
+    USER_ASSET_ROOT_ENV, USER_ASSET_SCHEMA, USER_ASSET_VERSION, UserAsset, UserAssetError,
+    UserAssetFacts, UserAssetLicence, UserAssetState, UserAssetStore, user_asset_root,
 };
 pub use workspace::{
     CURRENT_WORKSPACE_SCHEMA_VERSION, GroupId, MAX_WORKSPACE_FILE_BYTES, MAX_WORKSPACE_GROUPS,

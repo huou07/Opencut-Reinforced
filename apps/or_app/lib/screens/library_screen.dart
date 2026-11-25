@@ -12,6 +12,7 @@ import '../library/template_previews.dart';
 import '../motion/motion_starters.dart';
 import '../library/content_credits.dart';
 import 'asset_catalog_panel.dart';
+import 'user_asset_panel.dart';
 import '../library/sound_library.dart';
 import '../library/text_presets.dart';
 import '../library/usage_guide.dart';
@@ -46,6 +47,11 @@ class LibraryScreen extends StatefulWidget {
     this.searchAssets,
     this.licenceSummary,
     this.addAsset,
+    this.listUserAssets,
+    this.pickUserAssetFile,
+    this.addUserAsset,
+    this.removeUserAsset,
+    this.userAssetCredits,
   });
 
   final bool canPickProjects;
@@ -88,6 +94,24 @@ class LibraryScreen extends StatefulWidget {
   /// Writes an entry's bytes into the open project, answering with what to tell
   /// the person. Null when this build cannot produce them.
   final Future<String> Function(AssetEntry entry)? addAsset;
+
+  /// Reads the files the person added themselves. Null hides the section, which is
+  /// what a build without the Rust bridge does: an empty list would claim they never
+  /// added anything.
+  final Future<List<UserAssetEntry>> Function()? listUserAssets;
+
+  /// Asks the person for a file. Null when this build has no picker.
+  final Future<String?> Function()? pickUserAssetFile;
+
+  /// Adds the chosen file under the facts the person stated.
+  final Future<String> Function(String path, UserAssetDraft draft)?
+  addUserAsset;
+
+  /// Removes one entry from the person's library.
+  final Future<String> Function(UserAssetEntry entry)? removeUserAsset;
+
+  /// The credit lines the person's own library owes.
+  final Future<List<String>> Function()? userAssetCredits;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -139,6 +163,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
               searchAssets: widget.searchAssets,
               licenceSummary: widget.licenceSummary,
               addAsset: widget.addAsset,
+              listUserAssets: widget.listUserAssets,
+              pickUserAssetFile: widget.pickUserAssetFile,
+              addUserAsset: widget.addUserAsset,
+              removeUserAsset: widget.removeUserAsset,
+              userAssetCredits: widget.userAssetCredits,
             ),
             LibraryTab.guide => _GuideList(host: _host),
           },
@@ -1049,18 +1078,41 @@ class _AssetList extends StatelessWidget {
     required this.searchAssets,
     required this.licenceSummary,
     required this.addAsset,
+    required this.listUserAssets,
+    required this.pickUserAssetFile,
+    required this.addUserAsset,
+    required this.removeUserAsset,
+    required this.userAssetCredits,
   });
 
   final Future<List<AssetEntry>> Function(String text, String kind)?
   searchAssets;
   final Future<String> Function(String id)? licenceSummary;
   final Future<String> Function(AssetEntry entry)? addAsset;
+  final Future<List<UserAssetEntry>> Function()? listUserAssets;
+  final Future<String?> Function()? pickUserAssetFile;
+  final Future<String> Function(String path, UserAssetDraft draft)?
+  addUserAsset;
+  final Future<String> Function(UserAssetEntry entry)? removeUserAsset;
+  final Future<List<String>> Function()? userAssetCredits;
 
   @override
   Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // The person's own files come first: a sound they recorded is what they
+        // came to the tab for, and the bundled catalogue is the fallback.
+        if (listUserAssets != null) ...[
+          UserAssetPanel(
+            list: listUserAssets!,
+            pickFile: pickUserAssetFile,
+            addFile: addUserAsset,
+            onRemove: removeUserAsset,
+            onToggleCredit: userAssetCredits,
+          ),
+          const SizedBox(height: OrSpacing.x4),
+        ],
         if (searchAssets == null)
           OrPanel(
             key: const ValueKey('asset-catalog-unavailable'),

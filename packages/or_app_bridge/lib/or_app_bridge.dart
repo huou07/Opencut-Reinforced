@@ -10,6 +10,19 @@ export 'src/rust/api/asset_library.dart'
         assetLibraryLicenceSummary,
         renderAssetBytes,
         searchAssetLibrary;
+export 'src/rust/api/user_asset.dart'
+    show
+        UserAssetLicenceInput,
+        UserAssetResult,
+        UserAssetView,
+        addUserAsset,
+        addUserAssetBytes,
+        deleteUserAsset,
+        userAssetBytes,
+        userAssetCredits,
+        userAssetEntry,
+        userAssetLibrary,
+        userAssetLibraryRoot;
 export 'src/rust/api/effect_library.dart'
     show
         EffectCatalogEntryView,

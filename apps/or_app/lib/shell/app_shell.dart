@@ -1524,6 +1524,11 @@ class _AppShellState extends State<AppShell> {
       searchAssets: _searchAssetLibrary,
       licenceSummary: _assetLicenceSummary,
       addAsset: _addCatalogueAsset,
+      listUserAssets: _listUserAssets,
+      pickUserAssetFile: _pickUserAssetFile,
+      addUserAsset: _addUserAssetFile,
+      removeUserAsset: _removeUserAsset,
+      userAssetCredits: _userAssetCredits,
     ),
     AppDestination.settings => SettingsScreen(
       gateway: widget.gateway,
@@ -1718,6 +1723,88 @@ class _AppShellState extends State<AppShell> {
 
   Future<String> _assetLicenceSummary(String id) =>
       rust.assetLibraryLicenceSummary(id: id);
+
+  /// The files the person added themselves, read from their own library.
+  ///
+  /// The root is asked for rather than assumed: `OR_ASSET_ROOT` moves the library,
+  /// and a surface that hard-coded `~/.or/assets` would show an empty list on a host
+  /// where the variable is set — after telling the person their files were gone.
+  Future<List<UserAssetEntry>> _listUserAssets() async {
+    final root = await rust.userAssetLibraryRoot();
+    final entries = await rust.userAssetLibrary(root: root);
+    return [
+      for (final entry in entries)
+        UserAssetEntry(
+          id: entry.id,
+          label: entry.label,
+          kind: entry.kind,
+          summary: entry.summary,
+          licence: entry.licence,
+          commercialUse: entry.commercialUse,
+          needsCredit: entry.needsCredit,
+          attribution: entry.attribution,
+          author: entry.author,
+          origin: entry.origin,
+          sha256: entry.sha256,
+          bytes: entry.bytes.toInt(),
+          file: entry.file,
+          state: entry.state,
+          stateMessage: entry.stateMessage,
+        ),
+    ];
+  }
+
+  /// Asks the person for a file. The picker is the one media import already uses,
+  /// so the sandbox grant and the bookmark are the same.
+  Future<String?> _pickUserAssetFile() => widget.projectFilePicker
+      .openMediaSources()
+      .then((paths) => paths.isEmpty ? null : paths.first);
+
+  /// Adds the chosen file under the facts the person stated.
+  Future<String> _addUserAssetFile(String path, UserAssetDraft draft) async {
+    final root = await rust.userAssetLibraryRoot();
+    final result = await rust.addUserAsset(
+      root: root,
+      path: path,
+      name: draft.name,
+      kind: draft.kind,
+      summary: draft.summary,
+      licence: rust.UserAssetLicenceInput(
+        name: draft.licence,
+        requiresAttribution: draft.requiresAttribution,
+        allowsCommercialUse: draft.allowsCommercialUse,
+        allowsDerivatives: draft.allowsDerivatives,
+        shareAlike: draft.shareAlike,
+      ),
+      attribution: draft.attribution,
+      origin: draft.origin,
+      author: draft.author,
+    );
+    if (!result.succeeded) {
+      return '${result.message} (${result.errorCode})';
+    }
+    final added = result.asset;
+    return added == null
+        ? 'The library accepted "${draft.name}".'
+        : '"${added.label}" is in your library.';
+  }
+
+  /// Removes one entry, answering with what to tell the person.
+  Future<String> _removeUserAsset(UserAssetEntry entry) async {
+    final root = await rust.userAssetLibraryRoot();
+    final result = await rust.deleteUserAsset(root: root, id: entry.id);
+    if (!result.succeeded) {
+      return '${result.message} (${result.errorCode})';
+    }
+    return result.message.isEmpty
+        ? '"${entry.label}" is out of your library.'
+        : result.message;
+  }
+
+  Future<List<String>> _userAssetCredits() async {
+    final root = await rust.userAssetLibraryRoot();
+    return rust.userAssetCredits(root: root);
+  }
 
   void _openLibrary() {
     setState(() {

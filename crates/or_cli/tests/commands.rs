@@ -312,6 +312,227 @@ fn credits_are_derived_from_the_assets_a_project_names() {
     );
 }
 
+/// A person's own file goes into their library and comes back with its licence,
+/// its credit and a digest that still matches.
+///
+/// The bundled catalogue answers "what does this BUILD carry". This answers "what
+/// did I add", which is the other half of the row: a sound somebody recorded is
+/// not in a `const` table and cannot be regenerated, so the only way it can be
+/// vouched for is a stored digest of a copy the library owns.
+#[test]
+fn a_file_a_person_adds_is_listed_credited_and_can_be_removed() {
+    let root = std::env::temp_dir().join(format!("or-cli-user-asset-{}", std::process::id(),));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let source = root.join("knock.wav");
+    std::fs::write(&source, b"RIFF....WAVE").unwrap();
+    let library = root.join("library");
+    let library = library.to_string_lossy().into_owned();
+
+    let added = json(&[
+        "assets",
+        "user",
+        "add",
+        "--root",
+        &library,
+        "--name",
+        "Front door knock",
+        "--from",
+        source.to_str().unwrap(),
+        "--kind",
+        "sound_effect",
+        "--licence",
+        "MIT",
+        "--credit",
+        "--commercial",
+        "--derivatives",
+        "--attribution",
+        "Knock by Sam.",
+        "--author",
+        "Sam",
+        "--json",
+    ]);
+    assert_eq!(added["added"], "front-door-knock");
+    assert_eq!(added["bytes"], 12);
+    assert_eq!(added["state"], "intact");
+
+    let listed = json(&["assets", "user", "list", "--root", &library, "--json"]);
+    assert_eq!(listed["count"], 1);
+    let entry = &listed["entries"][0];
+    assert_eq!(entry["label"], "Front door knock");
+    assert_eq!(entry["kind"], "sound_effect");
+    assert_eq!(entry["licence"], "MIT");
+    assert_eq!(entry["needs_credit"], true);
+    assert_eq!(entry["commercial_use"], true);
+    assert_eq!(entry["state"], "intact");
+    assert!(
+        entry["state_message"].as_str().is_some_and(str::is_empty),
+        "an intact entry must not carry a complaint"
+    );
+
+    // The source can go away: the library owns its copy.
+    std::fs::remove_file(&source).unwrap();
+    let verified = json(&["assets", "user", "verify", "--root", &library, "--json"]);
+    assert_eq!(verified["checked"], 1);
+    assert_eq!(verified["intact"], 1);
+    assert_eq!(verified["broken"].as_array().map(Vec::len), Some(0));
+
+    let credits = json(&["assets", "user", "credits", "--root", &library, "--json"]);
+    assert_eq!(credits["count"], 1);
+    assert_eq!(credits["credits"][0], "Knock by Sam.");
+
+    let removed = json(&[
+        "assets",
+        "user",
+        "remove",
+        "--root",
+        &library,
+        "--id",
+        "front-door-knock",
+        "--json",
+    ]);
+    assert_eq!(removed["removed"], true);
+    let again = json(&[
+        "assets",
+        "user",
+        "remove",
+        "--root",
+        &library,
+        "--id",
+        "front-door-knock",
+        "--json",
+    ]);
+    assert_eq!(
+        again["removed"], false,
+        "the second removal must say there was nothing to remove"
+    );
+    assert!(
+        again["message"]
+            .as_str()
+            .is_some_and(|message| !message.is_empty()),
+        "and it must say so in words"
+    );
+    // The human line matters as much as the JSON: a person reading a terminal
+    // must not be told a second delete removed something. The JSON and the prose
+    // are two spellings of one answer, so both are checked against the same fact.
+    let spoken = run(&[
+        "assets",
+        "user",
+        "remove",
+        "--root",
+        &library,
+        "--id",
+        "front-door-knock",
+    ]);
+    let human = String::from_utf8_lossy(&spoken.stdout);
+    assert!(
+        human.contains("No asset named front-door-knock"),
+        "the prose must say there was nothing to remove, not claim a removal: {human}"
+    );
+    let empty = json(&["assets", "user", "list", "--root", &library, "--json"]);
+    assert_eq!(empty["count"], 0);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A copy somebody edited is reported, not silently shipped.
+///
+/// The licence line describes the file that was added. A file edited in place is a
+/// different file, and a library that kept calling it intact would be vouching for
+/// bytes nobody checked.
+#[test]
+fn a_library_copy_that_changed_is_reported_by_the_verify_verb() {
+    let root =
+        std::env::temp_dir().join(format!("or-cli-user-asset-changed-{}", std::process::id(),));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let source = root.join("logo.svg");
+    std::fs::write(&source, b"<svg/>").unwrap();
+    let library = root.join("library").to_string_lossy().into_owned();
+    json(&[
+        "assets",
+        "user",
+        "add",
+        "--root",
+        &library,
+        "--name",
+        "Client logo",
+        "--from",
+        source.to_str().unwrap(),
+        "--kind",
+        "image",
+        "--json",
+    ]);
+    std::fs::write(
+        std::path::Path::new(&library).join("client-logo.svg"),
+        b"<svg><rect/></svg>",
+    )
+    .unwrap();
+    let verified = json(&["assets", "user", "verify", "--root", &library, "--json"]);
+    assert_eq!(verified["intact"], 0);
+    let broken = verified["broken"].as_array().expect("broken entries");
+    assert_eq!(broken.len(), 1);
+    assert_eq!(broken[0]["id"], "client-logo");
+    assert_eq!(broken[0]["state"], "changed");
+    assert!(
+        broken[0]["message"]
+            .as_str()
+            .is_some_and(|message| !message.is_empty()),
+        "a changed entry must say what changed"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A kind the library does not hold is refused as a kind.
+///
+/// The first version answered "that file's name has no usable extension", which
+/// named the wrong thing entirely: a person who typed `--kind hologram` was told
+/// about their file name and would go looking at the file.
+#[test]
+fn an_unknown_kind_is_refused_as_a_kind_rather_than_as_a_file_name() {
+    let root = std::env::temp_dir().join(format!("or-cli-user-asset-kind-{}", std::process::id(),));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let source = root.join("a.wav");
+    std::fs::write(&source, b"abc").unwrap();
+    let library = root.join("library").to_string_lossy().into_owned();
+    let refused = run(&[
+        "assets",
+        "user",
+        "add",
+        "--root",
+        &library,
+        "--name",
+        "Odd",
+        "--from",
+        source.to_str().unwrap(),
+        "--kind",
+        "hologram",
+        "--json",
+    ]);
+    // With `--json` a refusal is a JSON error on stdout, so the lane reads where
+    // the answer actually goes rather than assuming a stream.
+    assert!(
+        !refused.status.success(),
+        "an unknown kind must not succeed"
+    );
+    let answer = serde_json::from_slice::<Value>(&refused.stdout).expect("a JSON refusal");
+    let message = answer["error"]["message"].as_str().expect("a message");
+    assert!(
+        message.contains("ASSET_UNKNOWN_KIND"),
+        "the refusal must name the kind: {message}"
+    );
+    assert!(
+        message.contains("sound_effect"),
+        "and it must list the kinds that do exist: {message}"
+    );
+    assert_eq!(
+        json(&["assets", "user", "list", "--root", &library, "--json"])["count"],
+        0,
+        "a refused add must leave nothing behind"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A generated asset's bytes are the bytes the catalogue records.
 ///
 /// The catalogue publishes a SHA-256 for every sound this build synthesises, so
