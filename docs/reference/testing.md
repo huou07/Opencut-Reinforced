@@ -220,8 +220,8 @@ lines (not by trusting one host's total), after the loudness round added 9 lanes
 the glow/grain round added 7.
 
 Those numbers are from before the round that grew the suite; the current shape,
-measured 2026-11-25 after the render-button round at `83420ebd`, is macOS
-**999**, Debian **993**, Windows **992 passed and 7 skipped** — and one earlier
+measured 2026-11-26 after the SVG-import round at `6f050e44`, is macOS
+**1001**, Debian **995**, Windows **994 passed and 7 skipped** — and one earlier
 Windows run (`e15f5586`) FAILED (`957 passed, 7 skipped, 1 failed`), which is the
 case for running this lane on that host rather than reasoning about portability. Windows runs the Flutter lane
 in full — it is not a host where the UI suite is unverified. Reaching it takes the
@@ -230,7 +230,8 @@ why an earlier revision of this page reported it as never run.
 
 The Windows numbers are measured at several revisions in a row (`954` at
 `8c88a92f`, `955` at `51281fc5`, `957` at `ab1c9291`, `982` at `6b4d4da8`, `984` at
-`0510a021`, `987` at `b3def177` and again at `176dcb39`, `992` at `83420ebd`), so the
+`0510a021`, `987` at `b3def177` and again at `176dcb39`, `992` at `83420ebd` and
+`994` at `6f050e44`), so the
 earlier "954" recorded here was a measurement, not a guess that happened to be
 close. The Windows lane needs the Rust toolchain on `PATH` as well as Flutter's:
 run through a `.ps1` with only `C:\orb\flutter\bin` prepended, the native-asset
