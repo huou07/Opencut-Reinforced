@@ -220,8 +220,8 @@ lines (not by trusting one host's total), after the loudness round added 9 lanes
 the glow/grain round added 7.
 
 Those numbers are from before the round that grew the suite; the current shape,
-measured 2026-11-25 after that round at `909940d6`, is macOS **975**, Debian
-**969**, Windows **968 passed and 7 skipped** — and the Windows run one revision
+measured 2026-11-25 after that round at `7af977ea`, is macOS **982**, Debian
+**976**, Windows **975 passed and 7 skipped** — and the Windows run one revision
 earlier (`e15f5586`) was the one that FAILED (`957 passed, 7 skipped, 1 failed`),
 which is the case for running this lane on that host rather than reasoning about
 portability. Windows runs the Flutter lane
