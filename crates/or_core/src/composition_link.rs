@@ -1219,11 +1219,20 @@ mod tests {
         );
 
         // An absolute source is taken as it is, because a code file may live in a
-        // repository outside the project.
-        let outside = link("outside", "/opt/repo/scene.js", &digest);
+        // repository outside the project. The path has to be absolute for the PLATFORM
+        // under test: a leading `/` is rooted on Windows without being absolute, so the
+        // Windows answer joins it onto the current drive and this assertion would be
+        // measuring the platform's path rules rather than the resolver's.
+        let outside_source = if cfg!(windows) {
+            r"C:\repo\scene.js"
+        } else {
+            "/opt/repo/scene.js"
+        };
+        let outside = link("outside", outside_source, &digest);
         assert_eq!(
             outside.resolved_source(&root),
-            std::path::PathBuf::from("/opt/repo/scene.js")
+            std::path::PathBuf::from(outside_source),
+            "an absolute source must be taken as it is"
         );
 
         // A climb is refused by pointing at a path that cannot exist, which is what
