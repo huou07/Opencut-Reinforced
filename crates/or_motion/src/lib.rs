@@ -20,6 +20,7 @@ mod asset;
 mod code;
 mod edit;
 mod library;
+pub mod svg;
 
 pub use asset::*;
 pub use edit::*;
@@ -43,7 +44,7 @@ pub const MOTION_SCENE_FORMAT: &str = "opencut-reinforced-motion-scene";
 /// height, tracking) and the optional text box. They are additive: a version 1
 /// document parses unchanged and renders exactly as it did, which is why the
 /// upgrade needs no migration step.
-pub const MOTION_SCENE_SCHEMA_VERSION: u32 = 4;
+pub const MOTION_SCENE_SCHEMA_VERSION: u32 = 5;
 /// The oldest schema this crate still reads.
 pub const MIN_MOTION_SCENE_SCHEMA_VERSION: u32 = 1;
 /// The largest scene this accepts. A scene is authored text, not media, so this is
@@ -73,6 +74,16 @@ pub const MAX_MOTION_LETTER_SPACING: f64 = 200.0;
 /// shape's own shorter side; a larger value is clamped when it is drawn so a
 /// resize cannot turn a rounded card into an invalid scene.
 pub const MAX_MOTION_CORNER_RADIUS: f64 = 4_096.0;
+
+/// The most segments one vector path may hold. This is a drawing, not a map: a
+/// thousand segments is already a very detailed logo, and the bound is what keeps
+/// rasterising it a predictable amount of work.
+pub const MAX_MOTION_PATH_SEGMENTS: usize = 4_096;
+
+/// How far from the canvas origin a path coordinate may sit. Generous for a large
+/// canvas, tight enough that flattening a curve cannot produce arithmetic that
+/// overflows.
+pub const MAX_MOTION_PATH_COORDINATE: f64 = 100_000.0;
 
 /// The whole scene document.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -196,6 +207,10 @@ pub enum MotionNodeKind {
     Ellipse,
     Arrow,
     Image,
+    /// A free-form vector path: straight lines and quadratic or cubic curves, drawn
+    /// from typed numbers rather than a path string. It exists so an imported SVG
+    /// stays a drawing a person can edit instead of a bitmap.
+    Path,
 }
 
 /// The bundled families a text node may name. A locked set: the renderer ships
@@ -307,6 +322,113 @@ pub struct MotionNode {
     /// A two-stop fill that replaces `fill` on a shape. Absent means a flat fill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gradient: Option<MotionGradient>,
+    /// The geometry of a path node. Absent on every other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<MotionPath>,
+}
+
+/// One typed drawing segment of a vector path, in canvas pixels.
+///
+/// Typed rather than an SVG `d` string on purpose: a string would need a parser at
+/// render time, and a value an editor can change is what makes an imported drawing
+/// editable rather than a picture of one.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum MotionPathSegment {
+    /// Starts a new contour.
+    MoveTo {
+        x: f64,
+        y: f64,
+    },
+    LineTo {
+        x: f64,
+        y: f64,
+    },
+    /// A quadratic curve: one control point, then the end point.
+    QuadTo {
+        cx: f64,
+        cy: f64,
+        x: f64,
+        y: f64,
+    },
+    /// A cubic curve: two control points, then the end point.
+    CubicTo {
+        c1x: f64,
+        c1y: f64,
+        c2x: f64,
+        c2y: f64,
+        x: f64,
+        y: f64,
+    },
+    /// Closes the current contour back to its first point.
+    Close,
+}
+
+impl MotionPathSegment {
+    /// Every coordinate this segment carries, in x/y pairs.
+    pub fn coordinates(&self) -> Vec<(f64, f64)> {
+        match *self {
+            Self::MoveTo { x, y } | Self::LineTo { x, y } => vec![(x, y)],
+            Self::QuadTo { cx, cy, x, y } => vec![(cx, cy), (x, y)],
+            Self::CubicTo {
+                c1x,
+                c1y,
+                c2x,
+                c2y,
+                x,
+                y,
+            } => vec![(c1x, c1y), (c2x, c2y), (x, y)],
+            Self::Close => Vec::new(),
+        }
+    }
+}
+
+/// Whether a filled path's overlaps count once or cancel out.
+///
+/// `nonzero` is SVG's default and what most artwork means; `even_odd` is what a
+/// ring or a letter with a hole draws with. Kept explicit because the difference is
+/// visible: a ring drawn either way is a disc drawn the other.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MotionFillRule {
+    #[default]
+    NonZero,
+    EvenOdd,
+}
+
+/// A vector path a node draws.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MotionPath {
+    /// Segments in document order. The first one that draws must be a `move_to`.
+    pub segments: Vec<MotionPathSegment>,
+    #[serde(default)]
+    pub fill_rule: MotionFillRule,
+}
+
+impl MotionPath {
+    /// The box the geometry occupies, or `None` when the path draws nothing.
+    ///
+    /// Control points are included. A control point is not on the curve, so this box
+    /// can be larger than the ink; it is never smaller, which is the property a
+    /// selection outline and a culling test both need.
+    pub fn bounds(&self) -> Option<(f64, f64, f64, f64)> {
+        let mut min_x = f64::INFINITY;
+        let mut min_y = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        let mut any = false;
+        for segment in &self.segments {
+            for (x, y) in segment.coordinates() {
+                any = true;
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+        any.then_some((min_x, min_y, max_x, max_y))
+    }
 }
 
 /// A two-stop linear gradient across a shape's own box.
@@ -746,6 +868,7 @@ fn node_kind_name(kind: MotionNodeKind) -> &'static str {
         MotionNodeKind::Ellipse => "ellipse",
         MotionNodeKind::Arrow => "arrow",
         MotionNodeKind::Image => "image",
+        MotionNodeKind::Path => "path",
     }
 }
 
@@ -921,6 +1044,63 @@ fn walk_nodes(
                     ));
                 }
             }
+            MotionNodeKind::Path => {
+                let Some(path) = &node.path else {
+                    errors.push(MotionDiagnostic::new(
+                        "MOTION_MISSING_PATH",
+                        format!("{node_path}/path"),
+                        "a path node needs segments",
+                    ));
+                    continue;
+                };
+                if path.segments.is_empty() {
+                    errors.push(MotionDiagnostic::new(
+                        "MOTION_MISSING_PATH",
+                        format!("{node_path}/path/segments"),
+                        "a path node needs at least one segment",
+                    ));
+                }
+                if path.segments.len() > MAX_MOTION_PATH_SEGMENTS {
+                    errors.push(MotionDiagnostic::new(
+                        "MOTION_PATH_TOO_LARGE",
+                        format!("{node_path}/path/segments"),
+                        format!("a path may hold at most {MAX_MOTION_PATH_SEGMENTS} segments"),
+                    ));
+                }
+                // A path draws relative to a contour, so the first segment that
+                // draws must start one. Without this a scene would have to be drawn
+                // from an implicit (0,0), which is a coordinate nobody wrote.
+                if path
+                    .segments
+                    .iter()
+                    .find(|segment| !matches!(segment, MotionPathSegment::Close))
+                    .is_some_and(|segment| !matches!(segment, MotionPathSegment::MoveTo { .. }))
+                {
+                    errors.push(MotionDiagnostic::new(
+                        "MOTION_PATH_WITHOUT_START",
+                        format!("{node_path}/path/segments/0"),
+                        "a path must start with a move_to segment",
+                    ));
+                }
+                for (segment_index, segment) in path.segments.iter().enumerate() {
+                    for (x, y) in segment.coordinates() {
+                        if !x.is_finite()
+                            || !y.is_finite()
+                            || x.abs() > MAX_MOTION_PATH_COORDINATE
+                            || y.abs() > MAX_MOTION_PATH_COORDINATE
+                        {
+                            errors.push(MotionDiagnostic::new(
+                                "MOTION_PATH_COORDINATE_INVALID",
+                                format!("{node_path}/path/segments/{segment_index}"),
+                                format!(
+                                    "path coordinates must be finite and within ±{MAX_MOTION_PATH_COORDINATE}"
+                                ),
+                            ));
+                            break;
+                        }
+                    }
+                }
+            }
             MotionNodeKind::Image => match &node.asset_id {
                 None => errors.push(MotionDiagnostic::new(
                     "MOTION_MISSING_ASSET",
@@ -946,6 +1126,20 @@ fn walk_nodes(
                 "MOTION_INVALID_OPACITY",
                 format!("{node_path}/opacity"),
                 "opacity must be between 0 and 1",
+            ));
+        }
+        if node.kind == MotionNodeKind::Path && node.size.is_some() {
+            errors.push(MotionDiagnostic::new(
+                "MOTION_PATH_WITH_SIZE",
+                format!("{node_path}/size"),
+                "a path is drawn from its segments, so a size would be ignored; scale it instead",
+            ));
+        }
+        if node.kind != MotionNodeKind::Path && node.path.is_some() {
+            errors.push(MotionDiagnostic::new(
+                "MOTION_PATH_ON_NON_PATH",
+                format!("{node_path}/path"),
+                "only a path node carries path geometry",
             ));
         }
         if node.stroke_width.is_some_and(|width| width < 0.0) {
@@ -1264,6 +1458,7 @@ mod tests {
                     letter_spacing: None,
                     corner_radius: None,
                     gradient: None,
+                    path: None,
                 },
                 MotionNode {
                     node_id: "callout".to_owned(),
@@ -1296,6 +1491,7 @@ mod tests {
                         letter_spacing: None,
                         corner_radius: None,
                         gradient: None,
+                        path: None,
                     }]),
                     text: None,
                     position: None,
@@ -1316,6 +1512,7 @@ mod tests {
                     letter_spacing: None,
                     corner_radius: None,
                     gradient: None,
+                    path: None,
                 },
                 MotionNode {
                     node_id: "diagram".to_owned(),
@@ -1343,6 +1540,7 @@ mod tests {
                     letter_spacing: None,
                     corner_radius: None,
                     gradient: None,
+                    path: None,
                 },
             ],
             animations: vec![MotionAnimation {
@@ -1636,6 +1834,214 @@ mod tests {
         // The arrow's asset_id is meaningless for its kind and is not an error, but
         // an image naming an asset that does not exist is.
         assert!(!validation.ok);
+    }
+
+    /// A scene with one node of the given kind and shape, at schema version 5.
+    fn scene_with_node(node: serde_json::Value) -> MotionScene {
+        let scene = serde_json::json!({
+            "format": "opencut-reinforced-motion-scene",
+            "schema_version": 5,
+            "scene_id": "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f",
+            "name": "Path",
+            "duration": {"numerator": 2, "denominator": 1},
+            "canvas": {"width": 1920, "height": 1080},
+            "assets": [],
+            "nodes": [node],
+            "animations": []
+        });
+        parse_motion_scene(&serde_json::to_vec(&scene).unwrap()).expect("the scene parses")
+    }
+
+    fn path_node(segments: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "node_id": "shape",
+            "kind": "path",
+            "fill": {"red": 255, "green": 255, "blue": 255},
+            "path": {"segments": segments}
+        })
+    }
+
+    fn codes(scene: &MotionScene) -> Vec<String> {
+        validate_scene(scene)
+            .errors
+            .iter()
+            .map(|error| error.code.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_path_with_drawn_geometry_is_valid() {
+        let scene = scene_with_node(path_node(serde_json::json!([
+            {"op": "move_to", "x": 10, "y": 10},
+            {"op": "line_to", "x": 90, "y": 10},
+            {"op": "close"}
+        ])));
+        assert!(validate_scene(&scene).ok, "{:?}", codes(&scene));
+        // And it reaches the renderer as geometry, not as an empty instruction.
+        let frame = evaluate_scene(&scene, RationalTime::new(0, 1).unwrap()).unwrap();
+        let instruction = frame
+            .instructions
+            .iter()
+            .find(|instruction| instruction.node_id == "shape")
+            .expect("the node is drawn");
+        assert_eq!(instruction.kind, MotionNodeKind::Path);
+        assert_eq!(instruction.path.as_ref().unwrap().segments.len(), 3);
+    }
+
+    #[test]
+    fn a_path_node_without_geometry_is_refused() {
+        let scene = scene_with_node(serde_json::json!({
+            "node_id": "shape",
+            "kind": "path",
+            "fill": {"red": 255, "green": 255, "blue": 255}
+        }));
+        assert!(
+            codes(&scene).contains(&"MOTION_MISSING_PATH".to_owned()),
+            "{:?}",
+            codes(&scene)
+        );
+    }
+
+    #[test]
+    fn a_path_that_starts_without_a_move_is_refused() {
+        // A path has to name the point it starts at; drawing from an implicit (0,0)
+        // is a coordinate nobody wrote.
+        let scene = scene_with_node(path_node(serde_json::json!([
+            {"op": "line_to", "x": 90, "y": 10},
+            {"op": "line_to", "x": 90, "y": 90}
+        ])));
+        assert!(
+            codes(&scene).contains(&"MOTION_PATH_WITHOUT_START".to_owned()),
+            "{:?}",
+            codes(&scene)
+        );
+    }
+
+    #[test]
+    fn a_path_coordinate_outside_the_bound_is_refused() {
+        let scene = scene_with_node(path_node(serde_json::json!([
+            {"op": "move_to", "x": 10, "y": 10},
+            {"op": "line_to", "x": 1.0e9, "y": 10}
+        ])));
+        assert!(
+            codes(&scene).contains(&"MOTION_PATH_COORDINATE_INVALID".to_owned()),
+            "{:?}",
+            codes(&scene)
+        );
+    }
+
+    #[test]
+    fn a_path_holding_too_many_segments_is_refused() {
+        let mut segments = vec![serde_json::json!({"op": "move_to", "x": 0, "y": 0})];
+        for index in 0..=MAX_MOTION_PATH_SEGMENTS {
+            segments.push(serde_json::json!({
+                "op": "line_to",
+                "x": (index % 100) as f64,
+                "y": (index % 100) as f64
+            }));
+        }
+        let scene = scene_with_node(path_node(serde_json::json!(segments)));
+        assert!(
+            codes(&scene).contains(&"MOTION_PATH_TOO_LARGE".to_owned()),
+            "{:?}",
+            codes(&scene).into_iter().take(3).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_size_on_a_path_is_refused_because_it_would_be_ignored() {
+        // Silently ignoring a value is the defect this code is here to prevent: the
+        // author would set a size, see nothing change, and have no way to tell why.
+        let scene = scene_with_node(serde_json::json!({
+            "node_id": "shape",
+            "kind": "path",
+            "size": {"width": 100, "height": 100},
+            "fill": {"red": 255, "green": 255, "blue": 255},
+            "path": {"segments": [
+                {"op": "move_to", "x": 10, "y": 10},
+                {"op": "line_to", "x": 90, "y": 10}
+            ]}
+        }));
+        assert!(
+            codes(&scene).contains(&"MOTION_PATH_WITH_SIZE".to_owned()),
+            "{:?}",
+            codes(&scene)
+        );
+    }
+
+    #[test]
+    fn geometry_on_a_non_path_node_is_refused() {
+        let scene = scene_with_node(serde_json::json!({
+            "node_id": "card",
+            "kind": "rectangle",
+            "size": {"width": 100, "height": 100},
+            "fill": {"red": 255, "green": 255, "blue": 255},
+            "path": {"segments": [{"op": "move_to", "x": 0, "y": 0}]}
+        }));
+        assert!(
+            codes(&scene).contains(&"MOTION_PATH_ON_NON_PATH".to_owned()),
+            "{:?}",
+            codes(&scene)
+        );
+    }
+
+    #[test]
+    fn a_paths_bounds_include_its_control_points() {
+        // The box is allowed to be larger than the ink and must never be smaller:
+        // a selection outline that cuts through a curve is a lie about the shape.
+        let segments = vec![
+            MotionPathSegment::MoveTo { x: 10.0, y: 10.0 },
+            MotionPathSegment::CubicTo {
+                c1x: 50.0,
+                c1y: 0.0,
+                c2x: 90.0,
+                c2y: 30.0,
+                x: 100.0,
+                y: 10.0,
+            },
+        ];
+        let path = MotionPath {
+            segments,
+            fill_rule: MotionFillRule::default(),
+        };
+        let (min_x, min_y, max_x, max_y) = path.bounds().expect("it has geometry");
+        assert_eq!((min_x, min_y), (10.0, 0.0));
+        assert_eq!((max_x, max_y), (100.0, 30.0));
+    }
+
+    #[test]
+    fn an_empty_path_has_no_bounds() {
+        let path = MotionPath::default();
+        assert!(path.bounds().is_none());
+    }
+
+    #[test]
+    fn a_version_four_scene_still_parses_and_validates() {
+        // Version 5 is additive: a document written before paths existed must read
+        // exactly as it did, which is the promise every schema bump here makes.
+        let scene = serde_json::json!({
+            "format": "opencut-reinforced-motion-scene",
+            "schema_version": 4,
+            "scene_id": "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f",
+            "name": "Historical",
+            "duration": {"numerator": 2, "denominator": 1},
+            "canvas": {"width": 1920, "height": 1080},
+            "assets": [],
+            "nodes": [{
+                "node_id": "card",
+                "kind": "rectangle",
+                "position": {"x": 10, "y": 10},
+                "size": {"width": 200, "height": 100},
+                "fill": {"red": 32, "green": 64, "blue": 128}
+            }],
+            "animations": []
+        });
+        let parsed = parse_motion_scene(&serde_json::to_vec(&scene).unwrap()).expect("it parses");
+        assert_eq!(parsed.schema_version, 4);
+        assert!(validate_scene(&parsed).ok);
+        // And serialising it back does not invent a `path` key on a rectangle.
+        let encoded = serde_json::to_string(&parsed).unwrap();
+        assert!(!encoded.contains("\"path\""), "{encoded}");
     }
 
     #[test]
@@ -2058,6 +2464,9 @@ pub struct MotionInstruction {
     /// A two-stop fill that replaces `fill` when the shape is drawn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gradient: Option<MotionGradient>,
+    /// The geometry of a path instruction, already resolved from the node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<MotionPath>,
 }
 
 /// Everything a renderer draws for one exact time.
@@ -2373,6 +2782,7 @@ fn resolve_node(
         letter_spacing: node.letter_spacing,
         corner_radius: node.corner_radius,
         gradient: node.gradient,
+        path: node.path.clone(),
     }
 }
 

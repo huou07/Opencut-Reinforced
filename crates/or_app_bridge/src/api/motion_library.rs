@@ -627,18 +627,46 @@ pub fn motion_scene_read(root: String, path: String) -> MotionSceneView {
             "The scene file is larger than the 8 MiB scene limit.",
         );
     }
-    let text = match std::fs::read_to_string(source) {
-        Ok(text) => text,
-        Err(_) => {
-            return scene_failure(
-                "MOTION_SCENE_UNREADABLE",
-                "The scene file could not be read as UTF-8 JSON.",
-            );
+    // An SVG opens here too, and what comes back is EDITABLE GEOMETRY rather than a
+    // picture of the artwork: every shape is a path node with numbers a person can
+    // move. The two formats share this entry point on purpose — the panel has one
+    // "open a drawing" control, and a second verb for a second extension is how a
+    // product ends up with two things a user has to know.
+    let scene = if source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
+    {
+        let bytes = match std::fs::read(source) {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                return scene_failure("MOTION_SVG_UNREADABLE", "The drawing could not be read.");
+            }
+        };
+        let name = source
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .filter(|stem| !stem.is_empty())
+            .unwrap_or("Drawing")
+            .to_owned();
+        match or_motion::svg::scene_from_svg(&bytes, &name, 3_000) {
+            Ok(imported) => imported.scene,
+            Err(error) => return scene_failure(error.code(), error.message()),
         }
-    };
-    let scene = match parse_scene(&text) {
-        Ok(scene) => scene,
-        Err((code, message)) => return scene_failure(&code, message),
+    } else {
+        let text = match std::fs::read_to_string(source) {
+            Ok(text) => text,
+            Err(_) => {
+                return scene_failure(
+                    "MOTION_SCENE_UNREADABLE",
+                    "The scene file could not be read as UTF-8 JSON.",
+                );
+            }
+        };
+        match parse_scene(&text) {
+            Ok(scene) => scene,
+            Err((code, message)) => return scene_failure(&code, message),
+        }
     };
     let source_directory = source
         .parent()
@@ -1011,6 +1039,7 @@ fn node_kind_name(kind: or_motion::MotionNodeKind) -> String {
         or_motion::MotionNodeKind::Ellipse => "ellipse",
         or_motion::MotionNodeKind::Arrow => "arrow",
         or_motion::MotionNodeKind::Image => "image",
+        or_motion::MotionNodeKind::Path => "path",
     }
     .to_owned()
 }
@@ -1404,6 +1433,95 @@ mod tests {
         let bad_category = motion_asset_save(root, "{}".to_owned(), Some("nope".to_owned()));
         assert!(!bad_category.ok);
         assert_eq!(bad_category.code, "MOTION_ASSET_INVALID_JSON");
+    }
+
+    #[test]
+    fn opening_an_svg_gives_an_editable_scene_rather_than_a_picture() {
+        let directory = TempDirectory::new();
+        let root = directory.0.join("library").display().to_string();
+        let drawing = directory.0.join("logo.svg");
+        fs::write(
+            &drawing,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60">
+  <rect x="4" y="4" width="50" height="52" fill="#204080"/>
+  <circle cx="90" cy="30" r="26" fill="#e0a020"/>
+</svg>"##,
+        )
+        .unwrap();
+        let view = motion_scene_read(root, drawing.display().to_string());
+        assert!(view.ok, "{:?}", view.message);
+        assert_eq!((view.width, view.height), (120, 60));
+        // The point of the whole increment: the canvas receives path nodes with
+        // geometry, so a person can move a point rather than being handed a bitmap.
+        assert_eq!(view.nodes.len(), 2);
+        for node in &view.nodes {
+            assert_eq!(node.kind, "path", "{:?}", node.node_id);
+        }
+        let scene: serde_json::Value = serde_json::from_str(&view.scene_json).unwrap();
+        let segments = scene["nodes"][0]["path"]["segments"].as_array().unwrap();
+        assert_eq!(segments[0]["op"], "move_to");
+        // And it renders: a preview that came back empty would mean the geometry
+        // parsed but never drew.
+        assert_eq!(&view.preview_png[..8], b"\x89PNG\r\n\x1a\n");
+
+        // The preview is not blank: the square's own colour is somewhere in it.
+        let frame = or_motion::evaluate_scene(
+            &or_motion::parse_motion_scene(view.scene_json.as_bytes()).unwrap(),
+            or_core::RationalTime::new(0, 1).unwrap(),
+        )
+        .unwrap();
+        let raster = or_render::motion::rasterize_motion_frame(&frame).unwrap();
+        let pixels = raster.pixels();
+        let has_square = pixels
+            .chunks(4)
+            .any(|pixel| pixel[0] == 0x20 && pixel[1] == 0x40 && pixel[2] == 0x80);
+        assert!(has_square, "the square's own colour is not in the frame");
+    }
+
+    #[test]
+    fn opening_a_broken_drawing_answers_with_its_own_code() {
+        let directory = TempDirectory::new();
+        let root = directory.0.join("library").display().to_string();
+        let drawing = directory.0.join("broken.svg");
+        fs::write(&drawing, "<svg").unwrap();
+        let view = motion_scene_read(root, drawing.display().to_string());
+        assert!(!view.ok);
+        assert_eq!(view.code, "MOTION_SVG_UNREADABLE");
+    }
+
+    #[test]
+    fn opening_a_scene_file_still_takes_the_json_route() {
+        // The two formats share one entry point, so the proof that a `.svg` did not
+        // break the `.json` path belongs beside the SVG lanes.
+        let directory = TempDirectory::new();
+        let root = directory.0.join("library").display().to_string();
+        let scene_path = directory.0.join("card.ormotion.json");
+        fs::write(
+            &scene_path,
+            serde_json::to_vec(&serde_json::json!({
+                "format": "opencut-reinforced-motion-scene",
+                "schema_version": 5,
+                "scene_id": "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f",
+                "name": "Card",
+                "duration": {"numerator": 2, "denominator": 1},
+                "canvas": {"width": 320, "height": 180},
+                "assets": [],
+                "nodes": [{
+                    "node_id": "card",
+                    "kind": "rectangle",
+                    "position": {"x": 10, "y": 10},
+                    "size": {"width": 100, "height": 60},
+                    "fill": {"red": 40, "green": 80, "blue": 160}
+                }],
+                "animations": []
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let view = motion_scene_read(root, scene_path.display().to_string());
+        assert!(view.ok, "{:?}", view.message);
+        assert_eq!(view.nodes.len(), 1);
+        assert_eq!(view.nodes[0].kind, "rectangle");
     }
 
     #[test]

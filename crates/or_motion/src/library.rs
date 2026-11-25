@@ -434,6 +434,7 @@ impl MotionLibrary {
             letter_spacing: None,
             corner_radius: None,
             gradient: None,
+            path: None,
             spans: None,
         };
         let parameter =
@@ -1006,6 +1007,7 @@ mod tests {
                     letter_spacing: None,
                     corner_radius: None,
                     gradient: None,
+                    path: None,
                     spans: None,
                 }],
                 animations: vec![],

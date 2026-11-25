@@ -1758,7 +1758,10 @@ void main() {
     tester,
   ) async {
     // The button is labelled "Open a scene file (.ormotion.json)", so it must ask
-    // the labelled scene dialog. It used to reuse the multi-select media panel:
+    // the labelled scene dialog — which now also accepts a drawing, because what
+    // an SVG produces is an editable scene and refusing it here would mean the
+    // only way to open a logo is the CLI. It used to reuse the multi-select media
+    // panel:
     // that panel offers video and audio this action cannot open, cannot say which
     // file was meant when several are chosen, and on macOS takes no type filter
     // at all — so a person following the label met a dialog that contradicted it.
@@ -1780,11 +1783,13 @@ void main() {
       1,
       reason: 'the scene button must use the labelled scene dialog',
     );
-    expect(picker.lastCompanionInputLabel, 'Motion scene');
+    expect(picker.lastCompanionInputLabel, 'Motion scene or drawing');
     expect(
       picker.lastCompanionInputExtensions,
-      contains('json'),
-      reason: 'the dialog must be filtered to scene files',
+      containsAll(<String>['json', 'svg']),
+      reason:
+          'the dialog must offer both files this control can open: a scene and '
+          'an editable drawing',
     );
     // It must NOT have gone through the general media panel, which is the defect
     // this test pins.
@@ -1794,6 +1799,34 @@ void main() {
       reason:
           'a scene is not media; the multi-select media panel is the wrong '
           'dialog for a control that promises one scene file',
+    );
+  });
+
+  testWidgets('a chosen drawing opens in the scene canvas', (tester) async {
+    // The control accepts an SVG now, so what it hands the reader matters: the
+    // path must reach the scene reader, which turns the drawing's shapes into
+    // editable paths. A control that filtered `.svg` out would be a picker that
+    // offers a file and then refuses it.
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/scene-drawing.orproj'
+      ..companionInputPath = '/tmp/logo.svg';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Scene drawing');
+
+    await tester.tap(find.byKey(const ValueKey('editor-tool-motion')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('motion-library-import-scene')));
+    await tester.pumpAndSettle();
+
+    // The shell's own guard is what this proves: the picker is a hint, so the
+    // extension is checked afterwards, and a `.svg` must pass that check rather
+    // than being refused with the scene-file sentence.
+    expect(
+      find.text('Choose a motion scene (.ormotion.json) or a drawing (.svg).'),
+      findsNothing,
+      reason: 'a drawing is a file this control opens',
     );
   });
 
@@ -1817,7 +1850,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.text('Choose a motion scene file (.ormotion.json).'),
+      find.text('Choose a motion scene (.ormotion.json) or a drawing (.svg).'),
       findsOneWidget,
     );
   });

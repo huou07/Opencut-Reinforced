@@ -75,6 +75,7 @@ fn kinds(frame: &MotionFrame) -> BTreeMap<&'static str, usize> {
             MotionNodeKind::Ellipse => "ellipse",
             MotionNodeKind::Arrow => "arrow",
             MotionNodeKind::Image => "image",
+            MotionNodeKind::Path => "path",
         };
         *counts.entry(name).or_insert(0) += 1;
     }
@@ -102,6 +103,7 @@ fn only(frame: &MotionFrame, keep: &[&str]) -> MotionFrame {
             MotionNodeKind::Ellipse => "ellipse",
             MotionNodeKind::Arrow => "arrow",
             MotionNodeKind::Image => "image",
+            MotionNodeKind::Path => "path",
         };
         keep.contains(&name)
     });

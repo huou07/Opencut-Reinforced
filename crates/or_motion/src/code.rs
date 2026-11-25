@@ -486,6 +486,7 @@ pub fn scene_from_source(
             letter_spacing: None,
             corner_radius: None,
             gradient: None,
+            path: None,
             spans: None,
         },
         MotionNode {
@@ -513,6 +514,7 @@ pub fn scene_from_source(
             letter_spacing: None,
             corner_radius: None,
             gradient: None,
+            path: None,
             spans: None,
         },
     ];
@@ -581,6 +583,7 @@ pub fn scene_from_source(
                 letter_spacing: None,
                 corner_radius: None,
                 gradient: None,
+                path: None,
             });
 
             if character_ends.is_empty() {

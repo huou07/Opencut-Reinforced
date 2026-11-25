@@ -1141,6 +1141,7 @@ fn kind_name(kind: MotionNodeKind) -> &'static str {
         MotionNodeKind::Ellipse => "ellipse",
         MotionNodeKind::Arrow => "arrow",
         MotionNodeKind::Image => "image",
+        MotionNodeKind::Path => "path",
     }
 }
 

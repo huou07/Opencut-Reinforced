@@ -2060,8 +2060,13 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
-  /// Picks one `.ormotion.json` scene so a scene authored by the CLI or an
-  /// agent can be opened and edited in the canvas.
+  /// Picks one `.ormotion.json` scene or one `.svg` drawing, so a scene authored
+  /// by the CLI or an agent — or a logo a designer sent — can be opened and edited
+  /// in the canvas.
+  ///
+  /// An SVG arrives here rather than at the media importer because what a person
+  /// wants from an imported logo is an editable drawing, not a picture of one:
+  /// the reader turns its shapes into path nodes.
   ///
   /// This asks the picker for a scene file rather than reusing the multi-select
   /// media panel. The button is labelled "Open a scene file (.ormotion.json)",
@@ -2074,12 +2079,15 @@ class _AppShellState extends State<AppShell> {
   Future<String?> _pickMotionScene() async {
     try {
       final source = await widget.projectFilePicker.openCompanionInput(
-        label: 'Motion scene',
-        extensions: const ['ormotion.json', 'json'],
+        label: 'Motion scene or drawing',
+        extensions: const ['ormotion.json', 'json', 'svg'],
       );
       if (source == null || source.isEmpty) return null;
-      if (!source.toLowerCase().endsWith('.json')) {
-        _showUnavailable('Choose a motion scene file (.ormotion.json).');
+      final lowered = source.toLowerCase();
+      if (!lowered.endsWith('.json') && !lowered.endsWith('.svg')) {
+        _showUnavailable(
+          'Choose a motion scene (.ormotion.json) or a drawing (.svg).',
+        );
         return null;
       }
       return source;

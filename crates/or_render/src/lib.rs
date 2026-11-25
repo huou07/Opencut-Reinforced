@@ -8195,6 +8195,7 @@ mod tests {
 }
 pub mod motion;
 mod motion_image;
+pub(crate) mod motion_path;
 pub mod scopes;
 mod text;
 pub mod trace;

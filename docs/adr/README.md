@@ -22,6 +22,7 @@ the machine execution plan; they do not replace `docs/archive/execution/PLAN.jso
 - [0014 — Custom easing curves in the scene schema](0014-motion-easing-curves.md) (Implemented; versions 1–3 stay readable)
 - [0015 — Export frame handoff, hardware colour conversion and zero-copy](0015-export-frame-handoff-and-hardware-colour.md) (Implemented — option 1 landed 2026-10-27; options 2 and 3 refused)
 - [0016 — Compositing primitives belong on the layer, not in the effect stack](0016-compositing-primitives-on-the-layer-uniform.md) (Implemented 2026-11-15: blend modes, masks and chroma key are layer properties; the stack stays colour transforms)
+- [0017 — A vector path node, and schema version 5](0017-a-vector-path-node-and-schema-version-5.md) (Implemented 2026-11-26: an SVG imports as editable geometry; versions 1–4 stay readable)
 
 All records are architecture intent. A later implementation checkpoint must
 provide its own dependency, platform, licensing, test, and migration evidence.

@@ -341,6 +341,7 @@ mod tests {
                 letter_spacing: None,
                 corner_radius: None,
                 gradient: None,
+                path: None,
             }],
             animations: vec![],
             camera: None,

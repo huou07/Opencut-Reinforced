@@ -236,6 +236,10 @@ pub(crate) struct Canvas {
 }
 
 impl Canvas {
+    pub(crate) fn height_pixels(&self) -> u32 {
+        self.height
+    }
+
     /// Source-over blend of one straight-alpha colour onto the canvas.
     pub(crate) fn blend(&mut self, x: i64, y: i64, color: [f64; 4]) {
         let source_alpha = color[3].clamp(0.0, 1.0);
@@ -413,7 +417,7 @@ fn gradient_color(
     ]
 }
 
-fn rgba(color: MotionColor, opacity: f64) -> [f64; 4] {
+pub(crate) fn rgba(color: MotionColor, opacity: f64) -> [f64; 4] {
     [
         color.red as f64 / 255.0,
         color.green as f64 / 255.0,
@@ -685,6 +689,12 @@ fn draw_instruction(
                     }
                 }
             }
+        }
+        MotionNodeKind::Path => {
+            let Some(path) = instruction.path.as_ref() else {
+                return Ok(());
+            };
+            crate::motion_path::draw_motion_path(canvas, instruction, path);
         }
         MotionNodeKind::Text => {
             let Some(content) = &instruction.text else {

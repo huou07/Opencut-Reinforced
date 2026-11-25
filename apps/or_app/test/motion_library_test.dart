@@ -212,8 +212,15 @@ List<MotionSceneNodeView> _fakeNodes(Map<String, dynamic> scene) {
           rotationDegrees: (node['rotation_degrees'] as num?)?.toDouble() ?? 0,
           resizable:
               kind == 'rectangle' || kind == 'ellipse' || kind == 'image',
+          // A path draws its own stroke from its segments, so the bridge reports it
+          // as strokeable; it is NOT resizeable, because its shape comes from
+          // coordinates. The fake copies both rules or a widget test would be
+          // asserting against a double that disagrees with the engine.
           strokeable:
-              kind == 'rectangle' || kind == 'ellipse' || kind == 'arrow',
+              kind == 'rectangle' ||
+              kind == 'ellipse' ||
+              kind == 'arrow' ||
+              kind == 'path',
           depth: 0,
           animated: false,
         );
@@ -1135,6 +1142,75 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     expect(gateway.edits.last['op'], 'set_text');
     expect(controller.sceneNodes.single.text, 'Inline edit');
+  });
+
+  testWidgets('an imported drawing is listed and named as a drawing', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late MotionLibraryController controller;
+    late _FakeMotionGateway gateway;
+    late Directory support;
+    await tester.runAsync(() async {
+      (controller, gateway, support) = await buildController();
+    });
+    // A scene like the one an imported SVG produces: a path node carrying
+    // geometry, with no `size` and no text.
+    gateway.scene
+      ..remove('nodes')
+      ..['nodes'] = [
+        {
+          'node_id': 'shape-0',
+          'kind': 'path',
+          'position': {'x': 0, 'y': 0},
+          'fill': {'red': 32, 'green': 64, 'blue': 128, 'alpha': 255},
+          'path': {
+            'segments': [
+              {'op': 'move_to', 'x': 10, 'y': 10},
+              {'op': 'line_to', 'x': 110, 'y': 10},
+              {'op': 'line_to', 'x': 110, 'y': 110},
+              {'op': 'close'},
+            ],
+          },
+        },
+      ];
+    await controller.importSceneFile('/tmp/logo.svg');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OrTheme.dark,
+        home: Scaffold(
+          body: SizedBox(
+            width: 340,
+            height: 2000,
+            child: MotionLibraryPanel(
+              controller: controller,
+              outputDirectory: support.path,
+              onInsertClip: (_) async => true,
+              onNotice: (_) {},
+              onOpenCodeMotion: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.byKey(const ValueKey('motion-node-shape-0')));
+    await tester.pump();
+
+    // The kind the engine reports is `path`, and the editor names it in words a
+    // person reads rather than falling through to "Object".
+    expect(find.text('Drawing'), findsOneWidget);
+    expect(find.text('Object'), findsNothing);
+    // A path carries an outline, so the control is offered. Without the engine's
+    // own strokeable rule this whole row is absent for a drawing.
+    expect(
+      find.byKey(const ValueKey('motion-node-outline-none')),
+      findsOneWidget,
+    );
   });
 
   testWidgets('the expanded editor retitles, recolours, resizes and deletes', (

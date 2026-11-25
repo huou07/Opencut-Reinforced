@@ -1825,6 +1825,7 @@ String _swatchName(Color swatch) =>
 
 IconData _kindIcon(String kind) => switch (kind) {
   'text' => Icons.title,
+  'path' => Icons.gesture,
   'rectangle' => Icons.crop_square,
   'ellipse' => Icons.circle_outlined,
   'arrow' => Icons.arrow_right_alt,
@@ -1835,6 +1836,7 @@ IconData _kindIcon(String kind) => switch (kind) {
 
 String _kindLabel(String kind) => switch (kind) {
   'text' => 'Text',
+  'path' => 'Drawing',
   'rectangle' => 'Rectangle',
   'ellipse' => 'Ellipse',
   'arrow' => 'Arrow',

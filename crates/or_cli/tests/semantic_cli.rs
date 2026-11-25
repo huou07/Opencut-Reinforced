@@ -2746,6 +2746,144 @@ fn motion_from_code_builds_a_highlighted_scene_from_a_sample() {
     }
 }
 
+/// An SVG a logo might be: one filled square and one circle, at their own size.
+const LOGO_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60">
+  <rect x="4" y="4" width="50" height="52" fill="#204080"/>
+  <circle cx="90" cy="30" r="26" fill="#e0a020"/>
+</svg>"##;
+
+#[test]
+fn motion_from_svg_writes_a_scene_of_editable_geometry() {
+    let directory = TestDirectory::new();
+    let source = directory.0.join("logo.svg");
+    fs::write(&source, LOGO_SVG).unwrap();
+    let scene = directory.0.join("logo.ormotion.json");
+
+    let output = cli([
+        OsString::from("motion"),
+        OsString::from("from-svg"),
+        OsString::from("--source"),
+        source.clone().into_os_string(),
+        OsString::from("--output"),
+        scene.clone().into_os_string(),
+        OsString::from("--duration-ms"),
+        OsString::from("4000"),
+        OsString::from("--json"),
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    let summary: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(summary["node_count"], 2);
+    assert_eq!(summary["width"], 120);
+    assert_eq!(summary["height"], 60);
+    assert_eq!(summary["duration_milliseconds"], 4000);
+    assert_eq!(summary["validation_ok"], true);
+    assert_eq!(summary["dropped"].as_array().unwrap().len(), 0);
+
+    // The written file is a scene a person can edit: path nodes carrying numbers,
+    // not a rasterised picture of the artwork.
+    let written: Value = serde_json::from_slice(&fs::read(&scene).unwrap()).unwrap();
+    let nodes = written["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 2);
+    for node in nodes {
+        assert_eq!(node["kind"], "path");
+        let segments = node["path"]["segments"].as_array().unwrap();
+        assert!(segments.len() >= 2, "{node}");
+        assert_eq!(segments[0]["op"], "move_to");
+    }
+    // The square kept its own colour and its own corners.
+    let square = &nodes[0];
+    assert_eq!(square["fill"]["red"], 0x20);
+    assert_eq!(square["fill"]["green"], 0x40);
+    assert_eq!(square["fill"]["blue"], 0x80);
+
+    // And the ordinary validator accepts what was written, so this verb cannot
+    // produce a file no other command will read.
+    let validated = cli([
+        OsString::from("motion"),
+        OsString::from("validate"),
+        OsString::from("--file"),
+        scene.into_os_string(),
+        OsString::from("--json"),
+    ]);
+    assert!(validated.status.success(), "{validated:?}");
+    let validation: Value = serde_json::from_slice(&validated.stdout).unwrap();
+    assert_eq!(validation["ok"], true);
+}
+
+#[test]
+fn motion_from_svg_reports_what_it_could_not_keep() {
+    let directory = TestDirectory::new();
+    let source = directory.0.join("shadowed.svg");
+    fs::write(
+        &source,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">
+  <defs><filter id="drop"><feGaussianBlur stdDeviation="2"/></filter></defs>
+  <rect width="40" height="40" fill="#101010" filter="url(#drop)"/>
+</svg>"##,
+    )
+    .unwrap();
+    let scene = directory.0.join("shadowed.ormotion.json");
+    let output = cli([
+        OsString::from("motion"),
+        OsString::from("from-svg"),
+        OsString::from("--source"),
+        source.into_os_string(),
+        OsString::from("--output"),
+        scene.into_os_string(),
+        OsString::from("--json"),
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    let summary: Value = serde_json::from_slice(&output.stdout).unwrap();
+    // The shape is still editable; what is gone is the shading, and the answer says
+    // so instead of leaving a person to notice it in the picture.
+    assert_eq!(summary["node_count"], 1);
+    let dropped = summary["dropped"].as_array().unwrap();
+    assert!(
+        dropped
+            .iter()
+            .any(|note| note.as_str().unwrap_or_default().contains("filter")),
+        "{dropped:?}"
+    );
+}
+
+#[test]
+fn motion_from_svg_refuses_a_file_that_is_not_a_drawing() {
+    let directory = TestDirectory::new();
+    let source = directory.0.join("broken.svg");
+    fs::write(&source, "<svg").unwrap();
+    let output = cli([
+        OsString::from("motion"),
+        OsString::from("from-svg"),
+        OsString::from("--source"),
+        source.into_os_string(),
+        OsString::from("--output"),
+        directory.0.join("broken.ormotion.json").into_os_string(),
+        OsString::from("--json"),
+    ]);
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(error["error"]["code"], "MOTION_SVG_UNREADABLE");
+}
+
+#[test]
+fn motion_from_svg_refuses_a_duration_that_is_not_a_duration() {
+    let directory = TestDirectory::new();
+    let source = directory.0.join("logo.svg");
+    fs::write(&source, LOGO_SVG).unwrap();
+    let output = cli([
+        OsString::from("motion"),
+        OsString::from("from-svg"),
+        OsString::from("--source"),
+        source.into_os_string(),
+        OsString::from("--output"),
+        directory.0.join("logo.ormotion.json").into_os_string(),
+        OsString::from("--duration-ms"),
+        OsString::from("0"),
+        OsString::from("--json"),
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+}
+
 #[test]
 fn motion_from_code_refuses_a_sample_larger_than_it_draws() {
     let directory = TestDirectory::new();

@@ -302,10 +302,56 @@ spinner and one disabled control, and the job surface that would carry a percent
 is the export path's, not this one. Nothing runs a refresh on a timer, and nothing
 watches the filesystem for the edit that made the row stale.
 
+## A drawing that stays a drawing
+
+Importing a logo used to make a picture of it. The media importer has no SVG
+decoder in the shipped FFmpeg profile, so a `.svg` was rasterised to a PNG at the
+door and arrived on the timeline as an ordinary image — correct for a mark that
+sits on a card, useless for one somebody wants to change.
+
+The Motion panel's **Open a scene file** control now takes a `.svg` as well, and
+what it returns is geometry: every shape in the document becomes a `path` node
+whose segments are typed numbers, so moving a point, recolouring a shape or
+changing its outline is an edit rather than a re-export. `or motion from-svg
+--source logo.svg --output logo.ormotion.json` writes the same scene from a
+script.
+
+| The document says | The scene gets |
+|---|---|
+| an outline, straight or curved | `path` segments: `move_to`, `line_to`, `quad_to`, `cubic_to`, `close` — curves stay curves |
+| a flat fill, a flat stroke | the same colour, the same width |
+| `fill-rule: evenodd` | `even_odd`; anything else is `nonzero` |
+| a filter, a gradient, a clip, a mask, an embedded image, text | nothing — and the answer names it once |
+| a canvas larger than 8192 px | a clamped canvas with the geometry scaled to match |
+
+Nothing is approximated. A gradient does not become its first stop and a filter
+is not silently skipped: a shape that needed either is left out and reported, and
+a document where every shape needed one is refused with the reasons instead of
+being imported empty. What comes back validates, renders through the ordinary
+rasteriser and materialises through the ordinary encoder, so an imported drawing
+is a scene like any other.
+
+**Where a person meets it.** The Motion panel's file control accepts `.ormotion.json`
+and `.svg`; an imported drawing appears in the object list labelled **Drawing**
+with its shapes as paths, carries an outline control, and has no resize handle —
+its size is its coordinates, and the validator refuses a `size` on a path rather
+than ignoring one.
+
+**Not claimed:** there is no SVG EXPORT and no round trip back to `.svg`; a
+gradient, pattern, clip path or piece of text is reported, never reconstructed;
+SMIL or scripted SVG animation is not read (a scene animates from its own
+keyframes); and the MEDIA importer still rasterises a `.svg`, because a clip on
+the timeline is a picture of the artwork while this path is about the editable
+drawing.
+
 ## Bounds
 
 Code and its highlight theme are untrusted input: bound the parser, never execute
 the sample, and bound asset size, node count, duration and evaluation work.
+
+An imported SVG is untrusted input too: refused past 4 MiB before parsing, bounded
+to 4096 shapes, 4096 segments per path and coordinates within ±100 000, with the
+canvas clamped to 8192 px.
 
 ## Deferred
 
@@ -326,11 +372,14 @@ timeline has no scene clip type: that remains the deferred part.
 - `crates/or_app_bridge/src/api/motion.rs` — bridge surface
 - `crates/or_core/src/composition_link.rs` — the ledger of what produced each render, the files each one read, the four states it answers, and the resolved paths a caller acts on
 - `crates/or_cli/src/commands.rs::run_composition_refresh` — the one verb that turns a stale row back into a render
+- `crates/or_motion/src/svg.rs` — an SVG document into scene geometry, and what it left behind
+- `crates/or_render/src/motion_path.rs` — a path node drawn: scanline fill with its fill rule, then its stroke
 - `crates/or_render/` — evaluation into the render spine
 - `apps/or_app/lib/` — Motion panel and insertion flow
 - ADR: [docs/adr/0007-declarative-motion-scenes-and-procedural-isolation.md](../adr/0007-declarative-motion-scenes-and-procedural-isolation.md),
   [docs/adr/0012-scene-typography-schema-v2.md](../adr/0012-scene-typography-schema-v2.md),
-  [docs/adr/0013-scene-shape-style-schema-v3.md](../adr/0013-scene-shape-style-schema-v3.md)
+  [docs/adr/0013-scene-shape-style-schema-v3.md](../adr/0013-scene-shape-style-schema-v3.md),
+  [docs/adr/0017-a-vector-path-node-and-schema-version-5.md](../adr/0017-a-vector-path-node-and-schema-version-5.md)
 
 ## Related
 

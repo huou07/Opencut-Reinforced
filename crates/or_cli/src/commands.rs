@@ -590,12 +590,13 @@ fn run_motion(args: &[OsString], json: bool) -> Result<String, CliError> {
         "audit" => run_motion_audit(&args[1..], json),
         "render" => run_motion_render(&args[1..], json),
         "from-code" => run_motion_from_code(&args[1..], json),
+        "from-svg" => run_motion_from_svg(&args[1..], json),
         "materialize" => run_motion_materialize(&args[1..], json),
         "publish" => run_motion_publish(&args[1..], json),
         "asset" => run_motion_asset(&args[1..], json),
         _ => Err(CliError::usage(
             json,
-            "unknown motion action; expected validate, inspect, evaluate, layout, audit, render, from-code, materialize, publish or asset",
+            "unknown motion action; expected validate, inspect, evaluate, layout, audit, render, from-code, from-svg, materialize, publish or asset",
         )),
     }
 }
@@ -607,6 +608,111 @@ fn run_motion(args: &[OsString], json: bool) -> Result<String, CliError> {
 /// running app over local IPC instead of linking a second encoder into the CLI.
 /// Materialisation writes a persistent file and never mutates the project; the
 /// caller registers the result with the ordinary media and timeline commands.
+/// Turns an SVG document into an editable scene.
+///
+/// The point is that the result is GEOMETRY, not a picture: every shape becomes a
+/// path node a person can move, recolour or re-shape. What the document asked for
+/// that a scene cannot draw — a filter, a gradient, embedded text — is reported
+/// rather than silently approximated, because a drawing that quietly loses its
+/// shading is worse than one that says what it left behind.
+fn run_motion_from_svg(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(
+        args,
+        &["--source", "--output", "--title", "--duration-ms"],
+        &[],
+        json,
+    )?;
+    let source_path = required_path(&options, "--source", json)?;
+    let output = required_path(&options, "--output", json)?;
+    let bytes = std::fs::read(&source_path)
+        .map_err(|error| CliError::usage(json, format!("the source could not be read: {error}")))?;
+    let title = match options.value("--title") {
+        Some(value) => value.to_string_lossy().into_owned(),
+        None => source_path
+            .file_stem()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Drawing".to_owned()),
+    };
+    let duration_milliseconds = match options.value("--duration-ms") {
+        Some(value) => value
+            .to_str()
+            .and_then(|text| text.parse::<u64>().ok())
+            .filter(|milliseconds| *milliseconds > 0)
+            .ok_or_else(|| {
+                CliError::usage(json, "--duration-ms must be a positive whole number")
+            })?,
+        None => 3_000,
+    };
+    let imported =
+        or_motion::svg::scene_from_svg(&bytes, &title, duration_milliseconds).map_err(|error| {
+            CliError::new(
+                4,
+                json,
+                "motion_scene",
+                error.code(),
+                error.message().to_owned(),
+            )
+        })?;
+    let validation = or_motion::validate_scene(&imported.scene);
+    if !validation.ok {
+        // A scene this verb builds failing its own validator is a defect here, not a
+        // caller error, so it is reported with the codes rather than blamed on the
+        // document the caller handed over.
+        return Err(CliError::new(
+            5,
+            json,
+            "motion_scene",
+            "SVG_SCENE_INVALID",
+            format!(
+                "the imported scene does not validate: {}",
+                validation
+                    .errors
+                    .iter()
+                    .map(|error| error.code.clone())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        ));
+    }
+    let encoded = serde_json::to_vec_pretty(&imported.scene).map_err(|error| {
+        CliError::usage(json, format!("the scene could not be encoded: {error}"))
+    })?;
+    std::fs::write(&output, &encoded).map_err(|error| {
+        CliError::usage(json, format!("the scene could not be written: {error}"))
+    })?;
+    let inspection = or_motion::inspect_motion_scene(&imported.scene);
+    if json {
+        return Ok(json_string(serde_json::json!({
+            "scene_id": imported.scene.scene_id,
+            "output": output.display().to_string(),
+            "bytes_written": encoded.len(),
+            "node_count": inspection.node_count,
+            "width": imported.scene.canvas.width,
+            "height": imported.scene.canvas.height,
+            "duration_milliseconds": inspection.duration_milliseconds,
+            "dropped": imported.dropped,
+            "validation_ok": inspection.validation.ok,
+        })));
+    }
+    let mut answer = format!(
+        "Wrote {} ({} shapes, {}x{}, {} ms) from {}",
+        output.display(),
+        inspection.node_count,
+        imported.scene.canvas.width,
+        imported.scene.canvas.height,
+        inspection.duration_milliseconds,
+        source_path.display()
+    );
+    if !imported.dropped.is_empty() {
+        answer.push_str(&format!(
+            "\n{} thing(s) in the document could not be kept: {}",
+            imported.dropped.len(),
+            imported.dropped.join("; ")
+        ));
+    }
+    Ok(answer)
+}
+
 fn run_motion_materialize(args: &[OsString], json: bool) -> Result<String, CliError> {
     let options = Options::parse(
         args,
@@ -1421,6 +1527,7 @@ fn motion_node_kind_label(kind: or_motion::MotionNodeKind) -> &'static str {
         or_motion::MotionNodeKind::Ellipse => "ellipse",
         or_motion::MotionNodeKind::Arrow => "arrow",
         or_motion::MotionNodeKind::Image => "image",
+        or_motion::MotionNodeKind::Path => "path",
     }
 }
 
@@ -1877,6 +1984,7 @@ fn run_motion_evaluate(args: &[OsString], json: bool) -> Result<String, CliError
                 or_motion::MotionNodeKind::Ellipse => "ellipse",
                 or_motion::MotionNodeKind::Arrow => "arrow",
                 or_motion::MotionNodeKind::Image => "image",
+                or_motion::MotionNodeKind::Path => "path",
             },
             instruction.position.x,
             instruction.position.y,
