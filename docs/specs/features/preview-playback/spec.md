@@ -135,6 +135,16 @@ the numbers there are the current basis, not a permanent target.
   counts one thread produces — the histograms are summed, and the lane
   `a_banded_measurement_is_the_serial_measurement` compares the two over four
   frame sizes.
+- **P6** A seek MUST be judged by where it lands, not only by where it is sent:
+  the decoder skips to the keyframe at or before the requested time, so on a
+  source with few keyframes a seek still decodes most of the span it was asked
+  to skip. A forward jump MUST therefore seek instead of decoding every frame in
+  between once it is long enough to repay a seek, and it MUST stop seeking when
+  the last seek proved that walking is cheaper here. The break-even is measured,
+  not assumed: on the Debian host a backward seek costs 42.8 ms on
+  `long720_h264_aac.mp4` (one keyframe per 144 frames) and 10.3 ms on a dense-GOP
+  rendering of the same content, against ~1.0 ms for a walked frame. Sequential
+  playback MUST NOT seek — a one-frame step is never a jump.
 - Measurement discipline: a pacing claim names the build lane (release vs debug),
   the host, the fixture and the aggregation. Debug-lane pacing is a measurement,
   not a performance claim.
@@ -186,6 +196,19 @@ the numbers there are the current basis, not a permanent target.
   against 1.77/1.90 at sixteen), and the blur passes it shares a host with had
   already been corrected for the same reason.
 
+- **AC12** A forward jump long enough to be a scrub (`five seconds` on a 24 fps
+  stream) MUST seek rather than decode the frames in between, and MUST NOT seek
+  when its own recorded evidence says walking is cheaper — the two readings of
+  the same lane, `a_forward_jump_seeks_before_walking_every_frame` and
+  `a_seek_that_still_walked_teaches_the_next_jump_to_walk`. Sequential playback
+  MUST keep `seeks == 0` over thirty one-frame steps
+  (`a_one_frame_step_never_seeks`).
+- **AC13** The lanes that pin a seek decision MUST compare against the decision
+  the code makes from the SEEK's own outcome, not against a second hand-written
+  rule: `seek_walk_frames` is recorded inside the session, so a lane that
+  pre-computed the break-even itself could pass while the shipped code never
+  recorded anything.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -201,6 +224,8 @@ the numbers there are the current basis, not a permanent target.
 | R10 (texture lifetime) | `scripts/ui_scenarios/fresh-user-first-video.json` steps 18–19 (`wait_key ^or-viewer-texture-[0-9]+$`, `expect_absent Viewer texture unavailable`); proven red on Debian with `packages/or_viewer_texture/linux/or_viewer_texture_plugin.cc` reverted | journey |
 | P1–P3 | `scripts/ui_scenarios/performance-profiles.json` on each host | journey |
 | AC11 | `crates/or_render/src/scopes.rs::a_large_frame_is_banded_to_the_shipped_cap` (asserts the shipped `MAX_SCOPE_WORKERS` AND that the band count follows it — red if either moves alone) | unit |
+| P6, AC12 | `crates/or_media/tests/software_decode.rs::a_forward_jump_seeks_before_walking_every_frame` (a five-second jump on the 24 fps fixture must take exactly one seek — **proven red** by removing the jump rule, by scoping it to backwards jumps only, and by never seeking on a rated stream); `::a_seek_that_still_walked_teaches_the_next_jump_to_walk` (the second identical jump must NOT seek — **proven red** by fixing `seek_walk_frames` at zero, and by letting the decoded-frame fallback overrule the rate's verdict); `::a_one_frame_step_never_seeks` | integration |
+| AC13 | the same lanes: `seek_walk_frames` is written by the session, so no lane re-derives the break-even | integration |
 | P5, AC10 | `crates/or_render/src/scopes.rs::tests` (`a_banded_measurement_is_the_serial_measurement` compares a banded measurement against a serial reference at 640x480, 853x480, 1280x720 and 1920x1080 — **proven red** by letting the bands overlap by a row and by dropping the reduced-grid waveform column mapping; `every_band_boundary_lands_inside_the_frame` pins the partition at heights 480/721/1080/1081 — **proven red** by the same overlap; `the_lookup_tables_are_the_formulas_they_replaced` walks every luma level and every chroma code — **proven red twice**, once per table, by dividing by 255 instead of 256; and `a_small_frame_is_not_split_and_still_measures_the_same` pins the threshold where the split would cost more than it buys) | unit |
 
 ## Non-goals and rejected alternatives

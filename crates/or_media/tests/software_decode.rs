@@ -874,6 +874,122 @@ fn roomy_budgets() -> RuntimeBudgets {
     )
 }
 
+/// A forward jump long enough to be a scrub MUST seek, not decode every frame.
+///
+/// The session defines a discontinuity as a target EARLIER than the last
+/// request, so before this lane a five-second jump forward decoded all 120
+/// frames in between — 143 ms of work to present one picture on the six-second
+/// fixture, and minutes on a long source. Playback only ever asks for one frame
+/// at a time, so nothing in the product noticed.
+///
+/// The decision is made from the stream's declared frame rate, before a single
+/// frame is decoded, because the break-even measured on this host is a count of
+/// frames: a seek costs 42.8 ms on a sparse-GOP source and 10.3 ms on a dense one,
+/// against ~1.0 ms per walked frame.
+#[test]
+fn a_forward_jump_seeks_before_walking_every_frame() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(LONG_FIXTURE);
+    let source = MediaSourceRef::local_file(file_uri(&path)).expect("the fixture path is a URI");
+    let decoder = SoftwareMediaDecoder::new(&source, roomy_budgets()).expect("the fixture opens");
+    let cancellation = CancellationToken::new();
+    let mut session = decoder.open_video_session(&cancellation).unwrap();
+    session
+        .frame_at(time(1, 24), &cancellation)
+        .unwrap()
+        .unwrap();
+    let before = session.metrics();
+    let frame = session
+        .frame_at(time(5, 1), &cancellation)
+        .unwrap()
+        .unwrap();
+    let after = session.metrics();
+    eprintln!(
+        "OR_DECODER_FORWARD_JUMP seeks={} decoded={} presented={}/{}",
+        after.seeks - before.seeks,
+        after.decoded_frames - before.decoded_frames,
+        frame.descriptor().timing().timestamp().numerator(),
+        frame.descriptor().timing().timestamp().denominator(),
+    );
+    assert_eq!(
+        after.seeks - before.seeks,
+        1,
+        "a five-second forward jump must ask the container for a keyframe instead of walking"
+    );
+}
+
+/// A seek that still had to walk most of the span teaches the next jump to walk.
+///
+/// A seek lands on the keyframe at or BEFORE its target. On this fixture, whose
+/// 144 frames share one keyframe, the seek bought almost nothing — so the session
+/// records what the seek still cost and raises its own limit by that much. The
+/// second identical jump then walks, because walking is what the evidence says
+/// is cheaper here.
+#[test]
+fn a_seek_that_still_walked_teaches_the_next_jump_to_walk() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(LONG_FIXTURE);
+    let source = MediaSourceRef::local_file(file_uri(&path)).expect("the fixture path is a URI");
+    let decoder = SoftwareMediaDecoder::new(&source, roomy_budgets()).expect("the fixture opens");
+    let cancellation = CancellationToken::new();
+    let mut session = decoder.open_video_session(&cancellation).unwrap();
+    session
+        .frame_at(time(1, 24), &cancellation)
+        .unwrap()
+        .unwrap();
+    let jump = |session: &mut or_media::VideoDecodeSession| {
+        let before = session.metrics();
+        session
+            .frame_at(time(5, 1), &cancellation)
+            .unwrap()
+            .unwrap();
+        let after = session.metrics();
+        after.seeks - before.seeks
+    };
+    assert_eq!(jump(&mut session), 1, "the first long jump seeks");
+    session
+        .frame_at(RationalTime::ZERO, &cancellation)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        jump(&mut session),
+        0,
+        "a second identical jump must not pay for a seek the first one proved fruitless"
+    );
+}
+
+/// One-frame steps — what playback asks for — must never seek.
+#[test]
+fn a_one_frame_step_never_seeks() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(LONG_FIXTURE);
+    let source = MediaSourceRef::local_file(file_uri(&path)).expect("the fixture path is a URI");
+    let decoder = SoftwareMediaDecoder::new(&source, roomy_budgets()).expect("the fixture opens");
+    let cancellation = CancellationToken::new();
+    let mut session = decoder.open_video_session(&cancellation).unwrap();
+    session
+        .frame_at(RationalTime::ZERO, &cancellation)
+        .unwrap()
+        .unwrap();
+    let before = session.metrics();
+    for step in 1..=30_i64 {
+        let frame = session
+            .frame_at(time(step, 24), &cancellation)
+            .unwrap()
+            .unwrap();
+        let presented = frame.descriptor().timing().timestamp();
+        assert!(
+            presented.is_zero() || presented <= time(step, 24),
+            "step {step} presented {}/{} after the time it asked for",
+            presented.numerator(),
+            presented.denominator(),
+        );
+    }
+    let after = session.metrics();
+    assert_eq!(
+        after.seeks - before.seeks,
+        0,
+        "sequential playback must not seek"
+    );
+}
+
 /// A window decoded on its own must carry the same waveform a continuous
 /// decode of the same span produces.
 ///

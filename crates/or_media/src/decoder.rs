@@ -405,7 +405,7 @@ impl SoftwareMediaDecoder {
         }
         let input = self.open_input(cancellation)?;
         let still_image = is_still_image_format(input.format().name());
-        let (stream_index, time_base, context, display_rotation) = {
+        let (stream_index, time_base, frame_rate, context, display_rotation) = {
             let stream = input
                 .streams()
                 .best(ffmpeg::media::Type::Video)
@@ -417,6 +417,7 @@ impl SoftwareMediaDecoder {
             (
                 stream.index(),
                 TimestampBase::new(stream.time_base(), stream.start_time())?,
+                stream_frame_rate(&stream),
                 context,
                 display_rotation,
             )
@@ -428,6 +429,8 @@ impl SoftwareMediaDecoder {
             output,
             stream_index,
             time_base,
+            frame_rate,
+            seek_walk_frames: None,
             display_rotation,
             still_image,
             budgets: self.budgets.clone(),
@@ -1257,6 +1260,29 @@ pub struct VideoDecodeSessionMetrics {
     pub decoded_frames: u64,
 }
 
+/// How many frames a forward jump may decode before it seeks instead.
+///
+/// Measured on this host: a backward seek costs 42.8 ms on a sparse-GOP file and
+/// 10.3 ms on a dense one, while a walked frame costs ~1.0 ms. A seek therefore
+/// repays itself after 10–52 frames depending on how often the source puts down
+/// a keyframe, and the video decoder cannot see that count.
+///
+/// So the decision is made twice, both times against this one number. When the
+/// stream declares a frame rate, a jump spanning more than the limit in frames
+/// seeks without decoding first, and wastes nothing. With no rate to reason
+/// about, the session can only notice after the fact, and falls back to counting
+/// the frames it has decoded — which wastes at most the limit's worth of work.
+///
+/// The number is a starting guess, not a constant verdict. A seek lands on the
+/// keyframe at or before its target, so on a source that puts down one keyframe
+/// per six seconds a seek still has to decode most of the span it was asked to
+/// skip — measured on `long720_h264_aac.mp4` (one keyframe, 144 frames) at 122
+/// frames for a five-second jump, against 119 for simply walking. The session
+/// remembers what its last seek still had to walk and raises this limit by that
+/// much, so a sparse source stops paying for seeks that save nothing while a
+/// dense one keeps taking them.
+const FORWARD_WALK_LIMIT: u64 = 12;
+
 /// Stateful video decode for playback. It retains one preceding and one
 /// lookahead frame; both count against the shared decode budget.
 pub struct VideoDecodeSession {
@@ -1265,6 +1291,18 @@ pub struct VideoDecodeSession {
     output: DecodeOutput,
     stream_index: usize,
     time_base: TimestampBase,
+    /// The stream's declared average frame rate, when it declares a usable one.
+    ///
+    /// Only used to decide whether a jump is long enough to be worth a seek: the
+    /// break-even is a count of frames, and seconds become frames only through
+    /// this. `None` falls back to the decoded-frame limit, which needs no rate.
+    frame_rate: Option<RationalRate>,
+    /// Frames the last corrective seek still had to decode to reach its target.
+    ///
+    /// `None` until a corrective seek has been measured. Added to the limit when
+    /// deciding the next one, because a seek onto a distant keyframe can cost
+    /// more than the walk it replaced.
+    seek_walk_frames: Option<u64>,
     display_rotation: DisplayRotation,
     still_image: bool,
     budgets: RuntimeBudgets,
@@ -1296,6 +1334,7 @@ impl VideoDecodeSession {
         if cancellation.is_cancelled() {
             return Err(DecodeError::Cancelled);
         }
+        let previous_request = self.last_request;
         let discontinuity = self.last_request.is_some_and(|previous| target < previous);
         if !self.still_image && (self.last_request.is_none() || discontinuity) {
             self.seek(target)?;
@@ -1310,6 +1349,11 @@ impl VideoDecodeSession {
             self.previous_frame = self.next_frame.take();
         }
 
+        let mut decoded_before = self.metrics.decoded_frames;
+        // At most one corrective seek per call: without the flag a target the
+        // seek cannot reach would decode the limit, seek to the same keyframe,
+        // and loop forever.
+        let mut corrected = false;
         loop {
             if self
                 .next_frame
@@ -1321,6 +1365,40 @@ impl VideoDecodeSession {
             }
             if cancellation.is_cancelled() {
                 return Err(DecodeError::Cancelled);
+            }
+            // A forward jump long enough that walking it costs more than a seek
+            // is a scrub, not playback. The stream's own frame rate turns the
+            // jump into a count of frames, which is the unit the limit and the
+            // measurement are both in; with no rate to reason about, the count of
+            // frames actually decoded stands in for it.
+            // The limit grows by what the last seek still had to walk, so a
+            // source whose keyframes are far apart stops paying for seeks that
+            // save nothing.
+            let limit = FORWARD_WALK_LIMIT.saturating_add(self.seek_walk_frames.unwrap_or(0));
+            // With a declared rate the jump is judged ONCE, before any frame is
+            // decoded, and that verdict is final: falling back to the decoded
+            // count afterwards would override a decision the rate already made
+            // correctly, which is how a five-second jump kept seeking on a
+            // sparse source whose last seek had taught the limit to say "walk".
+            let judged_by_rate = self.frame_rate.is_some() && previous_request.is_some();
+            let long_jump = self
+                .frame_rate
+                .zip(previous_request)
+                .is_some_and(|(rate, from)| {
+                    let span = target.checked_sub(from).ok();
+                    let frames = span.and_then(|span| rate.frame_index_ceil(span).ok());
+                    frames.is_some_and(|frames| frames > limit)
+                });
+            if !self.still_image
+                && !corrected
+                && (long_jump
+                    || (!judged_by_rate
+                        && self.metrics.decoded_frames - decoded_before >= FORWARD_WALK_LIMIT))
+            {
+                corrected = true;
+                self.seek(target)?;
+                decoded_before = self.metrics.decoded_frames;
+                continue;
             }
             let mut decoded = VideoFrameBuffer::empty();
             match self.decoder.receive_frame(&mut decoded) {
@@ -1350,6 +1428,12 @@ impl VideoDecodeSession {
             }
         }
 
+        if corrected {
+            // What the seek still had to decode, which is what it saved nothing
+            // on. Overwritten rather than averaged: the next jump is a new
+            // question, and the most recent seek is the best answer to it.
+            self.seek_walk_frames = Some(self.metrics.decoded_frames - decoded_before);
+        }
         self.previous_frame
             .as_ref()
             .or(self.next_frame.as_ref())
@@ -1463,6 +1547,21 @@ fn seek_to_time(
 /// The container-level seek timestamp unit: microseconds.
 fn av_time_base_rate() -> RationalRate {
     RationalRate::new(1_000_000, 1).expect("the container time base is a valid rate")
+}
+
+/// The stream's declared average frame rate, when it declares a usable one.
+///
+/// Used only to turn "how far is this jump" into "is this jump long enough to be
+/// worth a seek". A stream that declares nothing usable answers `None`, and the
+/// caller falls back to counting decoded frames.
+fn stream_frame_rate(stream: &format::stream::Stream<'_>) -> Option<RationalRate> {
+    let rate = stream.avg_frame_rate();
+    let numerator = u32::try_from(rate.numerator()).ok()?;
+    let denominator = u32::try_from(rate.denominator()).ok()?;
+    if numerator == 0 || denominator == 0 {
+        return None;
+    }
+    RationalRate::new(numerator, denominator).ok()
 }
 
 fn seek_to_pts(input: &mut format::context::Input, stream_index: i32, pts: i64) -> bool {

@@ -104,6 +104,28 @@ walk from a median 2.28/2.19 ms to 1.77/1.90 at 1280×720. The lane now asserts
 the shipped constant instead of repeating its literal, so the two cannot drift
 apart.
 
+### A scrub seeks; playback walks
+
+A forward jump used to decode every frame between where the playhead was and
+where it was going: the video session treated only a target EARLIER than the last
+request as a discontinuity, so a five-second jump decoded all 120 frames at 24 fps
+— 143 ms of work to present one picture, and minutes on a long recording.
+Playback never asks for that, which is why nothing in the product noticed;
+dragging the playhead forward is the gesture that does.
+
+The fix decides from the stream's own declared frame rate, before decoding
+anything: a jump spanning more than twelve frames seeks instead of walking. The
+number twelve is measured — a seek costs 42.8 ms on a source whose keyframes are
+far apart and 10.3 ms on one that puts them every second, against about 1.0 ms
+per walked frame — and it is a starting point, not a verdict, because a seek
+skips only to the keyframe at or BEFORE its target. On this repository's
+six-second fixture, whose 144 frames share one keyframe, a five-second seek still
+decoded 122 of the frames it was meant to skip. The session therefore remembers
+what its last seek still had to walk and raises its own limit by that much, so a
+sparse source stops paying for seeks that save nothing while a dense one keeps
+taking them. One-frame steps — everything playback asks for — never reach the
+limit in the first place.
+
 ## Known gaps
 
 - Audio is silent at any speed other than 1× until the mixer can resample at
