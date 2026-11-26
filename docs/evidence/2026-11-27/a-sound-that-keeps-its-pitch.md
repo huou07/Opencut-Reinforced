@@ -1,0 +1,170 @@
+# A sound that keeps its pitch at every speed
+
+Date: 2026-11-27 · Host: Debian, i5-13500T, Intel UHD 770 · Commits: see the
+increment that added this page.
+
+## The limitation this removes
+
+`docs/features/preview-playback.md` declared, under "Known gaps":
+
+> Audio is silent at any speed other than 1× until the mixer can resample at
+> arbitrary rates. The menu states this rather than shipping pitched audio.
+
+That was the honest description of a real rule: the mixer rendered 48 kHz
+programme and the device clock counted device frames, so at any speed but 1× the
+sound would have run at a rate the playhead was not following. Both places that
+can start the mixer refused, and both speed menus said `Audio plays at 1× only`.
+
+The gap could not be closed by resampling. A resampler changes duration and pitch
+together, so a 0.5× voice becomes a different person — and the product's stated
+position is that pitched audio is not shipped. The only processor that can serve
+a transport is one that changes DURATION alone.
+
+## What was measured first
+
+A standalone prototype (`/tmp/wsola/proto.rs`, throwaway, not in the tree)
+established the shape before any crate was touched. Two seconds of a 440 Hz tone,
+processed in 250 ms blocks, measured by zero crossings:
+
+```
+speed=0.25  frames=3.9040 (want 4.0000) hz=440.0 peak=0.500 rms=0.354 rtf=0.045
+speed=0.5   frames=1.9573 (want 2.0000) hz=440.0 peak=0.500 rms=0.354 rtf=0.035
+speed=0.75  frames=1.3067 (want 1.3333) hz=440.0 peak=0.500 rms=0.354 rtf=0.024
+speed=1.5   frames=0.6560 (want 0.6667) hz=442.0 peak=0.500 rms=0.354 rtf=0.014
+speed=2     frames=0.4907 (want 0.5000) hz=440.0 peak=0.500 rms=0.354 rtf=0.011
+block-independence: once=93184 chunked=93184 common=93184 maxdiff=0
+```
+
+Three things are worth reading off that block. Pitch is unmoved at every speed,
+including the 0.25× where a resampler would put the tone two octaves down. The
+level is unmoved too (`peak=0.500` is the input's own amplitude). And the
+real-time factor is 0.011–0.045, so a preview that is already compositing a
+picture spends at most a twentieth of its audio deadline on this.
+
+The block-independence line is the one that decided the design. A stretcher
+carries grain state, so a caller's block size must not be audible; `maxdiff=0`
+over 93 184 samples means the block size is not merely close, it is not there.
+
+## What shipped
+
+`crates/or_audio/src/stretch.rs` — `TimeStretcher`, a WSOLA stretcher:
+
+| number | value | the trade it settles |
+|---|---|---|
+| `GRAIN_FRAMES` | 2 048 (42.7 ms) | long enough to hold several periods of a low voice, short enough to follow a consonant |
+| `SYNTHESIS_HOP` | 512 (a quarter grain) | four Hann windows at that spacing sum to a constant, so the level cannot pulse at the grain rate — the artefact the pitch shifter in the same crate documents at a two-tap overlap |
+| `SEARCH_FRAMES` | 256 (5.3 ms) | spans the pitch period of everything above ~190 Hz; a wider search reaches lower voices at a cost in phase wander |
+
+The ratio multiplies the ANALYSIS hop only, so the harmonic spacing is preserved
+and only the duration changes. At exactly 1× the processor copies its input byte
+for byte, because the unmodified path is what every other lane in the tree
+measures.
+
+`crates/or_audio/src/lib.rs` — `AudioClockMessage` gained a `speed: RationalRate`
+and an `at_speed` builder. It counts DEVICE frames, and at a speed other than 1×
+a second of device time carries `speed` seconds of timeline. `timeline_time` and
+`device_frame_at_or_before` are now exact inverses at every speed, with the
+inverse done by reducing the rate before multiplying so a long programme cannot
+overflow an `i64`.
+
+`crates/or_audio/src/device.rs` — `AudioDeviceOutput::open_at_speed`, with `open`
+delegating at `RationalRate::ONE`. The speed reaches the clock through the output
+rather than being stored beside it, so a reader cannot hold a clock that disagrees
+with the one that was opened.
+
+`crates/or_app_bridge/src/preview.rs` — the mixer renders programme and the
+stretcher makes the device block; both gates that can start audio ask the same
+question and neither asks about speed any more; a speed change closes the mixer
+and the prepared tick reopens it.
+
+## Proven on a real device
+
+The clock was the part that could not be proven in a unit lane alone, because the
+frames come from the sound card. A throwaway example opened the real device at
+2×, pushed a tone, and read the clock for a second (the probe was deleted
+afterwards; `cargo run -p or_audio --example devprobe`):
+
+```
+round=0 frames=6145    speed=2/1 timeline_s=0.2560
+round=1 frames=12289   speed=2/1 timeline_s=0.5120
+round=2 frames=17409   speed=2/1 timeline_s=0.7254
+round=3 frames=23553   speed=2/1 timeline_s=0.9814
+round=4 frames=29697   speed=2/1 timeline_s=1.2374
+round=5 frames=35841   speed=2/1 timeline_s=1.4934
+round=6 frames=41985   speed=2/1 timeline_s=1.7494
+round=7 frames=48129   speed=2/1 timeline_s=2.0054
+```
+
+48 129 device frames reported 2.0054 s of timeline: the clock advances at the
+stretched rate, on the real device, with the speed carried on the value.
+
+## The lanes and what each one would catch
+
+| lane | what a reversion does |
+|---|---|
+| `a_stretched_tone_keeps_its_pitch` | a resampler passes every length assertion and fails here |
+| `a_faster_speed_shortens_the_audio`, `a_slower_speed_lengthens_the_audio` | a stretcher that ignored the ratio |
+| `a_stretched_signal_keeps_its_level` | a constant normaliser instead of the weight that landed |
+| `a_silent_channel_stays_silent` | a stretcher that mixed its channels |
+| `a_stream_cut_anywhere_is_the_same_stream` | a version that resets alignment per block |
+| `a_unity_speed_copies_its_input` | a version that runs the stretcher at 1× |
+| `padding_the_stream_with_silence_delivers_every_frame` | the tail being silently dropped instead of faded |
+| `a_speed_that_is_not_a_positive_number_is_refused` | a zero or negative hop |
+| `a_stretched_clock_converts_at_the_speed_it_was_given`, `a_slowed_clock_…` | a clock that forgot the speed |
+| `the_two_conversions_are_inverses_at_every_supported_speed` | either direction being "nearly right" |
+| `a_prepared_tick_at_a_non_unit_speed_starts_the_mixer_the_same_way` | the 1×-only rule returning to one of the two sites |
+| `a_speed_change_leaves_the_transport_playing` | a speed change that stops the preview |
+
+## The mutants, and the one that survived
+
+Seven changes were made to the shipped code, each restored afterwards:
+
+| mutant | result |
+|---|---|
+| no alignment search (always take the ideal position) | pitch lane and padding lane RED |
+| the ratio applied to the SYNTHESIS hop instead of the analysis hop | three length lanes RED |
+| a constant normaliser instead of the accumulated weight | level lane RED |
+| alignment reset on every block | block-independence lane RED |
+| 1× is not a passthrough | unity lane RED |
+| the similarity target is the previous grain rather than its continuation | three lanes RED |
+| the similarity score uses one channel instead of the mono sum | **SURVIVED** |
+
+The last one is an equivalent mutant and is recorded rather than papered over:
+the score only decides WHICH grain start best continues the last one, and a
+left-channel score picks a valid alignment position as well as a mono one does.
+Nothing about the output is wrong when it changes, so no lane could honestly
+catch it. What it does mean is that the mono sum is a cost decision rather than a
+correctness one, and the doc comment says so.
+
+The level lane (third row) did not exist when the mutant was first run — it
+survived then, which is why the lane was written. That is the value of running the
+mutants before believing the tests.
+
+## A defect this increment found in itself
+
+The first version of `set_speed` reopened the mixer inline. On this host that call
+took long enough that a speed-change lane failed with two different symptoms: the
+playhead had moved to the end of the programme, and the preview had stopped. The
+cause was the device's five-second startup budget, spent synchronously inside the
+call a slider drag makes. The reopen moved to the prepared tick, which is the path
+that already registers audio after a frame is ready and does not block its caller.
+
+The same failure exposed a second defect that had nothing to do with the speed:
+`Transport::play` replays from zero when the playhead already sits on the last
+frame — correct for a person pressing play there, wrong for a speed change, which
+preserves the position by definition. `set_speed` now leaves an ended preview
+stopped instead of rewinding it.
+
+## What this does NOT establish
+
+- The stretcher is not a studio time-stretch. WSOLA is transparent on speech and
+  on sustained material; on a percussive transient at 0.25× it will smear, and no
+  lane here measures that.
+- The search reach means fundamentals below about 190 Hz are aligned by their
+  harmonics rather than their period, so a very deep voice may sound slightly
+  more phase-wandering at the extremes than a dedicated implementation.
+- The preview is the only caller. Export renders at 1× by definition, so the
+  stretcher is deliberately absent from the export path.
+- Nothing here measures what the stretcher costs while the picture is also being
+  composited — the real-time factor above is the audio path alone, on an idle
+  machine.

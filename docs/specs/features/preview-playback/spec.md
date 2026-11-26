@@ -1,7 +1,7 @@
 # Specification — Preview and playback
 
 Status: READY
-Last reviewed: 2026-11-26
+Last reviewed: 2026-11-27
 
 Scope: the transport contract (what may be played, seeked and scrubbed), the
 canvas and sequence-rate rules, and the latency/lifetime requirements of the
@@ -51,9 +51,17 @@ deadlocking.
   clearing it MUST be the undoable command `timeline.sequence.set_canvas`, never a
   view-only preference.
 - **R6** Playback speed is an exact rational applied to elapsed time and is
-  transport state: it MUST NOT mutate the project. Audio is mixed at 1×, so any
-  other speed plays silent audio rather than pitch-shifted or desynchronised
-  audio.
+  transport state: it MUST NOT mutate the project. Audio MUST be played at every
+  speed the transport offers, and it MUST keep its PITCH: the mixer stretches the
+  programme instead of resampling it, because a resampled voice at 0.5× is a
+  different person and this product refuses to ship that. A stretcher belongs to
+  one speed, so a speed change closes the mixer and the next prepared tick
+  reopens it at the new rate — never a silent preview, and never a mixer whose
+  grains were computed for a different analysis hop. The audio clock MUST carry
+  the speed: it counts DEVICE frames, and at a speed other than 1× a second of
+  device time is `speed` seconds of timeline, so a clock that converted as if
+  the speed were one would drive the playhead at 1× while the sound ran at the
+  chosen rate.
 - **R7** Seek and scrub MUST preserve the requested exact rational time; floating
   point is for label formatting only.
 - **R8** Playback, seek, scrub, frame step, buffering and dropped frames MUST NOT
@@ -171,14 +179,17 @@ the numbers there are the current basis, not a permanent target.
 - **AC4** A scrub to an exact rational time presents the frame at that time, not the
   nearest frame boundary.
 - **AC5** Playback, scrub, seek and frame step leave the revision unchanged.
-- **AC6** At 0.5× speed, audio is silent and the menu states it; the project is
-  unchanged when the speed changes. Both paths that can start the mixer apply the
-  same rule: a play refuses audio at any speed but 1×, AND a prepared tick that
-  registers audio after the fact refuses it for the same reason, so a clip cannot
-  be heard at the wrong rate against a clock the transport is following. Both
-  speed menus — docked and full screen — MUST carry that sentence, built from one
-  shared item rather than written twice, because only one of them said it and a
-  person in full screen learned it by hearing silence.
+- **AC6** At 0.5× speed, audio plays with its pitch intact and the project is
+  unchanged when the speed changes. The stretcher's own lanes MUST show that a
+  tone keeps its frequency at 0.25×, 0.5×, 0.75×, 1.5× and 2×; that the output
+  length follows the inverse of the speed; that the level does not move; that a
+  silent channel stays silent; that a stream cut into blocks anywhere produces
+  the same samples as one pass; and that 1× is a byte-for-byte copy, because the
+  unmodified path is what every other lane measures. Both paths that can start
+  the mixer MUST ask the same question and neither asks about speed any more. Both
+  speed menus — docked and full screen — MUST carry the note, built from one
+  shared item rather than written twice, and the note MUST describe what the
+  mixer does now rather than a silence this build no longer produces.
 - **AC7** A stale frame from a previous generation is rejected, not presented.
 - **AC8** Sequence rate, canvas and zoom: rate and canvas are undoable, zoom is
   not.
@@ -217,7 +228,7 @@ the numbers there are the current basis, not a permanent target.
 | AC3 | `scripts/ui_scenarios/playback-pacing.json` | journey |
 | AC4 | `crates/or_media/tests/software_decode.rs::software_video_seek_produces_an_owned_exact_time_rgba_frame` | integration |
 | AC5 | `crates/or_core/src/application/tests/queries.rs`; preview revision guards in `crates/or_app_bridge/src/preview.rs` | unit + integration |
-| AC6 | `apps/or_app/test/widget_test.dart::both speed menus offer the silent-audio note` (the note is a shared menu item, so the two menus cannot drift), `::skip and speed controls reach the preview gateway`; `crates/or_app_bridge/src/preview.rs::a_prepared_tick_at_a_non_unit_speed_does_not_start_audio` (the second place that can start the mixer asks the same question as the first) | widget + unit |
+| AC6 | `crates/or_audio/src/stretch.rs::a_stretched_tone_keeps_its_pitch`, `::a_faster_speed_shortens_the_audio`, `::a_slower_speed_lengthens_the_audio`, `::a_stretched_signal_keeps_its_level`, `::a_silent_channel_stays_silent`, `::a_stream_cut_anywhere_is_the_same_stream`, `::a_unity_speed_copies_its_input`, `::padding_the_stream_with_silence_delivers_every_frame`, `::a_speed_that_is_not_a_positive_number_is_refused`; `crates/or_audio/src/lib.rs::a_stretched_clock_converts_at_the_speed_it_was_given`, `::a_slowed_clock_converts_at_the_speed_it_was_given`, `::the_two_conversions_are_inverses_at_every_supported_speed`; `crates/or_app_bridge/src/preview.rs::a_prepared_tick_at_a_non_unit_speed_starts_the_mixer_the_same_way`, `::a_speed_change_leaves_the_transport_playing`; `apps/or_app/test/widget_test.dart::both speed menus offer the stretching note`, `::skip and speed controls reach the preview gateway` | widget + unit |
 | AC7 | `crates/or_media/tests/software_decode.rs::cancelled_software_video_seek_returns_before_opening_media` | integration |
 | AC8 | `crates/or_app_bridge/src/preview.rs::a_canvas_exports_at_its_exact_size`; `apps/or_app/test/widget_test.dart` | unit + widget |
 | AC9 | `python3 scripts/or_ui.py run scripts/ui_scenarios/playback-pacing.json` (release build, `OR_PACING_LOG`) | journey |

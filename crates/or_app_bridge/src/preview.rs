@@ -904,21 +904,21 @@ mod desktop {
             let bus_meters = Arc::clone(&lock(&self.state).bus_meters);
             let loudness_meter = Arc::clone(&lock(&self.state).loudness_meter);
             let spectrum = Arc::clone(&lock(&self.state).spectrum);
-            let (audio_playback, audio_error) =
-                if !start_audio || program.audio_clips.is_empty() || speed != RationalRate::ONE {
-                    (None, None)
-                } else {
-                    start_audio_playback(
-                        Arc::clone(&program),
-                        origin,
-                        self.render_resources.budgets.clone(),
-                        Arc::clone(&meters),
-                        Arc::clone(&master_meter),
-                        Arc::clone(&bus_meters),
-                        Arc::clone(&loudness_meter),
-                        Arc::clone(&spectrum),
-                    )
-                };
+            let (audio_playback, audio_error) = if !start_audio || program.audio_clips.is_empty() {
+                (None, None)
+            } else {
+                start_audio_playback(
+                    Arc::clone(&program),
+                    origin,
+                    speed,
+                    self.render_resources.budgets.clone(),
+                    Arc::clone(&meters),
+                    Arc::clone(&master_meter),
+                    Arc::clone(&bus_meters),
+                    Arc::clone(&loudness_meter),
+                    Arc::clone(&spectrum),
+                )
+            };
             let mut state = lock(&self.state);
             let current = state.transport.snapshot();
             if current.generation != expected_generation || current.position != origin {
@@ -987,8 +987,14 @@ mod desktop {
 
         /// Changes preview speed, keeping the exact position.
         ///
-        /// Audio is turned off because the mixer renders at 1x; a speed other
-        /// than 1x is therefore silent rather than pitched or drifting.
+        /// The mixer is closed here, not reopened: a stretcher belongs to one
+        /// speed — its analysis hop IS the speed — so its grains cannot be
+        /// carried across a change. The reopen belongs to the prepared tick,
+        /// which is the path that already registers audio after a frame is ready
+        /// and which does not block the caller. Opening it here would put a
+        /// device open, and its five-second startup budget, on the same call a
+        /// slider drag makes; measured on this host, that timeout alone carried
+        /// the playhead to the end of the programme.
         pub fn set_speed(
             &self,
             host: &LiveProjectHost,
@@ -1011,7 +1017,16 @@ mod desktop {
                 .set_speed(speed, now)
                 .map_err(transport_error)?;
             let stopped_audio = state.audio_playback.take();
-            if was_playing {
+            // A speed change preserves the position, so a playhead already on the
+            // last frame stays there and the preview stays stopped. `play` would
+            // replay from the start, which is what pressing play on the last
+            // frame means and is not what changing speed there asked for.
+            let at_end = state
+                .transport
+                .snapshot()
+                .content_end
+                .is_some_and(|content_end| state.transport.snapshot().position >= content_end);
+            if was_playing && !at_end {
                 let _ = state.transport.play(now).map_err(transport_error)?;
                 self.invalidate()?;
             }
@@ -1299,10 +1314,14 @@ mod desktop {
                 let bus_meters = Arc::clone(&lock(&self.state).bus_meters);
                 let loudness_meter = Arc::clone(&lock(&self.state).loudness_meter);
                 let spectrum = Arc::clone(&lock(&self.state).spectrum);
-                let origin = lock(&self.state).transport.snapshot().position;
+                let (origin, speed) = {
+                    let state = lock(&self.state);
+                    (state.transport.snapshot().position, state.transport.speed())
+                };
                 let (audio_playback, audio_error) = start_audio_playback(
                     Arc::clone(&frame.program),
                     origin,
+                    speed,
                     self.render_resources.budgets.clone(),
                     Arc::clone(&meters),
                     Arc::clone(&master_meter),
@@ -1389,15 +1408,14 @@ mod desktop {
                             playing
                                 && state.audio_playback.is_none()
                                 && state.audio_error.is_none()
-                                // The same rule `play_with_audio` applies, asked
-                                // in the second place that can start the mixer.
-                                // Without it a play at 2x took the direct route
-                                // (silent, by design) and the next prepared tick
-                                // registered audio anyway, so the clip played at
-                                // the wrong rate against a clock the transport was
-                                // following — a drift the direct path exists to
-                                // avoid.
-                                && state.transport.speed() == RationalRate::ONE
+                                // Both places that can start the mixer ask the
+                                // same question, and neither asks about speed any
+                                // more: the mixer stretches to whatever the
+                                // transport is doing. They used to share a
+                                // "1x only" rule here as well as in
+                                // `play_with_audio`, and when only one site
+                                // carried it the other started audio anyway at a
+                                // rate the transport was not following.
                                 && !program.audio_clips.is_empty(),
                         )
                     };
@@ -6712,6 +6730,7 @@ mod desktop {
         fn start(
             program: Arc<PreviewProgram>,
             origin: RationalTime,
+            speed: RationalRate,
             budgets: RuntimeBudgets,
             meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>>,
             master_meter: Arc<std::sync::Mutex<Meter>>,
@@ -6731,9 +6750,10 @@ mod desktop {
                 TimeRange::new(origin, RationalTime::ZERO)
                     .map_err(|error| PreviewError::new("AUDIO_CLOCK_FAILED", error.to_string()))?,
             );
-            let (mut producer, output) = AudioDeviceOutput::open(
+            let (mut producer, output) = AudioDeviceOutput::open_at_speed(
                 snapshot,
                 NonZeroUsize::new(AUDIO_BUFFER_FRAMES).expect("audio buffer is nonzero"),
+                speed,
             )
             .map_err(audio_output_error)?;
             let cancellation = CancellationToken::new();
@@ -6754,6 +6774,7 @@ mod desktop {
                         &clips,
                         key,
                         origin,
+                        speed,
                         content_end,
                         budgets,
                         &worker_cancellation,
@@ -6835,6 +6856,7 @@ mod desktop {
     fn start_audio_playback(
         program: Arc<PreviewProgram>,
         origin: RationalTime,
+        speed: RationalRate,
         budgets: RuntimeBudgets,
         meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>>,
         master_meter: Arc<std::sync::Mutex<Meter>>,
@@ -6845,6 +6867,7 @@ mod desktop {
         match AudioPlayback::start(
             program,
             origin,
+            speed,
             budgets,
             meters,
             master_meter,
@@ -7003,6 +7026,7 @@ mod desktop {
         clips: &[AudioClip],
         key: ProgramKey,
         origin: RationalTime,
+        speed: RationalRate,
         content_end: Option<RationalTime>,
         budgets: RuntimeBudgets,
         cancellation: &CancellationToken,
@@ -7029,6 +7053,19 @@ mod desktop {
             set_audio_error(error, "audio playback range exceeds the sample clock");
             let _ = ready.send(());
             return;
+        };
+        // The mixer renders PROGRAMME at 48 kHz whatever the transport is doing;
+        // the stretcher is what turns a programme block into the device block
+        // that carries it at the chosen speed. At 1x it copies, so the path that
+        // every existing lane measures is unchanged.
+        let stretch_speed = f64::from(speed.numerator()) / f64::from(speed.denominator());
+        let mut stretcher = match or_audio::TimeStretcher::new(stretch_speed) {
+            Some(stretcher) => stretcher,
+            None => {
+                set_audio_error(error, "the playback speed cannot be stretched");
+                let _ = ready.send(());
+                return;
+            }
         };
         if end_frame <= 0 {
             let _ = ready.send(());
@@ -7129,8 +7166,18 @@ mod desktop {
                     .or_default()
                     .observe_levels(levels);
             }
+            // One push of stretched output per programme block. The device
+            // queue is filled as far as the stretcher can fill it: a slow speed
+            // turns one programme block into several device blocks, and dropping
+            // any of them would skip programme the playhead is about to reach.
+            let mut stretched = Vec::with_capacity(samples.len());
+            stretcher.process(&samples, &mut stretched);
+            if stretched.is_empty() {
+                cursor += frame_count as u64;
+                continue;
+            }
             loop {
-                match producer.try_push(&samples, cancellation) {
+                match producer.try_push(&stretched, cancellation) {
                     Ok(()) => {
                         if let Some(ready) = ready.take() {
                             let _ = ready.send(());
@@ -10337,30 +10384,42 @@ mod desktop {
             (directory, runtime, host)
         }
 
-        /// A prepared tick must not start audio at a speed the mixer cannot render.
+        /// Both paths that can start the mixer ask the same question, and after
+        /// the stretcher that question no longer mentions speed.
         ///
-        /// `play_with_audio` refuses audio unless the transport speed is exactly
-        /// one, because the mixer renders at 1x and anything else would drift
-        /// against the device clock. The prepared path decides the same question
-        /// separately, and it did not ask about speed at all: a play at 2x took
-        /// the direct route (no audio), while the next prepared tick registered
-        /// audio anyway and played it at the wrong rate against a clock the
-        /// transport was following.
+        /// `play_with_audio` and the prepared tick each decide separately whether
+        /// audio starts; they once shared a "1x only" rule and, when only one
+        /// site carried it, a play at 2x took the silent direct route while the
+        /// next tick started the mixer anyway at a rate the transport was not
+        /// following. The rule is gone from both, so a prepared tick at 2x must
+        /// now WANT audio: the mixer stretches, and the tick is the path that
+        /// reopens it after a speed change.
         #[test]
-        fn a_prepared_tick_at_a_non_unit_speed_does_not_start_audio() {
+        fn a_prepared_tick_at_a_non_unit_speed_starts_the_mixer_the_same_way() {
             let _test = lock(&TEST_LOCK);
             let (_directory, runtime, mut host) = test_host();
-            runtime
+            let play = runtime
                 .prepare(&host, PreviewPreparationAction::Play)
                 .unwrap();
             assert!(
-                lock(&runtime.state).audio_playback.is_none(),
-                "a play at 1x may start audio; this is only the baseline"
+                lock(&runtime.pending)
+                    .as_ref()
+                    .is_some_and(|frame| frame.start_audio_after_registration),
+                "the fixture programme carries audio, so a play at 1x must want it"
             );
+            lock(&runtime.pending).take();
+            // No audio device is opened by a prepared tick, so the flag is the
+            // only observable: it is the decision the two paths share.
             runtime
                 .set_speed(&host, RationalRate::new(2, 1).unwrap())
                 .unwrap();
             assert!(runtime.snapshot().playback.playing);
+            // This host may have no audio device, in which case `set_speed`
+            // recorded why the mixer could not open — and that reason, not the
+            // speed, is what a prepared tick then refuses on. Clearing it is what
+            // makes the lane about the speed question rather than about the
+            // sound card this test happens to run on.
+            lock(&runtime.state).audio_error = None;
             runtime
                 .prepare(&host, PreviewPreparationAction::Tick)
                 .unwrap();
@@ -10368,10 +10427,52 @@ mod desktop {
                 .as_ref()
                 .is_some_and(|frame| frame.start_audio_after_registration);
             assert!(
-                !start_audio,
-                "the prepared path must refuse audio at 2x for the reason the direct path does"
+                start_audio,
+                "a prepared tick at 2x must want audio, because the mixer stretches"
+            );
+            assert!(
+                play.request_id.is_some(),
+                "the play asked for a frame, so this lane drove the real path"
             );
             lock(&runtime.pending).take();
+            runtime.shutdown().unwrap();
+            host.shutdown(false).unwrap();
+        }
+
+        /// A speed change reopens the mixer at the new rate instead of
+        /// silencing it.
+        ///
+        /// A stretcher belongs to one speed — its analysis hop IS the speed — so
+        /// its grains cannot be carried across a change. What must survive is the
+        /// playhead and the fact that a playing preview keeps playing: a speed
+        /// change that stopped the sound would be the old 1x-only behaviour
+        /// arriving from the other side.
+        #[test]
+        fn a_speed_change_leaves_the_transport_playing() {
+            let _test = lock(&TEST_LOCK);
+            let (_directory, runtime, mut host) = test_host();
+            runtime
+                .prepare(&host, PreviewPreparationAction::Play)
+                .unwrap();
+            lock(&runtime.pending).take();
+            for (numerator, denominator) in [(2_u32, 1_u32), (1, 2), (3, 4), (1, 1)] {
+                let speed = RationalRate::new(numerator, denominator).unwrap();
+                let before = runtime.snapshot().playback.position;
+                let after = runtime.set_speed(&host, speed).unwrap();
+                assert!(
+                    after.playback.playing,
+                    "{numerator}/{denominator}x must keep a playing preview playing"
+                );
+                assert_eq!(
+                    lock(&runtime.state).transport.speed(),
+                    speed,
+                    "the transport must hold the speed it was given"
+                );
+                assert!(
+                    after.playback.position >= before,
+                    "{numerator}/{denominator}x moved the playhead backwards"
+                );
+            }
             runtime.shutdown().unwrap();
             host.shutdown(false).unwrap();
         }

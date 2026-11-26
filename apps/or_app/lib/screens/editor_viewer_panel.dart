@@ -1672,10 +1672,16 @@ String _speedLabel(double speed) =>
 /// The note both speed menus end with.
 ///
 /// One constant, because the two menus offered the same speeds and only one of
-/// them said that audio is silent away from 1x: a person in full screen chose 2x
-/// and discovered the silence by hearing it. A shared item is the smallest thing
-/// that cannot disagree with itself.
-const _silentAudioNote = 'Audio plays at 1× only';
+/// them carried this note: a person in full screen chose 2x and discovered the
+/// behaviour by hearing it. A shared item is the smallest thing that cannot
+/// disagree with itself.
+///
+/// The note used to read "Audio plays at 1× only". It now says what the mixer
+/// actually does — the sound is stretched, not resampled, so it keeps its pitch —
+/// because a note that describes a limitation this build no longer has is worse
+/// than no note: it teaches the person to expect silence and not report the bug
+/// when they hear it.
+const _speedAudioNote = 'Audio is stretched, so it keeps its pitch';
 
 /// Builds the items both speed menus share.
 ///
@@ -1707,7 +1713,7 @@ List<PopupMenuEntry<double>> _speedMenuItems(
     enabled: false,
     height: 30,
     child: Text(
-      _silentAudioNote,
+      _speedAudioNote,
       style: TextStyle(color: OrColors.textMuted, fontSize: OrType.tinySize),
     ),
   ),

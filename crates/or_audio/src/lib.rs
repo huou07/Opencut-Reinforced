@@ -322,21 +322,48 @@ impl AudioConsumer {
 }
 
 /// Exact snapshot of the audio device's master playback clock.
+///
+/// The clock counts DEVICE frames, which advance at the sound card's rate and
+/// have nothing to do with how fast the programme is playing. At 1x those are
+/// the same thing, which is why this type did not carry a speed for as long as
+/// audio was only ever played at 1x. A preview that plays audio at another
+/// speed stretches the programme in the mixer, so one second of device frames
+/// carries `speed` seconds of timeline — and the transport, which is driven
+/// from this clock, would otherwise run at 1x while the picture and the sound
+/// ran at the chosen speed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AudioClockMessage {
     sample_rate: NonZeroU32,
     snapshot: RenderSnapshot,
     device_frames: u64,
+    speed: RationalRate,
 }
 
 impl AudioClockMessage {
-    /// Starts a device clock at a timeline seek position.
+    /// Starts a device clock at a timeline seek position, playing at 1x.
     pub const fn new(sample_rate: NonZeroU32, snapshot: RenderSnapshot) -> Self {
         Self {
             sample_rate,
             snapshot,
             device_frames: 0,
+            speed: RationalRate::ONE,
         }
+    }
+
+    /// The same clock for a programme being stretched to `speed`.
+    ///
+    /// A method rather than a second constructor, so a caller cannot build a
+    /// clock that counts device frames at one rate and claims another: the
+    /// speed is stated on the value the conversions read.
+    #[must_use]
+    pub const fn at_speed(mut self, speed: RationalRate) -> Self {
+        self.speed = speed;
+        self
+    }
+
+    /// Timeline seconds per second of device frames.
+    pub const fn speed(self) -> RationalRate {
+        self.speed
     }
 
     pub const fn sample_rate(self) -> NonZeroU32 {
@@ -362,11 +389,17 @@ impl AudioClockMessage {
     }
 
     /// Converts the device position to exact timeline seconds.
+    ///
+    /// One device frame is one sample period of PROGRAMME, scaled by the stretch
+    /// speed: at 2x the mixer emits two seconds of programme per second of
+    /// device frames, so the playhead has to move twice as fast through the
+    /// timeline for the sound it is hearing to stay under it.
     pub fn timeline_time(self) -> Result<RationalTime, AudioClockError> {
         let frames =
             i64::try_from(self.device_frames).map_err(|_| AudioClockError::FrameCountOverflow)?;
         let rate = RationalRate::new(self.sample_rate.get(), 1).map_err(AudioClockError::Time)?;
         let elapsed = RationalTime::from_units(frames, rate).map_err(AudioClockError::Time)?;
+        let elapsed = self.speed.apply(elapsed).map_err(AudioClockError::Time)?;
         self.timeline_origin()
             .checked_add(elapsed)
             .map_err(AudioClockError::Time)
@@ -386,10 +419,38 @@ impl AudioClockMessage {
             return Err(AudioClockError::BeforeTimelineOrigin);
         }
 
+        // The inverse of `timeline_time`, which is the same product with the
+        // rate inverted: dividing a programme span by the speed multiplies its
+        // numerator by the rate's denominator and its denominator by the rate's
+        // numerator. Reducing first keeps every intermediate inside i64 for a
+        // programme of any length, where multiplying and then reducing would not.
+        let gcd = greatest_common_divisor(
+            u128::from(self.speed.denominator()),
+            u128::from(self.speed.numerator()),
+        );
+        let numerator = elapsed
+            .numerator()
+            .checked_mul(i64::from(self.speed.denominator() / gcd as u32))
+            .ok_or(AudioClockError::Time(TimeError::ArithmeticOverflow))?;
+        let denominator = elapsed
+            .denominator()
+            .checked_mul(self.speed.numerator() / gcd as u32)
+            .ok_or(AudioClockError::Time(TimeError::ArithmeticOverflow))?;
+        let elapsed = RationalTime::new(numerator, denominator).map_err(AudioClockError::Time)?;
         let numerator = i128::from(elapsed.numerator()) * i128::from(self.sample_rate.get());
         let frames = numerator.div_euclid(i128::from(elapsed.denominator()));
         u64::try_from(frames).map_err(|_| AudioClockError::FrameCountOverflow)
     }
+}
+
+/// The largest number dividing both, by Euclid's algorithm.
+fn greatest_common_divisor(mut left: u128, mut right: u128) -> u128 {
+    while right != 0 {
+        let remainder = left % right;
+        left = right;
+        right = remainder;
+    }
+    left.max(1)
 }
 
 /// Deterministic video correction against the audio device master clock.
@@ -995,6 +1056,7 @@ mod formant;
 mod meter;
 pub mod sfx;
 mod spectrum;
+mod stretch;
 
 pub use spectrum::{
     SPECTRUM_BANDS, SPECTRUM_FFT_SIZE, SPECTRUM_HIGH_HZ, SPECTRUM_LOW_HZ, SpectrumAnalyser,
@@ -1004,6 +1066,7 @@ pub use spectrum::{
 pub use formant::{
     FORMANT_ANALYSIS_FRAMES, FORMANT_ORDER, FORMANT_UPDATE_FRAMES, FormantCorrector,
 };
+pub use stretch::{GRAIN_FRAMES, SEARCH_FRAMES, SYNTHESIS_HOP, TimeStretcher};
 
 pub use meter::{
     ABSOLUTE_GATE_LUFS, BROADCAST_TARGET_LUFS, FULL_SCALE_DB, LOUDNESS_BLOCK_MILLISECONDS, Levels,
@@ -1034,7 +1097,7 @@ mod tests {
         AudioRenderError, AvSynchronizer, AvSynchronizerError, LinearResampler, NoiseGate,
         VideoSyncAction, process_audio_clip,
     };
-    use or_core::{AudioSettings, ProjectDocument, RationalTime};
+    use or_core::{AudioSettings, ProjectDocument, RationalRate, RationalTime};
     use or_runtime::{CancellationToken, RenderSnapshot};
     use std::num::{NonZeroU32, NonZeroUsize};
 
@@ -1057,6 +1120,60 @@ mod tests {
     fn snapshot_at(origin: RationalTime) -> RenderSnapshot {
         let project = ProjectDocument::new("audio test");
         RenderSnapshot::at_time(&project, origin).unwrap()
+    }
+
+    /// At a speed other than 1x, device frames and timeline seconds part company.
+    ///
+    /// The mixer stretches the programme, so one second of device time carries
+    /// two seconds of timeline at 2x. A clock that kept treating them as the same
+    /// thing would drive the transport at 1x while the sound ran at 2x, and the
+    /// picture would fall a second behind per second.
+    #[test]
+    fn a_stretched_clock_converts_at_the_speed_it_was_given() {
+        let clock =
+            AudioClockMessage::new(NonZeroU32::new(48_000).unwrap(), snapshot_at(time(2, 1)))
+                .at_speed(RationalRate::new(2, 1).unwrap());
+        assert_eq!(clock.speed(), RationalRate::new(2, 1).unwrap());
+        let report = clock.with_device_frames(48_000);
+        // One second of device frames is two seconds of programme at 2x.
+        assert_eq!(report.timeline_time(), Ok(time(4, 1)));
+        // And the inverse lands on the frame that plays that instant.
+        assert_eq!(report.device_frame_at_or_before(time(4, 1)), Ok(48_000));
+        assert_eq!(report.device_frame_at_or_before(time(3, 1)), Ok(24_000));
+    }
+
+    #[test]
+    fn a_slowed_clock_converts_at_the_speed_it_was_given() {
+        let clock =
+            AudioClockMessage::new(NonZeroU32::new(48_000).unwrap(), snapshot_at(time(2, 1)))
+                .at_speed(RationalRate::new(1, 4).unwrap());
+        let report = clock.with_device_frames(48_000);
+        // One second of device frames is a quarter second of programme at 0.25x.
+        assert_eq!(report.timeline_time(), Ok(time(9, 4)));
+        assert_eq!(report.device_frame_at_or_before(time(9, 4)), Ok(48_000));
+    }
+
+    #[test]
+    fn the_two_conversions_are_inverses_at_every_supported_speed() {
+        // Two directions that are each "nearly right" is how a playhead drifts
+        // against a device. Checked over the speeds the transport actually
+        // offers, on a non-representable rate as well as the round ones.
+        let speeds = [(1_u32, 4_u32), (1, 2), (3, 4), (1, 1), (3, 2), (2, 1)];
+        for (numerator, denominator) in speeds {
+            let speed = RationalRate::new(numerator, denominator).unwrap();
+            let clock =
+                AudioClockMessage::new(NonZeroU32::new(48_000).unwrap(), snapshot_at(time(0, 1)))
+                    .at_speed(speed);
+            for frames in [0_u64, 1, 479, 48_000, 1_234_567] {
+                let report = clock.with_device_frames(frames);
+                let moment = report.timeline_time().unwrap();
+                let back = report.device_frame_at_or_before(moment).unwrap();
+                assert!(
+                    back == frames || back + 1 == frames,
+                    "{numerator}/{denominator} at {frames} frames went to {moment:?} and back to {back}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Feature — Preview and Playback
 
-Last reviewed: 2026-11-26
+Last reviewed: 2026-11-27
 
 Scope: the viewer and transport — seek, scrub, play/pause, frame step, and the
 timing contract they obey.
@@ -126,17 +126,46 @@ sparse source stops paying for seeks that save nothing while a dense one keeps
 taking them. One-frame steps — everything playback asks for — never reach the
 limit in the first place.
 
-## Known gaps
+### The sound is stretched, not resampled
 
-- Audio is silent at any speed other than 1× until the mixer can resample at
-  arbitrary rates. The menu states this rather than shipping pitched audio.
-  The rule is now enforced in **both** places that can start the mixer: the
-  direct play path, and the prepared-tick path that registers audio after the
-  frame is already prepared — the second one used to skip the speed check, so a
-  play at 2× was correctly silent and the next tick started audio anyway.
-  Both speed menus — the docked transport and the full-screen one — are now
-  built from one shared item list, so the sentence "Audio plays at 1× only"
-  cannot appear in one and be missing from the other.
+Speed used to silence the audio, because the mixer rendered only at 1× and this
+product refuses to ship pitched audio: a resampled voice at 0.5× is a different
+person. Both menus said so, and the sentence was the honest description of a
+limitation.
+
+The limitation is gone. `or_audio::TimeStretcher` is a WSOLA stretcher: grains of
+the programme are overlap-added at a fixed synthesis hop while their analysis
+position advances faster or slower than the output, and each grain is placed by
+searching a few milliseconds around its ideal position for the one that best
+continues the grain before it. That search is what keeps the waveform coherent —
+a plain overlap-add at a moved position sounds hollow, because it sums grains
+that are out of phase.
+
+The ratio is applied to the ANALYSIS hop only, so the harmonic spacing survives
+and only the duration changes. Four numbers carry the design:
+
+| number | value | why |
+|---|---|---|
+| grain | 42.7 ms | long enough to hold several periods of a low voice, short enough to follow a consonant |
+| synthesis hop | a quarter grain | four Hann windows at that spacing sum to a constant, so the level cannot pulse at the grain rate |
+| search reach | 5.3 ms | spans the pitch period of everything above about 190 Hz |
+| passthrough at 1× | byte-for-byte copy | the unmodified path is what every other lane measures |
+
+The clock had to learn the same fact. `AudioClockMessage` counts DEVICE frames,
+and at a speed other than 1× a second of device time carries `speed` seconds of
+timeline; measured on this host's device, 48 129 device frames at 2× reported
+2.0054 s of timeline. A clock that converted as if the speed were one would drive
+the playhead at 1× while the sound ran at 2×, and the picture would fall a second
+behind per second.
+
+A speed change closes the mixer and the next prepared tick reopens it, because a
+stretcher belongs to one speed: its analysis hop IS the speed, so its grains
+cannot be carried across a change. Reopening happens on the prepared path rather
+than in `set_speed` on purpose — opening a device can take up to its five-second
+startup budget, and measured on this host that timeout alone carried the playhead
+to the end of the programme.
+
+## Known gaps
 
 No hardware decode path is approved; 1080p software decode is the current path.
 Presented-frame (vsync/compositor) budgeting is measured only through the app's

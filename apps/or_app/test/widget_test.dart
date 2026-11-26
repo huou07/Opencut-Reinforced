@@ -13018,22 +13018,27 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('preview-speed')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('preview-speed-2')), findsOneWidget);
-    // The menu must SAY that audio goes silent, because a person choosing 2x is
-    // otherwise left to discover it. AC6 requires the sentence, and nothing
-    // asserted it before this lane existed.
-    expect(find.text('Audio plays at 1× only'), findsOneWidget);
+    // The menu must SAY what the sound does at another speed, because a person
+    // choosing 2x is otherwise left to discover it. AC6 requires the sentence,
+    // and nothing asserted it before this lane existed. It says the sound is
+    // stretched because the mixer learned to do that: the old sentence promised
+    // silence this build no longer produces.
+    expect(
+      find.text('Audio is stretched, so it keeps its pitch'),
+      findsOneWidget,
+    );
     await tester.tap(find.byKey(const ValueKey('preview-speed-2')));
     await tester.pumpAndSettle();
     expect(gateway.lastPreviewSpeed, 2);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('both speed menus offer the silent-audio note', (tester) async {
-    // Two menus offered the same speeds and only the docked one said audio goes
-    // silent away from 1x; a person in full screen chose 2x and found out by
-    // hearing it. Both now build their items from `_speedMenuItems`, so this
-    // lane drives the docked menu and the shared builder directly rather than a
-    // private full-screen widget a test cannot construct.
+  testWidgets('both speed menus offer the stretching note', (tester) async {
+    // Two menus offered the same speeds and only the docked one carried the
+    // note; a person in full screen chose 2x and found out by hearing it. Both
+    // now build their items from `_speedMenuItems`, so this lane drives the
+    // docked menu and the shared builder directly rather than a private
+    // full-screen widget a test cannot construct.
     final gateway = _FakeProjectGateway()
       ..preview = ProjectPreviewState(
         position: ProjectRationalTime(BigInt.from(1), 1),
@@ -13053,7 +13058,10 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('preview-speed')));
     await tester.pumpAndSettle();
-    expect(find.text('Audio plays at 1× only'), findsOneWidget);
+    expect(
+      find.text('Audio is stretched, so it keeps its pitch'),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 

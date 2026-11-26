@@ -3,6 +3,7 @@ use crate::{
 };
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, Stream, SupportedStreamConfigRange};
+use or_core::RationalRate;
 use or_runtime::{CancellationToken, RenderSnapshot};
 use std::error::Error;
 use std::fmt;
@@ -21,6 +22,9 @@ const PREFERRED_SAMPLE_RATE: u32 = 48_000;
 /// CPAL output. The stream starts paused; callers can prefill the
 /// returned bounded producer before starting device callbacks.
 pub struct AudioDeviceOutput {
+    /// Timeline seconds per second of device frames; set by the opener, which is
+    /// the only code that knows what the producer is emitting.
+    speed: RationalRate,
     stream: Stream,
     clock: AudioClockMessage,
     device_frames: Arc<AtomicU64>,
@@ -33,6 +37,21 @@ impl AudioDeviceOutput {
     pub fn open(
         snapshot: RenderSnapshot,
         capacity_frames: NonZeroUsize,
+    ) -> Result<(AudioProducer, Self), AudioDeviceOutputError> {
+        Self::open_at_speed(snapshot, capacity_frames, RationalRate::ONE)
+    }
+
+    /// Opens the output for a producer that emits `speed` timeline seconds per
+    /// second of device frames.
+    ///
+    /// The speed is what the CLOCK needs in order to convert a device position
+    /// into a playhead; it does not touch the stream, the resampler or the
+    /// buffer, which all run on device time and do not know what the programme
+    /// is doing.
+    pub fn open_at_speed(
+        snapshot: RenderSnapshot,
+        capacity_frames: NonZeroUsize,
+        speed: RationalRate,
     ) -> Result<(AudioProducer, Self), AudioDeviceOutputError> {
         let host = cpal::default_host();
         let device = host
@@ -103,6 +122,7 @@ impl AudioDeviceOutput {
         Ok((
             producer,
             Self {
+                speed,
                 stream,
                 clock,
                 device_frames,
@@ -119,9 +139,16 @@ impl AudioDeviceOutput {
             .map_err(|error| AudioDeviceOutputError::Stream(error.to_string()))
     }
 
+    /// The clock, with the speed this output was opened for.
+    ///
+    /// The speed lives on the message rather than on a field here because
+    /// `AudioClockMessage` is a `Copy` value a reader takes away and converts
+    /// later, and a speed that stayed behind in this struct would let a caller
+    /// hold a clock that no longer agrees with the one that was opened.
     pub fn clock(&self) -> AudioClockMessage {
         self.clock
             .with_device_frames(self.device_frames.load(Ordering::Relaxed))
+            .at_speed(self.speed)
     }
 
     /// True only when the output cannot be trusted any more.

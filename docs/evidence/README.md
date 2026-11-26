@@ -1,6 +1,6 @@
 # Evidence — routing
 
-Last reviewed: 2026-11-26
+Last reviewed: 2026-11-27
 
 Scope: dated receipts, measurements, verification claims and investigation history.
 Everything here is a record of what was observed at a revision, on a host, at a
@@ -13,6 +13,7 @@ time. It is not a work selector and not a contract — current requirements are 
 |---|---|---|
 | 2026-11-12 documentation corrective pass — the audit, the export-performance split, the ADR renumber, the nine new specs and the gate results | You need the reasoning and the numbers behind a 2026-11-12 documentation change | `docs/evidence/2026-11-12/documentation-corrective-pass.md` |
 | 2026-11-12 correctness fixes — the stale external-tools assertion, the unreachable caption format code, the streaming export's re-opened noise-gate tail, and the SIMD prefix defect they sit beside | You need the evidence behind a 2026-11-12 correctness change | `docs/evidence/2026-11-12/correctness-and-simd-fixes.md` |
+| 2026-11-27 a sound that keeps its pitch — audio used to be silent at every speed but 1x because the mixer rendered at 1x and the clock counted device frames; the WSOLA stretcher that closes that gap (42.7 ms grain, quarter-grain hop, 5.3 ms search, byte-for-byte at 1x), the clock that learned the speed (48 129 device frames at 2x = 2.0054 s of timeline on a real device), the six mutants and the one that survived as an equivalent | You are touching `TimeStretcher`, `AudioClockMessage`, `AudioDeviceOutput::open_at_speed`, `set_speed`, the preview audio gate, or the speed menus | `docs/evidence/2026-11-27/a-sound-that-keeps-its-pitch.md` |
 | 2026-11-26 a scrub that seeks — a forward jump decoded every frame in between because only a BACKWARDS target counted as a discontinuity (five seconds on a 24 fps source = 119 frames, 143 ms), the frame-rate verdict that replaces it, the seek that still walks 122 frames on a one-keyframe fixture, and the four mutants | You are touching `VideoDecodeSession::frame_at`, `seek`, `FORWARD_WALK_LIMIT`, seek latency, or scrub smoothness | `docs/evidence/2026-11-26/a-scrub-that-seeks.md` |
 | 2026-11-26 an exposure the plan could not see — a shutter or canvas change left both the render plan and the delivery receipt byte-identical, so `--reuse-from` copied stale frames over a re-exposed render and `project receipt` reported agreement; the sequence digest added to both records, the seven mutants, and the one that survived and why | You are touching `RenderPlan`, `RenderSnapshot`, `dirty_frames`, `--reuse-from`, `or timeline plan --since`, `or project receipt`, or the export dialog's receipt sentence | `docs/evidence/2026-11-26/an-exposure-the-plan-could-not-see.md` |
 | 2026-11-26 scopes in bands — the 7.5 ms per-frame scene-scope walk, the band split and the two lookup tables, the five mutants (one of which proved a clamp was dead code), and the seek/scrub measurements | You are touching `or_render::scopes::measure`, the preview publish path, the viewer's scope panel, or preview seek latency | `docs/evidence/2026-11-26/scopes-count-in-bands.md` |
