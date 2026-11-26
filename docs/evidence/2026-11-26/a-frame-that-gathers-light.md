@@ -132,6 +132,50 @@ which writes alpha 255 everywhere — so "ink" was the whole frame and both
 pictures were equally inked. The lane detects ink by RGB luma now. A test that
 passes for the wrong reason is not evidence, and this one passed twice.
 
+## The same claim, measured through a delivered file
+
+The lanes above exercise the bridge in process. This is the same board through
+the real surfaces on Debian, `target/debug/or` at `c53238c2`: a 320×180 project at
+30 fps whose text clip sweeps twelve canvas widths a second, exported twice as a
+PNG sequence (`--profile png`, 60 frames) with only the shutter changed, and once
+as an MP4 so the NV12 path is the one that produces the file.
+
+```
+$ or timeline set-shutter --project a.orproj --basis-points 5000
+Sequence frame rate: 30/1 fps (revision 7), 180° shutter (6 samples per frame)
+
+frame   closed span    open span   closed px   open px
+   25         3..10          0..14         376       705
+   26        28..34         23..40         329       846
+   30       130..137       124..142         376       893   (2.4x wider)
+   37       310..317       304..319         376       752
+```
+
+Three things that the in-process lanes could only assert, and this run shows:
+
+- The smear reaches BOTH ways from the clean frame's own ink, and it is
+  asymmetric at the edges for the right reason — frame 25 is clipped at x=0 by
+  the programme, and frame 37 is clipped at x=319 by the canvas, so a shutter
+  that read outside either would have manufactured black there.
+- Delivering again with the shutter CLOSED reproduces the first delivery
+  byte-for-byte (`diff -r` over 60 PNGs and their plan sidecar: identical). The
+  feature costs nothing until it is asked for, which is a claim about bytes and
+  not about intent.
+- The MP4 (NV12) frame 30 measures x 125..140 — 16 px of ink between the packed
+  path's 19 px (open) and 8 px (closed). Chroma subsampling plus one H.264
+  quantiser pass costs a couple of edge pixels, exactly as it does for every
+  other frame; the INTEGRATION did not disappear on the delivery path.
+
+The durable side, read back from the saved file rather than from memory: schema
+version 13, `"shutter": {"fraction_basis_points": 2500}` present, and after
+`--basis-points 0` the key is ABSENT — a closed shutter is the default and is not
+written, so a project that never sets one keeps the file it had.
+
+One session, one history: `set-shutter 2500` → revision 10, `history undo` →
+revision 11 and the read shows 180° again, `history redo` → revision 12 and 90°.
+The three refusals end to end: `30001` and `abc` and a missing flag all exit 2
+with `INVALID_ARGUMENTS` and leave the revision where it was.
+
 ## Cost, stated rather than discovered
 
 Integration is linear in the sample count and each sample is a whole render, so a
@@ -144,8 +188,19 @@ turned on.
 
 ## Gates at this revision
 
-`cargo test -p or_core` 736 passed; `cargo test -p or_cli -p or_app_bridge` green
-(277 bridge lanes, 13 ignored, 78 semantic CLI, 40 commands); `cargo clippy
---workspace --all-targets -- -D warnings` clean; `cargo fmt --all -- --check`
-clean; `flutter test` 996 passed / 6 skipped; `flutter analyze` clean; `dart
-format` 257 files, 0 changed.
+Debian, all green: `cargo test --workspace` **1935 passed / 0 failed / 40
+ignored**; `cargo clippy --workspace --all-targets --locked -- -D warnings`
+clean; `cargo fmt --all -- --check` clean; `scripts/check-repo.sh` 1516 tracked
+files; `scripts/acceptance.sh` `PROJECT_ACCEPTANCE=PASS` with 8 UNVERIFIED lanes,
+`failed: []`; `flutter test` **996 passed / 6 skipped**, `flutter analyze` clean,
+`dart format` 257 files 0 changed.
+
+macOS at `c53238c2`: workspace **1936 passed / 0 failed / 40 ignored**,
+`check-repo.sh` 1516 files, `flutter test` **1002 passed**, analyze clean, format
+clean. Windows: workspace **1914 passed / 0 failed / 40 ignored** on the affected
+crates plus the full gate, `check-repo.sh` 1516 files, clippy clean on the five
+touched crates, `flutter test` **995 passed / 7 skipped** (`FTEST_EXIT=0`).
+
+The per-host totals differ and that is expected — a crate compiles a different
+test set on each platform (see `docs/reference/testing.md`), so only a
+per-crate, per-host comparison means anything.
