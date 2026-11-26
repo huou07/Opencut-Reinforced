@@ -135,6 +135,13 @@ class _FakeGateway implements ProjectGateway {
   ) async => ProjectActionResult(succeeded: true, view: current);
 
   @override
+  Future<ProjectActionResult> setTimelineSequenceShutter(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    int fractionBasisPoints,
+  ) async => ProjectActionResult(succeeded: true, view: current);
+
+  @override
   Future<ProjectPreviewState> previewSetSpeed(
     ProjectSessionHandle session,
     double speed,

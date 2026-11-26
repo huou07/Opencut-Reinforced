@@ -248,6 +248,7 @@ class RustProjectGateway implements ProjectGateway {
         sequenceCanvas: canvas == null
             ? null
             : ProjectSequenceCanvas(canvas.width, canvas.height),
+        shutterBasisPoints: settings.shutterBasisPoints,
         masterGainMillidecibels: settings.masterGainMillidecibels,
         masterCeilingMillidecibels: settings.masterCeilingMillidecibels,
       );
@@ -284,6 +285,20 @@ class RustProjectGateway implements ProjectGateway {
       expectedRevision: current.revision,
       width: canvas?.width,
       height: canvas?.height,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> setTimelineSequenceShutter(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    int fractionBasisPoints,
+  ) async => _action(
+    await _host(session).setTimelineSequenceShutter(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      fractionBasisPoints: fractionBasisPoints,
     ),
   );
 

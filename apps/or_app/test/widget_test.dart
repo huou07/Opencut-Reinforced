@@ -3686,6 +3686,32 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the project inspector changes the sequence shutter', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/sequence-shutter.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Sequence shutter');
+
+    expect(find.byKey(const ValueKey('inspector-project')), findsOneWidget);
+    // The closed shutter is what a project that never chose one shows, so the
+    // first thing the row must say is that it is closed and not blank.
+    expect(find.text('Closed'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('inspector-sequence-shutter')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('180° shutter').last);
+    await tester.pumpAndSettle();
+
+    // The width that reaches the engine is the one a 180-degree shutter means,
+    // not the label the menu drew.
+    expect(gateway.lastSequenceShutterBasisPoints, 5000);
+    expect(find.text('180°'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('copy and paste recreate the clip at the playhead', (
     tester,
   ) async {
@@ -13970,6 +13996,7 @@ class _FakeProjectGateway implements ProjectGateway {
   ProjectRationalRate? lastPreviewRate;
   double? lastPreviewSpeed;
   ProjectSequenceCanvas? lastSequenceCanvas;
+  int lastSequenceShutterBasisPoints = 0;
   int? lastMasterGainMillidecibels;
   int? lastMasterCeilingMillidecibels;
   int? lastExportShortSide;
@@ -14306,6 +14333,7 @@ class _FakeProjectGateway implements ProjectGateway {
   ) async => ProjectTimelineSequenceSettings(
     sequenceFrameRate: preview.sequenceFrameRate,
     sequenceCanvas: lastSequenceCanvas,
+    shutterBasisPoints: lastSequenceShutterBasisPoints,
   );
 
   @override
@@ -14315,6 +14343,16 @@ class _FakeProjectGateway implements ProjectGateway {
     ProjectSequenceCanvas? canvas,
   ) async {
     lastSequenceCanvas = canvas;
+    return ProjectActionResult(succeeded: true, view: current);
+  }
+
+  @override
+  Future<ProjectActionResult> setTimelineSequenceShutter(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    int fractionBasisPoints,
+  ) async {
+    lastSequenceShutterBasisPoints = fractionBasisPoints;
     return ProjectActionResult(succeeded: true, view: current);
   }
 

@@ -413,7 +413,8 @@ for the mosaic. The stylize looks are `--pixelate`, `--glitch-distance` with
 `--glitch-band`, `--edge-detect`, `--sketch`, and `--vhs-chroma` with
 `--vhs-scanlines`, on both the clip and the track ladder; naming one number of a
 two-number look keeps the other from the clip. `or timeline
-set-canvas` sets the sequence shape. `follow-motion` and `steady-shot` open a
+set-canvas` sets the sequence shape, and `or timeline set-shutter --basis-points N`
+sets how long each frame's shutter stays open. `follow-motion` and `steady-shot` open a
 project host in process rather than going over `--attach`: the IPC surface names
 a command, a query, an export, a motion render and a transcription, and none of
 them is "measure this clip", so the verb decodes through the same pipeline the

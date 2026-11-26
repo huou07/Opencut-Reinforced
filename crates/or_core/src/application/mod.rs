@@ -45,6 +45,7 @@ const TIMELINE_SNAP_ID: &str = "timeline.snap";
 const TIMELINE_MARKERS_ID: &str = "timeline.markers";
 const TIMELINE_SEQUENCE_SET_FRAME_RATE_ID: &str = "timeline.sequence.set_frame_rate";
 const TIMELINE_SEQUENCE_SET_CANVAS_ID: &str = "timeline.sequence.set_canvas";
+const TIMELINE_SEQUENCE_SET_SHUTTER_ID: &str = "timeline.sequence.set_shutter";
 const TIMELINE_MASTER_SET_ID: &str = "timeline.master.set";
 const TIMELINE_BUSES_SET_ID: &str = "timeline.buses.set";
 const TIMELINE_SEQUENCE_SETTINGS_ID: &str = "timeline.sequence.settings";
@@ -606,6 +607,9 @@ impl ProjectSession {
             TIMELINE_SEQUENCE_SET_FRAME_RATE_ID => {
                 self.apply_timeline_sequence_set_frame_rate(envelope.arguments)?
             }
+            TIMELINE_SEQUENCE_SET_SHUTTER_ID => {
+                self.apply_timeline_sequence_set_shutter(envelope.arguments)?
+            }
             TIMELINE_SEQUENCE_SET_CANVAS_ID => {
                 self.apply_timeline_sequence_set_canvas(envelope.arguments)?
             }
@@ -744,6 +748,7 @@ impl ProjectSession {
             result.timeline_sequence_settings = Some(Box::new(TimelineSequenceSettings {
                 sequence_frame_rate: self.project.timeline().sequence_frame_rate(),
                 sequence_canvas: self.project.timeline().sequence_canvas(),
+                shutter: self.project.timeline().shutter(),
                 master: self.project.timeline().master().clone(),
                 buses: self.project.timeline().buses().to_vec(),
             }));

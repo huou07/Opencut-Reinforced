@@ -99,7 +99,7 @@ pointer carries the same path, so `or mcp` and the CLI agree.
 Every project edit has a validated CLI verb. The timeline settings verbs cover
 what the inspector shows — `set-clip-visual` (transform, crop, opacity, effects,
 transitions), `set-clip-audio` (gain, pan, fades), `set-clip-playback` (speed,
-reverse, freeze), `set-canvas`, and `move-clips` for a group — and
+reverse, freeze), `set-canvas`, `set-shutter`, and `move-clips` for a group — and
 `timeline set-text` covers title and caption styling. `export start|status|cancel`
 renders the sequence, and `captions export` writes subtitles. Microphone
 recording, cloud narration and the speech-model picker remain app-only because

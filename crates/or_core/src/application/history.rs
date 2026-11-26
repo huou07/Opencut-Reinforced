@@ -96,6 +96,10 @@ impl ProjectSession {
                 self.project
                     .set_sequence_canvas_for_command(canvas, after_revision);
             }
+            StagedHistoryChange::SetShutter(shutter) => {
+                self.project
+                    .set_shutter_for_command(shutter, after_revision);
+            }
             StagedHistoryChange::SetMaster(master) => {
                 self.project.set_master_for_command(master, after_revision);
             }

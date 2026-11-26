@@ -1,6 +1,6 @@
 # Feature — Export
 
-Last reviewed: 2026-11-25
+Last reviewed: 2026-11-26
 
 Scope: turning a project into a playable file — profiles, job behaviour, failure
 semantics, and how an export is validated.
@@ -121,6 +121,64 @@ sidecar beside the folder is rewritten after the frames are published.
 **Not claimed:** an encoded profile still cannot take part of another delivery —
 an MP4 is one inter-frame stream — so `--reuse-from` is refused for anything but
 `--profile png` and the dialog offers the reuse only for the sequence.
+
+### A shutter that integrates a frame instead of sampling it
+
+A camera does not record an instant: it gathers the light that arrives while its
+shutter is open, which is why a fast pan smears and a fast subject streaks. A
+computed frame sampled at one instant looks "too clean" beside that footage.
+
+A sequence now carries an optional **shutter**, in ten-thousandths of one frame
+interval (`ShutterInterval`, `0..=30 000`; `5000` is the 180° shutter a camera
+person names). It is a SEQUENCE setting rather than a per-clip effect — a shutter
+belongs to the camera the programme was shot on, so every frame of a delivery
+integrates the same window — and it follows the frame rate and the canvas through
+the same path: the validated command `timeline.sequence.set_shutter`, the
+settings query, `or timeline set-shutter --basis-points N`, the inspector's
+SHUTTER row, and `ProjectTimelineSequenceSettings.shutterBasisPoints` in the app.
+A width past the bound is **refused** rather than clamped, because a narrowed
+shutter makes the picture disagree with the value somebody asked for.
+
+The hard part the matrix row named — "a decoder contract that survives cuts,
+freezes and speed ramps" — does not exist in this design, because nothing is
+blended after decoding. Each sample re-renders the **programme** at its own time,
+through the renderer that already resolves cuts, holds, reverse, freeze and
+non-unit playback rate per instant. The preview and the export call one function
+(`render_integrated`), so the viewer cannot lie about the picture the file will
+carry.
+
+Four rules make the result something a person can predict:
+
+- The window is **centred** on the frame's presentation time — half the shutter
+  before it, half after — which is what a shutter does around the instant a frame
+  is stamped with. A 180° shutter at 30 fps reads six instants at ±5/720 s,
+  ±3/720 s and ±1/720 s. The count comes from the width (`ceil(bp × 12 / 10 000)`,
+  floor two, one when closed) and is FIXED, not adaptive: same rule as the scene
+  renderer's curve subdivision, because preview and export must agree by
+  construction rather than by tolerance.
+- The window is **intersected with the programme**: a sample before zero or past
+  the content end is not taken. Inventing black outside the timeline would darken
+  the first and last frame of every delivery.
+- Samples are averaged **premultiplied by coverage** — `sum(colour × alpha) /
+  sum(alpha)` with coverage a plain mean of alpha — so a pixel absent from one
+  sample cannot pull the colour of a pixel present in another.
+- The average is taken in the **compositor's own encoded space**, not in linear
+  light. The layer shader blends `Rgba8Unorm` values, so a blurred edge
+  integrated in linear light would read ~188 where the compositor's own
+  antialiasing of the same edge reads 128. [ADR 0018](../adr/0018-integrating-a-frame-in-the-compositors-space.md)
+  records the choice, the number and the change that would reverse it.
+
+Cost is linear in the sample count — each sample is a whole render — which is why
+the width is bounded at three frame intervals. A **closed** shutter takes one
+sample and is byte-identical to the frame this build always rendered, so a
+project that never sets one is unaffected; the lane asserts the bytes. The NV12
+delivery path converts the finished average once (`RenderDevice::nv12_from_pixels`)
+rather than averaging planes, because chroma is subsampled and a plane-wise mean
+moves colour in a way an RGBA average does not.
+
+What this is not: the directional streak on capability-matrix row 49 is still its
+own effect (one frame smeared along one axis). A streak is a look; a shutter is an
+exposure.
 
 ### Small canvases and the Media Foundation floor
 

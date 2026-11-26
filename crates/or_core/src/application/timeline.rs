@@ -1,6 +1,6 @@
 use crate::{
-    ClipId, ClipSettings, MAX_TIMELINE_MARKERS, RationalTime, TimelineTrack, TrackId, TrackKind,
-    TrackState,
+    ClipId, ClipSettings, MAX_TIMELINE_MARKERS, RationalTime, ShutterInterval, TimelineTrack,
+    TrackId, TrackKind, TrackState,
 };
 use serde_json::Value;
 
@@ -2074,6 +2074,41 @@ impl ProjectSession {
         Ok(change_set)
     }
 
+    /// Sets how long each output frame's shutter stays open.
+    ///
+    /// The width is validated here rather than at every read, so a project cannot
+    /// hold a shutter the export would refuse: `ShutterInterval::new` bounds it,
+    /// and a value past the bound is an invalid argument rather than a clamped
+    /// one, because silently narrowing a shutter somebody asked for would make the
+    /// picture disagree with the setting that produced it.
+    pub(super) fn apply_timeline_sequence_set_shutter(
+        &mut self,
+        arguments: Value,
+    ) -> Result<ChangeSet, OperationError> {
+        let arguments: TimelineSequenceSetShutterArguments = serde_json::from_value(arguments)
+            .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        let before = self.project.timeline().shutter();
+        let after = ShutterInterval::new(arguments.fraction_basis_points)
+            .ok_or_else(|| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        if before == after {
+            return Ok(ChangeSet::default());
+        }
+        let after_revision = self
+            .project_revision()
+            .checked_next()
+            .map_err(|_| OperationError::new(OperationErrorCode::RevisionOverflow))?;
+        let change_set = ChangeSet::timeline_shutter_changed(before, after)?;
+        let history_entry = change_set.clone();
+        self.history
+            .undo
+            .try_reserve(1)
+            .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
+        self.project.set_shutter_for_command(after, after_revision);
+        self.history.undo.push(history_entry);
+        self.history.redo.clear();
+        Ok(change_set)
+    }
+
     pub(super) fn apply_timeline_sequence_set_canvas(
         &mut self,
         arguments: Value,
@@ -2497,6 +2532,13 @@ struct TimelineSequenceSetCanvasArguments {
     // The outer option records key presence; the inner option represents clearing.
     #[serde(default, deserialize_with = "deserialize_nullable_field")]
     sequence_canvas: Option<Option<crate::SequenceCanvas>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimelineSequenceSetShutterArguments {
+    /// Parts per ten thousand of one frame interval.
+    fraction_basis_points: u16,
 }
 
 #[derive(Deserialize)]

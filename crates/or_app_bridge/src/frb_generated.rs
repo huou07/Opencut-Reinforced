@@ -46,7 +46,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -226900077;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1080747061;
 
 // Section: executor
 
@@ -4471,6 +4471,67 @@ fn wire__crate__api__project__ProjectHostHandle_set_timeline_sequence_frame_rate
                             api_project_instance_id,
                             api_expected_revision,
                             api_sequence_frame_rate,
+                        ),
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__project__ProjectHostHandle_set_timeline_sequence_shutter_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ProjectHostHandle_set_timeline_sequence_shutter",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ProjectHostHandle>,
+            >>::sse_decode(&mut deserializer);
+            let api_project_id = <String>::sse_decode(&mut deserializer);
+            let api_project_instance_id = <String>::sse_decode(&mut deserializer);
+            let api_expected_revision = <u64>::sse_decode(&mut deserializer);
+            let api_fraction_basis_points = <u16>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Ok::<_, ()>(
+                        crate::api::project::ProjectHostHandle::set_timeline_sequence_shutter(
+                            &*api_that_guard,
+                            api_project_id,
+                            api_project_instance_id,
+                            api_expected_revision,
+                            api_fraction_basis_points,
                         ),
                     )?;
                     std::result::Result::Ok(output_ok)
@@ -11585,6 +11646,7 @@ impl SseDecode for crate::api::views::ProjectTimelineSequenceSettingsView {
             <Option<crate::api::views::RationalRateView>>::sse_decode(deserializer);
         let mut var_sequenceCanvas =
             <Option<crate::api::views::SequenceCanvasView>>::sse_decode(deserializer);
+        let mut var_shutterBasisPoints = <u16>::sse_decode(deserializer);
         let mut var_masterGainMillidecibels = <i32>::sse_decode(deserializer);
         let mut var_masterCeilingMillidecibels = <Option<i32>>::sse_decode(deserializer);
         return crate::api::views::ProjectTimelineSequenceSettingsView {
@@ -11593,6 +11655,7 @@ impl SseDecode for crate::api::views::ProjectTimelineSequenceSettingsView {
             project_revision: var_projectRevision,
             sequence_frame_rate: var_sequenceFrameRate,
             sequence_canvas: var_sequenceCanvas,
+            shutter_basis_points: var_shutterBasisPoints,
             master_gain_millidecibels: var_masterGainMillidecibels,
             master_ceiling_millidecibels: var_masterCeilingMillidecibels,
         };
@@ -13126,121 +13189,127 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        77 => wire__crate__api__project__ProjectHostHandle_set_timeline_track_state_impl(
+        77 => wire__crate__api__project__ProjectHostHandle_set_timeline_sequence_shutter_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        78 => wire__crate__api__project__ProjectHostHandle_slide_timeline_clip_impl(
+        78 => wire__crate__api__project__ProjectHostHandle_set_timeline_track_state_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        79 => wire__crate__api__project__ProjectHostHandle_slip_timeline_clip_impl(
+        79 => wire__crate__api__project__ProjectHostHandle_slide_timeline_clip_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        80 => wire__crate__api__project__ProjectHostHandle_split_timeline_clip_impl(
+        80 => wire__crate__api__project__ProjectHostHandle_slip_timeline_clip_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        81 => wire__crate__api__project__ProjectHostHandle_start_export_impl(
+        81 => wire__crate__api__project__ProjectHostHandle_split_timeline_clip_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        82 => wire__crate__api__project__ProjectHostHandle_start_transcription_impl(
+        82 => wire__crate__api__project__ProjectHostHandle_start_export_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        83 => wire__crate__api__project__ProjectHostHandle_subscribe_events_impl(
+        83 => wire__crate__api__project__ProjectHostHandle_start_transcription_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        84 => wire__crate__api__project__ProjectHostHandle_subscribe_media_artifact_events_impl(
+        84 => wire__crate__api__project__ProjectHostHandle_subscribe_events_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        85 => wire__crate__api__project__ProjectHostHandle_summary_impl(
+        85 => wire__crate__api__project__ProjectHostHandle_subscribe_media_artifact_events_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        86 => wire__crate__api__project__ProjectHostHandle_timeline_sequence_settings_impl(
+        86 => wire__crate__api__project__ProjectHostHandle_summary_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        87 => wire__crate__api__project__ProjectHostHandle_track_timeline_clip_impl(
+        87 => wire__crate__api__project__ProjectHostHandle_timeline_sequence_settings_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        88 => wire__crate__api__project__ProjectHostHandle_transcription_job_impl(
+        88 => wire__crate__api__project__ProjectHostHandle_track_timeline_clip_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        89 => wire__crate__api__project__ProjectHostHandle_transcription_model_impl(
+        89 => wire__crate__api__project__ProjectHostHandle_transcription_job_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        90 => wire__crate__api__project__ProjectHostHandle_transcription_models_impl(
+        90 => wire__crate__api__project__ProjectHostHandle_transcription_model_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        91 => wire__crate__api__project__ProjectHostHandle_transcription_proposal_impl(
+        91 => wire__crate__api__project__ProjectHostHandle_transcription_models_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        92 => wire__crate__api__project__ProjectHostHandle_trim_timeline_clip_impl(
+        92 => wire__crate__api__project__ProjectHostHandle_transcription_proposal_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        93 => wire__crate__api__project__ProjectHostHandle_undo_impl(
+        93 => wire__crate__api__project__ProjectHostHandle_trim_timeline_clip_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        94 => wire__crate__api__project__ProjectHostHandle_update_timeline_bus_room_impl(
+        94 => wire__crate__api__project__ProjectHostHandle_undo_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        95 => wire__crate__api__project__ProjectHostHandle_update_timeline_clip_animation_impl(
+        95 => wire__crate__api__project__ProjectHostHandle_update_timeline_bus_room_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        96 => {
+        96 => wire__crate__api__project__ProjectHostHandle_update_timeline_clip_animation_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        97 => {
             wire__crate__api__project__ProjectHostHandle_update_timeline_clip_audio_settings_impl(
                 port,
                 ptr,
@@ -13248,13 +13317,13 @@ fn pde_ffi_dispatcher_primary_impl(
                 data_len,
             )
         }
-        97 => wire__crate__api__project__ProjectHostHandle_update_timeline_clip_playback_rate_impl(
+        98 => wire__crate__api__project__ProjectHostHandle_update_timeline_clip_playback_rate_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        98 => {
+        99 => {
             wire__crate__api__project__ProjectHostHandle_update_timeline_clip_visual_settings_impl(
                 port,
                 ptr,
@@ -13262,374 +13331,374 @@ fn pde_ffi_dispatcher_primary_impl(
                 data_len,
             )
         }
-        99 => wire__crate__api__project__ProjectHostHandle_update_timeline_text_clip_impl(
+        100 => wire__crate__api__project__ProjectHostHandle_update_timeline_text_clip_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        100 => wire__crate__api__user_asset__add_user_asset_impl(port, ptr, rust_vec_len, data_len),
-        101 => wire__crate__api__user_asset__add_user_asset_bytes_impl(
+        101 => wire__crate__api__user_asset__add_user_asset_impl(port, ptr, rust_vec_len, data_len),
+        102 => wire__crate__api__user_asset__add_user_asset_bytes_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        102 => wire__crate__api__app_info_impl(port, ptr, rust_vec_len, data_len),
-        103 => wire__crate__api__project__apply_recovery_impl(port, ptr, rust_vec_len, data_len),
-        104 => wire__crate__api__asset_library__asset_library_credits_impl(
+        103 => wire__crate__api__app_info_impl(port, ptr, rust_vec_len, data_len),
+        104 => wire__crate__api__project__apply_recovery_impl(port, ptr, rust_vec_len, data_len),
+        105 => wire__crate__api__asset_library__asset_library_credits_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        105 => wire__crate__api__asset_library__asset_library_entry_impl(
+        106 => wire__crate__api__asset_library__asset_library_entry_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        106 => wire__crate__api__asset_library__asset_library_licence_summary_impl(
+        107 => wire__crate__api__asset_library__asset_library_licence_summary_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        107 => wire__crate__api__capabilities_impl(port, ptr, rust_vec_len, data_len),
-        108 => wire__crate__api__external_tools__check_external_tool_impl(
+        108 => wire__crate__api__capabilities_impl(port, ptr, rust_vec_len, data_len),
+        109 => wire__crate__api__external_tools__check_external_tool_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        109 => {
+        110 => {
             wire__crate__api__external_tools__companion_runs_impl(port, ptr, rust_vec_len, data_len)
         }
-        110 => wire__crate__api__project__create_project_impl(port, ptr, rust_vec_len, data_len),
-        111 => wire__crate__api__effect_library__delete_effect_preset_impl(
+        111 => wire__crate__api__project__create_project_impl(port, ptr, rust_vec_len, data_len),
+        112 => wire__crate__api__effect_library__delete_effect_preset_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        112 => wire__crate__api__effect_library__delete_transition_preset_impl(
+        113 => wire__crate__api__effect_library__delete_transition_preset_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        113 => {
+        114 => {
             wire__crate__api__user_asset__delete_user_asset_impl(port, ptr, rust_vec_len, data_len)
         }
-        114 => wire__crate__api__project__discard_recovery_impl(port, ptr, rust_vec_len, data_len),
-        115 => wire__crate__api__effect_library__effect_categories_impl(
+        115 => wire__crate__api__project__discard_recovery_impl(port, ptr, rust_vec_len, data_len),
+        116 => wire__crate__api__effect_library__effect_categories_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        116 => wire__crate__api__effect_library__effect_preset_root_impl(
+        117 => wire__crate__api__effect_library__effect_preset_root_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        117 => {
+        118 => {
             wire__crate__api__effect_library__effect_usage_impl(port, ptr, rust_vec_len, data_len)
         }
-        118 => wire__crate__api__performance__encoding_plan_impl(port, ptr, rust_vec_len, data_len),
-        119 => {
+        119 => wire__crate__api__performance__encoding_plan_impl(port, ptr, rust_vec_len, data_len),
+        120 => {
             wire__crate__api__project__export_capabilities_impl(port, ptr, rust_vec_len, data_len)
         }
-        121 => wire__crate__api__health_impl(port, ptr, rust_vec_len, data_len),
-        122 => wire__crate__api__project__inspect_recovery_impl(port, ptr, rust_vec_len, data_len),
-        123 => wire__crate__api__external_tools__launch_external_tool_impl(
+        122 => wire__crate__api__health_impl(port, ptr, rust_vec_len, data_len),
+        123 => wire__crate__api__project__inspect_recovery_impl(port, ptr, rust_vec_len, data_len),
+        124 => wire__crate__api__external_tools__launch_external_tool_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        124 => wire__crate__api__effect_library__list_effect_presets_impl(
+        125 => wire__crate__api__effect_library__list_effect_presets_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        125 => {
+        126 => {
             wire__crate__api__effect_library__list_effects_impl(port, ptr, rust_vec_len, data_len)
         }
-        126 => wire__crate__api__external_tools__list_external_tools_impl(
+        127 => wire__crate__api__external_tools__list_external_tools_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        127 => wire__crate__api__effect_library__list_transition_presets_impl(
+        128 => wire__crate__api__effect_library__list_transition_presets_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        128 => wire__crate__api__workspace__load_workspace_group_projects_impl(
+        129 => wire__crate__api__workspace__load_workspace_group_projects_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        129 => wire__crate__api__workspace_session__load_workspace_session_impl(
+        130 => wire__crate__api__workspace_session__load_workspace_session_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        130 => {
+        131 => {
             wire__crate__api__workspace__load_workspace_view_impl(port, ptr, rust_vec_len, data_len)
         }
-        131 => wire__crate__api__views__loudness_target_view_default_impl(
+        132 => wire__crate__api__views__loudness_target_view_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        132 => wire__crate__api__motion__materialize_motion_scene_impl(
+        133 => wire__crate__api__motion__materialize_motion_scene_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        133 => wire__crate__api__motion__materialize_motion_scene_from_code_impl(
+        134 => wire__crate__api__motion__materialize_motion_scene_from_code_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        134 => wire__crate__api__motion_library__motion_asset_import_image_impl(
+        135 => wire__crate__api__motion_library__motion_asset_import_image_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        135 => wire__crate__api__motion_library__motion_asset_load_impl(
+        136 => wire__crate__api__motion_library__motion_asset_load_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        136 => wire__crate__api__motion_library__motion_asset_materialize_impl(
+        137 => wire__crate__api__motion_library__motion_asset_materialize_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        137 => wire__crate__api__motion_library__motion_asset_remove_impl(
+        138 => wire__crate__api__motion_library__motion_asset_remove_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        138 => wire__crate__api__motion_library__motion_asset_save_impl(
+        139 => wire__crate__api__motion_library__motion_asset_save_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        139 => wire__crate__api__motion_library__motion_asset_scene_impl(
+        140 => wire__crate__api__motion_library__motion_asset_scene_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        140 => {
+        141 => {
             wire__crate__api__motion_library__motion_library_impl(port, ptr, rust_vec_len, data_len)
         }
-        141 => wire__crate__api__motion_library__motion_scene_append_impl(
+        142 => wire__crate__api__motion_library__motion_scene_append_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        142 => wire__crate__api__motion_library__motion_scene_compose_impl(
+        143 => wire__crate__api__motion_library__motion_scene_compose_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        143 => wire__crate__api__motion_library__motion_scene_edit_impl(
+        144 => wire__crate__api__motion_library__motion_scene_edit_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        144 => wire__crate__api__motion_library__motion_scene_from_asset_impl(
+        145 => wire__crate__api__motion_library__motion_scene_from_asset_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        145 => wire__crate__api__motion_library__motion_scene_materialize_impl(
+        146 => wire__crate__api__motion_library__motion_scene_materialize_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        146 => wire__crate__api__motion_library__motion_scene_new_impl(
+        147 => wire__crate__api__motion_library__motion_scene_new_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        147 => wire__crate__api__motion_library__motion_scene_preview_impl(
+        148 => wire__crate__api__motion_library__motion_scene_preview_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        148 => wire__crate__api__motion_library__motion_scene_read_impl(
+        149 => wire__crate__api__motion_library__motion_scene_read_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        149 => wire__crate__api__motion_library__motion_scene_save_impl(
+        150 => wire__crate__api__motion_library__motion_scene_save_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        150 => wire__crate__api__project__open_project_impl(port, ptr, rust_vec_len, data_len),
-        151 => wire__crate__api__project__open_project_in_process_impl(
+        151 => wire__crate__api__project__open_project_impl(port, ptr, rust_vec_len, data_len),
+        152 => wire__crate__api__project__open_project_in_process_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        152 => wire__crate__api__performance__performance_report_impl(
+        153 => wire__crate__api__performance__performance_report_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        153 => wire__crate__api__effect_library__preset_terms_input_default_impl(
+        154 => wire__crate__api__effect_library__preset_terms_input_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        154 => {
+        155 => {
             wire__crate__api__effect_library__preview_effect_impl(port, ptr, rust_vec_len, data_len)
         }
-        155 => wire__crate__api__effect_library__preview_transition_impl(
+        156 => wire__crate__api__effect_library__preview_transition_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        156 => wire__crate__api__project_animation__project_clip_animation_view_default_impl(
+        157 => wire__crate__api__project_animation__project_clip_animation_view_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        157 => wire__crate__api__external_tools__ready_external_tools_impl(
+        158 => wire__crate__api__external_tools__ready_external_tools_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        158 => wire__crate__api__effect_library__record_effect_use_impl(
+        159 => wire__crate__api__effect_library__record_effect_use_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        159 => wire__crate__api__asset_library__render_asset_bytes_impl(
+        160 => wire__crate__api__asset_library__render_asset_bytes_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        160 => wire__crate__api__effect_library__save_effect_preset_impl(
+        161 => wire__crate__api__effect_library__save_effect_preset_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        161 => wire__crate__api__effect_library__save_transition_preset_impl(
+        162 => wire__crate__api__effect_library__save_transition_preset_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        162 => wire__crate__api__workspace_session__save_workspace_session_impl(
+        163 => wire__crate__api__workspace_session__save_workspace_session_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        163 => {
+        164 => {
             wire__crate__api__workspace__scan_workspace_view_impl(port, ptr, rust_vec_len, data_len)
         }
-        164 => wire__crate__api__asset_library__search_asset_library_impl(
+        165 => wire__crate__api__asset_library__search_asset_library_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        165 => wire__crate__api__performance__set_graphics_preference_impl(
+        166 => wire__crate__api__performance__set_graphics_preference_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        166 => wire__crate__api__external_tools__start_companion_job_impl(
+        167 => wire__crate__api__external_tools__start_companion_job_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        167 => wire__crate__api__external_tools__start_companion_job_with_input_impl(
+        168 => wire__crate__api__external_tools__start_companion_job_with_input_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        168 => wire__crate__api__external_tools__stop_companion_job_impl(
+        169 => wire__crate__api__external_tools__stop_companion_job_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        169 => wire__crate__api__effect_library__toggle_effect_favourite_impl(
+        170 => wire__crate__api__effect_library__toggle_effect_favourite_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        170 => wire__crate__api__effect_library__transition_preset_root_impl(
+        171 => wire__crate__api__effect_library__transition_preset_root_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        171 => wire__crate__api__effect_library__transition_reference_for_impl(
+        172 => wire__crate__api__effect_library__transition_reference_for_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        172 => {
+        173 => {
             wire__crate__api__user_asset__user_asset_bytes_impl(port, ptr, rust_vec_len, data_len)
         }
-        173 => {
+        174 => {
             wire__crate__api__user_asset__user_asset_credits_impl(port, ptr, rust_vec_len, data_len)
         }
-        174 => {
+        175 => {
             wire__crate__api__user_asset__user_asset_entry_impl(port, ptr, rust_vec_len, data_len)
         }
-        175 => {
+        176 => {
             wire__crate__api__user_asset__user_asset_library_impl(port, ptr, rust_vec_len, data_len)
         }
-        176 => wire__crate__api__user_asset__user_asset_library_root_impl(
+        177 => wire__crate__api__user_asset__user_asset_library_root_impl(
             port,
             ptr,
             rust_vec_len,
@@ -13647,7 +13716,7 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        120 => wire__crate__api__performance__export_size_bound_impl(ptr, rust_vec_len, data_len),
+        121 => wire__crate__api__performance__export_size_bound_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -15709,6 +15778,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineSequenc
             self.project_revision.into_into_dart().into_dart(),
             self.sequence_frame_rate.into_into_dart().into_dart(),
             self.sequence_canvas.into_into_dart().into_dart(),
+            self.shutter_basis_points.into_into_dart().into_dart(),
             self.master_gain_millidecibels.into_into_dart().into_dart(),
             self.master_ceiling_millidecibels
                 .into_into_dart()
@@ -18839,6 +18909,7 @@ impl SseEncode for crate::api::views::ProjectTimelineSequenceSettingsView {
             self.sequence_canvas,
             serializer,
         );
+        <u16>::sse_encode(self.shutter_basis_points, serializer);
         <i32>::sse_encode(self.master_gain_millidecibels, serializer);
         <Option<i32>>::sse_encode(self.master_ceiling_millidecibels, serializer);
     }

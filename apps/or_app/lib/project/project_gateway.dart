@@ -839,12 +839,21 @@ class ProjectTimelineSequenceSettings {
   const ProjectTimelineSequenceSettings({
     this.sequenceFrameRate,
     this.sequenceCanvas,
+    this.shutterBasisPoints = 0,
     this.masterGainMillidecibels = 0,
     this.masterCeilingMillidecibels,
   });
 
   final ProjectRationalRate? sequenceFrameRate;
   final ProjectSequenceCanvas? sequenceCanvas;
+
+  /// How long each output frame's shutter stays open, in ten-thousandths of one
+  /// frame interval. Zero means every frame is a single instant.
+  ///
+  /// The engine owns this number: it decides both how many samples a frame is
+  /// integrated from and how wide the window is, so the app only ever displays
+  /// it and asks for a new one.
+  final int shutterBasisPoints;
 
   /// Gain applied to the summed mix, in millidecibels. Zero is unity.
   final int masterGainMillidecibels;
@@ -3904,6 +3913,16 @@ abstract interface class ProjectGateway {
     ProjectSessionHandle session,
     ProjectReadModel current,
     ProjectSequenceCanvas? canvas,
+  );
+
+  /// Sets how long each output frame's shutter stays open.
+  ///
+  /// `fractionBasisPoints` is in ten-thousandths of one frame interval; 5000 is
+  /// the 180-degree shutter a camera person names and 0 closes the shutter.
+  Future<ProjectActionResult> setTimelineSequenceShutter(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    int fractionBasisPoints,
   );
 
   /// Writes both master controls at once, because they are one stage.

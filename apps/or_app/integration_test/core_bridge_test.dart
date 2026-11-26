@@ -3029,6 +3029,17 @@ class _ObservedRustProjectGateway implements ProjectGateway {
   ) => _gateway.setTimelineSequenceCanvas(session, current, canvas);
 
   @override
+  Future<ProjectActionResult> setTimelineSequenceShutter(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    int fractionBasisPoints,
+  ) => _gateway.setTimelineSequenceShutter(
+    session,
+    current,
+    fractionBasisPoints,
+  );
+
+  @override
   Future<ProjectActionResult> setTimelineMaster(
     ProjectSessionHandle session,
     ProjectReadModel current, {

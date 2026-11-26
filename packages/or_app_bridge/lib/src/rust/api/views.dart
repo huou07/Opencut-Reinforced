@@ -1840,6 +1840,13 @@ class ProjectTimelineSequenceSettingsView {
   final RationalRateView? sequenceFrameRate;
   final SequenceCanvasView? sequenceCanvas;
 
+  /// How long each output frame's shutter stays open, in ten-thousandths of one
+  /// frame interval.
+  ///
+  /// A number rather than the summary string: the app draws the control, and a
+  /// string the bridge formatted would have to be parsed again to move a slider.
+  final int shutterBasisPoints;
+
   /// The master gain, in millidecibels.
   final int masterGainMillidecibels;
 
@@ -1852,6 +1859,7 @@ class ProjectTimelineSequenceSettingsView {
     required this.projectRevision,
     this.sequenceFrameRate,
     this.sequenceCanvas,
+    required this.shutterBasisPoints,
     required this.masterGainMillidecibels,
     this.masterCeilingMillidecibels,
   });
@@ -1863,6 +1871,7 @@ class ProjectTimelineSequenceSettingsView {
       projectRevision.hashCode ^
       sequenceFrameRate.hashCode ^
       sequenceCanvas.hashCode ^
+      shutterBasisPoints.hashCode ^
       masterGainMillidecibels.hashCode ^
       masterCeilingMillidecibels.hashCode;
 
@@ -1876,6 +1885,7 @@ class ProjectTimelineSequenceSettingsView {
           projectRevision == other.projectRevision &&
           sequenceFrameRate == other.sequenceFrameRate &&
           sequenceCanvas == other.sequenceCanvas &&
+          shutterBasisPoints == other.shutterBasisPoints &&
           masterGainMillidecibels == other.masterGainMillidecibels &&
           masterCeilingMillidecibels == other.masterCeilingMillidecibels;
 }

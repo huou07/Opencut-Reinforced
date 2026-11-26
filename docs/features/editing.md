@@ -30,7 +30,8 @@ Every operation below is a validated command on the shared path and produces one
 
 Every row is reachable from the `or` CLI (`timeline ...`, `media ...`), including
 the group move (`timeline move-clips`), playback rate, reverse and freeze
-(`timeline set-clip-playback`), and the sequence canvas (`timeline set-canvas`),
+(`timeline set-clip-playback`), the sequence canvas (`timeline set-canvas`) and
+its shutter (`timeline set-shutter`),
 so an agent edit and an inspector edit share one validated path.
 
 Time is exact and half-open. A split takes an exact interior point and Rust

@@ -7,8 +7,8 @@ use crate::{
     MAX_TIMELINE_MARKERS, MAX_TIMELINE_TRACKS, MarkerId, Mask, MasterBus, MediaId, MediaItem,
     MediaMetadata, MediaSourceRef, MediaStreamMetadata, Opacity, OtherStreamMetadata,
     PitchShiftSettings, ProjectId, ProjectRevision, ProjectTimeline, RationalRate, RationalTime,
-    ReverbSettings, SequenceCanvas, TimeRange, TimelineClip, TimelineMarker, TimelineTrack,
-    ToneCurves, TrackId, TrackKind, TrackState, Transform, TransitionReference,
+    ReverbSettings, SequenceCanvas, ShutterInterval, TimeRange, TimelineClip, TimelineMarker,
+    TimelineTrack, ToneCurves, TrackId, TrackKind, TrackState, Transform, TransitionReference,
     VideoStreamMetadata, VisualSettings, VoiceEnhanceSettings,
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -136,6 +136,15 @@ impl ProjectDocument {
     ) {
         self.timeline
             .set_sequence_canvas_for_command(sequence_canvas);
+        self.revision = revision;
+    }
+
+    pub(crate) fn set_shutter_for_command(
+        &mut self,
+        shutter: ShutterInterval,
+        revision: ProjectRevision,
+    ) {
+        self.timeline.set_shutter_for_command(shutter);
         self.revision = revision;
     }
 
@@ -860,6 +869,11 @@ struct ProjectTimelineV7 {
     sequence_frame_rate: Option<Option<RationalRate>>,
     #[serde(default, deserialize_with = "deserialize_nullable_field")]
     sequence_canvas: Option<Option<SequenceCanvas>>,
+    /// How long each output frame integrates for. Omitted when the shutter is
+    /// closed, so a project written before shutters existed opens with one
+    /// instant per frame and reserialises identically.
+    #[serde(default, skip_serializing_if = "ShutterInterval::is_default")]
+    shutter: ShutterInterval,
     /// The programme's output stage. Omitted when it is at unity, so a project
     /// written before a master bus existed opens with none and reserialises
     /// identically.
@@ -1360,6 +1374,7 @@ impl ProjectTimelineV7 {
                 .ok_or(crate::timeline::TimelineValidationError)?,
         );
         timeline.set_sequence_canvas_for_command(sequence_canvas);
+        timeline.set_shutter_for_command(self.shutter);
         timeline.set_master_for_command(self.master);
         timeline.set_buses_for_command(self.buses);
         timeline.validate(media)?;
@@ -2058,6 +2073,7 @@ impl From<&ProjectDocument> for ProjectFileV11 {
                         .collect(),
                     sequence_frame_rate: Some(document.timeline.sequence_frame_rate()),
                     sequence_canvas: Some(document.timeline.sequence_canvas()),
+                    shutter: document.timeline.shutter(),
                     master: document.timeline.master().clone(),
                     buses: document.timeline.buses().to_vec(),
                 },
@@ -2666,6 +2682,26 @@ mod tests {
             serde_json::from_str::<Value>(&encode_project(&migrated).unwrap()).unwrap()["schema_version"],
             CURRENT_PROJECT_SCHEMA_VERSION
         );
+    }
+
+    #[test]
+    fn a_shutter_round_trips_and_a_project_without_one_opens_closed() {
+        let mut project = ProjectDocument::new("Shutter");
+        let closed = encode_project(&project).expect("encodes");
+        assert!(
+            !closed.contains("shutter"),
+            "a closed shutter must not be written at all: {closed}"
+        );
+        // A file that predates shutters therefore means exactly what it did.
+        let decoded = decode_project(&closed).expect("decodes");
+        assert_eq!(decoded.timeline().shutter(), crate::ShutterInterval::CLOSED);
+
+        let half = crate::ShutterInterval::HALF;
+        project.set_shutter_for_command(half, project.revision());
+        let encoded = encode_project(&project).expect("encodes");
+        assert!(encoded.contains("fraction_basis_points"), "{encoded}");
+        let round_tripped = decode_project(&encoded).expect("decodes");
+        assert_eq!(round_tripped.timeline().shutter(), half);
     }
 
     #[test]

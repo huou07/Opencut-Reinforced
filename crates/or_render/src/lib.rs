@@ -2240,6 +2240,22 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         planes
     }
 
+    /// Converts one finished RGBA picture into NV12 planes.
+    ///
+    /// The one caller outside this crate is the app bridge's temporal motion
+    /// blur: it composites several samples and averages them in RGBA, so by the
+    /// time it wants NV12 there is no scene left to composite and the only thing
+    /// to do is convert the picture it built. Exposing the conversion the grade
+    /// path already uses keeps a single RGBA-to-NV12 implementation; a second one
+    /// could convert the same picture differently from every other frame.
+    pub fn nv12_from_pixels(
+        &self,
+        size: RenderSize,
+        pixels: &[u8],
+    ) -> Result<Nv12Planes, RenderError> {
+        self.nv12_from_rgba(size, pixels)
+    }
+
     /// Whether any layer in the stack is a grade boundary.
     fn has_adjustment(layers: &[CompositorLayer<'_>]) -> bool {
         layers

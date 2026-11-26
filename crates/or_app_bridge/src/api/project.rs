@@ -1294,6 +1294,7 @@ impl ProjectHostHandle {
                 width: canvas.width(),
                 height: canvas.height(),
             }),
+            shutter_basis_points: settings.shutter.fraction_basis_points(),
             master_gain_millidecibels: settings.master.gain_millidecibels(),
             master_ceiling_millidecibels: settings.master.ceiling_millidecibels(),
         })
@@ -1410,6 +1411,43 @@ impl ProjectHostHandle {
                     project_instance_id,
                     revision,
                     canvas,
+                )
+            },
+        )
+    }
+
+    /// Sets how long each output frame's shutter stays open.
+    ///
+    /// Refused past the bound rather than clamped for the same reason the command
+    /// refuses it: a narrowed shutter would make the picture disagree with the
+    /// value the caller asked for.
+    pub fn set_timeline_sequence_shutter(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        fraction_basis_points: u16,
+    ) -> ProjectActionResult {
+        let Some(shutter) = or_core::ShutterInterval::new(fraction_basis_points) else {
+            return action_error(ProjectBridgeError {
+                code: "INVALID_SEQUENCE_SHUTTER".to_owned(),
+                message: format!(
+                    "a shutter of {fraction_basis_points} basis points is past the \
+                     {} basis points (three frames) this build accepts",
+                    or_core::ShutterInterval::MAX_BASIS_POINTS
+                ),
+            });
+        };
+        self.timeline_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            |project_id, project_instance_id, revision| {
+                CommandEnvelope::set_timeline_shutter(
+                    project_id,
+                    project_instance_id,
+                    revision,
+                    shutter.fraction_basis_points(),
                 )
             },
         )
@@ -4166,6 +4204,72 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// The shutter reaches the app through the same settings read as the frame
+    /// rate, and a width this build cannot render is refused before it reaches
+    /// the project.
+    #[test]
+    fn the_sequence_shutter_round_trips_and_a_past_the_bound_width_is_refused() {
+        let directory = TestHostDirectory::new();
+        let handle = handle_without_artifact_service(&directory);
+        let before = handle.summary().expect("the test host's summary");
+        assert_eq!(
+            handle
+                .timeline_sequence_settings()
+                .expect("the sequence settings")
+                .shutter_basis_points,
+            0,
+            "a new project has not asked for a shutter"
+        );
+
+        let refused = handle.set_timeline_sequence_shutter(
+            before.project_id.clone(),
+            before.project_instance_id.clone(),
+            before.revision,
+            or_core::ShutterInterval::MAX_BASIS_POINTS + 1,
+        );
+        assert!(!refused.succeeded);
+        assert_eq!(refused.error_code, "INVALID_SEQUENCE_SHUTTER");
+        assert_eq!(
+            handle.summary().unwrap().revision,
+            before.revision,
+            "a refused shutter must not move the project"
+        );
+
+        let set = handle.set_timeline_sequence_shutter(
+            before.project_id.clone(),
+            before.project_instance_id.clone(),
+            before.revision,
+            5_000,
+        );
+        assert!(
+            set.succeeded,
+            "a 180-degree shutter must stick: {}",
+            set.message
+        );
+        let after = handle.summary().unwrap();
+        assert_eq!(after.revision, before.revision + 1);
+        assert_eq!(
+            handle
+                .timeline_sequence_settings()
+                .unwrap()
+                .shutter_basis_points,
+            5_000
+        );
+
+        let again = handle.set_timeline_sequence_shutter(
+            after.project_id.clone(),
+            after.project_instance_id.clone(),
+            after.revision,
+            5_000,
+        );
+        assert!(again.succeeded);
+        assert_eq!(
+            handle.summary().unwrap().revision,
+            after.revision,
+            "setting the shutter it already has is not an edit"
+        );
     }
 
     /// Two workers keep playback responsive on small machines; four halve the

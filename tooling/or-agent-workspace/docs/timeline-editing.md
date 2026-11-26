@@ -65,6 +65,7 @@ Every command below takes `--attach project.json --json` plus the flags shown.
 | `timeline move-marker --id --to` / `rename-marker --id --label` / `delete-marker --id` | Change or remove a marker. |
 | `timeline set-frame-rate --rate NUM/DEN` / `clear-frame-rate` | Set or unset the sequence rate. |
 | `timeline set-canvas --width N --height N` / `--clear` | Set the finished-video shape, or `--clear` to derive it from the first video clip again. Sides must be even, 16–7680, and at most 4:1. |
+| `timeline set-shutter --basis-points N` | How long each output frame's shutter stays open, in ten-thousandths of one frame: 0 is closed, 5000 is a 180° shutter, at most 30000. Every frame in the delivery integrates the same window, so this is a sequence setting, not a clip effect. |
 
 `tools/or commands` lists every mutating verb and `tools/or queries` every read,
 with their schema versions, when the exact surface is not obvious.

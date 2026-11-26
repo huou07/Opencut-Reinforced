@@ -14,7 +14,7 @@ would reject.
 |---|---|
 | Project state, tracks, clips, markers, media | `tools/or project summary`, `session describe`, `timeline ...`, `media list` |
 | Any timeline or library mutation | `tools/or ... --attach project.json` |
-| Clip transforms, effects, audio, speed, canvas, group moves | `tools/or timeline set-clip-visual\|set-clip-audio\|set-clip-playback`, `set-canvas`, `move-clips` |
+| Clip transforms, effects, audio, speed, canvas, shutter, group moves | `tools/or timeline set-clip-visual\|set-clip-audio\|set-clip-playback`, `set-canvas`, `set-shutter`, `move-clips` |
 | Render the sequence to a file | `tools/or export start\|status\|cancel` |
 | Subtitle sidecar | `tools/or captions export --out FILE.srt\|.vtt` |
 | One media item's metadata | `tools/or media get --id MEDIA_ID` |

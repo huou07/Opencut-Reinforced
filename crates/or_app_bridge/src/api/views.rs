@@ -302,6 +302,12 @@ pub struct ProjectTimelineSequenceSettingsView {
     pub project_revision: u64,
     pub sequence_frame_rate: Option<RationalRateView>,
     pub sequence_canvas: Option<SequenceCanvasView>,
+    /// How long each output frame's shutter stays open, in ten-thousandths of one
+    /// frame interval.
+    ///
+    /// A number rather than the summary string: the app draws the control, and a
+    /// string the bridge formatted would have to be parsed again to move a slider.
+    pub shutter_basis_points: u16,
     /// The master gain, in millidecibels.
     pub master_gain_millidecibels: i32,
     /// The limiter ceiling below full scale, or `None` when there is no limiter.

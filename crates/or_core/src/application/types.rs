@@ -27,7 +27,7 @@ pub struct QueryDescriptor {
     pub schema_version: u64,
 }
 
-pub(super) const COMMANDS: [CommandDescriptor; 33] = [
+pub(super) const COMMANDS: [CommandDescriptor; 34] = [
     CommandDescriptor {
         id: PROJECT_RENAME_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -204,6 +204,12 @@ pub(super) const COMMANDS: [CommandDescriptor; 33] = [
     },
     CommandDescriptor {
         id: TIMELINE_SEQUENCE_SET_CANVAS_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: TIMELINE_SEQUENCE_SET_SHUTTER_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
         mutates_project: true,
         allowed_in_transaction: false,
@@ -924,6 +930,27 @@ impl CommandEnvelope {
         }
     }
 
+    /// Sets how long each output frame's shutter stays open.
+    ///
+    /// The width is in parts per ten thousand of one frame interval: 5 000 is the
+    /// 180-degree shutter a camera person names, and 0 closes the shutter so every
+    /// frame is a single instant.
+    pub fn set_timeline_shutter(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        fraction_basis_points: u16,
+    ) -> Self {
+        Self {
+            command_id: TIMELINE_SEQUENCE_SET_SHUTTER_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({ "fraction_basis_points": fraction_basis_points }),
+        }
+    }
+
     pub fn set_timeline_master(
         project_id: ProjectId,
         project_instance_id: ProjectInstanceId,
@@ -1389,6 +1416,10 @@ pub enum ProjectChange {
         before: Option<SequenceCanvas>,
         after: Option<SequenceCanvas>,
     },
+    TimelineShutterChanged {
+        before: crate::ShutterInterval,
+        after: crate::ShutterInterval,
+    },
     TimelineMasterChanged {
         before: crate::MasterBus,
         after: crate::MasterBus,
@@ -1653,6 +1684,16 @@ impl ChangeSet {
         Self::try_single(ProjectChange::TimelineSequenceCanvasChanged { before, after })
     }
 
+    pub(super) fn timeline_shutter_changed(
+        before: crate::ShutterInterval,
+        after: crate::ShutterInterval,
+    ) -> Result<Self, OperationError> {
+        if before == after {
+            return Ok(Self::default());
+        }
+        Self::try_single(ProjectChange::TimelineShutterChanged { before, after })
+    }
+
     pub(super) fn timeline_buses_changed(
         before: Vec<crate::AudioBus>,
         after: Vec<crate::AudioBus>,
@@ -1725,6 +1766,21 @@ impl ChangeSet {
                 Ok((
                     StagedHistoryChange::SetSequenceCanvas(target),
                     Self::timeline_sequence_canvas_changed(current, target)?,
+                ))
+            }
+            ProjectChange::TimelineShutterChanged { before, after } => {
+                let (expected, target) = if reverse {
+                    (*after, *before)
+                } else {
+                    (*before, *after)
+                };
+                let current = project.timeline().shutter();
+                if current != expected {
+                    return Err(OperationError::new(OperationErrorCode::HistoryConflict));
+                }
+                Ok((
+                    StagedHistoryChange::SetShutter(target),
+                    Self::timeline_shutter_changed(current, target)?,
                 ))
             }
             ProjectChange::TimelineBusesChanged { before, after } => {
@@ -2147,6 +2203,7 @@ pub(super) enum StagedHistoryChange {
     Rename(String),
     SetSequenceFrameRate(Option<RationalRate>),
     SetSequenceCanvas(Option<SequenceCanvas>),
+    SetShutter(crate::ShutterInterval),
     SetMaster(crate::MasterBus),
     SetBuses(Vec<crate::AudioBus>),
     InsertMedia {
@@ -2300,6 +2357,11 @@ pub struct QueryResult {
 pub struct TimelineSequenceSettings {
     pub sequence_frame_rate: Option<RationalRate>,
     pub sequence_canvas: Option<SequenceCanvas>,
+    /// How long each output frame integrates for. Carried here so the preview and
+    /// the export build their shutter from the settings read they already make,
+    /// rather than from a second read that could disagree with it.
+    #[serde(default)]
+    pub shutter: crate::ShutterInterval,
     /// The programme's output stage. Carried by the settings query so a renderer
     /// builds its program from one read rather than two that could disagree.
     #[serde(default)]

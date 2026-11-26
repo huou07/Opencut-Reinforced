@@ -644,6 +644,18 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     RationalRateView? sequenceFrameRate,
   });
 
+  /// Sets how long each output frame's shutter stays open.
+  ///
+  /// Refused past the bound rather than clamped for the same reason the command
+  /// refuses it: a narrowed shutter would make the picture disagree with the
+  /// value the caller asked for.
+  Future<ProjectActionResult> setTimelineSequenceShutter({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required int fractionBasisPoints,
+  });
+
   Future<ProjectActionResult> setTimelineTrackState({
     required String projectId,
     required String projectInstanceId,

@@ -319,6 +319,8 @@ class EditorInspectorPanel extends StatefulWidget {
     this.trackCount = 0,
     this.clipCount = 0,
     this.onSetSequenceFrameRate,
+    this.sequenceShutterBasisPoints = 0,
+    this.onSetSequenceShutter,
     required this.onUpdate,
     required this.onUpdateAudio,
     this.onUpdatePlaybackRate,
@@ -347,6 +349,13 @@ class EditorInspectorPanel extends StatefulWidget {
   final ProjectRationalRate? sequenceFrameRate;
   final ProjectRationalTime? contentEnd;
   final ValueChanged<ProjectRationalRate?>? onSetSequenceFrameRate;
+
+  /// How wide the sequence shutter is, in ten-thousandths of one frame interval.
+  ///
+  /// Zero is the closed shutter, and it is the default a project that never
+  /// asked for one is in.
+  final int sequenceShutterBasisPoints;
+  final ValueChanged<int>? onSetSequenceShutter;
   final int trackCount;
   final int clipCount;
   final Future<ProjectReadModel?> Function(
@@ -3159,6 +3168,13 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
           )
         else
           _inspectorFrameRateRow(rate),
+        if (widget.onSetSequenceShutter == null)
+          _inspectorFactRow(
+            'Shutter',
+            shutterLabel(widget.sequenceShutterBasisPoints),
+          )
+        else
+          _inspectorShutterRow(),
         _inspectorFactRow(
           'Duration',
           duration == null
@@ -3227,6 +3243,50 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
               ],
               child: Text(
                 rate == null ? 'Not set yet' : frameRateLabel(rate),
+                style: const TextStyle(
+                  color: OrColors.selection,
+                  fontSize: OrType.tinySize,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The sequence shutter is a project setting like the frame rate, so its row
+  /// is also the row that changes it. The width the engine stores is in
+  /// ten-thousandths of a frame; the menu offers the angles a camera names.
+  Widget _inspectorShutterRow() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 88,
+            child: Text(
+              'Shutter',
+              style: const TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.tinySize,
+              ),
+            ),
+          ),
+          Expanded(
+            child: PopupMenuButton<EditorShutterChoice>(
+              key: const ValueKey('inspector-sequence-shutter'),
+              tooltip: 'Sequence shutter',
+              onSelected: (choice) =>
+                  widget.onSetSequenceShutter?.call(choice.basisPoints),
+              itemBuilder: (context) => [
+                for (final choice in editorSequenceShutterChoices)
+                  PopupMenuItem(value: choice, child: Text(choice.label)),
+              ],
+              child: Text(
+                shutterLabel(widget.sequenceShutterBasisPoints),
                 style: const TextStyle(
                   color: OrColors.selection,
                   fontSize: OrType.tinySize,

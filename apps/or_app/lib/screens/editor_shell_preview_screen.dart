@@ -509,6 +509,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     _assistantReady = widget.assistant?.state == AssistantConnectionState.ready;
     widget.assistant?.addListener(_onAssistantChanged);
     _loadEditorSettings();
+    unawaited(_loadSequenceShutter());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _syncAssistantContext();
     });
@@ -786,6 +787,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (projectIdentityChanged ||
         oldWidget.project?.revision != widget.project?.revision) {
       _previewState.value = null;
+      // The shutter is a sequence setting a command can move, so the row that
+      // states it is re-read whenever the project moves — otherwise an undo of a
+      // shutter change would leave the inspector showing the value it undid.
+      unawaited(_loadSequenceShutter());
     }
     if (projectIdentityChanged || oldWidget.assistant != widget.assistant) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -943,6 +948,12 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   int _masterGain = 0;
   int? _masterCeiling;
 
+  /// How wide the sequence shutter is, in ten-thousandths of one frame.
+  ///
+  /// Zero until a settings read answers, which is the closed shutter — the state
+  /// a project that never asked for one is in.
+  int _sequenceShutterBasisPoints = 0;
+
   /// Whether this screen can write to a project at all.
   ///
   /// One name for the three-way check the master controls already made, so the
@@ -1045,6 +1056,60 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       }
     }
     return null;
+  }
+
+  /// Reads the sequence shutter the inspector's row states.
+  ///
+  /// A settings read that fails leaves the row at the closed shutter rather than
+  /// blocking the inspector: a wrong angle is recoverable, a panel that will not
+  /// draw is not.
+  Future<void> _loadSequenceShutter() async {
+    final gateway = widget.projectGateway;
+    final session = widget.projectSession;
+    if (gateway == null || session == null) return;
+    try {
+      final settings = await gateway.timelineSequenceSettings(session);
+      if (!mounted) return;
+      if (_sequenceShutterBasisPoints != settings.shutterBasisPoints) {
+        setState(
+          () => _sequenceShutterBasisPoints = settings.shutterBasisPoints,
+        );
+      }
+    } on ProjectGatewayException {
+      // Left at the closed shutter: see above.
+    }
+  }
+
+  /// Writes the sequence shutter through the ordinary command path, so it
+  /// revisions, undoes and saves like every other sequence setting.
+  Future<void> _setSequenceShutter(int basisPoints) async {
+    final gateway = widget.projectGateway;
+    final session = widget.projectSession;
+    final project = widget.project;
+    if (gateway == null || session == null || project == null) return;
+    try {
+      final result = await gateway.setTimelineSequenceShutter(
+        session,
+        project,
+        basisPoints,
+      );
+      if (!mounted) return;
+      if (!result.succeeded) {
+        OrSnackBar.show(
+          context,
+          result.message.isEmpty
+              ? 'The shutter could not be changed.'
+              : result.message,
+        );
+        return;
+      }
+      setState(() => _sequenceShutterBasisPoints = basisPoints);
+      final view = result.view;
+      if (view != null) widget.onProjectChanged?.call(view);
+    } catch (error) {
+      if (!mounted) return;
+      OrSnackBar.show(context, 'The shutter could not be changed: $error');
+    }
   }
 
   Future<void> _loadMasterSettings() async {
@@ -1729,6 +1794,11 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                               contentEnd: _previewState.value?.contentEnd,
                               onSetSequenceFrameRate:
                                   widget.onSetSequenceFrameRate,
+                              sequenceShutterBasisPoints:
+                                  _sequenceShutterBasisPoints,
+                              onSetSequenceShutter: _canWrite
+                                  ? _setSequenceShutter
+                                  : null,
                               trackCount:
                                   widget.timelineTracks?.items.length ?? 0,
                               clipCount: widget.timelineClipPages.values

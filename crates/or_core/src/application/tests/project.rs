@@ -216,6 +216,12 @@ fn catalogs_are_exact_unique_and_deterministic() {
                 allowed_in_transaction: false,
             },
             CommandDescriptor {
+                id: "timeline.sequence.set_shutter",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
                 id: "timeline.master.set",
                 schema_version: 1,
                 mutates_project: true,

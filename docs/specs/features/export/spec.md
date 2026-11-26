@@ -1,7 +1,7 @@
 # Specification — Export
 
 Status: READY
-Last reviewed: 2026-11-13
+Last reviewed: 2026-11-26
 
 Scope: turning a project into a file — profile contract, encoder selection,
 destination safety, staging and publication, job behaviour, cancellation and the
@@ -337,6 +337,10 @@ rendering.
 - **AC11** Delivering a sequence into the folder it reuses from replaces that
   folder in place, and the frames it copies still come from the delivery that
   was there. A refresh that never publishes leaves the old delivery readable.
+- **AC12** A sequence with a shutter above zero integrates its frames: a moving
+  subject in a delivered frame is wider than the same subject at a closed shutter
+  and reaches both before and after the frame's own instant, while a closed
+  shutter renders the frame byte-identically to the sampler that runs today.
 
 ## Test mapping
 
@@ -369,6 +373,8 @@ rendering.
 | R31 | `crates/or_ipc/tests/live_host.rs::a_host_without_handlers_names_the_missing_runtime_instead_of_failing_silently` holds the refusal code; the product-level proof is a real `or session serve` + `or export start --attach` writing a 2 660 469-byte FFV1 file of 180 frames | IPC host, CLI |
 | R30 | `crates/or_media/tests/sequence_frame_reuse.rs` (6 lanes: pixel fidelity **proven red** by forcing alpha to 255, and the inspector's zero-based index and "nothing else" rule **proven red twice**) and `crates/or_app_bridge/src/preview.rs::mod sequence_reuse_tests` (7 lanes: the partial case asserts exactly `[0, 1]` — **proven red** by copying every frame; the shape refusal **proven red** by skipping the check; and `an_export_copies_the_frames_it_does_not_need_to_render` **proven red** by emptying the copy loop) | integration |
 | R32 | `crates/or_media/src/sequence_export.rs::sequence_refresh_tests` (eight lanes: a folder of frames may be refreshed, a folder holding something else is refused BY NAME, a file at the destination is still refused, one folder has one answer however it is spelled, the old frames are readable while the new ones are written and gone once they are published, a refresh that never publishes gives the old frames back, refreshing a new folder writes it), `crates/or_app_bridge/src/preview.rs::sequence_reuse_tests::{an_export_can_refresh_the_folder_it_copies_frames_from, a_refresh_with_nothing_to_copy_still_replaces_the_folder}`, `apps/or_app/test/widget_test.dart::delivering to the same folder again still copies what it can`. **Proven red six times**: `sequence_refreshes_in_place` answering false (`the image sequence folder is not empty` from the destination check), the frame-name rule disabled (a folder with notes in it was accepted), the `finish()` cleanup removed, `Drop`'s restore branch replaced by a delete (`Os { code: 2, kind: NotFound }`), the writer keyed on the reuse decision instead of the caller's address (`a refresh must not be refused for being non-empty`), and the GUI dropping a reuse whose source equals its destination (`Expected: '/tmp/same-frames' Actual: null`) | unit, integration, widget |
+| AC12, R33 | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests` (ten lanes: a 180° shutter reads six bins centred on the frame at ±5/720, ±3/720, ±1/720, the widest width reads thirty-six instants, a closed shutter reads the instant itself, the window is clipped to the programme, a shutter without a frame rate is refused by name, the average weights colour by coverage — 100-grey at full alpha and 255-red at zero alpha average to `[100, 100, 100, 128]` — identical samples average to the sample, a closed shutter is byte-identical to `render_with_background`, a 180° shutter smears a moving subject from 3 px to 22 px in BOTH directions, and the shutter reaches the NV12 planes). **Proven red five ways**: the program's shutter ignored (`let shutter = ShutterInterval::CLOSED`), a straight unweighted mean in the render loop, `colour += pixel` without the `* alpha` (three lanes), the window started at the frame instead of centred on it (three lanes), and — a mutant that stayed GREEN, which deleted the per-sample cancellation check because `render_with_background` already performs the identical check at its head, so the check was removed rather than kept | unit |
+| R33 (surfaces) | `crates/or_cli/tests/semantic_cli.rs::sequence_shutter_cli_uses_the_shared_command_and_query_paths` (the command id, the settings read, the no-op, the printed `180° shutter (6 samples per frame)`, four refused widths that leave the revision alone, a missing flag, and closing the shutter as a value rather than a verb), `crates/or_app_bridge/src/api/project.rs::the_sequence_shutter_round_trips_and_a_past_the_bound_width_is_refused` (refused past the bound with `INVALID_SEQUENCE_SHUTTER` and no revision move, a 180° width sticks, setting it again is not an edit), `apps/or_app/test/widget_test.dart::the project inspector changes the sequence shutter` (the row reads `Closed`, a pick sends 5000 and the row then reads `180°`), `crates/or_core/src/timeline.rs::{a_shutter_says_how_many_samples_a_frame_needs, a_shutter_reads_as_the_angle_a_camera_person_names, a_shutter_past_the_bound_is_refused_rather_than_clamped, the_closed_shutter_is_the_default_and_is_not_written}`, `crates/or_core/src/project_document.rs::a_shutter_round_trips_and_a_project_without_one_opens_closed` | unit, cli, widget |
 | AC9 | `crates/or_render/tests/preview_export_parity.rs::preview_rgba_and_export_nv12_agree_on_one_composition` | integration |
 | AC10 | `crates/or_media/src/encoder.rs` prep-pipeline tests; decoded-hash tables in [2026-11-11-webm-writer.md](../../../reference/performance/2026-11-11-webm-writer.md) | unit + measurement |
 | AC1, AC4 end to end | `scripts/ui_scenarios/export-encode.json`, `export-text.json`, `export-formats.json` | journey |
@@ -447,6 +453,51 @@ rendering.
   segment is one place; and a folder that holds anything that is not a frame of
   this sequence MUST still be refused, by name, because replacing it would
   destroy a file the person did not offer.
+
+- **R33** A sequence MAY expose a shutter, and a frame inside it MUST be
+  integrated over that interval rather than sampled at an instant. The shutter is
+  a SEQUENCE setting stated in ten-thousandths of one frame interval
+  (`timeline.sequence.set_shutter`, `or timeline set-shutter --basis-points`,
+  the inspector's SHUTTER row), not a per-clip effect: a shutter belongs to the
+  camera the programme was shot on, so every frame in a delivery integrates the
+  same window. It MUST be stored as one validated value (`ShutterInterval`,
+  0..=30 000, a value past the bound REFUSED rather than clamped) that revisions,
+  undoes and saves like every other sequence setting.
+
+  The interval is **centred** on the frame's own presentation time — half before
+  it and half after — because that is what a shutter does around the instant the
+  frame is stamped with. A frame therefore reads timeline times that belong to its
+  neighbours, which is the point.
+
+  Integration MUST re-render the PROGRAM at those times, never blend
+  already-decoded frames: cuts, holds, reverse, freeze and non-unit
+  `playback_rate` are resolved per time by the renderer that already runs for one
+  frame, so no second decoder contract exists to get wrong. The sample count is
+  derived from the width and is FIXED (one at a closed shutter, otherwise
+  `ceil(bp × 12 / 10 000)` with a floor of two, so 180° reads six and the 30 000
+  bound reads thirty-six) — never adaptive, because preview and export must agree
+  on one scene by construction rather than by tolerance. The window MUST be
+  intersected with the programme, so a sample before zero or past the content end
+  is not read: inventing black there would darken the first and last frame of
+  every delivery.
+
+  Samples MUST be averaged **premultiplied by coverage**, so a pixel absent from
+  one sample does not pull the colour of a pixel present in another; a straight
+  mean turns "absent in one, white in the other" into mid grey at full coverage
+  instead of white at half. The average MUST be taken in the COMPOSITOR'S OWN
+  ENCODED SPACE, not in linear light: the layer shader blends `Rgba8Unorm` values,
+  so a blurred edge integrated in linear light would disagree with every other
+  partially covered pixel the renderer draws (a moving white edge would smear to
+  188 where the compositor's own antialiasing says 128). [ADR 0018](../../../adr/0018-integrating-a-frame-in-the-compositors-space.md)
+  records the exception and the alternative it rejects.
+
+  Preview and export MUST share ONE integration (`render_integrated`), and the
+  NV12 delivery path MUST convert the AVERAGE rather than average planes: chroma
+  is subsampled, so a plane-wise mean changes the picture in a way no RGBA
+  average does. Cost is linear in the sample count — each sample is a whole
+  render — which is why the width is bounded at three frames and why the count is
+  derived from the width rather than chosen separately. A closed shutter MUST
+  render byte-identically to the frame this build has always rendered.
 
 ## Non-goals and rejected alternatives
 

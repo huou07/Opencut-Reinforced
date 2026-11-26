@@ -2262,6 +2262,118 @@ fn sequence_settings_cli_uses_the_shared_command_and_query_paths() {
     );
 }
 
+/// The sequence shutter is a project setting like the frame rate: the same
+/// command path, the same settings read, and a width past the bound refused
+/// before it can reach the project.
+#[test]
+fn sequence_shutter_cli_uses_the_shared_command_and_query_paths() {
+    let directory = TestDirectory::new();
+    let project_path = directory.project_path();
+    create_project(&project_path, "Sequence shutter CLI");
+
+    let initial = json_success(path_args(
+        &["timeline", "settings"],
+        "--project",
+        &project_path,
+        &["--json"],
+    ))
+    .0;
+    assert_eq!(
+        initial["timeline_sequence_settings"]["shutter"],
+        serde_json::json!({"fraction_basis_points": 0}),
+        "a new project has not asked for a shutter"
+    );
+
+    let set = json_success(path_args(
+        &["timeline", "set-shutter"],
+        "--project",
+        &project_path,
+        &["--basis-points", "5000", "--json"],
+    ))
+    .0;
+    assert_eq!(
+        set["command"]["command_id"],
+        "timeline.sequence.set_shutter"
+    );
+    assert_eq!(set["command"]["changed"], true);
+    let settings = json_success(path_args(
+        &["timeline", "settings"],
+        "--project",
+        &project_path,
+        &["--json"],
+    ))
+    .0;
+    assert_eq!(
+        settings["timeline_sequence_settings"]["shutter"],
+        serde_json::json!({"fraction_basis_points": 5000})
+    );
+
+    let no_op = json_success(path_args(
+        &["timeline", "set-shutter"],
+        "--project",
+        &project_path,
+        &["--basis-points", "5000", "--json"],
+    ))
+    .0;
+    assert_eq!(no_op["command"]["changed"], false);
+
+    // The printed settings say what the width MEANS, not only what it is: the
+    // number a caller passed is in ten-thousandths of a frame and reads as
+    // nothing without the angle beside it.
+    let printed = cli(path_args(
+        &["timeline", "settings"],
+        "--project",
+        &project_path,
+        &[],
+    ));
+    assert!(printed.status.success());
+    let printed = String::from_utf8_lossy(&printed.stdout).into_owned();
+    assert!(
+        printed.contains("180° shutter (6 samples per frame)"),
+        "the settings text must name the shutter: {printed}"
+    );
+
+    for value in ["30001", "-1", "not-a-number", ""] {
+        let invalid = cli(path_args(
+            &["timeline", "set-shutter"],
+            "--project",
+            &project_path,
+            &["--basis-points", value, "--json"],
+        ));
+        assert_eq!(invalid.status.code(), Some(2), "width {value}");
+        assert_eq!(
+            load_project_file(&project_path).unwrap().revision(),
+            ProjectRevision::new(1),
+            "width {value} must not mutate the project"
+        );
+    }
+    let missing = cli(path_args(
+        &["timeline", "set-shutter"],
+        "--project",
+        &project_path,
+        &["--json"],
+    ));
+    assert_eq!(missing.status.code(), Some(2));
+    let complaint = String::from_utf8_lossy(&missing.stdout).into_owned();
+    assert!(
+        complaint.contains("--basis-points"),
+        "the refusal must name the flag: {complaint}"
+    );
+
+    // Closing the shutter is a value, not a separate verb: it is the same
+    // setting at zero rather than an absence, so nothing has to special-case it.
+    let closed = json_success(path_args(
+        &["timeline", "set-shutter"],
+        "--project",
+        &project_path,
+        &["--basis-points", "0", "--json"],
+    ))
+    .0;
+    assert_eq!(closed["command"]["changed"], true);
+    let project = load_project_file(&project_path).unwrap();
+    assert!(project.timeline().shutter().is_closed());
+}
+
 #[test]
 fn attached_advanced_timeline_cli_dispatches_shared_commands_until_explicit_save() {
     let directory = TestDirectory::new();

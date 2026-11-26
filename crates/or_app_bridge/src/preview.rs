@@ -137,7 +137,7 @@ mod desktop {
     use std::{
         collections::{HashMap, HashSet, VecDeque},
         future::Future,
-        num::NonZeroUsize,
+        num::{NonZeroU32, NonZeroUsize},
         pin::Pin,
         sync::{
             Arc, Mutex, MutexGuard, OnceLock,
@@ -1644,7 +1644,7 @@ mod desktop {
             output: RenderOutput,
             cancellation: &CancellationToken,
         ) -> Result<Presentation, PreviewError> {
-            self.render_with_background(
+            self.render_integrated(
                 program,
                 time,
                 fixed_size,
@@ -1654,6 +1654,122 @@ mod desktop {
                 or_render::SyntheticColor::BLACK,
                 cancellation,
             )
+        }
+
+        /// Renders one frame, integrating the program over the sequence shutter.
+        ///
+        /// This is the ONE place a shutter is honoured: the preview and every
+        /// export profile ask here, so a blur that appears in a delivered file
+        /// cannot be missing from the viewer beside it.
+        ///
+        /// The integration re-renders the PROGRAM at sub-frame times rather than
+        /// blending decoded neighbours. That is what makes cuts, holds, reverse
+        /// and non-unit playback rates correct for free: each sample resolves
+        /// what is on screen at its own instant through the same code a single
+        /// frame takes, so a sample that lands past a cut sees the other clip
+        /// instead of a mixture of both.
+        ///
+        /// A closed shutter renders once and returns that presentation unchanged,
+        /// down to its `error_code`: the default path stays byte for byte the one
+        /// that shipped.
+        #[allow(clippy::too_many_arguments)]
+        fn render_integrated(
+            &self,
+            program: &PreviewProgram,
+            time: RationalTime,
+            fixed_size: Option<(u32, u32)>,
+            expected_generation: Option<(u64, &AtomicU64)>,
+            fail_on_decode_error: bool,
+            output: RenderOutput,
+            background: or_render::SyntheticColor,
+            cancellation: &CancellationToken,
+        ) -> Result<Presentation, PreviewError> {
+            let shutter = program.shutter;
+            if shutter.is_closed() {
+                return self.render_with_background(
+                    program,
+                    time,
+                    fixed_size,
+                    expected_generation,
+                    fail_on_decode_error,
+                    output,
+                    background,
+                    cancellation,
+                );
+            }
+            // NV12 is integrated BEFORE the colour conversion, because that is
+            // the only honest order: luma and the subsampled chroma planes are
+            // not a picture, and averaging luma while taking chroma from one
+            // sample would move the colour of every edge that blurred. Every
+            // sample renders packed whatever the caller asked for, and the one
+            // conversion runs once, on the average.
+            let mut total: Option<Integrated> = None;
+            for sample in shutter_sample_times(program, time, shutter)? {
+                // Each sample re-checks cancellation and the generation inside
+                // `render_with_background`, so a superseded preview request stops
+                // at the next sample instead of finishing the window it was in.
+                let presentation = self.render_with_background(
+                    program,
+                    sample,
+                    fixed_size,
+                    expected_generation,
+                    fail_on_decode_error,
+                    RenderOutput::Packed,
+                    background,
+                    cancellation,
+                )?;
+                // A sample that failed to decode is not averaged in: the frame
+                // would be missing one of its exposures, and a secretly lighter
+                // frame is a wrong picture. `render_with_background` reports it
+                // through `error_code` rather than an Err when the caller said
+                // not to fail on a decode error, so it is checked here too.
+                if let Some(code) = &presentation.error_code {
+                    return Err(PreviewError::new(
+                        code.clone(),
+                        presentation
+                            .error_message
+                            .clone()
+                            .unwrap_or_else(|| "a shutter sample could not be decoded".to_owned()),
+                    ));
+                }
+                accumulate(&mut total, &presentation)?;
+            }
+            let (width, height, pixels) = total
+                .ok_or_else(|| {
+                    PreviewError::new(
+                        "SHUTTER_SAMPLES_EMPTY",
+                        "a shutter must integrate at least one sample",
+                    )
+                })?
+                .finish()?;
+            match output {
+                RenderOutput::Packed => Ok(Presentation {
+                    width,
+                    height,
+                    pixels,
+                    planes: None,
+                    pending_planes: None,
+                    error_code: None,
+                    error_message: None,
+                }),
+                RenderOutput::Nv12 => {
+                    let size = RenderSize::new(width, height).map_err(|error| {
+                        PreviewError::new("INVALID_RENDER_SIZE", error.to_string())
+                    })?;
+                    let planes = renderer()?
+                        .nv12_from_pixels(size, &pixels)
+                        .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?;
+                    Ok(Presentation {
+                        width,
+                        height,
+                        pixels: Vec::new(),
+                        planes: Some(planes),
+                        pending_planes: None,
+                        error_code: None,
+                        error_message: None,
+                    })
+                }
+            }
         }
 
         /// Renders one frame over a stated background.
@@ -2720,6 +2836,14 @@ mod desktop {
         /// read from the project in one path and from the program in the other
         /// is the shape of the defect this whole mission started with.
         master: or_core::MasterBus,
+        /// How long each output frame's shutter stays open.
+        ///
+        /// On the program for the same reason the master is: the preview and the
+        /// export must integrate the SAME window, and a shutter read from the
+        /// project at render time would let an edit land between one frame and
+        /// the next — a moving picture whose blur changes halfway through is
+        /// exactly what a person would report as a bug.
+        shutter: or_core::ShutterInterval,
     }
 
     /// Source time for a timeline offset inside one clip.
@@ -3327,6 +3451,7 @@ mod desktop {
             let project = or_core::ProjectDocument::new("identity export");
             PreviewProgram {
                 canvas: None,
+                shutter: or_core::ShutterInterval::CLOSED,
                 key: ProgramKey {
                     project_id: project.id(),
                     project_instance_id: ProjectInstanceId::generate(),
@@ -3982,6 +4107,229 @@ mod desktop {
         }
     }
 
+    /// A frame being integrated over a shutter window.
+    ///
+    /// The sums are **premultiplied by alpha and in the compositor's own working
+    /// space**; why that is the honest pair of choices is the subject of ADR 0018
+    /// and of the doc comment on [`accumulate`].
+    ///
+    /// `u32` rather than `u64`: the largest value a channel can reach is
+    /// `255 * 255 * sample_count`, and `ShutterInterval::sample_count` is bounded
+    /// by 36, so 2 340 900 is the ceiling — a third of what fits. Halving the
+    /// words matters because this buffer is 16 bytes per pixel of a 1080p frame.
+    struct Integrated {
+        width: u32,
+        height: u32,
+        /// Sum of `channel * alpha`, three per pixel.
+        colour: Vec<u32>,
+        /// Sum of alpha, one per pixel.
+        alpha: Vec<u32>,
+        samples: u32,
+    }
+
+    /// Adds one rendered sample into the integration.
+    ///
+    /// **Premultiplied by alpha**, because a straight-alpha average is wrong the
+    /// moment transparency is involved: a pixel that is absent in one sample
+    /// (RGB 0) and white with full alpha in another would average to mid grey at
+    /// half alpha, whereas the picture it should be is white at half alpha.
+    /// Weighting the colour by the coverage first is exactly the premultiplied
+    /// form, and it costs one multiply per channel.
+    ///
+    /// **In the compositor's working space**, which is the encoded 8-bit space
+    /// everything else in this renderer also works in: the layer shader blends
+    /// `Rgba8Unorm` texture values, a mask edge is coverage in that space, and a
+    /// dissolve between two clips is an alpha mix there. Integrating in linear
+    /// light would be the more photographic answer, and it would make a blurred
+    /// edge disagree with every other partially covered pixel the same renderer
+    /// produces — a moving white edge would smear to 188 where its own
+    /// antialiasing says 128. Consistency wins, and the exception is recorded
+    /// rather than left implicit: see ADR 0018.
+    fn accumulate(
+        total: &mut Option<Integrated>,
+        frame: &Presentation,
+    ) -> Result<(), PreviewError> {
+        let pixels = frame.pixels.as_chunks::<4>().0;
+        let expected = (frame.width as usize)
+            .checked_mul(frame.height as usize)
+            .filter(|expected| *expected == pixels.len())
+            .ok_or_else(|| {
+                PreviewError::new(
+                    "SHUTTER_SAMPLE_SIZE_MISMATCH",
+                    "a shutter sample does not hold one RGBA quadruple per pixel",
+                )
+            })?;
+        let integrated = match total {
+            Some(existing) => {
+                if existing.width != frame.width || existing.height != frame.height {
+                    return Err(PreviewError::new(
+                        "SHUTTER_SAMPLE_SIZE_MISMATCH",
+                        format!(
+                            "a shutter sample is {}x{} where the frame is {}x{}; a shutter cannot \
+                             average two sizes",
+                            frame.width, frame.height, existing.width, existing.height
+                        ),
+                    ));
+                }
+                existing
+            }
+            None => total.insert(Integrated::new(frame.width, frame.height, expected)),
+        };
+        integrated.samples = integrated.samples.saturating_add(1);
+        for ((colour, coverage), pixel) in integrated
+            .colour
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
+            .zip(&mut integrated.alpha)
+            .zip(pixels)
+        {
+            let alpha = u32::from(pixel[3]);
+            for (sum, channel) in colour.iter_mut().zip(&pixel[..3]) {
+                *sum += u32::from(*channel) * alpha;
+            }
+            *coverage += alpha;
+        }
+        Ok(())
+    }
+
+    impl Integrated {
+        fn new(width: u32, height: u32, count: usize) -> Self {
+            Self {
+                width,
+                height,
+                colour: vec![0; count * 3],
+                alpha: vec![0; count],
+                samples: 0,
+            }
+        }
+
+        /// The average picture, as straight-alpha RGBA bytes.
+        ///
+        /// Dividing the premultiplied sums by the alpha sum is what un-premultiplies
+        /// in one step: `sum(c*a)/sum(a)` is the coverage-weighted mean colour, and
+        /// it needs no division by the sample count because that cancels. A pixel
+        /// no sample covered keeps RGB 0, which composites as nothing whatever its
+        /// colour was — the same rule the compositor's own readback uses.
+        fn finish(self) -> Result<(u32, u32, Vec<u8>), PreviewError> {
+            let samples = self.samples.max(1);
+            let mut pixels = vec![0_u8; self.alpha.len() * 4];
+            for ((colour, alpha), pixel) in self
+                .colour
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .zip(&self.alpha)
+                .zip(pixels.as_chunks_mut::<4>().0.iter_mut())
+            {
+                for (out, sum) in pixel.iter_mut().zip(colour) {
+                    *out = NonZeroU32::new(*alpha).map_or(0, |divisor| {
+                        sum.saturating_add(divisor.get() / 2)
+                            .checked_div(divisor.get())
+                            .unwrap_or(u32::MAX)
+                            .min(255) as u8
+                    });
+                }
+                pixel[3] = ((*alpha + samples / 2) / samples).min(255) as u8;
+            }
+            Ok((self.width, self.height, pixels))
+        }
+    }
+
+    /// The times a frame's shutter reads, in timeline order.
+    ///
+    /// The window is centred on the frame's own presentation time, `window` wide,
+    /// and divided into `sample_count` equal bins whose midpoints are the samples:
+    /// a midpoint rule over what a real shutter does, which integrates the light
+    /// that arrives while it is open rather than sampling its edges.
+    ///
+    /// The window is **intersected with the programme**: a sample before zero or
+    /// past the content end is dropped rather than rendered as black, because the
+    /// honest answer to "what was on screen at −8 ms" is that the programme does
+    /// not say, and inventing black would darken the first frame of every export.
+    /// A frame is therefore never left with nothing to average: if the
+    /// intersection is empty the frame's own instant is what is read, which is
+    /// exactly the closed-shutter frame.
+    fn shutter_sample_times(
+        program: &PreviewProgram,
+        time: RationalTime,
+        shutter: or_core::ShutterInterval,
+    ) -> Result<Vec<RationalTime>, PreviewError> {
+        let rate = program.frame_rate.ok_or_else(|| {
+            PreviewError::new(
+                "SHUTTER_FRAME_RATE_REQUIRED",
+                "a shutter integrates over frame intervals, so the sequence needs a frame rate \
+                 before it can be rendered",
+            )
+        })?;
+        if shutter.is_closed() {
+            return Ok(vec![time]);
+        }
+        let interval = RationalTime::new(i64::from(rate.denominator()), rate.numerator())
+            .map_err(|error| PreviewError::new("INVALID_TIMELINE_TIME", error.to_string()))?;
+        let window = exact_fraction(interval, i64::from(shutter.fraction_basis_points()), 10_000)
+            .ok_or_else(|| {
+            PreviewError::new("INVALID_TIMELINE_TIME", "a shutter window overflowed")
+        })?;
+        let count = shutter.sample_count();
+        let mut times = Vec::with_capacity(count as usize);
+        for index in 0..count {
+            // Bin midpoints relative to the centre: -(2i+1-n)/2n of the window.
+            let offset = i64::from(index) * 2 + 1 - i64::from(count);
+            let offset = exact_fraction(window, offset, count * 2).ok_or_else(|| {
+                PreviewError::new("INVALID_TIMELINE_TIME", "a shutter sample overflowed")
+            })?;
+            let sample = time
+                .checked_add(offset)
+                .map_err(|error| PreviewError::new("INVALID_TIMELINE_TIME", error.to_string()))?;
+            if sample.is_negative() {
+                continue;
+            }
+            if let Some(end) = program.content_end
+                && sample > end
+            {
+                continue;
+            }
+            times.push(sample);
+        }
+        if times.is_empty() {
+            times.push(time);
+        }
+        Ok(times)
+    }
+
+    /// `time * numerator / denominator`, reduced exactly before it is built.
+    ///
+    /// `RationalTime::new` takes a `u32` denominator, and the intermediate of a
+    /// shutter sample (ten thousandths of a frame interval of a 60 000 Hz rate)
+    /// is far past one. Reducing first is what makes the product representable
+    /// without a float ever entering the calculation.
+    fn exact_fraction(
+        time: RationalTime,
+        numerator: i64,
+        denominator: u32,
+    ) -> Option<RationalTime> {
+        let numerator = i128::from(time.numerator()) * i128::from(numerator);
+        let denominator = u128::from(time.denominator()) * u128::from(denominator);
+        let divisor = greatest_common_divisor(numerator.unsigned_abs(), denominator);
+        if divisor == 0 {
+            return None;
+        }
+        let numerator = i64::try_from(numerator / i128::try_from(divisor).ok()?).ok()?;
+        let denominator = u32::try_from(denominator / divisor).ok()?;
+        RationalTime::new(numerator, denominator).ok()
+    }
+
+    /// Euclid, on the unsigned widths the fraction above actually needs.
+    fn greatest_common_divisor(mut left: u128, mut right: u128) -> u128 {
+        while right != 0 {
+            let remainder = left % right;
+            left = right;
+            right = remainder;
+        }
+        left
+    }
+
     /// Which CPU layout a render request wants back.
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum RenderOutput {
@@ -4228,6 +4576,7 @@ mod desktop {
             frame_rate: settings.sequence_frame_rate,
             content_end,
             canvas: settings.sequence_canvas,
+            shutter: settings.shutter,
             video_clips,
             text_clips,
             audio_clips,
@@ -5154,7 +5503,7 @@ mod desktop {
                         .map_err(|error| error.to_string())
                         .and_then(|time| {
                             render_resources_for_render
-                                .render_with_background(
+                                .render_integrated(
                                     &render_program,
                                     time,
                                     Some(output_size),
@@ -6039,7 +6388,7 @@ mod desktop {
             // the picture. Starting from opaque black threw that away — every
             // frame measured fully opaque whatever the project contained.
             let frame = render_resources
-                .render_with_background(
+                .render_integrated(
                     program,
                     time,
                     Some(output_size),
@@ -7811,6 +8160,7 @@ mod desktop {
             };
             let program = Arc::new(PreviewProgram {
                 canvas: None,
+                shutter: or_core::ShutterInterval::CLOSED,
                 key: ProgramKey {
                     project_id: or_core::ProjectId::generate(),
                     project_instance_id: ProjectInstanceId::generate(),
@@ -10179,6 +10529,7 @@ mod desktop {
             let rate = RationalRate::new(24, 1).expect("rate");
             let program = Arc::new(PreviewProgram {
                 canvas: None,
+                shutter: or_core::ShutterInterval::CLOSED,
                 key: ProgramKey {
                     project_id: project.id(),
                     project_instance_id: ProjectInstanceId::generate(),
@@ -10307,6 +10658,7 @@ mod desktop {
             let rate = RationalRate::new(30, 1).expect("rate");
             let program = Arc::new(PreviewProgram {
                 canvas: None,
+                shutter: or_core::ShutterInterval::CLOSED,
                 key: ProgramKey {
                     project_id: project.id(),
                     project_instance_id: ProjectInstanceId::generate(),
@@ -10435,6 +10787,7 @@ mod desktop {
                 let project = or_core::ProjectDocument::new("cancel invariant");
                 let program = Arc::new(PreviewProgram {
                     canvas: None,
+                    shutter: or_core::ShutterInterval::CLOSED,
                     key: ProgramKey {
                         project_id: project.id(),
                         project_instance_id: ProjectInstanceId::generate(),
@@ -10548,6 +10901,7 @@ mod desktop {
             let rate = RationalRate::new(30, 1).expect("rate");
             let program = Arc::new(PreviewProgram {
                 canvas: None,
+                shutter: or_core::ShutterInterval::CLOSED,
                 key: ProgramKey {
                     project_id: project.id(),
                     project_instance_id: ProjectInstanceId::generate(),
@@ -10647,6 +11001,7 @@ mod desktop {
                 let rate = RationalRate::new(30, 1).expect("rate");
                 let program = Arc::new(PreviewProgram {
                     canvas: None,
+                    shutter: or_core::ShutterInterval::CLOSED,
                     key: ProgramKey {
                         project_id: project.id(),
                         project_instance_id: ProjectInstanceId::generate(),
@@ -10755,6 +11110,7 @@ mod desktop {
             // source frame.
             let program = Arc::new(PreviewProgram {
                 canvas: None,
+                shutter: or_core::ShutterInterval::CLOSED,
                 key: ProgramKey {
                     project_id: project.id(),
                     project_instance_id: ProjectInstanceId::generate(),
@@ -10939,6 +11295,7 @@ mod desktop {
             let rate = RationalRate::new(30, 1).expect("rate");
             let program = Arc::new(PreviewProgram {
                 canvas: None,
+                shutter: or_core::ShutterInterval::CLOSED,
                 key: ProgramKey {
                     project_id: project.id(),
                     project_instance_id: ProjectInstanceId::generate(),
@@ -11179,6 +11536,7 @@ mod desktop {
             let project = or_core::ProjectDocument::new("export benchmark");
             let program = Arc::new(PreviewProgram {
                 canvas: None,
+                shutter: or_core::ShutterInterval::CLOSED,
                 key: ProgramKey {
                     project_id: project.id(),
                     project_instance_id: ProjectInstanceId::generate(),
@@ -12067,6 +12425,7 @@ mod desktop {
             let duration = RationalTime::new(1, 1).expect("a second");
             PreviewProgram {
                 canvas: None,
+                shutter: or_core::ShutterInterval::CLOSED,
                 key: ProgramKey {
                     project_id: document.id(),
                     project_instance_id: ProjectInstanceId::generate(),
@@ -12725,6 +13084,7 @@ mod desktop {
             let duration = RationalTime::new(1, 1).expect("a second");
             PreviewProgram {
                 canvas: None,
+                shutter: or_core::ShutterInterval::CLOSED,
                 key: ProgramKey {
                     project_id: document.id(),
                     project_instance_id: ProjectInstanceId::generate(),
@@ -12881,6 +13241,400 @@ mod desktop {
                  the coverage that makes text read at a small size"
             );
             let _ = std::fs::remove_dir_all(&directory);
+        }
+    }
+
+    /// The shutter's arithmetic and its effect on a rendered frame.
+    ///
+    /// The first half asks the sampler and the averager directly, because their
+    /// numbers are exact rationals and a frame-level assertion would only say
+    /// "something changed". The second half renders the same programme twice —
+    /// closed and half-open — and asks what a frame looks like, because the
+    /// feature is a claim about pictures and nothing else can check it.
+    #[cfg(test)]
+    mod shutter_integration_tests {
+        use super::*;
+
+        const WIDTH: u32 = 320;
+        const HEIGHT: u32 = 180;
+
+        fn program_with(shutter: or_core::ShutterInterval) -> PreviewProgram {
+            let document = or_core::ProjectDocument::new("shutter integration");
+            let duration = RationalTime::new(1, 1).expect("a second");
+            PreviewProgram {
+                canvas: None,
+                shutter,
+                key: ProgramKey {
+                    project_id: document.id(),
+                    project_instance_id: ProjectInstanceId::generate(),
+                    revision: document.revision(),
+                },
+                frame_rate: Some(RationalRate::new(30, 1).expect("rate")),
+                content_end: Some(duration),
+                video_clips: Vec::new(),
+                text_clips: vec![moving_text(duration)],
+                audio_clips: Vec::new(),
+                audio_tracks: Vec::new(),
+                master: or_core::MasterBus::UNITY,
+                buses: Vec::new(),
+            }
+        }
+
+        /// A letter crossing the canvas at twelve widths a second: 128 px per
+        /// frame at 320 wide, so half a frame of shutter smears it by 64 px and
+        /// no assertion has to argue about antialiasing noise.
+        fn moving_text(duration: RationalTime) -> TextClip {
+            TextClip {
+                text: "I".to_owned(),
+                formatting: TextFormatting {
+                    size_milli_points: 30_000,
+                    ..TextFormatting::DEFAULT
+                },
+                timeline_start: RationalTime::ZERO,
+                duration,
+                transform: Transform::IDENTITY,
+                crop: Crop::NONE,
+                opacity: Opacity::OPAQUE,
+                blend: BlendMode::Normal,
+                mask: None,
+                chroma_key: None,
+                corner_pin: None,
+                curves: None,
+                wheels: None,
+                lut: None,
+                animation: ClipAnimation {
+                    x_milli_canvas: or_core::KeyframeTrack {
+                        keyframes: vec![
+                            or_core::Keyframe {
+                                at: RationalTime::ZERO,
+                                value: -2_400,
+                                easing: or_core::KeyframeEasing::Linear,
+                            },
+                            or_core::Keyframe {
+                                at: duration,
+                                value: 2_400,
+                                easing: or_core::KeyframeEasing::Linear,
+                            },
+                        ],
+                    },
+                    ..ClipAnimation::default()
+                },
+                effects: Vec::new(),
+                bypassed: 0,
+                transition_in: None,
+                transition_out: None,
+            }
+        }
+
+        fn resources() -> RenderResources {
+            RenderResources {
+                budgets: RuntimeBudgets::new(
+                    BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
+                    BudgetLimits::new(8, 32 * 1024 * 1024).expect("audio budget"),
+                    BudgetLimits::new(16, 256 * 1024 * 1024).expect("decode budget"),
+                ),
+                text_rasterizer: Mutex::new(TextRasterizer::new()),
+                video_sessions: Mutex::new(VecDeque::new()),
+            }
+        }
+
+        fn render(program: &PreviewProgram, time: RationalTime) -> Presentation {
+            let resources = resources();
+            let cancellation = CancellationToken::new();
+            resources
+                .render_with_size(
+                    program,
+                    time,
+                    Some((WIDTH, HEIGHT)),
+                    None,
+                    false,
+                    RenderOutput::Packed,
+                    &cancellation,
+                )
+                .expect("the frame renders")
+        }
+
+        /// The rectangle any ink is in, from the light the compositor wrote.
+        ///
+        /// Luma rather than alpha: this frame is composited over opaque black, so
+        /// every pixel has alpha 255 and the ink is the light the letter put
+        /// there.
+        fn ink_bounds(pixels: &[u8]) -> Option<(u32, u32, u32, u32)> {
+            const INK_THRESHOLD: u8 = 32;
+            let mut bounds: Option<(u32, u32, u32, u32)> = None;
+            for index in 0..(WIDTH * HEIGHT) as usize {
+                let pixel = &pixels[index * 4..index * 4 + 3];
+                if pixel.iter().copied().max().unwrap_or(0) <= INK_THRESHOLD {
+                    continue;
+                }
+                let (x, y) = (index as u32 % WIDTH, index as u32 / WIDTH);
+                bounds = Some(match bounds {
+                    None => (x, y, x, y),
+                    Some((left, top, right, bottom)) => {
+                        (left.min(x), top.min(y), right.max(x), bottom.max(y))
+                    }
+                });
+            }
+            bounds
+        }
+
+        fn times(shutter: or_core::ShutterInterval, program: &PreviewProgram) -> Vec<RationalTime> {
+            shutter_sample_times(
+                program,
+                RationalTime::new(1, 2).expect("half a second"),
+                shutter,
+            )
+            .expect("the window resolves")
+        }
+
+        /// A half-open shutter reads six instants, evenly spread and symmetric
+        /// about the frame's own time.
+        ///
+        /// At 30 fps the frame interval is 1/30 s, so half a frame of shutter is
+        /// ±1/120 s and six bins put their midpoints on odd twelfths of a frame:
+        /// ±5/720, ±3/720 and ±1/720. The numbers are asserted exactly because
+        /// this is rational arithmetic and an approximation would drift the whole
+        /// integration away from the frame it belongs to.
+        #[test]
+        fn a_half_open_shutter_reads_six_bins_centred_on_the_frame() {
+            let program = program_with(or_core::ShutterInterval::HALF);
+            let frame = RationalTime::new(1, 2).expect("half a second");
+            let read = times(or_core::ShutterInterval::HALF, &program);
+            assert_eq!(read.len(), 6, "a 180-degree shutter samples six times");
+            let expected: Vec<RationalTime> = [-5_i64, -3, -1, 1, 3, 5]
+                .into_iter()
+                .map(|offset| {
+                    frame
+                        .checked_add(RationalTime::new(offset, 720).expect("an offset"))
+                        .expect("inside the timeline")
+                })
+                .collect();
+            assert_eq!(read, expected, "the bins are the window's own midpoints");
+            // Symmetry about the frame time is the property that makes a shutter
+            // centred rather than a smear in one direction.
+            let sum = read.iter().fold(RationalTime::ZERO, |total, sample| {
+                total.checked_add(*sample).expect("no overflow")
+            });
+            let mean = exact_fraction(sum, 1, 6).expect("the mean resolves");
+            assert_eq!(mean, frame, "the centre of the window is the frame time");
+        }
+
+        /// The widest shutter the type allows reads its full thirty-six instants.
+        #[test]
+        fn the_widest_shutter_reads_thirty_six_instants() {
+            let shutter = or_core::ShutterInterval::new(or_core::ShutterInterval::MAX_BASIS_POINTS)
+                .expect("the bound itself is allowed");
+            let program = program_with(shutter);
+            assert_eq!(times(shutter, &program).len(), 36);
+        }
+
+        /// A closed shutter reads one instant: the frame's own time.
+        #[test]
+        fn a_closed_shutter_reads_the_instant_itself() {
+            let program = program_with(or_core::ShutterInterval::CLOSED);
+            let read = times(or_core::ShutterInterval::CLOSED, &program);
+            assert_eq!(read, vec![RationalTime::new(1, 2).expect("half a second")]);
+        }
+
+        /// The window is clipped to the programme at both ends rather than
+        /// reading black outside it.
+        ///
+        /// Half a frame before the first frame of a programme is not a frame of
+        /// black — it is nothing — so the samples there are dropped and the
+        /// frame is averaged over what exists. Rendering black instead would
+        /// fade in the first frame of every export that turned a shutter on.
+        #[test]
+        fn the_window_is_clipped_to_the_programme() {
+            let program = program_with(or_core::ShutterInterval::HALF);
+            let at_zero =
+                shutter_sample_times(&program, RationalTime::ZERO, or_core::ShutterInterval::HALF)
+                    .expect("the window resolves");
+            assert_eq!(
+                at_zero.len(),
+                3,
+                "only the three instants at or after zero are readable: {at_zero:?}"
+            );
+            assert!(at_zero.iter().all(|sample| !sample.is_negative()));
+
+            let mut ended = program_with(or_core::ShutterInterval::HALF);
+            ended.content_end = Some(RationalTime::new(1, 2).expect("half a second"));
+            let at_end = shutter_sample_times(
+                &ended,
+                RationalTime::new(1, 2).expect("half a second"),
+                or_core::ShutterInterval::HALF,
+            )
+            .expect("the window resolves");
+            assert_eq!(
+                at_end.len(),
+                3,
+                "only the three instants at or before the content end are readable: {at_end:?}"
+            );
+        }
+
+        /// A shutter with no frame rate to size itself against is refused by name.
+        #[test]
+        fn a_shutter_without_a_frame_rate_is_refused() {
+            let mut program = program_with(or_core::ShutterInterval::HALF);
+            program.frame_rate = None;
+            let error = shutter_sample_times(
+                &program,
+                RationalTime::new(1, 2).expect("half a second"),
+                or_core::ShutterInterval::HALF,
+            )
+            .expect_err("a shutter needs a frame interval");
+            assert_eq!(error.code, "SHUTTER_FRAME_RATE_REQUIRED");
+        }
+
+        /// Averaging is coverage-weighted: a pixel that is white in one sample
+        /// and absent in the other is white at half coverage, not grey at full.
+        ///
+        /// This is the whole reason the sums are premultiplied. A straight mean
+        /// of the four channels would report (127, 127, 127, 127), which
+        /// composited over a bright background gives a grey ghost where the
+        /// correct picture is a faint white.
+        #[test]
+        fn the_average_weights_colour_by_coverage() {
+            let mut total = None;
+            accumulate(&mut total, &solid(255, 255, 255, 255)).expect("one sample");
+            // Red carrying no coverage at all: a straight mean would let its
+            // colour pull the average toward magenta even though nothing of that
+            // sample is in the picture.
+            accumulate(&mut total, &solid(255, 0, 0, 0)).expect("two samples");
+            let (width, height, pixels) = total.expect("two samples").finish().expect("a frame");
+            assert_eq!((width, height), (1, 1));
+            assert_eq!(
+                pixels,
+                vec![255, 255, 255, 128],
+                "white at half coverage, not grey at full coverage"
+            );
+        }
+
+        /// Two identical samples average to themselves, which is the sanity the
+        /// rounding has to keep: an odd division must not drift the picture.
+        #[test]
+        fn identical_samples_average_to_the_sample() {
+            let mut total = None;
+            for _ in 0..3 {
+                accumulate(&mut total, &solid(200, 100, 50, 255)).expect("a sample");
+            }
+            let (_, _, pixels) = total.expect("three samples").finish().expect("a frame");
+            assert_eq!(pixels, vec![200, 100, 50, 255]);
+        }
+
+        fn solid(red: u8, green: u8, blue: u8, alpha: u8) -> Presentation {
+            Presentation {
+                width: 1,
+                height: 1,
+                pixels: vec![red, green, blue, alpha],
+                planes: None,
+                pending_planes: None,
+                error_code: None,
+                error_message: None,
+            }
+        }
+
+        /// A frame rendered with a closed shutter is the frame that shipped: the
+        /// integration returns the single render untouched.
+        #[test]
+        fn a_closed_shutter_renders_the_frame_unchanged() {
+            let program = program_with(or_core::ShutterInterval::CLOSED);
+            let time = RationalTime::new(1, 2).expect("half a second");
+            let closed = render(&program, time);
+            let resources = resources();
+            let cancellation = CancellationToken::new();
+            let direct = resources
+                .render_with_background(
+                    &program,
+                    time,
+                    Some((WIDTH, HEIGHT)),
+                    None,
+                    false,
+                    RenderOutput::Packed,
+                    or_render::SyntheticColor::BLACK,
+                    &cancellation,
+                )
+                .expect("the frame renders");
+            assert_eq!(
+                closed.pixels, direct.pixels,
+                "a closed shutter must not change one byte of the shipped frame"
+            );
+        }
+
+        /// A shutter smears a moving subject, and it smears it in BOTH
+        /// directions because the window is centred.
+        ///
+        /// The subject crosses the canvas at twelve widths a second, so half a
+        /// frame of shutter is 64 px at this size. A one-directional blur, or a
+        /// window that started at the frame time, would extend the ink to one
+        /// side only — which is what this measures.
+        #[test]
+        fn a_half_open_shutter_smears_a_moving_subject_in_both_directions() {
+            let time = RationalTime::new(1, 2).expect("half a second");
+            let closed = render(&program_with(or_core::ShutterInterval::CLOSED), time);
+            let open = render(&program_with(or_core::ShutterInterval::HALF), time);
+            let closed_bounds = ink_bounds(&closed.pixels).expect("the letter is on screen");
+            let open_bounds = ink_bounds(&open.pixels).expect("the letter is on screen");
+            let closed_width = closed_bounds.2 - closed_bounds.0;
+            let open_width = open_bounds.2 - open_bounds.0;
+            assert!(
+                open_width >= closed_width + 12,
+                "half a frame of shutter must add a visible smear: \
+                 closed {closed_width} px, open {open_width} px"
+            );
+            assert!(
+                open_bounds.0 + 4 < closed_bounds.0,
+                "the smear must reach behind the frame's own instant: open left {}, closed left {}",
+                open_bounds.0,
+                closed_bounds.0
+            );
+            assert!(
+                open_bounds.2 > closed_bounds.2 + 4,
+                "the smear must reach ahead of the frame's own instant: open right {}, closed right {}",
+                open_bounds.2,
+                closed_bounds.2
+            );
+        }
+
+        /// The same frame through the NV12 path: the conversion runs once, on the
+        /// average, so the planes carry the smear too.
+        ///
+        /// Averaging the planes instead would be wrong — luma is full resolution
+        /// and chroma subsampled, so a mean of luma beside one sample's chroma
+        /// moves the colour of every edge that blurred. This lane proves the
+        /// shutter is integrated before the conversion rather than being lost in
+        /// it silently.
+        #[test]
+        fn a_shutter_reaches_the_nv12_planes() {
+            let time = RationalTime::new(1, 2).expect("half a second");
+            let closed = planes_of(&program_with(or_core::ShutterInterval::CLOSED), time);
+            let open = planes_of(&program_with(or_core::ShutterInterval::HALF), time);
+            assert_eq!(open.luma().len(), closed.luma().len());
+            assert_eq!(open.chroma().len(), closed.chroma().len());
+            assert_ne!(
+                open.luma(),
+                closed.luma(),
+                "a shutter that changed the picture must change the luma plane"
+            );
+        }
+
+        fn planes_of(program: &PreviewProgram, time: RationalTime) -> or_render::Nv12Planes {
+            let resources = resources();
+            let cancellation = CancellationToken::new();
+            let mut presentation = resources
+                .render_with_size(
+                    program,
+                    time,
+                    Some((WIDTH, HEIGHT)),
+                    None,
+                    false,
+                    RenderOutput::Nv12,
+                    &cancellation,
+                )
+                .expect("the frame converts");
+            presentation.resolve_planes().expect("planes resolve");
+            presentation
+                .planes
+                .expect("the NV12 request produced planes")
         }
     }
 }

@@ -4913,6 +4913,7 @@ const TIMELINE_ACTIONS: &[&str] = &[
     "settings",
     "set-frame-rate",
     "clear-frame-rate",
+    "set-shutter",
     "set-canvas",
     "set-master",
     "snap",
@@ -4996,6 +4997,42 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 attached,
                 "timeline.sequence.set_frame_rate",
                 json!({"sequence_frame_rate": null}),
+                json,
+            )?;
+            Ok(render_timeline_command(&result, attached, json, None))
+        }
+        "set-shutter" => {
+            let options = Options::parse(
+                action_args,
+                &["--project", "--attach", "--basis-points"],
+                &[],
+                json,
+            )?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let basis_points = parse_u16(
+                options.value("--basis-points").ok_or_else(|| {
+                    CliError::usage(
+                        json,
+                        "--basis-points is required; pass 0 to close the shutter",
+                    )
+                })?,
+                "--basis-points",
+                json,
+            )?;
+            // Bounded by the same value the project stores, so a shutter the
+            // export would refuse cannot be written into a project either.
+            if or_core::ShutterInterval::new(basis_points).is_none() {
+                return Err(CliError::usage(
+                    json,
+                    "--basis-points must be 0 to 30000, in ten-thousandths of one frame \
+                     (5000 is a 180-degree shutter)",
+                ));
+            }
+            let result = timeline_mutation(
+                &path,
+                attached,
+                "timeline.sequence.set_shutter",
+                json!({"fraction_basis_points": basis_points}),
                 json,
             )?;
             Ok(render_timeline_command(&result, attached, json, None))
@@ -8120,9 +8157,13 @@ fn render_timeline_sequence_settings(result: &QueryResult, json: bool) -> Result
         .sequence_frame_rate
         .map(format_cli_rate)
         .unwrap_or_else(|| "unset".to_owned());
+    // The shutter rides on the frame-rate line rather than taking one of its own:
+    // it is a property of how each frame is exposed, and a reader who asked for
+    // the sequence settings wants both in one line they can scan.
     Ok(format!(
-        "Sequence frame rate: {rate} (revision {})",
-        result.summary.project_revision
+        "Sequence frame rate: {rate} (revision {}), {}",
+        result.summary.project_revision,
+        settings.shutter.summary()
     ))
 }
 

@@ -4556,6 +4556,134 @@ impl SequenceCanvas {
     }
 }
 
+/// How long the shutter stays open for each output frame.
+///
+/// A camera does not sample an instant: it integrates the light that arrives
+/// while its shutter is open. That is why a fast pan smears and a fast subject
+/// streaks, and it is what a computer-generated frame is missing when it looks
+/// "too clean" beside photographed footage. This is where the sequence says how
+/// wide its shutter is, as a fraction of the frame interval.
+///
+/// It is a SEQUENCE setting rather than a per-clip effect: a shutter belongs to
+/// the camera that recorded the programme, so every frame in an export is
+/// integrated over the same interval. A per-clip shutter would be a property of
+/// footage that was already exposed.
+///
+/// The interval is centred on the frame's own presentation time — half the
+/// shutter before it and half after — because that is what a real shutter does
+/// around the instant the frame is stamped with. A frame therefore reads times
+/// from the timeline that belong to its neighbours, which is the point.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct ShutterInterval {
+    /// Parts per ten thousand of one frame interval. 5 000 is a 180-degree
+    /// shutter, the film and broadcast default.
+    fraction_basis_points: u16,
+}
+
+impl ShutterInterval {
+    /// A closed shutter: every frame is a single instant, which is the shipped
+    /// look and what an export does when nothing says otherwise.
+    pub const CLOSED: Self = Self {
+        fraction_basis_points: 0,
+    };
+
+    /// The quarter-frame shutter that reads as "a camera was here".
+    pub const HALF: Self = Self {
+        fraction_basis_points: 5_000,
+    };
+
+    /// The widest allowed shutter: three frame intervals.
+    ///
+    /// Bounded because the cost of a frame is linear in this number — each
+    /// sample is a whole render — and an unbounded value would let one setting
+    /// turn a ten-minute export into an hour without saying so.
+    pub const MAX_BASIS_POINTS: u16 = 30_000;
+
+    /// Creates a shutter width, refusing anything past the bound.
+    pub fn new(fraction_basis_points: u16) -> Option<Self> {
+        (fraction_basis_points <= Self::MAX_BASIS_POINTS).then_some(Self {
+            fraction_basis_points,
+        })
+    }
+
+    pub const fn fraction_basis_points(self) -> u16 {
+        self.fraction_basis_points
+    }
+
+    /// Whether frames are single instants, which is when nothing is integrated.
+    pub const fn is_closed(self) -> bool {
+        self.fraction_basis_points == 0
+    }
+
+    /// Whether this is the closed shutter, which is when it is not written.
+    ///
+    /// Takes a reference because `skip_serializing_if` hands it one and a
+    /// method taking `self` would need a copy on every serialised timeline.
+    pub const fn is_default(&self) -> bool {
+        self.fraction_basis_points == 0
+    }
+
+    /// How many samples per frame this shutter needs to be integrated honestly.
+    ///
+    /// One for a closed shutter, because a single instant IS the frame. Past
+    /// that the count is the shutter's own width in twelfths of a frame,
+    /// rounded up and clamped: a 180-degree shutter gets 6 samples, a full frame
+    /// 12, and the three-frame maximum 36. The floor of two is deliberate — a
+    /// shutter narrower than a twelfth of a frame is not a shutter, it is a
+    /// rounding error, and sampling it once would silently do nothing.
+    pub const fn sample_count(self) -> u32 {
+        if self.fraction_basis_points == 0 {
+            return 1;
+        }
+        // Twelfths of a frame, rounded up: 5 000 basis points is half a frame,
+        // which is six twelfths, and the ceiling is what makes a width that is
+        // not a whole number of twelfths sample enough rather than too few.
+        let twelfths = (self.fraction_basis_points as u32 * 12).div_ceil(10_000);
+        if twelfths < 2 { 2 } else { twelfths }
+    }
+
+    /// One line a person reads, e.g. `180° shutter (6 samples per frame)`.
+    pub fn summary(self) -> String {
+        if self.is_closed() {
+            return "shutter closed (one instant per frame)".to_owned();
+        }
+        // Degrees of a 360-degree circle: a full frame interval is 360 degrees,
+        // which is where "180-degree shutter" comes from.
+        let degrees = (self.fraction_basis_points as u32 * 360).div_ceil(10_000);
+        format!(
+            "{degrees}° shutter ({} samples per frame)",
+            self.sample_count()
+        )
+    }
+}
+
+impl Default for ShutterInterval {
+    fn default() -> Self {
+        Self::CLOSED
+    }
+}
+
+impl<'de> Deserialize<'de> for ShutterInterval {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            fraction_basis_points: u16,
+        }
+
+        let wire = Wire::deserialize(deserializer)?;
+        Self::new(wire.fraction_basis_points).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "a shutter must be 0..={} basis points of a frame",
+                Self::MAX_BASIS_POINTS
+            ))
+        })
+    }
+}
+
 impl<'de> Deserialize<'de> for SequenceCanvas {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -4886,6 +5014,7 @@ pub struct ProjectTimeline {
     markers: Vec<TimelineMarker>,
     sequence_frame_rate: Option<RationalRate>,
     sequence_canvas: Option<SequenceCanvas>,
+    shutter: ShutterInterval,
     master: MasterBus,
     /// Named channels several tracks feed. Empty in every project written before
     /// they existed, which is what makes adding them a compatible change.
@@ -4941,6 +5070,20 @@ impl ProjectTimeline {
 
     pub const fn sequence_canvas(&self) -> Option<SequenceCanvas> {
         self.sequence_canvas
+    }
+
+    /// How long each output frame's shutter stays open.
+    ///
+    /// A sequence setting, not a clip effect: a shutter belongs to the camera the
+    /// programme was shot on, so every frame of an export integrates over the same
+    /// interval. [`ShutterInterval::CLOSED`] — one instant per frame — is the
+    /// default and what every project written before this existed means.
+    pub const fn shutter(&self) -> ShutterInterval {
+        self.shutter
+    }
+
+    pub(crate) fn set_shutter_for_command(&mut self, shutter: ShutterInterval) {
+        self.shutter = shutter;
     }
 
     /// Returns the greatest exact clip end across all editable tracks.
@@ -5036,6 +5179,7 @@ impl ProjectTimeline {
             markers: Vec::new(),
             sequence_frame_rate: None,
             sequence_canvas: None,
+            shutter: ShutterInterval::CLOSED,
             master: MasterBus::UNITY,
             buses: Vec::new(),
         }
@@ -5050,6 +5194,7 @@ impl ProjectTimeline {
             markers,
             sequence_frame_rate: None,
             sequence_canvas: None,
+            shutter: ShutterInterval::CLOSED,
             master: MasterBus::UNITY,
             buses: Vec::new(),
         }
@@ -5065,6 +5210,7 @@ impl ProjectTimeline {
             markers,
             sequence_frame_rate,
             sequence_canvas: None,
+            shutter: ShutterInterval::CLOSED,
             master: MasterBus::UNITY,
             buses: Vec::new(),
         }
@@ -5465,6 +5611,75 @@ impl Error for TimelineValidationError {}
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shutter_says_how_many_samples_a_frame_needs() {
+        // The count is what an export actually pays, so it has to be the shutter's
+        // own width rather than a number somebody picked.
+        assert_eq!(ShutterInterval::CLOSED.sample_count(), 1);
+        assert_eq!(ShutterInterval::HALF.sample_count(), 6);
+        assert_eq!(
+            ShutterInterval::new(10_000)
+                .expect("a full frame")
+                .sample_count(),
+            12
+        );
+        assert_eq!(
+            ShutterInterval::new(ShutterInterval::MAX_BASIS_POINTS)
+                .expect("the widest shutter")
+                .sample_count(),
+            36
+        );
+        // A shutter narrower than a twelfth of a frame is still sampled twice: a
+        // single sample would silently do nothing, which is the defect this floor
+        // exists to prevent.
+        assert_eq!(
+            ShutterInterval::new(100).expect("a sliver").sample_count(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_shutter_reads_as_the_angle_a_camera_person_names() {
+        assert_eq!(
+            ShutterInterval::CLOSED.summary(),
+            "shutter closed (one instant per frame)"
+        );
+        assert_eq!(
+            ShutterInterval::HALF.summary(),
+            "180° shutter (6 samples per frame)"
+        );
+        assert_eq!(
+            ShutterInterval::new(2_500)
+                .expect("a quarter frame")
+                .summary(),
+            "90° shutter (3 samples per frame)"
+        );
+    }
+
+    #[test]
+    fn a_shutter_past_the_bound_is_refused_rather_than_clamped() {
+        assert!(ShutterInterval::new(ShutterInterval::MAX_BASIS_POINTS).is_some());
+        assert!(ShutterInterval::new(ShutterInterval::MAX_BASIS_POINTS + 1).is_none());
+        // Clamping would make the picture disagree with the setting that produced
+        // it, so an out-of-range value has to be an error somewhere upstream.
+        let refused: Result<ShutterInterval, _> = serde_json::from_str(&format!(
+            "{{\"fraction_basis_points\": {}}}",
+            u32::from(ShutterInterval::MAX_BASIS_POINTS) + 1
+        ));
+        assert!(refused.is_err());
+    }
+
+    #[test]
+    fn the_closed_shutter_is_the_default_and_is_not_written() {
+        assert!(ShutterInterval::CLOSED.is_closed());
+        assert!(ShutterInterval::default().is_default());
+        assert_eq!(ShutterInterval::default(), ShutterInterval::CLOSED);
+        let encoded = serde_json::to_string(&ShutterInterval::CLOSED).expect("encodes");
+        assert_eq!(encoded, "{\"fraction_basis_points\":0}");
+    }
+
     /// Every effect's schema has one entry per value it carries, and every
     /// value it can be built with is inside its own declared range.
     ///
