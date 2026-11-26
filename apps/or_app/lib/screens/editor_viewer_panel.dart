@@ -1436,43 +1436,8 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                                 enabled: _connected && !_busy,
                                 onSelected: (speed) =>
                                     unawaited(_setSpeed(speed)),
-                                itemBuilder: (context) => [
-                                  for (final speed in _previewSpeeds)
-                                    PopupMenuItem<double>(
-                                      key: ValueKey(
-                                        'preview-speed-${_speedLabel(speed)}',
-                                      ),
-                                      value: speed,
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          SizedBox(
-                                            width: 20,
-                                            child: speed == _speed
-                                                ? const Icon(
-                                                    Icons.check,
-                                                    size: 16,
-                                                    color: OrColors.selection,
-                                                  )
-                                                : null,
-                                          ),
-                                          Text('${_speedLabel(speed)}×'),
-                                        ],
-                                      ),
-                                    ),
-                                  const PopupMenuDivider(),
-                                  PopupMenuItem<double>(
-                                    enabled: false,
-                                    height: 30,
-                                    child: Text(
-                                      'Audio plays at 1× only',
-                                      style: TextStyle(
-                                        color: OrColors.textMuted,
-                                        fontSize: OrType.tinySize,
-                                      ),
-                                    ),
-                                  ),
-                                ],
+                                itemBuilder: (context) =>
+                                    _speedMenuItems('preview', _speed),
                                 child: SizedBox(
                                   height: _transportControlSize,
                                   child: Padding(
@@ -1703,6 +1668,50 @@ const _previewSpeeds = <double>[0.25, 0.5, 0.75, 1, 1.5, 2];
 
 String _speedLabel(double speed) =>
     speed == speed.roundToDouble() ? speed.toInt().toString() : '$speed';
+
+/// The note both speed menus end with.
+///
+/// One constant, because the two menus offered the same speeds and only one of
+/// them said that audio is silent away from 1x: a person in full screen chose 2x
+/// and discovered the silence by hearing it. A shared item is the smallest thing
+/// that cannot disagree with itself.
+const _silentAudioNote = 'Audio plays at 1× only';
+
+/// Builds the items both speed menus share.
+///
+/// [keyPrefix] names each entry for the lanes, and the keys stay `preview-speed*`
+/// and `fullscreen-speed*` so existing lanes keep finding what they look for.
+List<PopupMenuEntry<double>> _speedMenuItems(
+  String keyPrefix,
+  double current,
+) => [
+  for (final option in _previewSpeeds)
+    PopupMenuItem<double>(
+      key: ValueKey('$keyPrefix-speed-${_speedLabel(option)}'),
+      value: option,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: 20,
+            child: option == current
+                ? const Icon(Icons.check, size: 16, color: OrColors.selection)
+                : null,
+          ),
+          Text('${_speedLabel(option)}×'),
+        ],
+      ),
+    ),
+  const PopupMenuDivider(),
+  PopupMenuItem<double>(
+    enabled: false,
+    height: 30,
+    child: Text(
+      _silentAudioNote,
+      style: TextStyle(color: OrColors.textMuted, fontSize: OrType.tinySize),
+    ),
+  ),
+];
 
 /// Canvas control shared by the viewer header and the full-screen transport.
 class _CanvasPicker extends StatelessWidget {
@@ -2267,36 +2276,11 @@ class _FullscreenPreviewState extends State<_FullscreenPreview> {
                                               ),
                                               tooltip: 'Playback speed',
                                               onSelected: widget.onSpeed,
-                                              itemBuilder: (context) => [
-                                                for (final option
-                                                    in _previewSpeeds)
-                                                  PopupMenuItem<double>(
-                                                    key: ValueKey(
-                                                      'fullscreen-speed-${_speedLabel(option)}',
-                                                    ),
-                                                    value: option,
-                                                    child: Row(
-                                                      mainAxisSize:
-                                                          MainAxisSize.min,
-                                                      children: [
-                                                        SizedBox(
-                                                          width: 20,
-                                                          child: option == speed
-                                                              ? const Icon(
-                                                                  Icons.check,
-                                                                  size: 16,
-                                                                  color: OrColors
-                                                                      .selection,
-                                                                )
-                                                              : null,
-                                                        ),
-                                                        Text(
-                                                          '${_speedLabel(option)}×',
-                                                        ),
-                                                      ],
-                                                    ),
+                                              itemBuilder: (context) =>
+                                                  _speedMenuItems(
+                                                    'fullscreen',
+                                                    speed,
                                                   ),
-                                              ],
                                               child: Container(
                                                 height: 28,
                                                 padding:

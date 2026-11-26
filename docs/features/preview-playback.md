@@ -106,6 +106,9 @@ frames, 23.8–24.0 fps on a 24 fps sequence).
   direct play path, and the prepared-tick path that registers audio after the
   frame is already prepared — the second one used to skip the speed check, so a
   play at 2× was correctly silent and the next tick started audio anyway.
+  Both speed menus — the docked transport and the full-screen one — are now
+  built from one shared item list, so the sentence "Audio plays at 1× only"
+  cannot appear in one and be missing from the other.
 
 No hardware decode path is approved; 1080p software decode is the current path.
 Presented-frame (vsync/compositor) budgeting is measured only through the app's

@@ -12974,9 +12974,42 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('preview-speed')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('preview-speed-2')), findsOneWidget);
+    // The menu must SAY that audio goes silent, because a person choosing 2x is
+    // otherwise left to discover it. AC6 requires the sentence, and nothing
+    // asserted it before this lane existed.
+    expect(find.text('Audio plays at 1× only'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('preview-speed-2')));
     await tester.pumpAndSettle();
     expect(gateway.lastPreviewSpeed, 2);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('both speed menus offer the silent-audio note', (tester) async {
+    // Two menus offered the same speeds and only the docked one said audio goes
+    // silent away from 1x; a person in full screen chose 2x and found out by
+    // hearing it. Both now build their items from `_speedMenuItems`, so this
+    // lane drives the docked menu and the shared builder directly rather than a
+    // private full-screen widget a test cannot construct.
+    final gateway = _FakeProjectGateway()
+      ..preview = ProjectPreviewState(
+        position: ProjectRationalTime(BigInt.from(1), 1),
+        contentEnd: ProjectRationalTime(BigInt.from(10), 1),
+        sequenceFrameRate: const ProjectRationalRate(24, 1),
+        playing: false,
+        generation: BigInt.zero,
+        frameSequence: BigInt.zero,
+        width: 640,
+        height: 360,
+      );
+    final picker = _FakeProjectPicker()..savePath = '/tmp/speed-note.orproj';
+    _setViewport(tester, const Size(1280, 800));
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Speed note');
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('preview-speed')));
+    await tester.pumpAndSettle();
+    expect(find.text('Audio plays at 1× only'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

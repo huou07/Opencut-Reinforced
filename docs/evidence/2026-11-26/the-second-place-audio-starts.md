@@ -49,6 +49,18 @@ test preview::desktop::android_preparation_tests::a_prepared_tick_at_a_non_unit_
 Green after. Removing the added `&& state.transport.speed() == RationalRate::ONE`
 turns it red again, which is the only claim this page makes about the fix.
 
+## The same shape in the UI
+
+Reading the two speed menus while checking the rule above found it again: the
+docked transport menu ends with "Audio plays at 1× only", and the full-screen
+menu — the same six speeds, the same tooltip — ended with nothing. A person in
+full screen chose 2× and learned the rule by hearing silence, and no lane
+asserted the sentence in either menu.
+
+Both menus now build their items from one `_speedMenuItems` function, so the two
+cannot disagree, and `both speed menus offer the silent-audio note` drives it.
+Replacing the shared constant with a different sentence turns the lane red.
+
 ## What this does NOT establish
 
 - It does not add variable-speed audio: the mixer still renders at 1× only, and
