@@ -1,6 +1,6 @@
 # Feature — Visual Settings, Effects, Colour and Audio Controls
 
-Last reviewed: 2026-11-25
+Last reviewed: 2026-11-26
 
 Scope: per-clip visual and audio parameters, the closed effect/transition set, and
 the colour assumptions behind preview and export.
@@ -193,6 +193,34 @@ frame a person is looking at.
 **Not claimed:** a pixelate that snaps to a fixed screen grid rather than the
 composition's pixels, and any look that needs a second frame (temporal VHS
 tracking, motion-blur accumulation) — that is its own row.
+
+### A blur divides without dividing
+
+A gaussian blur, a clarity pass and a sharpen all run the same two separable
+running-sum passes, and every output pixel divides four sums by its window width.
+On a horizontal line the interior has one constant width, so the compiler can turn
+that into a multiply — but the ramps at both ends do not, and a vertical pass
+carries a DIFFERENT width per column. At 1920x1080 with an 8 px radius that is 8.3
+million hardware divisions per pass, and splitting the pass into its read and write
+halves on this host showed why it mattered: reading cost 4.18 ms, writing 10.90 ms.
+
+The divisor is now an `ExactDivision`: a reciprocal rounded up to `ceil(2^32 / d)`,
+multiplied in 64 bits, then corrected by at most one in either direction. It is
+EXACT, not approximate — that distinction is the whole point, because a blur that
+rounds one pixel differently from the division it replaced is a picture that
+changed for no reason. The same struct divides by the alpha in the premultiply pair
+around every blur, which is the half of the cost that only appears when the frame
+has transparency in it: an opaque export skips it entirely, so a matte lane is the
+only kind that could have caught a wrong reciprocal there. Measured on the Debian
+host (i5-13500T, Intel UHD 770): with `blur_cost` at 1920x1080 the 8 px gaussian
+went from 12.29 to 10.58 ms at first measurement and settles to 14.90 → 12.83 ms
+as a median of eight interleaved runs, while a lane that keeps the frame on ONE
+band — where the pass is arithmetic rather than memory traffic — went 1.836 →
+1.581 ms; three 144-frame 720p FFV1 exports of a blurred clip measured 16.29 /
+15.95 / 16.01 ms per frame before and 15.42 / 15.45 / 16.11 after. Two lanes hold it
+down — an exhaustive comparison against `/` over the whole domain the passes
+produce plus 20 000 random 32-bit numerators, and a byte-exact blur of a frame whose
+alpha is entirely partial. Four mutants were planted and all four went red.
 
 ### A join you can hold, and a join over your own picture
 

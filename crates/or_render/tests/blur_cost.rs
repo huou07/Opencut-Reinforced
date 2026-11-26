@@ -22,10 +22,10 @@ const RUNS: usize = 20;
 
 /// A picture with structure in it, so nothing is short-circuited by a uniform
 /// frame: a diagonal ramp with a few hard steps and a real alpha channel.
-fn source() -> Vec<u8> {
-    let mut bytes = Vec::with_capacity((WIDTH * HEIGHT * 4) as usize);
-    for y in 0..HEIGHT {
-        for x in 0..WIDTH {
+fn source_at(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
             let step = if ((x / 64) + (y / 64)) % 3 == 0 {
                 40
             } else {
@@ -38,6 +38,10 @@ fn source() -> Vec<u8> {
         }
     }
     bytes
+}
+
+fn source() -> Vec<u8> {
+    source_at(WIDTH, HEIGHT)
 }
 
 fn measure(label: &str, mut run: impl FnMut() -> usize) {
@@ -83,6 +87,31 @@ fn where_a_blur_spends_its_time() {
         measure(&format!("clarity_{radius_milli}"), || {
             process_visual_rgba(WIDTH, HEIGHT, &pixels, &clarity, &[])
                 .expect("clarity")
+                .len()
+        });
+    }
+    // The same effect on a frame too small to band, where the arithmetic is what
+    // the pass costs instead of the memory traffic. This is the row that answers
+    // "did removing the division help", because at 1080p the two passes are
+    // already split across cores and bound by bandwidth rather than by ALU.
+    for (side, label) in [
+        (400_u32, "small_400_gaussian_8000"),
+        (400, "small_400_clarity_8000"),
+    ] {
+        let small = source_at(side, side);
+        let effects = if label.contains("clarity") {
+            vec![EffectReference::Clarity {
+                amount_basis_points: 3_500,
+                radius_milli: 8_000,
+            }]
+        } else {
+            vec![EffectReference::GaussianBlur {
+                radius_milli: 8_000,
+            }]
+        };
+        measure(label, || {
+            process_visual_rgba(side, side, &small, &effects, &[])
+                .expect("small frame")
                 .len()
         });
     }
