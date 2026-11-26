@@ -102,6 +102,10 @@ frames, 23.8–24.0 fps on a 24 fps sequence).
 
 - Audio is silent at any speed other than 1× until the mixer can resample at
   arbitrary rates. The menu states this rather than shipping pitched audio.
+  The rule is now enforced in **both** places that can start the mixer: the
+  direct play path, and the prepared-tick path that registers audio after the
+  frame is already prepared — the second one used to skip the speed check, so a
+  play at 2× was correctly silent and the next tick started audio anyway.
 
 No hardware decode path is approved; 1080p software decode is the current path.
 Presented-frame (vsync/compositor) budgeting is measured only through the app's

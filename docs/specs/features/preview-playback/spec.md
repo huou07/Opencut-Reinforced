@@ -162,7 +162,10 @@ the numbers there are the current basis, not a permanent target.
   nearest frame boundary.
 - **AC5** Playback, scrub, seek and frame step leave the revision unchanged.
 - **AC6** At 0.5× speed, audio is silent and the menu states it; the project is
-  unchanged when the speed changes.
+  unchanged when the speed changes. Both paths that can start the mixer apply the
+  same rule: a play refuses audio at any speed but 1×, AND a prepared tick that
+  registers audio after the fact refuses it for the same reason, so a clip cannot
+  be heard at the wrong rate against a clock the transport is following.
 - **AC7** A stale frame from a previous generation is rejected, not presented.
 - **AC8** Sequence rate, canvas and zoom: rate and canvas are undoable, zoom is
   not.
@@ -181,7 +184,7 @@ the numbers there are the current basis, not a permanent target.
 | AC3 | `scripts/ui_scenarios/playback-pacing.json` | journey |
 | AC4 | `crates/or_media/tests/software_decode.rs::software_video_seek_produces_an_owned_exact_time_rgba_frame` | integration |
 | AC5 | `crates/or_core/src/application/tests/queries.rs`; preview revision guards in `crates/or_app_bridge/src/preview.rs` | unit + integration |
-| AC6 | `apps/or_app/test/widget_test.dart` (transport menu states the silent-audio rule) | widget |
+| AC6 | `apps/or_app/test/widget_test.dart` (transport menu states the silent-audio rule); `crates/or_app_bridge/src/preview.rs::a_prepared_tick_at_a_non_unit_speed_does_not_start_audio` (the second place that can start the mixer asks the same question as the first) | widget + unit |
 | AC7 | `crates/or_media/tests/software_decode.rs::cancelled_software_video_seek_returns_before_opening_media` | integration |
 | AC8 | `crates/or_app_bridge/src/preview.rs::a_canvas_exports_at_its_exact_size`; `apps/or_app/test/widget_test.dart` | unit + widget |
 | AC9 | `python3 scripts/or_ui.py run scripts/ui_scenarios/playback-pacing.json` (release build, `OR_PACING_LOG`) | journey |

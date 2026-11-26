@@ -1389,6 +1389,15 @@ mod desktop {
                             playing
                                 && state.audio_playback.is_none()
                                 && state.audio_error.is_none()
+                                // The same rule `play_with_audio` applies, asked
+                                // in the second place that can start the mixer.
+                                // Without it a play at 2x took the direct route
+                                // (silent, by design) and the next prepared tick
+                                // registered audio anyway, so the clip played at
+                                // the wrong rate against a clock the transport was
+                                // following — a drift the direct path exists to
+                                // avoid.
+                                && state.transport.speed() == RationalRate::ONE
                                 && !program.audio_clips.is_empty(),
                         )
                     };
@@ -10326,6 +10335,45 @@ mod desktop {
                 handler,
             );
             (directory, runtime, host)
+        }
+
+        /// A prepared tick must not start audio at a speed the mixer cannot render.
+        ///
+        /// `play_with_audio` refuses audio unless the transport speed is exactly
+        /// one, because the mixer renders at 1x and anything else would drift
+        /// against the device clock. The prepared path decides the same question
+        /// separately, and it did not ask about speed at all: a play at 2x took
+        /// the direct route (no audio), while the next prepared tick registered
+        /// audio anyway and played it at the wrong rate against a clock the
+        /// transport was following.
+        #[test]
+        fn a_prepared_tick_at_a_non_unit_speed_does_not_start_audio() {
+            let _test = lock(&TEST_LOCK);
+            let (_directory, runtime, mut host) = test_host();
+            runtime
+                .prepare(&host, PreviewPreparationAction::Play)
+                .unwrap();
+            assert!(
+                lock(&runtime.state).audio_playback.is_none(),
+                "a play at 1x may start audio; this is only the baseline"
+            );
+            runtime
+                .set_speed(&host, RationalRate::new(2, 1).unwrap())
+                .unwrap();
+            assert!(runtime.snapshot().playback.playing);
+            runtime
+                .prepare(&host, PreviewPreparationAction::Tick)
+                .unwrap();
+            let start_audio = lock(&runtime.pending)
+                .as_ref()
+                .is_some_and(|frame| frame.start_audio_after_registration);
+            assert!(
+                !start_audio,
+                "the prepared path must refuse audio at 2x for the reason the direct path does"
+            );
+            lock(&runtime.pending).take();
+            runtime.shutdown().unwrap();
+            host.shutdown(false).unwrap();
         }
 
         #[test]
