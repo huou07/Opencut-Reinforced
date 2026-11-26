@@ -155,6 +155,32 @@ frame — correct for a person pressing play there, wrong for a speed change, wh
 preserves the position by definition. `set_speed` now leaves an ended preview
 stopped instead of rewinding it.
 
+## A third defect this increment found in itself
+
+The first version of `produce_audio` stopped at the end of the programme without
+draining the stretcher. A stretcher necessarily holds back its last grain plus the
+search reach — a grain with nothing after it cannot be aligned — so the tail of
+every programme at a speed other than 1x was silently dropped. Measured through
+the producer's own 250 ms block size (`/tmp/flushtest.rs`, throwaway):
+
+```
+speed=1.0 pushed_frames=144000 want=144000 short_by=0
+speed=0.5 pushed_frames=283648 want=288000 short_by=4352
+speed=2.0 pushed_frames=71168  want=72000  short_by=832
+```
+
+At 0.5x that is 90.7 ms of the programme the listener never hears; at 1x it is
+zero, which is exactly why the defect survived the increment's own review.
+
+`TimeStretcher::flush` feeds the search reach of silence through `process`, which
+is the same path the padding lane already proves fades rather than clicks. The
+producer calls it once after its loop. The lane
+`a_flushed_stream_delivers_the_frames_an_unflushed_one_drops` asserts BOTH halves:
+that the unflushed stream is short (so the lane is measuring the tail it exists to
+measure) and that the flushed one reaches the frames the speed implies. Removing
+`flush`'s call to `process` makes it red with
+`at 0.5x a flushed stream must deliver 288000 frames, delivered 283648`.
+
 ## What this does NOT establish
 
 - The stretcher is not a studio time-stretch. WSOLA is transparent on speech and

@@ -166,6 +166,27 @@ impl TimeStretcher {
         }
     }
 
+    /// Delivers the grains still in flight at the end of a stream.
+    ///
+    /// [`Self::process`] holds back the last grain plus its search reach, because
+    /// a grain with nothing after it cannot be aligned. A preview that simply
+    /// stops calling `process` therefore loses the tail of the programme: measured
+    /// through the real block size, three seconds at 0.5x delivered 283 648 of the
+    /// 288 000 frames it owed, so the last 90 ms of every slowed programme was
+    /// never heard.
+    ///
+    /// The tail is flushed by feeding silence, which is what the padding lane
+    /// proves fades rather than clicks. `output` is appended to, exactly as
+    /// [`Self::process`] appends.
+    pub fn flush(&mut self, output: &mut Vec<f32>) {
+        if self.passthrough {
+            return;
+        }
+        let padding = (GRAIN_FRAMES + SEARCH_FRAMES) * CHANNELS;
+        let silence = vec![0.0_f32; padding];
+        self.process(&silence, output);
+    }
+
     /// How well the frames at `start` continue [`Self::target`].
     ///
     /// The mono sum is used rather than both channels: alignment is about when
@@ -397,6 +418,59 @@ mod tests {
             least_peak < tail_peak * 0.5,
             "the tail must keep decaying, still {least_peak} at the very end"
         );
+    }
+
+    /// The tail a caller loses by not flushing, measured through the block size
+    /// the preview actually uses.
+    ///
+    /// The padding lane above proves that silence drains the grains; this one
+    /// proves that a caller which stops at the end of the programme is short by
+    /// the tail, and that flushing recovers it. Both halves matter: without the
+    /// first the fix would be a guess about where the frames went, and without
+    /// the second nothing would notice them going.
+    #[test]
+    fn a_flushed_stream_delivers_the_frames_an_unflushed_one_drops() {
+        const BLOCK_FRAMES: usize = 12_000; // AUDIO_BUFFER_FRAMES at 48 kHz
+        const PROGRAMME_SECONDS: usize = 3;
+        let programme = 48_000 * PROGRAMME_SECONDS;
+        for speed in [0.5_f64, 2.0] {
+            let wanted = (programme as f64 / speed).ceil() as usize;
+            let mut without = Vec::new();
+            let mut stretcher = TimeStretcher::new(speed).expect("a positive speed");
+            let mut cursor = 0;
+            while cursor < programme {
+                let block = BLOCK_FRAMES.min(programme - cursor);
+                let samples = sine(440.0, block as f32 / 48_000.0, 1.0);
+                let mut stretched = Vec::new();
+                stretcher.process(&samples[..block * CHANNELS], &mut stretched);
+                without.extend_from_slice(&stretched);
+                cursor += block;
+            }
+            assert!(
+                frames(&without) < wanted,
+                "at {speed}x the unflushed stream delivered {} frames of {wanted}, so this lane \
+                 would not be measuring the tail it exists to measure",
+                frames(&without)
+            );
+
+            let mut with = Vec::new();
+            let mut stretcher = TimeStretcher::new(speed).expect("a positive speed");
+            let mut cursor = 0;
+            while cursor < programme {
+                let block = BLOCK_FRAMES.min(programme - cursor);
+                let samples = sine(440.0, block as f32 / 48_000.0, 1.0);
+                let mut stretched = Vec::new();
+                stretcher.process(&samples[..block * CHANNELS], &mut stretched);
+                with.extend_from_slice(&stretched);
+                cursor += block;
+            }
+            stretcher.flush(&mut with);
+            assert!(
+                frames(&with) >= wanted,
+                "at {speed}x a flushed stream must deliver {wanted} frames, delivered {}",
+                frames(&with)
+            );
+        }
     }
 
     #[test]

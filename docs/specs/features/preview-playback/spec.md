@@ -61,7 +61,10 @@ deadlocking.
   the speed: it counts DEVICE frames, and at a speed other than 1× a second of
   device time is `speed` seconds of timeline, so a clock that converted as if
   the speed were one would drive the playhead at 1× while the sound ran at the
-  chosen rate.
+  chosen rate. The stretcher holds back the last grain plus its search reach,
+  because a grain with nothing after it cannot be aligned, so a producer that
+  stops at the end of the programme MUST flush the tail through silence rather
+  than leaving it unheard.
 - **R7** Seek and scrub MUST preserve the requested exact rational time; floating
   point is for label formatting only.
 - **R8** Playback, seek, scrub, frame step, buffering and dropped frames MUST NOT
@@ -189,7 +192,11 @@ the numbers there are the current basis, not a permanent target.
   the mixer MUST ask the same question and neither asks about speed any more. Both
   speed menus — docked and full screen — MUST carry the note, built from one
   shared item rather than written twice, and the note MUST describe what the
-  mixer does now rather than a silence this build no longer produces.
+  mixer does now rather than a silence this build no longer produces. The tail
+  MUST survive: measured through the preview's own 250 ms block size, three
+  seconds at 0.5× delivered 283 648 of the 288 000 frames it owed until the
+  producer flushed, so a lane MUST compare a flushed stream against the frames the
+  speed implies AND assert the unflushed one is short.
 - **AC7** A stale frame from a previous generation is rejected, not presented.
 - **AC8** Sequence rate, canvas and zoom: rate and canvas are undoable, zoom is
   not.
@@ -228,7 +235,7 @@ the numbers there are the current basis, not a permanent target.
 | AC3 | `scripts/ui_scenarios/playback-pacing.json` | journey |
 | AC4 | `crates/or_media/tests/software_decode.rs::software_video_seek_produces_an_owned_exact_time_rgba_frame` | integration |
 | AC5 | `crates/or_core/src/application/tests/queries.rs`; preview revision guards in `crates/or_app_bridge/src/preview.rs` | unit + integration |
-| AC6 | `crates/or_audio/src/stretch.rs::a_stretched_tone_keeps_its_pitch`, `::a_faster_speed_shortens_the_audio`, `::a_slower_speed_lengthens_the_audio`, `::a_stretched_signal_keeps_its_level`, `::a_silent_channel_stays_silent`, `::a_stream_cut_anywhere_is_the_same_stream`, `::a_unity_speed_copies_its_input`, `::padding_the_stream_with_silence_delivers_every_frame`, `::a_speed_that_is_not_a_positive_number_is_refused`; `crates/or_audio/src/lib.rs::a_stretched_clock_converts_at_the_speed_it_was_given`, `::a_slowed_clock_converts_at_the_speed_it_was_given`, `::the_two_conversions_are_inverses_at_every_supported_speed`; `crates/or_app_bridge/src/preview.rs::a_prepared_tick_at_a_non_unit_speed_starts_the_mixer_the_same_way`, `::a_speed_change_leaves_the_transport_playing`; `apps/or_app/test/widget_test.dart::both speed menus offer the stretching note`, `::skip and speed controls reach the preview gateway` | widget + unit |
+| AC6 | `crates/or_audio/src/stretch.rs::a_stretched_tone_keeps_its_pitch`, `::a_flushed_stream_delivers_the_frames_an_unflushed_one_drops`, `::a_faster_speed_shortens_the_audio`, `::a_slower_speed_lengthens_the_audio`, `::a_stretched_signal_keeps_its_level`, `::a_silent_channel_stays_silent`, `::a_stream_cut_anywhere_is_the_same_stream`, `::a_unity_speed_copies_its_input`, `::padding_the_stream_with_silence_delivers_every_frame`, `::a_speed_that_is_not_a_positive_number_is_refused`; `crates/or_audio/src/lib.rs::a_stretched_clock_converts_at_the_speed_it_was_given`, `::a_slowed_clock_converts_at_the_speed_it_was_given`, `::the_two_conversions_are_inverses_at_every_supported_speed`; `crates/or_app_bridge/src/preview.rs::a_prepared_tick_at_a_non_unit_speed_starts_the_mixer_the_same_way`, `::a_speed_change_leaves_the_transport_playing`; `apps/or_app/test/widget_test.dart::both speed menus offer the stretching note`, `::skip and speed controls reach the preview gateway` | widget + unit |
 | AC7 | `crates/or_media/tests/software_decode.rs::cancelled_software_video_seek_returns_before_opening_media` | integration |
 | AC8 | `crates/or_app_bridge/src/preview.rs::a_canvas_exports_at_its_exact_size`; `apps/or_app/test/widget_test.dart` | unit + widget |
 | AC9 | `python3 scripts/or_ui.py run scripts/ui_scenarios/playback-pacing.json` (release build, `OR_PACING_LOG`) | journey |

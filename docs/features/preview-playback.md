@@ -158,6 +158,12 @@ timeline; measured on this host's device, 48 129 device frames at 2× reported
 the playhead at 1× while the sound ran at 2×, and the picture would fall a second
 behind per second.
 
+A stretcher holds back its last grain plus the search reach, because a grain with
+nothing after it cannot be aligned. The producer therefore feeds it silence at the
+end of the programme rather than simply stopping: measured through the preview's
+own 250 ms block, three seconds at 0.5× delivered 283 648 of the 288 000 frames it
+owed, so the last 90 ms were being dropped.
+
 A speed change closes the mixer and the next prepared tick reopens it, because a
 stretcher belongs to one speed: its analysis hop IS the speed, so its grains
 cannot be carried across a change. Reopening happens on the prepared path rather

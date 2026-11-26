@@ -7202,6 +7202,32 @@ mod desktop {
             }
             cursor += frame_count as u64;
         }
+        // The last grain plus its search reach is still in flight when the loop
+        // ends — the stretcher holds it back because a grain with nothing after it
+        // cannot be aligned. Without this the tail of every programme at a speed
+        // other than 1x is never heard: measured through this block size, three
+        // seconds at 0.5x delivered 283 648 of 288 000 frames, so the last 90 ms
+        // were dropped. At 1x the stretcher copies and this is a no-op.
+        if !cancellation.is_cancelled() {
+            let mut tail = Vec::new();
+            stretcher.flush(&mut tail);
+            while !tail.is_empty() {
+                match producer.try_push(&tail, cancellation) {
+                    Ok(()) => break,
+                    Err(or_audio::AudioPushError::Full) => {
+                        thread::sleep(Duration::from_millis(2));
+                        if cancellation.is_cancelled() {
+                            return;
+                        }
+                    }
+                    Err(or_audio::AudioPushError::Cancelled) => return,
+                    Err(or_audio::AudioPushError::IncompleteFrame) => {
+                        set_audio_error(error, "audio mixer produced an incomplete frame");
+                        break;
+                    }
+                }
+            }
+        }
         if let Some(ready) = ready {
             let _ = ready.send(());
         }
