@@ -566,15 +566,88 @@ void main() {
         control: const ValueKey('timeline-track-mix-bus-mute'),
       );
       expect(sent, isNotNull, reason: 'the mute switch must send something');
-      expect(sent!.bus, 'bus-1');
-      expect(sent!.muted, isTrue, reason: 'pressing Mute must mute');
+      // PROMOTED, not null-asserted: `expect` does not narrow the type, and the
+      // reads below would each need a `!` the analyzer then calls redundant once
+      // the local is promoted by the assignment.
+      final applied = sent!;
+      expect(applied.bus, 'bus-1');
+      expect(applied.muted, isTrue, reason: 'pressing Mute must mute');
       expect(
-        sent!.solo,
+        applied.solo,
         isFalse,
         reason:
             'a surface that sent one flag without the other would clear the '
             'other one on the way past',
       );
+    });
+
+    /// The switch must MOVE when it is pressed.
+    ///
+    /// The first version of this control read its `selected` from the list the
+    /// dialog opened with, so pressing Mute sent the right flags and the chip
+    /// stayed unlit — the recurring defect of this project, a control that looks
+    /// like it did nothing. The lane taps twice and asserts the chip is lit in
+    /// between, which is only true if the write is folded back into the dialog's
+    /// own copy of the group.
+    testWidgets('the mute switch is lit between presses', (tester) async {
+      final sent = <({String bus, bool muted, bool solo})>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () => showTrackMixDialog(
+                  context: context,
+                  project: _project,
+                  track: _track(bus: 'bus-1'),
+                  label: 'Dialogue',
+                  buses: _buses,
+                  onSetState: (_, _, _) async {},
+                  onSetBusState: (_, busId, muted, solo) async {
+                    sent.add((bus: busId, muted: muted, solo: solo));
+                  },
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      FilterChip chip() => tester.widget<FilterChip>(
+        find.byKey(const ValueKey('timeline-track-mix-bus-mute')),
+      );
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('timeline-track-mix-bus-mute')),
+      );
+      await tester.pumpAndSettle();
+      expect(chip().selected, isFalse, reason: 'the group starts unmuted');
+
+      await tester.tap(
+        find.byKey(const ValueKey('timeline-track-mix-bus-mute')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        chip().selected,
+        isTrue,
+        reason:
+            'a switch that sends the write but never lights is a control '
+            'that looks like it did nothing',
+      );
+      expect(sent.single.muted, isTrue);
+
+      // The second press must send the OPPOSITE of what the chip now shows, not
+      // of what the dialog opened with: otherwise a mute cannot be undone from
+      // the panel that set it.
+      await tester.tap(
+        find.byKey(const ValueKey('timeline-track-mix-bus-mute')),
+      );
+      await tester.pumpAndSettle();
+      expect(chip().selected, isFalse);
+      expect(sent.last.muted, isFalse, reason: 'pressing again must unmute');
+      expect(sent, hasLength(2));
     });
 
     testWidgets('a group with no mute control where a track has no group', (

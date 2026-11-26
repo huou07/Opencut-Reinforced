@@ -97,6 +97,30 @@ never independent, and which one won was the harness's scheduling. Both now take
 every later one. After the fix the full workspace ran twice: **1991 passed / 0
 failed / 41 ignored** both times.
 
+## A defect this increment shipped and then found
+
+The first version of the two chips read `selected` from the list the dialog opened
+with — the same list the busy group chips read. Pressing Mute sent the right flags
+and left the chip unlit, and a second press sent `muted: true` a second time, so a
+group could be muted from the panel and not unmuted from it.
+
+That is the defect class this project keeps paying for: a control that looks like
+it works. The panel now keeps its own copy of the group's two flags and folds each
+write back into it, so the chip moves with the finger.
+
+`apps/or_app/test/track_bus_picker_test.dart::the mute switch is lit between
+presses` taps twice and reads the widget between the taps. **Proven red** by
+removing the fold-back:
+
+```
+the mute switch is lit between presses
+Expected: true
+  Actual: <false>
+```
+
+The first version of the lane asserted only the SENT pair, which the broken build
+also satisfied — a lane that reads what a control sends cannot see what it draws.
+
 ## What this does NOT establish
 
 - A mute is a cut, not a fade. Nothing here measures a click at the transition.

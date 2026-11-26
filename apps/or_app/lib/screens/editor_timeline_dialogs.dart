@@ -1430,6 +1430,22 @@ Future<void> showTrackMixDialog({
   // replace a room somebody set on the command line.
   var roomDecay = 900;
   var roomMix = 2500;
+
+  /// The group the picker shows, refreshed in place after a write.
+  ///
+  /// `known` is the list the dialog opened with, so a chip that only READ from it
+  /// would report the state the group had before the press: a control that looks
+  /// like it did nothing. The dialog keeps its own copy of the two flags instead,
+  /// so the switch moves with the finger rather than with the next reopen.
+  ProjectAudioBus? selectedBus(String? busId) =>
+      known.where((bus) => bus.id == busId).firstOrNull;
+
+  void setGroupFlags(String busId, bool muted, bool solo) {
+    final index = known.indexWhere((bus) => bus.id == busId);
+    if (index < 0) return;
+    known[index] = known[index].withMuteAndSolo(muted: muted, solo: solo);
+  }
+
   void seedRoom(String? busId) {
     final selected = known.where((bus) => bus.id == busId).firstOrNull;
     if (selected == null || !selected.hasRoom) return;
@@ -1812,50 +1828,66 @@ Future<void> showTrackMixDialog({
                     Row(
                       key: const ValueKey('timeline-track-mix-bus-state'),
                       children: [
-                        FilterChip(
-                          key: const ValueKey('timeline-track-mix-bus-mute'),
-                          label: const Text('Mute group'),
-                          selected:
-                              known
-                                  .where((bus) => bus.id == state.bus)
-                                  .firstOrNull
-                                  ?.muted ??
-                              false,
-                          onSelected: (muted) => unawaited(
-                            onSetBusState(
-                              project,
-                              state.bus!,
-                              muted,
-                              known
-                                      .where((bus) => bus.id == state.bus)
-                                      .firstOrNull
-                                      ?.solo ??
-                                  false,
-                            ),
-                          ),
+                        Builder(
+                          builder: (context) {
+                            final group = selectedBus(state.bus);
+                            return FilterChip(
+                              key: const ValueKey(
+                                'timeline-track-mix-bus-mute',
+                              ),
+                              label: const Text('Mute group'),
+                              selected: group?.muted ?? false,
+                              onSelected: (muted) {
+                                final busId = state.bus!;
+                                setDialogState(
+                                  () => setGroupFlags(
+                                    busId,
+                                    muted,
+                                    group?.solo ?? false,
+                                  ),
+                                );
+                                unawaited(
+                                  onSetBusState(
+                                    project,
+                                    busId,
+                                    muted,
+                                    group?.solo ?? false,
+                                  ),
+                                );
+                              },
+                            );
+                          },
                         ),
                         const SizedBox(width: OrSpacing.x2),
-                        FilterChip(
-                          key: const ValueKey('timeline-track-mix-bus-solo'),
-                          label: const Text('Solo group'),
-                          selected:
-                              known
-                                  .where((bus) => bus.id == state.bus)
-                                  .firstOrNull
-                                  ?.solo ??
-                              false,
-                          onSelected: (solo) => unawaited(
-                            onSetBusState(
-                              project,
-                              state.bus!,
-                              known
-                                      .where((bus) => bus.id == state.bus)
-                                      .firstOrNull
-                                      ?.muted ??
-                                  false,
-                              solo,
-                            ),
-                          ),
+                        Builder(
+                          builder: (context) {
+                            final group = selectedBus(state.bus);
+                            return FilterChip(
+                              key: const ValueKey(
+                                'timeline-track-mix-bus-solo',
+                              ),
+                              label: const Text('Solo group'),
+                              selected: group?.solo ?? false,
+                              onSelected: (solo) {
+                                final busId = state.bus!;
+                                setDialogState(
+                                  () => setGroupFlags(
+                                    busId,
+                                    group?.muted ?? false,
+                                    solo,
+                                  ),
+                                );
+                                unawaited(
+                                  onSetBusState(
+                                    project,
+                                    busId,
+                                    group?.muted ?? false,
+                                    solo,
+                                  ),
+                                );
+                              },
+                            );
+                          },
                         ),
                       ],
                     ),

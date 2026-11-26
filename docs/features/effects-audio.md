@@ -577,6 +577,12 @@ Both flags are stored in the project like any other group setting, so they
 survive a reopen, an undo and a redo — a solo is part of what the file says the
 mix is, not a view state the window happens to hold.
 
+The mixer's switches move as they are pressed. A panel that read them from the list
+the dialog opened with would send the right flags and draw the wrong state — the
+chip would stay unlit after a press, and a second press would send the value it had
+already sent. The dialog keeps its own copy of the group instead, so a second press
+sends the opposite of what the switch shows.
+
 **Not claimed:** a mute that fades rather than cuts, muting a track and its group
 with one gesture, and a solo that names more than one group at a time.
 
