@@ -5948,7 +5948,16 @@ fn clarity_pixels(
     }
     let blurred = scratch.as_mut().expect("clarity scratch was initialized");
     blurred[..length].copy_from_slice(pixels);
-    premultiply_in_place(&mut blurred[..length]);
+    // Premultiplying is a frame-wide pass over 8 MB at 1080p, and it was serial
+    // while the two blur passes beside it were banded. Measured at 1920x1080 on
+    // a partial-alpha frame: 3.26 ms for the premultiply and 6.05 for the
+    // un-premultiply that closes this function, against 8.8 for the two banded
+    // blurs TOGETHER — the prep and the tail cost more than the work they wrap.
+    // Both are per-pixel and independent of their neighbours, so they band
+    // exactly as the blur does; the result is byte-identical because each pixel
+    // is computed the same way whatever band holds it.
+    let bands = blur_band_count(width as usize, height as usize, true);
+    for_each_row_band(blurred, width as usize, bands, premultiply_in_place);
     // Two separable passes, the same primitive every other blur here uses.
     let mut intermediate = allocate_rgba(length)?;
     box_blur_axis(
@@ -5967,7 +5976,7 @@ fn clarity_pixels(
         radius,
         false,
     )?;
-    un_premultiply_in_place(&mut blurred[..length]);
+    for_each_row_band(blurred, width as usize, bands, un_premultiply_in_place);
     // Basis points: 10 000 is 1.0, so 5 000 is half strength. Dividing by 1 000 here
     // was a real defect the lanes caught: amount 5 000 became 5.0, five times the
     // local difference, which clamped every pixel to an extreme and made a one-pixel
@@ -6243,6 +6252,27 @@ fn allocate_rgba(length: usize) -> Result<Vec<u8>, RenderError> {
         .map_err(|_| RenderError::AllocationFailed)?;
     bytes.resize(length, 0);
     Ok(bytes)
+}
+
+/// Runs `pass` over each row band of `pixels`, one thread per band.
+///
+/// The bands are disjoint row ranges of one frame, so a pass that touches only
+/// the pixel it is looking at produces the same bytes as a serial walk whatever
+/// the band count — the property the blur passes rely on, applied to the
+/// per-pixel passes that wrap them.
+fn for_each_row_band(pixels: &mut [u8], width: usize, bands: usize, pass: fn(&mut [u8])) {
+    let stride = width * 4;
+    if bands <= 1 || stride == 0 {
+        pass(pixels);
+        return;
+    }
+    let rows = pixels.len() / stride;
+    let rows_per_band = rows.div_ceil(bands).max(1);
+    std::thread::scope(|scope| {
+        for band in pixels.chunks_mut(rows_per_band * stride) {
+            scope.spawn(move || pass(band));
+        }
+    });
 }
 
 /// Multiplies each pixel's colour by its own alpha, in place.
@@ -8044,6 +8074,78 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Banding the premultiply pair must change no byte.
+    ///
+    /// Both passes were serial while the blurs they wrap were banded, so the
+    /// prep and the tail cost more than the work between them. They are
+    /// per-pixel, so splitting them is safe only if that is demonstrated: this
+    /// walks a partial-alpha frame (the case where either pass does anything at
+    /// all) through one band and through every band count the renderer can pick,
+    /// and compares bytes.
+    #[test]
+    fn a_banded_premultiply_pair_is_the_same_picture_as_a_serial_one() {
+        let (width, height) = (257_usize, 61_usize);
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut source = vec![0_u8; width * height * 4];
+        for (index, byte) in source.iter_mut().enumerate() {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            // A plausible matte: alpha spread over the whole range, including the
+            // two ends each pass short-circuits on.
+            *byte = if index % 4 == 3 {
+                (state >> 33) as u8
+            } else {
+                (state >> 41) as u8
+            };
+        }
+        let mut expected = source.clone();
+        premultiply_in_place(&mut expected);
+        un_premultiply_in_place(&mut expected);
+        let cap = std::thread::available_parallelism()
+            .map_or(1, |count| count.get())
+            .clamp(1, 16);
+        for bands in 1..=cap {
+            let mut actual = source.clone();
+            for_each_row_band(&mut actual, width, bands, premultiply_in_place);
+            for_each_row_band(&mut actual, width, bands, un_premultiply_in_place);
+            assert_eq!(
+                actual, expected,
+                "{bands} bands changed the premultiply pair's picture"
+            );
+        }
+    }
+
+    /// An empty band list must not panic, and the guard that prevents it is the
+    /// one thing `max(1)` in `for_each_row_band` is for.
+    ///
+    /// `chunks_mut(0)` panics, and a frame with a stride but no rows asks for
+    /// exactly that without the guard — which is why the guard is a lane and not
+    /// a comment.
+    #[test]
+    fn a_frame_with_no_rows_does_not_divide_into_empty_bands() {
+        let mut empty: Vec<u8> = Vec::new();
+        for_each_row_band(&mut empty, 4, 8, premultiply_in_place);
+        assert!(empty.is_empty());
+    }
+
+    /// A band count larger than the frame's row count must not lose rows.
+    #[test]
+    fn more_bands_than_rows_still_covers_every_pixel() {
+        let (width, height) = (4_usize, 3_usize);
+        let mut pixels = vec![128_u8; width * height * 4];
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            pixel[3] = 64;
+        }
+        let mut expected = pixels.clone();
+        premultiply_in_place(&mut expected);
+        let mut actual = pixels.clone();
+        // 40 bands over 3 rows: `div_ceil` gives one row per band and the tail
+        // chunks are empty, which must be a no-op rather than a panic or a skip.
+        for_each_row_band(&mut actual, width, 40, premultiply_in_place);
+        assert_eq!(actual, expected);
     }
 
     /// The band count has to be one for a small frame, or a title glyph pays for

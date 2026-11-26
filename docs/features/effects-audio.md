@@ -205,6 +205,16 @@ than sixteen** (14.83): past saturation the bands contend for memory bandwidth.
 The cap is now the measured sixteen, and the band-count lane iterates every
 count the passes can choose rather than stopping at the old eight.
 
+### The prep around the blur is banded too
+
+Clarity banded its two blur passes and its contrast pass, and left the two
+per-pixel passes that bracket them — premultiply and un-premultiply — running on
+one thread. At 1080p on a matte frame those cost 3.26 ms and 6.05 ms, more than
+the banded blurs between them (8.8 ms) cost together. One `for_each_row_band`
+helper now runs any per-pixel pass over disjoint row bands, and clarity's whole
+row moved 15.27/16.22/17.98 → 13.56/13.45/12.55 ms across three interleaved
+rounds, byte-identically.
+
 ### A blur divides without dividing
 
 A gaussian blur, a clarity pass and a sharpen all run the same two separable

@@ -1190,6 +1190,15 @@ CLI without a second code path.
   more than the work, and the fan-out MUST be capped so an export that already
   rasterises one worker per core is not oversubscribed.
 
+- **AC45** The per-pixel passes that WRAP a banded pass MUST themselves be
+  banded when they are frame-wide over the same pixels, because a serial prep and
+  a serial tail around a parallel middle cost more than the work between them:
+  measured at 1920x1080 on a partial-alpha frame, premultiply 3.26 ms and
+  un-premultiply 6.05 against 8.8 for the two blur passes together. A banded
+  per-pixel pass MUST be byte-identical to the serial one, MUST be proven so over
+  every band count the renderer can choose on a frame with real partial alpha,
+  and MUST NOT lose rows when the band count exceeds the row count or divide a
+  frame with no rows into empty bands.
 - **AC44** A banded pass MUST be sized for the machine it is on, and that size
   MUST be a measured saturation rather than a round number: a cap chosen without
   measurement leaves cores idle, and a cap raised past saturation makes the pass
@@ -1433,6 +1442,7 @@ CLI without a second code path.
 | AC7 | `scripts/ui_scenarios/keyframes.json` stagger path | journey |
 | AC32 | `apps/or_app/test/effect_kind_naming_test.dart::mainTransitions` (four lanes called from the file's `main`, because a group declared outside it and never invoked is a lane that looks like coverage and is not): the table's OWN order equals the engine's `TransitionKind::wire_name` arms read out of `crates/or_core/src/timeline.rs`, proven red by deleting the `glitch` row and by SWAPPING two rows — the swap survived a lookup-only version of the lane, which is why `transitionTableOrder` exists; the catalogue id round trips in both directions and `none` has no entry; every kind has a label that is not its wire name (`irisCircle` is `Iris`); and the enum getters read the table rather than a second copy | unit |
 | AC32 (bridge) | `crates/or_app_bridge/src/api/project.rs::transition_kind_table_tests::every_transition_the_engine_can_draw_survives_both_bridge_tables` (walks `TransitionKind::ALL`, so the next kind needs no edit here; pins the range, the round trip, `0` as none and a number past the end as a refusal — proven red by numbering `Morph` 13, which collides with `FilmBurn`, and by deleting its `transition_from_view` arm, which COMPILES because of the `_ =>` refusal) and `::every_kind_is_numbered_once` (`Morph and FilmBurn are both numbered 13 (and 13)`) | unit |
+| AC45 | `crates/or_render/src/lib.rs::a_banded_premultiply_pair_is_the_same_picture_as_a_serial_one` (one band against every band count the renderer can pick, on a matte frame), `::more_bands_than_rows_still_covers_every_pixel`, `::a_frame_with_no_rows_does_not_divide_into_empty_bands` (the lane that makes the `max(1)` guard load-bearing rather than decorative) | unit |
 | AC44 | `crates/or_render/src/lib.rs::a_small_frame_blurs_on_one_band` (the expected band count is the shipped cap, so lowering or raising the cap without the lane fails), `::a_banded_blur_pass_is_the_same_picture_as_a_single_band` (iterates every band count the shipped passes can choose, up to the cap) | unit |
 | AC43 | `crates/or_render/src/lib.rs::tests::the_reciprocal_division_is_the_division_it_replaced` (every divisor 1..=257 against every numerator a window sum can produce, then 20 000 random 32-bit numerators over nine divisors; **proven red** by deleting the downward correction — `tests::the_reciprocal_division_is_the_division_it_replaced` panicked — and by shifting the product 31 places instead of 32, which failed six lanes), `::tests::a_blur_of_a_partly_transparent_frame_is_unchanged` (a 64x48 frame with alpha 1..=254 blurred at radius 3 and compared byte for byte with `reference_blur`; **proven red** by building the alpha table from `alpha + 1`, which failed this lane and three others); `crates/or_render/tests/blur_cost.rs::where_a_blur_spends_its_time` reports the cost | unit + measurement |
 | AC31 | `crates/or_render/src/lib.rs::tests::a_banded_blur_pass_is_the_same_picture_as_a_single_band` (257x61, radii 1/3/8, band counts 2..=8, byte-identical to one band for BOTH passes; proven red by giving a column band the wrong origin → `radius 1 with 2 column bands disagreed with one band`, and by starting a row band one row late), `::tests::a_small_frame_blurs_on_one_band` (a 320x180 frame stays inline; 1920x1080 fans out to the cap); `crates/or_render/tests/blur_cost.rs::where_a_blur_spends_its_time` reports the cost | unit + measurement |
