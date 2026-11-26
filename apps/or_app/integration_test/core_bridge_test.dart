@@ -2583,6 +2583,21 @@ class _ObservedRustProjectGateway implements ProjectGateway {
   );
 
   @override
+  Future<ProjectBusResult> setTimelineBusState(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String busId,
+    required bool muted,
+    required bool solo,
+  }) => _gateway.setTimelineBusState(
+    session,
+    current,
+    busId: busId,
+    muted: muted,
+    solo: solo,
+  );
+
+  @override
   Future<ProjectBusResult> addTimelineBus(
     ProjectSessionHandle session,
     ProjectReadModel current, {

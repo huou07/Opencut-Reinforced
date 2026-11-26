@@ -559,12 +559,36 @@ class ProjectAudioBusView {
   /// The room's mix on the same terms.
   final int roomMixHundredths;
 
+  /// Whether the group's output is silenced.
+  ///
+  /// A flag rather than a word inside `summary`, because the mixer draws it as a
+  /// switch: a surface that had to parse "muted" back out of a sentence would be
+  /// inventing a second definition of the state it is displaying.
+  final bool muted;
+
+  /// Whether the group is the one being auditioned.
+  final bool solo;
+
+  /// The group's fader, in millidecibels.
+  ///
+  /// Carried beside the room's numbers for the same reason they are: a control
+  /// that started every group at unity would reset a fader somebody set on the
+  /// command line the first time it was touched.
+  final int gainMillidecibels;
+
+  /// Where the group sits in the stereo field, in basis points.
+  final int panBasisPoints;
+
   const ProjectAudioBusView({
     required this.id,
     required this.name,
     required this.summary,
     required this.roomDecayMilliseconds,
     required this.roomMixHundredths,
+    required this.muted,
+    required this.solo,
+    required this.gainMillidecibels,
+    required this.panBasisPoints,
   });
 
   @override
@@ -573,7 +597,11 @@ class ProjectAudioBusView {
       name.hashCode ^
       summary.hashCode ^
       roomDecayMilliseconds.hashCode ^
-      roomMixHundredths.hashCode;
+      roomMixHundredths.hashCode ^
+      muted.hashCode ^
+      solo.hashCode ^
+      gainMillidecibels.hashCode ^
+      panBasisPoints.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -584,7 +612,11 @@ class ProjectAudioBusView {
           name == other.name &&
           summary == other.summary &&
           roomDecayMilliseconds == other.roomDecayMilliseconds &&
-          roomMixHundredths == other.roomMixHundredths;
+          roomMixHundredths == other.roomMixHundredths &&
+          muted == other.muted &&
+          solo == other.solo &&
+          gainMillidecibels == other.gainMillidecibels &&
+          panBasisPoints == other.panBasisPoints;
 }
 
 class ProjectBridgeError implements FrbException {

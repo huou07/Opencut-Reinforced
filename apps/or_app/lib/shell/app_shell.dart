@@ -1674,6 +1674,7 @@ class _AppShellState extends State<AppShell> {
               onSetTimelineTrackState: _setTimelineTrackState,
               onCreateTimelineBus: _createTimelineBus,
               onSetTimelineBusRoom: _setTimelineBusRoom,
+              onSetTimelineBusState: _setTimelineBusState,
               onMoveTimelineTrack: _moveTimelineTrack,
               onLoadMoreTimelineClips: _loadMoreTimelineClips,
               onLoadMoreTimelineMarkers: _loadMoreTimelineMarkers,
@@ -6057,6 +6058,33 @@ class _AppShellState extends State<AppShell> {
         busId: busId,
         roomDecayMilliseconds: roomDecayMilliseconds,
         roomMixHundredths: roomMixHundredths,
+      );
+      return ProjectActionResult(
+        succeeded: result.succeeded,
+        errorCode: result.errorCode,
+        message: result.message,
+      );
+    });
+  }
+
+  /// Silences a group, or auditions it.
+  ///
+  /// Mute and solo are set together because they are the two halves of one
+  /// question — who is heard — and a surface that sent one without the other would
+  /// clear a flag the person set a moment ago in another panel.
+  Future<void> _setTimelineBusState(
+    ProjectReadModel expected,
+    String busId,
+    bool muted,
+    bool solo,
+  ) async {
+    await _runProjectActionAtSnapshot(expected, (session, current) async {
+      final result = await widget.projectGateway.setTimelineBusState(
+        session,
+        current,
+        busId: busId,
+        muted: muted,
+        solo: solo,
       );
       return ProjectActionResult(
         succeeded: result.succeeded,

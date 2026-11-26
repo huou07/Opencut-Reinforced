@@ -4925,6 +4925,7 @@ const TIMELINE_ACTIONS: &[&str] = &[
     "set-track-state",
     "buses",
     "add-bus",
+    "set-bus",
     "remove-bus",
     "remove-track",
     "move-track",
@@ -7116,6 +7117,68 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "no bus with that ID is on this project",
                 ));
             }
+            set_timeline_buses(&path, attached, buses, json)
+        }
+        "set-bus" => {
+            let options = Options::parse(
+                action_args,
+                &[
+                    "--project",
+                    "--attach",
+                    "--bus",
+                    "--name",
+                    "--gain",
+                    "--pan",
+                    "--muted",
+                    "--solo",
+                ],
+                &[],
+                json,
+            )?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let bus_id = parse_bus_id(&required_name(&options, "--bus", json)?, json)?;
+            let buses = timeline_buses(&path, attached, json)?;
+            let Some(bus) = buses.iter().find(|bus| bus.id() == bus_id) else {
+                return Err(CliError::usage(
+                    json,
+                    "no bus with that ID is on this project",
+                ));
+            };
+            // Every field defaults to what the bus already holds, because a command
+            // that names one field must change only that field: muting a group must
+            // not return its fader to unity, and a rename must not unmute it. The
+            // same rule `set-track-state` learned when a send zeroed a track's fader.
+            let name = match options.value("--name") {
+                Some(raw) => {
+                    let name = raw.to_string_lossy().trim().to_owned();
+                    if name.is_empty() || name.len() > or_core::AudioBus::MAX_NAME_BYTES {
+                        return Err(CliError::usage(json, "--name must be 1 to 64 bytes"));
+                    }
+                    name
+                }
+                None => bus.name().to_owned(),
+            };
+            let updated = or_core::AudioBus::new(
+                bus.id(),
+                name,
+                bus.stages().clone(),
+                optional_i32(&options, "--gain", json)?.unwrap_or_else(|| bus.gain_millidecibels()),
+                optional_i16(&options, "--pan", json)?.unwrap_or_else(|| bus.pan_basis_points()),
+            )
+            .with_mute_and_solo(
+                optional_bool(&options, "--muted", json)?.unwrap_or_else(|| bus.muted()),
+                optional_bool(&options, "--solo", json)?.unwrap_or_else(|| bus.solo()),
+            );
+            let buses = buses
+                .into_iter()
+                .map(|existing| {
+                    if existing.id() == bus_id {
+                        updated.clone()
+                    } else {
+                        existing
+                    }
+                })
+                .collect();
             set_timeline_buses(&path, attached, buses, json)
         }
         "add-marker" => {

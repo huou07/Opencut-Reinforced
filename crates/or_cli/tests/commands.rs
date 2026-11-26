@@ -1932,6 +1932,150 @@ fn naming_one_field_of_a_track_leaves_the_others_where_they_were() {
     );
 }
 
+/// A group can be muted and auditioned without touching its settings.
+///
+/// The matrix listed "solo/mute on a bus row" as missing, and the reason it
+/// matters is the work a group saves: pulling three tracks down one at a time and
+/// putting them back is exactly what grouping them was for. This lane goes
+/// through the CLI rather than the state type, because a flag nothing can set is
+/// a flag no person has.
+#[test]
+fn a_bus_can_be_muted_and_soloed_without_losing_its_room() {
+    let project = AuditScratch::new("bus-mute");
+    let path = project.0.join("project.orproj");
+    let created = spawn(&[
+        "project",
+        "create",
+        "--file",
+        path.to_str().unwrap(),
+        "--name",
+        "Mute",
+        "--json",
+    ]);
+    assert!(
+        created.status.success(),
+        "project create failed: {}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let added = json(&[
+        "timeline",
+        "add-bus",
+        "--project",
+        path.to_str().unwrap(),
+        "--name",
+        "Drums",
+        "--reverb-decay-ms",
+        "900",
+        "--reverb-mix",
+        "3000",
+        "--gain",
+        "-600",
+        "--json",
+    ]);
+    let bus = added["command"]["change_set"]["changes"][0]["after"][0]["id"]
+        .as_str()
+        .expect("the new bus carries an id")
+        .to_owned();
+
+    // Muting names ONE field, so the fader must survive it. A partial write that
+    // resets the rest is the defect `set-track-state` already had to fix.
+    let muted = json(&[
+        "timeline",
+        "set-bus",
+        "--project",
+        path.to_str().unwrap(),
+        "--bus",
+        &bus,
+        "--muted",
+        "true",
+        "--json",
+    ]);
+    assert_eq!(
+        muted["command"]["changed"],
+        serde_json::json!(true),
+        "{muted}"
+    );
+    let read = json(&[
+        "timeline",
+        "buses",
+        "--project",
+        path.to_str().unwrap(),
+        "--json",
+    ]);
+    let row = &read["buses"][0];
+    assert_eq!(row["muted"], serde_json::json!(true), "{read}");
+    assert_eq!(
+        row["gain_millidecibels"],
+        serde_json::json!(-600),
+        "muting a group must not move its fader: {read}"
+    );
+    assert_eq!(
+        row["stages"]["reverb"]["decay_milliseconds"],
+        serde_json::json!(900),
+        "muting a group must not take its room away: {read}"
+    );
+
+    // Solo is its own flag, and setting it must not clear the mute: a person who
+    // mutes a group and then auditions another has said two different things.
+    let soloed = json(&[
+        "timeline",
+        "set-bus",
+        "--project",
+        path.to_str().unwrap(),
+        "--bus",
+        &bus,
+        "--solo",
+        "true",
+        "--json",
+    ]);
+    assert_eq!(
+        soloed["command"]["changed"],
+        serde_json::json!(true),
+        "{soloed}"
+    );
+    let read = json(&[
+        "timeline",
+        "buses",
+        "--project",
+        path.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(read["buses"][0]["muted"], serde_json::json!(true), "{read}");
+    assert_eq!(read["buses"][0]["solo"], serde_json::json!(true), "{read}");
+
+    // Setting the same values again is not an edit.
+    let again = json(&[
+        "timeline",
+        "set-bus",
+        "--project",
+        path.to_str().unwrap(),
+        "--bus",
+        &bus,
+        "--solo",
+        "true",
+        "--json",
+    ]);
+    assert_eq!(
+        again["command"]["changed"],
+        serde_json::json!(false),
+        "setting a bus to what it already is must not be an edit: {again}"
+    );
+
+    // An unknown bus is refused rather than creating one.
+    let unknown = spawn(&[
+        "timeline",
+        "set-bus",
+        "--project",
+        path.to_str().unwrap(),
+        "--bus",
+        "00000000-0000-0000-0000-000000000000",
+        "--muted",
+        "true",
+        "--json",
+    ]);
+    assert!(!unknown.status.success(), "an unknown bus must be refused");
+}
+
 #[test]
 fn a_text_track_cannot_feed_an_audio_bus() {
     let project = AuditScratch::new("bus-text-track");

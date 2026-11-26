@@ -501,6 +501,10 @@ class RustProjectGateway implements ProjectGateway {
               summary: bus.summary,
               roomDecayMilliseconds: bus.roomDecayMilliseconds,
               roomMixHundredths: bus.roomMixHundredths,
+              muted: bus.muted,
+              solo: bus.solo,
+              gainMillidecibels: bus.gainMillidecibels,
+              panBasisPoints: bus.panBasisPoints,
             ),
         ],
       );
@@ -1503,6 +1507,31 @@ class RustProjectGateway implements ProjectGateway {
       output: view.output,
       frameCount: view.frameCount.toInt(),
       bytesWritten: view.bytesWritten.toInt(),
+    );
+  }
+
+  @override
+  @override
+  Future<ProjectBusResult> setTimelineBusState(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String busId,
+    required bool muted,
+    required bool solo,
+  }) async {
+    final result = await _host(session).setTimelineBusState(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      busId: busId,
+      muted: muted,
+      solo: solo,
+    );
+    return ProjectBusResult(
+      succeeded: result.succeeded,
+      errorCode: result.errorCode,
+      message: result.message,
+      busId: result.busId,
     );
   }
 

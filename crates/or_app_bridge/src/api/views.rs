@@ -640,6 +640,22 @@ pub struct ProjectAudioBusView {
     pub room_decay_milliseconds: u16,
     /// The room's mix on the same terms.
     pub room_mix_hundredths: u16,
+    /// Whether the group's output is silenced.
+    ///
+    /// A flag rather than a word inside `summary`, because the mixer draws it as a
+    /// switch: a surface that had to parse "muted" back out of a sentence would be
+    /// inventing a second definition of the state it is displaying.
+    pub muted: bool,
+    /// Whether the group is the one being auditioned.
+    pub solo: bool,
+    /// The group's fader, in millidecibels.
+    ///
+    /// Carried beside the room's numbers for the same reason they are: a control
+    /// that started every group at unity would reset a fader somebody set on the
+    /// command line the first time it was touched.
+    pub gain_millidecibels: i32,
+    /// Where the group sits in the stereo field, in basis points.
+    pub pan_basis_points: i16,
 }
 
 #[derive(Clone, Debug)]

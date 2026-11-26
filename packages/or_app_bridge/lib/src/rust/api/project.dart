@@ -588,6 +588,23 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String modelId,
   });
 
+  /// Silences a group, or auditions it, keeping everything else it holds.
+  ///
+  /// A read-modify-write of the whole set through the same command the picker's
+  /// `add` uses, so a panel and the command line cannot disagree about what a
+  /// valid bus set is. Mute and solo are set together because they are the two
+  /// halves of one question — who is heard — and a caller that could set one
+  /// without naming the other would have to read first, which is how two
+  /// surfaces come to disagree about what the mix is.
+  Future<ProjectBusResult> setTimelineBusState({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String busId,
+    required bool muted,
+    required bool solo,
+  });
+
   /// Holds one frame for the clip's whole duration, or releases it.
   ///
   /// The source range is left untouched, so unfreezing restores the original

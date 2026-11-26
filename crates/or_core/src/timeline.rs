@@ -4817,6 +4817,23 @@ pub struct AudioBus {
     /// Where the bus sits in the stereo field, −10 000..=10 000 basis points.
     #[serde(default, skip_serializing_if = "is_zero_i16")]
     pan_basis_points: i16,
+    /// Whether this bus's output reaches the mix.
+    ///
+    /// On the BUS rather than on every track that feeds it, because the group is
+    /// the thing a person wants to silence: pulling three tracks down one at a
+    /// time and putting them back is exactly the work a group exists to save.
+    /// A muted bus keeps its feeds and its settings, so unmuting restores what
+    /// was there rather than what a mute would have to re-synthesise.
+    #[serde(default, skip_serializing_if = "is_false")]
+    muted: bool,
+    /// Whether this bus is the one being auditioned.
+    ///
+    /// Track solo already exists and answers the same question one level up. A
+    /// bus solo is its own flag because a person mixing into groups asks it about
+    /// a group: "just the drums and their room" is not expressible by soloing
+    /// tracks unless they happen to be the only tracks feeding anything.
+    #[serde(default, skip_serializing_if = "is_false")]
+    solo: bool,
 }
 
 impl AudioBus {
@@ -4845,6 +4862,26 @@ impl AudioBus {
         self.pan_basis_points
     }
 
+    pub const fn muted(&self) -> bool {
+        self.muted
+    }
+
+    pub const fn solo(&self) -> bool {
+        self.solo
+    }
+
+    /// The same bus with its mute and solo set as given.
+    ///
+    /// Mute and solo travel together because they are the two halves of one
+    /// question — who is auditioned — and a surface that could set one without
+    /// reading the other would have to read first, which is how two surfaces come
+    /// to disagree about what the mix is.
+    pub fn with_mute_and_solo(mut self, muted: bool, solo: bool) -> Self {
+        self.muted = muted;
+        self.solo = solo;
+        self
+    }
+
     /// Builds a bus from the values a caller states.
     pub fn new(
         id: BusId,
@@ -4859,6 +4896,8 @@ impl AudioBus {
             stages,
             gain_millidecibels,
             pan_basis_points,
+            muted: false,
+            solo: false,
         }
     }
 
@@ -4868,7 +4907,10 @@ impl AudioBus {
     /// which is a valid state — a person may group first and shape after — but it
     /// is also the state a mixer may skip entirely.
     pub fn is_audible(&self) -> bool {
-        !self.stages.is_silent() || self.gain_millidecibels != 0 || self.pan_basis_points != 0
+        !self.muted
+            && (!self.stages.is_silent()
+                || self.gain_millidecibels != 0
+                || self.pan_basis_points != 0)
     }
 
     /// What this bus would do to the sound, in one line.
@@ -4920,6 +4962,12 @@ impl AudioBus {
                 "fader {:+.1} dB",
                 f32::from(self.gain_millidecibels as i16) / 1_000.0
             ));
+        }
+        if self.muted {
+            parts.push("muted".to_owned());
+        }
+        if self.solo {
+            parts.push("solo".to_owned());
         }
         parts.join(" · ")
     }
@@ -7631,6 +7679,64 @@ mod audio_bus_tests {
             fader_only.is_audible(),
             "a bus with only a fader still changes the sound"
         );
+    }
+
+    /// A muted bus is silent whatever its stages say.
+    ///
+    /// Mute is asked of the GROUP because that is the work a group saves: pulling
+    /// three tracks down and back is the thing a person groups them to avoid. The
+    /// bus keeps its stages and its feeds while muted, so unmuting restores what
+    /// was there — which is why this is a flag and not an empty bus.
+    #[test]
+    fn a_muted_bus_is_silent_even_when_it_holds_a_room() {
+        let audible = room();
+        assert!(
+            audible.is_audible(),
+            "the fixture bus must be audible first"
+        );
+        let muted = audible.clone().with_mute_and_solo(true, false);
+        assert!(muted.muted(), "the mute must be the flag it was given");
+        assert!(
+            !muted.is_audible(),
+            "a muted bus must not run, whatever its stages say"
+        );
+        assert!(
+            muted.stages().reverb.is_some(),
+            "the mute must keep the room, or unmuting would not restore it"
+        );
+        let unmuted = muted.clone().with_mute_and_solo(false, false);
+        assert!(unmuted.is_audible(), "unmuting must restore the bus");
+        assert_eq!(
+            unmuted, audible,
+            "muting and unmuting must leave the bus exactly as it was"
+        );
+    }
+
+    /// A bus's mute and solo survive the file, and a project that has neither
+    /// writes neither key.
+    ///
+    /// The two flags are `#[serde(default)]` and skipped at their default, so an
+    /// older build opens a newer file and a project that never muted a group
+    /// carries no extra bytes — the same rule every other optional field here
+    /// follows.
+    #[test]
+    fn a_bus_mute_and_solo_are_written_only_when_they_are_set() {
+        let quiet = room();
+        let silent = quiet.clone().with_mute_and_solo(true, true);
+        assert!(!quiet.summary().contains("muted"), "{}", quiet.summary());
+        assert!(silent.summary().contains("muted"), "{}", silent.summary());
+        assert!(silent.summary().contains("solo"), "{}", silent.summary());
+
+        let written = serde_json::to_string(&silent).expect("a bus serializes");
+        assert!(written.contains("\"muted\":true"), "{written}");
+        assert!(written.contains("\"solo\":true"), "{written}");
+        let back: AudioBus = serde_json::from_str(&written).expect("a bus reads back");
+        assert_eq!(back, silent, "the flags must survive the file");
+
+        // An older file has neither key, and must read as a bus nobody muted.
+        let older = serde_json::to_string(&quiet).expect("a bus serializes");
+        assert!(!older.contains("muted"), "{older}");
+        assert!(!older.contains("solo"), "{older}");
     }
 
     /// A bus's name is bounded and a nameless bus is refused.

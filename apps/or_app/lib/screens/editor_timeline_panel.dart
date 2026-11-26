@@ -56,6 +56,7 @@ class EditorTimelinePanel extends StatefulWidget {
     required this.onSetTrackState,
     required this.onCreateBus,
     this.onSetBusRoom,
+    this.onSetBusState,
     required this.onMoveTrack,
     required this.onLoadMore,
     required this.onLoadMoreMarkers,
@@ -149,6 +150,10 @@ class EditorTimelinePanel extends StatefulWidget {
 
   /// Changes the room on a group tracks already feed.
   final Future<void> Function(ProjectReadModel, String, int, int)? onSetBusRoom;
+
+  /// Silences a group, or auditions it, keeping everything else it holds.
+  final Future<void> Function(ProjectReadModel, String, bool, bool)?
+  onSetBusState;
   final Future<void> Function(ProjectReadModel, ProjectTimelineTrack, int)?
   onMoveTrack;
   final ValueChanged<String>? onLoadMore;
@@ -766,6 +771,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                 onSetState: widget.onSetTrackState,
                 onCreateBus: widget.onCreateBus,
                 onSetBusRoom: widget.onSetBusRoom,
+                onSetBusState: widget.onSetBusState,
                 onMove: widget.onMoveTrack,
                 buses: snapshot.buses,
               ),
@@ -3079,6 +3085,7 @@ class _TimelineTrackHeader extends StatelessWidget {
     required this.onMove,
     required this.buses,
     this.onSetBusRoom,
+    this.onSetBusState,
   });
 
   final ProjectTimelineTrack track;
@@ -3104,6 +3111,10 @@ class _TimelineTrackHeader extends StatelessWidget {
 
   /// Changes the room on a group tracks already feed.
   final Future<void> Function(ProjectReadModel, String, int, int)? onSetBusRoom;
+
+  /// Silences a group, or auditions it, keeping everything else it holds.
+  final Future<void> Function(ProjectReadModel, String, bool, bool)?
+  onSetBusState;
   final Future<void> Function(ProjectReadModel, ProjectTimelineTrack, int)?
   onMove;
 
@@ -3349,6 +3360,7 @@ class _TimelineTrackHeader extends StatelessWidget {
                           buses: buses,
                           onCreateBus: onCreateBus,
                           onSetBusRoom: onSetBusRoom,
+                          onSetBusState: onSetBusState,
                           onSetState: onSetState,
                         ),
                       ),

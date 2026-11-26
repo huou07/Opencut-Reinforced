@@ -330,6 +330,107 @@ impl ProjectHostHandle {
         }
     }
 
+    /// Silences a group, or auditions it, keeping everything else it holds.
+    ///
+    /// A read-modify-write of the whole set through the same command the picker's
+    /// `add` uses, so a panel and the command line cannot disagree about what a
+    /// valid bus set is. Mute and solo are set together because they are the two
+    /// halves of one question — who is heard — and a caller that could set one
+    /// without naming the other would have to read first, which is how two
+    /// surfaces come to disagree about what the mix is.
+    pub fn set_timeline_bus_state(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        bus_id: String,
+        muted: bool,
+        solo: bool,
+    ) -> ProjectBusResult {
+        let (project_id_parsed, instance_parsed) = match (
+            ProjectId::from_str(&project_id),
+            ProjectInstanceId::from_str(&project_instance_id),
+        ) {
+            (Ok(project), Ok(instance)) => (project, instance),
+            _ => {
+                return ProjectBusResult {
+                    succeeded: false,
+                    error_code: "INVALID_PROJECT_ID".to_owned(),
+                    message: "the project id could not be parsed".to_owned(),
+                    bus_id: String::new(),
+                };
+            }
+        };
+        let buses = match self.buses_now(project_id_parsed, instance_parsed) {
+            Ok(buses) => buses,
+            Err(error) => {
+                return ProjectBusResult {
+                    succeeded: false,
+                    error_code: error.code.clone(),
+                    message: error.message.clone(),
+                    bus_id: String::new(),
+                };
+            }
+        };
+        let target = match or_core::BusId::from_str(&bus_id) {
+            Ok(target) => target,
+            Err(_) => {
+                return ProjectBusResult {
+                    succeeded: false,
+                    error_code: "INVALID_BUS_ID".to_owned(),
+                    message: format!("{bus_id} is not a group id"),
+                    bus_id: String::new(),
+                };
+            }
+        };
+        let Some(index) = buses.iter().position(|bus| bus.id() == target) else {
+            return ProjectBusResult {
+                succeeded: false,
+                error_code: "BUS_NOT_FOUND".to_owned(),
+                message: "that group is not in this project".to_owned(),
+                bus_id: String::new(),
+            };
+        };
+        let mut buses = buses;
+        let existing = &buses[index];
+        let updated = or_core::AudioBus::new(
+            existing.id(),
+            existing.name().to_owned(),
+            existing.stages().clone(),
+            existing.gain_millidecibels(),
+            existing.pan_basis_points(),
+        )
+        .with_mute_and_solo(muted, solo);
+        if !updated.is_valid() {
+            return ProjectBusResult {
+                succeeded: false,
+                error_code: "INVALID_BUS_STATE".to_owned(),
+                message: "that group state is not a usable one".to_owned(),
+                bus_id: String::new(),
+            };
+        }
+        buses[index] = updated;
+        // `ProjectRevision::new` is infallible: every u64 is a revision.
+        let revision = or_core::ProjectRevision::new(expected_revision);
+        let envelope = CommandEnvelope::set_timeline_buses(
+            project_id_parsed,
+            instance_parsed,
+            revision,
+            buses,
+        );
+        let outcome = self.dispatch_command(envelope);
+        ProjectBusResult {
+            succeeded: outcome.succeeded,
+            error_code: outcome.error_code,
+            message: outcome.message,
+            bus_id: if outcome.succeeded {
+                bus_id
+            } else {
+                String::new()
+            },
+        }
+    }
+
     /// Changes the room on a group both voices already feed.
     ///
     /// A read-modify-WRITE of the whole set, through the same command the picker's
@@ -1269,13 +1370,17 @@ fn room_updated(
     };
     let mut stages = buses[index].stages().clone();
     stages.reverb = Some(room);
+    // The mute and solo ride along with everything else a room edit does not
+    // name: a person changing the decay of a group they have muted must not
+    // unmute it, and this is the third place that rule has had to be written.
     let updated = or_core::AudioBus::new(
         buses[index].id(),
         buses[index].name().to_owned(),
         stages,
         buses[index].gain_millidecibels(),
         buses[index].pan_basis_points(),
-    );
+    )
+    .with_mute_and_solo(buses[index].muted(), buses[index].solo());
     if !updated.is_valid() {
         return Err((
             "INVALID_ROOM".to_owned(),
@@ -1285,6 +1390,42 @@ fn room_updated(
     let mut buses = buses;
     buses[index] = updated;
     Ok(buses)
+}
+
+#[cfg(test)]
+mod bus_state_tests {
+    use super::room_updated;
+
+    /// A room edit must not move a group's mute or solo.
+    ///
+    /// This is the third place the "name one field, change one field" rule has
+    /// had to be written — a track's fader and a track's send were the first two —
+    /// and the lane exists because the replacement bus is BUILT from named
+    /// accessors, so a field the builder forgets reverts to `AudioBus::new`'s
+    /// default and nothing in the type system notices.
+    #[test]
+    fn editing_a_room_leaves_the_mute_and_solo_alone() {
+        let bus = or_core::AudioBus::new(
+            or_core::BusId::generate(),
+            "Drums".to_owned(),
+            or_core::AudioBusStages::default(),
+            -600,
+            0,
+        )
+        .with_mute_and_solo(true, true);
+        let id = bus.id().to_string();
+        let buses = room_updated(vec![bus], &id, 900, 3_000).expect("the room applies");
+        assert_eq!(buses.len(), 1);
+        assert!(
+            buses[0].muted() && buses[0].solo(),
+            "changing a room must not unmute or un-solo the group"
+        );
+        assert_eq!(buses[0].gain_millidecibels(), -600);
+        assert_eq!(
+            buses[0].stages().reverb.map(|room| room.decay_milliseconds),
+            Some(900)
+        );
+    }
 }
 
 #[cfg(test)]

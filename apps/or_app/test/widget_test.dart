@@ -15440,6 +15440,27 @@ class _FakeProjectGateway implements ProjectGateway {
     );
   }
 
+  /// The last mute/solo pair a surface asked for, so a lane can assert what the
+  /// mixer actually sent rather than what it drew.
+  ({String busId, bool muted, bool solo})? lastBusState;
+
+  @override
+  Future<ProjectBusResult> setTimelineBusState(
+    ProjectSessionHandle handle,
+    ProjectReadModel current, {
+    required String busId,
+    required bool muted,
+    required bool solo,
+  }) async {
+    lastBusState = (busId: busId, muted: muted, solo: solo);
+    return ProjectBusResult(
+      succeeded: true,
+      errorCode: '',
+      message: '',
+      busId: busId,
+    );
+  }
+
   @override
   Future<ProjectBusResult> addTimelineBus(
     ProjectSessionHandle handle,

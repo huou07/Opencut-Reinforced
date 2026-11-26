@@ -1410,6 +1410,7 @@ Future<void> showTrackMixDialog({
   List<ProjectAudioBus> buses = const [],
   Future<ProjectAudioBus?> Function(ProjectReadModel, String)? onCreateBus,
   Future<void> Function(ProjectReadModel, String, int, int)? onSetBusRoom,
+  Future<void> Function(ProjectReadModel, String, bool, bool)? onSetBusState,
   required Future<void> Function(
     ProjectReadModel,
     ProjectTimelineTrack,
@@ -1794,6 +1795,65 @@ Future<void> showTrackMixDialog({
                             () => state = state.copyWith(
                               sendIsPreFader: value,
                               updateSendPreFader: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  // Who is heard. Mute and solo live on the GROUP because that is
+                  // the work grouping saves: pulling three tracks down one at a
+                  // time and putting them back is what a person groups them to
+                  // avoid. Drawn beside the chip that chose the group for the same
+                  // reason the room is — a control a group away from the thing it
+                  // acts on is how a person mutes the wrong one.
+                  if (onSetBusState != null && state.bus != null) ...[
+                    const SizedBox(height: OrSpacing.x2),
+                    Row(
+                      key: const ValueKey('timeline-track-mix-bus-state'),
+                      children: [
+                        FilterChip(
+                          key: const ValueKey('timeline-track-mix-bus-mute'),
+                          label: const Text('Mute group'),
+                          selected:
+                              known
+                                  .where((bus) => bus.id == state.bus)
+                                  .firstOrNull
+                                  ?.muted ??
+                              false,
+                          onSelected: (muted) => unawaited(
+                            onSetBusState(
+                              project,
+                              state.bus!,
+                              muted,
+                              known
+                                      .where((bus) => bus.id == state.bus)
+                                      .firstOrNull
+                                      ?.solo ??
+                                  false,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: OrSpacing.x2),
+                        FilterChip(
+                          key: const ValueKey('timeline-track-mix-bus-solo'),
+                          label: const Text('Solo group'),
+                          selected:
+                              known
+                                  .where((bus) => bus.id == state.bus)
+                                  .firstOrNull
+                                  ?.solo ??
+                              false,
+                          onSelected: (solo) => unawaited(
+                            onSetBusState(
+                              project,
+                              state.bus!,
+                              known
+                                      .where((bus) => bus.id == state.bus)
+                                      .firstOrNull
+                                      ?.muted ??
+                                  false,
+                              solo,
                             ),
                           ),
                         ),

@@ -1749,6 +1749,10 @@ class ProjectAudioBus {
     this.summary = '',
     this.roomDecayMilliseconds = 0,
     this.roomMixHundredths = 0,
+    this.muted = false,
+    this.solo = false,
+    this.gainMillidecibels = 0,
+    this.panBasisPoints = 0,
   });
 
   final String id;
@@ -1762,6 +1766,36 @@ class ProjectAudioBus {
 
   /// The room's mix on the same terms.
   final int roomMixHundredths;
+
+  /// Whether the group's output is silenced.
+  ///
+  /// On the group rather than on every track feeding it, because that is the work
+  /// grouping saves: pulling three tracks down one at a time and putting them back
+  /// is what a person groups them to avoid.
+  final bool muted;
+
+  /// Whether the group is the one being auditioned.
+  final bool solo;
+
+  /// The group's fader, in millidecibels, so a control opens where it is.
+  final int gainMillidecibels;
+
+  /// Where the group sits in the stereo field, in basis points.
+  final int panBasisPoints;
+
+  /// The same group with its mute and solo set as given.
+  ProjectAudioBus withMuteAndSolo({required bool muted, required bool solo}) =>
+      ProjectAudioBus(
+        id: id,
+        name: name,
+        summary: summary,
+        roomDecayMilliseconds: roomDecayMilliseconds,
+        roomMixHundredths: roomMixHundredths,
+        muted: muted,
+        solo: solo,
+        gainMillidecibels: gainMillidecibels,
+        panBasisPoints: panBasisPoints,
+      );
 
   /// Whether the group has a room to edit.
   bool get hasRoom => roomDecayMilliseconds > 0;
@@ -4251,6 +4285,20 @@ abstract interface class ProjectGateway {
     required String busId,
     required int roomDecayMilliseconds,
     required int roomMixHundredths,
+  });
+
+  /// Silences a group, or auditions it, keeping everything else it holds.
+  ///
+  /// The two flags travel together because they are the two halves of one question
+  /// — who is heard — and a caller that could set one without naming the other
+  /// would have to read first, which is how two surfaces come to disagree about
+  /// what the mix is.
+  Future<ProjectBusResult> setTimelineBusState(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String busId,
+    required bool muted,
+    required bool solo,
   });
 
   Future<ProjectActionResult> setTimelineTrackState(

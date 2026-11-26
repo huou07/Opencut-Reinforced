@@ -1,6 +1,6 @@
 # Feature — Visual Settings, Effects, Colour and Audio Controls
 
-Last reviewed: 2026-11-26
+Last reviewed: 2026-11-27
 
 Scope: per-clip visual and audio parameters, the closed effect/transition set, and
 the colour assumptions behind preview and export.
@@ -542,6 +542,43 @@ Naming one of the two never moves the other.
 
 **Not claimed:** a send level in dB, two sends from one track, bus-to-bus routing,
 and a sidechain.
+
+### A group you can mute
+
+A named group can be muted, and it can be auditioned, because the work a mute
+saves is the work grouping saves: pulling three tracks down one at a time and
+putting them back is exactly what a person groups them to avoid.
+
+Both flags live on the GROUP. A muted group contributes nothing to the mix
+whatever its own stages say, and a group that is not soloed is silent while any
+group is — the track-solo rule, one level up, because a person mixing into groups
+asks the question about a group. `muted` wins over `solo`: soloing says what to
+audition, muting says what must not be heard, and a control that let the second
+unsay the first would be a control nobody could predict.
+
+A muted group keeps everything it holds — its room, its fader, its feeds — so
+unmuting restores what was there rather than what a mute would have to
+re-synthesise. Measured through the shipped mixer on the room's own tail after a
+short burst: an unmuted group leaves `0.0000306797`, a muted one measures exactly
+`0.0`, and unmuting reproduces the first reading to within `1e-9`.
+
+The feed of a muted group is DROPPED rather than processed and then zeroed.
+Running a room on a group nobody can hear is work whose only effect is on state
+the next unmuted block would inherit.
+
+Three surfaces write the same two flags, and every one of them keeps what it does
+not name: `or timeline set-bus --muted/--solo` leaves the fader, the pan and the
+room alone, the mixer's two chips beside the group they act on send both flags so
+one cannot clear the other, and changing a group's ROOM never unmutes it. The
+flags are written only when set, so an older build opens the file and a project
+that never muted a group carries nothing extra.
+
+Both flags are stored in the project like any other group setting, so they
+survive a reopen, an undo and a redo — a solo is part of what the file says the
+mix is, not a view state the window happens to hold.
+
+**Not claimed:** a mute that fades rather than cuts, muting a track and its group
+with one gesture, and a solo that names more than one group at a time.
 
 ### Reduce noise
 

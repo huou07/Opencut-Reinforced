@@ -1094,6 +1094,10 @@ impl ProjectHostHandle {
                             .stages()
                             .reverb
                             .map_or(0, |room| room.mix_hundredths),
+                        muted: bus.muted(),
+                        solo: bus.solo(),
+                        gain_millidecibels: bus.gain_millidecibels(),
+                        pan_basis_points: bus.pan_basis_points(),
                     })
                     .collect()
             })

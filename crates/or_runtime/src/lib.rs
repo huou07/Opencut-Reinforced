@@ -1564,11 +1564,31 @@ mod tests {
     use super::*;
     use std::{
         sync::{
-            Barrier,
+            Barrier, Mutex, MutexGuard, PoisonError,
             atomic::{AtomicBool, AtomicUsize},
         },
         thread,
     };
+
+    /// Serialises the lanes that read or charge the PROCESS-GLOBAL budgets.
+    ///
+    /// `RuntimeBudgets::machine()` is one set of counters for the whole process,
+    /// so two lanes that touch it are not independent: one holds a lease while the
+    /// other asserts the machine is empty, and which of them wins is the order the
+    /// test harness happens to schedule. That is a lane defect rather than a
+    /// product one — measured here, `explicit_budgets_are_independent_of_the_machine`
+    /// failed with `left: 268435456` in a full workspace run and passed every time
+    /// on its own.
+    static MACHINE_BUDGET_LOCK: Mutex<()> = Mutex::new(());
+
+    fn lock_machine_budgets() -> MutexGuard<'static, ()> {
+        // A lane that panicked while holding this has already failed; taking the
+        // lock back from the poison keeps the rest of the suite reporting instead
+        // of every later lane failing on a poisoned lock.
+        MACHINE_BUDGET_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
 
     fn time(numerator: i64, denominator: u32) -> RationalTime {
         RationalTime::new(numerator, denominator).unwrap()
@@ -1813,6 +1833,7 @@ mod tests {
     /// that a lease taken through one handle is visible through the other.
     #[test]
     fn the_machine_budgets_are_one_allowance_not_many() {
+        let _machine = lock_machine_budgets();
         let first = RuntimeBudgets::machine();
         let second = RuntimeBudgets::machine();
         let lease = first
@@ -1843,6 +1864,9 @@ mod tests {
     /// A lane that wants isolation still gets it, which is why `new` stayed.
     #[test]
     fn explicit_budgets_are_independent_of_the_machine() {
+        // The machine counters are process-global, so this lane has to own them
+        // while it asserts they were not charged.
+        let _machine = lock_machine_budgets();
         let limits = BudgetLimits::new(2, 1_024).expect("valid limits");
         let mine = RuntimeBudgets::new(limits, limits, limits);
         let _held = mine.decode().try_acquire(1_024).expect("within the limit");

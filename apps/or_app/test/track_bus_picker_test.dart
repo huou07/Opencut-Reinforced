@@ -510,4 +510,103 @@ void main() {
       );
     });
   });
+
+  group('muting and auditioning the group', () {
+    /// Opens the mixer and presses one of the two group switches.
+    ///
+    /// Mute and solo live on the GROUP because that is the work grouping saves:
+    /// pulling three tracks down one at a time and putting them back is what a
+    /// person groups them to avoid. The assertion is on the pair the dialog HANDS
+    /// BACK, because a switch that only changes colour is this project's
+    /// recurring defect.
+    Future<({String bus, bool muted, bool solo})?> pressGroupSwitch(
+      WidgetTester tester,
+      ProjectTimelineTrack track, {
+      required Key control,
+    }) async {
+      ({String bus, bool muted, bool solo})? sent;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () => showTrackMixDialog(
+                  context: context,
+                  project: _project,
+                  track: track,
+                  label: 'Dialogue',
+                  buses: _buses,
+                  onSetState: (_, _, _) async {},
+                  onSetBusState: (_, busId, muted, solo) async {
+                    sent = (bus: busId, muted: muted, solo: solo);
+                  },
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      final target = find.byKey(control);
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+      return sent;
+    }
+
+    testWidgets('muting a group sends both flags, and only mute changed', (
+      tester,
+    ) async {
+      final sent = await pressGroupSwitch(
+        tester,
+        _track(bus: 'bus-1'),
+        control: const ValueKey('timeline-track-mix-bus-mute'),
+      );
+      expect(sent, isNotNull, reason: 'the mute switch must send something');
+      expect(sent!.bus, 'bus-1');
+      expect(sent!.muted, isTrue, reason: 'pressing Mute must mute');
+      expect(
+        sent!.solo,
+        isFalse,
+        reason:
+            'a surface that sent one flag without the other would clear the '
+            'other one on the way past',
+      );
+    });
+
+    testWidgets('a group with no mute control where a track has no group', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () => showTrackMixDialog(
+                  context: context,
+                  project: _project,
+                  track: _track(),
+                  label: 'Dialogue',
+                  buses: _buses,
+                  onSetState: (_, _, _) async {},
+                  onSetBusState: (_, _, _, _) async {},
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('timeline-track-mix-bus-state')),
+        findsNothing,
+        reason: 'a track in no group has no group to mute',
+      );
+    });
+  });
 }

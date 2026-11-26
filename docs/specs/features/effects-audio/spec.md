@@ -691,6 +691,24 @@ CLI without a second code path.
   The view MUST carry the room's numbers, not only a sentence, so the editor opens at the
   group's own values instead of resetting them on the first write, and a bus with NO room
   MUST offer no room control at all rather than one that would create a room unasked.
+- **R3x-quinquies** A bus MUST be able to be muted and auditioned, because the
+  work grouping saves is exactly the work a mute saves: pulling three tracks down
+  one at a time and putting them back is what a person groups them to avoid. Both
+  flags live on the BUS and not on the tracks it carries. A muted bus MUST NOT
+  contribute to the mix whatever its stages say, and it MUST keep its stages and
+  its feeds, so unmuting restores what was there rather than what a mute would
+  have to re-synthesise — the same reason a track's mute keeps its clips. When any
+  bus is soloed, a bus that is not soloed MUST be silent, and `muted` MUST win over
+  `solo`; the rule mirrors track solo one level up, because a person mixing into
+  groups asks the question about a group. The two flags MUST be written only when
+  set, so an older build opens the file and a project that never muted a group
+  carries no extra bytes. An update that names one field MUST keep the rest: a
+  mute MUST NOT move a fader, a room, or a name, and changing a room MUST NOT
+  unmute the group — the third place that rule has had to be written. The two
+  flags MUST be settable and visible from the editor beside the group they act on,
+  and the view MUST carry them as flags rather than as a word inside a summary a
+  surface would have to parse back out. The contract is testable: see AC47.
+
 - **R4a** The transition set is closed, typed and reachable: `CrossDissolve`,
   `FadeThroughBlack`, `FadeThroughWhite`, `Wipe`, `WipeDiagonal`, `IrisCircle`,
   `BarnDoor`, `WipeRadial`, `PushLeft`, `Glitch`, `WhipPan`, `LightLeak`,
@@ -1393,6 +1411,27 @@ CLI without a second code path.
   carrying the line (**proven red**: the marker removed finds 0 widgets, the
   tooltip reverted answers `Actual: 'Bought Teal — exposure'`).
 
+- **AC47** A bus MUST silence the whole group it gathers, and the two flags MUST
+  be settable without disturbing anything else. Verified in four places: the state
+  (`crates/or_core/src/timeline.rs::{a_muted_bus_is_silent_even_when_it_holds_a_room,
+  a_bus_mute_and_solo_are_written_only_when_they_are_set}`), the MIXER
+  (`crates/or_app_bridge/src/preview.rs::a_muted_bus_contributes_nothing_and_unmuting_restores_it`
+  drives the shipped `BusMixer` and measures the room's own tail: an unmuted bus
+  leaves a tail, a muted one measures exactly zero, and unmuting reproduces the
+  first measurement to within 1e-9), the verb
+  (`crates/or_cli/tests/commands.rs::a_bus_can_be_muted_and_soloed_without_losing_its_room`
+  asserts a mute keeps the fader and the room, that solo does not clear the mute,
+  that re-setting the same value is not an edit, and that an unknown bus is
+  refused), and the panel
+  (`apps/or_app/test/track_bus_picker_test.dart::{muting a group sends both flags,
+  and only mute changed, a group with no mute control where a track has no group}`).
+  A room edit MUST NOT move the flags:
+  `crates/or_app_bridge/src/api/timeline.rs::editing_a_room_leaves_the_mute_and_solo_alone`.
+  **Proven red**: dropping the mixer's mute branch reports
+  `a muted bus must contribute nothing, measured 0.00003067973855834146 against
+  0.00003067973855834146` — the tail is still there, because a field the mixer
+  never reads is a setting no person has.
+
 - **AC39** A pre-fader send MUST NOT follow the track's fader, and a post-fader
   send MUST. Verified by measuring the same feed twice with the only change being
   where the tap is taken: `crates/or_app_bridge/src/preview.rs::a_pre_fader_send_does_not_follow_the_track_fader`
@@ -1528,6 +1567,7 @@ CLI without a second code path.
 | R3ak | `crates/or_core/src/transition_preset.rs::tests::{a_preset_remembers_which_cut_it_was_captured_from, a_preset_file_without_a_side_reads_as_the_incoming_cut}` (both directions, because a field that always answered `Entering` would pass a one-sided check; and the old file that has no side reads as the incoming cut), `crates/or_app_bridge/src/api/effect_library.rs::tests::{the_cut_a_preset_was_captured_from_survives_into_the_view, a_saved_transition_is_listed_with_a_line_a_menu_can_show}` (the view a picker applies from carries the side, and the line names it), `crates/or_cli/tests/semantic_cli.rs::a_transition_preset_is_saved_from_a_cut_and_comes_back_exact` (**proven red**: `save` storing `TransitionSide::Entering` whatever `--which` said, `left: String("in") right: "out"`), `apps/or_app/test/widget_test.dart::a preset saved from the outgoing cut lands on the outgoing cut` (**proven red**: the inspector applying every preset to the incoming cut, `Expected: fadeThroughBlack Actual: none`) | unit, cli, widget |
 | AC36 | `crates/or_app_bridge/src/api/project_preview.rs::clip_transition_preview_tests::the_join_is_drawn_over_the_clips_own_picture` (**proven red**: the cheater drew the swatch at the clip's shape, so the PNG comparison failed and the media refusal lane reported `a clip with no picture cannot be previewed`), `::a_vertical_clip_is_fitted_inside_the_box_rather_than_stretched`, `::a_clip_with_no_readable_media_is_refused` (`MEDIA_UNREADABLE`, empty png), `::an_unknown_join_is_refused` (`TRANSITION_NOT_FOUND`); `crates/or_render/tests/transition_preview_footage.rs` (seven lanes: the join runs over the pixels it was given, a wrong-size picture and a past-the-end progress are refused, NV12 converts through the documented limited-range coefficients on a FOUR-POINT curve 16→0 / 40→28 / 126→128 / 235→255 which rejects a full-range mapping — **proven red** by dropping the `- 16.0`, `luma 16 converted to [19, 19, 19, 255]` — a short NV12 buffer is refused, resampling AVERAGES — **proven red** by sampling one corner, `a one-pixel checkerboard averaged to 0, which is a sample rather than an average` — and a wrong-size buffer is refused); `apps/or_app/test/transition_preview_test.dart::{a drag on the scrubber holds the frame it lands on, a held frame does not move when the pass would have ticked, a paused preview offers no scrubber to drag}` (**proven red** by deleting `_controller.stop()`, which let a tick recompute the step: `Expected: '100% through the join, held' / Actual: '33% through the join, held'`); `apps/or_app/test/widget_test.dart::{the join is drawn over the clip the picker is standing on (**proven red**: `Expected: non-empty / Actual: []`), a saved transition can be looked at without being chosen (**proven red**: the tile drawn from the form's kind instead of the preset's, `the saved kind must be the one being drawn`)}` | unit, widget |
 | AC39 | `crates/or_app_bridge/src/preview.rs::a_pre_fader_send_does_not_follow_the_track_fader` (**proven red**: the tap moved after the fader, and the pre-fader branch made a split — the second only after the lane was strengthened with the half-send pair), `crates/or_core/src/timeline.rs::{a_send_remembers_where_it_was_taken_from, a_pre_fader_send_without_a_bus_is_refused}`, `crates/or_cli/tests/semantic_cli.rs::a_track_remembers_where_its_send_is_taken_from` (**proven red**: `unwrap_or(false)` reset the tap on every write; the tap forced on; the bus guard dropped), `apps/or_app/test/track_bus_picker_test.dart::{the send says where it is taken from, and writing it tells the engine so, a track outside every group is not offered a tap}` (**proven red**: the write flag dropped, the tap also writing the level, and the block drawn with no bus) | unit, cli, widget |
+| AC47 | `crates/or_core/src/timeline.rs::{a_muted_bus_is_silent_even_when_it_holds_a_room, a_bus_mute_and_solo_are_written_only_when_they_are_set}`, `crates/or_app_bridge/src/preview.rs::a_muted_bus_contributes_nothing_and_unmuting_restores_it` (**proven red**: the mute branch removed leaves the room's tail at 0.00003067973855834146), `crates/or_app_bridge/src/api/timeline.rs::editing_a_room_leaves_the_mute_and_solo_alone`, `crates/or_cli/tests/commands.rs::a_bus_can_be_muted_and_soloed_without_losing_its_room`, `apps/or_app/test/track_bus_picker_test.dart::{muting a group sends both flags, and only mute changed, a group with no mute control where a track has no group}` | unit, cli, widget |
 | AC37 | `crates/or_core/src/transition_preset.rs::tests::{a_preset_remembers_which_cut_it_was_captured_from, a_preset_file_without_a_side_reads_as_the_incoming_cut}`, `crates/or_app_bridge/src/api/effect_library.rs::tests::the_cut_a_preset_was_captured_from_survives_into_the_view`, `crates/or_cli/tests/semantic_cli.rs::a_transition_preset_is_saved_from_a_cut_and_comes_back_exact` (both edges through one clip; **proven red** on the side being dropped at save), `apps/or_app/test/widget_test.dart::a preset saved from the outgoing cut lands on the outgoing cut` (**proven red**: `Expected: fadeThroughBlack / Actual: none`) | unit, cli, widget |
 | AC38 | `crates/or_core/src/application/tests/linking.rs::linking_a_clip_that_is_already_in_a_group_does_not_strand_its_old_partner` (**proven red**: the abandoned member kept the old group id and the file would not decode), `apps/or_app/test/widget_test.dart::{a group draws a bracket around the clips it holds, an unlinked clip draws no bracket, a group with one member loaded draws no bracket}` (**proven red** twice: the walk skipping every named group draws no join; removing the `members.length < 2` guard draws a bracket around a single loaded clip) | unit, widget |
 

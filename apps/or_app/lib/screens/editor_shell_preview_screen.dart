@@ -93,6 +93,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onSetTimelineTrackState,
     this.onCreateTimelineBus,
     this.onSetTimelineBusRoom,
+    this.onSetTimelineBusState,
     this.onMoveTimelineTrack,
     this.onLoadMoreTimelineClips,
     this.onLoadMoreTimelineMarkers,
@@ -241,6 +242,10 @@ class EditorShellPreviewScreen extends StatefulWidget {
   /// Changes the room on a group tracks already feed.
   final Future<void> Function(ProjectReadModel, String, int, int)?
   onSetTimelineBusRoom;
+
+  /// Silences a group, or auditions it, keeping everything else it holds.
+  final Future<void> Function(ProjectReadModel, String, bool, bool)?
+  onSetTimelineBusState;
   final Future<void> Function(ProjectReadModel, ProjectTimelineTrack, int)?
   onMoveTimelineTrack;
   final ValueChanged<String>? onLoadMoreTimelineClips;
@@ -1856,6 +1861,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onSetTrackState: widget.onSetTimelineTrackState,
             onCreateBus: widget.onCreateTimelineBus,
             onSetBusRoom: widget.onSetTimelineBusRoom,
+            onSetBusState: widget.onSetTimelineBusState,
             onMoveTrack: widget.onMoveTimelineTrack,
             onLoadMore: widget.onLoadMoreTimelineClips,
             onLoadMoreMarkers: widget.onLoadMoreTimelineMarkers,
@@ -1975,6 +1981,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onSetTrackState: widget.onSetTimelineTrackState,
             onCreateBus: widget.onCreateTimelineBus,
             onSetBusRoom: widget.onSetTimelineBusRoom,
+            onSetBusState: widget.onSetTimelineBusState,
             onMoveTrack: widget.onMoveTimelineTrack,
             onLoadMore: widget.onLoadMoreTimelineClips,
             onLoadMoreMarkers: widget.onLoadMoreTimelineMarkers,

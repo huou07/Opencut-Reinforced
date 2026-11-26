@@ -4085,10 +4085,26 @@ mod desktop {
         /// its tracks sent, so running it any earlier would process a fraction of
         /// the block.
         fn finish_block(&mut self, output: &mut [f32]) {
+            // A bus that is muted, or that is silent while another bus is
+            // auditioned, contributes nothing to the mix. Its feed is DROPPED
+            // rather than processed and then zeroed: running a room on a group
+            // nobody can hear is work whose only effect is on state the next
+            // unmuted block would inherit.
+            //
+            // The audition rule mirrors track solo one level up: when any bus is
+            // soloed, a bus that is not soloed is silent, while `muted` always
+            // wins. Both are answered here rather than at each call site, because
+            // a mixer that asked once and a meter that asked differently would
+            // report a group the mix does not contain.
+            let any_solo = self.buses.iter().any(|bus| bus.solo());
             for bus in &self.buses {
                 let Some(buffer) = self.scratch.get_mut(&bus.id()) else {
                     continue;
                 };
+                if bus.muted() || (any_solo && !bus.solo()) {
+                    buffer.fill(0.0);
+                    continue;
+                }
                 if buffer.is_empty() || buffer.iter().all(|sample| *sample == 0.0) {
                     continue;
                 }
@@ -8619,6 +8635,110 @@ mod desktop {
                 ratio > 3.0,
                 "the room must hear the SUM of both feeds (about 4x the energy), not \
                  two rooms (about 2x): {two} against {one}, ratio {ratio}"
+            );
+        }
+
+        /// A muted bus is silent in the mix, and unmuting restores it exactly.
+        ///
+        /// Mute lives on the bus because that is the work a group saves. This lane
+        /// drives the SHIPPED `BusMixer` rather than the state type, because the
+        /// flag being set says nothing about whether the mixer reads it: the first
+        /// version of the field existed and `finish_block` folded every bus in
+        /// regardless.
+        #[test]
+        fn a_muted_bus_contributes_nothing_and_unmuting_restores_it() {
+            let frames = (AUDIO_SAMPLE_RATE / 2) as usize;
+            let bus_id = or_core::BusId::generate();
+            let room = or_core::ReverbSettings {
+                decay_milliseconds: 900,
+                mix_hundredths: 3_000,
+                size_hundredths: 5_000,
+                damping_hundredths: 4_000,
+            };
+            let build_bus = |muted: bool, solo: bool| {
+                or_core::AudioBus::new(
+                    bus_id,
+                    "room".to_owned(),
+                    or_core::AudioBusStages {
+                        reverb: Some(room),
+                        ..or_core::AudioBusStages::default()
+                    },
+                    0,
+                    0,
+                )
+                .with_mute_and_solo(muted, solo)
+            };
+            let clip = AudioClip {
+                id: "a".to_owned(),
+                source: MediaSourceRef::local_file("file:///tmp/a.wav").unwrap(),
+                timeline_start: RationalTime::ZERO,
+                source_start: RationalTime::ZERO,
+                duration: audio_time_for_frames(frames as u64).unwrap(),
+                playback_rate: RationalRate::new(1, 1).unwrap(),
+                settings: AudioSettings::DEFAULT,
+                track_gain_millidecibels: 0,
+                track_pan_basis_points: 0,
+                track_id: or_core::TrackId::generate(),
+                bus: Some(bus_id),
+                bus_send_basis_points: 10_000,
+                bus_send_is_pre_fader: false,
+            };
+            let mut samples = vec![0.0_f32; frames * 2];
+            for frame in 0..(AUDIO_SAMPLE_RATE as usize / 20) {
+                let value = if frame % 2 == 0 { 0.4 } else { -0.4 };
+                samples[frame * 2] = value;
+                samples[frame * 2 + 1] = value;
+            }
+            let cached = CachedAudioClip {
+                chunks: vec![CachedAudioChunk {
+                    timestamp: RationalTime::ZERO,
+                    end: audio_time_for_frames(frames as u64).unwrap(),
+                    samples,
+                }],
+            };
+            // The tail is the room's decay after a burst that ended long before
+            // the block did, so it is the bus's contribution and nothing else.
+            let tail_energy = |output: &[f32]| -> f64 {
+                output[output.len() - (output.len() / 10)..]
+                    .iter()
+                    .map(|sample| f64::from(*sample) * f64::from(*sample))
+                    .sum()
+            };
+            let run = |buses: Vec<or_core::AudioBus>| -> f64 {
+                let mut output = vec![0.0_f32; frames * 2];
+                let mut levels = std::collections::HashMap::new();
+                let mut mixer = BusMixer::new(buses);
+                mix_audio_window_cached_bussed(
+                    &mut output,
+                    std::slice::from_ref(&clip),
+                    std::slice::from_ref(&cached),
+                    RationalTime::ZERO,
+                    &mut levels,
+                    &mut mixer,
+                )
+                .unwrap();
+                tail_energy(&output)
+            };
+
+            let open = run(vec![build_bus(false, false)]);
+            assert!(open > 0.0, "an unmuted bus must leave its room audible");
+            let muted = run(vec![build_bus(true, false)]);
+            assert!(
+                muted == 0.0,
+                "a muted bus must contribute nothing, measured {muted} against {open}"
+            );
+            let restored = run(vec![build_bus(false, false)]);
+            assert!(
+                (restored - open).abs() < 1e-9,
+                "unmuting must restore the bus exactly: {restored} against {open}"
+            );
+
+            // A soloed bus silences the others; with only one bus, solo must still
+            // let it through, or "solo this group" would mute everything.
+            let soloed = run(vec![build_bus(false, true)]);
+            assert!(
+                (soloed - open).abs() < 1e-9,
+                "a soloed bus must be heard: {soloed} against {open}"
             );
         }
 
