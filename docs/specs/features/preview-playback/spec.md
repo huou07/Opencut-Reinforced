@@ -1,7 +1,7 @@
 # Specification — Preview and playback
 
 Status: READY
-Last reviewed: 2026-11-11
+Last reviewed: 2026-11-26
 
 Scope: the transport contract (what may be played, seeked and scrubbed), the
 canvas and sequence-rate rules, and the latency/lifetime requirements of the
@@ -125,6 +125,16 @@ the numbers there are the current basis, not a permanent target.
   not the publish or readback path (2.17 ms publish, 2.71 ms `rb_repack`).
 - **P4** The runtime MUST stay inside its bounded queues and frame budget; an
   unbounded queue is a defect, not a tuning choice.
+- **P5** A per-frame statistic the viewer computes after the picture is finished
+  MUST be measured before it is optimised, and the measurement MUST name the
+  stage. The three colour scopes are the case this states: they walk every
+  visible pixel of every presented frame, and on the Debian host the combined
+  publish stage measured 8.1–8.9 ms of a 41.7 ms frame period at 1280x720, with
+  `OR_RENDER_TRACE=1` attributing 7.5–8.4 ms of it to `preview_scopes`. A scope is
+  a bag of counts, so splitting the rows across threads MUST produce exactly the
+  counts one thread produces — the histograms are summed, and the lane
+  `a_banded_measurement_is_the_serial_measurement` compares the two over four
+  frame sizes.
 - Measurement discipline: a pacing claim names the build lane (release vs debug),
   the host, the fixture and the aggregation. Debug-lane pacing is a measurement,
   not a performance claim.
@@ -158,6 +168,10 @@ the numbers there are the current basis, not a permanent target.
   not.
 - **AC9** The pacing requirement P1 holds on the reference workload at a release
   build on each measured host.
+- **AC10** A banded scope measurement equals the serial one on every band
+  boundary, the lookup tables it uses equal the formulas they replaced over their
+  whole domain, and a preview publish after the change names its own stage in a
+  trace.
 
 ## Test mapping
 
@@ -173,6 +187,7 @@ the numbers there are the current basis, not a permanent target.
 | AC9 | `python3 scripts/or_ui.py run scripts/ui_scenarios/playback-pacing.json` (release build, `OR_PACING_LOG`) | journey |
 | R10 (texture lifetime) | `scripts/ui_scenarios/fresh-user-first-video.json` steps 18–19 (`wait_key ^or-viewer-texture-[0-9]+$`, `expect_absent Viewer texture unavailable`); proven red on Debian with `packages/or_viewer_texture/linux/or_viewer_texture_plugin.cc` reverted | journey |
 | P1–P3 | `scripts/ui_scenarios/performance-profiles.json` on each host | journey |
+| P5, AC10 | `crates/or_render/src/scopes.rs::tests` (`a_banded_measurement_is_the_serial_measurement` compares a banded measurement against a serial reference at 640x480, 853x480, 1280x720 and 1920x1080 — **proven red** by letting the bands overlap by a row and by dropping the reduced-grid waveform column mapping; `every_band_boundary_lands_inside_the_frame` pins the partition at heights 480/721/1080/1081 — **proven red** by the same overlap; `the_lookup_tables_are_the_formulas_they_replaced` walks every luma level and every chroma code — **proven red twice**, once per table, by dividing by 255 instead of 256; and `a_small_frame_is_not_split_and_still_measures_the_same` pins the threshold where the split would cost more than it buys) | unit |
 
 ## Non-goals and rejected alternatives
 

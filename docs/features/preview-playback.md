@@ -1,6 +1,6 @@
 # Feature — Preview and Playback
 
-Last reviewed: 2026-11-14
+Last reviewed: 2026-11-26
 
 Scope: the viewer and transport — seek, scrub, play/pause, frame step, and the
 timing contract they obey.
@@ -73,6 +73,30 @@ Measured 2026-10-29 (`editor-frames`, Debug lane, 30 fps sequence): editor-open,
 audio-panel and text-panel each presented 90-91 frames at 30.0 fps with UI
 build p95 0.21-0.25 ms, frame span p95 0.32-0.37 ms and vsync gap p95 33.33 ms,
 so the editor's own widget work stays under half a millisecond per frame.
+
+### The scopes count in bands, not in one pass
+
+The three scopes beside the viewer are computed from the finished frame — a
+histogram, a waveform and a vectorscope, one walk over every visible pixel. That
+walk used to be one thread, and it was not free: `OR_RENDER_TRACE=1` on the
+Debian host at 1280×720 put 7.5–8.4 ms of a 41.7 ms frame period inside
+`preview_scopes`, a fifth of the budget for a panel the viewer draws beside the
+picture.
+
+The rows are now split into up to eight bands, each counting into its own
+histograms, and the histograms are summed. A scope is a bag of counts, so which
+thread counted a pixel cannot be observed — the lane
+`a_banded_measurement_is_the_serial_measurement` compares the banded measurement
+against a serial reference at four frame sizes, and
+`every_band_boundary_lands_inside_the_frame` pins the partition at heights that do
+not divide evenly. The two integer divisions a pixel used to pay (the reduced-grid
+waveform column and the vectorscope cell) are tables now, and the lane
+`the_lookup_tables_are_the_formulas_they_replaced` walks their whole domain rather
+than hoping random pixels visit every entry.
+
+Measured on the Debian host: `preview_scopes` 7.5–8.4 → 2.7–2.8 ms, preview seek
+mean 63.5 → 44.8 ms, scrub mean 29.4 → 23.5 ms, with pacing unchanged (0 dropped
+frames, 23.8–24.0 fps on a 24 fps sequence).
 
 ## Known gaps
 

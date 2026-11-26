@@ -1454,6 +1454,7 @@ mod desktop {
                     // not a reason to refuse it: a frame whose pixels could not be
                     // measured still presents, with the panel's previous reading
                     // cleared.
+                    let trace_scopes = or_render::trace::start();
                     let measured = or_render::scopes::measure(
                         presentation.width,
                         presentation.height,
@@ -1461,6 +1462,7 @@ mod desktop {
                     )
                     .ok()
                     .map(|scopes| crate::api::views::PreviewScopesView::from_scopes(&scopes));
+                    or_render::trace::record_at("preview_scopes", trace_scopes);
                     let published = viewer_texture::publish_rgba_frame(
                         external_generation,
                         presentation.width,
