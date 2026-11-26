@@ -58,8 +58,10 @@ deadlocking.
   one speed, so a speed change closes the mixer and the next prepared tick
   reopens it at the new rate — never a silent preview, and never a mixer whose
   grains were computed for a different analysis hop. The audio clock MUST carry
-  the speed: it counts DEVICE frames, and at a speed other than 1× a second of
-  device time is `speed` seconds of timeline, so a clock that converted as if
+  the speed: it counts PROGRAMME frames regardless of the card's rate (a 44.1 kHz
+  device is served through a resampler placed DOWNSTREAM of the count), and at a
+  speed other than 1× a second of counted time is `speed` seconds of timeline, so
+  a clock that converted as if
   the speed were one would drive the playhead at 1× while the sound ran at the
   chosen rate. The stretcher holds back the last grain plus its search reach,
   because a grain with nothing after it cannot be aligned, so a producer that

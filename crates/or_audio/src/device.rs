@@ -464,10 +464,14 @@ impl From<AudioBufferError> for AudioDeviceOutputError {
 
 #[cfg(test)]
 mod tests {
-    use super::{CallbackState, MAX_CALLBACK_FRAMES, is_recoverable_stream_error, write_channels};
+    use super::{
+        CallbackState, MAX_CALLBACK_FRAMES, is_recoverable_stream_error, render_block,
+        write_channels,
+    };
     use crate::{AudioBuffer, AudioClockMessage};
     use cpal::{ErrorKind, Sample};
     use or_core::{ProjectDocument, RationalTime};
+    use or_runtime::CancellationToken;
     use or_runtime::RenderSnapshot;
     use std::alloc::{GlobalAlloc, Layout, System};
     use std::num::{NonZeroU32, NonZeroUsize};
@@ -611,6 +615,60 @@ mod tests {
                     "push of {block} frames at {device_rate} Hz allocated"
                 );
             }
+        }
+    }
+
+    /// The clock counts PROGRAMME frames, whatever rate the card runs at.
+    ///
+    /// A 44.1 kHz device is served through `LinearResampler`, which sits
+    /// downstream of the count, so the number `render_block` reports is the
+    /// programme frames it pulled from the buffer — not the card's frames. The
+    /// name `device_frames` says otherwise, and the unit was worth pinning: a
+    /// conversion that divided by the CARD's rate would put the playhead 8 %
+    /// fast on every 44.1 kHz machine while sounding perfect.
+    #[test]
+    fn a_resampled_device_still_counts_programme_frames() {
+        const PROJECT_RATE: u32 = 48_000;
+        for device_rate in [PROJECT_RATE, 44_100] {
+            let buffer = AudioBuffer::new(
+                NonZeroUsize::new(48_000).unwrap(),
+                NonZeroUsize::new(2).unwrap(),
+            )
+            .unwrap();
+            let project = ProjectDocument::new("clock units");
+            let (mut producer, mut consumer) = buffer.split(AudioClockMessage::new(
+                NonZeroU32::new(PROJECT_RATE).unwrap(),
+                RenderSnapshot::at_time(&project, RationalTime::ZERO).unwrap(),
+            ));
+            // Half a second of programme, then read it out through the real
+            // callback path at the card's own block size.
+            let silence = vec![0.5_f32; PROJECT_RATE as usize / 2 * 2];
+            producer
+                .try_push(&silence, &CancellationToken::new())
+                .expect("the ring has room for half a second");
+            let mut state = CallbackState::new(device_rate);
+            let mut output = vec![0.0_f32; 256 * 2];
+            let mut total = 0_u64;
+            for _ in 0..20 {
+                total = render_block(
+                    &mut consumer,
+                    &mut state,
+                    2,
+                    &mut output,
+                    &CancellationToken::new(),
+                )
+                .expect("a stereo callback");
+            }
+            assert_eq!(
+                total, consumer.clock.device_frames,
+                "the reported total must be the clock's own count at {device_rate} Hz"
+            );
+            let seconds = total as f64 / f64::from(PROJECT_RATE);
+            assert!(
+                (seconds - (20 * 256) as f64 / f64::from(device_rate)).abs() < 0.01,
+                "at {device_rate} Hz the count of {total} programme frames must be about the \
+                 card's elapsed time, not {seconds:.3} s of card frames"
+            );
         }
     }
 

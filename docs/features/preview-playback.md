@@ -151,9 +151,11 @@ and only the duration changes. Four numbers carry the design:
 | search reach | 5.3 ms | keeps 100 Hz and above to within 0.1 %; below that the aligner locks onto a harmonic (80 Hz measures 86.5 Hz) |
 | passthrough at 1× | byte-for-byte copy | the unmodified path is what every other lane measures |
 
-The clock had to learn the same fact. `AudioClockMessage` counts DEVICE frames,
-and at a speed other than 1× a second of device time carries `speed` seconds of
-timeline; measured on this host's device, 48 129 device frames at 2× reported
+The clock had to learn the same fact. `AudioClockMessage` counts PROGRAMME
+frames — a 44.1 kHz card is served through a resampler placed downstream of the
+count, so a second of card time still counts 48 000 — and at a speed other than 1×
+a second of counted time carries `speed` seconds of timeline; measured on this
+host's device, 48 129 counted frames at 2× reported
 2.0054 s of timeline. A clock that converted as if the speed were one would drive
 the playhead at 1× while the sound ran at 2×, and the picture would fall a second
 behind per second.

@@ -388,12 +388,19 @@ impl AudioClockMessage {
         self
     }
 
-    /// Converts the device position to exact timeline seconds.
+    /// Converts the counted frames to exact timeline seconds.
     ///
-    /// One device frame is one sample period of PROGRAMME, scaled by the stretch
-    /// speed: at 2x the mixer emits two seconds of programme per second of
-    /// device frames, so the playhead has to move twice as fast through the
-    /// timeline for the sound it is hearing to stay under it.
+    /// `device_frames` counts PROGRAMME frames, not the sound card's: the buffer
+    /// holds 48 kHz stereo programme, and `AudioConsumer::render_into` advances
+    /// the count by the frames it handed the caller from that buffer. A device
+    /// running at 44.1 kHz is served through `LinearResampler`, which sits
+    /// DOWNSTREAM of the count, so a second of card time still counts 48 000.
+    /// The field keeps its historical name; its unit is programme frames.
+    ///
+    /// The stretch speed then scales the conversion: at 2x the mixer emits two
+    /// seconds of programme per second of counted frames, so the playhead has to
+    /// move twice as fast through the timeline for the sound it is hearing to
+    /// stay under it.
     pub fn timeline_time(self) -> Result<RationalTime, AudioClockError> {
         let frames =
             i64::try_from(self.device_frames).map_err(|_| AudioClockError::FrameCountOverflow)?;
