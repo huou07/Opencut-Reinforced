@@ -179,6 +179,13 @@ the numbers there are the current basis, not a permanent target.
   whole domain, and a preview publish after the change names its own stage in a
   trace.
 
+- **AC11** A banded measurement MUST be sized for the machine by measurement, not
+  by a round number, and the lane that pins the size MUST name the shipped
+  constant rather than repeat its literal: a cap of eight left more than half a
+  20-core host's cores idle for the scope walk (a median 2.28/2.19 ms at 1280x720
+  against 1.77/1.90 at sixteen), and the blur passes it shares a host with had
+  already been corrected for the same reason.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -193,6 +200,7 @@ the numbers there are the current basis, not a permanent target.
 | AC9 | `python3 scripts/or_ui.py run scripts/ui_scenarios/playback-pacing.json` (release build, `OR_PACING_LOG`) | journey |
 | R10 (texture lifetime) | `scripts/ui_scenarios/fresh-user-first-video.json` steps 18–19 (`wait_key ^or-viewer-texture-[0-9]+$`, `expect_absent Viewer texture unavailable`); proven red on Debian with `packages/or_viewer_texture/linux/or_viewer_texture_plugin.cc` reverted | journey |
 | P1–P3 | `scripts/ui_scenarios/performance-profiles.json` on each host | journey |
+| AC11 | `crates/or_render/src/scopes.rs::a_large_frame_is_banded_to_the_shipped_cap` (asserts the shipped `MAX_SCOPE_WORKERS` AND that the band count follows it — red if either moves alone) | unit |
 | P5, AC10 | `crates/or_render/src/scopes.rs::tests` (`a_banded_measurement_is_the_serial_measurement` compares a banded measurement against a serial reference at 640x480, 853x480, 1280x720 and 1920x1080 — **proven red** by letting the bands overlap by a row and by dropping the reduced-grid waveform column mapping; `every_band_boundary_lands_inside_the_frame` pins the partition at heights 480/721/1080/1081 — **proven red** by the same overlap; `the_lookup_tables_are_the_formulas_they_replaced` walks every luma level and every chroma code — **proven red twice**, once per table, by dividing by 255 instead of 256; and `a_small_frame_is_not_split_and_still_measures_the_same` pins the threshold where the split would cost more than it buys) | unit |
 
 ## Non-goals and rejected alternatives

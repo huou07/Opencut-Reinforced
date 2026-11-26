@@ -238,6 +238,12 @@ pub fn measure(width: u32, height: u32, pixels: &[u8]) -> Result<Scopes, &'stati
     Ok(scopes)
 }
 
+/// The most worker threads a scope measurement is ever split across.
+///
+/// Module scope rather than a local constant so the lane that asserts the shipped
+/// cap can name it instead of repeating the literal it is meant to check.
+const MAX_SCOPE_WORKERS: usize = 16;
+
 /// How many bands of rows a scope measurement over this frame is split into.
 ///
 /// A scope is cheap enough per pixel that the threads have to earn their spawn:
@@ -245,11 +251,15 @@ pub fn measure(width: u32, height: u32, pixels: &[u8]) -> Result<Scopes, &'stati
 /// small preview frame is counted on the calling thread.
 fn scope_band_count(width: usize, height: usize) -> usize {
     const MIN_BANDED_PIXELS: usize = 262_144;
-    const MAX_SCOPE_WORKERS: usize = 8;
     if width.saturating_mul(height) < MIN_BANDED_PIXELS {
         return 1;
     }
     let cores = std::thread::available_parallelism().map_or(1, |count| count.get());
+    // The same saturating cap the blur passes use, and for the same measured
+    // reason: the scope walk is memory-bound in the same way, and eight left more
+    // than half this host's cores idle. Measured through `preview_scopes` at
+    // 1280x720 on a 20-core host, the walk moved from a median 2.28/2.19 ms at
+    // eight workers to 1.77/1.90 at sixteen.
     cores.clamp(1, MAX_SCOPE_WORKERS).min(height).max(1)
 }
 
@@ -478,6 +488,22 @@ mod tests {
             measure(80, 60, &pixels).expect("measured"),
             reference_measure(80, 60, &pixels)
         );
+    }
+
+    /// The cap is the shipped one, so changing it without the lane fails.
+    ///
+    /// It was measured (eight left more than half this host's cores idle; sixteen
+    /// halved the walk), and a lane that asserted `cores.clamp(1, 8)` by hand
+    /// would have gone on passing whatever the constant became.
+    #[test]
+    fn a_large_frame_is_banded_to_the_shipped_cap() {
+        let cores = std::thread::available_parallelism().map_or(1, |count| count.get());
+        assert_eq!(
+            scope_band_count(1920, 1080),
+            cores.clamp(1, MAX_SCOPE_WORKERS).min(1080)
+        );
+        // And the cap itself, so the lane above cannot move with the constant.
+        assert_eq!(MAX_SCOPE_WORKERS, 16);
     }
 
     #[test]

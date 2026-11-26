@@ -98,6 +98,12 @@ Measured on the Debian host: `preview_scopes` 7.5–8.4 → 2.7–2.8 ms, previe
 mean 63.5 → 44.8 ms, scrub mean 29.4 → 23.5 ms, with pacing unchanged (0 dropped
 frames, 23.8–24.0 fps on a 24 fps sequence).
 
+The band count is a measured saturation like the renderer's blur cap: eight
+workers left more than half a 20-core host's cores idle, and sixteen moved the
+walk from a median 2.28/2.19 ms to 1.77/1.90 at 1280×720. The lane now asserts
+the shipped constant instead of repeating its literal, so the two cannot drift
+apart.
+
 ## Known gaps
 
 - Audio is silent at any speed other than 1× until the mixer can resample at
