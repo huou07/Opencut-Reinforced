@@ -220,8 +220,8 @@ lines (not by trusting one host's total), after the loudness round added 9 lanes
 the glow/grain round added 7.
 
 Those numbers are from before the round that grew the suite; the current shape,
-measured 2026-11-27 after the pitch round at `7df2414f`, is macOS **1009**,
-Debian **1003 passed and 6 skipped**, Windows **1002 passed and 7 skipped** (the
+measured 2026-11-27 at `305627e9`, is macOS **1009**, Debian **1003 passed and
+6 skipped**, Windows **1002 passed and 7 skipped** (the
 Rust workspace beside it: Debian 1986 passed / 41 ignored, macOS 1987, Windows
 1964 — the totals differ per host by design, so a per-host figure is never
 compared with another host's; the pitch round itself measured 1981/1982/1960 at
