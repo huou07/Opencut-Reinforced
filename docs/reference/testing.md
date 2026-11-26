@@ -220,13 +220,14 @@ lines (not by trusting one host's total), after the loudness round added 9 lanes
 the glow/grain round added 7.
 
 Those numbers are from before the round that grew the suite; the current shape,
-measured 2026-11-27 at `305627e9`, is macOS **1009**, Debian **1003 passed and
-6 skipped**, Windows **1002 passed and 7 skipped** (the
-Rust workspace beside it: Debian 1986 passed / 41 ignored, macOS 1987, Windows
-1964 — the totals differ per host by design, so a per-host figure is never
-compared with another host's; the pitch round itself measured 1981/1982/1960 at
-`ef77f52d`, and before it the seek round measured 1968/1969/1947 at `9a7b518a`,
-the save-outlast round 1953/1954/1932 at `37139ed6`, the scopes round
+measured 2026-11-27 at `ee82bfe9`, is macOS **1011**, Debian **1005 passed and
+6 skipped**, Windows **1004 passed and 7 skipped** (the
+Rust workspace beside it: Debian 1991 passed / 41 ignored, macOS 1992, Windows
+1970 — the totals differ per host by design, so a per-host figure is never
+compared with another host's; the bus-mute round itself measured 1991 at
+`1cc7d209` before the two docs commits on top, and before it the pitch round
+measured 1981/1982/1960 at `ef77f52d`, the seek round 1968/1969/1947 at
+`9a7b518a`, the save-outlast round 1953/1954/1932 at `37139ed6`, the scopes round
 1943/1944/1922 at `f8695368` and the readback round 1939/1940/1918 at
 `2b34b916`) — and one earlier
 Windows run (`e15f5586`) FAILED (`957 passed, 7 skipped, 1 failed`), which is the
