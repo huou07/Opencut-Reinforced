@@ -67,6 +67,25 @@ Expected: at least one matching candidate
   Actual: _TextWidgetFinder:<Found 0 widgets with text "12.0 dB": []>
 ```
 
+## The audit of every other slider
+
+Six sliders in the app, and the question for each is where its `value:` comes
+from:
+
+| control | value reads | same defect? |
+|---|---|---|
+| `meter-master-gain` | the engine's answered field | **yes** — fixed here |
+| `inspector-wheel-*-luma` | `_wheelLuma`, local draft | no |
+| `inspector-visual-lut-strength` | `_lutPercent`, local draft | no |
+| `inspector-de_ess` / `-de_reverb` | `_voiceEnhance`, local draft | no |
+| `inspector-*-reverb-*` | `_reverb`, local draft | no |
+| `stagger-delay` | `_delay`, local draft | no |
+
+Every other slider writes to `setState`-backed draft state and is submitted
+later, so its thumb and its number move together by construction. The master
+fader was the only one whose value came back from an asynchronous write, which is
+why it was the only one with the window.
+
 ## What this does NOT establish
 
 - It does not prove the engine accepted the write; the fake collector only shows
