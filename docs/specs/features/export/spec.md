@@ -346,11 +346,18 @@ rendering.
   a receipt whose clips all agree still reports which exposure setting moved, and
   a plan or receipt written before these fields existed still reads.
 
+- **AC14** A receipt a person is shown names the exposure that moved as a row of
+  its own, not only inside the summary sentence: the sentence says WHY the file
+  cannot look the same and the row says WHICH setting, and a receipt that listed
+  every clip difference and no exposure told a person to look for an edit that was
+  not there.
+
 ## Test mapping
-| AC13 | `crates/or_core/src/application/tests/plan.rs::a_shutter_change_dirties_every_frame_because_it_changes_every_frame`, `::a_canvas_change_dirties_every_frame_because_it_resizes_every_frame`, `::a_plan_from_before_the_sequence_settings_reads_as_defaults`; `crates/or_core/src/render_snapshot.rs::tests::a_shutter_or_canvas_change_is_a_difference_a_receipt_reports`, `::a_receipt_from_before_the_sequence_settings_reads_as_defaults`; `crates/or_cli/tests/commands.rs::a_receipt_says_what_a_delivered_file_rendered_and_whether_the_project_moved_on`; `crates/or_app_bridge/src/api/project_media.rs::credit_tests::a_receipt_reports_an_exposure_change_the_clip_rows_cannot_see`; `apps/or_app/test/widget_test.dart::a receipt that only moved its exposure says so` | unit, CLI, widget |
 
 | Criterion | Check | Kind |
 |---|---|---|
+| AC13 | `crates/or_core/src/application/tests/plan.rs::a_shutter_change_dirties_every_frame_because_it_changes_every_frame`, `::a_canvas_change_dirties_every_frame_because_it_resizes_every_frame`, `::a_plan_from_before_the_sequence_settings_reads_as_defaults`; `crates/or_core/src/render_snapshot.rs::tests::a_shutter_or_canvas_change_is_a_difference_a_receipt_reports`, `::a_receipt_from_before_the_sequence_settings_reads_as_defaults`; `crates/or_cli/tests/commands.rs::a_receipt_says_what_a_delivered_file_rendered_and_whether_the_project_moved_on`; `crates/or_app_bridge/src/api/project_media.rs::credit_tests::a_receipt_reports_an_exposure_change_the_clip_rows_cannot_see`; `apps/or_app/test/widget_test.dart::a receipt that only moved its exposure says so` | unit, CLI, widget |
+| AC14 | `apps/or_app/test/widget_test.dart::a receipt that only moved its exposure says so` (asserts the `delivery-receipt-sequence-shutter` row and its "Sequence shutter changed" text — red before the row existed, with `Found 0 widgets with key [<'delivery-receipt-sequence-shutter'>]`) | widget |
 | AC1 | `crates/or_media/tests/software_export.rs::writer_publishes_matroska_with_ffv1_and_pcm_s16le_streams`, `::writer_publishes_webm_with_vp9_and_opus_streams`, `::writer_publishes_mp4_with_the_host_h264_encoder_and_aac_streams` | integration |
 | AC1, AC3, AC4, AC5 | `crates/or_media/tests/software_export.rs::export_rejects_a_folder_destination_before_creating_staging`, `::exporting_over_an_existing_destination_replaces_it_atomically`, `::dropping_an_incomplete_export_preserves_destination_and_removes_staging`, `::webm_missing_encoder_preserves_an_existing_destination` | integration |
 | AC4, AC5 | `crates/or_app_bridge/src/preview.rs::a_cancelled_export_publishes_nothing` (cancels from another thread mid-run, requires the cancellation to be reported, the destination to be absent and the scratch directory to be empty) | unit |
@@ -422,7 +429,11 @@ rendering.
   `dirty_frames` and a receipt comparison MUST name WHICH exposure setting moved
   rather than reporting a count of clips. The audio-side sequence settings are
   deliberately NOT included: a master gain changes no picture, so including it
-  would re-render a long sequence for a fader move.
+  would re-render a long sequence for a fader move. A receipt shown to a person
+  MUST name the exposure that moved as a row of its own, not only inside the
+  summary sentence: the sentence says WHY the file cannot look the same and the
+  row says WHICH setting, and a receipt that listed every clip difference and no
+  exposure told a person to look for an edit that was not there.
 
 - **R29** Reusing a previous delivery's frames MUST reproduce the PIXELS, not the
   bytes: the frame MUST be decoded and re-encoded, because a staged sequence was

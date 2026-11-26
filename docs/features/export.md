@@ -165,6 +165,12 @@ first line reads `144 frames at 24/1 · 180° shutter (6 samples per frame), no
 sequence canvas`. Closing the shutter again restores the saved plan's digest and
 dirties nothing.
 
+The receipt a person opens names the exposure too. It used to list every clip
+difference and nothing else, so a delivery that moved only its shutter was
+answered with a sentence and no row — and a reader scanned for a clip that was
+not there. `Sequence shutter changed` is now a row of its own, keyed so a lane
+can find it.
+
 ### A shutter that integrates a frame instead of sampling it
 
 A camera does not record an instant: it gathers the light that arrives while its

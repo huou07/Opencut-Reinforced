@@ -12729,6 +12729,16 @@ void main() {
       findsOneWidget,
       reason: 'a receipt whose only difference is the exposure must not read as agreement',
     );
+    // And the name, as a row of its own: the summary says WHY the file cannot
+    // look the same, this says WHICH setting moved. The dialog listed every clip
+    // difference and no exposure at all, so the engine's answer never reached the
+    // window that shows a receipt.
+    expect(
+      find.byKey(const ValueKey('delivery-receipt-sequence-shutter')),
+      findsOneWidget,
+      reason: 'the exposure must be a named row, not only a sentence',
+    );
+    expect(find.text('Sequence shutter changed'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('delivery-receipt-close')));
     await tester.pumpAndSettle();
     if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {

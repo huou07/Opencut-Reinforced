@@ -4263,6 +4263,23 @@ class _AppShellState extends State<AppShell> {
                     fontSize: OrType.metadataSize,
                   ),
                 ),
+                // The exposure is listed apart from the clips because it is not a
+                // clip: every clip can be untouched while the shutter that
+                // gathered each frame's light, or the canvas every clip was
+                // scaled into, moved. The summary above already says so in words;
+                // this is the row a person scans for the NAME after reading it.
+                if (closed.sequenceDifferences.isNotEmpty) ...[
+                  const SizedBox(height: OrSpacing.x3),
+                  for (final difference in closed.sequenceDifferences)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: OrSpacing.x1),
+                      child: Text(
+                        'Sequence $difference changed',
+                        key: ValueKey('delivery-receipt-sequence-$difference'),
+                        style: const TextStyle(fontSize: OrType.metadataSize),
+                      ),
+                    ),
+                ],
                 if (closed.differences.isNotEmpty) ...[
                   const SizedBox(height: OrSpacing.x3),
                   for (final difference in closed.differences.take(20))
