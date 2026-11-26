@@ -220,11 +220,11 @@ lines (not by trusting one host's total), after the loudness round added 9 lanes
 the glow/grain round added 7.
 
 Those numbers are from before the round that grew the suite; the current shape,
-measured 2026-11-26 after the readback round at `2b34b916`, is macOS
+measured 2026-11-26 after the scopes round at `f8695368`, is macOS
 **1002**, Debian **996**, Windows **995 passed and 7 skipped** (the Rust workspace
-beside it: Debian 1939 passed / 41 ignored, macOS 1940, Windows 1918 — the totals
+beside it: Debian 1943 passed / 41 ignored, macOS 1944, Windows 1922 — the totals
 differ per host by design, so a per-host figure is never compared with another
-host's) — and one earlier
+host's; the readback round measured 1939/1940/1918 at `2b34b916`) — and one earlier
 Windows run (`e15f5586`) FAILED (`957 passed, 7 skipped, 1 failed`), which is the
 case for running this lane on that host rather than reasoning about portability. Windows runs the Flutter lane
 in full — it is not a host where the UI suite is unverified. Reaching it takes the
