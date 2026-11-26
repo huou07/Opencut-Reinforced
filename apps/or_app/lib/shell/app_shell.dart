@@ -951,6 +951,11 @@ class _AppShellState extends State<AppShell> {
 
   @override
   void dispose() {
+    // The notice is a timer armed by `_saveProject`; a save still outlasting a
+    // held destination when the window closes would leave it pending, holding a
+    // callback that outlives this State.
+    _saveNotice?.cancel();
+    _saveNotice = null;
     _welcomeDeadline?.cancel();
     _motionInsertLog.dispose();
     _mediaPreviewUpdates.dispose();

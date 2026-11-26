@@ -13013,6 +13013,35 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a pending save notice does not outlive the shell', (
+    tester,
+  ) async {
+    // The notice is a Timer that fires 200 ms after a save starts. A save that
+    // outlasts the shell — closing the window while a destination is held — leaves
+    // that timer holding a `setState` on a dead State, which is the classic
+    // "setState() called after dispose()" nothing catches until it happens in the
+    // field. `dispose` must cancel it.
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/save-notice-dispose.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Save notice dispose');
+    await tester.pumpAndSettle();
+
+    // A save that never finishes: the timer is armed and still pending.
+    gateway.nextSaveCompleter = Completer<void>();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    // Tear the shell down while the notice is armed. The test binding fails a
+    // test that leaves a Timer pending after the tree is gone, so this asserts
+    // the cancel in `dispose` rather than an exception the callback would have
+    // swallowed behind its own `mounted` guard.
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the first-run panel explains the product and can be dismissed', (
     tester,
   ) async {

@@ -238,6 +238,10 @@ silently destroy it.
   instead of overwriting, and a permanent failure is attempted exactly once. On
   the app surface the word "Saving…" is absent immediately after the save is
   asked for and present once it has lasted past the notice delay.
+- **AC14** A save that announces itself slowly stops announcing when the window
+  it announced in goes away: the notice is a timer, and a timer that outlives the
+  widget holding its callback is reported by the test binding as "a Timer is
+  still pending even after the widget tree was disposed".
 
 ## Test mapping
 
@@ -256,6 +260,7 @@ silently destroy it.
 | R14 | `crates/or_core/src/project_storage.rs::the_shipped_publish_spends_the_measured_budget` (drives the real entry point, so a call site passing `Duration::ZERO` is caught — a lane that only drove the loop passed while the shipped publish had stopped waiting), `::a_publish_outlasts_a_destination_another_program_holds`, `::a_publish_that_never_lands_names_the_lock` (the class is `DestinationBusy` and the sentence does not say "project file"), `::a_publish_failure_that_waiting_cannot_fix_is_reported_at_once`, `::a_publish_over_a_directory_is_not_called_a_busy_file`, `::a_publish_is_given_a_budget_that_beats_the_measured_stall` | unit |
 | AC12 | `crates/or_core/src/project_storage.rs::the_busy_codes_belong_to_this_platform` (both arms under `cfg`, because the predicate's own doc claimed a platform behaviour its body did not have), `::the_shipped_publish_spends_the_measured_budget`, `::a_publish_outlasts_a_destination_another_program_holds`, `::a_publish_that_never_lands_names_the_lock`, `::a_publish_failure_that_waiting_cannot_fix_is_reported_at_once`, `::a_publish_over_a_directory_is_not_called_a_busy_file`, `::a_publish_is_given_a_budget_that_beats_the_measured_stall` | unit |
 | AC11 | `crates/or_core/src/project_file_session.rs::a_save_outlasts_a_destination_that_stayed_busy_for_seconds` (asserts the budget is at least twice the measured 3.688 s and that the third attempt lands), `::a_destination_that_never_lets_go_is_reported_as_busy`, `::a_busy_wait_that_uncovers_a_newer_file_refuses_instead_of_overwriting` (the base check runs before another attempt), `::a_permanent_failure_is_not_retried_by_the_outlast`; `apps/or_app/test/widget_test.dart::a save that outlasts a lock says it is still saving`; `apps/or_app/test/project_error_message_test.dart` (the busy sentence names the lock and the next step) | unit + widget |
+| AC14 | `apps/or_app/test/widget_test.dart::a pending save notice does not outlive the shell` (saves with the notice armed, disposes the tree, and relies on the binding's pending-timer check — which FAILED before the `dispose` cancel and passes after) | widget |
 | AC1, AC3 end to end | `scripts/ui_scenarios/save-reopen.json`, `scripts/ui_scenarios/autosave-checkpoint.json` | journey |
 
 ## Non-goals and rejected alternatives

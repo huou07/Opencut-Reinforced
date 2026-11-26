@@ -23,7 +23,8 @@ leaves a recovery checkpoint that the user can inspect, apply or discard.
   The base is re-read between attempts, so a file that someone else wrote while
   the destination was locked stops the save as a conflict instead of being
   overwritten. A save that takes longer than 200 ms says "Saving…" in the
-  application bar; one that lands at once says nothing.
+  application bar; one that lands at once says nothing, and a window closed
+  before the notice appears cancels it rather than leaving the timer armed.
 - Publishing a finished file is the same wait for a stronger reason: the file is
   the product of the whole render, so an export does not give up because a viewer
   held the previous one open. It spends the same eight seconds, reports a held
