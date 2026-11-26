@@ -1,5 +1,5 @@
 use crate::project_storage::create_project_file_new;
-use crate::project_storage::{SAVE_OUTLAST, SAVE_OUTLAST_BACKOFF};
+use crate::project_storage::{DESTINATION_OUTLAST, DESTINATION_OUTLAST_BACKOFF};
 use crate::{
     ApplicationRequest, ApplicationResponse, CommandEnvelope, CommandResult, MediaId,
     MediaImportError, MediaItem, MediaMetadataValidationError, OperationError, OperationErrorCode,
@@ -420,8 +420,8 @@ impl ProjectFileSession {
                     })
                 }
             },
-            SAVE_OUTLAST,
-            SAVE_OUTLAST_BACKOFF,
+            DESTINATION_OUTLAST,
+            DESTINATION_OUTLAST_BACKOFF,
         )
     }
 
@@ -1223,7 +1223,7 @@ mod tests {
         // budget sized to that measurement is what makes the save land, so the
         // budget is asserted against the measurement rather than against itself.
         assert!(
-            SAVE_OUTLAST >= Duration::from_millis(3_688) * 2,
+            DESTINATION_OUTLAST >= Duration::from_millis(3_688) * 2,
             "the outlast budget must beat the measured 3.688 s stall with margin"
         );
         let mut attempts = 0;
@@ -1233,7 +1233,7 @@ mod tests {
                 if attempts < 3 { busy() } else { Ok(()) }
             },
             || Ok(()),
-            SAVE_OUTLAST,
+            DESTINATION_OUTLAST,
             Duration::from_millis(1),
         );
         assert!(
@@ -1281,7 +1281,7 @@ mod tests {
                         .to_owned(),
                 })
             },
-            SAVE_OUTLAST,
+            DESTINATION_OUTLAST,
             Duration::from_millis(1),
         );
         let error = outcome.expect_err("a newer file must stop the save");
@@ -1304,7 +1304,7 @@ mod tests {
                 Err(ProjectStorageError::DestinationExists)
             },
             || Ok(()),
-            SAVE_OUTLAST,
+            DESTINATION_OUTLAST,
             Duration::from_millis(1),
         );
         assert!(outcome.is_err());

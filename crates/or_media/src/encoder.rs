@@ -1848,6 +1848,12 @@ impl Drop for FfmpegSoftwareExportWriter {
 /// while a playable file exists, and a caller that cleans up on failure may
 /// delete it. The directory sync is a crash-survival property, so it is
 /// reported separately and the publish stands.
+///
+/// The publish OUTLASTS a destination another program holds, because the file
+/// behind it is the product of the whole render: failing to publish a finished
+/// two-minute encode because a viewer had the old file open for half a second
+/// throws away the work and leaves nothing to show for it. See
+/// [`or_core::replace_published_file_outlasting`].
 pub(crate) fn publish_completed_export(
     staging_file: &Path,
     destination: &Path,

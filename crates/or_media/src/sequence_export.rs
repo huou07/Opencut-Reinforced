@@ -555,7 +555,30 @@ impl PngSequenceExportWriter {
                 ))
             })?;
         }
-        fs::rename(&self.staging_directory, &self.destination).map_err(|error| {
+        // A folder rename is a publish like any other, and it meets the same
+        // lock: Windows answers a destination folder open in Explorer with
+        // ERROR_ACCESS_DENIED, exactly as it answers a held file. The frames
+        // behind this rename are the whole render, so the publish outlasts the
+        // lock instead of discarding the delivery — or_core owns the budget and
+        // the verdict, so a sequence and a single-file export cannot disagree
+        // about what "the destination is busy" means.
+        // A directory rename IS the publish here, so a held destination folder
+        // is temporary even though the same OS code for a FILE destination may
+        // mean a directory that no wait can free. That is the one place the two
+        // publishes differ, and it is stated here rather than inferred there.
+        or_core::outlast_busy_rename(
+            || fs::rename(&self.staging_directory, &self.destination),
+            |error| {
+                if or_core::destination_is_busy(&error) {
+                    or_core::ProjectStorageError::DestinationBusy(error)
+                } else {
+                    or_core::ProjectStorageError::Replace(error)
+                }
+            },
+            or_core::DESTINATION_OUTLAST,
+            or_core::DESTINATION_OUTLAST_BACKOFF,
+        )
+        .map_err(|error| {
             ExportEncodeError::from_message(format!(
                 "could not publish the image sequence: {error}"
             ))

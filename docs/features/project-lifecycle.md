@@ -24,6 +24,13 @@ leaves a recovery checkpoint that the user can inspect, apply or discard.
   the destination was locked stops the save as a conflict instead of being
   overwritten. A save that takes longer than 200 ms says "Saving…" in the
   application bar; one that lands at once says nothing.
+- Publishing a finished file is the same wait for a stronger reason: the file is
+  the product of the whole render, so an export does not give up because a viewer
+  held the previous one open. It spends the same eight seconds, reports a held
+  destination by name instead of the operating system's "Access is denied", and
+  there is one publish path — no caller can choose the form that fails fast for
+  the work that cannot be re-done cheaply. An image sequence publishes by
+  renaming its folder, so there a held destination is temporary by definition.
 - Opening validates stored media URIs without opening or probing sources.
 - A stale exact-base save is rejected as a conflict; the user resolves it.
 - Schema migrations run on open; opening a v1 project works and an unknown future

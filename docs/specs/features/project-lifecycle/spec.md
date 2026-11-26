@@ -88,6 +88,26 @@ silently destroy it.
   of a **revision** conflict, and it stays forbidden. A permanent failure MUST NOT
   be retried. A save that takes longer than a person would call instant MUST say
   so on the surface that asked for it, and a save that lands at once MUST NOT.
+- **R14** Publishing a finished file MUST outlast the same held destination, on
+  the same budget, for a stronger reason than a save has: the file behind a
+  publish is the product of the entire render, so failing to land it because a
+  viewer had the previous file open for half a second discards minutes of work
+  and leaves the owner with nothing. A publish MUST report a held destination as
+  `DESTINATION_BUSY` rather than a permission failure — the raw Windows code is
+  `ERROR_ACCESS_DENIED` and sends the owner to check permissions that were never
+  the problem — and MUST NOT offer that advice for a destination that is a
+  directory, which the same code reports and no wait frees. The budget MUST be
+  the one R13 measured, not a second number chosen for publishes, because a save
+  and a publish wait on the same operation against the same lock on the same
+  machine; two budgets would be two guesses free to drift apart. There MUST be
+  exactly ONE publish entry point, so a caller cannot pick the fail-fast form for
+  the work that most needs the wait. An image sequence publishes by renaming a
+  directory, and there a held destination IS temporary — the one place the two
+  publishes differ. The busy classification MUST use only the codes the running
+  platform actually defines for this condition — `ERROR_ACCESS_DENIED` and
+  `ERROR_SHARING_VIOLATION` on Windows, none elsewhere — because the same numbers
+  mean `EIO` and `EPIPE` on Linux, where waiting cannot free them and the message
+  would blame a program that is not there.
 
 ## Data model and invariants
 
@@ -202,6 +222,15 @@ silently destroy it.
 - **AC9** An oversized or malformed file is rejected before any destination is
   created.
 - **AC10** A host shutdown with a dirty project preserves the recovery checkpoint.
+- **AC12** A publish survives a destination held for seconds: the shipped
+  publish spends the budget R13 measured (not zero, and not a second number), a
+  lock that lets go after two refusals publishes the file, an exhausted budget
+  reports `DESTINATION_BUSY` with a sentence that names the lock and not a
+  project the export never touched, a permanent failure is attempted exactly
+  once, and a directory destination is reported as a replace failure rather than
+  given advice waiting cannot satisfy. A finished export that could not be
+  published because a program held the old file MUST NOT report a permission
+  problem.
 - **AC11** A save survives a destination held for seconds: the outlast budget is
   at least twice the measured 3.688 s stall, an attempt that succeeds after two
   refusals lands, an exhausted budget reports `DESTINATION_BUSY`, a base that
@@ -224,6 +253,8 @@ silently destroy it.
 | AC6 | `crates/or_core/tests/project_storage.rs` (open validates URIs without probing) | integration |
 | AC7 | `crates/or_core/tests/project_recovery.rs::recovery_v1_preserves_typed_text_clips_through_a_current_schema_snapshot_and_apply`, `::recovery_v1_sidecar_still_reads_nested_v1_projects_and_applies_at_the_current_schema`, `::recovery_v3_snapshot_inspects_applies_and_reloads_timeline_at_the_current_schema_without_revision_change` | integration |
 | AC8 | `crates/or_core/src/application/tests/media.rs` (relink keeps identity and references) | unit |
+| R14 | `crates/or_core/src/project_storage.rs::the_shipped_publish_spends_the_measured_budget` (drives the real entry point, so a call site passing `Duration::ZERO` is caught — a lane that only drove the loop passed while the shipped publish had stopped waiting), `::a_publish_outlasts_a_destination_another_program_holds`, `::a_publish_that_never_lands_names_the_lock` (the class is `DestinationBusy` and the sentence does not say "project file"), `::a_publish_failure_that_waiting_cannot_fix_is_reported_at_once`, `::a_publish_over_a_directory_is_not_called_a_busy_file`, `::a_publish_is_given_a_budget_that_beats_the_measured_stall` | unit |
+| AC12 | `crates/or_core/src/project_storage.rs::the_busy_codes_belong_to_this_platform` (both arms under `cfg`, because the predicate's own doc claimed a platform behaviour its body did not have), `::the_shipped_publish_spends_the_measured_budget`, `::a_publish_outlasts_a_destination_another_program_holds`, `::a_publish_that_never_lands_names_the_lock`, `::a_publish_failure_that_waiting_cannot_fix_is_reported_at_once`, `::a_publish_over_a_directory_is_not_called_a_busy_file`, `::a_publish_is_given_a_budget_that_beats_the_measured_stall` | unit |
 | AC11 | `crates/or_core/src/project_file_session.rs::a_save_outlasts_a_destination_that_stayed_busy_for_seconds` (asserts the budget is at least twice the measured 3.688 s and that the third attempt lands), `::a_destination_that_never_lets_go_is_reported_as_busy`, `::a_busy_wait_that_uncovers_a_newer_file_refuses_instead_of_overwriting` (the base check runs before another attempt), `::a_permanent_failure_is_not_retried_by_the_outlast`; `apps/or_app/test/widget_test.dart::a save that outlasts a lock says it is still saving`; `apps/or_app/test/project_error_message_test.dart` (the busy sentence names the lock and the next step) | unit + widget |
 | AC1, AC3 end to end | `scripts/ui_scenarios/save-reopen.json`, `scripts/ui_scenarios/autosave-checkpoint.json` | journey |
 
