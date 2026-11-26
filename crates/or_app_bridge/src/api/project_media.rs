@@ -40,6 +40,7 @@ fn describe_receipt(
             current_digest: String::new(),
             belongs_to_this_project: true,
             differences: Vec::new(),
+            sequence_differences: Vec::new(),
             compared: false,
         };
     };
@@ -62,6 +63,18 @@ fn describe_receipt(
     } else {
         Vec::new()
     };
+    // The exposure, kept apart from the clip list because it is a separate fact: a
+    // window that drew only the clip rows would show "nothing moved" for a delivery
+    // whose shutter or canvas changed every frame.
+    let sequence = if belongs_to_this_project {
+        current
+            .sequence_differences(receipt)
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    } else {
+        Vec::new()
+    };
     DeliveryReceiptView {
         path: destination,
         sidecar,
@@ -71,6 +84,7 @@ fn describe_receipt(
         current_digest: current.digest.clone(),
         belongs_to_this_project,
         differences,
+        sequence_differences: sequence,
         compared: true,
     }
 }
@@ -528,6 +542,32 @@ mod credit_tests {
         );
     }
 
+    /// A receipt must not read as agreement about a delivery exposed differently.
+    ///
+    /// Every clip can agree while the shutter that gathered each frame's light, or
+    /// the canvas every clip was scaled into, changed — neither belongs to a clip,
+    /// so the clip rows alone would show "nothing moved" for a delivery that cannot
+    /// look the same.
+    #[test]
+    fn a_receipt_reports_an_exposure_change_the_clip_rows_cannot_see() {
+        let delivered = snapshot_naming("11111111-1111-4111-8111-111111111111");
+        let mut shot = delivered.clone();
+        shot.sequence.shutter_basis_points = 5_000;
+        shot.digest = "b".repeat(64);
+        let view = describe_receipt(
+            "/tmp/delivered.mp4".to_owned(),
+            "/tmp/delivered.mp4.snapshot.json".to_owned(),
+            &delivered,
+            Some(&shot),
+        );
+        assert!(view.belongs_to_this_project);
+        assert!(
+            view.differences.is_empty(),
+            "no clip moved, which is why the clip list alone could not see this"
+        );
+        assert_eq!(view.sequence_differences, vec!["shutter".to_owned()]);
+    }
+
     /// A receipt this project's own delivery wrote, and an edit since, names the clip.
     #[test]
     fn a_receipt_this_project_wrote_and_an_edit_since_names_what_moved() {
@@ -574,6 +614,7 @@ mod credit_tests {
         RenderSnapshot {
             schema_version: or_core::RENDER_SNAPSHOT_SCHEMA_VERSION,
             project: project.to_owned(),
+            sequence: or_core::SnapshotSequence::default(),
             clips: vec![or_core::ClipSnapshot {
                 track: 0,
                 clip: 0,

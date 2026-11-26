@@ -6871,6 +6871,20 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                         "denominator": plan.frame_rate_denominator,
                     },
                     "frame_count": plan.frame_count,
+                    // The settings that decide what every frame looks like, so a
+                    // reader comparing two plans can see the one change that makes
+                    // every frame differ without reading eighteen thousand frames.
+                    "sequence": {
+                        "shutter_basis_points": plan.sequence.shutter_basis_points,
+                        "shutter": or_core::ShutterInterval::new(
+                            plan.sequence.shutter_basis_points,
+                        )
+                        .map(|shutter| shutter.summary()),
+                        "canvas": plan.sequence.canvas.map(|canvas| json!({
+                            "width": canvas.width,
+                            "height": canvas.height,
+                        })),
+                    },
                     "segment_count": plan.segments.len(),
                     "at": at,
                     "draws": draws,
@@ -6905,8 +6919,22 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                     }),
                 }))
             } else {
+                // The shutter and the canvas on the first line: they are what a
+                // frame is EXPOSED with, and a plan that changed nothing else can
+                // still dirty every frame through them.
+                let sequence = match (
+                    or_core::ShutterInterval::new(plan.sequence.shutter_basis_points)
+                        .map(|shutter| shutter.summary())
+                        .unwrap_or_else(|| "an unknown shutter".to_owned()),
+                    plan.sequence.canvas,
+                ) {
+                    (shutter, Some(canvas)) => {
+                        format!("{shutter}, canvas {}x{}", canvas.width, canvas.height)
+                    }
+                    (shutter, None) => format!("{shutter}, no sequence canvas"),
+                };
                 let mut text = format!(
-                    "{} frames at {}/{} · {} segments · frame {} draws {} clip(s){}",
+                    "{} frames at {}/{} · {sequence} · {} segments · frame {} draws {} clip(s){}",
                     plan.frame_count,
                     plan.frame_rate_numerator,
                     plan.frame_rate_denominator,
@@ -11411,6 +11439,7 @@ fn headless_receipt(
         CliError::usage(json, format!("the receipt could not be read: {error}"))
     })?;
 
+    let mut sequence: Vec<&'static str> = Vec::new();
     let comparison = match project {
         None => None,
         Some(project) => {
@@ -11429,6 +11458,7 @@ fn headless_receipt(
                     ),
                 ));
             }
+            sequence = current.sequence_differences(&receipt);
             Some(current.differences(&receipt))
         }
     };
@@ -11442,8 +11472,12 @@ fn headless_receipt(
         });
         if let Some(differences) = &comparison {
             payload["comparison"] = json!({
-                "matches": differences.is_empty(),
+                "matches": differences.is_empty() && sequence.is_empty(),
                 "differences": differences,
+                // Separate from the clip list because it is a separate fact: a
+                // delivery can have every clip unchanged and still look different
+                // through the shutter or the canvas it was exposed with.
+                "sequence": sequence,
             });
         }
         return Ok(json_string(payload));
@@ -11461,8 +11495,17 @@ fn headless_receipt(
         None => lines.push(
             "pass --project PROJECT.orproj to see whether the project still agrees".to_owned(),
         ),
-        Some(differences) if differences.is_empty() => {
+        Some(differences) if differences.is_empty() && sequence.is_empty() => {
             lines.push("this project would render the same settings as the receipt".to_owned());
+        }
+        Some(differences) if differences.is_empty() => {
+            // Every clip agrees and the delivery still could not look the same:
+            // the exposure did. Saying "the same settings" here would be a claim
+            // the receipt itself refutes.
+            lines.push(format!(
+                "every clip agrees, but the delivery was exposed differently ({} changed)",
+                sequence.join(", ")
+            ));
         }
         Some(differences) => {
             lines.push(format!(

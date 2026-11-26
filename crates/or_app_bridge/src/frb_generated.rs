@@ -9062,6 +9062,7 @@ impl SseDecode for crate::api::views::DeliveryReceiptView {
         let mut var_belongsToThisProject = <bool>::sse_decode(deserializer);
         let mut var_differences =
             <Vec<crate::api::views::DeliveryDifferenceView>>::sse_decode(deserializer);
+        let mut var_sequenceDifferences = <Vec<String>>::sse_decode(deserializer);
         let mut var_compared = <bool>::sse_decode(deserializer);
         return crate::api::views::DeliveryReceiptView {
             path: var_path,
@@ -9072,6 +9073,7 @@ impl SseDecode for crate::api::views::DeliveryReceiptView {
             current_digest: var_currentDigest,
             belongs_to_this_project: var_belongsToThisProject,
             differences: var_differences,
+            sequence_differences: var_sequenceDifferences,
             compared: var_compared,
         };
     }
@@ -13959,6 +13961,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::DeliveryReceiptView {
             self.current_digest.into_into_dart().into_dart(),
             self.belongs_to_this_project.into_into_dart().into_dart(),
             self.differences.into_into_dart().into_dart(),
+            self.sequence_differences.into_into_dart().into_dart(),
             self.compared.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -17114,6 +17117,7 @@ impl SseEncode for crate::api::views::DeliveryReceiptView {
         <String>::sse_encode(self.current_digest, serializer);
         <bool>::sse_encode(self.belongs_to_this_project, serializer);
         <Vec<crate::api::views::DeliveryDifferenceView>>::sse_encode(self.differences, serializer);
+        <Vec<String>>::sse_encode(self.sequence_differences, serializer);
         <bool>::sse_encode(self.compared, serializer);
     }
 }

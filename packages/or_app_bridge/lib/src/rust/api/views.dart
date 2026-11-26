@@ -74,6 +74,14 @@ class DeliveryReceiptView {
   final bool belongsToThisProject;
   final List<DeliveryDifferenceView> differences;
 
+  /// Which EXPOSURE settings moved, as names (`"shutter"`, `"canvas"`).
+  ///
+  /// Separate from `differences` because it answers a separate question: a
+  /// delivery can have every clip unchanged and still not look the same, because
+  /// the shutter that gathered light for each frame or the canvas every clip was
+  /// scaled into changed — and neither belongs to a clip.
+  final List<String> sequenceDifferences;
+
   /// Whether the delivered settings could be compared at all.
   ///
   /// False when the host had gone by the time the receipt was opened: the file's own
@@ -90,6 +98,7 @@ class DeliveryReceiptView {
     required this.currentDigest,
     required this.belongsToThisProject,
     required this.differences,
+    required this.sequenceDifferences,
     required this.compared,
   });
 
@@ -103,6 +112,7 @@ class DeliveryReceiptView {
       currentDigest.hashCode ^
       belongsToThisProject.hashCode ^
       differences.hashCode ^
+      sequenceDifferences.hashCode ^
       compared.hashCode;
 
   @override
@@ -118,6 +128,7 @@ class DeliveryReceiptView {
           currentDigest == other.currentDigest &&
           belongsToThisProject == other.belongsToThisProject &&
           differences == other.differences &&
+          sequenceDifferences == other.sequenceDifferences &&
           compared == other.compared;
 }
 

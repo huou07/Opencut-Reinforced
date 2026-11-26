@@ -12567,6 +12567,7 @@ mod desktop {
                 frame_rate_numerator: 30,
                 frame_rate_denominator: 1,
                 frame_count,
+                sequence: or_core::PlanSequence::default(),
                 clips: clips
                     .iter()
                     .enumerate()
@@ -12609,6 +12610,7 @@ mod desktop {
                 frame_rate_numerator: 30,
                 frame_rate_denominator: 1,
                 frame_count,
+                sequence: or_core::PlanSequence::default(),
                 clips: digests
                     .iter()
                     .enumerate()
@@ -12733,6 +12735,7 @@ mod desktop {
                 frame_rate_numerator: 30,
                 frame_rate_denominator: 1,
                 frame_count: 1,
+                sequence: or_core::PlanSequence::default(),
                 clips: Vec::new(),
                 segments: vec![or_core::PlanSegment {
                     first_frame: 0,
@@ -12842,6 +12845,7 @@ mod desktop {
                 frame_rate_numerator: 30,
                 frame_rate_denominator: 1,
                 frame_count: 1,
+                sequence: or_core::PlanSequence::default(),
                 clips: Vec::new(),
                 segments: vec![or_core::PlanSegment {
                     first_frame: 0,

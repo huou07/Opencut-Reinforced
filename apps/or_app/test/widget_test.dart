@@ -12604,6 +12604,64 @@ void main() {
     }
   });
 
+  /// A receipt whose clips all agree but whose exposure moved must say so.
+  ///
+  /// Every clip can be unchanged while the shutter that gathered each frame's light
+  /// changed, and neither belongs to a clip — so a window that reported "the same
+  /// settings" from an empty clip list would be telling a person two deliveries
+  /// agree when one of them is a smeared render of the other.
+  testWidgets('a receipt that only moved its exposure says so', (tester) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..receipt = const DeliveryReceipt(
+        path: '/tmp/exposed.mkv',
+        sidecar: '/tmp/exposed.mkv.snapshot.json',
+        clips: 2,
+        digest: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        currentDigest: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        belongsToThisProject: true,
+        compared: true,
+        differences: [],
+        sequenceDifferences: ['shutter'],
+      );
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/exposed.orproj'
+      ..exportPath = '/tmp/exposed.mkv';
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      deliveryMemoryStore: InMemoryDeliveryMemoryStore(
+        memory: const DeliveryMemory(files: {'project-id': '/tmp/exposed.mkv'}),
+      ),
+      editorSettingsStore: _editorSettings(simpleMode: true),
+    );
+    await _createProject(tester, 'Exposed');
+
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+    final open = find.byKey(const ValueKey('export-open-last-receipt'));
+    await tester.ensureVisible(open);
+    await tester.pumpAndSettle();
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    expect(gateway.receipt?.agrees, isFalse);
+    expect(
+      find.text(
+        'Every clip agrees, but the delivery was exposed differently '
+        '(shutter changed).',
+      ),
+      findsOneWidget,
+      reason: 'a receipt whose only difference is the exposure must not read as agreement',
+    );
+    await tester.tap(find.byKey(const ValueKey('delivery-receipt-close')));
+    await tester.pumpAndSettle();
+    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+      await _pumpSpan(tester);
+    }
+  });
+
   /// A remembered address whose folder is gone must not be promised.
   ///
   /// Persisting the delivery address was the point of the previous lane, and this

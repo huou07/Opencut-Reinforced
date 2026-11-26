@@ -122,6 +122,49 @@ sidecar beside the folder is rewritten after the frames are published.
 an MP4 is one inter-frame stream — so `--reuse-from` is refused for anything but
 `--profile png` and the dialog offers the reuse only for the sequence.
 
+### What the plan knows about a frame that has no clip
+
+A render plan digests each clip: its identity, its span, and the settings the
+renderer resolves for it. That answers "did this clip move" for every edit that
+belongs to a clip, and it answered wrong for the edits that do not.
+
+A shutter gathers light across sub-frame instants for **every** frame, and a
+canvas decides the geometry every clip is scaled into — neither is attached to a
+clip, so neither appears in any clip's digest. Opening a 180° shutter on a
+144-frame project left the plan byte-identical, and the three surfaces that read
+it all said the same wrong thing:
+
+- `or timeline plan --since` answered **0 of 144 frames changed**.
+- `--reuse-from` therefore copied the previous delivery's frames over a render
+  that would now smear.
+- `or project receipt` compared a delivered file against the project, found no
+  clip difference, and printed "this project would render the same settings".
+
+Both records now carry a sequence block (`PlanSequence`, `SnapshotSequence`)
+holding the shutter in basis points and the canvas, and both digests cover it. A
+plan whose sequence moved dirties every frame **before** any per-clip comparison,
+because no clip moved and every frame still differs. A receipt reports the
+exposure as a NAMED difference — `shutter`, `canvas` — rather than as a count of
+clips, because "every clip agrees, but the delivery was exposed differently
+(shutter changed)" is a sentence a person can act on and "0 clips moved" is not.
+
+Two shapes of the same rule follow from it:
+
+- A plan or receipt written **before** these fields existed still reads. It reads
+  as the defaults, so a project that states something else is then reported as
+  differing — "redo it" is the safe answer for a record that never claimed the two
+  renders agreed. Refusing the file would have made every stored plan unreadable
+  instead.
+- The audio-side sequence settings are deliberately NOT in it. A master gain
+  changes no picture, so including it would re-render eighteen thousand frames for
+  a fader move.
+
+Measured: the same one-command sequence (`plan --save`, `set-shutter 5000`,
+`plan --since`) now answers `144 of 144 frames changed (100.0 %)` and the plan's
+first line reads `144 frames at 24/1 · 180° shutter (6 samples per frame), no
+sequence canvas`. Closing the shutter again restores the saved plan's digest and
+dirties nothing.
+
 ### A shutter that integrates a frame instead of sampling it
 
 A camera does not record an instant: it gathers the light that arrives while its

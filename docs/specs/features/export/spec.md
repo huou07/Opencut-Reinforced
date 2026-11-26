@@ -341,8 +341,13 @@ rendering.
   subject in a delivered frame is wider than the same subject at a closed shutter
   and reaches both before and after the frame's own instant, while a closed
   shutter renders the frame byte-identically to the sampler that runs today.
+- **AC13** A change to the sequence's exposure dirties every frame: a plan that
+  differs only in its shutter or its canvas reports `dirty_frames == 0..frame_count`,
+  a receipt whose clips all agree still reports which exposure setting moved, and
+  a plan or receipt written before these fields existed still reads.
 
 ## Test mapping
+| AC13 | `crates/or_core/src/application/tests/plan.rs::a_shutter_change_dirties_every_frame_because_it_changes_every_frame`, `::a_canvas_change_dirties_every_frame_because_it_resizes_every_frame`, `::a_plan_from_before_the_sequence_settings_reads_as_defaults`; `crates/or_core/src/render_snapshot.rs::tests::a_shutter_or_canvas_change_is_a_difference_a_receipt_reports`, `::a_receipt_from_before_the_sequence_settings_reads_as_defaults`; `crates/or_cli/tests/commands.rs::a_receipt_says_what_a_delivered_file_rendered_and_whether_the_project_moved_on`; `crates/or_app_bridge/src/api/project_media.rs::credit_tests::a_receipt_reports_an_exposure_change_the_clip_rows_cannot_see`; `apps/or_app/test/widget_test.dart::a receipt that only moved its exposure says so` | unit, CLI, widget |
 
 | Criterion | Check | Kind |
 |---|---|---|
@@ -406,6 +411,18 @@ rendering.
   share of the render, because the number that decides whether a re-render is
   worth starting is how much of it.
 
+- **R35** The SEQUENCE settings that decide what every frame looks like MUST be
+  part of both what a plan knows and what a receipt records, for the same reason
+  R28 gives about clips: a shutter integrates sub-frame instants for every frame
+  and a canvas decides the geometry every clip is scaled into, so either one
+  changes the whole render while every clip's own digest stays identical. A plan
+  and a receipt written before these fields existed MUST still be readable (they
+  read as the defaults, and a project that states otherwise then differs —
+  "redo it" is the safe answer for a record that never made the claim), and BOTH
+  `dirty_frames` and a receipt comparison MUST name WHICH exposure setting moved
+  rather than reporting a count of clips. The audio-side sequence settings are
+  deliberately NOT included: a master gain changes no picture, so including it
+  would re-render a long sequence for a fader move.
 
 - **R29** Reusing a previous delivery's frames MUST reproduce the PIXELS, not the
   bytes: the frame MUST be decoded and re-encoded, because a staged sequence was

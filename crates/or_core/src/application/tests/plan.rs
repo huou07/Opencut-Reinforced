@@ -3,7 +3,7 @@
 use super::super::*;
 use super::support::*;
 use super::*;
-use crate::render_plan::{DeadReason, RenderPlan, frame_time, frames_touched_by};
+use crate::render_plan::{DeadReason, PlanSequence, RenderPlan, frame_time, frames_touched_by};
 use serde_json::json;
 
 fn clip_id(index: usize) -> String {
@@ -201,6 +201,109 @@ fn a_grade_change_dirties_the_frames_that_clip_covers() {
     assert!(
         dirty.iter().all(|frame| (120..180).contains(frame)),
         "only the graded clip's own frames can differ: {dirty:?}"
+    );
+}
+
+/// The SHUTTER is a sequence setting that changes every frame's picture.
+///
+/// A shutter integrates several sub-frame instants, so turning it on changes what
+/// every frame of the render looks like — including frames whose clips did not
+/// move at all. The plan digested the frame rate and the clips and NOT the
+/// sequence's exposure, so `dirty_frames` answered "nothing to redo" about a
+/// delivered sequence that would now smear, and `--reuse-from` copied the old
+/// frames over it.
+#[test]
+fn a_shutter_change_dirties_every_frame_because_it_changes_every_frame() {
+    let mut session = session_with("plan-shutter", &[(0, 2), (4, 2)]);
+    let before = RenderPlan::of(&session.project).expect("planned");
+    let closed = before.digest.clone();
+    execute(
+        &mut session,
+        "timeline.sequence.set_shutter",
+        json!({ "fraction_basis_points": 5000 }),
+    )
+    .unwrap();
+    let after = RenderPlan::of(&session.project).expect("planned");
+    assert_ne!(
+        closed, after.digest,
+        "a shutter must change the plan, or nothing downstream can see it"
+    );
+    let dirty = before.dirty_frames(&after);
+    assert_eq!(
+        dirty.len(),
+        before.frame_count as usize,
+        "a shutter reaches every frame, not only the ones a clip covers"
+    );
+    // And closing it again returns the plan to what it was, so a person who tries
+    // the shutter and changes their mind reuses their first delivery.
+    execute(
+        &mut session,
+        "timeline.sequence.set_shutter",
+        json!({ "fraction_basis_points": 0 }),
+    )
+    .unwrap();
+    let reopened = RenderPlan::of(&session.project).expect("planned");
+    assert_eq!(
+        closed, reopened.digest,
+        "closing the shutter must restore the plan"
+    );
+    assert!(before.dirty_frames(&reopened).is_empty());
+}
+
+/// The CANVAS is the other sequence setting that reaches every frame.
+///
+/// A canvas decides the geometry every clip is scaled into, so changing it
+/// changes every frame of the render. It is not a clip setting, so no clip digest
+/// moves — the same blindness the shutter had, and the same consequence.
+#[test]
+fn a_canvas_change_dirties_every_frame_because_it_resizes_every_frame() {
+    let mut session = session_with("plan-canvas", &[(0, 2), (4, 2)]);
+    let before = RenderPlan::of(&session.project).expect("planned");
+    assert_eq!(before.sequence.canvas, None);
+    execute(
+        &mut session,
+        "timeline.sequence.set_canvas",
+        json!({ "sequence_canvas": { "width": 1920, "height": 1080 } }),
+    )
+    .unwrap();
+    let after = RenderPlan::of(&session.project).expect("planned");
+    assert_ne!(before.digest, after.digest, "a canvas must change the plan");
+    assert_eq!(
+        after
+            .sequence
+            .canvas
+            .map(|canvas| (canvas.width, canvas.height)),
+        Some((1920, 1080))
+    );
+    assert_eq!(
+        before.dirty_frames(&after).len(),
+        before.frame_count as usize,
+        "a canvas reaches every frame"
+    );
+}
+
+/// A plan written before the sequence settings existed still reads, and dirties
+/// everything against a project that states them.
+///
+/// The old plan cannot prove the two renders agreed, so the safe answer is "redo
+/// it". A read that REFUSED the file would make every stored plan unreadable; a
+/// read that silently assumed agreement would reuse frames across a change it
+/// never saw.
+#[test]
+fn a_plan_from_before_the_sequence_settings_reads_as_defaults() {
+    let session = session_with("plan-old", &[(0, 2)]);
+    let plan = RenderPlan::of(&session.project).expect("planned");
+    let mut stored = serde_json::to_value(&plan).expect("encoded");
+    // What a build before this field wrote.
+    stored
+        .as_object_mut()
+        .expect("an object")
+        .remove("sequence");
+    let old: RenderPlan = serde_json::from_value(stored).expect("an old plan must still read");
+    assert_eq!(old.sequence, PlanSequence::default());
+    assert_eq!(
+        old.digest, plan.digest,
+        "the digest is carried, not recomputed"
     );
 }
 

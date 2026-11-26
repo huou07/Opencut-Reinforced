@@ -160,6 +160,39 @@ impl PlanSegment {
     }
 }
 
+/// The sequence-level settings that decide what EVERY frame looks like.
+///
+/// A clip's digest covers what a clip looks like. It cannot cover the settings a
+/// frame is EXPOSED with, because those belong to the sequence rather than to any
+/// clip: a shutter gathers light across sub-frame instants and a canvas decides
+/// the geometry every clip is scaled into, so turning either on changes every
+/// frame of the render while every clip's own digest stays identical.
+///
+/// Without this the plan answered "nothing to redo" about a delivered sequence
+/// that would now smear, and `--reuse-from` copied the old frames over it.
+///
+/// The audio-side sequence settings are deliberately NOT here: a master gain
+/// changes no picture, and listing it would make a fader move re-render eighteen
+/// thousand frames for nothing.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlanSequence {
+    /// Shutter width in ten-thousandths of one frame interval; 0 is closed.
+    #[serde(default)]
+    pub shutter_basis_points: u16,
+    /// The canvas every clip is scaled into, or `None` when the sequence has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas: Option<SequenceSize>,
+}
+
+/// A sequence canvas as the plan records it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SequenceSize {
+    pub width: u32,
+    pub height: u32,
+}
+
 /// What one project revision renders, compiled before any pixel is drawn.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -175,6 +208,13 @@ pub struct RenderPlan {
     pub frame_rate_denominator: u32,
     /// The whole render's frame count.
     pub frame_count: u64,
+    /// The settings that decide what every frame looks like, whatever its clips
+    /// are. Defaulted on read: a plan written before this field existed cannot
+    /// say what the sequence's exposure was, so it reads as the defaults and a
+    /// project that states otherwise is dirtied in full — the safe answer, since
+    /// an old plan cannot prove the two renders agreed.
+    #[serde(default)]
+    pub sequence: PlanSequence,
     /// Every clip the timeline holds, live or dead.
     pub clips: Vec<PlannedClip>,
     /// The segments, in frame order, covering `0..frame_count`.
@@ -230,7 +270,14 @@ impl RenderPlan {
             return None;
         }
         let segments = plan_segments(&clips, frame_count)?;
-        let digest = plan_digest(document, rate, frame_count, &clips, &segments);
+        let sequence = PlanSequence {
+            shutter_basis_points: timeline.shutter().fraction_basis_points(),
+            canvas: timeline.sequence_canvas().map(|canvas| SequenceSize {
+                width: canvas.width(),
+                height: canvas.height(),
+            }),
+        };
+        let digest = plan_digest(document, rate, frame_count, sequence, &clips, &segments);
         Some(Self {
             schema_version: RENDER_PLAN_SCHEMA_VERSION,
             project: document.id().to_string(),
@@ -238,6 +285,7 @@ impl RenderPlan {
             frame_rate_numerator: rate.numerator(),
             frame_rate_denominator: rate.denominator(),
             frame_count,
+            sequence,
             clips,
             segments,
             digest,
@@ -294,6 +342,11 @@ impl RenderPlan {
         }
         if self.digest == other.digest {
             return Vec::new();
+        }
+        // A sequence-level change reaches every frame, so it is answered before
+        // any per-clip comparison: no clip's digest moved, and every frame differs.
+        if self.sequence != other.sequence {
+            return (0..self.frame_count).collect();
         }
         let mut dirty = Vec::new();
         for frame in 0..self.frame_count {
@@ -444,6 +497,7 @@ fn plan_digest(
     document: &ProjectDocument,
     rate: RationalRate,
     frame_count: u64,
+    sequence: PlanSequence,
     clips: &[PlannedClip],
     segments: &[PlanSegment],
 ) -> String {
@@ -453,6 +507,16 @@ fn plan_digest(
     hasher.update(rate.numerator().to_le_bytes());
     hasher.update(rate.denominator().to_le_bytes());
     hasher.update(frame_count.to_le_bytes());
+    hasher.update(sequence.shutter_basis_points.to_le_bytes());
+    match sequence.canvas {
+        Some(canvas) => {
+            hasher.update(canvas.width.to_le_bytes());
+            hasher.update(canvas.height.to_le_bytes());
+        }
+        None => {
+            hasher.update([0u8; 8]);
+        }
+    }
     for clip in clips {
         hasher.update(clip.clip_id.as_bytes());
         hasher.update(clip.first_frame.to_le_bytes());

@@ -441,6 +441,7 @@ class RustProjectGateway implements ProjectGateway {
               clip: difference.clip,
             ),
         ],
+        sequenceDifferences: view.sequenceDifferences,
       );
     } on rust.ProjectBridgeError catch (error) {
       throw ProjectGatewayException(error.code, error.message);

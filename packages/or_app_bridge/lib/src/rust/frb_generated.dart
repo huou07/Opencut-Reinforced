@@ -9870,8 +9870,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   DeliveryReceiptView dco_decode_delivery_receipt_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return DeliveryReceiptView(
       path: dco_decode_String(arr[0]),
       sidecar: dco_decode_String(arr[1]),
@@ -9881,7 +9881,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       currentDigest: dco_decode_String(arr[5]),
       belongsToThisProject: dco_decode_bool(arr[6]),
       differences: dco_decode_list_delivery_difference_view(arr[7]),
-      compared: dco_decode_bool(arr[8]),
+      sequenceDifferences: dco_decode_list_String(arr[8]),
+      compared: dco_decode_bool(arr[9]),
     );
   }
 
@@ -12899,6 +12900,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_differences = sse_decode_list_delivery_difference_view(
       deserializer,
     );
+    var var_sequenceDifferences = sse_decode_list_String(deserializer);
     var var_compared = sse_decode_bool(deserializer);
     return DeliveryReceiptView(
       path: var_path,
@@ -12909,6 +12911,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       currentDigest: var_currentDigest,
       belongsToThisProject: var_belongsToThisProject,
       differences: var_differences,
+      sequenceDifferences: var_sequenceDifferences,
       compared: var_compared,
     );
   }
@@ -17028,6 +17031,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.currentDigest, serializer);
     sse_encode_bool(self.belongsToThisProject, serializer);
     sse_encode_list_delivery_difference_view(self.differences, serializer);
+    sse_encode_list_String(self.sequenceDifferences, serializer);
     sse_encode_bool(self.compared, serializer);
   }
 

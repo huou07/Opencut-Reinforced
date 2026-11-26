@@ -3240,6 +3240,70 @@ fn a_receipt_says_what_a_delivered_file_rendered_and_whether_the_project_moved_o
     // "clip e9d5… at track 0 clip 0" is.
     assert_eq!(differences[0]["clip_id"], clip_id.as_str());
     assert_eq!(differences[0]["kind"], "settings");
+    assert!(
+        after["comparison"]["sequence"]
+            .as_array()
+            .is_some_and(|sequence| sequence.is_empty()),
+        "only a clip moved, so nothing about the exposure did: {after}"
+    );
+
+    // A shutter reaches every frame without moving a single clip, so a comparison
+    // that read only the clip list would call the two deliveries the same. This is
+    // the half the shutter increment left unmeasured when it shipped. The clip is
+    // put back first, so the ONLY difference is the exposure — otherwise this lane
+    // would pass on the clip edit above alone.
+    let restored = run(&[
+        "timeline",
+        "set-clip-audio",
+        "--project",
+        project.to_str().unwrap(),
+        "--clip",
+        &clip_id,
+        "--noise-reduction-db",
+        "0",
+        "--json",
+    ]);
+    assert!(restored.status.success());
+    let shot = run(&[
+        "timeline",
+        "set-shutter",
+        "--project",
+        project.to_str().unwrap(),
+        "--basis-points",
+        "5000",
+        "--json",
+    ]);
+    assert!(shot.status.success());
+    let exposed = json(&[
+        "project",
+        "receipt",
+        "--sidecar",
+        receipt_path.to_str().unwrap(),
+        "--project",
+        project.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(exposed["comparison"]["matches"], false);
+    assert_eq!(
+        exposed["comparison"]["sequence"],
+        serde_json::json!(["shutter"]),
+        "the answer must name WHICH exposure setting moved: {exposed}"
+    );
+    // And the plain-text form says it in words, rather than claiming the settings
+    // agree because every clip did.
+    let spoken = run(&[
+        "project",
+        "receipt",
+        "--sidecar",
+        receipt_path.to_str().unwrap(),
+        "--project",
+        project.to_str().unwrap(),
+    ]);
+    let words = String::from_utf8_lossy(&spoken.stdout);
+    assert!(
+        words.contains("exposed differently") && words.contains("shutter"),
+        "a person reading this must be told the exposure moved: {words}"
+    );
 }
 
 /// A receipt from another project is refused rather than compared.
@@ -3795,6 +3859,13 @@ fn the_plan_verb_names_the_clip_a_frame_draws_and_what_draws_nothing() {
     ]);
     let total = after["dirty_frame_count"].as_u64().unwrap_or(0);
     assert!(total > 0, "a grade must be visible to the plan: {after}");
+    // The sequence settings ride along, because they are the change that reaches
+    // every frame without moving any clip.
+    assert!(
+        after["sequence"]["shutter"].is_null() || after["sequence"]["shutter"].is_string(),
+        "the plan must report its shutter: {after}"
+    );
+    assert_eq!(after["sequence"]["shutter_basis_points"], 0);
     let shown = after["dirty_frames"]["shown"]
         .as_array()
         .cloned()

@@ -72,6 +72,46 @@ pub struct ClipSnapshot {
     pub digest: String,
 }
 
+/// The sequence settings a render was exposed with.
+///
+/// Kept apart from the clip list because they are not attached to any clip: a
+/// shutter gathers light across sub-frame instants and a canvas decides the
+/// geometry every clip is scaled into, so either one changes every frame of the
+/// render while every clip's own digest stays identical. A receipt that digested
+/// only clips answered "matches" for two deliveries that could not look more
+/// different.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SnapshotSequence {
+    /// Shutter width in ten-thousandths of one frame interval; 0 is closed.
+    #[serde(default)]
+    pub shutter_basis_points: u16,
+    /// The canvas every clip is scaled into, or `None` when the sequence has one
+    /// of no fixed size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas_width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas_height: Option<u32>,
+}
+
+impl SnapshotSequence {
+    /// Whether two renders were exposed the same way, whatever their clips did.
+    ///
+    /// Split out because the answer is a SENTENCE a receipt has to print, not a
+    /// boolean a caller can infer: a shutter that opened from nothing to a half
+    /// frame is a different explanation from one canvas replacing another.
+    pub fn differences(&self, other: &Self) -> Vec<&'static str> {
+        let mut differences = Vec::new();
+        if self.shutter_basis_points != other.shutter_basis_points {
+            differences.push("shutter");
+        }
+        if self.canvas_width != other.canvas_width || self.canvas_height != other.canvas_height {
+            differences.push("canvas");
+        }
+        differences
+    }
+}
+
 /// The render state of a whole project.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -80,6 +120,11 @@ pub struct RenderSnapshot {
     /// The project this snapshot belongs to, so a snapshot cannot be compared
     /// against another project's by accident.
     pub project: String,
+    /// The settings every frame was exposed with. Defaulted on read, because a
+    /// receipt written before this field existed cannot say what the sequence was
+    /// and reading it as "nothing to report" would be a claim nobody checked.
+    #[serde(default)]
+    pub sequence: SnapshotSequence,
     /// One entry per clip, in track order then clip order.
     pub clips: Vec<ClipSnapshot>,
     /// A digest over the whole list, so a comparison is one string before it is a
@@ -142,10 +187,18 @@ impl RenderSnapshot {
                 });
             }
         }
-        let digest = overall_digest(document.id().to_string().as_str(), &clips);
+        let timeline = document.timeline();
+        let canvas = timeline.sequence_canvas();
+        let sequence = SnapshotSequence {
+            shutter_basis_points: timeline.shutter().fraction_basis_points(),
+            canvas_width: canvas.map(|canvas| canvas.width()),
+            canvas_height: canvas.map(|canvas| canvas.height()),
+        };
+        let digest = overall_digest(document.id().to_string().as_str(), sequence, &clips);
         Self {
             schema_version: RENDER_SNAPSHOT_SCHEMA_VERSION,
             project: document.id().to_string(),
+            sequence,
             clips,
             digest,
         }
@@ -157,6 +210,20 @@ impl RenderSnapshot {
     /// as the settings go. It cannot promise the same bytes — an encoder, a
     /// hardware path or a source file can differ — and saying so is the point of
     /// returning a list of *settings* differences rather than a boolean.
+    /// What moved about how every frame was EXPOSED, as opposed to what a clip looks
+    /// like.
+    ///
+    /// A separate answer from [`Self::differences`] because it is a separate fact: a
+    /// clip list can be identical while the shutter that gathered light for every
+    /// frame, or the canvas every clip was scaled into, changed. Empty when the two
+    /// snapshots name different projects, for the same reason `differences` is.
+    pub fn sequence_differences(&self, other: &Self) -> Vec<&'static str> {
+        if self.project != other.project {
+            return Vec::new();
+        }
+        self.sequence.differences(&other.sequence)
+    }
+
     pub fn differences(&self, other: &Self) -> Vec<SnapshotDifference> {
         let mut differences = Vec::new();
         if self.project != other.project {
@@ -217,11 +284,14 @@ pub fn clip_settings_digest(clip: &TimelineClip, defaults: &RenderDefaults) -> S
     hex(&hasher.finalize())
 }
 
-/// A digest over the whole clip list.
-fn overall_digest(project: &str, clips: &[ClipSnapshot]) -> String {
+/// A digest over the whole clip list and the sequence it was exposed with.
+fn overall_digest(project: &str, sequence: SnapshotSequence, clips: &[ClipSnapshot]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"opencut-reinforced-render-snapshot");
     hasher.update(project.as_bytes());
+    hasher.update(sequence.shutter_basis_points.to_le_bytes());
+    hasher.update(sequence.canvas_width.unwrap_or(u32::MAX).to_le_bytes());
+    hasher.update(sequence.canvas_height.unwrap_or(u32::MAX).to_le_bytes());
     for clip in clips {
         hasher.update(clip.clip_id.as_bytes());
         hasher.update(clip.digest.as_bytes());
@@ -340,6 +410,72 @@ mod tests {
         assert_eq!(snapshot.clips.len(), 1);
         assert_eq!(snapshot.digest.len(), 64, "a SHA-256 is 64 hex characters");
         assert_eq!(snapshot.schema_version, RENDER_SNAPSHOT_SCHEMA_VERSION);
+    }
+
+    /// A receipt must not say "matches" about a delivery exposed differently.
+    ///
+    /// The clip list is what a receipt digested, so a shutter or a canvas — which
+    /// belong to the sequence and reach every frame — left the receipt identical and
+    /// the window told a person the two deliveries agreed. Measured before this: a
+    /// 5000-basis-point shutter added to a delivered project compared as
+    /// `matches: true` with zero clip differences.
+    #[test]
+    fn a_shutter_or_canvas_change_is_a_difference_a_receipt_reports() {
+        let base = document_with_one_clip();
+        let delivered = RenderSnapshot::of(&base);
+
+        let mut wider_shutter = base.clone();
+        wider_shutter.set_shutter_for_command(
+            crate::ShutterInterval::HALF,
+            crate::ProjectRevision::INITIAL,
+        );
+        let shot = RenderSnapshot::of(&wider_shutter);
+        assert_ne!(
+            delivered.digest, shot.digest,
+            "a shutter reaches every frame, so a receipt that ignores it is wrong"
+        );
+        assert_eq!(
+            delivered.sequence_differences(&shot),
+            vec!["shutter"],
+            "the answer must name WHICH exposure setting moved"
+        );
+        assert!(
+            delivered.differences(&shot).is_empty(),
+            "no clip's own settings moved, which is exactly why the clip list alone could not see it"
+        );
+
+        let mut resized = base.clone();
+        resized.set_sequence_canvas_for_command(
+            Some(crate::SequenceCanvas::new(1920, 1080).expect("a valid canvas")),
+            crate::ProjectRevision::INITIAL,
+        );
+        let canvas = RenderSnapshot::of(&resized);
+        assert_eq!(delivered.sequence_differences(&canvas), vec!["canvas"]);
+        assert_ne!(delivered.digest, canvas.digest);
+    }
+
+    /// A receipt written before the sequence settings existed still reads.
+    ///
+    /// It cannot say what the sequence was, so it reads as the defaults rather than
+    /// making the file unreadable; a project that states otherwise is then reported
+    /// as differing, which is the safe answer for a record that never made the claim.
+    #[test]
+    fn a_receipt_from_before_the_sequence_settings_reads_as_defaults() {
+        let document = document_with_one_clip();
+        let snapshot = RenderSnapshot::of(&document);
+        let mut stored = serde_json::to_value(&snapshot).expect("encoded");
+        stored
+            .as_object_mut()
+            .expect("an object")
+            .remove("sequence");
+        let old: RenderSnapshot = serde_json::from_value(stored).expect("an old receipt reads");
+        assert_eq!(old.sequence, SnapshotSequence::default());
+        assert_eq!(
+            old.digest, snapshot.digest,
+            "the digest is carried, not recomputed"
+        );
+        let closed = RenderSnapshot::of(&document);
+        assert!(old.sequence_differences(&closed).is_empty());
     }
 
     /// The property the module exists for: a default that moves moves the digest.

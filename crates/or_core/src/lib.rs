@@ -166,14 +166,14 @@ pub use project_storage::{
     load_project_file, replace_published_file, save_project_file_atomic,
 };
 pub use render_plan::{
-    DeadReason, MAX_RENDER_PLAN_CLIPS, MAX_RENDER_PLAN_SEGMENTS, PlanSegment, PlannedClip,
-    RENDER_PLAN_SCHEMA_VERSION, RenderPlan, frame_time, frames_touched_by, plan_of_project,
-    planned_ids, snapshot_matches,
+    DeadReason, MAX_RENDER_PLAN_CLIPS, MAX_RENDER_PLAN_SEGMENTS, PlanSegment, PlanSequence,
+    PlannedClip, RENDER_PLAN_SCHEMA_VERSION, RenderPlan, SequenceSize, frame_time,
+    frames_touched_by, plan_of_project, planned_ids, snapshot_matches,
 };
 
 pub use render_snapshot::{
     ClipSnapshot, RENDER_SNAPSHOT_SCHEMA_VERSION, RenderSnapshot, SnapshotDifference,
-    snapshot_sidecar_path,
+    SnapshotSequence, snapshot_sidecar_path,
 };
 pub use subtitle_io::{
     CaptionExportError, CaptionFileFormat, CaptionImportError, CaptionImportPlan, ImportedCaption,

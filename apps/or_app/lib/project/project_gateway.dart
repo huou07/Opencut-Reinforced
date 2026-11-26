@@ -63,6 +63,7 @@ class DeliveryReceipt {
     required this.belongsToThisProject,
     required this.compared,
     required this.differences,
+    this.sequenceDifferences = const [],
   });
 
   /// The delivered file or sequence folder the receipt sits beside.
@@ -81,8 +82,23 @@ class DeliveryReceipt {
   final bool compared;
   final List<DeliveryDifference> differences;
 
+  /// Which EXPOSURE settings moved, as names (`shutter`, `canvas`).
+  ///
+  /// Kept apart from [differences] because it answers a separate question: every
+  /// clip can be unchanged while the shutter that gathered each frame's light, or
+  /// the canvas every clip was scaled into, moved — and neither belongs to a clip.
+  /// Empty on a receipt written before the engine recorded them, which is why it
+  /// defaults rather than being required.
+  final List<String> sequenceDifferences;
+
   /// Whether the project would render the same settings the receipt recorded.
-  bool get agrees => compared && belongsToThisProject && differences.isEmpty;
+  ///
+  /// Both lists, because either alone can be empty while the delivery differs.
+  bool get agrees =>
+      compared &&
+      belongsToThisProject &&
+      differences.isEmpty &&
+      sequenceDifferences.isEmpty;
 
   /// The sentence the window shows, in one place so two surfaces cannot disagree.
   String get summary {
@@ -94,12 +110,22 @@ class DeliveryReceipt {
       return 'The project is no longer open, so this receipt describes the file but '
           'cannot be compared with an edit.';
     }
-    if (differences.isEmpty) {
+    if (differences.isEmpty && sequenceDifferences.isEmpty) {
       return 'This project would render the same settings the delivered file was '
           'made with.';
     }
-    return '${differences.length} clip${differences.length == 1 ? '' : 's'} moved '
+    if (differences.isEmpty) {
+      // Every clip agrees and the file still cannot look the same, because of how
+      // each frame was exposed. Saying "the same settings" here would be a claim
+      // this receipt refutes.
+      return 'Every clip agrees, but the delivery was exposed differently '
+          '(${sequenceDifferences.join(', ')} changed).';
+    }
+    final clips =
+        '${differences.length} clip${differences.length == 1 ? '' : 's'} moved '
         'since this file was delivered.';
+    if (sequenceDifferences.isEmpty) return clips;
+    return '$clips Its ${sequenceDifferences.join(', ')} also changed.';
   }
 
   @override
@@ -112,7 +138,8 @@ class DeliveryReceipt {
       other.currentDigest == currentDigest &&
       other.belongsToThisProject == belongsToThisProject &&
       other.compared == compared &&
-      _sameDifferences(other.differences, differences);
+      _sameDifferences(other.differences, differences) &&
+      _sameSequenceDifferences(other.sequenceDifferences, sequenceDifferences);
 
   @override
   int get hashCode => Object.hash(
@@ -124,7 +151,16 @@ class DeliveryReceipt {
     belongsToThisProject,
     compared,
     Object.hashAll(differences),
+    Object.hashAll(sequenceDifferences),
   );
+
+  static bool _sameSequenceDifferences(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var index = 0; index < a.length; index += 1) {
+      if (a[index] != b[index]) return false;
+    }
+    return true;
+  }
 
   static bool _sameDifferences(
     List<DeliveryDifference> a,

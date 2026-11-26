@@ -1255,6 +1255,13 @@ pub struct DeliveryReceiptView {
     pub current_digest: String,
     pub belongs_to_this_project: bool,
     pub differences: Vec<DeliveryDifferenceView>,
+    /// Which EXPOSURE settings moved, as names (`"shutter"`, `"canvas"`).
+    ///
+    /// Separate from `differences` because it answers a separate question: a
+    /// delivery can have every clip unchanged and still not look the same, because
+    /// the shutter that gathered light for each frame or the canvas every clip was
+    /// scaled into changed — and neither belongs to a clip.
+    pub sequence_differences: Vec<String>,
     /// Whether the delivered settings could be compared at all.
     ///
     /// False when the host had gone by the time the receipt was opened: the file's own
