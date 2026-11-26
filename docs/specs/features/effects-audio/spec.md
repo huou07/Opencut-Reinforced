@@ -1,7 +1,7 @@
 # Specification — Visual settings, effects, colour and audio controls
 
 Status: READY
-Last reviewed: 2026-11-24
+Last reviewed: 2026-11-27
 
 Scope: per-clip visual parameters (transform, crop, opacity, animation), the
 closed effect and transition set, the colour assumptions shared by preview and

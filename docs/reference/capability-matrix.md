@@ -1,6 +1,6 @@
 # Capability matrix — what OR can actually do today
 
-Last reviewed: 2026-11-26
+Last reviewed: 2026-11-27
 Revision audited: `b1bfc964`, refreshed after the composition-refresh round;
 the mask-placement rows were reviewed again at `9d4b8524` on 2026-11-24, and
 row 55 (temporal accumulation) at the shutter increment on 2026-11-26
