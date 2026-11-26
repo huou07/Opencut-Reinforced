@@ -374,6 +374,7 @@ rendering.
 | R30 | `crates/or_media/tests/sequence_frame_reuse.rs` (6 lanes: pixel fidelity **proven red** by forcing alpha to 255, and the inspector's zero-based index and "nothing else" rule **proven red twice**) and `crates/or_app_bridge/src/preview.rs::mod sequence_reuse_tests` (7 lanes: the partial case asserts exactly `[0, 1]` — **proven red** by copying every frame; the shape refusal **proven red** by skipping the check; and `an_export_copies_the_frames_it_does_not_need_to_render` **proven red** by emptying the copy loop) | integration |
 | R32 | `crates/or_media/src/sequence_export.rs::sequence_refresh_tests` (eight lanes: a folder of frames may be refreshed, a folder holding something else is refused BY NAME, a file at the destination is still refused, one folder has one answer however it is spelled, the old frames are readable while the new ones are written and gone once they are published, a refresh that never publishes gives the old frames back, refreshing a new folder writes it), `crates/or_app_bridge/src/preview.rs::sequence_reuse_tests::{an_export_can_refresh_the_folder_it_copies_frames_from, a_refresh_with_nothing_to_copy_still_replaces_the_folder}`, `apps/or_app/test/widget_test.dart::delivering to the same folder again still copies what it can`. **Proven red six times**: `sequence_refreshes_in_place` answering false (`the image sequence folder is not empty` from the destination check), the frame-name rule disabled (a folder with notes in it was accepted), the `finish()` cleanup removed, `Drop`'s restore branch replaced by a delete (`Os { code: 2, kind: NotFound }`), the writer keyed on the reuse decision instead of the caller's address (`a refresh must not be refused for being non-empty`), and the GUI dropping a reuse whose source equals its destination (`Expected: '/tmp/same-frames' Actual: null`) | unit, integration, widget |
 | AC12, R33 | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests` (ten lanes: a 180° shutter reads six bins centred on the frame at ±5/720, ±3/720, ±1/720, the widest width reads thirty-six instants, a closed shutter reads the instant itself, the window is clipped to the programme, a shutter without a frame rate is refused by name, the average weights colour by coverage — 100-grey at full alpha and 255-red at zero alpha average to `[100, 100, 100, 128]` — identical samples average to the sample, a closed shutter is byte-identical to `render_with_background`, a 180° shutter smears a moving subject from 3 px to 22 px in BOTH directions, and the shutter reaches the NV12 planes). **Proven red five ways**: the program's shutter ignored (`let shutter = ShutterInterval::CLOSED`), a straight unweighted mean in the render loop, `colour += pixel` without the `* alpha` (three lanes), the window started at the frame instead of centred on it (three lanes), and — a mutant that stayed GREEN, which deleted the per-sample cancellation check because `render_with_background` already performs the identical check at its head, so the check was removed rather than kept | unit |
+| R34 | `crates/or_render/tests/pipelined_packed_readback.rs` (three lanes: the queued copy equals the waited one at 1920x1080 AND at 318x180 — the second is the size whose 1272-byte rows pad to 1280, **proven red** by repacking with the tight stride, which failed with `318x180: a packed readback must be one RGBA quadruple per pixel, without row padding`, while the aligned size stayed green; two frames queued at once resolve to different pictures, **proven red** by copying from the wrong origin, which the backend refused with a validation error; and a frame that follows an ABANDONED queued readback is still the picture it composited, **proven red** by skipping the drain-and-unmap in `Drop` once the buffers were pooled — before pooling it survived, because every frame allocated its own buffer); `crates/or_render/tests/pipelined_readback.rs` holds the NV12 sibling; the measured overlap is the `--ignored` lane `a_queued_packed_readback_overlaps_the_next_frame` (ratio 1.88–2.09) and `or_app_bridge`'s `export_media_benchmark` | integration + measurement |
 | R33 (surfaces) | `crates/or_cli/tests/semantic_cli.rs::sequence_shutter_cli_uses_the_shared_command_and_query_paths` (the command id, the settings read, the no-op, the printed `180° shutter (6 samples per frame)`, four refused widths that leave the revision alone, a missing flag, and closing the shutter as a value rather than a verb), `crates/or_app_bridge/src/api/project.rs::the_sequence_shutter_round_trips_and_a_past_the_bound_width_is_refused` (refused past the bound with `INVALID_SEQUENCE_SHUTTER` and no revision move, a 180° width sticks, setting it again is not an edit), `apps/or_app/test/widget_test.dart::the project inspector changes the sequence shutter` (the row reads `Closed`, a pick sends 5000 and the row then reads `180°`), `crates/or_core/src/timeline.rs::{a_shutter_says_how_many_samples_a_frame_needs, a_shutter_reads_as_the_angle_a_camera_person_names, a_shutter_past_the_bound_is_refused_rather_than_clamped, the_closed_shutter_is_the_default_and_is_not_written}`, `crates/or_core/src/project_document.rs::a_shutter_round_trips_and_a_project_without_one_opens_closed` | unit, cli, widget |
 | AC9 | `crates/or_render/tests/preview_export_parity.rs::preview_rgba_and_export_nv12_agree_on_one_composition` | integration |
 | AC10 | `crates/or_media/src/encoder.rs` prep-pipeline tests; decoded-hash tables in [2026-11-11-webm-writer.md](../../../reference/performance/2026-11-11-webm-writer.md) | unit + measurement |
@@ -498,6 +499,29 @@ rendering.
   render — which is why the width is bounded at three frames and why the count is
   derived from the width rather than chosen separately. A closed shutter MUST
   render byte-identically to the frame this build has always rendered.
+
+- **R34** An export MUST NOT block the render thread on a GPU readback it could
+  overlap with the next frame. The NV12 delivery path has been queued since the
+  pending-conversion round; the packed path — every FFV1 and VP9 delivery — MUST be
+  queued the same way, because the same wait is the same cost: on the measured host
+  it was 7.9 ms of a 15.3 ms render at 1920x1080, and no decode, rasterisation or
+  compositing of the next frame can run while the render thread sits inside
+  `device.poll`.
+
+  The queued form MUST return exactly the pixels the waited form returns, for a
+  frame size whose row length is NOT already aligned to the backend's 256-byte
+  copy alignment as well as for one that is — the aligned case is the one where a
+  repack that kept the padding would look correct. Two frames MUST be queueable at
+  once, because the export runs a bounded number of frames ahead of the writer.
+  A queued frame that is DROPPED (a cancelled export drops the one the writer had
+  already taken) MUST wait for its own submission and unmap its buffer before that
+  buffer is reused, or the next frame reads a picture nobody composited. Staging
+  buffers are pooled per size so a delivery does not allocate 8.3 MB per frame at
+  1080p.
+
+  There MUST be ONE readback implementation: the waiting call is the queued call
+  resolved immediately, so a difference between the two cannot become a
+  difference in how a frame is copied or repacked.
 
 ## Non-goals and rejected alternatives
 

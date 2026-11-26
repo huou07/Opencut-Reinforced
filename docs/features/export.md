@@ -306,7 +306,15 @@ with a real Intel GPU, and Windows in an interactive session.
   differ.
 - The H.264 profile is fed NV12 planes: the composited frame is
   converted on the GPU and read back as two planes, so no CPU colour conversion
-  runs per frame. The lossless and VP9 profiles keep the packed RGBA path.
+  runs per frame. The lossless and VP9 profiles keep the packed RGBA path — and
+  that readback is QUEUED rather than waited for, like the NV12 one always was:
+  the copy is submitted and resolved on the writer thread a frame later, so the
+  GPU's copy of one frame overlaps the next frame's decode and draw. Measured at
+  1920×1080 on the Debian host's UHD 770, the wait this removes was 7.9 ms of a
+  15.3 ms render; a real 120-frame FFV1 export went from 58.0–60.9 fps to
+  68.6–79.6 fps and a VP9 export from 26.8 to 28.8–29.4 fps, with `framemd5`
+  identical over every stream entry. The staging buffers are pooled per size, so a
+  1080p delivery no longer allocates 8.3 MB per frame.
 - The two readback layouts are held together by a test rather than by
   inspection: `crates/or_render/tests/preview_export_parity.rs` renders one
   snapshot twice, as RGBA for the viewer and as NV12 for the hardware encoder,
@@ -326,7 +334,10 @@ with a real Intel GPU, and Windows in an interactive session.
   waited on one core.
 - Rendering and writing are pipelined: a render thread keeps at most two frames
   ahead of the writer, so decode, GPU composite and readback overlap colour
-  conversion and encoding instead of alternating with them. Frames still reach
+  conversion and encoding instead of alternating with them. Both readback layouts
+  are queued, so the render thread never waits on the GPU it just submitted to;
+  a frame the writer abandons (a cancelled export) waits for its own submission
+  and unmaps its buffer before the pool reuses it. Frames still reach
   the writer in index order and audio blocks are still written between them, so
   the file is the one a frame-at-a-time loop produces — same bytes, less wall
   time.

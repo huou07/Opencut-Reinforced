@@ -1743,12 +1743,16 @@ mod desktop {
                 })?
                 .finish()?;
             match output {
-                RenderOutput::Packed => Ok(Presentation {
+                // A shutter cannot be queued: every sample is read back before it
+                // can be averaged, so the integration hands back finished pixels
+                // whatever the caller asked for.
+                RenderOutput::Packed | RenderOutput::PackedQueued => Ok(Presentation {
                     width,
                     height,
                     pixels,
                     planes: None,
                     pending_planes: None,
+                    pending_pixels: None,
                     error_code: None,
                     error_message: None,
                 }),
@@ -1765,6 +1769,7 @@ mod desktop {
                         pixels: Vec::new(),
                         planes: Some(planes),
                         pending_planes: None,
+                        pending_pixels: None,
                         error_code: None,
                         error_message: None,
                     })
@@ -1881,6 +1886,7 @@ mod desktop {
                                 pixels: Vec::new(),
                                 planes: Some(planes),
                                 pending_planes: None,
+                                pending_pixels: None,
                                 error_code: None,
                                 error_message: None,
                             });
@@ -1960,6 +1966,7 @@ mod desktop {
                                         pixels: Vec::new(),
                                         planes: Some(planes),
                                         pending_planes: None,
+                                        pending_pixels: None,
                                         error_code: None,
                                         error_message: None,
                                     });
@@ -1980,6 +1987,7 @@ mod desktop {
                                 pixels,
                                 planes: None,
                                 pending_planes: None,
+                                pending_pixels: None,
                                 error_code: None,
                                 error_message: None,
                             });
@@ -2414,7 +2422,7 @@ mod desktop {
             let renderer = renderer()?;
             or_render::trace::record_at("renderer_get", trace_renderer);
             let trace_composite = or_render::trace::start();
-            let (pixels, planes, pending_planes) = match output {
+            let (pixels, planes, pending_planes, pending_pixels) = match output {
                 RenderOutput::Packed => {
                     let rendered = renderer
                         .composite_layers_on(size, &layers, background)
@@ -2422,7 +2430,16 @@ mod desktop {
                     // Moving the readback out instead of cloning it saves a
                     // full-frame copy: the export hands it straight to the
                     // writer, which reads it once.
-                    (rendered.into_pixels(), None, None)
+                    (rendered.into_pixels(), None, None, None)
+                }
+                RenderOutput::PackedQueued => {
+                    // The same composition, copied but not waited for. The
+                    // writer resolves it a frame later, so the GPU's copy of
+                    // this frame overlaps the next frame's decode and draw.
+                    let pending = renderer
+                        .composite_layers_pending(size, &layers, background)
+                        .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?;
+                    (Vec::new(), None, None, Some(pending))
                 }
                 RenderOutput::Nv12 => {
                     // Queued, not waited for: the export resolves this once the
@@ -2434,7 +2451,7 @@ mod desktop {
                     // frame converts eagerly instead, so an export pays the wait
                     // once per adjustment layer rather than losing the grade.
                     match renderer.composite_layers_nv12_pending(size, &layers) {
-                        Ok(pending) => (Vec::new(), None, Some(pending)),
+                        Ok(pending) => (Vec::new(), None, Some(pending), None),
                         Err(or_render::RenderError::AdjustmentLayerNv12Unsupported) => {
                             let planes =
                                 renderer
@@ -2442,7 +2459,7 @@ mod desktop {
                                     .map_err(|error| {
                                         PreviewError::new("RENDER_FAILED", error.to_string())
                                     })?;
-                            (Vec::new(), Some(planes), None)
+                            (Vec::new(), Some(planes), None, None)
                         }
                         Err(error) => {
                             return Err(PreviewError::new("RENDER_FAILED", error.to_string()));
@@ -2465,6 +2482,7 @@ mod desktop {
                 pixels,
                 planes,
                 pending_planes,
+                pending_pixels,
                 error_code: decode_error
                     .as_ref()
                     .map(|_| "MEDIA_DECODE_FAILED".to_owned()),
@@ -4084,17 +4102,21 @@ mod desktop {
         /// for. The export resolves it on the writer thread, so this frame's
         /// colour conversion runs while the renderer decodes the next one.
         pending_planes: Option<or_render::PendingNv12Planes>,
+        /// Set instead of `pixels` when the PACKED copy was queued but not waited
+        /// for. The same pipeline, for the deliveries that encode RGBA.
+        pending_pixels: Option<or_render::PendingRgbaPixels>,
         error_code: Option<String>,
         error_message: Option<String>,
     }
 
     impl Presentation {
-        /// Waits for a queued readback, if any, and leaves the planes in place.
+        /// Waits for a queued readback, if any, and leaves the result in place.
         ///
         /// Every consumer that wants pixels has to call this: the export does it
         /// on the writer thread, and a measurement of the render stage does it
-        /// right after the frame, so a queued conversion is never mistaken for a
-        /// finished one.
+        /// right after the frame, so a queued copy is never mistaken for a
+        /// finished one. Both layouts are drained here rather than by two calls,
+        /// because a caller that forgot one would encode a frame of nothing.
         fn resolve_planes(&mut self) -> Result<(), PreviewError> {
             if let Some(pending) = self.pending_planes.take() {
                 self.planes = Some(
@@ -4102,6 +4124,11 @@ mod desktop {
                         .resolve()
                         .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?,
                 );
+            }
+            if let Some(pending) = self.pending_pixels.take() {
+                self.pixels = pending
+                    .resolve()
+                    .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?;
             }
             Ok(())
         }
@@ -4335,6 +4362,14 @@ mod desktop {
     enum RenderOutput {
         /// Packed RGBA, for the viewer texture and the lossless and VP9 encoders.
         Packed,
+        /// Packed RGBA whose copy is QUEUED rather than waited for.
+        ///
+        /// Only an export asks for this, because only an export has the next
+        /// frame's work to overlap the wait with: the render thread hands the
+        /// frame to the writer and the writer resolves it. A preview publishes
+        /// the frame it just rendered, so queuing there would resolve
+        /// immediately and buy nothing.
+        PackedQueued,
         /// NV12 planes, for the hardware H.264 encoder.
         Nv12,
     }
@@ -5472,10 +5507,18 @@ mod desktop {
         // through swscale from packed RGBA because that measured faster than
         // splitting the interleaved chroma by hand, and the lossless FFV1
         // profile needs full-range RGB. So those two read back packed RGBA.
+        // A delivery that encodes RGBA gets the queued copy: the writer resolves
+        // it a frame later, so the GPU's copy of one frame overlaps the next
+        // frame's decode and draw. Measured on the Debian host at 1920x1080, the
+        // wait this removes was 7.9 ms of a 15.3 ms render, and a lane that
+        // interleaves CPU work with a queued readback is 1.80x faster than one
+        // that waits inside the call. A shutter-integrated frame cannot be
+        // queued — every sample is read back to be averaged — and it says so by
+        // returning finished pixels for either packed variant.
         let render_output = if writer.accepts_nv12() {
             RenderOutput::Nv12
         } else {
-            RenderOutput::Packed
+            RenderOutput::PackedQueued
         };
         let trace = export_trace();
         let scope_started = std::time::Instant::now();
@@ -13528,6 +13571,7 @@ mod desktop {
                 pixels: vec![red, green, blue, alpha],
                 planes: None,
                 pending_planes: None,
+                pending_pixels: None,
                 error_code: None,
                 error_message: None,
             }

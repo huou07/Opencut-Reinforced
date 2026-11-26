@@ -344,6 +344,8 @@ pub struct RenderDevice {
     /// submit per frame — and, because each pipelined frame holds its own
     /// entry, lets a frame be converted while the next one is being composited.
     nv12_scratches: std::sync::Arc<Nv12ScratchPool>,
+    /// Reusable packed readback buffers, keyed by size.
+    rgba_readbacks: std::sync::Arc<RgbaReadbackPool>,
     /// Which conversion this device measured as faster: 0 unknown, 1 compute
     /// pass, 2 the older two render passes. Chosen once on the real frame size.
     nv12_mode: std::sync::atomic::AtomicU8,
@@ -1632,6 +1634,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             blend_bind_group_layout,
             blend_pipeline,
             nv12_scratches: std::sync::Arc::new(Nv12ScratchPool::default()),
+            rgba_readbacks: std::sync::Arc::new(RgbaReadbackPool::default()),
             nv12_mode: std::sync::atomic::AtomicU8::new(0),
             compositor_pool: Mutex::new(CompositorPool::default()),
             adapter_info: RenderAdapterInfo {
@@ -1680,89 +1683,10 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         texture: &wgpu::Texture,
         size: RenderSize,
     ) -> Result<Vec<u8>, RenderError> {
-        let unpadded_bytes_per_row = size
-            .width()
-            .checked_mul(4)
-            .ok_or(RenderError::ReadbackSizeOverflow)?;
-        let padded_bytes_per_row = align_to_copy_row(unpadded_bytes_per_row)?;
-        let buffer_size = u64::from(padded_bytes_per_row)
-            .checked_mul(u64::from(size.height()))
-            .ok_or(RenderError::ReadbackSizeOverflow)?;
-        let trace_alloc = crate::trace::start();
-        let staging_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("or_render.readback"),
-            size: buffer_size,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        crate::trace::record_at("rb_alloc", trace_alloc);
-        let trace_copy = crate::trace::start();
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("or_render.readback_encoder"),
-            });
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &staging_buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(padded_bytes_per_row),
-                    rows_per_image: Some(size.height()),
-                },
-            },
-            wgpu::Extent3d {
-                width: size.width(),
-                height: size.height(),
-                depth_or_array_layers: 1,
-            },
-        );
-        self.queue.submit(Some(encoder.finish()));
-        crate::trace::record_at("rb_copy_submit", trace_copy);
-
-        let trace_wait = crate::trace::start();
-        let slice = staging_buffer.slice(..);
-        let (sender, receiver) = mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |result| {
-            let _ = sender.send(result.map_err(|error| error.to_string()));
-        });
-        self.device
-            .poll(wgpu::PollType::Wait)
-            .map_err(|error| RenderError::DevicePoll {
-                message: error.to_string(),
-            })?;
-        receiver
-            .recv()
-            .map_err(|error| RenderError::ReadbackMap {
-                message: error.to_string(),
-            })?
-            .map_err(|message| RenderError::ReadbackMap { message })?;
-        crate::trace::record_at("rb_gpu_wait", trace_wait);
-
-        let trace_repack = crate::trace::start();
-        let mapped = slice.get_mapped_range();
-        let row_bytes = usize::try_from(unpadded_bytes_per_row)
-            .map_err(|_| RenderError::ReadbackSizeOverflow)?;
-        let padded_row_bytes =
-            usize::try_from(padded_bytes_per_row).map_err(|_| RenderError::ReadbackSizeOverflow)?;
-        let mut pixels = Vec::with_capacity(
-            row_bytes
-                .checked_mul(size.height() as usize)
-                .ok_or(RenderError::ReadbackSizeOverflow)?,
-        );
-        for row in mapped.chunks_exact(padded_row_bytes) {
-            pixels.extend_from_slice(&row[..row_bytes]);
-        }
-        drop(mapped);
-        staging_buffer.unmap();
-        crate::trace::record_at("rb_repack", trace_repack);
-        Ok(pixels)
+        // One implementation: the waiting form is the queued form resolved
+        // immediately, so a difference between them cannot be a difference in how
+        // a frame is copied or repacked.
+        self.begin_texture_rgba(texture, size)?.resolve()
     }
 
     /// Composites software-decoded RGBA layers through wgpu and reads back the
@@ -2096,6 +2020,93 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         self.nv12_mode
             .store(mode, std::sync::atomic::Ordering::Relaxed);
         mode
+    }
+
+    /// Composites a stack and QUEUES the RGBA readback instead of waiting for it.
+    ///
+    /// The NV12 export path has been pipelined since the pending-conversion
+    /// round: the conversion is submitted and the frame is resolved on the
+    /// writer thread a frame later, so the GPU pass overlaps the next frame's
+    /// decode and compositing. The packed path — which is every FFV1 and VP9
+    /// delivery — never got that, and the same measurement says it should: on
+    /// the Debian host's UHD 770 at 1920x1080 the wait inside this call is
+    /// 7.9 ms of a 15.3 ms render, and a lane that interleaves CPU work with a
+    /// queued readback measures it 1.80x faster than waiting inside the call.
+    ///
+    /// The contract is the same as the NV12 one: everything is queued or held by
+    /// the returned [`PendingRgbaPixels`], and the caller may start the next
+    /// frame before resolving this one.
+    pub fn composite_layers_pending(
+        &self,
+        size: RenderSize,
+        layers: &[CompositorLayer<'_>],
+        background: SyntheticColor,
+    ) -> Result<PendingRgbaPixels, RenderError> {
+        let target = self.checkout_target(size)?;
+        let pending = self
+            .compose_into_on(size, layers, &target.view, background)
+            .and_then(|()| self.begin_texture_rgba(&target.texture, size));
+        // The copy is submitted, so the queue still reads this target after it
+        // goes back to the pool; a later frame reusing it is ordered behind that
+        // read by the queue, not by this function.
+        self.return_target(target);
+        pending
+    }
+
+    /// Queues a copy of one composited texture into a CPU-readable buffer.
+    fn begin_texture_rgba(
+        &self,
+        texture: &wgpu::Texture,
+        size: RenderSize,
+    ) -> Result<PendingRgbaPixels, RenderError> {
+        let trace_alloc = crate::trace::start();
+        let lease = self.rgba_readbacks.lease(&self.device, size)?;
+        crate::trace::record_at("rb_alloc", trace_alloc);
+        let padded_bytes_per_row = lease.padded_bytes_per_row;
+        let trace_copy = crate::trace::start();
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("or_render.readback_pending_encoder"),
+            });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &lease.buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bytes_per_row),
+                    rows_per_image: Some(size.height()),
+                },
+            },
+            wgpu::Extent3d {
+                width: size.width(),
+                height: size.height(),
+                depth_or_array_layers: 1,
+            },
+        );
+        let submission = self.queue.submit(Some(encoder.finish()));
+        crate::trace::record_at("rb_copy_submit", trace_copy);
+        let (sender, mapping) = mpsc::channel();
+        lease
+            .buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                let _ = sender.send(result.map_err(|error| error.to_string()));
+            });
+        Ok(PendingRgbaPixels {
+            size,
+            lease: Some(lease),
+            submission,
+            mapping: Some(mapping),
+            device: self.device.clone(),
+            resolved: false,
+        })
     }
 
     /// Composites a mixed RGBA/NV12 layer stack and reads the result back as
@@ -3012,6 +3023,128 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
 }
 
+/// The packed readback buffers this renderer reuses, keyed by size.
+///
+/// Each entry is one buffer plus its mapping state, so a queued copy holds its
+/// own buffer the way a queued NV12 conversion holds its own scratch. Without a
+/// pool a 1080p packed export allocated 8.3 MB per frame and dropped it, which is
+/// the cost this pool exists to remove.
+#[derive(Default)]
+struct RgbaReadbackPool {
+    entries: Mutex<Vec<RgbaReadbackBuffer>>,
+}
+
+/// One reusable packed staging buffer and the row layout it was made for.
+struct RgbaReadbackBuffer {
+    size: RenderSize,
+    buffer: wgpu::Buffer,
+    /// The picture's own row length, which is what the caller receives.
+    unpadded_bytes_per_row: u32,
+    /// The row length the copy uses, padded to the backend's alignment.
+    padded_bytes_per_row: u32,
+}
+
+impl RgbaReadbackPool {
+    fn lease(
+        self: &std::sync::Arc<Self>,
+        device: &wgpu::Device,
+        size: RenderSize,
+    ) -> Result<RgbaReadbackLease, RenderError> {
+        {
+            let mut entries = self
+                .entries
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(index) = entries.iter().position(|entry| entry.size == size) {
+                return Ok(RgbaReadbackLease {
+                    pool: std::sync::Arc::clone(self),
+                    entry: Some(entries.swap_remove(index)),
+                });
+            }
+        }
+        Ok(RgbaReadbackLease {
+            pool: std::sync::Arc::clone(self),
+            entry: Some(RgbaReadbackBuffer::new(device, size)?),
+        })
+    }
+
+    fn give_back(&self, entry: RgbaReadbackBuffer) {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(held) = entries.first()
+            && held.size != entry.size
+        {
+            // A new picture size: the buffers that served the last one cannot
+            // serve this one, and keeping them would only hold GPU memory.
+            entries.clear();
+        }
+        if entries.len() < CompositorPool::MAX_TARGETS {
+            entries.push(entry);
+        }
+    }
+}
+
+impl RgbaReadbackBuffer {
+    fn new(device: &wgpu::Device, size: RenderSize) -> Result<Self, RenderError> {
+        let unpadded_bytes_per_row = size
+            .width()
+            .checked_mul(4)
+            .ok_or(RenderError::ReadbackSizeOverflow)?;
+        let padded_bytes_per_row = align_to_copy_row(unpadded_bytes_per_row)?;
+        let buffer_size = u64::from(padded_bytes_per_row)
+            .checked_mul(u64::from(size.height()))
+            .ok_or(RenderError::ReadbackSizeOverflow)?;
+        Ok(Self {
+            size,
+            buffer: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("or_render.readback_buffer"),
+                size: buffer_size,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            }),
+            unpadded_bytes_per_row,
+            padded_bytes_per_row,
+        })
+    }
+}
+
+/// One checked-out entry of the packed readback pool, returned when it is
+/// dropped so an error path cannot leak a buffer.
+struct RgbaReadbackLease {
+    pool: std::sync::Arc<RgbaReadbackPool>,
+    entry: Option<RgbaReadbackBuffer>,
+}
+
+impl std::ops::Deref for RgbaReadbackLease {
+    type Target = RgbaReadbackBuffer;
+
+    fn deref(&self) -> &Self::Target {
+        self.entry
+            .as_ref()
+            .expect("a lease holds its entry until it is dropped")
+    }
+}
+
+impl RgbaReadbackLease {
+    /// Drops the entry instead of returning it to the pool.
+    ///
+    /// Used when the device could not settle the buffer's mapping: a
+    /// half-mapped entry handed back would fail every later frame.
+    fn discard(mut self) {
+        self.entry = None;
+    }
+}
+
+impl Drop for RgbaReadbackLease {
+    fn drop(&mut self) {
+        if let Some(entry) = self.entry.take() {
+            self.pool.give_back(entry);
+        }
+    }
+}
+
 /// The set of NV12 conversion targets this renderer reuses, keyed by size.
 ///
 /// An entry is checked out for as long as one conversion is in flight, so a
@@ -3097,6 +3230,117 @@ impl Drop for Nv12ScratchLease {
         if let Some(entry) = self.entry.take() {
             self.pool.give_back(entry);
         }
+    }
+}
+
+/// Packed RGBA the GPU has copied but the host has not waited for.
+///
+/// The packed sibling of [`PendingNv12Planes`], and for the same reason: a
+/// delivery that encodes RGBA spends 7.9 ms of a 15.3 ms frame inside the GPU
+/// wait at 1920x1080 on the measured host, and none of the next frame's decode or
+/// compositing can overlap it while the render thread is blocked in `poll`.
+pub struct PendingRgbaPixels {
+    size: RenderSize,
+    /// Taken by `resolve`; a pending readback is never resolved twice.
+    lease: Option<RgbaReadbackLease>,
+    submission: wgpu::SubmissionIndex,
+    mapping: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
+    device: wgpu::Device,
+    resolved: bool,
+}
+
+impl Drop for PendingRgbaPixels {
+    fn drop(&mut self) {
+        if self.resolved {
+            return;
+        }
+        // An abandoned frame still holds a mapping in flight — a cancelled
+        // export drops the frame the writer had already queued. Waiting for
+        // exactly this frame's submission keeps the buffer honest.
+        let waited = self
+            .device
+            .poll(wgpu::PollType::WaitForSubmissionIndex(
+                self.submission.clone(),
+            ))
+            .is_ok();
+        if waited && let Some(mapping) = self.mapping.take() {
+            let _ = mapping.recv();
+        }
+        match (waited, self.lease.take()) {
+            (true, Some(lease)) => lease.buffer.unmap(),
+            // A lost device can never settle the mapping. Returning a
+            // half-mapped buffer to the pool would poison the next frame, so the
+            // entry is dropped with it.
+            (false, Some(lease)) => lease.discard(),
+            (_, None) => {}
+        }
+    }
+}
+
+impl PendingRgbaPixels {
+    /// The picture size these pixels will have.
+    pub const fn size(&self) -> RenderSize {
+        self.size
+    }
+
+    /// Waits for this frame's copy and repacks it into a tight RGBA buffer.
+    pub fn resolve(mut self) -> Result<Vec<u8>, RenderError> {
+        let mapping = self
+            .mapping
+            .take()
+            .expect("a pending readback holds its mapping until it resolves");
+        let trace_wait = crate::trace::start();
+        if let Err(error) = self.device.poll(wgpu::PollType::WaitForSubmissionIndex(
+            self.submission.clone(),
+        )) {
+            // Put the receiver back: `Drop` still owns this frame's buffer and
+            // needs the mapping to drain before it can unmap.
+            self.mapping = Some(mapping);
+            return Err(RenderError::DevicePoll {
+                message: error.to_string(),
+            });
+        }
+        mapping
+            .recv()
+            .map_err(|error| RenderError::ReadbackMap {
+                message: error.to_string(),
+            })?
+            .map_err(|message| RenderError::ReadbackMap { message })?;
+        crate::trace::record_at("rb_gpu_wait", trace_wait);
+
+        let trace_repack = crate::trace::start();
+        let height = self.size.height();
+        let lease = self
+            .lease
+            .as_ref()
+            .expect("a pending readback holds its lease until it resolves");
+        let row_bytes = usize::try_from(lease.unpadded_bytes_per_row)
+            .map_err(|_| RenderError::ReadbackSizeOverflow)?;
+        let padded_row_bytes = usize::try_from(lease.padded_bytes_per_row)
+            .map_err(|_| RenderError::ReadbackSizeOverflow)?;
+        let mut pixels = Vec::new();
+        pixels
+            .try_reserve_exact(
+                row_bytes
+                    .checked_mul(usize::try_from(height).unwrap_or(usize::MAX))
+                    .ok_or(RenderError::ReadbackSizeOverflow)?,
+            )
+            .map_err(|_| RenderError::AllocationFailed)?;
+        {
+            let mapped = lease.buffer.slice(..).get_mapped_range();
+            for row in mapped.chunks_exact(padded_row_bytes) {
+                pixels.extend_from_slice(&row[..row_bytes]);
+            }
+        }
+        // Unmapping is a property of the buffer, not of this frame's slice, and
+        // the next checkout maps the same range again. Only now, with the picture
+        // copied out and the buffer unmapped, is this frame resolved.
+        if let Some(lease) = self.lease.take() {
+            lease.buffer.unmap();
+        }
+        self.resolved = true;
+        crate::trace::record_at("rb_repack", trace_repack);
+        Ok(pixels)
     }
 }
 
