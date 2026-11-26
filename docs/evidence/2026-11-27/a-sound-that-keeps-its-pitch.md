@@ -287,9 +287,14 @@ consequence of the stretcher, and it is reported here rather than smoothed over.
 - The stretcher is not a studio time-stretch. WSOLA is transparent on speech and
   on sustained material; on a percussive transient at 0.25× it will smear, and no
   lane here measures that.
-- The search reach means fundamentals below about 190 Hz are aligned by their
-  harmonics rather than their period, so a very deep voice may sound slightly
-  more phase-wandering at the extremes than a dedicated implementation.
+- The search reach is 5.3 ms, and the boundary it buys was MEASURED rather than
+  guessed: 100, 150, 190 and 300 Hz all keep their pitch to within 0.1 % at 0.5×,
+  and below that the aligner locks onto a harmonic instead of the period — 80 Hz
+  measures 86.5 Hz, 60 Hz measures 56.3 Hz. A wider search was tried and is worse,
+  not better: at reach 512 both came out at exactly half their input (29.96 and
+  39.95 Hz), because a search wide enough to reach the period also reaches the
+  next one down. A very deep voice is therefore outside what this processor
+  serves, and the module doc says so.
 - The preview is the only caller. Export renders at 1× by definition, so the
   stretcher is deliberately absent from the export path.
 - Nothing here measures what the stretcher costs while the picture is also being

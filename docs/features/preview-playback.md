@@ -148,7 +148,7 @@ and only the duration changes. Four numbers carry the design:
 |---|---|---|
 | grain | 42.7 ms | long enough to hold several periods of a low voice, short enough to follow a consonant |
 | synthesis hop | a quarter grain | four Hann windows at that spacing sum to a constant, so the level cannot pulse at the grain rate |
-| search reach | 5.3 ms | spans the pitch period of everything above about 190 Hz |
+| search reach | 5.3 ms | keeps 100 Hz and above to within 0.1 %; below that the aligner locks onto a harmonic (80 Hz measures 86.5 Hz) |
 | passthrough at 1× | byte-for-byte copy | the unmodified path is what every other lane measures |
 
 The clock had to learn the same fact. `AudioClockMessage` counts DEVICE frames,

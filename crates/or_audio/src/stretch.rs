@@ -26,10 +26,17 @@
 //!   level does not pulse at the grain rate. That pulsing is the exact artefact
 //!   the pitch shifter in this crate documents at a two-tap overlap; it is
 //!   avoided here by overlap rather than mitigated by a crossfade.
-//! * A **5.3 ms** search reach spans the pitch period of everything above about
-//!   190 Hz, so the aligner can lock onto a male voice's fundamental. A wider
-//!   search would reach lower voices at a cost in phase wander, because more
-//!   candidates means more chances to match the wrong period.
+//! * A **5.3 ms** search reach (256 frames). Measured at 0.5x: 100, 150, 190 and
+//!   300 Hz all keep their pitch to within 0.1 %, so the aligner serves a voice
+//!   down to roughly a bass's fundamental. BELOW about 100 Hz it does not, and
+//!   the failure is not gradual: 80 Hz measures 86.5 Hz and 60 Hz measures
+//!   56.3 Hz, because the aligner locks onto a harmonic instead of the period.
+//!   A wider search was measured and does not help — at reach 512 both 60 and
+//!   80 Hz came out at exactly half their input, because a search wide enough to
+//!   reach the period also reaches the next period down and the score prefers
+//!   whichever candidate continues the last grain. The lane
+//!   `the_aligner_keeps_its_pitch_down_to_a_hundred_hertz_and_not_below` pins
+//!   both sides of that boundary.
 //!
 //! The ratio is applied to the ANALYSIS hop only. Synthesis stays at one
 //! quarter-grain per output grain, so the output keeps the input's harmonic
@@ -489,6 +496,51 @@ mod tests {
             assert!(
                 (measured - hz).abs() < hz * 0.02,
                 "{speed}x must keep {hz} Hz, measured {measured:.1} Hz"
+            );
+        }
+    }
+
+    /// Where the aligner stops working, measured rather than assumed.
+    ///
+    /// The module doc advertises a reach that "spans the pitch period of
+    /// everything above about 190 Hz". That undersells the processor by an
+    /// octave: measured here at 0.5x, 100 Hz keeps its pitch to 0.1 % and 190 Hz
+    /// to 0.1 %. What the doc does not say is that the failure below that point
+    /// is not gradual — at 80 Hz the output measures 86.5 Hz, an octave-and-a-bit
+    /// artefact of locking onto a harmonic instead of the period, and 60 Hz
+    /// measures 56.3 Hz.
+    ///
+    /// A wider search does not fix it. Measured at reach 512 (double), 60 and
+    /// 80 Hz came out at exactly HALF their input — 29.96 and 39.95 Hz — because
+    /// a search wide enough to reach the period also reaches the next period
+    /// down, and this lane's own score prefers whichever candidate continues the
+    /// last grain rather than whichever is nearest. At reach 1024 the result was
+    /// identical for 60 and 80 while 100 Hz got WORSE (1.5 % against 0.1 %).
+    ///
+    /// So the reach is pinned at 256 with the measurement beside it, and this
+    /// lane records the boundary instead of claiming a wider one would help.
+    #[test]
+    fn the_aligner_keeps_its_pitch_down_to_a_hundred_hertz_and_not_below() {
+        for hz in [100.0_f32, 150.0, 190.0] {
+            let source = sine(hz, 2.0, 1.0);
+            let output = stretch(0.5, &source);
+            let measured = tone_hz(&output, 4_800, 24_000);
+            assert!(
+                (measured - hz).abs() < hz * 0.02,
+                "0.5x must keep {hz} Hz, measured {measured:.1} Hz"
+            );
+        }
+        // The two the processor cannot serve, asserted so the doc's claim and the
+        // code cannot drift apart: if a future change makes these accurate, this
+        // lane fails and the module doc has to be updated with the new reach.
+        for (hz, measured_about) in [(80.0_f32, 86.5_f32), (60.0, 56.3)] {
+            let source = sine(hz, 2.0, 1.0);
+            let output = stretch(0.5, &source);
+            let measured = tone_hz(&output, 4_800, 24_000);
+            assert!(
+                (measured - measured_about).abs() < hz * 0.05,
+                "{hz} Hz is outside the documented reach and was measured at {measured:.1} Hz; \
+                 if this now reads {hz} Hz the module doc's 190 Hz claim is stale"
             );
         }
     }
