@@ -6426,6 +6426,40 @@ void main() {
     expect(find.text('Saved'), findsOneWidget);
   });
 
+  testWidgets('a save whose destination stayed locked says so', (tester) async {
+    // The engine reports DESTINATION_BUSY when eight seconds of outlasting a held
+    // destination run out. `projectErrorMessage` has a sentence for it, and the
+    // shell's save path never consulted that mapper: it special-cases a handful
+    // of codes inline and passes anything else through as the gateway's own
+    // text, so the sentence a person needs was reachable from `_showProjectError`
+    // and not from the button they pressed.
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway()..nextSaveFailure = 'DESTINATION_BUSY';
+    final picker = _FakeProjectPicker()..savePath = '/tmp/busy-save.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Busy save');
+    // The save button is disabled on a clean project, so make it dirty the way a
+    // person would.
+    await tester.tap(find.byKey(const ValueKey('workspace-rename')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('rename-project-name')),
+      'Busy rename',
+    );
+    await tester.tap(find.byKey(const ValueKey('confirm-rename-project')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('workspace-save')));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('locked by another program'),
+      findsOneWidget,
+      reason: 'a busy destination must name the lock, not repeat a code',
+    );
+    expect(find.textContaining('save again'), findsOneWidget);
+    expect(gateway.lastSession!.view.dirty, isTrue);
+  });
+
   testWidgets('save failure leaves the project open and dirty', (tester) async {
     _setViewport(tester, const Size(1440, 900));
     final gateway = _FakeProjectGateway()

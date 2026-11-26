@@ -24,7 +24,10 @@ leaves a recovery checkpoint that the user can inspect, apply or discard.
   the destination was locked stops the save as a conflict instead of being
   overwritten. A save that takes longer than 200 ms says "Saving…" in the
   application bar; one that lands at once says nothing, and a window closed
-  before the notice appears cancels it rather than leaving the timer armed.
+  before the notice appears cancels it rather than leaving the timer armed. Every refusal the app has wording for reads that wording whichever surface
+  produced it: the save path used to special-case a handful of codes inline and
+  pass everything else through as the engine's own text, so the "locked by
+  another program" sentence was unreachable from the save button.
 - Publishing a finished file is the same wait for a stronger reason: the file is
   the product of the whole render, so an export does not give up because a viewer
   held the previous one open. It spends the same eight seconds, reports a held

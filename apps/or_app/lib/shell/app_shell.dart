@@ -3897,10 +3897,16 @@ class _AppShellState extends State<AppShell> {
             onFailure,
           );
         } else {
+          // Everything the inline branches above do not name goes through the
+          // one mapper, so a code with a sentence of its own — `DESTINATION_BUSY`,
+          // `DESTINATION_EXISTS`, `RECOVERY_REQUIRED`, `LOCAL_IPC_ERROR` — reads
+          // the same whichever surface failed. Before this the save path passed
+          // the gateway's raw text through, so the "locked by another program"
+          // sentence existed and was unreachable from the button that produces it.
           _reportProjectActionFailure(
-            result.message.isEmpty
-                ? 'The project action failed.'
-                : result.message,
+            projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            ),
             onFailure,
           );
         }
