@@ -204,10 +204,24 @@ because every lane tested the stretcher rather than the queue it feeds.
 
 The producer now pushes `stretched.chunks(AUDIO_BUFFER_FRAMES * 2)` — ring-sized
 pieces, in order — which cannot skip programme because every frame still goes in.
-The lane `a_slowed_block_is_larger_than_the_ring_that_must_hold_it` pins the
-relationship rather than the fix: it asserts that one slowed block exceeds the
-ring, that ring-sized pieces sum to the whole block, and that reassembling them
-reproduces it byte for byte.
+Two lanes pin it, because the relationship and the shipped code fail differently.
+`a_slowed_block_is_larger_than_the_ring_that_must_hold_it` pins the relationship:
+one slowed block exceeds the ring, ring-sized pieces sum to the whole block, and
+reassembling them reproduces it byte for byte.
+
+`a_slowed_block_is_pushed_into_a_ring_it_cannot_fit_whole` drives the SHIPPED
+`push_stretched` — the function the producer now calls — against a real
+`AudioProducer`, a real ring, and a real consumer draining it on another thread.
+It first asserts that the block exceeds the ring (so it cannot pass on a speed
+where the defect is invisible), then that the push finishes and every frame
+arrives.
+
+That lane needed one non-obvious thing to be honest: the push had to run on its
+own thread with a deadline. The regression it exists for does not fail — it
+BLOCKS. A lane that called the push inline would have hung the suite, which is
+what the first version did; with the deadline it reports instead:
+`a slowed block must be pushed in pieces the ring can hold; a push that cannot
+finish is the defect this lane exists for`.
 
 ## What this does NOT establish
 

@@ -7172,42 +7172,8 @@ mod desktop {
             // any of them would skip programme the playhead is about to reach.
             let mut stretched = Vec::with_capacity(samples.len());
             stretcher.process(&samples, &mut stretched);
-            if stretched.is_empty() {
-                cursor += frame_count as u64;
-                continue;
-            }
-            // Pushed a QUEUE-SIZED piece at a time, not the whole block. The
-            // stretcher turns one 250 ms programme block into `1 / speed` blocks
-            // of device audio, and the ring holds 250 ms: at 0.5x one programme
-            // block is 19 456 device frames against a 12 000-frame ring, so asking
-            // for the whole block to fit at once could never succeed and the
-            // producer spun here for the rest of the programme. Chunking cannot
-            // skip programme, because every frame still goes in, in order.
-            for piece in stretched.chunks(AUDIO_BUFFER_FRAMES * 2) {
-                loop {
-                    match producer.try_push(piece, cancellation) {
-                        Ok(()) => {
-                            if let Some(ready) = ready.take() {
-                                let _ = ready.send(());
-                            }
-                            break;
-                        }
-                        Err(or_audio::AudioPushError::Full) => {
-                            thread::sleep(Duration::from_millis(2));
-                            if cancellation.is_cancelled() {
-                                return;
-                            }
-                        }
-                        Err(or_audio::AudioPushError::Cancelled) => return,
-                        Err(or_audio::AudioPushError::IncompleteFrame) => {
-                            set_audio_error(error, "audio mixer produced an incomplete frame");
-                            if let Some(ready) = ready.take() {
-                                let _ = ready.send(());
-                            }
-                            return;
-                        }
-                    }
-                }
+            if !push_stretched(producer, &stretched, cancellation, error, &mut ready) {
+                return;
             }
             cursor += frame_count as u64;
         }
@@ -7220,28 +7186,64 @@ mod desktop {
         if !cancellation.is_cancelled() {
             let mut tail = Vec::new();
             stretcher.flush(&mut tail);
-            for piece in tail.chunks(AUDIO_BUFFER_FRAMES * 2) {
-                loop {
-                    match producer.try_push(piece, cancellation) {
-                        Ok(()) => break,
-                        Err(or_audio::AudioPushError::Full) => {
-                            thread::sleep(Duration::from_millis(2));
-                            if cancellation.is_cancelled() {
-                                return;
-                            }
-                        }
-                        Err(or_audio::AudioPushError::Cancelled) => return,
-                        Err(or_audio::AudioPushError::IncompleteFrame) => {
-                            set_audio_error(error, "audio mixer produced an incomplete frame");
-                            return;
-                        }
-                    }
-                }
+            if !push_stretched(producer, &tail, cancellation, error, &mut ready) {
+                return;
             }
         }
         if let Some(ready) = ready {
             let _ = ready.send(());
         }
+    }
+
+    /// Pushes stretched audio into the device ring, one ring-sized piece at a
+    /// time.
+    ///
+    /// The ring holds [`AUDIO_BUFFER_FRAMES`], and so does one programme block —
+    /// but the stretcher turns ONE programme block into `1 / speed` blocks of
+    /// device audio, so at any speed below 1x the output of a single block is
+    /// LARGER than the ring. `AudioProducer::try_push` requires the whole slice to
+    /// fit, so asking for the whole block at once could never succeed: measured at
+    /// the shipped sizes, one 12 000-frame block at 0.5x is 19 456 device frames
+    /// against a 12 000-frame ring, and the producer spun in the `Full` branch for
+    /// the rest of the programme — silence with a busy thread, not a stutter.
+    ///
+    /// Chunking cannot skip programme, because every frame still goes in, in
+    /// order. Returns `false` when the worker must stop, which is what
+    /// cancellation and a malformed block both mean for it.
+    fn push_stretched(
+        producer: &mut AudioProducer,
+        stretched: &[f32],
+        cancellation: &CancellationToken,
+        error: &Mutex<Option<String>>,
+        ready: &mut Option<mpsc::SyncSender<()>>,
+    ) -> bool {
+        for piece in stretched.chunks(AUDIO_BUFFER_FRAMES * 2) {
+            loop {
+                match producer.try_push(piece, cancellation) {
+                    Ok(()) => {
+                        if let Some(ready) = ready.take() {
+                            let _ = ready.send(());
+                        }
+                        break;
+                    }
+                    Err(or_audio::AudioPushError::Full) => {
+                        thread::sleep(Duration::from_millis(2));
+                        if cancellation.is_cancelled() {
+                            return false;
+                        }
+                    }
+                    Err(or_audio::AudioPushError::Cancelled) => return false,
+                    Err(or_audio::AudioPushError::IncompleteFrame) => {
+                        set_audio_error(error, "audio mixer produced an incomplete frame");
+                        if let Some(ready) = ready.take() {
+                            let _ = ready.send(());
+                        }
+                        return false;
+                    }
+                }
+            }
+        }
+        true
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -10474,6 +10476,118 @@ mod desktop {
             lock(&runtime.pending).take();
             runtime.shutdown().unwrap();
             host.shutdown(false).unwrap();
+        }
+
+        /// The producer fills a device ring smaller than one slowed block.
+        ///
+        /// This is the lane for the defect the chunking fixes: a whole stretched
+        /// block does not fit a ring of one programme block at any speed below
+        /// 1x, so the producer must push pieces. It drives the shipped
+        /// `push_stretched` against a real `AudioProducer` and pulls with a real
+        /// consumer, so it fails if the chunking, the order, or the final count
+        /// regresses — none of which a stretcher-only lane can see.
+        #[test]
+        fn a_slowed_block_is_pushed_into_a_ring_it_cannot_fit_whole() {
+            let speed = RationalRate::new(1, 2).expect("a positive speed");
+            let mut stretcher =
+                or_audio::TimeStretcher::new(0.5).expect("a positive speed is stretchable");
+            let block = vec![0.05_f32; AUDIO_BUFFER_FRAMES * 2];
+            let mut stretched = Vec::new();
+            stretcher.process(&block, &mut stretched);
+            let produced = stretched.len() / 2;
+            assert!(
+                produced > AUDIO_BUFFER_FRAMES,
+                "one balanced block must exceed the ring or this lane is not measuring the \
+                 chunking: produced {produced} frames into a {AUDIO_BUFFER_FRAMES}-frame ring"
+            );
+
+            let buffer = or_audio::AudioBuffer::new(
+                std::num::NonZeroUsize::new(AUDIO_BUFFER_FRAMES).expect("a nonzero ring"),
+                std::num::NonZeroUsize::new(2).expect("stereo"),
+            )
+            .expect("a ring");
+            let project = or_core::ProjectDocument::new("push");
+            let snapshot = or_runtime::RenderSnapshot::at_time(&project, RationalTime::ZERO)
+                .expect("a snapshot");
+            let clock = or_audio::AudioClockMessage::new(
+                std::num::NonZeroU32::new(AUDIO_SAMPLE_RATE).expect("a nonzero rate"),
+                snapshot,
+            )
+            .at_speed(speed);
+            let (mut producer, mut consumer) = buffer.split(clock);
+            let cancellation = CancellationToken::new();
+            let error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+
+            // No readiness channel: this lane is about the frames, and the worker
+            // that owns readiness is not what it drives.
+            let mut ready = None;
+            // A thread drains the ring while the producer fills it, which is what
+            // the device callback does; without one the ring would fill and the
+            // push would legitimately block.
+            let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let drain_stop = Arc::clone(&stop);
+            let drained = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let drain_count = Arc::clone(&drained);
+            let drainer = thread::spawn(move || {
+                let mut buffer = vec![0.0_f32; 4_800 * 2];
+                while !drain_stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let report = consumer
+                        .render_into(&mut buffer, &CancellationToken::new())
+                        .expect("a stereo buffer");
+                    // `device_frames` is cumulative, so the count is a store
+                    // rather than an accumulation.
+                    drain_count.store(
+                        report.clock.device_frames() as usize,
+                        std::sync::atomic::Ordering::Relaxed,
+                    );
+                    thread::sleep(Duration::from_millis(1));
+                }
+            });
+
+            // Pushed on its own thread with a deadline, because the regression
+            // this lane exists for does not fail — it BLOCKS. A whole block that
+            // cannot fit the ring spins in the `Full` branch forever, so a lane
+            // that called the push inline would hang the suite instead of
+            // reporting the defect.
+            let push_cancellation = cancellation.clone();
+            let push_error = Arc::clone(&error);
+            let pushed = thread::spawn(move || {
+                push_stretched(
+                    &mut producer,
+                    &stretched,
+                    &push_cancellation,
+                    &push_error,
+                    &mut ready,
+                )
+            });
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while !pushed.is_finished() && std::time::Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
+            assert!(
+                pushed.is_finished(),
+                "a slowed block must be pushed in pieces the ring can hold; a push that cannot \
+                 finish is the defect this lane exists for"
+            );
+            assert!(
+                pushed.join().expect("the push thread finishes"),
+                "a slowed block must be pushed in pieces the ring can hold"
+            );
+            // Every frame went in, even though no single piece was the whole block.
+            let expected = produced;
+            let mut waited = 0;
+            while drained.load(std::sync::atomic::Ordering::Relaxed) < expected && waited < 2_000 {
+                thread::sleep(Duration::from_millis(1));
+                waited += 1;
+            }
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            drainer.join().expect("the drainer finishes");
+            assert!(
+                drained.load(std::sync::atomic::Ordering::Relaxed) >= expected,
+                "the ring must deliver every frame of the block: {} of {expected}",
+                drained.load(std::sync::atomic::Ordering::Relaxed)
+            );
+            assert!(error.lock().expect("the error slot").is_none());
         }
 
         /// A speed change reopens the mixer at the new rate instead of

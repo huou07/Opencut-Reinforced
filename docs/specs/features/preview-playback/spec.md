@@ -203,7 +203,11 @@ the numbers there are the current basis, not a permanent target.
   producer flushed, so a lane MUST compare a flushed stream against the frames the
   speed implies AND assert the unflushed one is short. And a lane MUST pin the
   relationship that made chunking necessary: one slowed block is bigger than the
-  ring, and ring-sized pieces reassemble into exactly that block.
+  ring, and ring-sized pieces reassemble into exactly that block. That lane MUST
+  drive the SHIPPED push against a real producer and ring with a real consumer
+  draining it, and it MUST push on its own thread with a deadline: the regression
+  it exists for does not fail, it blocks, so a lane that called the push inline
+  would hang the suite instead of reporting the defect.
 - **AC7** A stale frame from a previous generation is rejected, not presented.
 - **AC8** Sequence rate, canvas and zoom: rate and canvas are undoable, zoom is
   not.
