@@ -21,8 +21,8 @@ timing contract they obey.
   video clip decides the shape. Setting or clearing the canvas is an undoable
   command (`timeline.sequence.set_canvas`), never a view-only preference.
 - Playback speed is an exact rational applied to elapsed time: 0.25×, 0.5×,
-  0.75×, 1×, 1.5× or 2×. Audio is mixed at 1×, so a speed other than 1× plays
-  silently and says so in the menu instead of pitching or desyncing the sound.
+  0.75×, 1×, 1.5× or 2×. Audio plays at every one of them and keeps its pitch:
+  the mixer stretches the programme instead of resampling it.
   The choice is transport state and does not mutate the project.
 - Seek and scrub preserve the requested exact rational time; display labels may
   convert to floating point for formatting only.

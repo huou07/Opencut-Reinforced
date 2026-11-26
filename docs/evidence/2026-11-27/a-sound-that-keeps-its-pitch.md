@@ -223,6 +223,32 @@ what the first version did; with the deadline it reports instead:
 `a slowed block must be pushed in pieces the ring can hold; a push that cannot
 finish is the defect this lane exists for`.
 
+## The claims the feature left behind
+
+Closing a gap does not close the sentences that described it. Grepping for the old
+rule found it in six places, and one of them was not the same claim at all:
+
+| where | what it said | verdict |
+|---|---|---|
+| `apps/or_app/lib/screens/editor_viewer_panel.dart` | "Audio plays at 1× only" in both speed menus | was true, now replaced |
+| `crates/or_cli/src/main.rs` `--help` | "the mixer only plays a clip's audio **forwards** at 1x" | **false even before this round** |
+| `docs/features/editing.md` | "the mixer only ever plays a clip's audio forwards at 1×" | same false half |
+| `docs/features/preview-playback.md` | "Audio is mixed at 1×, so a speed other than 1× plays silently" | was true, now wrong |
+| `docs/specs/features/effects-audio/spec.md` AC13 and the option-3 rationale | "the mixer walks a decoded window forwards at 1×" | same false half |
+
+The CLI sentence was the interesting one, because the 1× was doing no work in it.
+Reversal is picture-only for an independent reason — the mixer walks a decoded
+window forward, so a backwards picture cannot carry a forward soundtrack — and
+that reason holds at every rate. The `1×` was tacked on to the same clause and made
+the whole sentence false the moment the mixer learned to resample at a clip's own
+rate, which it had already done: measured here, a clip at `2/1` exports
+3.000000 s of audio from a 6.000000 s source. So the false half was wrong in a way
+that had nothing to do with this increment, and it had been sitting in `--help`
+where a person would read it before touching a reverse.
+
+All four were corrected to state the actual reason. What is left saying `1×` is
+the passthrough rule, which is true: at exactly 1× the stretcher copies its input.
+
 ## What this does NOT establish
 
 - The stretcher is not a studio time-stretch. WSOLA is transparent on speech and

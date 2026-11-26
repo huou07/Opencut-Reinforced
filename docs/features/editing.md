@@ -36,7 +36,8 @@ so an agent edit and an inspector edit share one validated path.
 
 Time is exact and half-open. A split takes an exact interior point and Rust
 generates the right-clip ID. **Reverse is picture-only:** a reversed clip plays
-silent, because the mixer only ever plays a clip's audio forwards at 1×. The clip
+silent, because the mixer walks a decoded window forward and a backwards picture
+cannot carry a forward soundtrack. The clip
 keeps its audio, so playing it forwards again restores the sound; the inspector,
 the context menu, the palette and the shortcut all state the consequence and ask
 before applying it when the clip's media carries an audio stream (owner decision

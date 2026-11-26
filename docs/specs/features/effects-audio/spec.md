@@ -1084,8 +1084,8 @@ CLI without a second code path.
   in the decoded frame, and a full vignette leaves the centre pixel at its
   ungraded value while the corner reads 0.
 - **AC13** A reversed clip plays its picture backwards and **silent**. The flag
-  is picture-only: the mixer walks a decoded window forwards at 1×, so a
-  soundtrack under a backwards picture would contradict the timeline. The clip
+  is picture-only: the mixer walks a decoded window forwards, so a soundtrack
+  under a backwards picture would contradict the timeline. The clip
   keeps its content and its audio settings, so `reversed: false` restores the
   sound with no audible change, and undo/redo of the reverse command behaves
   like any other clip edit. Preview and export agree because both read one
@@ -1619,8 +1619,8 @@ closed on 2026-11-14 by
   is ordinary clip history.
 
   **Why option 3 and not the other two.** It makes one rule out of three —
-  *the mixer only ever plays a media clip's audio forwards at 1×* — which also
-  covers the rate cases that were already silent. Option 2 (picture only, sound
+  *the mixer only ever plays a media clip's audio forwards* — which also covers
+  the rate cases that were already silent. Option 2 (picture only, sound
   forwards) leaves a soundtrack that contradicts the picture and is
   indistinguishable from a bug; option 1 (synchronous reversal) needs a direction
   in the real-time mixer's position arithmetic and a backward decode walk, which
