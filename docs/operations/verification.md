@@ -1,6 +1,6 @@
 # Verification and Evidence
 
-Last reviewed: 2026-11-21
+Last reviewed: 2026-11-26
 
 Scope: which check answers which question, and how to report the result honestly.
 Pick the cheapest check that answers the question, then exercise the real path
@@ -47,7 +47,9 @@ change its verdict.
 
 Report the exact check, build, source revision, artifact and unverified states.
 Local Mac evidence is not a hosted cross-platform claim. Hosted CI remains the
-authority for native and packaged claims on other platforms.
+authority for native and packaged claims on other platforms. Report in
+Vietnamese, with command names, paths, gate output and error text quoted verbatim
+in English; the rule is in [docs-maintenance.md](docs-maintenance.md#language).
 
 ## Related
 

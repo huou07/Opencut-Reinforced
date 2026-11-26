@@ -1,6 +1,6 @@
 # Operations — routing
 
-Last reviewed: 2026-11-12
+Last reviewed: 2026-11-26
 
 Scope: how to do work in this repository — the loop, the evidence ladder, host
 commands, permissions and documentation maintenance. This is procedure, not
@@ -29,6 +29,6 @@ contract; the contract is in [specs/](../specs/README.md).
 
 | Name and purpose | When to read | Filepath |
 |---|---|---|
-| Docs maintenance — documentation shape, routing template and change procedure | You are adding, moving, renaming or reviewing documentation | `docs/operations/docs-maintenance.md` |
+| Docs maintenance — documentation shape, routing template, change procedure and the language rule for replies, files and commits | You are adding, moving, renaming or reviewing documentation, or unsure which language a reply, a file or a commit message takes | `docs/operations/docs-maintenance.md` |
 | OR skills — how OR development skills are packaged, installed and edited | You are editing a skill or its routing | `docs/operations/skills.md` |
 | Specifications — spec rules, template, workflow and status catalogue | You are writing or reviewing a spec, or checking whether a capability is specified | `docs/specs/README.md` |

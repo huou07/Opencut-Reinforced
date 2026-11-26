@@ -16,7 +16,7 @@ index to the document. Do not read a domain your task does not touch.
 | Features — one document per user capability, with its contract and gaps | You are changing something a user can see or invoke | `docs/features/README.md` |
 | Design — visual language and the UX invariants a UI change must hold | Any visual, layout, copy or interaction decision | `docs/design/README.md` |
 | Platforms — macOS, Linux and Windows specifics: build, packaging, backends, profiling, limits | The task depends on one operating system's behaviour | `docs/platforms/README.md` |
-| Operations — the work loop, evidence ladder, host commands, permissions, git, docs upkeep, skills | You are doing the work rather than reading about it | `docs/operations/README.md` |
+| Operations — the work loop, evidence ladder, host commands, permissions, git, docs upkeep, the reply/artifact language rule, skills | You are doing the work rather than reading about it | `docs/operations/README.md` |
 | Reference — product inventory, roadmap, quality bar, measured rows, capability matrices, tooling, release | You need a fact, a number or an existing script | `docs/reference/README.md` |
 | Evidence — dated receipts, measurements and investigation history | You need the original observation behind a durable row | `docs/evidence/README.md` |
 | Decisions — recorded architecture decisions and their status | You are questioning why a boundary is where it is | `docs/adr/README.md` |

@@ -1,6 +1,6 @@
 # Documentation Maintenance
 
-Last reviewed: 2026-11-12
+Last reviewed: 2026-11-26
 
 Scope: the shape of this documentation set, the routing template, the spec system
 and the rules for changing any of it. This is the only place that defines them;
@@ -105,6 +105,10 @@ not as a copy of the procedure:
   `docs/operations/skills.md` or `docs/reference/tooling.md`.
 - **Documentation maintenance**: `AGENTS.md` → this document.
 
+Any task that writes a reply, a commit message or a user-facing string reads
+[Language](#language) before its first output; that section is the canonical
+statement and nothing else restates it.
+
 ## Specifications
 
 `docs/specs/` holds the normative contract: what the product must do, for whom, and
@@ -182,5 +186,21 @@ existence by `scripts/check_doc_routing.py`.
 
 ## Language
 
-Framework artifacts are written in English; conversation follows the owner's
-language.
+The canonical language rule. No other document states it; the ones that need it
+link here.
+
+- **Conversation and reasoning are Vietnamese.** The owner writes, reads and
+  reviews in Vietnamese, so every reply to the owner — and the reasoning that
+  leads to it — is Vietnamese prose. `docs/operations/*` reports, commit
+  summaries pasted into a reply and review notes all follow it.
+- **Every artifact is English, and only English.** Code, comments, identifiers,
+  commit messages, documentation, changelog entries, test and fixture names,
+  evidence records, UI copy and every other committed file are written entirely
+  in English. A Vietnamese sentence inside a file is a defect, not a style
+  choice; so is an English reply.
+- **Technical terms stay English inside Vietnamese prose** so they remain
+  searchable: `commit`, `revision`, `undo`, `crate`, `shutter`, a command name, an
+  error message or a file path is quoted, never translated.
+- **No third language and no mixing.** A reply does not switch to English to
+  quote a rule, and a file does not carry a Vietnamese comment. A quoted
+  artifact keeps its own language; a quoted user message stays verbatim.

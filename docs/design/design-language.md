@@ -1,6 +1,6 @@
 # OR Focused Monochrome — Design Language
 
-Last reviewed: 2026-10-26
+Last reviewed: 2026-11-26
 
 Authority for application visual design. A creative work tool, not a marketing
 surface: work, content, clarity and predictable interaction outrank decoration.
@@ -67,7 +67,9 @@ warning/error colours only when required. No new accent colours without review.
 
 Motion is functional and short (<200 ms), reduced-motion aware; no decorative
 animation. Copy is plain, specific and terse: name the action and its result; no
-marketing voice, no exclamation marks, no invented statistics.
+marketing voice, no exclamation marks, no invented statistics. Copy is English,
+including a label the owner asked for in Vietnamese; the language rule is in
+[docs-maintenance.md](../operations/docs-maintenance.md#language).
 
 ## Anti-slop and consistency
 

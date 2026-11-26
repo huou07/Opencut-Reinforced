@@ -71,3 +71,8 @@ packaged or release claims.
 
 Do not push, open PRs, trigger remote CI, publish or deploy; do not install
 system toolchains or change machine security settings as a build workaround.
+
+Report in Vietnamese, the owner's language. Code, comments, commit messages and
+every committed file stay English; technical terms stay English inside the
+report. The canonical rule and its edge cases:
+`docs/operations/docs-maintenance.md` §Language.

@@ -1,6 +1,6 @@
 # Change Workflow
 
-Last reviewed: 2026-11-21
+Last reviewed: 2026-11-26
 
 Scope: the path from a requested outcome to a verified local increment. Read the
 specification, feature and architecture documents that own the area, not all of
@@ -30,6 +30,9 @@ them.
    [local-macos.md](local-macos.md) and [ui-harness.md](ui-harness.md).
 6. **Report and commit.** State checks, build, source revision, artifacts and
    anything unverified; commit one coherent verified increment. See [git.md](git.md).
+   The report is Vietnamese because the owner reads it there; the commit message
+   and every file it touches are English. The rule and its reasons are in
+   [docs-maintenance.md](docs-maintenance.md#language).
 
 ## Cross-platform delivery loop
 
