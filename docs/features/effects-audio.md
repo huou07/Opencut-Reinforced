@@ -205,6 +205,16 @@ than sixteen** (14.83): past saturation the bands contend for memory bandwidth.
 The cap is now the measured sixteen, and the band-count lane iterates every
 count the passes can choose rather than stopping at the old eight.
 
+### The master's fader moves its own number
+
+The master gain is a slider -24 to +12 dB over 72 divisions, and the engine stores
+millidecibels. Its label used to read the field the ENGINE answered, so during a
+drag — where `onChanged` fires per step and the write is async — the thumb moved
+and the number under it did not. A lane that drags the control to the end of its
+track caught it: `+12 000` millidecibels were written and the label said the old
+value. The label and the thumb now live in one widget that owns the in-flight
+value, and an external change ends the override.
+
 ### The prep around the blur is banded too
 
 Clarity banded its two blur passes and its contrast pass, and left the two

@@ -128,6 +128,56 @@ void main() {
     expect(find.text('Off'), findsWidgets);
   });
 
+  testWidgets('dragging the gain writes decibels, not slider units', (
+    tester,
+  ) async {
+    // The slider runs -24..12 dB over 72 divisions, and the engine's field is
+    // MILLIdecibels. The conversion is the whole risk — a slider unit written
+    // straight through would move the master by a factor of a thousand — and
+    // nothing drove this control before: the lane beside this one taps a ceiling
+    // chip and asserts the gain it did NOT touch.
+    var writtenGain = 0;
+    int? writtenCeiling;
+    await tester.pumpWidget(
+      host(
+        MeterPanel(
+          levels: const [trackRow],
+          master: clipping,
+          masterGainMillidecibels: -3000,
+          masterCeilingMillidecibels: -1000,
+          onSetMaster: ({required int gain, required int? ceiling}) async {
+            writtenGain = gain;
+            writtenCeiling = ceiling;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // Drag to the far right of the track: the value is whatever the slider
+    // reports, so the assertion is on the RELATIONSHIP the control promises
+    // rather than on a pixel.
+    await tester.drag(
+      find.byKey(const ValueKey('meter-master-gain')),
+      const Offset(400, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      writtenGain,
+      12_000,
+      reason: 'the right end of the track is +12 dB, in millidecibels',
+    );
+    expect(
+      writtenCeiling,
+      -1000,
+      reason: 'moving the gain must leave the ceiling alone',
+    );
+    expect(
+      find.text('12.0 dB'),
+      findsWidgets,
+      reason: 'the label must read the same number that was written',
+    );
+  });
+
   testWidgets('a ceiling chip writes the ceiling it names', (tester) async {
     var writtenGain = 0;
     int? writtenCeiling;

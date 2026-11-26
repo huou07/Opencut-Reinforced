@@ -23,6 +23,83 @@ import 'spectrum_panel.dart';
 /// * **Silence is a word, not a bar at zero.** An empty bar and a bar at -120
 ///   dBFS look identical, and one of them means "this track is playing nothing"
 ///   while the other means "this track has never played".
+/// The master's gain row: a label and a slider that agree at every step of a drag.
+///
+/// Both live in one widget because they must share the in-flight value. A slider
+/// whose value comes straight from the panel's field lags its own thumb —
+/// `onChanged` fires per step, the write that follows is async, and the panel is
+/// only rebuilt when the engine answers — and a label built by the PARENT cannot
+/// be lifted by a `setState` inside the slider. A lane that dragged the control
+/// found it: the number WRITTEN was right and the number SHOWN was the one from
+/// before the drag.
+class _MasterGainRow extends StatefulWidget {
+  const _MasterGainRow({
+    required this.gainMillidecibels,
+    required this.onChanged,
+  });
+
+  final int gainMillidecibels;
+  final ValueChanged<int> onChanged;
+
+  @override
+  State<_MasterGainRow> createState() => _MasterGainRowState();
+}
+
+class _MasterGainRowState extends State<_MasterGainRow> {
+  int? _dragging;
+
+  @override
+  void didUpdateWidget(covariant _MasterGainRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // A value that arrives from anywhere — the engine answering this write, an
+    // undo, a loudness correction — ends the local override, so the control can
+    // never drift from the project.
+    if (oldWidget.gainMillidecibels != widget.gainMillidecibels) {
+      _dragging = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final gain = _dragging ?? widget.gainMillidecibels;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Master gain',
+                style: TextStyle(
+                  fontSize: OrType.tinySize,
+                  color: OrColors.textMuted,
+                ),
+              ),
+            ),
+            Text(
+              '${(gain / 1000.0).toStringAsFixed(1)} dB',
+              key: const ValueKey('meter-master-gain-label'),
+              style: TextStyle(fontSize: OrType.tinySize),
+            ),
+          ],
+        ),
+        Slider(
+          key: const ValueKey('meter-master-gain'),
+          min: -24.0,
+          max: 12.0,
+          divisions: 72,
+          value: (gain / 1000.0).clamp(-24.0, 12.0),
+          onChanged: (value) {
+            final millidecibels = (value * 1000).round();
+            setState(() => _dragging = millidecibels);
+            widget.onChanged(millidecibels);
+          },
+        ),
+      ],
+    );
+  }
+}
+
 class MeterPanel extends StatelessWidget {
   const MeterPanel({
     super.key,
@@ -348,7 +425,6 @@ class MeterPanel extends StatelessWidget {
   /// A slider alone cannot say what it is set to, and "−3.0 dB" is exactly what a
   /// person needs after the meter told them the sum clips.
   Widget _masterControls() {
-    final gainDecibels = masterGainMillidecibels / 1000.0;
     final ceiling = masterCeilingMillidecibels;
     final ceilingWords = ceiling == null
         ? 'Off'
@@ -359,31 +435,9 @@ class MeterPanel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Master gain',
-                  style: TextStyle(
-                    fontSize: OrType.tinySize,
-                    color: OrColors.textMuted,
-                  ),
-                ),
-              ),
-              Text(
-                '${gainDecibels.toStringAsFixed(1)} dB',
-                key: const ValueKey('meter-master-gain-label'),
-                style: TextStyle(fontSize: OrType.tinySize),
-              ),
-            ],
-          ),
-          Slider(
-            key: const ValueKey('meter-master-gain'),
-            min: -24.0,
-            max: 12.0,
-            divisions: 72,
-            value: gainDecibels.clamp(-24.0, 12.0),
-            onChanged: (value) => _write(gain: (value * 1000).round()),
+          _MasterGainRow(
+            gainMillidecibels: masterGainMillidecibels,
+            onChanged: (gain) => _write(gain: gain),
           ),
           Row(
             children: [
