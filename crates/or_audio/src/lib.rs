@@ -1122,6 +1122,49 @@ mod tests {
         RenderSnapshot::at_time(&project, origin).unwrap()
     }
 
+    /// One stretched block can be larger than the ring it is pushed into.
+    ///
+    /// The preview renders 250 ms of programme per block and hands the whole
+    /// block to the processor; at a speed below 1x that becomes MORE than 250 ms
+    /// of device audio. Measured here at the shipped sizes: one 12 000-frame
+    /// programme block at 0.5x is 19 456 device frames against a 12 000-frame
+    /// ring, so a producer that asks for the whole block to fit at once can never
+    /// succeed and spins for the rest of the programme. Nothing about the audio
+    /// was wrong; the push was.
+    #[test]
+    fn a_slowed_block_is_larger_than_the_ring_that_must_hold_it() {
+        const PROGRAMME_BLOCK: usize = 12_000;
+        let mut stretcher = crate::TimeStretcher::new(0.5).expect("a positive speed");
+        let block = vec![0.05_f32; PROGRAMME_BLOCK * 2];
+        let mut stretched = Vec::new();
+        stretcher.process(&block, &mut stretched);
+        let produced = stretched.len() / 2;
+        assert!(
+            produced > PROGRAMME_BLOCK,
+            "at 0.5x one programme block produced {produced} device frames, which fits the \
+             {PROGRAMME_BLOCK}-frame ring — this lane documents why the producer must chunk"
+        );
+
+        // The fix is chunking, and this half proves that chunking at the ring's
+        // size delivers every frame rather than truncating the block.
+        let chunked: usize = stretched
+            .chunks(PROGRAMME_BLOCK * 2)
+            .map(|c| c.len() / 2)
+            .sum();
+        assert_eq!(
+            chunked, produced,
+            "ring-sized chunks must carry every frame the block produced"
+        );
+        let mut reassembled = Vec::new();
+        for piece in stretched.chunks(PROGRAMME_BLOCK * 2) {
+            reassembled.extend_from_slice(piece);
+        }
+        assert_eq!(
+            reassembled, stretched,
+            "chunking must preserve order and content, not merely the count"
+        );
+    }
+
     /// At a speed other than 1x, device frames and timeline seconds part company.
     ///
     /// The mixer stretches the programme, so one second of device time carries

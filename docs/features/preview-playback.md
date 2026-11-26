@@ -164,6 +164,12 @@ end of the programme rather than simply stopping: measured through the preview's
 own 250 ms block, three seconds at 0.5× delivered 283 648 of the 288 000 frames it
 owed, so the last 90 ms were being dropped.
 
+The device ring is 250 ms, and so is one programme block — but a slowed block is
+larger than the ring it must fit into. At 0.5× one 12 000-frame block becomes
+19 456 device frames, so the producer pushes its output in pieces sized to the
+ring rather than as one block: requiring the whole block to fit at once could
+never succeed and spun for the rest of the programme.
+
 A speed change closes the mixer and the next prepared tick reopens it, because a
 stretcher belongs to one speed: its analysis hop IS the speed, so its grains
 cannot be carried across a change. Reopening happens on the prepared path rather

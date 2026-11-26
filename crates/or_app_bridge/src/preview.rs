@@ -7176,27 +7176,36 @@ mod desktop {
                 cursor += frame_count as u64;
                 continue;
             }
-            loop {
-                match producer.try_push(&stretched, cancellation) {
-                    Ok(()) => {
-                        if let Some(ready) = ready.take() {
-                            let _ = ready.send(());
+            // Pushed a QUEUE-SIZED piece at a time, not the whole block. The
+            // stretcher turns one 250 ms programme block into `1 / speed` blocks
+            // of device audio, and the ring holds 250 ms: at 0.5x one programme
+            // block is 19 456 device frames against a 12 000-frame ring, so asking
+            // for the whole block to fit at once could never succeed and the
+            // producer spun here for the rest of the programme. Chunking cannot
+            // skip programme, because every frame still goes in, in order.
+            for piece in stretched.chunks(AUDIO_BUFFER_FRAMES * 2) {
+                loop {
+                    match producer.try_push(piece, cancellation) {
+                        Ok(()) => {
+                            if let Some(ready) = ready.take() {
+                                let _ = ready.send(());
+                            }
+                            break;
                         }
-                        break;
-                    }
-                    Err(or_audio::AudioPushError::Full) => {
-                        thread::sleep(Duration::from_millis(2));
-                        if cancellation.is_cancelled() {
+                        Err(or_audio::AudioPushError::Full) => {
+                            thread::sleep(Duration::from_millis(2));
+                            if cancellation.is_cancelled() {
+                                return;
+                            }
+                        }
+                        Err(or_audio::AudioPushError::Cancelled) => return,
+                        Err(or_audio::AudioPushError::IncompleteFrame) => {
+                            set_audio_error(error, "audio mixer produced an incomplete frame");
+                            if let Some(ready) = ready.take() {
+                                let _ = ready.send(());
+                            }
                             return;
                         }
-                    }
-                    Err(or_audio::AudioPushError::Cancelled) => return,
-                    Err(or_audio::AudioPushError::IncompleteFrame) => {
-                        set_audio_error(error, "audio mixer produced an incomplete frame");
-                        if let Some(ready) = ready.take() {
-                            let _ = ready.send(());
-                        }
-                        return;
                     }
                 }
             }
@@ -7211,19 +7220,21 @@ mod desktop {
         if !cancellation.is_cancelled() {
             let mut tail = Vec::new();
             stretcher.flush(&mut tail);
-            while !tail.is_empty() {
-                match producer.try_push(&tail, cancellation) {
-                    Ok(()) => break,
-                    Err(or_audio::AudioPushError::Full) => {
-                        thread::sleep(Duration::from_millis(2));
-                        if cancellation.is_cancelled() {
+            for piece in tail.chunks(AUDIO_BUFFER_FRAMES * 2) {
+                loop {
+                    match producer.try_push(piece, cancellation) {
+                        Ok(()) => break,
+                        Err(or_audio::AudioPushError::Full) => {
+                            thread::sleep(Duration::from_millis(2));
+                            if cancellation.is_cancelled() {
+                                return;
+                            }
+                        }
+                        Err(or_audio::AudioPushError::Cancelled) => return,
+                        Err(or_audio::AudioPushError::IncompleteFrame) => {
+                            set_audio_error(error, "audio mixer produced an incomplete frame");
                             return;
                         }
-                    }
-                    Err(or_audio::AudioPushError::Cancelled) => return,
-                    Err(or_audio::AudioPushError::IncompleteFrame) => {
-                        set_audio_error(error, "audio mixer produced an incomplete frame");
-                        break;
                     }
                 }
             }

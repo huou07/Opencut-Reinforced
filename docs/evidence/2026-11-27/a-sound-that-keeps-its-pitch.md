@@ -181,6 +181,34 @@ measure) and that the flushed one reaches the frames the speed implies. Removing
 `flush`'s call to `process` makes it red with
 `at 0.5x a flushed stream must deliver 288000 frames, delivered 283648`.
 
+## A fourth defect, found by asking what the push actually costs
+
+The tail fix above made the next question obvious: what happens to a block that
+is larger than the queue it is pushed into? `AudioProducer::try_push` requires the
+WHOLE slice to fit. One programme block is 250 ms and the ring is 250 ms, so at
+1× a block fits exactly — and at any speed below 1× the stretcher turns one
+programme block into more than one device block.
+
+Measured with the shipped sizes (`/tmp/ringstall.rs`, throwaway):
+
+```
+speed=1   one_block_emits=12000 frames ring_capacity=12000 -> ok after 1 attempt(s)
+speed=0.5 one_block_emits=19456 frames ring_capacity=12000 -> Full after 5 attempts
+speed=2   one_block_emits=5120  frames ring_capacity=12000 -> ok after 1 attempt(s)
+```
+
+So a preview slowed to 0.5× would have spun in the `Full` branch for the rest of
+the programme, sleeping 2 ms at a time and delivering no audio at all. It is not a
+stutter; it is silence with a busy thread, and no lane in the increment had asked,
+because every lane tested the stretcher rather than the queue it feeds.
+
+The producer now pushes `stretched.chunks(AUDIO_BUFFER_FRAMES * 2)` — ring-sized
+pieces, in order — which cannot skip programme because every frame still goes in.
+The lane `a_slowed_block_is_larger_than_the_ring_that_must_hold_it` pins the
+relationship rather than the fix: it asserts that one slowed block exceeds the
+ring, that ring-sized pieces sum to the whole block, and that reassembling them
+reproduces it byte for byte.
+
 ## What this does NOT establish
 
 - The stretcher is not a studio time-stretch. WSOLA is transparent on speech and
