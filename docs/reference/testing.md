@@ -220,12 +220,13 @@ lines (not by trusting one host's total), after the loudness round added 9 lanes
 the glow/grain round added 7.
 
 Those numbers are from before the round that grew the suite; the current shape,
-measured 2026-11-26 after the save-outlast round at `37139ed6`, is macOS
-**1004**, Debian **998**, Windows **997 passed and 7 skipped** (the Rust workspace
-beside it: Debian 1953 passed / 41 ignored, macOS 1954, Windows 1932 — the totals
-differ per host by design, so a per-host figure is never compared with another
-host's; the scopes round measured 1943/1944/1922 at `f8695368` and the readback
-round 1939/1940/1918 at `2b34b916`) — and one earlier
+measured 2026-11-26 after the seek round at `9a7b518a`, is macOS
+**1009**, Debian **1003 passed and 6 skipped**, Windows **1002 passed and 7
+skipped** (the Rust workspace beside it: Debian 1968 passed / 41 ignored, macOS
+1969, Windows 1947 — the totals differ per host by design, so a per-host figure
+is never compared with another host's; the save-outlast round measured
+1953/1954/1932 at `37139ed6`, the scopes round 1943/1944/1922 at `f8695368` and
+the readback round 1939/1940/1918 at `2b34b916`) — and one earlier
 Windows run (`e15f5586`) FAILED (`957 passed, 7 skipped, 1 failed`), which is the
 case for running this lane on that host rather than reasoning about portability. Windows runs the Flutter lane
 in full — it is not a host where the UI suite is unverified. Reaching it takes the
@@ -236,7 +237,7 @@ The Windows numbers are measured at several revisions in a row (`954` at
 `8c88a92f`, `955` at `51281fc5`, `957` at `ab1c9291`, `982` at `6b4d4da8`, `984` at
 `0510a021`, `987` at `b3def177` and again at `176dcb39`, `992` at `83420ebd`,
 `994` at `6f050e44`, `995` at `c53238c2` and again at `2b34b916`, `997` at
-`37139ed6`), so the
+`37139ed6`, `1002` at `9a7b518a`), so the
 earlier "954" recorded here was a measurement, not a guess that happened to be
 close. The Windows lane needs the Rust toolchain on `PATH` as well as Flutter's:
 run through a `.ps1` with only `C:\orb\flutter\bin` prepended, the native-asset
