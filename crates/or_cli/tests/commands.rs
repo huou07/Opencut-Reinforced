@@ -1,7 +1,28 @@
 use serde_json::Value;
 use std::process::{Command, Output};
 
+/// Runs the binary and requires it to succeed.
+///
+/// Every caller either asserts a failure code itself or wants success; a helper
+/// that returned the output and let the caller ignore it hid a real Windows
+/// failure behind "a media id" for a whole suite run, because the command that
+/// would have explained it had already been discarded.
 fn run(args: &[&str]) -> Output {
+    let output = spawn(args);
+    assert!(
+        output.status.success(),
+        "`or {}` failed with {}: stdout {} / stderr {}",
+        args.join(" "),
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
+
+/// Runs the binary and returns whatever it did, for a lane that expects a
+/// refusal and asserts the code itself.
+fn spawn(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_or"))
         .args(args)
         .output()
@@ -27,7 +48,7 @@ fn json(args: &[&str]) -> Value {
 
 #[test]
 fn version_has_human_and_json_output() {
-    let human = run(&["version"]);
+    let human = spawn(&["version"]);
     assert!(human.status.success());
     assert!(String::from_utf8_lossy(&human.stdout).starts_with("Opencut Reinforced "));
 
@@ -39,7 +60,7 @@ fn version_has_human_and_json_output() {
 
 #[test]
 fn health_has_human_and_json_output() {
-    let human = run(&["health"]);
+    let human = spawn(&["health"]);
     assert!(human.status.success());
     assert_eq!(String::from_utf8_lossy(&human.stdout).trim(), "ok");
 
@@ -94,15 +115,15 @@ fn capabilities_json_describes_the_surfaces_a_client_tests_for() {
 
 #[test]
 fn help_and_invalid_input_have_expected_exit_behavior() {
-    let help = run(&["--help"]);
+    let help = spawn(&["--help"]);
     assert!(help.status.success());
     assert!(String::from_utf8_lossy(&help.stdout).contains("recovery <status|apply|discard>"));
 
-    let unknown = run(&["timeline"]);
+    let unknown = spawn(&["timeline"]);
     assert!(!unknown.status.success());
     assert!(!String::from_utf8_lossy(&unknown.stderr).contains("panicked"));
 
-    let invalid_option = run(&["health", "--yaml"]);
+    let invalid_option = spawn(&["health", "--yaml"]);
     assert!(!invalid_option.status.success());
     assert!(!String::from_utf8_lossy(&invalid_option.stderr).contains("panicked"));
 }
@@ -167,7 +188,7 @@ fn a_nested_verb_answers_help_with_its_own_line() {
 #[test]
 fn a_verb_advertised_with_an_alternation_answers_to_both_spellings() {
     for spelling in ["insert-text", "insert-caption"] {
-        let output = run(&["timeline", spelling, "--help"]);
+        let output = spawn(&["timeline", spelling, "--help"]);
         assert!(
             output.status.success(),
             "{spelling} was refused: {}",
@@ -188,7 +209,7 @@ fn a_verb_advertised_with_an_alternation_answers_to_both_spellings() {
 /// A verb that does not exist says so instead of printing the whole block.
 #[test]
 fn help_for_a_verb_the_cli_does_not_have_is_refused() {
-    let output = run(&["timeline", "frobnicate", "--help"]);
+    let output = spawn(&["timeline", "frobnicate", "--help"]);
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -205,7 +226,7 @@ fn help_for_a_verb_the_cli_does_not_have_is_refused() {
 /// asking about `or export --help` wants.
 #[test]
 fn help_for_a_group_lists_its_verbs() {
-    let output = run(&["export", "--help"]);
+    let output = spawn(&["export", "--help"]);
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
     for verb in [
@@ -304,7 +325,7 @@ fn credits_are_derived_from_the_assets_a_project_names() {
     );
 
     // An unknown id is a usage error, not a silent blank line in the credits.
-    let unknown = run(&["assets", "credits", "--id", "no-such-asset", "--json"]);
+    let unknown = spawn(&["assets", "credits", "--id", "no-such-asset", "--json"]);
     assert!(!unknown.status.success());
     assert!(
         String::from_utf8_lossy(&unknown.stdout).contains("no asset is named"),
@@ -495,7 +516,7 @@ fn an_unknown_kind_is_refused_as_a_kind_rather_than_as_a_file_name() {
     let source = root.join("a.wav");
     std::fs::write(&source, b"abc").unwrap();
     let library = root.join("library").to_string_lossy().into_owned();
-    let refused = run(&[
+    let refused = spawn(&[
         "assets",
         "user",
         "add",
@@ -609,7 +630,7 @@ fn a_project_answers_the_credits_it_owes_without_a_command_line() {
     // unknown id and a recipe with no file are both refused by name, and neither
     // writes a media item.
     let before = std::fs::read(&project).expect("the project file");
-    let unknown = run(&[
+    let unknown = spawn(&[
         "media",
         "add",
         "--project",
@@ -635,7 +656,7 @@ fn a_project_answers_the_credits_it_owes_without_a_command_line() {
         "{failure}"
     );
 
-    let template = run(&[
+    let template = spawn(&[
         "media",
         "add",
         "--project",
@@ -662,7 +683,7 @@ fn a_project_answers_the_credits_it_owes_without_a_command_line() {
     );
 
     // Asking both ways at once is not a preference to guess at.
-    let both = run(&[
+    let both = spawn(&[
         "assets",
         "credits",
         "--id",
@@ -677,7 +698,7 @@ fn a_project_answers_the_credits_it_owes_without_a_command_line() {
     document["project"]["media"][0]["asset_id"] = serde_json::json!("or-sfx-gone");
     let patched = directory.0.join("patched.orproj");
     std::fs::write(&patched, document.to_string()).expect("write the patched project");
-    let opened = run(&[
+    let opened = spawn(&[
         "project",
         "summary",
         "--file",
@@ -804,7 +825,7 @@ fn a_move_keeps_the_credit_a_relink_does_not_restate() {
 
     // And an id no build ships is refused without touching the file.
     let before = std::fs::read(&project).expect("the project file");
-    let refused = run(&[
+    let refused = spawn(&[
         "media",
         "relink",
         "--project",
@@ -868,7 +889,7 @@ fn a_generated_asset_renders_the_bytes_the_catalogue_records() {
     // A template is a recipe, so asking for its bytes is refused rather than
     // answered with an empty file.
     let title = directory.0.join("title.wav");
-    let template = run(&[
+    let template = spawn(&[
         "assets",
         "render",
         "--id",
@@ -1066,7 +1087,7 @@ fn the_audit_names_the_clip_that_would_render_differently() {
     );
 
     let baseline_path = directory.0.join("baseline.json");
-    let baseline = run(&[
+    let baseline = spawn(&[
         "project",
         "audit",
         "--file",
@@ -1092,7 +1113,7 @@ fn the_audit_names_the_clip_that_would_render_differently() {
     );
 
     // Change one clip's settings and ask again.
-    let changed = run(&[
+    let changed = spawn(&[
         "timeline",
         "set-clip-audio",
         "--project",
@@ -1264,7 +1285,7 @@ fn a_chorus_is_written_kept_and_cleared_through_the_verb() {
     );
 
     // And a value past the engine's limit is refused rather than clamped.
-    let too_fast = run(&[
+    let too_fast = spawn(&[
         "timeline",
         "set-clip-audio",
         "--project",
@@ -1349,7 +1370,7 @@ fn a_reverb_is_writable_at_its_defaults_and_at_the_edges_of_its_range() {
 
     // The defaults, exactly as `ReverbSettings::DEFAULT` writes them. This is the
     // case that failed: 2 000 hundredths is 20 %, not 2 %.
-    let defaulted = run(&[
+    let defaulted = spawn(&[
         "timeline",
         "set-clip-audio",
         "--project",
@@ -1373,7 +1394,7 @@ fn a_reverb_is_writable_at_its_defaults_and_at_the_edges_of_its_range() {
     );
 
     // The maximum of every amount, and the longest decay.
-    let extreme = run(&[
+    let extreme = spawn(&[
         "timeline",
         "set-clip-audio",
         "--project",
@@ -1397,7 +1418,7 @@ fn a_reverb_is_writable_at_its_defaults_and_at_the_edges_of_its_range() {
     );
 
     // And a decay past the engine's limit is refused rather than clamped.
-    let too_long = run(&[
+    let too_long = spawn(&[
         "timeline",
         "set-clip-audio",
         "--project",
@@ -1426,7 +1447,7 @@ fn a_reverb_is_writable_at_its_defaults_and_at_the_edges_of_its_range() {
 fn a_bus_groups_tracks_and_refuses_to_vanish_while_one_still_feeds_it() {
     let project = AuditScratch::new("bus-group");
     let path = project.0.join("project.orproj");
-    let created = run(&[
+    let created = spawn(&[
         "project",
         "create",
         "--file",
@@ -1441,7 +1462,7 @@ fn a_bus_groups_tracks_and_refuses_to_vanish_while_one_still_feeds_it() {
         String::from_utf8_lossy(&created.stderr)
     );
 
-    let added_output = run(&[
+    let added_output = spawn(&[
         "timeline",
         "add-bus",
         "--project",
@@ -1545,7 +1566,7 @@ fn a_bus_groups_tracks_and_refuses_to_vanish_while_one_still_feeds_it() {
     // `run` rather than `json`: `json` requires a zero exit, and a refused command
     // exits non-zero BY DESIGN. Asking a refusal through the success helper is how a
     // lane ends up unable to express the case it exists for.
-    let refused_output = run(&[
+    let refused_output = spawn(&[
         "timeline",
         "remove-bus",
         "--project",
@@ -1802,7 +1823,7 @@ fn naming_one_field_of_a_track_leaves_the_others_where_they_were() {
     let project = AuditScratch::new("track-partial-write");
     let path = project.0.join("project.orproj");
     let file = path.to_str().unwrap().to_owned();
-    let created = run(&[
+    let created = spawn(&[
         "project", "create", "--file", &file, "--name", "Partial", "--json",
     ]);
     assert!(
@@ -1915,7 +1936,7 @@ fn naming_one_field_of_a_track_leaves_the_others_where_they_were() {
 fn a_text_track_cannot_feed_an_audio_bus() {
     let project = AuditScratch::new("bus-text-track");
     let path = project.0.join("project.orproj");
-    let created = run(&[
+    let created = spawn(&[
         "project",
         "create",
         "--file",
@@ -1955,7 +1976,7 @@ fn a_text_track_cannot_feed_an_audio_bus() {
         .as_str()
         .expect("track id")
         .to_owned();
-    let refused = run(&[
+    let refused = spawn(&[
         "timeline",
         "set-track-state",
         "--project",
@@ -1996,7 +2017,7 @@ fn a_composition_link_reports_a_stale_source_and_a_refresh_keeps_one_row() {
     std::fs::create_dir_all(root.join("motion")).expect("motion directory");
     std::fs::create_dir_all(root.join("out")).expect("out directory");
     let file = root.join("episode.orproj");
-    let created = run(&[
+    let created = spawn(&[
         "project",
         "create",
         "--file",
@@ -2034,7 +2055,7 @@ fn a_composition_link_reports_a_stale_source_and_a_refresh_keeps_one_row() {
     let media = media.as_str();
 
     let record = |label: &str| -> Value {
-        let written = run(&[
+        let written = spawn(&[
             "composition",
             "record",
             "--project",
@@ -2179,7 +2200,7 @@ fn a_composition_link_follows_the_media_it_rendered_into() {
     std::fs::create_dir_all(root.join("motion")).expect("motion directory");
     std::fs::create_dir_all(root.join("out")).expect("out directory");
     let file = root.join("episode.orproj");
-    let created = run(&[
+    let created = spawn(&[
         "project",
         "create",
         "--file",
@@ -2211,7 +2232,7 @@ fn a_composition_link_follows_the_media_it_rendered_into() {
         .to_owned();
 
     // Half one: an id the project does not hold is REFUSED at the write.
-    let refused = run(&[
+    let refused = spawn(&[
         "composition",
         "record",
         "--project",
@@ -2269,7 +2290,7 @@ fn a_composition_link_follows_the_media_it_rendered_into() {
         "the media it rendered into is in the project: {listed}"
     );
 
-    let removed = run(&[
+    let removed = spawn(&[
         "media",
         "remove",
         "--project",
@@ -2329,7 +2350,7 @@ fn a_scene_asset_that_leaves_the_scene_folder_is_not_watched() {
     std::fs::create_dir_all(root.join("scenes")).expect("the scene folder");
     std::fs::create_dir_all(root.join("out")).expect("out directory");
     let file = root.join("episode.orproj");
-    let created = run(&[
+    let created = spawn(&[
         "project",
         "create",
         "--file",
@@ -2375,7 +2396,7 @@ fn a_scene_asset_that_leaves_the_scene_folder_is_not_watched() {
         .expect("the import answers the item it created")
         .to_owned();
 
-    let recorded = run(&[
+    let recorded = spawn(&[
         "composition",
         "record",
         "--project",
@@ -2429,7 +2450,7 @@ fn a_scene_render_notices_an_image_the_scene_reads() {
     std::fs::create_dir_all(root.join("scenes/images")).expect("the scene folders");
     std::fs::create_dir_all(root.join("out")).expect("out directory");
     let file = root.join("episode.orproj");
-    let created = run(&[
+    let created = spawn(&[
         "project",
         "create",
         "--file",
@@ -2474,7 +2495,7 @@ fn a_scene_render_notices_an_image_the_scene_reads() {
         .expect("the import answers the item it created")
         .to_owned();
 
-    let recorded = run(&[
+    let recorded = spawn(&[
         "composition",
         "record",
         "--project",
@@ -2584,7 +2605,7 @@ fn enhance_audio_sets_a_recipe_on_a_clip_and_a_zero_strength_clears_it() {
     let root = &project.0;
     std::fs::create_dir_all(root).expect("scratch");
     let file = root.join("episode.orproj");
-    let created = run(&[
+    let created = spawn(&[
         "project",
         "create",
         "--file",
@@ -2645,7 +2666,7 @@ fn enhance_audio_sets_a_recipe_on_a_clip_and_a_zero_strength_clears_it() {
     let clip_id = inserted["clip_id"].as_str().expect("a clip id").to_owned();
 
     let enhance = |strength: &str, preset: &str, mains: &str| -> Value {
-        let output = run(&[
+        let output = spawn(&[
             "timeline",
             "enhance-audio",
             "--project",
@@ -2902,7 +2923,7 @@ fn a_pitch_shift_is_written_read_back_kept_and_cleared_through_the_verb() {
     );
 
     // Out of range is refused with a usage error, not clamped to silence.
-    let refused = run(&[
+    let refused = spawn(&[
         "timeline",
         "set-clip-audio",
         "--project",
@@ -3080,7 +3101,7 @@ fn a_tab_group_refuses_a_duplicate_id_and_a_project_that_is_not_open() {
     or_core::save_session(&session_path, &session).expect("the session must save");
 
     // An expected refusal must go through `run`, because `json` asserts zero exit.
-    let not_open = run(&[
+    let not_open = spawn(&[
         "workspace",
         "session",
         "group-create",
@@ -3092,7 +3113,7 @@ fn a_tab_group_refuses_a_duplicate_id_and_a_project_that_is_not_open() {
     ]);
     assert!(not_open.status.success(), "creating a group must succeed");
 
-    let refused = run(&[
+    let refused = spawn(&[
         "workspace",
         "session",
         "group-assign",
@@ -3182,7 +3203,7 @@ fn a_receipt_says_what_a_delivered_file_rendered_and_whether_the_project_moved_o
     // What the export path writes. Produced through `audit` so the lane needs no
     // encoder, and the FILE is the same one the exporter publishes.
     let receipt_path = directory.0.join("delivered.mp4.snapshot.json");
-    let receipt = run(&[
+    let receipt = spawn(&[
         "project",
         "audit",
         "--file",
@@ -3208,7 +3229,7 @@ fn a_receipt_says_what_a_delivered_file_rendered_and_whether_the_project_moved_o
     );
 
     // Move one clip and ask again.
-    let changed = run(&[
+    let changed = spawn(&[
         "timeline",
         "set-clip-audio",
         "--project",
@@ -3252,7 +3273,7 @@ fn a_receipt_says_what_a_delivered_file_rendered_and_whether_the_project_moved_o
     // the half the shutter increment left unmeasured when it shipped. The clip is
     // put back first, so the ONLY difference is the exposure — otherwise this lane
     // would pass on the clip edit above alone.
-    let restored = run(&[
+    let restored = spawn(&[
         "timeline",
         "set-clip-audio",
         "--project",
@@ -3264,7 +3285,7 @@ fn a_receipt_says_what_a_delivered_file_rendered_and_whether_the_project_moved_o
         "--json",
     ]);
     assert!(restored.status.success());
-    let shot = run(&[
+    let shot = spawn(&[
         "timeline",
         "set-shutter",
         "--project",
@@ -3329,7 +3350,7 @@ fn a_receipt_from_another_project_is_refused_rather_than_read_as_agreement() {
         ]);
     }
     let receipt_path = directory.0.join("first.snapshot.json");
-    let receipt = run(&[
+    let receipt = spawn(&[
         "project",
         "audit",
         "--file",
@@ -3339,7 +3360,7 @@ fn a_receipt_from_another_project_is_refused_rather_than_read_as_agreement() {
     assert!(receipt.status.success());
     std::fs::write(&receipt_path, &receipt.stdout).unwrap();
 
-    let refused = run(&[
+    let refused = spawn(&[
         "project",
         "receipt",
         "--sidecar",
@@ -3879,7 +3900,7 @@ fn the_plan_verb_names_the_clip_a_frame_draws_and_what_draws_nothing() {
     );
 
     // Past the end is a refusal, not a frame clamped onto the last one.
-    let past = run(&[
+    let past = spawn(&[
         "timeline",
         "plan",
         "--project",
@@ -3977,7 +3998,7 @@ fn a_loudness_correction_names_the_move_and_says_when_a_fader_cannot_make_it() {
     assert_eq!(settled["actionable"], false);
 
     // A measurement the engine cannot act on is a usage error, not a NaN.
-    let nonsense = run(&["timeline", "loudness-target", "--measured", "abc", "--json"]);
+    let nonsense = spawn(&["timeline", "loudness-target", "--measured", "abc", "--json"]);
     assert!(!nonsense.status.success());
     let complaint = format!(
         "{}{}",
