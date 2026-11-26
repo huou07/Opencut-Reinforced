@@ -27,7 +27,11 @@ leaves a recovery checkpoint that the user can inspect, apply or discard.
   before the notice appears cancels it rather than leaving the timer armed. Every refusal the app has wording for reads that wording whichever surface
   produced it: the save path used to special-case a handful of codes inline and
   pass everything else through as the engine's own text, so the "locked by
-  another program" sentence was unreachable from the save button.
+  another program" sentence was unreachable from the save button. And a code the
+  mapper has wording for does not also carry wording written beside it: the close
+  path needed one extra fact and now composes it around the mapper's sentence
+  instead of keeping a second copy, because two copies is how
+  `PROJECT_FILE_CHANGED` came to read two different ways.
 - Publishing a finished file is the same wait for a stronger reason: the file is
   the product of the whole render, so an export does not give up because a viewer
   held the previous one open. It spends the same eight seconds, reports a held

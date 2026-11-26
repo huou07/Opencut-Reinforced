@@ -31,6 +31,20 @@ void main() {
     );
   });
 
+  test('one code has one sentence, whoever asks', () {
+    // `PROJECT_FILE_CHANGED` used to read "…was blocked" here and "…was blocked
+    // to protect those changes" in the shell's own branch, so the same refusal
+    // said two things depending on which button produced it. Pinning the reason
+    // is what keeps the longer, more useful sentence the one that ships.
+    final changed = projectErrorMessage(_error('PROJECT_FILE_CHANGED'));
+    expect(changed, contains('to protect those changes'));
+    expect(
+      changed,
+      isNot(endsWith('The save was blocked.')),
+      reason: 'the shorter wording must not come back',
+    );
+  });
+
   test('an unknown code keeps the gateway message', () {
     expect(
       projectErrorMessage(_error('SOMETHING_ELSE', 'The media probe failed.')),

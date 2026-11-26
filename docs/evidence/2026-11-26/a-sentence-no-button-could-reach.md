@@ -60,6 +60,35 @@ Expected: exactly one matching candidate
   Actual: _TextContainingWidgetFinder:<Found 0 widgets with text containing locked by another>
 ```
 
+## The audit the first fix promised, and what it found
+
+The first version of this page said auditing the seven inline branches was "a
+separate question and not answered here". Answered now, by tabulating every
+sentence the shell produces against every sentence the mapper produces for the
+same code:
+
+```
+codes in both: {'PROJECT_FILE_CHANGED'}
+
+PROJECT_FILE_CHANGED
+  mapper: The project file changed outside OR. The save was blocked.
+  inline: The project file changed outside OR. The save was blocked to protect those changes.
+```
+
+One overlap, two wordings. The mapper's is the shorter one, so the sentence a
+person read depended on which button produced the failure. The full wording moved
+into the mapper (it carries the reason, which is the useful half), the inline copy
+is gone, and the close path — the only caller that needs a fact the mapper does
+not have, that the project stays open — now composes it:
+
+```dart
+'${projectErrorMessage(ProjectGatewayException(result.errorCode, result.message))} '
+'The project remains open.'
+```
+
+`one code has one sentence, whoever asks` pins the fuller wording and asserts the
+shorter one is absent, so a future edit that reintroduces the copy fails.
+
 ## What this does NOT establish
 
 - It does not prove every code reaches the mapper. The inline branches are still

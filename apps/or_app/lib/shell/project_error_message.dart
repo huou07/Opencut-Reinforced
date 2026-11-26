@@ -9,8 +9,11 @@ String projectErrorMessage(
   ProjectGatewayException error,
 ) => switch (error.code) {
   'DESTINATION_EXISTS' => 'A file already exists at that location. Choose another name or use Open Project.',
-  'PROJECT_FILE_CHANGED' =>
-    'The project file changed outside OR. The save was blocked.',
+  // The longer of the two sentences this code used to have. The inline branch in
+  // `_runProjectActionAtSnapshot` said "…to protect those changes" and this one
+  // stopped at "…was blocked", so the same refusal read two ways depending on
+  // which button produced it. The reason is the useful half.
+  'PROJECT_FILE_CHANGED' => 'The project file changed outside OR. The save was blocked to protect those changes.',
   'DESTINATION_BUSY' =>
     'The project file stayed locked by another program for long enough that '
         'this save gave up. Close the other program, then save again.',

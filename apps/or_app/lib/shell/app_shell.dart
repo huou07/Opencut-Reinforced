@@ -3601,8 +3601,13 @@ class _AppShellState extends State<AppShell> {
       final result = await widget.projectGateway.save(session);
       if (!result.succeeded) {
         if (result.errorCode == 'PROJECT_FILE_CHANGED') {
+          // The mapper's sentence, plus the one fact only this path knows: the
+          // project is still open because the close was what the save was for.
+          // Written as a composition rather than a second copy of the sentence,
+          // because a second copy is how this code ended up with two wordings.
           _showUnavailable(
-            'The project file changed outside OR. The save was blocked and the project remains open.',
+            '${projectErrorMessage(ProjectGatewayException(result.errorCode, result.message))} '
+            'The project remains open.',
           );
         } else {
           _showProjectError(
@@ -3877,11 +3882,6 @@ class _AppShellState extends State<AppShell> {
         } else if (result.errorCode == 'MEDIA_NOT_FOUND') {
           _reportProjectActionFailure(
             'The selected media file could not be found. Check that the source still exists.',
-            onFailure,
-          );
-        } else if (result.errorCode == 'PROJECT_FILE_CHANGED') {
-          _reportProjectActionFailure(
-            'The project file changed outside OR. The save was blocked to protect those changes.',
             onFailure,
           );
         } else if (result.errorCode == 'NOTHING_TO_UNDO') {
