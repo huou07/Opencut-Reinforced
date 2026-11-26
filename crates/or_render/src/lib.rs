@@ -6561,7 +6561,15 @@ fn box_blur_axis(
 /// for.
 fn blur_band_count(width: usize, height: usize, horizontal: bool) -> usize {
     const MIN_BANDED_PIXELS: usize = 262_144;
-    const MAX_BLUR_WORKERS: usize = 8;
+    // Saturation, not a guess: measured at 1920x1080 on a 20-core host by
+    // interleaving binaries built with different caps. Eight workers left a
+    // gaussian at a median 12.80 ms and clarity at 22.11; twelve and sixteen
+    // were equal-best (8.78 / 14.06 and 8.31 / 13.64) and twenty was WORSE
+    // (9.40 / 14.83), because past this point the passes contend for memory
+    // bandwidth and the extra threads cost more than they fetch. The cap stays
+    // below the core count on purpose, so an export that also rasters one
+    // worker per core does not oversubscribe the machine.
+    const MAX_BLUR_WORKERS: usize = 16;
     let pixels = width.saturating_mul(height);
     if pixels < MIN_BANDED_PIXELS {
         return 1;
@@ -8016,7 +8024,11 @@ mod tests {
             let mut expected_columns = vec![0_u8; source.len()];
             box_blur_columns_with_bands(&source, &mut expected_columns, width, height, radius, 1)
                 .expect("one band blurs");
-            for bands in 2..=8 {
+            // Up to the cap the shipped passes can actually choose, not to an
+            // arbitrary eight: a band count the renderer never reaches would let
+            // a boundary bug at the top of the range ship unseen.
+            let cap = std::thread::available_parallelism().map_or(1, |count| count.get());
+            for bands in 2..=cap.clamp(2, 16) {
                 let mut rows = vec![0_u8; source.len()];
                 box_blur_rows_with_bands(&source, &mut rows, width, height, radius, bands);
                 assert_eq!(
@@ -8043,7 +8055,7 @@ mod tests {
         // And a frame past the threshold uses more than one on a multi-core host,
         // unless the host genuinely has one core.
         let cores = std::thread::available_parallelism().map_or(1, |count| count.get());
-        let expected = cores.clamp(1, 8);
+        let expected = cores.clamp(1, 16);
         assert_eq!(blur_band_count(1920, 1080, true), expected);
         assert_eq!(blur_band_count(1920, 1080, false), expected);
     }

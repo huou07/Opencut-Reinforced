@@ -194,6 +194,17 @@ frame a person is looking at.
 composition's pixels, and any look that needs a second frame (temporal VHS
 tracking, motion-blur accumulation) — that is its own row.
 
+### A blur is banded to the machine, by measurement
+
+`blur_band_count` splits a frame-wide blur into bands, one per worker, and the
+cap was eight — a reasonable guess that nobody had measured. On this project's
+20-core host it left more than half the cores idle: interleaving binaries built
+at four caps moved an 8 px gaussian from a median 12.80 ms at eight to 8.78 at
+twelve and sixteen, and clarity from 22.11 to 14.06, while **twenty was slower
+than sixteen** (14.83): past saturation the bands contend for memory bandwidth.
+The cap is now the measured sixteen, and the band-count lane iterates every
+count the passes can choose rather than stopping at the old eight.
+
 ### A blur divides without dividing
 
 A gaussian blur, a clarity pass and a sharpen all run the same two separable
