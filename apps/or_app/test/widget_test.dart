@@ -6385,6 +6385,47 @@ void main() {
     },
   );
 
+  testWidgets('a save that outlasts a lock says it is still saving', (
+    tester,
+  ) async {
+    // The save now spends up to eight seconds outlasting a destination file
+    // another program holds, which is the right budget — losing the save costs
+    // the edit. Eight seconds of a button that looks unpressed reads as a hang,
+    // so the bar has to say what is happening.
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway();
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: _FakeProjectPicker()..savePath = '/tmp/slow-save.orproj',
+    );
+    await _createProject(tester, 'Slow');
+    await tester.tap(find.byKey(const ValueKey('workspace-rename')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('rename-project-name')),
+      'Slow save',
+    );
+    await tester.tap(find.byKey(const ValueKey('confirm-rename-project')));
+    await tester.pumpAndSettle();
+
+    // Held from here, so the save the button asks for is the one that waits.
+    final held = Completer<void>();
+    gateway.nextSaveCompleter = held;
+    await tester.tap(find.byKey(const ValueKey('workspace-save')));
+    await tester.pump();
+    // An instant save must not flash the word: nothing is said in the first
+    // fraction of a second, which is what makes the word mean something.
+    expect(find.text('Saving…'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('Saving…'), findsOneWidget);
+
+    held.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Saving…'), findsNothing);
+    expect(find.text('Saved'), findsOneWidget);
+  });
+
   testWidgets('save failure leaves the project open and dirty', (tester) async {
     _setViewport(tester, const Size(1440, 900));
     final gateway = _FakeProjectGateway()
@@ -14083,6 +14124,9 @@ class _FakeProjectGateway implements ProjectGateway {
   /// Holds one thumbnail request open so a test can control event timing.
   final Map<String, Completer<void>> thumbnailGates = {};
   String? nextSaveFailure;
+
+  /// Holds a save open so a test can watch what the bar says while it waits.
+  Completer<void>? nextSaveCompleter;
   bool nextRenameConflict = false;
   bool nextImportBackendUnavailable = false;
   bool nextImportSourceNotFound = false;
@@ -16257,6 +16301,9 @@ class _FakeProjectGateway implements ProjectGateway {
   Future<ProjectActionResult> save(ProjectSessionHandle handle) async {
     saveCalls++;
     final session = _session(handle);
+    final held = nextSaveCompleter;
+    nextSaveCompleter = null;
+    if (held != null) await held.future;
     final failure = nextSaveFailure;
     nextSaveFailure = null;
     if (failure != null) {

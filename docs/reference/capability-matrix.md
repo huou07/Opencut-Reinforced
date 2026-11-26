@@ -27,7 +27,7 @@ Classification:
 
 | Capability | Class | Where | Notes |
 |---|---|---|---|
-| Project model, save/reopen, schema migration | EXISTING_GOOD | `crates/or_core/src/project_document.rs` | schema 12, revision-checked, recovery sidecar; clip settings serialise through a frozen mirror (`DurableClipSettings`), so a domain rename cannot move the file |
+| Project model, save/reopen, schema migration | EXISTING_GOOD | `crates/or_core/src/project_document.rs` | schema 12, revision-checked, recovery sidecar; clip settings serialise through a frozen mirror (`DurableClipSettings`), so a domain rename cannot move the file, and a save outlasts a destination another program holds: the file layer retries 267 ms, the explicit save retries above it for 8 s (twice the 3.688 s stall measured on a loaded Windows host) and re-reads its base between attempts, so a newer file stops it as a conflict rather than being overwritten (R13/AC11, `docs/evidence/2026-11-26/a-save-that-outlasts-the-machine.md`) |
 | Undo/redo as state restore | EXISTING_GOOD | `application/history.rs` | one entry per gesture (editing R9) |
 | Tracks: video, audio, text, caption | EXISTING_GOOD | `timeline.rs` | lock/visible/muted/solo |
 | Clips: insert, move, trim, split, slip, roll, slide, ripple delete, duplicate | EXISTING_GOOD | `application/timeline.rs` | re-cut keeps animation (R6a) |

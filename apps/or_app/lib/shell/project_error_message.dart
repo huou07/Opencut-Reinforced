@@ -11,6 +11,9 @@ String projectErrorMessage(
   'DESTINATION_EXISTS' => 'A file already exists at that location. Choose another name or use Open Project.',
   'PROJECT_FILE_CHANGED' =>
     'The project file changed outside OR. The save was blocked.',
+  'DESTINATION_BUSY' =>
+    'The project file stayed locked by another program for long enough that '
+        'this save gave up. Close the other program, then save again.',
   'RECOVERY_REQUIRED' =>
     'This project needs explicit recovery handling before it can be opened.',
   'LOCAL_IPC_ERROR' =>

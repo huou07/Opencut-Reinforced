@@ -630,6 +630,50 @@ class _AppShellState extends State<AppShell> {
   String? get _autosaveStatus => _autosave.status.label;
   bool get _autosaveFailed => _autosave.status.failed;
 
+  /// Set while a save is taking long enough to be worth a word.
+  ///
+  /// A save that lands at once must not flash "Saving..." — that reads as a
+  /// stutter rather than as news. One that outlasts [_saveNoticeDelay] must say
+  /// so, because the same call can now spend seconds outlasting a destination
+  /// file another program holds (`SAVE_OUTLAST` in `or_core`), and silence for
+  /// seconds reads as a hang.
+  String? _saveStatus;
+  Timer? _saveNotice;
+
+  /// How long a save may take before the bar mentions it.
+  ///
+  /// Short enough that a person who noticed the pause gets an explanation,
+  /// long enough that the ordinary local save never draws it.
+  static const Duration _saveNoticeDelay = Duration(milliseconds: 200);
+
+  /// What the application bar says about work in progress.
+  ///
+  /// One statement at a time, in the order of how much the person needs it: an
+  /// import they can cancel, the save they just asked for, then an export or a
+  /// recovery line. A save outranks an export because it is what the button
+  /// under the cursor is doing.
+  String? get _statusLabel {
+    if (_importStatus != null) return _importStatus;
+    if (!_editorOpen) return null;
+    return _saveStatus ?? _export?.status ?? _autosaveStatus;
+  }
+
+  bool get _statusIsError {
+    if (_importStatus != null) return false;
+    if (!_editorOpen) return false;
+    if (_saveStatus != null) return false;
+    final export = _export;
+    if (export?.status != null) return export?.failed ?? false;
+    return _autosaveFailed;
+  }
+
+  /// Whether the workspace in front is the editor.
+  ///
+  /// The bar keeps its transient line to the editor for the same reason the
+  /// project extras do: a save or an export belongs to a project, and the home
+  /// screen has no project whose state it could describe.
+  bool get _editorOpen => _destination == AppDestination.editorPreview;
+
   /// One export flow per open project.
   ///
   /// A single flow meant the shell could describe exactly one export, so a
@@ -1300,19 +1344,13 @@ class _AppShellState extends State<AppShell> {
                         AppTopBar(
                           title: title,
                           compact: compact,
-                          statusLabel:
-                              _importStatus ??
-                              (editor
-                                  ? (_export?.status ?? _autosaveStatus)
-                                  : null),
-                          statusIsError: _importStatus != null
-                              ? false
-                              : (_export?.status != null
-                                    ? (_export?.failed ?? false)
-                                    : _autosaveFailed),
+                          statusLabel: _statusLabel,
+                          statusIsError: _statusIsError,
                           statusIcon: _importStatus != null
                               ? Icons.download_outlined
-                              : null,
+                              : (_saveStatus != null
+                                    ? Icons.save_outlined
+                                    : null),
                           importIsActive: _importStatus != null,
                           onCancelImport: () =>
                               setState(() => _importCancelled = true),
@@ -3906,9 +3944,11 @@ class _AppShellState extends State<AppShell> {
     if (session == null) return;
     final current = _activeProject;
     if (current == null) return;
+    _announceSlowSave();
     final updated = await _runProjectAction(
       (session, _) => widget.projectGateway.save(session),
     );
+    _stopSaveNotice();
     if (updated == null || !mounted) return;
     final path = _activeProjectPath;
     if (path == null) return;
@@ -3920,6 +3960,32 @@ class _AppShellState extends State<AppShell> {
     if (notice != null) {
       _showUnavailable(notice);
     }
+  }
+
+  /// Starts the delay after which a still-running save says so.
+  ///
+  /// The save itself can now spend up to eight seconds outlasting a destination
+  /// another program holds, which is the right budget — losing a save costs the
+  /// person their edit — but eight seconds of a button that looks unpressed is
+  /// a hang. The word appears only once the save has lasted longer than a
+  /// person would call instant.
+  void _announceSlowSave() {
+    _saveNotice?.cancel();
+    _saveNotice = Timer(_saveNoticeDelay, () {
+      if (!mounted) return;
+      setState(() => _saveStatus = 'Saving…');
+    });
+  }
+
+  void _stopSaveNotice() {
+    _saveNotice?.cancel();
+    _saveNotice = null;
+    if (_saveStatus == null) return;
+    if (!mounted) {
+      _saveStatus = null;
+      return;
+    }
+    setState(() => _saveStatus = null);
   }
 
   Future<bool> _syncBeforeClose(String path) async {

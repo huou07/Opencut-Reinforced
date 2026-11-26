@@ -1,4 +1,5 @@
 use crate::project_storage::create_project_file_new;
+use crate::project_storage::{SAVE_OUTLAST, SAVE_OUTLAST_BACKOFF};
 use crate::{
     ApplicationRequest, ApplicationResponse, CommandEnvelope, CommandResult, MediaId,
     MediaImportError, MediaItem, MediaMetadataValidationError, OperationError, OperationErrorCode,
@@ -11,6 +12,7 @@ use std::{
     error::Error,
     fmt,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 /// Stable failure categories for file-backed project session operations.
@@ -378,12 +380,49 @@ impl ProjectFileSession {
                 ));
             }
         }
-        save_project_file_atomic(&self.project_path, current_project).map_err(storage_error)?;
+        self.write_canonical(current_project)?;
         self.last_saved_project = current_project.clone();
         if let Some(autosaved) = self.last_autosaved_project.take() {
             self.discard_superseded_checkpoint(&autosaved);
         }
         Ok(())
+    }
+
+    /// Writes the canonical file, outlasting a destination another program holds.
+    ///
+    /// The file layer already retries a sharing violation, but its window (267 ms,
+    /// see `REPLACE_ATTEMPTS`) is sized for a contended **destination**: a
+    /// scanner's pass over one file. Measured 2026-11-26, a project file on a
+    /// loaded Windows host stayed un-replaceable for **3.688 s** — a contended
+    /// **machine**, where many processes write at once, and thirteen times the
+    /// window that was there to cover it. A save is a user-initiated action whose
+    /// whole cost is the wait, and losing it costs the edit, so the honest budget
+    /// is the longer one.
+    ///
+    /// The retry lives here rather than in the file layer because a 4 s stall
+    /// inside `MoveFileExW`'s loop would block every caller including the
+    /// autosave, while this budget is spent only on a save the person asked for.
+    /// The saved base is re-read between attempts: a destination that stayed busy
+    /// for seconds may have been written by someone else in the meantime, and
+    /// overwriting that would defeat the base check above.
+    fn write_canonical(&self, project: &ProjectDocument) -> Result<(), ProjectFileSessionError> {
+        outlast_busy_destination(
+            || save_project_file_atomic(&self.project_path, project),
+            || {
+                let current_disk = load_project_file(&self.project_path).map_err(storage_error)?;
+                if current_disk == self.last_saved_project {
+                    Ok(())
+                } else {
+                    Err(ProjectFileSessionError {
+                        code: ProjectFileSessionErrorCode::ProjectFileChanged,
+                        detail: "the project file no longer matches this session's saved base"
+                            .to_owned(),
+                    })
+                }
+            },
+            SAVE_OUTLAST,
+            SAVE_OUTLAST_BACKOFF,
+        )
     }
 
     /// Removes the checkpoint this save made redundant.
@@ -439,6 +478,39 @@ fn check_recovery(path: &Path) -> Result<(), ProjectFileSessionError> {
     }
 }
 
+/// Runs `attempt` until it succeeds, the budget expires, or the base moves.
+///
+/// Split out from [`ProjectFileSession::save`] so a lane can prove all three
+/// endings without a real second program holding a real file: the whole point of
+/// the budget is what happens at its edges, and an edge is exactly what an
+/// ordinary save cannot reach on demand.
+fn outlast_busy_destination(
+    mut attempt: impl FnMut() -> Result<(), ProjectStorageError>,
+    mut base_still_ours: impl FnMut() -> Result<(), ProjectFileSessionError>,
+    budget: Duration,
+    backoff: Duration,
+) -> Result<(), ProjectFileSessionError> {
+    let started = Instant::now();
+    loop {
+        match attempt() {
+            Ok(()) => return Ok(()),
+            Err(ProjectStorageError::DestinationBusy(error)) => {
+                if started.elapsed() >= budget {
+                    return Err(storage_error(ProjectStorageError::DestinationBusy(error)));
+                }
+                // A destination that stayed busy for seconds may have been
+                // written by someone else while we waited. The base check ran
+                // before this call, but it is that much staler now, and
+                // overwriting a newer file is the one outcome a save must never
+                // produce.
+                base_still_ours()?;
+                std::thread::sleep(backoff);
+            }
+            Err(other) => return Err(storage_error(other)),
+        }
+    }
+}
+
 fn storage_error(error: ProjectStorageError) -> ProjectFileSessionError {
     let code = match &error {
         ProjectStorageError::DestinationExists => ProjectFileSessionErrorCode::DestinationExists,
@@ -467,7 +539,7 @@ mod tests {
         write_recovery_checkpoint,
     };
     use serde_json::json;
-    use std::{fs, str::FromStr};
+    use std::{fs, io, str::FromStr};
     use uuid::Uuid;
 
     const PROJECT_ID: &str = "01234567-89ab-4def-8123-456789abcdef";
@@ -1136,5 +1208,106 @@ mod tests {
 
     fn discard_checkpoint_for_test(path: &Path) {
         crate::discard_project_recovery(path).unwrap();
+    }
+
+    fn busy() -> Result<(), ProjectStorageError> {
+        Err(ProjectStorageError::DestinationBusy(
+            io::Error::from_raw_os_error(5),
+        ))
+    }
+
+    #[test]
+    fn a_save_outlasts_a_destination_that_stayed_busy_for_seconds() {
+        // The measured case: on a loaded Windows host a project file stayed
+        // un-replaceable for 3.688 s, thirteen times the file layer's window. A
+        // budget sized to that measurement is what makes the save land, so the
+        // budget is asserted against the measurement rather than against itself.
+        assert!(
+            SAVE_OUTLAST >= Duration::from_millis(3_688) * 2,
+            "the outlast budget must beat the measured 3.688 s stall with margin"
+        );
+        let mut attempts = 0;
+        let outcome = outlast_busy_destination(
+            || {
+                attempts += 1;
+                if attempts < 3 { busy() } else { Ok(()) }
+            },
+            || Ok(()),
+            SAVE_OUTLAST,
+            Duration::from_millis(1),
+        );
+        assert!(
+            outcome.is_ok(),
+            "a destination that let go must not fail the save"
+        );
+        assert_eq!(attempts, 3);
+    }
+
+    #[test]
+    fn a_destination_that_never_lets_go_is_reported_as_busy() {
+        let mut attempts = 0;
+        let outcome = outlast_busy_destination(
+            || {
+                attempts += 1;
+                busy()
+            },
+            || Ok(()),
+            Duration::from_millis(30),
+            Duration::from_millis(5),
+        );
+        let error = outcome.expect_err("a file held for the whole budget must report");
+        assert_eq!(error.code(), ProjectFileSessionErrorCode::DestinationBusy);
+        assert!(
+            attempts > 1,
+            "the budget must be spent trying, not declared up front"
+        );
+    }
+
+    #[test]
+    fn a_busy_wait_that_uncovers_a_newer_file_refuses_instead_of_overwriting() {
+        // The reason the base check is repeated inside the loop: a destination
+        // that was busy for seconds is exactly where another process may have
+        // written, and a save that outlasted it must not then clobber it.
+        let mut attempts = 0;
+        let outcome = outlast_busy_destination(
+            || {
+                attempts += 1;
+                busy()
+            },
+            || {
+                Err(ProjectFileSessionError {
+                    code: ProjectFileSessionErrorCode::ProjectFileChanged,
+                    detail: "the project file no longer matches this session's saved base"
+                        .to_owned(),
+                })
+            },
+            SAVE_OUTLAST,
+            Duration::from_millis(1),
+        );
+        let error = outcome.expect_err("a newer file must stop the save");
+        assert_eq!(
+            error.code(),
+            ProjectFileSessionErrorCode::ProjectFileChanged
+        );
+        assert_eq!(
+            attempts, 1,
+            "the base check must run before another attempt"
+        );
+    }
+
+    #[test]
+    fn a_permanent_failure_is_not_retried_by_the_outlast() {
+        let mut attempts = 0;
+        let outcome = outlast_busy_destination(
+            || {
+                attempts += 1;
+                Err(ProjectStorageError::DestinationExists)
+            },
+            || Ok(()),
+            SAVE_OUTLAST,
+            Duration::from_millis(1),
+        );
+        assert!(outcome.is_err());
+        assert_eq!(attempts, 1, "only a busy destination is worth waiting for");
     }
 }

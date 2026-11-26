@@ -396,6 +396,28 @@ fn replace_file(temporary_path: &Path, destination: &Path) -> io::Result<()> {
 #[cfg(any(windows, test))]
 pub(crate) const REPLACE_ATTEMPTS: u32 = 8;
 
+/// How long a caller-level save keeps outlasting a busy destination.
+///
+/// The file layer's window above is sized for a contended **destination** — one
+/// scanner pass over one file. Measured 2026-11-26 on a loaded Windows host, a
+/// project file stayed un-replaceable for **3.688 s**, which is a contended
+/// **machine**: many writers at once, each getting a slice of the scanner. This
+/// budget is twice that measurement, because the number to beat is the worst
+/// case observed and not the typical one, and because a save is the action whose
+/// failure costs the person their edit.
+///
+/// It is deliberately spent only by an explicit save: an autosave checkpoint that
+/// went away for eight seconds would block the session it exists to protect.
+pub(crate) const SAVE_OUTLAST: std::time::Duration = std::time::Duration::from_millis(8_000);
+
+/// Pause between caller-level outlast attempts.
+///
+/// Fifty milliseconds is longer than one file-layer window's first backoff and
+/// far shorter than the whole 3.688 s stall, so an attempt that succeeds once the
+/// holder lets go is noticed within one frame rather than at the end of the
+/// budget.
+pub(crate) const SAVE_OUTLAST_BACKOFF: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// Whether a failed replacement may succeed if it is retried.
 ///
 /// `ERROR_ACCESS_DENIED` (5) is how `MoveFileExW` reports a destination that is

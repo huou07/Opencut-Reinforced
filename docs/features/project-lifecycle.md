@@ -1,6 +1,6 @@
 # Feature — Project Lifecycle
 
-Last reviewed: 2026-10-26
+Last reviewed: 2026-11-26
 
 Scope: create, open, save, reopen, recover, relink and recent-project behaviour
 from the user's point of view, and the invariants that make it safe.
@@ -17,6 +17,13 @@ leaves a recovery checkpoint that the user can inspect, apply or discard.
   title; the native save dialog lets the user choose another location or name.
 - Save is explicit and atomic. Autosave writes only the recovery sidecar every
   30 s while dirty and never overwrites the canonical file.
+- A destination another program holds is outlasted, not reported at once: the
+  file layer retries for 267 ms, and an explicit save keeps trying above it for
+  eight seconds — twice the longest stall measured on a loaded machine (3.688 s).
+  The base is re-read between attempts, so a file that someone else wrote while
+  the destination was locked stops the save as a conflict instead of being
+  overwritten. A save that takes longer than 200 ms says "Saving…" in the
+  application bar; one that lands at once says nothing.
 - Opening validates stored media URIs without opening or probing sources.
 - A stale exact-base save is rejected as a conflict; the user resolves it.
 - Schema migrations run on open; opening a v1 project works and an unknown future

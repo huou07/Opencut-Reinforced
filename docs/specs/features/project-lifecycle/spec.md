@@ -1,7 +1,7 @@
 # Specification — Project lifecycle
 
 Status: READY
-Last reviewed: 2026-11-13
+Last reviewed: 2026-11-26
 
 Scope: create, open, save, recover, close and relink — the contract that decides
 whether the user's work survives. Project-file structure is in
@@ -73,6 +73,21 @@ silently destroy it.
   host shutdown with a dirty project MUST NOT discard the recovery checkpoint.
 - **R12** The canonical file MUST remain the single source of truth: runtime
   session history MUST NOT be persisted into it.
+- **R13** An explicit save MUST outlast a destination another program holds, for
+  a budget measured against the worst observed stall rather than a frame, and
+  MUST re-check its saved base between attempts. The file layer's own window
+  (R2's 267 ms) is sized for a contended **destination** — one scanner pass over
+  one file — and measured 2026-11-26 on a loaded Windows host a project file
+  stayed un-replaceable for **3.688 s**, which is a contended **machine**. A save
+  is a user-initiated action whose entire cost is the wait and whose failure costs
+  the edit, so the budget MUST beat that measurement with margin. The retry MUST
+  live above the file layer so the same stall cannot block the autosave. Because a
+  destination busy for seconds is exactly where another process may have written,
+  the saved base MUST be re-read between attempts and a newer file MUST stop the
+  save as `PROJECT_FILE_CHANGED` — this is the retry R6 forbids, which is a retry
+  of a **revision** conflict, and it stays forbidden. A permanent failure MUST NOT
+  be retried. A save that takes longer than a person would call instant MUST say
+  so on the surface that asked for it, and a save that lands at once MUST NOT.
 
 ## Data model and invariants
 
@@ -187,6 +202,13 @@ silently destroy it.
 - **AC9** An oversized or malformed file is rejected before any destination is
   created.
 - **AC10** A host shutdown with a dirty project preserves the recovery checkpoint.
+- **AC11** A save survives a destination held for seconds: the outlast budget is
+  at least twice the measured 3.688 s stall, an attempt that succeeds after two
+  refusals lands, an exhausted budget reports `DESTINATION_BUSY`, a base that
+  moved during the wait reports `PROJECT_FILE_CHANGED` from the first check
+  instead of overwriting, and a permanent failure is attempted exactly once. On
+  the app surface the word "Saving…" is absent immediately after the save is
+  asked for and present once it has lasted past the notice delay.
 
 ## Test mapping
 
@@ -202,6 +224,7 @@ silently destroy it.
 | AC6 | `crates/or_core/tests/project_storage.rs` (open validates URIs without probing) | integration |
 | AC7 | `crates/or_core/tests/project_recovery.rs::recovery_v1_preserves_typed_text_clips_through_a_current_schema_snapshot_and_apply`, `::recovery_v1_sidecar_still_reads_nested_v1_projects_and_applies_at_the_current_schema`, `::recovery_v3_snapshot_inspects_applies_and_reloads_timeline_at_the_current_schema_without_revision_change` | integration |
 | AC8 | `crates/or_core/src/application/tests/media.rs` (relink keeps identity and references) | unit |
+| AC11 | `crates/or_core/src/project_file_session.rs::a_save_outlasts_a_destination_that_stayed_busy_for_seconds` (asserts the budget is at least twice the measured 3.688 s and that the third attempt lands), `::a_destination_that_never_lets_go_is_reported_as_busy`, `::a_busy_wait_that_uncovers_a_newer_file_refuses_instead_of_overwriting` (the base check runs before another attempt), `::a_permanent_failure_is_not_retried_by_the_outlast`; `apps/or_app/test/widget_test.dart::a save that outlasts a lock says it is still saving`; `apps/or_app/test/project_error_message_test.dart` (the busy sentence names the lock and the next step) | unit + widget |
 | AC1, AC3 end to end | `scripts/ui_scenarios/save-reopen.json`, `scripts/ui_scenarios/autosave-checkpoint.json` | journey |
 
 ## Non-goals and rejected alternatives

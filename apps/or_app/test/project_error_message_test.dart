@@ -20,6 +20,11 @@ void main() {
       projectErrorMessage(_error('RECOVERY_REQUIRED')),
       contains('explicit recovery'),
     );
+    // The save now outlasts a locked destination for seconds, so the sentence
+    // has to name the lock and the next step rather than "access is denied".
+    final busy = projectErrorMessage(_error('DESTINATION_BUSY'));
+    expect(busy, contains('locked by another program'));
+    expect(busy, contains('save again'));
     expect(
       projectErrorMessage(_error('LOCAL_IPC_ERROR', 'bridge exited')),
       contains('bridge exited'),
