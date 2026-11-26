@@ -177,6 +177,13 @@ than in `set_speed` on purpose — opening a device can take up to its five-seco
 startup budget, and measured on this host that timeout alone carried the playhead
 to the end of the programme.
 
+Pacing was measured at the new speeds rather than assumed. On the Debian host at
+1280×720 24 fps, 0.5× presented 36 of 36 expected frames and 2× 70 of 71, with no
+dropped frames and no late ticks at either — the benchmark takes
+`OR_PREVIEW_BENCH_SPEED` and re-reads its origin after the speed change, because a
+speed change pauses and resumes and an origin read before one shows up as a
+constant offset that reads exactly like drift.
+
 ## Known gaps
 
 No hardware decode path is approved; 1080p software decode is the current path.

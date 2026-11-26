@@ -249,6 +249,39 @@ where a person would read it before touching a reverse.
 All four were corrected to state the actual reason. What is left saying `1×` is
 the passthrough rule, which is true: at exactly 1× the stretcher copies its input.
 
+## Pacing at a speed, and the drift the benchmark was measuring wrong
+
+The increment changed what the playhead does at a speed, so the pacing gate had to
+look at a speed — and it could not, because `preview_playback_benchmark` played at
+1× only. `OR_PREVIEW_BENCH_SPEED` now applies a speed through `set_speed` before
+the run, and drift is measured against `elapsed × speed` rather than against wall
+time.
+
+The first run at 0.5× reported a suspiciously exact drift: 48.0 ms mean, 48.0 p95,
+48.0 max — the same number three ways. Drift that is not distributed is not drift,
+it is an offset. The offset was the difference the speed change itself makes: the
+benchmark read its origin BEFORE `set_speed`, which pauses at the master clock and
+resumes from where it paused. Re-reading the origin after the change collapsed it
+to 2.6/1.6 ms at 0.5× and 9.4/8.1 ms at 2×.
+
+Final measurements on the Debian host, 1280×720 24 fps, three seconds per row:
+
+```
+speed  row           presented  expected  dropped  late  drift_mean  drift_p95
+1      cold-start           71      71.6        0     0        22.8       32.6
+1      warm-middle          35      36.0        0     0        18.5       28.0
+0.5    cold-start           36      36.0        0     0         2.6        2.6
+0.5    warm-middle          35      36.0        0     0         1.6        1.6
+2      cold-start           70      71.2        0     0         9.4        9.4
+2      warm-middle          34      35.2        0     0         8.1        7.9
+```
+
+Every speed paced correctly — no dropped frames, no late ticks, presented within
+one frame of expected. The 1× rows are the ones this page cannot explain: 18–23 ms
+of drift at 1× against 1.6–2.6 ms at 0.5× is the ordinary cold-start behaviour the
+existing P1 record already carries (tick p95 4.4 ms, drift p95 28–32 ms), not a
+consequence of the stretcher, and it is reported here rather than smoothed over.
+
 ## What this does NOT establish
 
 - The stretcher is not a studio time-stretch. WSOLA is transparent on speech and

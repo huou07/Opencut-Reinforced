@@ -12351,9 +12351,20 @@ mod desktop {
             let content_seconds =
                 content_end.numerator() as f64 / f64::from(content_end.denominator());
             let expected_fps = 1.0 / frame_seconds;
+            // The speed the run plays at. At 1x the drift below is elapsed wall
+            // time; at any other speed the playhead is supposed to advance
+            // `speed` times faster, so drift has to be measured against that or a
+            // correct preview would read as a permanent offset.
+            let speed = std::env::var("OR_PREVIEW_BENCH_SPEED")
+                .ok()
+                .and_then(|value| value.parse::<f64>().ok())
+                .filter(|speed| *speed > 0.0)
+                .unwrap_or(1.0);
+            let speed_ratio = RationalRate::new((speed * 1_000.0).round() as u32, 1_000)
+                .expect("the benchmark speed");
             let cadence = std::time::Duration::from_secs_f64(1.0 / 60.0);
             println!(
-                "OR_PREVIEW_BENCH project={project_path} rate={}/{} content_seconds={content_seconds:.3} expected_fps={expected_fps:.2} seconds={seconds:.1}",
+                "OR_PREVIEW_BENCH project={project_path} rate={}/{} content_seconds={content_seconds:.3} expected_fps={expected_fps:.2} seconds={seconds:.1} speed={speed:.3}",
                 rate.numerator(),
                 rate.denominator()
             );
@@ -12388,6 +12399,22 @@ mod desktop {
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
                 runtime.play(&host).expect("playback starts");
+                if (speed - 1.0).abs() > f64::EPSILON {
+                    runtime
+                        .set_speed(&host, speed_ratio)
+                        .expect("the benchmark speed applies");
+                    // The origin is re-read AFTER the speed, because changing it
+                    // pauses at the master clock and resumes from there. Measured
+                    // before the change, a constant offset showed up as drift at
+                    // every speed — 48 ms against 1.4 ms on the warm rows — which
+                    // made a correct preview read as a permanently late one.
+                    if let Ok(snapshot) = runtime.tick(&host) {
+                        origin_ms = position_ms(snapshot.playback.position);
+                        if let Some(presented) = snapshot.playback.presented_time {
+                            last_presented = Some(presented);
+                        }
+                    }
+                }
                 let mut tick_ms = Vec::new();
                 let mut drift_ms = Vec::new();
                 let mut presented_frames = 0u64;
@@ -12419,7 +12446,8 @@ mod desktop {
                     tick_ms.push(tick_started.elapsed().as_secs_f64() * 1_000.0);
                     let position = snapshot.playback.position;
                     drift_ms.push(
-                        (position_ms(position) - origin_ms - elapsed_at_tick * 1_000.0).abs(),
+                        (position_ms(position) - origin_ms - elapsed_at_tick * 1_000.0 * speed)
+                            .abs(),
                     );
                     if let Some(presented) = snapshot.playback.presented_time {
                         let presented_seconds = position_ms(presented) / 1_000.0;
@@ -12456,11 +12484,12 @@ mod desktop {
                 let (tick_mean, tick_p50, tick_p95, tick_p99, tick_max) = percentiles(&mut tick_ms);
                 let (drift_mean, _, drift_p95, _, drift_max) = percentiles(&mut drift_ms);
                 let fps = presented_frames as f64 / wall;
+                let expected_presented = wall / frame_seconds * speed;
                 println!(
                     "OR_PREVIEW_BENCH play={label} start_s={:.3} wall_s={wall:.2} ticks={} tick_mean_ms={tick_mean:.2} p50={tick_p50:.2} p95={tick_p95:.2} p99={tick_p99:.2} max={tick_max:.2} late={late} presented={presented_frames} fps={fps:.2} expected_frames={:.1} dropped={dropped} drift_mean_ms={drift_mean:.1} drift_p95_ms={drift_p95:.1} drift_max_ms={drift_max:.1} errors={errors}",
                     content_seconds * fraction,
                     tick_ms.len(),
-                    wall * expected_fps
+                    expected_presented
                 );
             }
 

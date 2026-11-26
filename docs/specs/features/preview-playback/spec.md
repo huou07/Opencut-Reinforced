@@ -131,7 +131,12 @@ the numbers there are the current basis, not a permanent target.
   300 frames, and the frame-interval p95 MUST stay within one frame period plus
   the recorded tolerance. Measured basis at `d2338eba`: presented 29.98/29.99/30.00
   fps on macOS/Debian/Windows; tick p95 8.2–10.6 ms macOS, 16.6–21.4 ms Debian,
-  21.8–28.0 ms Windows against a 33.33 ms frame period.
+  21.8–28.0 ms Windows against a 33.33 ms frame period. Pacing MUST also be
+  measured at a speed other than 1×, because a speed change can move the playhead
+  and a benchmark that reads its origin before one cannot tell a late preview from
+  a correct one: measured on the Debian host at 1280×720 24 fps with
+  `OR_PREVIEW_BENCH_SPEED`, 0.5× presented **36 of 36** expected frames and 2×
+  **70 of 71**, with **0 dropped** and **0 late ticks** at both.
 - **P2** Seek latency (p50) on the same workload MUST be recorded per host and MUST
   NOT regress beyond the recorded spread without a named cause. Measured basis:
   27.1 ms macOS, 60.5 ms Debian, 129.1 ms Windows; scrub p50 11.3/28.8/73.4 ms.
@@ -212,7 +217,11 @@ the numbers there are the current basis, not a permanent target.
 - **AC8** Sequence rate, canvas and zoom: rate and canvas are undoable, zoom is
   not.
 - **AC9** The pacing requirement P1 holds on the reference workload at a release
-  build on each measured host.
+  build on each measured host, and at least one run MUST exercise a speed other
+  than 1×: `preview_playback_benchmark` takes `OR_PREVIEW_BENCH_SPEED` and must
+  re-read its origin AFTER the speed change, so a run at 0.5× or 2× reports drift
+  against the rate the playhead is actually following rather than against wall
+  time.
 - **AC10** A banded scope measurement equals the serial one on every band
   boundary, the lookup tables it uses equal the formulas they replaced over their
   whole domain, and a preview publish after the change names its own stage in a
