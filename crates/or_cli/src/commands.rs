@@ -495,12 +495,13 @@ fn run_media(args: &[OsString], json: bool) -> Result<String, CliError> {
         "list" => run_media_list(&args[1..], json),
         "add" => run_media_add(&args[1..], json),
         "relink" => run_media_relink(&args[1..], json),
+        "missing" => run_media_missing(&args[1..], json),
         "get" => run_media_get(&args[1..], json),
         "remove" => run_media_remove(&args[1..], json),
         "clean-audio" => run_media_clean_audio(&args[1..], json),
         _ => Err(CliError::usage(
             json,
-            "unknown media action; expected probe, list, get, add, relink, remove, or clean-audio",
+            "unknown media action; expected probe, list, get, add, relink, missing, remove, or clean-audio",
         )),
     }
 }
@@ -4659,11 +4660,43 @@ fn run_media_remove(args: &[OsString], json: bool) -> Result<String, CliError> {
 fn run_media_relink(args: &[OsString], json: bool) -> Result<String, CliError> {
     let options = Options::parse(
         args,
-        &["--project", "--attach", "--id", "--source", "--asset"],
+        &[
+            "--project",
+            "--attach",
+            "--id",
+            "--source",
+            "--asset",
+            "--all-from",
+        ],
         &[],
         json,
     )?;
     let (path, attached) = media_project_path(&options, json)?;
+    if let Some(directory) = options.value("--all-from") {
+        // Two ways to name a relink in one invocation is a caller who has not
+        // decided which; picking one for them is how a batch silently wins over a
+        // single, deliberate edit.
+        if options.value("--id").is_some() || options.value("--source").is_some() {
+            return Err(CliError::usage(
+                json,
+                "--all-from relinks every missing source; do not also name --id or --source",
+            ));
+        }
+        if attached {
+            return Err(CliError::usage(
+                json,
+                "--all-from reads the project file; use --project rather than --attach",
+            ));
+        }
+        let directory = PathBuf::from(directory);
+        if !directory.is_dir() {
+            return Err(CliError::usage(
+                json,
+                "--all-from must name a directory to look for the files in",
+            ));
+        }
+        return relink_every_missing_source(&path, &directory, json);
+    }
     let id = required_name(&options, "--id", json)?
         .parse::<MediaId>()
         .map_err(|_| CliError::usage(json, "--id must be a UUIDv4 media ID"))?;
@@ -4679,6 +4712,289 @@ fn run_media_relink(args: &[OsString], json: bool) -> Result<String, CliError> {
         headless_media_relink(&path, id, &source, asset_id.as_deref(), json)?
     };
     Ok(render_media_relink(&item, &result, attached, json))
+}
+
+/// Applies a directory to every source the project cannot see.
+///
+/// The ONE match for a name is relinked; zero or two or more are reported and left
+/// alone. Two is the interesting case: the same file name twice is exactly how two
+/// cameras collide, and a relink to the wrong one changes the picture while every
+/// clip still resolves — a failure that looks like success, which is why this
+/// refuses instead of picking the first path it walked past.
+fn relink_every_missing_source(
+    project_path: &Path,
+    directory: &Path,
+    json: bool,
+) -> Result<String, CliError> {
+    let project =
+        or_core::load_project_file(project_path).map_err(|error| CliError::storage(error, json))?;
+    let mut relinked: Vec<Value> = Vec::new();
+    let mut skipped: Vec<Value> = Vec::new();
+    for item in project.media_items() {
+        if item.source().is_available() {
+            continue;
+        }
+        let Some(name) = item
+            .source()
+            .to_file_path()
+            .ok()
+            .and_then(|path| path.file_name().map(|name| name.to_owned()))
+            .map(|name| name.to_string_lossy().into_owned())
+        else {
+            skipped.push(json!({
+                "media_id": item.id(),
+                "source_uri": item.source().uri(),
+                "reason": "the source has no file name to match",
+                "candidates": [],
+            }));
+            continue;
+        };
+        let candidates = find_files_named(directory, &name);
+        match candidates.len() {
+            1 => {
+                let source = candidates[0].clone();
+                // Each relink is its own transaction over the same file: the second
+                // must see the first one's save, so the session is reopened rather
+                // than reused. A batch that reused it would relink every source
+                // against the revision the first one started from.
+                match headless_media_relink(project_path, item.id(), &source, None, json) {
+                    Ok(_) => relinked.push(json!({
+                        "media_id": item.id(),
+                        "source": source.to_string_lossy(),
+                    })),
+                    Err(error) => skipped.push(json!({
+                        "media_id": item.id(),
+                        "source_uri": item.source().uri(),
+                        "reason": error.message,
+                        "candidates": candidates
+                            .iter()
+                            .map(|path| path.to_string_lossy().into_owned())
+                            .collect::<Vec<_>>(),
+                    })),
+                }
+            }
+            _ => skipped.push(json!({
+                "media_id": item.id(),
+                "source_uri": item.source().uri(),
+                "reason": if candidates.is_empty() {
+                    "no file of that name under the folder"
+                } else {
+                    "more than one file of that name; relink it explicitly"
+                },
+                "candidates": candidates
+                    .iter()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>(),
+            })),
+        }
+    }
+    if json {
+        return Ok(json_string(json!({
+            "relinked": relinked,
+            "skipped": skipped,
+        })));
+    }
+    let mut lines = Vec::new();
+    for entry in &relinked {
+        lines.push(format!(
+            "Relinked {} to {}.",
+            entry["media_id"].as_str().unwrap_or_default(),
+            entry["source"].as_str().unwrap_or_default()
+        ));
+    }
+    for entry in &skipped {
+        lines.push(format!(
+            "Left {} alone: {}.",
+            entry["media_id"].as_str().unwrap_or_default(),
+            entry["reason"].as_str().unwrap_or_default()
+        ));
+        for candidate in entry["candidates"].as_array().into_iter().flatten() {
+            lines.push(format!(
+                "  candidate: {}",
+                candidate.as_str().unwrap_or_default()
+            ));
+        }
+    }
+    if lines.is_empty() {
+        lines.push("Nothing was missing, so nothing changed.".to_owned());
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Reports every media source this host can no longer see, with candidates.
+///
+/// A project whose folder moved has as many broken sources as files, and the
+/// per-file `media relink` is the only way to fix them. This is the READ half of
+/// that workflow: it names each gone source and, for a directory the caller offers,
+/// which files in it could serve each one — by file name, and only by file name.
+///
+/// It deliberately does not pick. Two cameras write `clip.mp4`, and a relink that
+/// guessed would repoint a timeline at the wrong footage without saying so: the
+/// picture would change and every clip would still resolve. A report cannot make
+/// that mistake, and `media relink --all-from` applies a mapping the caller states.
+fn run_media_missing(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(args, &["--project", "--attach", "--search"], &[], json)?;
+    let (path, attached) = media_project_path(&options, json)?;
+    if attached {
+        return Err(CliError::usage(
+            json,
+            "listing missing sources reads the project file; use --project rather \
+             than --attach",
+        ));
+    }
+    let search_root = options
+        .value("--search")
+        .map(PathBuf::from)
+        .map(|directory| {
+            if directory.is_dir() {
+                Ok(directory)
+            } else {
+                Err(CliError::usage(
+                    json,
+                    "--search must name a directory to look for the files in",
+                ))
+            }
+        })
+        .transpose()?;
+    let project =
+        or_core::load_project_file(&path).map_err(|error| CliError::storage(error, json))?;
+
+    let mut missing = Vec::new();
+    for item in project.media_items() {
+        if item.source().is_available() {
+            continue;
+        }
+        let file_name = item
+            .source()
+            .to_file_path()
+            .ok()
+            .and_then(|path| path.file_name().map(|name| name.to_owned()))
+            .map(|name| name.to_string_lossy().into_owned());
+        let mut candidates: Vec<String> = Vec::new();
+        if let (Some(root), Some(name)) = (search_root.as_deref(), file_name.as_deref()) {
+            candidates = find_files_named(root, name)
+                .into_iter()
+                .map(|found| found.to_string_lossy().into_owned())
+                .collect();
+        }
+        missing.push(MissingMediaSource {
+            media_id: item.id(),
+            source_uri: item.source().uri().to_owned(),
+            file_name,
+            candidates,
+        });
+    }
+    Ok(render_missing_media_report(&missing, &path, json))
+}
+
+/// One source this host cannot see, and the files that could serve it.
+struct MissingMediaSource {
+    media_id: MediaId,
+    source_uri: String,
+    file_name: Option<String>,
+    candidates: Vec<String>,
+}
+
+fn render_missing_media_report(
+    missing: &[MissingMediaSource],
+    project_path: &Path,
+    json: bool,
+) -> String {
+    if json {
+        return json_string(json!({
+            "project": project_path.to_string_lossy(),
+            "missing": missing
+                .iter()
+                .map(|entry| json!({
+                    "media_id": entry.media_id,
+                    "source_uri": entry.source_uri,
+                    "file_name": entry.file_name,
+                    "candidates": entry.candidates,
+                }))
+                .collect::<Vec<_>>(),
+        }));
+    }
+    if missing.is_empty() {
+        return format!(
+            "Every media source in {} is where the project says it is.",
+            project_path.display()
+        );
+    }
+    let mut lines = vec![format!(
+        "{} media source(s) in {} cannot be seen from this machine:",
+        missing.len(),
+        project_path.display()
+    )];
+    for entry in missing {
+        lines.push(format!(
+            "{} | {} | {}",
+            entry.media_id,
+            entry.source_uri,
+            entry.file_name.as_deref().unwrap_or("(no file name)")
+        ));
+        match entry.candidates.len() {
+            0 => {}
+            1 => lines.push(format!("  found: {}", entry.candidates[0])),
+            count => {
+                // More than one candidate is the case a command must NOT decide:
+                // the same file name twice is exactly how two cameras collide.
+                lines.push(format!("  {count} candidates, and choosing is yours:"));
+                for candidate in &entry.candidates {
+                    lines.push(format!("    {candidate}"));
+                }
+            }
+        }
+    }
+    lines.push(
+        "Relink one with `or media relink --id ID --source PATH`, or apply a folder \
+         with `or media relink --all-from DIR`."
+            .to_owned(),
+    );
+    lines.join("\n")
+}
+
+/// Every file under `root` whose NAME is `wanted`, bounded by depth and count.
+///
+/// The bound is not cosmetic: a person may point `--search` at a home folder, and
+/// an unbounded walk of one is how a "list what is missing" command becomes the
+/// slowest thing on the machine. Sixteen levels and two thousand entries is more
+/// than any camera archive this project has been tested against, and both limits
+/// stop the walk rather than truncating silently.
+fn find_files_named(root: &Path, wanted: &str) -> Vec<PathBuf> {
+    const MAX_DEPTH: usize = 16;
+    const MAX_ENTRIES: usize = 2_000;
+    let mut found = Vec::new();
+    let mut pending: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+    let mut visited = 0_usize;
+    while let Some((directory, depth)) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited = visited.saturating_add(1);
+            if visited > MAX_ENTRIES {
+                return found;
+            }
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                if depth < MAX_DEPTH {
+                    pending.push((path, depth + 1));
+                }
+                continue;
+            }
+            if path
+                .file_name()
+                .is_some_and(|name| name == std::ffi::OsStr::new(wanted))
+            {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
 }
 
 fn run_captions(args: &[OsString], json: bool) -> Result<String, CliError> {

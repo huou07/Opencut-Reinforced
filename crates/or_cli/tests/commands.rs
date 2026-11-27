@@ -276,6 +276,332 @@ fn documented_verbs(help: &str, noun: &str) -> Vec<String> {
     verbs
 }
 
+/// A project with several missing sources is answered in one command.
+///
+/// The CLI already said which sources are gone, one line at a time, and then left
+/// the caller to run `media relink` once per file — forty commands for a moved
+/// folder. Answering WHICH are missing and WHICH candidate files could serve them
+/// is the part a command can do honestly; choosing for the caller is not, because
+/// two cameras both write `clip.mp4` and a wrong guess silently repoints a
+/// timeline. So this command reports, and a separate one applies a directory the
+/// caller names.
+#[test]
+fn a_media_missing_report_names_each_gone_source_and_its_candidates() {
+    let directory = AuditScratch::new("media-missing");
+    let project = directory.0.join("missing.orproj");
+    let project_text = project.to_str().expect("utf-8 path");
+    run(&[
+        "project",
+        "create",
+        "--file",
+        project_text,
+        "--name",
+        "Missing sources",
+    ]);
+    let sound = directory.0.join("or-sfx-tick.wav");
+    let sound_text = sound.to_str().expect("utf-8 path");
+    run(&[
+        "assets",
+        "render",
+        "--id",
+        "or-sfx-tick",
+        "--out",
+        sound_text,
+    ]);
+    run(&[
+        "media",
+        "add",
+        "--project",
+        project_text,
+        "--source",
+        sound_text,
+        "--asset",
+        "or-sfx-tick",
+    ]);
+
+    // Nothing missing yet, so the report is empty rather than absent.
+    let present = json(&["media", "missing", "--project", project_text, "--json"]);
+    assert_eq!(
+        present["missing"].as_array().map(Vec::len),
+        Some(0),
+        "a project whose sources are all present has no missing entries: {present}"
+    );
+
+    // The folder moves: the old path is gone and the file is somewhere new, which
+    // is the ordinary way a source goes missing.
+    let moved_to = directory.0.join("moved-here");
+    std::fs::create_dir_all(&moved_to).expect("the moved folder");
+    std::fs::copy(&sound, moved_to.join("or-sfx-tick.wav")).expect("copy the sound");
+    std::fs::remove_file(&sound).expect("remove the original");
+    let moved_text = moved_to.to_str().expect("utf-8 path");
+
+    let report = json(&[
+        "media",
+        "missing",
+        "--project",
+        project_text,
+        "--search",
+        moved_text,
+        "--json",
+    ]);
+    let entries = report["missing"]
+        .as_array()
+        .expect("a missing array, present even when empty");
+    assert_eq!(entries.len(), 1, "one source is gone: {report}");
+    let entry = &entries[0];
+    assert!(
+        entry["source_uri"]
+            .as_str()
+            .is_some_and(|uri| uri.ends_with("or-sfx-tick.wav")),
+        "the report names the URI the project stored: {report}"
+    );
+    assert_eq!(entry["file_name"], "or-sfx-tick.wav");
+    let candidates = entry["candidates"].as_array().expect("a candidates array");
+    assert_eq!(
+        candidates.len(),
+        1,
+        "the search folder holds exactly one file of that name: {report}"
+    );
+    assert!(
+        candidates[0]
+            .as_str()
+            .is_some_and(|c| c.ends_with("or-sfx-tick.wav")),
+        "the candidate is the file that went missing, by name: {report}"
+    );
+
+    // A report is a read: the project must not have moved.
+    let listed = json(&["media", "list", "--project", project_text, "--json"]);
+    let still_missing = listed["media_page"]["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter(|item| {
+            !item["source"]["uri"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("moved-here")
+        })
+        .count();
+    assert_eq!(still_missing, 1, "the report must not relink anything");
+}
+
+/// A moved folder is one command, and an ambiguous name is refused rather than guessed.
+///
+/// `--all-from` applies a directory the caller states: each gone source is relinked
+/// to the ONE file under it carrying that source's name. A name that matches twice
+/// is skipped with the two paths named, because relinking to the wrong one changes
+/// the picture while every clip still resolves — the failure that looks like
+/// success.
+#[test]
+fn relinking_a_folder_applies_one_match_and_refuses_two() {
+    let directory = AuditScratch::new("media-relink-all");
+    let project = directory.0.join("relink-all.orproj");
+    let project_text = project.to_str().expect("utf-8 path");
+    run(&[
+        "project",
+        "create",
+        "--file",
+        project_text,
+        "--name",
+        "Relink all",
+    ]);
+    let sound = directory.0.join("or-sfx-tick.wav");
+    let sound_text = sound.to_str().expect("utf-8 path");
+    run(&[
+        "assets",
+        "render",
+        "--id",
+        "or-sfx-tick",
+        "--out",
+        sound_text,
+    ]);
+    run(&[
+        "media",
+        "add",
+        "--project",
+        project_text,
+        "--source",
+        sound_text,
+        "--asset",
+        "or-sfx-tick",
+    ]);
+
+    // The folder moves, with one file of that name in the new place.
+    let moved = directory.0.join("new-home");
+    std::fs::create_dir_all(&moved).expect("the new folder");
+    std::fs::copy(&sound, moved.join("or-sfx-tick.wav")).expect("copy the sound");
+    std::fs::remove_file(&sound).expect("remove the original");
+
+    let applied = json(&[
+        "media",
+        "relink",
+        "--project",
+        project_text,
+        "--all-from",
+        moved.to_str().expect("utf-8 path"),
+        "--json",
+    ]);
+    assert_eq!(
+        applied["relinked"].as_array().map(Vec::len),
+        Some(1),
+        "the one unambiguous name is relinked: {applied}"
+    );
+    let after = json(&["media", "missing", "--project", project_text, "--json"]);
+    assert_eq!(
+        after["missing"].as_array().map(Vec::len),
+        Some(0),
+        "nothing is missing once the folder is applied: {after}"
+    );
+
+    // Now the same name exists twice, and the project is broken again. A guessed
+    // relink would be worse than a refusal, so the command must refuse this one.
+    let sound_text = sound.to_str().expect("utf-8 path");
+    run(&[
+        "assets",
+        "render",
+        "--id",
+        "or-sfx-tick",
+        "--out",
+        sound_text,
+    ]);
+    run(
+        &[
+            "media",
+            "relink",
+            "--project",
+            project_text,
+            "--id",
+            json(&["media", "list", "--project", project_text, "--json"])["media_page"]["items"][0]
+                ["id"]
+                .as_str()
+                .expect("a media id"),
+            "--source",
+            sound_text,
+        ],
+    );
+    std::fs::remove_file(&sound).expect("remove it again");
+    let ambiguous = directory.0.join("two-copies");
+    std::fs::create_dir_all(ambiguous.join("a")).expect("folder a");
+    std::fs::create_dir_all(ambiguous.join("b")).expect("folder b");
+    std::fs::copy(
+        moved.join("or-sfx-tick.wav"),
+        ambiguous.join("a").join("or-sfx-tick.wav"),
+    )
+    .expect("first copy");
+    std::fs::copy(
+        moved.join("or-sfx-tick.wav"),
+        ambiguous.join("b").join("or-sfx-tick.wav"),
+    )
+    .expect("second copy");
+
+    let refused = json(&[
+        "media",
+        "relink",
+        "--project",
+        project_text,
+        "--all-from",
+        ambiguous.to_str().expect("utf-8 path"),
+        "--json",
+    ]);
+    assert_eq!(
+        refused["relinked"].as_array().map(Vec::len),
+        Some(0),
+        "nothing may be relinked when the name is ambiguous: {refused}"
+    );
+    let skipped = refused["skipped"].as_array().expect("a skipped array");
+    assert_eq!(
+        skipped.len(),
+        1,
+        "the ambiguous source is reported: {refused}"
+    );
+    assert_eq!(
+        skipped[0]["candidates"].as_array().map(Vec::len),
+        Some(2),
+        "both paths are named so the caller can decide: {refused}"
+    );
+}
+
+/// A batch relinks every unambiguous source, not just the first.
+///
+/// Each relink in `--all-from` opens the project, writes it and saves. The second
+/// source must see the first one's save: a version that opened one session and
+/// relinked every id against the revision it started from would be refused as a
+/// conflict on the second file and silently fix only the first. Two sources is
+/// therefore the smallest case that proves the loop reopens, and one source cannot.
+#[test]
+fn a_batch_relinks_every_source_not_only_the_first() {
+    let directory = AuditScratch::new("media-relink-batch");
+    let project = directory.0.join("batch.orproj");
+    let project_text = project.to_str().expect("utf-8 path");
+    run(&[
+        "project",
+        "create",
+        "--file",
+        project_text,
+        "--name",
+        "Batch",
+    ]);
+    let mut originals = Vec::new();
+    for asset in ["or-sfx-tick", "or-sfx-click"] {
+        let rendered = directory.0.join(format!("{asset}.wav"));
+        let rendered_text = rendered.to_str().expect("utf-8 path");
+        run(&["assets", "render", "--id", asset, "--out", rendered_text]);
+        run(&[
+            "media",
+            "add",
+            "--project",
+            project_text,
+            "--source",
+            rendered_text,
+            "--asset",
+            asset,
+        ]);
+        originals.push(rendered);
+    }
+
+    // Both files move into ONE new folder, which is the whole point: a person
+    // renames the folder and everything under it comes back with one command.
+    let moved = directory.0.join("after-the-move");
+    std::fs::create_dir_all(&moved).expect("the new folder");
+    for original in &originals {
+        let name = original.file_name().expect("a name");
+        std::fs::copy(original, moved.join(name)).expect("copy it");
+        std::fs::remove_file(original).expect("remove the original");
+    }
+    let report = json(&["media", "missing", "--project", project_text, "--json"]);
+    assert_eq!(
+        report["missing"].as_array().map(Vec::len),
+        Some(2),
+        "both sources are gone before the batch: {report}"
+    );
+
+    let applied = json(&[
+        "media",
+        "relink",
+        "--project",
+        project_text,
+        "--all-from",
+        moved.to_str().expect("utf-8 path"),
+        "--json",
+    ]);
+    assert_eq!(
+        applied["relinked"].as_array().map(Vec::len),
+        Some(2),
+        "both files must be relinked, not one: {applied}"
+    );
+    assert_eq!(
+        applied["skipped"].as_array().map(Vec::len),
+        Some(0),
+        "nothing is ambiguous here: {applied}"
+    );
+    let after = json(&["media", "missing", "--project", project_text, "--json"]);
+    assert_eq!(
+        after["missing"].as_array().map(Vec::len),
+        Some(0),
+        "the project has no gaps once the batch is done: {after}"
+    );
+}
+
 /// A media line says when its source is gone, on both surfaces.
 ///
 /// The app draws a missing source as a warning on the library row

@@ -71,6 +71,14 @@ debug build may link a different, smaller set. See
   at the file again`. Before that the CLI printed the same item as an ordinary line —
   format, duration, codecs — which reads as a file that will play. Loading a project
   never probes a source either way.
+- A project whose folder moved is answered in one command instead of one per file:
+  `or media missing --project P [--search DIR]` names every gone source with the
+  files under DIR whose name matches, and `or media relink --project P --all-from
+  DIR` applies it. It relinks the ONE match and leaves a name that matches twice
+  alone, naming both paths — two cameras both write `clip.mp4`, and a relink to the
+  wrong one changes the picture while every clip still resolves, which is a failure
+  that looks like success. The walk is bounded at sixteen levels and two thousand
+  entries because a person may point it at a home folder.
 - A source this host cannot inspect is reported AVAILABLE rather than falsely
   missing: an Android SAF document is only checkable by asking its provider, and a
   `file:` URI this platform cannot resolve is a file this host cannot see, so it is
