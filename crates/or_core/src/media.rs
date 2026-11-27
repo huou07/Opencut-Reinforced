@@ -1045,42 +1045,42 @@ mod tests {
     #[test]
     fn a_missing_source_matches_one_file_by_name_or_refuses_an_ambiguous_one() {
         use super::{MissingSourceMatch, match_missing_source, source_file_name};
-        use std::path::PathBuf;
 
-        let source = MediaSourceRef::from_file_path("/archive/clip.mp4").expect("a reference");
+        // The paths are built under the temporary directory rather than written
+        // out, because `MediaSourceRef::from_file_path` requires an ABSOLUTE path
+        // and `/archive/clip.mp4` is not one on Windows: it has no drive letter, so
+        // the reference itself is refused and the lane never reaches the matcher.
+        // The Windows workspace gate found that, which is what it is for.
+        let root = std::env::temp_dir().join("or-missing-source-match");
+        let source = MediaSourceRef::from_file_path(root.join("archive").join("clip.mp4"))
+            .expect("a reference");
         assert_eq!(
             source_file_name(&source),
             Some(std::ffi::OsString::from("clip.mp4"))
         );
+        let one = root.join("new").join("clip.mp4");
         assert_eq!(
-            match_missing_source(&source, [PathBuf::from("/new/clip.mp4")]),
-            MissingSourceMatch::One(PathBuf::from("/new/clip.mp4"))
+            match_missing_source(&source, [one.clone()]),
+            MissingSourceMatch::One(one.clone())
         );
         assert_eq!(
-            match_missing_source(&source, [PathBuf::from("/new/other.mp4")]),
+            match_missing_source(&source, [root.join("new").join("other.mp4")]),
             MissingSourceMatch::None
         );
         // Two files of that name is the answer a caller must not receive a guess
         // for: relinking the wrong one changes the picture and leaves the project
         // reporting itself healthy.
+        let first = root.join("a").join("clip.mp4");
+        let second = root.join("b").join("clip.mp4");
         assert_eq!(
-            match_missing_source(
-                &source,
-                [PathBuf::from("/b/clip.mp4"), PathBuf::from("/a/clip.mp4")]
-            ),
-            MissingSourceMatch::Ambiguous(vec![
-                PathBuf::from("/a/clip.mp4"),
-                PathBuf::from("/b/clip.mp4"),
-            ])
+            match_missing_source(&source, [second.clone(), first.clone()]),
+            MissingSourceMatch::Ambiguous(vec![first.clone(), second.clone()])
         );
         // The SAME path twice is one candidate, not an ambiguity: a picker that
         // returned a duplicate is not a second copy of the file.
         assert_eq!(
-            match_missing_source(
-                &source,
-                [PathBuf::from("/a/clip.mp4"), PathBuf::from("/a/clip.mp4")]
-            ),
-            MissingSourceMatch::One(PathBuf::from("/a/clip.mp4"))
+            match_missing_source(&source, [first.clone(), first.clone()]),
+            MissingSourceMatch::One(first.clone())
         );
         // A content URI has no name to match, and that is not "not found": it is a
         // source no matcher can answer, so it stays `None` and out of the way.
@@ -1090,7 +1090,7 @@ mod tests {
         .expect("a SAF reference");
         assert_eq!(source_file_name(&saf), None);
         assert_eq!(
-            match_missing_source(&saf, [PathBuf::from("/a/clip.mp4")]),
+            match_missing_source(&saf, [first]),
             MissingSourceMatch::None
         );
     }
