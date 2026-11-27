@@ -8524,6 +8524,59 @@ void main() {
     },
   );
 
+  testWidgets('a remembered tab carries the playhead the person left it at', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final store = MemorySessionStore();
+    final gateway = _FakeProjectGateway()
+      .._savedByPath['/tmp/playhead-write.orproj'] = ProjectReadModel(
+        projectId: '55555555-5555-4555-8555-555555555555',
+        projectInstanceId: 'instance-playhead-write',
+        revision: BigInt.zero,
+        name: 'Playhead Write',
+        dirty: false,
+        descriptorPath: '/tmp/or-session-playhead-write.json',
+      )
+      ..preview = ProjectPreviewState(
+        position: ProjectRationalTime(BigInt.from(7), 3),
+        playing: false,
+        generation: BigInt.zero,
+        frameSequence: BigInt.zero,
+        width: 320,
+        height: 180,
+      );
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: _FakeProjectPicker()..savePath = '/tmp/playhead-write.orproj',
+      sessionStore: store,
+    );
+    await _createProject(tester, 'Playhead Write');
+    for (var pump = 0; pump < 20; pump++) {
+      await tester.pump(const Duration(milliseconds: 25));
+    }
+
+    // The shell keeps a map "so closing and reopening the window returns the
+    // person to the same place", and nothing ever filled it but the moment a
+    // summary arrived — so a remembered tab always came back at the start. The
+    // restore side has its own lane; this one is about the WRITE.
+    final remembered = store.session.tabs
+        .where((tab) => tab.path == '/tmp/playhead-write.orproj')
+        .toList();
+    expect(
+      remembered,
+      hasLength(1),
+      reason: 'the open project must be in the remembered row',
+    );
+    expect(
+      remembered.single.playheadTime,
+      ProjectRationalTime(BigInt.from(7), 3),
+      reason:
+          'the row must record where the playhead was, not where it started',
+    );
+  });
+
   testWidgets('a tab group made in the strip survives a relaunch', (
     tester,
   ) async {

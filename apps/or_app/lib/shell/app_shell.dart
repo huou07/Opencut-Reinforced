@@ -578,6 +578,23 @@ class _AppShellState extends State<AppShell> {
   /// A preview that cannot answer costs the restore its playhead and nothing else:
   /// a project that opens without moving the playhead is still the project the person
   /// was working on.
+  /// Where a session's playhead is, or null when it cannot say.
+  ///
+  /// A project that cannot answer costs the remembered row its playhead and
+  /// nothing else, for the same reason [_previewContentEnd] does: a tab list is a
+  /// convenience, and a save that failed because a preview was busy would lose the
+  /// whole row rather than one number in it.
+  Future<ProjectRationalTime?> _previewPosition(
+    ProjectSessionHandle session,
+  ) async {
+    try {
+      final state = await widget.projectGateway.previewState(session);
+      return state.position;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<ProjectRationalTime?> _previewContentEnd(
     ProjectSessionHandle session,
   ) async {
@@ -613,8 +630,25 @@ class _AppShellState extends State<AppShell> {
   Future<void> _rememberSession() async {
     if (!_sessionRestored) return;
     try {
+      // Every open tab's playhead is asked for HERE rather than kept warm by a
+      // stream: the map this replaces was documented as "so closing and reopening
+      // the window returns the person to the same place" and nothing ever filled
+      // it but the moment a summary arrived, so a remembered tab always came back
+      // at the start of its project. A save is rare and a state read is cheap, and
+      // asking at save time is what makes the recorded position the CURRENT one
+      // instead of the one some earlier event happened to leave behind.
+      final playheads = <String, ProjectRationalTime?>{};
+      for (final tab in _tabs.tabs) {
+        playheads[tab.path] =
+            await _previewPosition(tab.session) ??
+            _rememberedPlayheads[tab.path];
+      }
       await _sessionStore.save(
-        rememberedFrom(_tabs, projectIdFor: (path) => _projectIdsByPath[path]),
+        rememberedFrom(
+          _tabs,
+          projectIdFor: (path) => _projectIdsByPath[path],
+          playheadFor: (path) => playheads[path],
+        ),
       );
     } catch (_) {
       // A tab list that cannot be written costs the next launch its row, not this

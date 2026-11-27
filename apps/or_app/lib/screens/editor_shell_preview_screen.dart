@@ -152,6 +152,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
   /// Adopts a project view after the viewer changes a sequence setting.
   final ValueChanged<ProjectReadModel>? onProjectChanged;
   final VoidCallback? onPreviewSeekConsumed;
+
   final String? notice;
   final bool busy;
   final ProjectMediaPage? mediaPage;
@@ -1228,6 +1229,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     _syncAssistantContext();
     if (mounted &&
         (previous == null || previous.contentEnd != state.contentEnd)) {
+      // With identity equality this branch was ALWAYS taken: a fresh state
+      // object is never the same instance. The guard now means what it says.
       setState(() {});
     }
   }

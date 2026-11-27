@@ -278,14 +278,26 @@ class RememberedView {
 RememberedSession rememberedFrom(
   ProjectTabs tabs, {
   required String? Function(String path) projectIdFor,
+  ProjectRationalTime? Function(String path)? playheadFor,
 }) {
   final remembered = <RememberedTab>[];
   String? activeProjectId;
   for (final tab in tabs.tabs) {
     final id = projectIdFor(tab.path);
     if (id == null || id.isEmpty) continue;
+    // The playhead is recorded HERE because this is the only place the row is
+    // built: `RememberedTab.fromProject` could carry one and had no caller, so a
+    // remembered tab came back at the start of the project however far the person
+    // had watched. `playheadFor` is a callback rather than a field on a tab for the
+    // same reason `projectIdFor` is: a tab knows its session, not its view, and
+    // asking the session at save time is what makes the value the CURRENT one.
     remembered.add(
-      RememberedTab(projectId: id, path: tab.path, groupId: tab.groupId),
+      RememberedTab(
+        projectId: id,
+        path: tab.path,
+        playhead: RememberedTab.encodePlayhead(playheadFor?.call(tab.path)),
+        groupId: tab.groupId,
+      ),
     );
     if (tab.id == tabs.activeId) activeProjectId = id;
   }

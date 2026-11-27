@@ -570,6 +570,23 @@ class ProjectRationalTime {
         other.numerator * BigInt.from(denominator),
       );
 
+  /// A time is a VALUE: `1/2` and `2/4` are the same instant, and so are two
+  /// separately constructed `7/3`s.
+  ///
+  /// Without this, `==` was identity, so every `a != b` on two times meant "not the
+  /// same object" rather than "not the same moment". One such comparison is a live
+  /// guard: the preview screen asks `previous.contentEnd != state.contentEnd` to
+  /// decide whether to rebuild, and with identity equality a fresh state object
+  /// always answered "changed" — a guard that could never be false. It also made
+  /// `expect(time, ProjectRationalTime(...))` fail on equal values, which is how
+  /// this was found.
+  @override
+  bool operator ==(Object other) =>
+      other is ProjectRationalTime && compareTo(other) == 0;
+
+  @override
+  int get hashCode => canonical.hashCode;
+
   static ProjectRationalTime? tryParse(String value) {
     final match = _syntax.firstMatch(value);
     if (match == null) return null;
