@@ -589,6 +589,21 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  /// Applies a change to the tab row and remembers it.
+  ///
+  /// Four strip gestures — a drag, a collapse, a group delete and a group assign
+  /// — changed `_tabs` in place and never wrote the row, so the strip came back in
+  /// its previous shape on the next launch while every other tab change persisted.
+  /// A row that survives some edits and not others is worse than one that never
+  /// claimed to: it teaches a person the arrangement is saved and then forgets it.
+  ///
+  /// The write is fire-and-forget for the same reason the others are: a strip
+  /// gesture must not wait on a disk round trip to redraw.
+  void _rememberTabRow(ProjectTabs Function() change) {
+    setState(() => _tabs = change());
+    unawaited(_rememberSession());
+  }
+
   /// Writes the row, skipping any tab whose project id is not known.
   ///
   /// Only attempted after a restore has been tried, so a save during launch cannot
@@ -1325,26 +1340,27 @@ class _AppShellState extends State<AppShell> {
                             // The destination is a slot among TABS: a collapsed group
                             // hides rows, and the model translates the visible order
                             // back onto the full one.
-                            onMove: (id, to) => setState(() {
-                              _tabs = _tabs.moveWithinVisible(id, to);
-                            }),
-                            onToggleGroup: (groupId, collapsed) => setState(() {
-                              _tabs = _tabs.setGroupCollapsed(
-                                groupId,
-                                collapsed,
-                              );
-                            }),
+                            onMove: (id, to) => _rememberTabRow(
+                              () => _tabs.moveWithinVisible(id, to),
+                            ),
+                            onToggleGroup: (groupId, collapsed) =>
+                                _rememberTabRow(
+                                  () => _tabs.setGroupCollapsed(
+                                    groupId,
+                                    collapsed,
+                                  ),
+                                ),
                             // Deleting a group must not close a tab: unsaved work in
                             // a project is not what the person asked to discard.
-                            onDeleteGroup: (groupId) => setState(() {
-                              _tabs = _tabs.deleteGroup(groupId);
-                            }),
+                            onDeleteGroup: (groupId) => _rememberTabRow(
+                              () => _tabs.deleteGroup(groupId),
+                            ),
                             onCreateGroup: _tabs.tabs.isEmpty
                                 ? null
                                 : () => _createTabGroup(),
-                            onAssignGroup: (tabId, groupId) => setState(() {
-                              _tabs = _tabs.assignGroup(tabId, groupId);
-                            }),
+                            onAssignGroup: (tabId, groupId) => _rememberTabRow(
+                              () => _tabs.assignGroup(tabId, groupId),
+                            ),
                           ),
                         AppTopBar(
                           title: title,
@@ -7961,15 +7977,16 @@ class _AppShellState extends State<AppShell> {
       builder: (context) => const _TabGroupNameDialog(),
     );
     if (!mounted || name == null || name.trim().isEmpty) return;
-    setState(() {
+    _rememberTabRow(() {
       final before = _tabs.groups.map((group) => group.id).toSet();
-      _tabs = _tabs.createGroup(name);
-      final created = _tabs.groups
+      var next = _tabs.createGroup(name);
+      final created = next.groups
           .where((group) => !before.contains(group.id))
           .firstOrNull;
       if (created != null && active != null) {
-        _tabs = _tabs.assignGroup(active, created.id);
+        next = next.assignGroup(active, created.id);
       }
+      return next;
     });
   }
 

@@ -8524,6 +8524,77 @@ void main() {
     },
   );
 
+  testWidgets('a tab group made in the strip survives a relaunch', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final store = MemorySessionStore();
+    final gateway = _FakeProjectGateway()
+      .._savedByPath['/tmp/grouped.orproj'] = ProjectReadModel(
+        projectId: '33333333-3333-4333-8333-333333333333',
+        projectInstanceId: 'instance-grouped',
+        revision: BigInt.zero,
+        name: 'Grouped',
+        dirty: false,
+        descriptorPath: '/tmp/or-session-grouped.json',
+      );
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: _FakeProjectPicker()..savePath = '/tmp/grouped.orproj',
+      sessionStore: store,
+    );
+    await _createProject(tester, 'Grouped');
+    await tester.pumpAndSettle();
+
+    // A second tab, because the strip is only drawn when there is a choice to
+    // arrange — one tab needs no heading and no order. Opening goes through Home
+    // rather than the create dialog: a second project is a file that already
+    // exists, which is what the open path is for.
+    gateway._savedByPath['/tmp/grouped-second.orproj'] = ProjectReadModel(
+      projectId: '44444444-4444-4444-8444-444444444444',
+      projectInstanceId: 'instance-grouped-second',
+      revision: BigInt.zero,
+      name: 'Grouped Second',
+      dirty: false,
+      descriptorPath: '/tmp/or-session-grouped-second.json',
+    );
+    final picker =
+        tester.widget<OrApp>(find.byType(OrApp)).projectFilePicker
+            as _FakeProjectPicker;
+    picker.openPath = '/tmp/grouped-second.orproj';
+    await tester.tap(find.byKey(const ValueKey('or-brand-home')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('home-open-project')));
+    await tester.pumpAndSettle();
+    final savesBefore = store.saves;
+    // Making a group from the strip is one of four gestures that changed the row
+    // in place. Every one of them used to skip the write, so the strip came back
+    // in its previous shape while every other tab change persisted — a row that
+    // survives some edits and not others teaches a person the arrangement is
+    // saved and then forgets it.
+    await tester.tap(find.byKey(const ValueKey('project-tab-new-group')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('tab-group-name')),
+      'Episode 01',
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('tab-group-create')));
+    await tester.pumpAndSettle();
+
+    expect(
+      store.saves,
+      greaterThan(savesBefore),
+      reason: 'grouping the open projects must write the row',
+    );
+    expect(
+      store.session.groups.map((group) => group.name),
+      contains('Episode 01'),
+      reason: 'the group the strip just made must be the group the row records',
+    );
+  });
+
   testWidgets(
     'the double section reaches the clip only when it is switched on',
     (tester) async {
