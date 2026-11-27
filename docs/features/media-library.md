@@ -78,7 +78,9 @@ debug build may link a different, smaller set. See
   alone, naming both paths — two cameras both write `clip.mp4`, and a relink to the
   wrong one changes the picture while every clip still resolves, which is a failure
   that looks like success. The walk is bounded at sixteen levels and two thousand
-  entries because a person may point it at a home folder.
+  entries because a person may point it at a home folder, and a walk that reaches
+  that bound says the folder was not read to the end instead of reporting the file
+  as absent.
 - A source this host cannot inspect is reported AVAILABLE rather than falsely
   missing: an Android SAF document is only checkable by asking its provider, and a
   `file:` URI this platform cannot resolve is a file this host cannot see, so it is

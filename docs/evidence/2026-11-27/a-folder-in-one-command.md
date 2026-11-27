@@ -55,6 +55,23 @@ missing" into the slowest command in the product. Neither limit truncates
 silently in a way that lies: the report says which files it found, and a caller
 who gets nothing can point at a narrower folder.
 
+## The bound that would have lied
+
+The first version of the walk returned whatever it had found when it hit two
+thousand entries. The report then said "no file of that name" — a claim about the
+WHOLE folder, made after reading part of it. This is the same defect class as the
+`or media list` line that described a deleted file: every individual fact true, the
+sentence false.
+
+`find_files_named` now returns `NameSearch { found, stopped }`, the entry carries
+`search_stopped`, and the plain text says the folder was not read to the end rather
+than that the file is absent. Proven red by returning `stopped: false`:
+
+```
+the walk must say it stopped:
+{"missing":[{"candidates":[],"file_name":"or-sfx-tick.wav",…,"search_stopped":false}]}
+```
+
 ## The revision question, and what the second lane actually proves
 
 My first draft of this page claimed a trap: that a batch reusing one session would

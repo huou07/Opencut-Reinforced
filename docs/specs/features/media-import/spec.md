@@ -109,8 +109,10 @@ transcode, install a build, or file a bug.
   matters: the same file name twice is exactly how two cameras collide, and a
   relink to the wrong one changes the picture while every clip still resolves,
   which is a failure that looks like success. The named folder is bounded in depth
-  and entry count, because a person may point it at a home folder. The report is a
-  READ: it MUST NOT move a source.
+  and entry count, because a person may point it at a home folder — and a walk that
+  reaches that bound MUST say so rather than report the file as absent, because
+  "not found" is a claim about the whole folder and the walk did not read the whole
+  folder. The report is a READ: it MUST NOT move a source.
 - **R18** A library page that fails MUST say so in a footer with its own retry that
   reloads project state rather than appending a duplicate page; that retry MUST be
   unavailable while a request is in flight.
@@ -191,7 +193,7 @@ transcode, install a build, or file a bug.
 
 | Criterion | Check | Kind |
 | R19 | `scripts/ui_scenarios/missing-media.json` — opens `crates/or_core/tests/fixtures/missing-media.orproj` (a real project whose media was deleted after the clip was placed) and asserts `media-missing-<id>` exists; proven red by reporting every source available, and proven red on Windows by the `file:`-uri escape above | journey |
-| R20 | `crates/or_cli/tests/commands.rs::a_media_missing_report_names_each_gone_source_and_its_candidates` (the report names the gone source, its file name and the one candidate under `--search`, and relinks nothing) and `::relinking_a_folder_applies_one_match_and_refuses_two` (one match is applied and the project stops reporting a gap; a name that matches twice relinks NOTHING and reports both paths). **Proven red twice**: without the verb the first reports `unknown media action; expected probe, list, get, add, relink, remove, or clean-audio`; with the ambiguity check replaced by "pick the only-or-first candidate" the second reports `nothing may be relinked when the name is ambiguous: {"relinked":[…/two-copies/a/or-sfx-tick.wav]}`; `::a_batch_relinks_every_source_not_only_the_first` moves TWO files into one folder and requires both to be relinked and the gap count to reach zero, which is what a loop that stopped after its first success would fail | cli |
+| R20 | `crates/or_cli/tests/commands.rs::a_media_missing_report_names_each_gone_source_and_its_candidates` (the report names the gone source, its file name and the one candidate under `--search`, and relinks nothing) and `::relinking_a_folder_applies_one_match_and_refuses_two` (one match is applied and the project stops reporting a gap; a name that matches twice relinks NOTHING and reports both paths). **Proven red twice**: without the verb the first reports `unknown media action; expected probe, list, get, add, relink, remove, or clean-audio`; with the ambiguity check replaced by "pick the only-or-first candidate" the second reports `nothing may be relinked when the name is ambiguous: {"relinked":[…/two-copies/a/or-sfx-tick.wav]}`; `::a_batch_relinks_every_source_not_only_the_first` moves TWO files into one folder and requires both to be relinked and the gap count to reach zero, which is what a loop that stopped after its first success would fail; `::a_bounded_candidate_search_does_not_claim_the_file_is_absent` fills a folder with 2 100 entries, none carrying the name, and requires `search_stopped: true` plus the sentence "not read to the end" in the plain text — proven red by returning `stopped: false`, which reports the file as absent about a folder the walk never finished | cli |
 | R19 | `a_file_uri_for_a_missing_file_is_missing_on_every_platform` and `a_source_this_host_cannot_inspect_is_not_called_missing` in `crates/or_app_bridge/src/api/project.rs`; `crates/or_core/src/media.rs::a_source_is_available_exactly_when_this_host_can_see_it` (the rule itself, including the SAF policy — proven red by reporting a SAF document missing); `crates/or_cli/tests/commands.rs::a_media_line_says_when_its_source_is_gone` (the same item on the CLI, present then deleted — proven red by dropping the note) | unit + cli |
 |---|---|---|
 | AC1 | `crates/or_core/tests/media_probe_integration.rs`, `media_artifacts_integration.rs`; `scripts/ui_scenarios/existing-project-import.json` | integration + journey |

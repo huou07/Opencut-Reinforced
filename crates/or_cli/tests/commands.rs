@@ -602,6 +602,90 @@ fn a_batch_relinks_every_source_not_only_the_first() {
     );
 }
 
+/// A walk that hit its bound does not report the file as absent.
+///
+/// `--search` takes a directory a person types, and the natural thing to type is
+/// `~`. The walk is bounded at two thousand entries, so a big folder stops it — and
+/// a report that printed "no file of that name" about a folder it did not finish
+/// reading would be a wrong answer dressed as a fact. It says the folder was not
+/// read to the end instead.
+#[test]
+fn a_bounded_candidate_search_does_not_claim_the_file_is_absent() {
+    let directory = AuditScratch::new("media-search-bound");
+    let project = directory.0.join("bound.orproj");
+    let project_text = project.to_str().expect("utf-8 path");
+    run(&[
+        "project",
+        "create",
+        "--file",
+        project_text,
+        "--name",
+        "Bounded search",
+    ]);
+    let sound = directory.0.join("or-sfx-tick.wav");
+    let sound_text = sound.to_str().expect("utf-8 path");
+    run(&[
+        "assets",
+        "render",
+        "--id",
+        "or-sfx-tick",
+        "--out",
+        sound_text,
+    ]);
+    run(&[
+        "media",
+        "add",
+        "--project",
+        project_text,
+        "--source",
+        sound_text,
+        "--asset",
+        "or-sfx-tick",
+    ]);
+    std::fs::remove_file(&sound).expect("remove the source");
+
+    // A folder with more entries than the bound, and none of them named what the
+    // project wants: the walk cannot finish, so the answer must not be "absent".
+    let crowded = directory.0.join("crowded");
+    std::fs::create_dir_all(&crowded).expect("the crowded folder");
+    for index in 0..2_100 {
+        std::fs::write(crowded.join(format!("filler-{index:04}.bin")), b"x").expect("filler");
+    }
+    let report = json(&[
+        "media",
+        "missing",
+        "--project",
+        project_text,
+        "--search",
+        crowded.to_str().expect("utf-8 path"),
+        "--json",
+    ]);
+    let entry = &report["missing"][0];
+    assert_eq!(
+        entry["search_stopped"], true,
+        "the walk must say it stopped: {report}"
+    );
+    assert_eq!(
+        entry["candidates"].as_array().map(Vec::len),
+        Some(0),
+        "no filler file carries the name: {report}"
+    );
+
+    let spoken = run(&[
+        "media",
+        "missing",
+        "--project",
+        project_text,
+        "--search",
+        crowded.to_str().expect("utf-8 path"),
+    ]);
+    let text = String::from_utf8_lossy(&spoken.stdout).into_owned();
+    assert!(
+        text.contains("not read to the end"),
+        "the plain text must not imply the file is absent: {text}"
+    );
+}
+
 /// A media line says when its source is gone, on both surfaces.
 ///
 /// The app draws a missing source as a warning on the library row

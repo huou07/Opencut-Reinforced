@@ -4749,7 +4749,8 @@ fn relink_every_missing_source(
             }));
             continue;
         };
-        let candidates = find_files_named(directory, &name);
+        let search = find_files_named(directory, &name);
+        let candidates = search.found;
         match candidates.len() {
             1 => {
                 let source = candidates[0].clone();
@@ -4871,8 +4872,12 @@ fn run_media_missing(args: &[OsString], json: bool) -> Result<String, CliError> 
             .and_then(|path| path.file_name().map(|name| name.to_owned()))
             .map(|name| name.to_string_lossy().into_owned());
         let mut candidates: Vec<String> = Vec::new();
+        let mut search_stopped = false;
         if let (Some(root), Some(name)) = (search_root.as_deref(), file_name.as_deref()) {
-            candidates = find_files_named(root, name)
+            let search = find_files_named(root, name);
+            search_stopped = search.stopped;
+            candidates = search
+                .found
                 .into_iter()
                 .map(|found| found.to_string_lossy().into_owned())
                 .collect();
@@ -4882,6 +4887,7 @@ fn run_media_missing(args: &[OsString], json: bool) -> Result<String, CliError> 
             source_uri: item.source().uri().to_owned(),
             file_name,
             candidates,
+            search_stopped,
         });
     }
     Ok(render_missing_media_report(&missing, &path, json))
@@ -4893,6 +4899,8 @@ struct MissingMediaSource {
     source_uri: String,
     file_name: Option<String>,
     candidates: Vec<String>,
+    /// Whether the candidate search hit its bound before finishing the folder.
+    search_stopped: bool,
 }
 
 fn render_missing_media_report(
@@ -4910,6 +4918,7 @@ fn render_missing_media_report(
                     "source_uri": entry.source_uri,
                     "file_name": entry.file_name,
                     "candidates": entry.candidates,
+                    "search_stopped": entry.search_stopped,
                 }))
                 .collect::<Vec<_>>(),
         }));
@@ -4932,6 +4941,16 @@ fn render_missing_media_report(
             entry.source_uri,
             entry.file_name.as_deref().unwrap_or("(no file name)")
         ));
+        if entry.candidates.is_empty() && entry.search_stopped {
+            // The honest sentence: "not found" is a claim about the whole folder,
+            // and this walk did not read the whole folder.
+            lines.push(
+                "  the search folder was not read to the end, so this is not an \
+                 answer that the file is absent"
+                    .to_owned(),
+            );
+            continue;
+        }
         match entry.candidates.len() {
             0 => {}
             1 => lines.push(format!("  found: {}", entry.candidates[0])),
@@ -4960,7 +4979,19 @@ fn render_missing_media_report(
 /// slowest thing on the machine. Sixteen levels and two thousand entries is more
 /// than any camera archive this project has been tested against, and both limits
 /// stop the walk rather than truncating silently.
-fn find_files_named(root: &Path, wanted: &str) -> Vec<PathBuf> {
+/// The result of a bounded walk, and whether the bound was reached.
+///
+/// `stopped` is the point of the type. A walk that hits its entry limit and
+/// returns what it has lets the caller print "no file of that name" about a folder
+/// it did not finish reading — a wrong answer dressed as a fact. The report says
+/// "the folder was not searched to the end" instead, and a person can point at a
+/// narrower one.
+struct NameSearch {
+    found: Vec<PathBuf>,
+    stopped: bool,
+}
+
+fn find_files_named(root: &Path, wanted: &str) -> NameSearch {
     const MAX_DEPTH: usize = 16;
     const MAX_ENTRIES: usize = 2_000;
     let mut found = Vec::new();
@@ -4973,7 +5004,11 @@ fn find_files_named(root: &Path, wanted: &str) -> Vec<PathBuf> {
         for entry in entries.flatten() {
             visited = visited.saturating_add(1);
             if visited > MAX_ENTRIES {
-                return found;
+                found.sort();
+                return NameSearch {
+                    found,
+                    stopped: true,
+                };
             }
             let path = entry.path();
             let Ok(kind) = entry.file_type() else {
@@ -4994,7 +5029,10 @@ fn find_files_named(root: &Path, wanted: &str) -> Vec<PathBuf> {
         }
     }
     found.sort();
-    found
+    NameSearch {
+        found,
+        stopped: false,
+    }
 }
 
 fn run_captions(args: &[OsString], json: bool) -> Result<String, CliError> {
