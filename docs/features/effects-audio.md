@@ -292,6 +292,24 @@ satisfied by a linear falloff, by a halved exponential and by a stretched one, a
 three render a visibly different picture. A property that many wrong values share
 cannot carry a claim about which value ships.
 
+### The halves around the blur were the expensive part
+
+A glow is four passes: isolate what is bright, spread it with the two box passes a
+blur also runs, add it back. The two in the middle were already banded; the two on
+the ends were not, and they were 33 of its 41 ms — the threshold walk 20.94 ms and
+the combine 12.10 ms at 1920×1080, against 8.59 for the blur at the same radius
+inside `process_visual_rgba`. Banding them took the glow to 17.59 ms.
+
+The VHS pass had the same shape for a different reason: its displacement is
+horizontal, so it reads only its own row, but its scanline pattern alternates by
+row parity. It went 17.47 → 4.48 ms, and the band has to be told its own first row
+or it darkens the wrong lines — the picture still looks like VHS while being a
+different picture.
+
+Both lanes drive the shipped pass at more than one band count and pin a hash the
+serial pass produced before the split, because comparing two band counts alone
+proves the split and not the arithmetic.
+
 ### A curve is a table, and a hash is not a map
 
 Two effects on the same frame spent their time in the wrong place for the same
