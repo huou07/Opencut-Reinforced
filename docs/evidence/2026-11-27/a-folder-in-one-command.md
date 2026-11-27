@@ -55,6 +55,46 @@ missing" into the slowest command in the product. Neither limit truncates
 silently in a way that lies: the report says which files it found, and a caller
 who gets nothing can point at a narrower folder.
 
+## The decision had to move into the core
+
+While looking for the app's half of this, I found a reason a button there would
+have been a lie: `ProjectFilePicker.openMediaFolderSources` returns a LIST OF FILES
+(the picker walks the folder itself), not a directory. So the app can never hand
+`--all-from` a path, and a "Relink all" button it grew would have had to apply its
+own matching — a second copy of the rule whose difference would be a relinked file
+rather than a sentence.
+
+I built that button and then withdrew it. What shipped instead is the piece both
+surfaces can share: `match_missing_source(source, candidates) -> MissingSourceMatch`
+in `crates/or_core/src/media.rs`, with `One`, `None` and `Ambiguous(paths)`. The CLI
+walks and then asks it; the app's picker already produces the candidate list and can
+ask the same function through the bridge whenever that control is built.
+
+Two details in the matcher are load-bearing and both have a lane:
+
+- **The same path twice is one candidate**, not an ambiguity. A picker that returned
+  a duplicate is not a second copy of the file, and treating it as one would refuse
+  a relink that is perfectly well determined.
+- **A content URI has no name to match**, so it answers `None` rather than being
+  folded into "not found". A SAF document is available by policy (see the previous
+  round), so it never reaches the matcher — but the case is stated rather than
+  assumed.
+
+Proven red by returning the first match for an ambiguous case:
+
+```
+left: One("/a/clip.mp4")
+right: Ambiguous(["/a/clip.mp4", "/b/clip.mp4"])
+```
+
+## The batch cost, measured so it need not be guessed
+
+20 media files, 20 moves, `--all-from` in one command: **913 ms**, of which most is
+one ffprobe per file plus a read and write of the project document per relink. That
+is ~45 ms per file and ~1.8 s at forty. It is paid once, when a person has just
+moved a folder, so it was measured and left alone rather than optimised — a batched
+write would save about a second on an operation nobody runs in a loop.
+
 ## The bound that would have lied
 
 The first version of the walk returned whatever it had found when it hit two

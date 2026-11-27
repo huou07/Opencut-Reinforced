@@ -4751,9 +4751,12 @@ fn relink_every_missing_source(
         };
         let search = find_files_named(directory, &name);
         let candidates = search.found;
-        match candidates.len() {
-            1 => {
-                let source = candidates[0].clone();
+        // The decision is the core's, the same one the app applies to a folder
+        // picker's file list; this path only found the files.
+        let matched = or_core::match_missing_source(item.source(), candidates.clone());
+        match &matched {
+            or_core::MissingSourceMatch::One(source) => {
+                let source = source.clone();
                 // Each relink is its own transaction over the same file: the second
                 // must see the first one's save, so the session is reopened rather
                 // than reused. A batch that reused it would relink every source
@@ -4774,19 +4777,30 @@ fn relink_every_missing_source(
                     })),
                 }
             }
-            _ => skipped.push(json!({
-                "media_id": item.id(),
-                "source_uri": item.source().uri(),
-                "reason": if candidates.is_empty() {
-                    "no file of that name under the folder"
-                } else {
-                    "more than one file of that name; relink it explicitly"
-                },
-                "candidates": candidates
-                    .iter()
-                    .map(|path| path.to_string_lossy().into_owned())
-                    .collect::<Vec<_>>(),
-            })),
+            or_core::MissingSourceMatch::None | or_core::MissingSourceMatch::Ambiguous(_) => {
+                skipped.push(json!({
+                    "media_id": item.id(),
+                    "source_uri": item.source().uri(),
+                    "reason": match &matched {
+                        or_core::MissingSourceMatch::Ambiguous(paths) => {
+                            format!(
+                                "{} files under the folder carry that name; relink it explicitly",
+                                paths.len()
+                            )
+                        }
+                        _ if search.stopped => {
+                            "the search folder was not read to the end, so this is not an \
+                             answer that the file is absent"
+                                .to_owned()
+                        }
+                        _ => "no file of that name under the folder".to_owned(),
+                    },
+                    "candidates": candidates
+                        .iter()
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .collect::<Vec<_>>(),
+                }))
+            }
         }
     }
     if json {

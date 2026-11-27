@@ -279,6 +279,62 @@ pub enum MediaSourceUriError {
     NotLocalFile,
 }
 
+/// What to do with one source that cannot be seen, given files to choose from.
+///
+/// The rule lives here rather than in either surface because both have to apply
+/// it: the CLI walks a folder the caller names, and the app has a list of files a
+/// folder picker returned. What they share is not the walking — it is the
+/// decision, and a decision made twice is how one surface relinks a file the other
+/// refuses.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum MissingSourceMatch {
+    /// Exactly one candidate carries the source's file name.
+    One(std::path::PathBuf),
+    /// No candidate carries it, so there is nothing to apply.
+    None,
+    /// More than one does. The candidates are named because the answer the caller
+    /// needs is WHICH, and picking for them is how a relink silently changes the
+    /// picture while every clip still resolves.
+    Ambiguous(Vec<std::path::PathBuf>),
+}
+
+/// The file name a source's URI ends in, if it has one.
+///
+/// A content URI or a stream has no name to match, and answering `None` is what
+/// keeps that case out of the matcher rather than folded into "not found".
+pub fn source_file_name(source: &MediaSourceRef) -> Option<std::ffi::OsString> {
+    source
+        .to_file_path()
+        .ok()
+        .and_then(|path| path.file_name().map(|name| name.to_owned()))
+}
+
+/// Chooses the candidate a missing source should be relinked to.
+///
+/// Matching is by file NAME only, deliberately: a folder that moved keeps its
+/// names, and anything cleverer (size, duration, similarity) would be a guess
+/// dressed as a match. A name that appears twice is `Ambiguous`, never `One` of
+/// the two, because the caller cannot see which is right and neither can this.
+pub fn match_missing_source(
+    source: &MediaSourceRef,
+    candidates: impl IntoIterator<Item = std::path::PathBuf>,
+) -> MissingSourceMatch {
+    let Some(wanted) = source_file_name(source) else {
+        return MissingSourceMatch::None;
+    };
+    let mut matched: Vec<std::path::PathBuf> = candidates
+        .into_iter()
+        .filter(|path| path.file_name().is_some_and(|name| name == wanted))
+        .collect();
+    matched.sort();
+    matched.dedup();
+    match matched.len() {
+        0 => MissingSourceMatch::None,
+        1 => MissingSourceMatch::One(matched.remove(0)),
+        _ => MissingSourceMatch::Ambiguous(matched),
+    }
+}
+
 impl fmt::Display for MediaSourceUriError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
@@ -979,6 +1035,65 @@ mod tests {
         VideoStreamMetadata, parse_decimal_duration,
     };
     use crate::{RationalRate, RationalTime};
+
+    /// One matcher, so the CLI and the app cannot disagree about a moved folder.
+    ///
+    /// The two surfaces find their candidates differently — a walk for the CLI, a
+    /// folder picker's file list for the app — but the DECISION must be one
+    /// function: a rule applied twice is a rule that eventually differs, and the
+    /// difference here is a relinked file, not a sentence.
+    #[test]
+    fn a_missing_source_matches_one_file_by_name_or_refuses_an_ambiguous_one() {
+        use super::{MissingSourceMatch, match_missing_source, source_file_name};
+        use std::path::PathBuf;
+
+        let source = MediaSourceRef::from_file_path("/archive/clip.mp4").expect("a reference");
+        assert_eq!(
+            source_file_name(&source),
+            Some(std::ffi::OsString::from("clip.mp4"))
+        );
+        assert_eq!(
+            match_missing_source(&source, [PathBuf::from("/new/clip.mp4")]),
+            MissingSourceMatch::One(PathBuf::from("/new/clip.mp4"))
+        );
+        assert_eq!(
+            match_missing_source(&source, [PathBuf::from("/new/other.mp4")]),
+            MissingSourceMatch::None
+        );
+        // Two files of that name is the answer a caller must not receive a guess
+        // for: relinking the wrong one changes the picture and leaves the project
+        // reporting itself healthy.
+        assert_eq!(
+            match_missing_source(
+                &source,
+                [PathBuf::from("/b/clip.mp4"), PathBuf::from("/a/clip.mp4")]
+            ),
+            MissingSourceMatch::Ambiguous(vec![
+                PathBuf::from("/a/clip.mp4"),
+                PathBuf::from("/b/clip.mp4"),
+            ])
+        );
+        // The SAME path twice is one candidate, not an ambiguity: a picker that
+        // returned a duplicate is not a second copy of the file.
+        assert_eq!(
+            match_missing_source(
+                &source,
+                [PathBuf::from("/a/clip.mp4"), PathBuf::from("/a/clip.mp4")]
+            ),
+            MissingSourceMatch::One(PathBuf::from("/a/clip.mp4"))
+        );
+        // A content URI has no name to match, and that is not "not found": it is a
+        // source no matcher can answer, so it stays `None` and out of the way.
+        let saf = MediaSourceRef::android_saf_document_uri(
+            "content://com.android.providers.media.documents/document/video%3A42",
+        )
+        .expect("a SAF reference");
+        assert_eq!(source_file_name(&saf), None);
+        assert_eq!(
+            match_missing_source(&saf, [PathBuf::from("/a/clip.mp4")]),
+            MissingSourceMatch::None
+        );
+    }
 
     /// The availability answer is the core's, and it says three different things.
     ///
