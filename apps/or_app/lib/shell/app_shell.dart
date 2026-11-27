@@ -68,6 +68,7 @@ import 'command_palette.dart';
 import 'shortcut_sheet.dart';
 import 'autosave_controller.dart';
 import '../project/project_error_message.dart';
+import '../project/timeline_drop.dart';
 import 'project_recovery.dart';
 import 'project_recovery_dialogs.dart';
 import 'export_dialog_parts.dart';
@@ -2352,7 +2353,17 @@ class _AppShellState extends State<AppShell> {
     return added;
   }
 
-  Future<bool> _addMaterializedIllustration(String path) async {
+  /// Puts a rendered motion clip on the timeline.
+  ///
+  /// `at` is where a drag released it. A landing inside an existing clip goes in
+  /// `overwrite` mode rather than being nudged to a gap: the gesture said "here",
+  /// and moving it would be the timeline quietly deciding it knows better. The
+  /// engine splits the clip it lands in and reports no overlap, so a drop on top
+  /// of something is an edit rather than a refusal.
+  Future<bool> _addMaterializedIllustration(
+    String path, {
+    ProjectRationalTime? at,
+  }) async {
     final session = _activeSession;
     var project = _activeProject;
     if (session == null || project == null || _busy) {
@@ -2415,7 +2426,13 @@ class _AppShellState extends State<AppShell> {
         return false;
       }
 
-      final timelineStart = await _projectContentEnd(session, project, tracks);
+      // A drop says where it landed; anything else appends. A landing is placed
+      // with `overwrite`, so a clip dropped on top of another splits it instead of
+      // being refused for overlapping — the gesture named a moment, and moving it
+      // to the first gap would be the timeline overriding the person.
+      final landing = at;
+      final timelineStart =
+          landing ?? await _projectContentEnd(session, project, tracks);
       final duration =
           media.firstVideoDuration ??
           media.containerDuration ??
@@ -2435,6 +2452,7 @@ class _AppShellState extends State<AppShell> {
           timelineStart: timelineStart,
           sourceStart: ProjectRationalTime(BigInt.zero, 1),
           duration: duration,
+          mode: insertModeForDrop(landing),
         ),
       );
       if (inserted == null || !identical(session, _activeSession)) {

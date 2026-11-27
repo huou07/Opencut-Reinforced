@@ -1,6 +1,6 @@
 # Feature — Motion Assets and Library
 
-Last reviewed: 2026-11-01
+Last reviewed: 2026-11-28
 
 Scope: the reusable MotionAsset document, its deterministic classifier, the
 app-level library, the Motion surface and the timeline/agent insertion paths
@@ -14,7 +14,7 @@ scene clip.
 |---|---|
 | Motion tool panel | Browse/search/filter the library, import a PNG cutout, adjust parameters, set the category, delete, add to the composition, add to the timeline, save the composition to the library |
 | Composition canvas | Select (click, shift-click, marquee), drag, resize, rotate, retitle, recolour, outline, resize text, nudge, add text, add a library object, delete, and undo/redo the draft — inline or in the expanded editor |
-| Timeline | Accepts a dragged asset card and appends the materialised clip at the end of the first unlocked video track |
+| Timeline | Accepts a dragged asset card and places the materialised clip where it was released, or at the end of the first unlocked video track when the gesture named no lane |
 | `or mcp` | `motion_asset_list`, `motion_asset_insert` for the assistant — the fallback the CLI cannot replace |
 | `or motion asset` | `validate`, `save`, `list`, `instantiate`, `insert`, `remove`, `import`; every verb takes `--library`, and `insert` renders and places a library asset in the open project |
 | `or motion publish` | save a scene as an asset, render it, import it and insert it in one call |
@@ -166,6 +166,25 @@ A drag is committed once, on release; a text edit is debounced. Neither can writ
 a scene the validator refuses, because the op set is typed and every result is
 validated before the bridge returns it.
 
+### A dropped card lands where it was released
+
+A card dragged out of the library carries the timeline time of the pixel it was
+released on, measured by the timeline panel because that panel is the only thing
+that knows where its lanes and their scroll offset are. The gesture lands in
+`overwrite` mode: the release named a moment, and that moment may be the middle
+of an existing clip, so the engine splits what it lands in. The default `insert`
+mode refuses an overlap outright, and a card rejected for landing where it was
+dropped is a control that contradicts the hand.
+
+A release that names no lane — on the ribbon above the lanes, or on the toolbar —
+carries no time and the clip is appended, because the timeline does not know
+where it went and a guess would be a position nobody pointed at. The same is true
+of a position that is not a time at all.
+
+Both rules are one function each in `apps/or_app/lib/project/timeline_drop.dart`,
+so the widget, the shell that runs the commands and the lanes that prove them
+cannot disagree about what a drop means.
+
 ## Rendering and composition
 
 - `or_render` decodes PNG assets to straight-alpha RGBA (16 MiB encoded,
@@ -228,8 +247,8 @@ materialised frames.
   in its inspector yet.
 - `publish` accepts vector scenes; a scene with image assets is still saved from
   the app, because publishing would have to copy those images into the library.
-- A dragged card appends at the track end; it does not place at the drop time or
-  the playhead.
+- A card dropped on the ribbon strips above the lanes still appends: the gesture
+  carries no lane, so there is no moment to place it at.
 - Motion presets (`kind: motion`) are validated and catalogued but cannot be
   applied to a node yet.
 - Image import accepts PNG only; no JPEG/WebP and no alpha trimming.

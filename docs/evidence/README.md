@@ -1,6 +1,6 @@
 # Evidence — routing
 
-Last reviewed: 2026-11-27
+Last reviewed: 2026-11-28
 
 Scope: dated receipts, measurements, verification claims and investigation history.
 Everything here is a record of what was observed at a revision, on a host, at a
@@ -13,6 +13,7 @@ time. It is not a work selector and not a contract — current requirements are 
 |---|---|---|
 | 2026-11-12 documentation corrective pass — the audit, the export-performance split, the ADR renumber, the nine new specs and the gate results | You need the reasoning and the numbers behind a 2026-11-12 documentation change | `docs/evidence/2026-11-12/documentation-corrective-pass.md` |
 | 2026-11-12 correctness fixes — the stale external-tools assertion, the unreachable caption format code, the streaming export's re-opened noise-gate tail, and the SIMD prefix defect they sit beside | You need the evidence behind a 2026-11-12 correctness change | `docs/evidence/2026-11-12/correctness-and-simd-fixes.md` |
+| 2026-11-28 a card that lands where it was dropped | the motion drop target passed the payload and discarded the release pixel, so a card released at 3 s appended at the content end; the measurement that only the panel can make, the `overwrite` landing that splits the clip it lands in, and the lane that passed with a mutant because the arithmetic existed twice | `docs/evidence/2026-11-28/a-card-that-lands-where-it-was-dropped.md` |
 | 2026-11-27 a refusal the row could not say | a stale composition row's render button dropped the engine's answer AND every exception, so a failed render looked exactly like a button nobody wired up; the answer line that now sits beside the state, the eleven composition and asset codes that reached a person as engine text, and the spec clause that read as permission for the silence | `docs/evidence/2026-11-27/a-refusal-the-row-could-not-say.md` |
 | 2026-11-27 a colour a file declares | a BT.709-tagged file decoded 12 counts away from the colour it declares because the decoder passed no colour to libswscale and swscale assumed BT.601 for every file; the matrix is now read per frame, keyed into the scaler cache, and named on the side of each conversion where it is read — with the two mutants that refused to go red, and why their comments changed | `docs/evidence/2026-11-27/a-colour-a-file-declares.md` |
 | 2026-11-27 a folder in one command | a moved folder was forty `media relink` commands; the report and the batch that answers it, and why a name that matches twice is refused rather than guessed | `docs/evidence/2026-11-27/a-folder-in-one-command.md` |

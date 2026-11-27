@@ -28,8 +28,19 @@ import '../production/editor_settings.dart';
 import '../motion/motion_library_models.dart';
 import '../motion/motion_library_panel.dart';
 import '../project/project_gateway.dart';
+import '../project/timeline_drop.dart';
 import 'viewer_transform_overlay.dart';
 import '../widgets/or_widgets.dart';
+
+/// What to do with a materialised motion clip: put it on the timeline.
+///
+/// `at` is the timeline time the drop landed on, null when the gesture ended
+/// somewhere the timeline could not measure — in which case the clip is appended
+/// rather than placed at a guess.
+typedef InsertMotionClip = Future<bool> Function(
+  String path, {
+  ProjectRationalTime? at,
+});
 
 class EditorShellPreviewScreen extends StatefulWidget {
   const EditorShellPreviewScreen({
@@ -218,7 +229,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
   /// gallery instead of only from inside the Motion tool.
   final String? initialMotionStarterId;
   final VoidCallback? onInitialMotionStarterConsumed;
-  final Future<bool> Function(String path)? onInsertMotionClip;
+  final InsertMotionClip? onInsertMotionClip;
   final Future<String?> Function()? pickMotionImage;
 
   /// Returns one `.ormotion.json` path, or null when the picker is cancelled.
@@ -921,6 +932,16 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   }
 
   /// Materialises a dragged library asset and inserts it on the timeline.
+  /// A dropped time as the type the timeline takes.
+  ///
+  /// Milliseconds, because that is the resolution a gesture has: a drag reports
+  /// whole pixels, and 64 px per second over a lane sub-pixel positions are
+  /// meaningless. The value is never compared against a stored boundary, so a
+  /// snapped time is not a rounding "fix" applied to one — the caller uses
+  /// `overwrite` for a landing that falls inside an existing clip.
+  ProjectRationalTime? _dropTime(double? seconds) =>
+      droppedTimelineStart(seconds);
+
   Future<void> _insertMotionAsset(MotionAssetDragData data) async {
     final directory = widget.motionOutputDirectory;
     if (directory == null || directory.isEmpty) {
@@ -945,7 +966,11 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       return;
     }
     final added =
-        await widget.onInsertMotionClip?.call(view.outputPath) ?? false;
+        await widget.onInsertMotionClip?.call(
+          view.outputPath,
+          at: _dropTime(data.dropSeconds),
+        ) ??
+        false;
     if (!mounted) return;
     if (added) {
       _motionLibrary.recordInsert(view, MotionInsertSource.asset);
@@ -2645,7 +2670,7 @@ class _EditorToolPanel extends StatelessWidget {
 
   /// The last motion clip the Motion panel put on the timeline.
   final MotionInsertLog? motionInsertLog;
-  final Future<bool> Function(String path)? onInsertMotionClip;
+  final InsertMotionClip? onInsertMotionClip;
   final Future<String?> Function()? pickMotionImage;
   final Future<String?> Function()? pickMotionScene;
   final ValueChanged<String> onNotice;
@@ -2854,7 +2879,7 @@ class _EditorToolPanel extends StatelessWidget {
       return MotionLibraryPanel(
         controller: motionLibrary,
         outputDirectory: motionOutputDirectory,
-        onInsertClip: onInsertMotionClip ?? (_) async => false,
+        onInsertClip: onInsertMotionClip ?? (_, {at}) async => false,
         onNotice: onNotice,
         onOpenCodeMotion: onOpenMotion ?? () {},
         pickImage: pickMotionImage,

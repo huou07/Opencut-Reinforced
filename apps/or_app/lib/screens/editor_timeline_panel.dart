@@ -454,7 +454,13 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     if (drop == null) return timeline;
     return DragTarget<MotionAssetDragData>(
       key: const ValueKey('timeline-motion-drop'),
-      onAcceptWithDetails: (details) => unawaited(drop(details.data)),
+      // The release pixel is turned into a timeline time HERE, where the lanes and
+      // their scroll offsets live, and carried on the payload. The handler that
+      // renders the clip is downstream of this panel and has no way to measure a
+      // gesture that has already ended.
+      onAcceptWithDetails: (details) => unawaited(
+        drop(_motionDropAt(details.data, details.offset) ?? details.data),
+      ),
       builder: (context, candidates, rejected) => Stack(
         children: [
           timeline,
@@ -1588,6 +1594,20 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
   /// Current zoom, so a zoom key steps from where the timeline already is.
   double get timelineZoom => _timelineZoom;
 
+  /// The timeline time a drag released at [globalPosition] names, in seconds.
+  ///
+  /// Exposed so a lane can ask the panel where a drop landed without driving a
+  /// platform drag: the arithmetic IS the feature, and a fake that reimplemented
+  /// it would agree with itself.
+  double? motionDropSecondsAt(Offset globalPosition) {
+    final track = _trackAt(globalPosition);
+    if (track == null) return null;
+    final renderObject = _laneKeys[track.trackId]?.currentContext
+        ?.findRenderObject();
+    if (renderObject is! RenderBox) return null;
+    return _laneTimeAt(renderObject, globalPosition, _pixelsPerSecond);
+  }
+
   /// How far the timeline is scrolled, in pixels.
   ///
   /// Read from the controller rather than kept beside it: a scroll offset the panel
@@ -2670,7 +2690,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     final localX = renderObject.globalToLocal(globalPosition).dx;
     if (!localX.isFinite) return;
     final milliseconds =
-        (localX.clamp(0.0, renderObject.size.width) / pixelsPerSecond * 1000)
+        (_laneTimeAt(renderObject, globalPosition, pixelsPerSecond)! * 1000)
             .round();
     final timelineStart = ProjectRationalTime.tryParse('$milliseconds/1000');
     final duration = _defaultTimelineDuration(media, track.kind);
@@ -2686,6 +2706,36 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
         'insert',
       ),
     );
+  }
+
+  /// The payload with the timeline time its release pixel names.
+  ///
+  /// Null when the gesture ended outside every lane, which the caller reads as
+  /// "the timeline does not know where this went" and appends instead of guessing.
+  /// A lane's own x already excludes the track-header gutter, so the time is the
+  /// local pixel divided by the same scale the ruler and the clips use.
+  MotionAssetDragData? _motionDropAt(
+    MotionAssetDragData data,
+    Offset globalPosition,
+  ) {
+    final seconds = motionDropSecondsAt(globalPosition);
+    if (seconds == null) return null;
+    return data.atSeconds(seconds);
+  }
+
+  /// The timeline time a global position names inside one lane.
+  ///
+  /// Shared with the media drop so the two gestures cannot disagree about which
+  /// pixel is which second.
+  double? _laneTimeAt(
+    RenderBox lane,
+    Offset globalPosition,
+    double pixelsPerSecond,
+  ) {
+    if (pixelsPerSecond <= 0) return null;
+    final localX = lane.globalToLocal(globalPosition).dx;
+    if (!localX.isFinite) return null;
+    return localX.clamp(0.0, lane.size.width) / pixelsPerSecond;
   }
 
   ProjectTimelineTrack? _trackAt(Offset globalPosition) {

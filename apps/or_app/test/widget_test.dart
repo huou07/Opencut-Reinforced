@@ -8909,6 +8909,68 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a dropped motion card lands where it was released', (
+    tester,
+  ) async {
+    // The gap this closes: the timeline's motion drop target called the handler
+    // with the card alone, so a card released at 3 s appended at the end of the
+    // timeline instead. The panel is the only place that can turn a release pixel
+    // into a time — it holds the lanes and their scroll offsets — so the number
+    // has to be measured here and carried onward.
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'drop-motion-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 0,
+        ),
+      ];
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: _FakeProjectPicker()..savePath = '/tmp/motion-drop.orproj',
+      sessionStore: MemorySessionStore(),
+    );
+    await _createProject(tester, 'Motion drop');
+    await tester.pumpAndSettle();
+
+    final panel = tester.state<EditorTimelinePanelState>(
+      find.byType(EditorTimelinePanel),
+    );
+    final lane = find.byKey(
+      const ValueKey('timeline-drop-target-drop-motion-track'),
+    );
+    await tester.ensureVisible(lane);
+    await tester.pumpAndSettle();
+    final rect = tester.getRect(lane);
+
+    // Two positions, so a lane that returned a constant would be caught: the
+    // second is twice as far along the lane and must measure twice the time.
+    final near = panel.motionDropSecondsAt(
+      Offset(rect.left + rect.width * 0.25, rect.center.dy),
+    );
+    final far = panel.motionDropSecondsAt(
+      Offset(rect.left + rect.width * 0.5, rect.center.dy),
+    );
+    expect(near, isNotNull, reason: 'a release inside a lane must measure');
+    expect(far, isNotNull);
+    expect(far! / near!, closeTo(2.0, 0.05));
+    expect(
+      near,
+      greaterThan(0),
+      reason: 'a release past the lane start is not zero seconds',
+    );
+
+    // And a release outside every lane is not a time at all: the caller appends
+    // rather than placing a clip at a moment nobody named.
+    expect(
+      panel.motionDropSecondsAt(const Offset(-200, -200)),
+      isNull,
+      reason: 'a release outside the timeline must not invent a position',
+    );
+  });
+
   testWidgets('a timeline takes a scroll it is told to restore', (
     tester,
   ) async {
@@ -14886,6 +14948,10 @@ class _FakeProjectGateway implements ProjectGateway {
   int insertTimelineClipCalls = 0;
   String? lastInsertTrackId;
   ProjectRationalTime? lastInsertTimelineStart;
+
+  /// The mode the command was sent with: null means the default `insert`, and
+  /// `overwrite` is what a drop that lands inside an existing clip asks for.
+  String? lastInsertMode;
   ProjectRationalTime? lastInsertSourceStart;
   ProjectRationalTime? lastInsertDuration;
   int insertTimelineTextClipCalls = 0;
@@ -16191,6 +16257,7 @@ class _FakeProjectGateway implements ProjectGateway {
   }) async {
     insertTimelineClipCalls++;
     lastInsertTrackId = trackId;
+    lastInsertMode = mode;
     lastInsertTimelineStart = timelineStart;
     lastInsertSourceStart = sourceStart;
     lastInsertDuration = duration;
