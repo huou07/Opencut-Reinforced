@@ -1,7 +1,7 @@
 # Specification — Visual settings, effects, colour and audio controls
 
 Status: READY
-Last reviewed: 2026-11-27
+Last reviewed: 2026-11-28
 
 Scope: per-clip visual parameters (transform, crop, opacity, animation), the
 closed effect and transition set, the colour assumptions shared by preview and
@@ -1213,6 +1213,21 @@ CLI without a second code path.
   more than the work, and the fan-out MUST be capped so an export that already
   rasterises one worker per core is not oversubscribed.
 
+- **AC51** A value that is a pure function of a CHANNEL CODE, or of a CELL OF THE
+  FRAME, MUST be computed once per frame or per cell and never once per pixel: the
+  shadow/highlight curve is a 256-entry table filled from the identical expression
+  (52.96 → 1.14 ms at 1920×1080, byte-identical), and the grain's cell value is a
+  hash evaluated where it is used rather than memoised in a map keyed by the cell
+  (59.20 → 21.12 ms at step 2, byte-identical). A lane MUST compare the shipped
+  pass against an ORACLE OVER ITS WHOLE INPUT DOMAIN — every one of the 256 codes,
+  or every cell of a frame — because two calls of the same pass at different band
+  counts run the same read and cannot see a read that is wrong; and a mixer whose
+  constants decide every grained frame MUST be pinned to values captured from the
+  shipped code rather than recomputed beside it. A per-pixel pass MAY then band
+  across rows, and its lane MUST drive the SHIPPED function at more than one band
+  count rather than reimplementing the walk, because a reimplemented walk agrees
+  with its own copy of the defect.
+
 - **AC50** A pooled compositor target MUST NOT be returned to the pool while the
   thread that checked it out is still recording into it: another thread compositing at
   the same moment checks it out and is overwritten, which is a blended frame silently
@@ -1593,6 +1608,7 @@ CLI without a second code path.
 | R3ai | `crates/or_render/tests/pointwise_fusion.rs` — seven lanes: a fused run byte-identical to one pass each, a blur splitting the run, a bypass honoured in both paths, alpha preserved, a neutral stack returning its input AND costed below 6× the empty cost, and a below-schema pixelate still refused. **Proven red** by the `!= 0` polarity on contrast/saturation and by removing both identity skips (`86 250.0 us against 3983.7 us for no stack`) | render |
 | R3ah | `crates/or_cli/tests/commands.rs::naming_one_field_of_a_track_leaves_the_others_where_they_were` sets a gain, a pan and a hidden-ness in three calls, writes `--bus` alone, and asserts all three survived. **Proven red** by restoring `unwrap_or(0)` for gain and pan (`a bus write must not move the fader`, `left: Null right: -6000`) | CLI |
 | AC50 | `crates/or_render/tests/blend_modes.rs::a_blended_frame_publishes_its_targets_only_after_the_submit` — twenty blended stacks through the real device, asserting `RenderDevice::premature_target_returns()` is zero. **Proven red**: returning the targets before the submit reports `a pooled target must not be published while its thread is still recording into it`. The racing alternative was written, measured (`1` failure in `8` runs on the broken build) and deleted as a lane that would be green on what it names | integration |
+| AC51 | `crates/or_render/src/lib.rs::tests::{the_shadow_highlight_table_is_the_curve_it_replaced, the_shadow_highlight_pass_reads_the_table_at_the_code_it_was_given, a_banded_shadow_highlight_pass_is_the_serial_pass, a_grain_cell_is_the_hash_it_has_always_been, a_banded_grain_writes_the_frame_the_serial_walk_wrote}` — the table against a written-out curve at eight settings over all 256 codes; the PASS given a frame holding every code value and asked for `table[code]` back at its own index; the shipped pass driven at 1, 2, 3, 5 and 8 bands plus the real band count; the grain mixer pinned to seven captured bit patterns; the shipped grain driven at the same five band counts. **Proven red**: the table's knee at 0.61 reports `lift 0 recover 2000 code 156 / left: 156 right: 155`; a table read at the wrong index reports `code 0 channel 0 must read its own table entry`; a grain band that forgets its first row reports `2 bands must draw the same frame`; a changed mixer constant reports `the grain at (3, 0) is the value every delivery was made with`. Two earlier versions of these lanes are recorded in the evidence page as passing on a mutant — one reimplemented the walk, the other compared the pass with itself | unit |
 | AC49 | `crates/or_render/src/lib.rs::a_banded_transition_is_the_serial_transition` — all six banded kinds (whip pan, radial wipe, glitch, morph, light leak, film burn) at 2 500 / 5 000 / 7 500 basis points on an 853×541 frame, compared against the same renderer forced to ONE band. **Proven red once per kind**: dropping the last row of each band in any one arm reports `whip_pan`/`wipe_radial`/`glitch`/`morph`/`light_leak`/`film_burn` at 2 500 basis points `drew a different frame banded than serial` | unit |
 | AC48 | `crates/or_render/src/lib.rs::a_hoisted_whip_pan_draws_the_frame_the_per_pixel_exp_drew` — compares the shipped renderer against `reference_whip_pan`, a written-out copy of the pre-hoist loop, at 1 000 / 5 000 / 9 000 basis points on a 37x11 gradient. **Proven red** three ways: the falloff halved (`/ 8.0`), the falloff stretched (`/ 2.5`), and a linear falloff (`1.0 - sample / 8.0`) — every one `at 1000 basis points the hoisted whip pan drew a different frame`. `a_whip_pans_weights_fall_off_and_sum_to_a_usable_divisor` pins the eight weights themselves (first above 0.99, strictly decreasing, the last still positive, a finite sum above one); the same falloff mutants SURVIVED it, which is why the byte-equality lane is the one that carries the claim | unit |
 | R3ag | `crates/or_render/tests/transition_preview.rs` (four lanes: a dissolve arrives from nothing to everything with 0 / 0.5 / 1.0 opacity, a wipe reveals strictly more at 25 / 50 / 75 %, the buffer is the size asked for, a progress past the end is refused), `crates/or_app_bridge/src/api/effect_library.rs::tests::{a_transition_preview_encodes_and_an_unknown_kind_reports_itself, the_preview_draws_the_progress_it_was_given}`, `apps/or_app/test/transition_preview_test.dart` (five lanes: every step asked for including 10 000, a paused preview is one frame, a kind change discards the old frames, a failed frame is a sentence, no kind explains itself), `apps/or_app/test/widget_test.dart::effect and transition presets fill the inspector before applying` (extended to assert `transition-in-preview` is mounted). **Proven red six times**: the progress argument ignored (`a wipe must reveal more as it goes: 2304 then 2304` and `a dissolve at no progress…`), the bridge parsing a hard-coded `wipe` (`an unknown kind must not be drawn as something else`), `_progressFor` dividing by `steps` instead of `steps - 1` (the last frame never reaches 10 000), `_start` ignoring `paused` (`a paused preview is one frame, not a slow one`), the frame cache kept across a kind change, and the inspector's preview deleted | unit, widget | The departure side gained its own preview in the same round: `apps/or_app/test/widget_test.dart::effect and transition presets fill the inspector before applying` now also asserts `transition-out-preview` exists (**proven red**: `Found 0 widgets with key [<'transition-out-preview'>]`), scrolled to the row's last control rather than to the preview itself — a scroll that cannot find its target throws `Bad state: No element`, which reports the helper instead of the missing widget.

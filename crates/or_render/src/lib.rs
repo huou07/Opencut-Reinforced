@@ -4889,7 +4889,13 @@ pub fn process_visual_rgba_fully_graded(
                 recover_basis_points,
             } => {
                 if lift_basis_points != 0 || recover_basis_points != 0 {
-                    shadow_highlight_pixels(&mut output, lift_basis_points, recover_basis_points);
+                    shadow_highlight_pixels(
+                        &mut output,
+                        width as usize,
+                        height as usize,
+                        lift_basis_points,
+                        recover_basis_points,
+                    );
                 }
             }
             // Local contrast, which is what "clarity" means and what no other control
@@ -6154,35 +6160,82 @@ fn clarity_band(pixels: &mut [u8], averages: &[u8], amount: f32) {
 /// compresses the whole top half so nothing clips at all; `recover = 0` leaves
 /// the image exactly as it was. A hard clamp would flatten a highlight into one
 /// colour, which is what this exists to avoid.
-fn shadow_highlight_pixels(pixels: &mut [u8], lift: u16, recover: u16) {
+/// A lane's way to force a pass to ONE band, so it can compare the banded answer
+/// with the serial answer of the SAME function.
+///
+/// Without this a lane has to reimplement the pass to get a serial answer, and a
+/// lane that reimplements the code it is checking agrees with its own copy of any
+/// defect — the mistake recorded in
+/// `docs/evidence/2026-11-28/a-card-that-lands-where-it-was-dropped.md`.
+fn band_override(bands: usize) -> usize {
+    #[cfg(test)]
+    {
+        let forced = SHADOW_BAND_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);
+        if forced != 0 {
+            return forced;
+        }
+    }
+    bands
+}
+
+#[cfg(test)]
+static SHADOW_BAND_OVERRIDE: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+fn shadow_highlight_pixels(
+    pixels: &mut [u8],
+    width: usize,
+    height: usize,
+    lift: u16,
+    recover: u16,
+) {
     // Alpha is not tone-mapped: a picture's transparency is not part of its
     // exposure, and lifting it would make a composited layer leak.
     let lift = f32::from(lift.min(10_000)) / 10_000.0;
     let recover = f32::from(recover.min(10_000)) / 10_000.0;
+    let table = shadow_highlight_table(lift, recover);
+    let bands = band_override(blur_band_count(width, height, true));
+    for_each_row_band(pixels, width, bands, |band| {
+        for pixel in band.as_chunks_mut::<4>().0 {
+            for channel in &mut pixel[..3] {
+                *channel = table[usize::from(*channel)];
+            }
+        }
+    });
+}
+
+/// The shadow/highlight curve, evaluated once per code value instead of per pixel.
+///
+/// The curve is a pure function of a channel code: 256 inputs, and a 1080p frame
+/// asks it 6.2 million times. Measured at 1920x1080 that was 52.96 ms for the
+/// per-pixel `powf` and 1.14 ms for a table it fills from the identical
+/// expression — a 46x difference whose output is byte-identical because the
+/// expression is the same one, evaluated 256 times instead of millions.
+fn shadow_highlight_table(lift: f32, recover: f32) -> [u8; 256] {
     let gamma = 1.0 - 0.5 * lift;
     // A soft knee starting at 0.6 of the range leaves the midtones alone and
     // confines the roll to the top, where a highlight actually lives. At
     // `recover = 0` the knee collapses to the identity below.
     let knee = 0.6_f32;
-    for pixel in pixels.as_chunks_mut::<4>().0 {
-        for channel in &mut pixel[..3] {
-            let mut value = f32::from(*channel) / 255.0;
-            if lift > 0.0 {
-                value = value.powf(gamma);
-            }
-            if recover > 0.0 && value > knee {
-                // The span from the knee to 1.0 is mapped onto a span that is
-                // `1 - recover * (1 - knee)` wide, and then shifted back to
-                // start at the knee. At recover = 1 the span becomes zero and
-                // everything above the knee lands on 1.0 — a roll-off, not a
-                // clamp, because the values below keep their ordering up to
-                // float rounding rather than merging.
-                let span = (1.0 - knee) * (1.0 - 0.9 * recover);
-                value = knee + (value - knee) * span / (1.0 - knee);
-            }
-            *channel = (value * 255.0).round().clamp(0.0, 255.0) as u8;
+    let mut table = [0_u8; 256];
+    for (code, slot) in table.iter_mut().enumerate() {
+        let mut value = code as f32 / 255.0;
+        if lift > 0.0 {
+            value = value.powf(gamma);
         }
+        if recover > 0.0 && value > knee {
+            // The span from the knee to 1.0 is mapped onto a span that is
+            // `1 - recover * (1 - knee)` wide, and then shifted back to
+            // start at the knee. At recover = 1 the span becomes zero and
+            // everything above the knee lands on 1.0 — a roll-off, not a
+            // clamp, because the values below keep their ordering up to
+            // float rounding rather than merging.
+            let span = (1.0 - knee) * (1.0 - 0.9 * recover);
+            value = knee + (value - knee) * span / (1.0 - knee);
+        }
+        *slot = (value * 255.0).round().clamp(0.0, 255.0) as u8;
     }
+    table
 }
 
 /// Pushes horizontal bands of the picture sideways, each band by its own amount.
@@ -6330,28 +6383,46 @@ fn grain_pixels(pixels: &mut [u8], width: usize, height: usize, amount: u16, siz
     let strength = f32::from(amount) / 10_000.0 * 64.0;
     // One value per grain cell, shared by the cell's pixels, so a coarse grain
     // looks like film rather than like per-pixel noise.
-    let mut cells = std::collections::HashMap::new();
-    for row in 0..height {
-        for column in 0..width {
-            let cell = (row / step, column / step);
-            let offset = *cells.entry(cell).or_insert_with(|| {
-                // A small integer hash of the cell, mapped to -1..1. The
-                // multiplication constants are the ones a 32-bit mixer uses; the
-                // point is that neighbouring cells decorrelate.
-                let mut value = (cell.0 as u32).wrapping_mul(0x9E37_79B9)
-                    ^ (cell.1 as u32).wrapping_mul(0x85EB_CA6B);
-                value ^= value >> 13;
-                value = value.wrapping_mul(0xC2B2_AE35);
-                value ^= value >> 16;
-                (value as f32 / u32::MAX as f32) * 2.0 - 1.0
+    //
+    // The value is a pure function of the cell, so it is COMPUTED rather than
+    // remembered. It used to be a `HashMap` keyed by the cell, looked up once per
+    // pixel: at 1920x1080 that was 59.20 ms at step 2 against 21.12 ms for the
+    // same hash evaluated where it is used, and the map was the whole difference.
+    // A memoised pure function over a million distinct keys is a hash table
+    // standing where an arithmetic expression belongs.
+    let bands = band_override(blur_band_count(width, height, true));
+    let rows_per_band = height.div_ceil(bands.max(1)).max(1);
+    std::thread::scope(|scope| {
+        for (band_index, band) in pixels.chunks_mut(rows_per_band * width * 4).enumerate() {
+            let first_row = band_index * rows_per_band;
+            scope.spawn(move || {
+                for (offset_row, line) in band.chunks_mut(width * 4).enumerate() {
+                    let row = first_row + offset_row;
+                    for (column, pixel) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                        let grain = cell_grain(row / step, column / step);
+                        for channel in &mut pixel[..3] {
+                            let value = f32::from(*channel) + grain * strength;
+                            *channel = value.round().clamp(0.0, 255.0) as u8;
+                        }
+                    }
+                }
             });
-            let at = (row * width + column) * 4;
-            for channel in 0..3 {
-                let value = f32::from(pixels[at + channel]) + offset * strength;
-                pixels[at + channel] = value.round().clamp(0.0, 255.0) as u8;
-            }
         }
-    }
+    });
+}
+
+/// The grain one cell contributes, in -1..1.
+///
+/// A small integer hash of the cell. The multiplication constants are the ones a
+/// 32-bit mixer uses; the point is that neighbouring cells decorrelate, so a
+/// coarse grain looks like film rather than like per-pixel noise.
+fn cell_grain(row: usize, column: usize) -> f32 {
+    let mut value =
+        (row as u32).wrapping_mul(0x9E37_79B9) ^ (column as u32).wrapping_mul(0x85EB_CA6B);
+    value ^= value >> 13;
+    value = value.wrapping_mul(0xC2B2_AE35);
+    value ^= value >> 16;
+    (value as f32 / u32::MAX as f32) * 2.0 - 1.0
 }
 
 /// Rounds a fractional coordinate to a pixel, or `None` when it leaves the frame.
@@ -6378,7 +6449,10 @@ fn allocate_rgba(length: usize) -> Result<Vec<u8>, RenderError> {
 /// the pixel it is looking at produces the same bytes as a serial walk whatever
 /// the band count — the property the blur passes rely on, applied to the
 /// per-pixel passes that wrap them.
-fn for_each_row_band(pixels: &mut [u8], width: usize, bands: usize, pass: fn(&mut [u8])) {
+fn for_each_row_band<F>(pixels: &mut [u8], width: usize, bands: usize, pass: F)
+where
+    F: Fn(&mut [u8]) + Sync + Send,
+{
     let stride = width * 4;
     if bands <= 1 || stride == 0 {
         pass(pixels);
@@ -6388,6 +6462,7 @@ fn for_each_row_band(pixels: &mut [u8], width: usize, bands: usize, pass: fn(&mu
     let rows_per_band = rows.div_ceil(bands).max(1);
     std::thread::scope(|scope| {
         for band in pixels.chunks_mut(rows_per_band * stride) {
+            let pass = &pass;
             scope.spawn(move || pass(band));
         }
     });
@@ -8331,6 +8406,202 @@ mod tests {
     /// walks a partial-alpha frame (the case where either pass does anything at
     /// all) through one band and through every band count the renderer can pick,
     /// and compares bytes.
+    /// The table the shadow/highlight pass reads is the curve it replaced.
+    ///
+    /// The pass used to evaluate `powf` once per channel per pixel; it now fills a
+    /// 256-entry table from the same expression and reads it. The two must agree on
+    /// EVERY code value, at every setting the effect accepts — a table is only
+    /// faster if it is also the same answer, and "nearly the same picture" is the
+    /// defect this pairing exists to make impossible.
+    #[test]
+    fn the_shadow_highlight_table_is_the_curve_it_replaced() {
+        fn direct(code: u8, lift: f32, recover: f32) -> u8 {
+            let gamma = 1.0 - 0.5 * lift;
+            let knee = 0.6_f32;
+            let mut value = f32::from(code) / 255.0;
+            if lift > 0.0 {
+                value = value.powf(gamma);
+            }
+            if recover > 0.0 && value > knee {
+                let span = (1.0 - knee) * (1.0 - 0.9 * recover);
+                value = knee + (value - knee) * span / (1.0 - knee);
+            }
+            (value * 255.0).round().clamp(0.0, 255.0) as u8
+        }
+        let settings = [
+            (0_u16, 0_u16),
+            (2_000, 0),
+            (0, 2_000),
+            (2_000, 2_000),
+            (10_000, 10_000),
+            (5_000, 9_000),
+            (10_000, 0),
+            (0, 10_000),
+        ];
+        for (lift, recover) in settings {
+            let table =
+                shadow_highlight_table(f32::from(lift) / 10_000.0, f32::from(recover) / 10_000.0);
+            for code in 0..=255_u8 {
+                assert_eq!(
+                    table[usize::from(code)],
+                    direct(
+                        code,
+                        f32::from(lift) / 10_000.0,
+                        f32::from(recover) / 10_000.0
+                    ),
+                    "lift {lift} recover {recover} code {code}"
+                );
+            }
+        }
+    }
+
+    /// A banded shadow/highlight pass draws the frame the serial pass drew.
+    ///
+    /// The lane drives the SHIPPED function at two band counts — one band, then many
+    /// — rather than reimplementing the pass to get a serial answer. A lane that
+    /// copies the loop agrees with its own copy of any defect: an earlier version of
+    /// this test passed while the shipped table read was mutated, which is the tell.
+    #[test]
+    fn a_banded_shadow_highlight_pass_is_the_serial_pass() {
+        let (width, height) = (257_usize, 61_usize);
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut source = vec![0_u8; width * height * 4];
+        for pixel in source.as_chunks_mut::<4>().0 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            pixel.copy_from_slice(&[
+                (state >> 33) as u8,
+                (state >> 41) as u8,
+                (state >> 49) as u8,
+                255,
+            ]);
+        }
+        let mut serial = source.clone();
+        SHADOW_BAND_OVERRIDE.store(1, std::sync::atomic::Ordering::Relaxed);
+        shadow_highlight_pixels(&mut serial, width, height, 4_000, 6_000);
+        for bands in [2_usize, 3, 5, 8] {
+            let mut actual = source.clone();
+            SHADOW_BAND_OVERRIDE.store(bands, std::sync::atomic::Ordering::Relaxed);
+            shadow_highlight_pixels(&mut actual, width, height, 4_000, 6_000);
+            assert_eq!(actual, serial, "{bands} bands must draw the same frame");
+        }
+        SHADOW_BAND_OVERRIDE.store(0, std::sync::atomic::Ordering::Relaxed);
+        // And the real band count — what a 257x61 frame gets — agrees too.
+        let mut real = source.clone();
+        shadow_highlight_pixels(&mut real, width, height, 4_000, 6_000);
+        assert_eq!(
+            real, serial,
+            "the shipped band count must draw the same frame"
+        );
+    }
+
+    /// The pass maps every code value through the table, at its own index.
+    ///
+    /// Comparing the pass with itself at two band counts proves the SPLIT and
+    /// nothing about the arithmetic: both counts run the same read, so a table read
+    /// at the wrong index agrees with itself. This lane gives the pass a frame
+    /// holding all 256 code values and asks for exactly `table[code]` back — an
+    /// oracle over the whole domain rather than a copy of the loop.
+    #[test]
+    fn the_shadow_highlight_pass_reads_the_table_at_the_code_it_was_given() {
+        let (width, height) = (256_usize, 1_usize);
+        let (lift, recover) = (4_000_u16, 6_000_u16);
+        let table =
+            shadow_highlight_table(f32::from(lift) / 10_000.0, f32::from(recover) / 10_000.0);
+        let mut pixels = vec![0_u8; width * height * 4];
+        for (code, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            pixel.copy_from_slice(&[code as u8, code as u8, code as u8, 255]);
+        }
+        shadow_highlight_pixels(&mut pixels, width, height, lift, recover);
+        for (code, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+            for (channel, actual) in pixel[..3].iter().enumerate() {
+                assert_eq!(
+                    *actual, table[code],
+                    "code {code} channel {channel} must read its own table entry"
+                );
+            }
+            assert_eq!(pixel[3], 255, "alpha is not tone-mapped");
+        }
+    }
+
+    /// A grain cell's value is the hash it has always been, and it is a pure
+    /// function of the cell.
+    ///
+    /// The pass used to memoise it in a `HashMap` keyed by the cell; the map was
+    /// 59.20 ms against 21.12 ms for the same arithmetic evaluated in place, and a
+    /// memoised pure function over a million distinct keys is a hash table standing
+    /// where an expression belongs. This lane pins the arithmetic itself, because a
+    /// change to a mixer constant is a change to every grained frame ever produced
+    /// and the picture would still look like grain.
+    #[test]
+    fn a_grain_cell_is_the_hash_it_has_always_been() {
+        // Values captured from the shipped mixer. Spelled out rather than recomputed
+        // here: a lane that recomputed the mixer from the same constants would pass
+        // whatever those constants became, which is exactly what a mixer change would
+        // break — every grained frame ever produced.
+        for (row, column, bits) in [
+            (0_usize, 0_usize, 0xBF80_0000_u32),
+            (0, 1, 0xBEBA_C75E),
+            (3, 0, 0x3EC4_5B78),
+            (3, 1, 0x3E00_6380),
+            (3, 7, 0x3EF3_AB18),
+            (7, 9, 0x3DAA_61D0),
+            (1_000, 999, 0xBF63_0789),
+        ] {
+            assert_eq!(
+                cell_grain(row, column).to_bits(),
+                bits,
+                "the grain at ({row}, {column}) is the value every delivery was made with"
+            );
+        }
+        // Neighbouring cells decorrelate: a coarse grain must not be a gradient.
+        let row: Vec<f32> = (0..8).map(|column| cell_grain(3, column)).collect();
+        assert!(
+            row.windows(2).all(|pair| (pair[0] - pair[1]).abs() > 0.01),
+            "neighbouring cells must decorrelate: {row:?}"
+        );
+        // The same cell is the same value however it is reached.
+        assert_eq!(cell_grain(7, 9), cell_grain(7, 9));
+    }
+
+    /// A banded grain writes the frame the serial walk wrote.
+    ///
+    /// The grain is a function of (row, column) and nothing else, so a band sees the
+    /// same value the serial walk saw for the same pixel only because the band knows
+    /// its FIRST ROW. A band that counted from zero would leave a visible seam every
+    /// `rows_per_band` rows while every value stayed in range — the picture would not
+    /// look broken, it would look wrong in a way nobody could point at.
+    ///
+    /// The lane drives the SHIPPED function at one band and then at many, for the same
+    /// reason the shadow lane does: a reimplemented walk agrees with its own copy.
+    #[test]
+    fn a_banded_grain_writes_the_frame_the_serial_walk_wrote() {
+        let (width, height) = (67_usize, 41_usize);
+        let (amount, size) = (3_000_u16, 2_u8);
+        let mut source = vec![0_u8; width * height * 4];
+        for (index, pixel) in source.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let v = (index % 251) as u8;
+            pixel.copy_from_slice(&[v, v.wrapping_mul(3), v.wrapping_add(77), 255]);
+        }
+        let mut serial = source.clone();
+        SHADOW_BAND_OVERRIDE.store(1, std::sync::atomic::Ordering::Relaxed);
+        grain_pixels(&mut serial, width, height, amount, size);
+        for bands in [2_usize, 3, 5, 8] {
+            let mut actual = source.clone();
+            SHADOW_BAND_OVERRIDE.store(bands, std::sync::atomic::Ordering::Relaxed);
+            grain_pixels(&mut actual, width, height, amount, size);
+            assert_eq!(actual, serial, "{bands} bands must draw the same frame");
+        }
+        SHADOW_BAND_OVERRIDE.store(0, std::sync::atomic::Ordering::Relaxed);
+        let mut real = source.clone();
+        grain_pixels(&mut real, width, height, amount, size);
+        assert_eq!(
+            real, serial,
+            "the shipped band count must draw the same frame"
+        );
+    }
+
     #[test]
     fn a_banded_premultiply_pair_is_the_same_picture_as_a_serial_one() {
         let (width, height) = (257_usize, 61_usize);

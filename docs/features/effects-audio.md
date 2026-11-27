@@ -1,6 +1,6 @@
 # Feature — Visual Settings, Effects, Colour and Audio Controls
 
-Last reviewed: 2026-11-27
+Last reviewed: 2026-11-28
 
 Scope: per-clip visual and audio parameters, the closed effect/transition set, and
 the colour assumptions behind preview and export.
@@ -291,6 +291,30 @@ The narrower-looking lane is the one that lies: "the weights strictly decrease" 
 satisfied by a linear falloff, by a halved exponential and by a stretched one, and all
 three render a visibly different picture. A property that many wrong values share
 cannot carry a claim about which value ships.
+
+### A curve is a table, and a hash is not a map
+
+Two effects on the same frame spent their time in the wrong place for the same
+reason: both recomputed, once per pixel, something that does not vary per pixel.
+
+Shadows/highlights runs a gamma and a soft knee over each channel code. It asked
+the curve 6.2 million times for a frame that only has 256 possible answers —
+52.96 ms at 1920×1080, of which 51.8 was `powf` arithmetic that a 256-entry table
+does once. The grain hashed the cell a pixel sits in, and remembered the answer in
+a `HashMap` keyed by the cell: at step 2 that was 59.20 ms against 21.12 for the
+same hash evaluated where it was needed. A memoised pure function over a million
+distinct keys is a hash table standing where an arithmetic expression belongs.
+
+Both passes now band across rows too, like the blur and the scope walk beside
+them. The lanes compare them against an **oracle over the whole domain** rather
+than against another call of the same pass: the shadow lane gives the pass a frame
+holding all 256 code values and asks for each one's own table entry back, and the
+grain lane pins seven bit patterns captured from the shipped mixer. Two calls at
+different band counts cannot see a read that is wrong, because both calls run the
+same read — which is how the first version of these lanes passed on a mutant.
+
+Measured at 1920×1080, medians of nine: grain 62.82 → 4.80 ms, shadows/highlights
+52.24 → 1.42 ms, the frame itself untouched.
 
 ### A blur divides without dividing
 
