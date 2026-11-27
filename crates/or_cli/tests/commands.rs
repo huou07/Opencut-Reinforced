@@ -128,6 +128,87 @@ fn help_and_invalid_input_have_expected_exit_behavior() {
     assert!(!String::from_utf8_lossy(&invalid_option.stderr).contains("panicked"));
 }
 
+/// Every verb the timeline help documents is dispatchable, and is named again
+/// when an action is unknown.
+///
+/// The comment on `TIMELINE_ACTIONS` says "`--help` and the unknown-action error
+/// both name the same list so a caller never sees a partial surface". That was
+/// not true: the constant held 44 verbs while the help block and the dispatch
+/// both held 48, so an agent that learned the surface from a typo's error message
+/// never discovered `plan` — the verb the agent guides tell it to use for render
+/// plans — nor the three animation and loudness verbs. The two lists are compared
+/// HERE, through the shipped binary, in both directions: a documented verb must
+/// dispatch, and the refusal must name every documented verb.
+#[test]
+fn the_timeline_help_and_its_refusal_name_the_same_surface() {
+    let help = run(&["timeline", "--help"]);
+    assert!(help.status.success(), "timeline --help must answer");
+    let documented = documented_timeline_verbs(&String::from_utf8_lossy(&help.stdout));
+    assert!(
+        documented.len() > 40,
+        "the help block must document the timeline surface, parsed {}",
+        documented.len()
+    );
+
+    for verb in &documented {
+        let scoped = spawn(&["timeline", verb, "--help"]);
+        assert!(
+            scoped.status.success(),
+            "or timeline {verb} is documented but not dispatchable: {}",
+            String::from_utf8_lossy(&scoped.stderr)
+        );
+    }
+
+    let refusal = spawn(&["timeline", "nonsense-action"]);
+    assert!(!refusal.status.success());
+    // Both streams: a usage error prints its sentence to stderr today, and a lane
+    // that read one of them would go green again the day that moved.
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&refusal.stdout),
+        String::from_utf8_lossy(&refusal.stderr)
+    );
+    let missing: Vec<&String> = documented
+        .iter()
+        .filter(|verb| !text.contains(&format!(" {verb}")) && !text.contains(&format!(": {verb},")))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "a refusal must name the whole surface; it omits {missing:?}\n{text}"
+    );
+}
+
+/// The verbs a `or timeline --help` block documents, in the order it prints them.
+///
+/// Read from the output rather than from the source: the point of the lane above
+/// is that the SHIPPED text and the SHIPPED refusal agree, and a lane that read
+/// the same constant twice would agree with itself.
+fn documented_timeline_verbs(help: &str) -> Vec<String> {
+    let mut verbs = Vec::new();
+    for line in help.lines() {
+        let line = line.trim_start();
+        let Some(rest) = line.strip_prefix("or timeline ") else {
+            continue;
+        };
+        // A line documents either one verb or an alternation: `tracks|markers`,
+        // `insert-text|insert-caption`. The arguments after the last verb start
+        // with a space and a flag, so the segment before the first space is the
+        // whole verb group.
+        let group = rest.split(' ').next().unwrap_or_default();
+        for verb in group.split('|') {
+            if !verb.is_empty()
+                && verb
+                    .chars()
+                    .all(|character| character.is_ascii_lowercase() || character == '-')
+            {
+                verbs.push(verb.to_owned());
+            }
+        }
+    }
+    verbs.dedup();
+    verbs
+}
+
 /// A nested verb answers `--help` with its own usage line.
 ///
 /// The mission asks for help on every nested verb, and this was missing: a verb

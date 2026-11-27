@@ -1,7 +1,7 @@
 # Specification — Installed agent workspace
 
 Status: READY
-Last reviewed: 2026-11-12
+Last reviewed: 2026-11-27
 
 Scope: the workspace the assistant opens by default — its index, guides, skills and
 tools, how the app installs and versions it, how it binds to the open project, and
@@ -67,7 +67,14 @@ could corrupt a project file.
   the auth token.
 - **R11** Every project edit has a validated CLI verb. Microphone recording, cloud
   narration and the speech-model picker stay app-only because they are capture or
-  provider surfaces, not project edits.
+  provider surfaces, not project edits. A verb MUST also be DISCOVERABLE from the
+  two places an agent learns the surface without documentation: the `--help` block
+  for its noun, and the refusal an unknown action prints. Those two MUST name the
+  same set — the refusal is what an agent reaches by guessing, so a verb omitted
+  from it is a verb that agent never discovers, however well it works. `or timeline
+  plan` was in the help and in the dispatch and missing from the refusal list,
+  which is why an agent that typed `or timeline plans` learned a surface without
+  the one verb the render-plan guides tell it to use.
 - **R12** The tools are model-free except transcription: narration uses the system
   voice and music is synthesised, so quality is bounded by those local providers.
 - **R13** A project-folder or chosen-folder workspace has no `project.json`
@@ -144,6 +151,12 @@ could corrupt a project file.
   a plan-only run.
 - **AC10** No rendered production content or container metadata ships in the
   bundle.
+- **AC11** For every noun with an action list, the documented verbs and the verbs
+  named in a refusal are the same set, checked in BOTH directions through the
+  shipped binary: every documented verb MUST dispatch (and answer its own scoped
+  `--help`), and a refusal MUST name every documented verb. The check MUST read the
+  help OUTPUT rather than restating a constant in source, because a lane that read
+  the same constant twice would agree with itself.
 
 ## Test mapping
 
@@ -156,6 +169,7 @@ could corrupt a project file.
 | AC8 | `tooling/or-agent-workspace/test/bundle.test.mjs::every skill declares a kebab-case name equal to its directory` | node |
 | AC9 | `tooling/or-agent-workspace/test/bundle.test.mjs::the scaffold writes a scene the V1 envelope accepts`; `tools.test.mjs` music/voiceover cases | node |
 | AC10 | `tooling/or-agent-workspace/test/bundle.test.mjs::{no rendered production content ships in the bundle, no hidden container metadata leaks into the bundle}` | node |
+| AC11 | `crates/or_cli/tests/commands.rs::the_timeline_help_and_its_refusal_name_the_same_surface` — parses `or timeline --help`, asserts each documented verb answers its own scoped help, and asserts the refusal names every one. **Proven red both ways**: with the constant missing four verbs it reports `a refusal must name the whole surface; it omits ["loudness-target", "plan", "add-keyframe", "clear-animation"]`; with a help line renamed to a verb that does not dispatch it reports the same shape with `["render-plan"]` | cli |
 
 Recorded test gaps: no test drives the install into a real application-support
 folder on Linux or Windows; the packaged-bundle CLI resolution (`Contents/MacOS/or`)

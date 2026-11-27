@@ -4903,8 +4903,17 @@ fn format_caption_time(milliseconds: u64) -> String {
     format!("{minutes:02}:{seconds:02}.{millis:03}")
 }
 
-/// Every timeline verb this build accepts. `--help` and the unknown-action
-/// error both name the same list so a caller never sees a partial surface.
+/// Every timeline verb this build accepts, in the order `--help` presents them.
+///
+/// The help block lives in `main.rs` and cannot read this constant, so the two are
+/// kept equal by a lane rather than by construction:
+/// `crates/or_cli/tests/commands.rs::the_timeline_help_and_its_refusal_name_the_same_surface`
+/// parses the help OUTPUT, requires every documented verb to dispatch, and
+/// requires this list (which is what an unknown action prints) to name every one.
+/// That lane exists because the comment here used to claim the two lists already
+/// agreed while four verbs — `plan`, `add-keyframe`, `clear-animation` and
+/// `loudness-target` — were in the help and the dispatch and missing from this
+/// list, so an agent that learned the surface by guessing never saw them.
 const TIMELINE_ACTIONS: &[&str] = &[
     "tracks",
     "link",
@@ -4915,6 +4924,7 @@ const TIMELINE_ACTIONS: &[&str] = &[
     "clear-frame-rate",
     "set-shutter",
     "set-canvas",
+    "loudness-target",
     "set-master",
     "snap",
     "add-marker",
@@ -4924,6 +4934,7 @@ const TIMELINE_ACTIONS: &[&str] = &[
     "add-track",
     "set-track-state",
     "buses",
+    "plan",
     "add-bus",
     "set-bus",
     "remove-bus",
@@ -4938,6 +4949,8 @@ const TIMELINE_ACTIONS: &[&str] = &[
     "set-clip-audio",
     "enhance-audio",
     "set-clip-playback",
+    "add-keyframe",
+    "clear-animation",
     "move-clip",
     "move-clips",
     "trim-clip",

@@ -1,6 +1,6 @@
 # Feature — Agent Workspace
 
-Last reviewed: 2026-11-05
+Last reviewed: 2026-11-27
 
 Scope: the workspace the assistant opens by default, its `AGENTS.md` index,
 guides, skills and tools, and how the app installs and binds it to the open
@@ -36,6 +36,25 @@ asks for that. A style pack holds the reusable method (timing, palette, camera,
 beat shape, cue rules, voice settings) without any story content; the machinery
 templates hold the scripts. `.agents/skills` is the harness's project skill root;
 the app does not copy skills into a user-global directory.
+
+## Every verb the help names is a verb the refusal names
+
+An agent learns the CLI surface without documentation, from two places: the
+`--help` block for a noun, and the sentence an unknown action prints. Those two
+now name the same set.
+
+They did not. `or timeline --help` documented 48 verbs and all 48 dispatched, while
+the refusal listed 44: `add-keyframe`, `clear-animation`, `loudness-target` and
+`plan` were missing. Guessing a verb is exactly how an agent finds the surface, so
+`or timeline plans` taught it a surface that did not include `plan` — the verb the
+render-plan guides tell it to use.
+
+The list is now compared through the shipped binary, in both directions:
+`crates/or_cli/tests/commands.rs::the_timeline_help_and_its_refusal_name_the_same_surface`
+parses the help output, asserts each documented verb answers its own scoped help,
+and asserts the refusal names every one. It reads the output rather than a
+constant, because a lane that compared the constant with itself would agree with
+itself.
 
 ## Installation
 
