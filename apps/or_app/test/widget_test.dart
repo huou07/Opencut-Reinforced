@@ -2546,14 +2546,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('broll.mkv'), findsOneWidget);
     expect(find.text('interview.mp4'), findsNothing);
-    expect(find.text('1 of 2 items'), findsOneWidget);
+    // One MATCH, not "1 of 2 items": the search is answered by the engine over the
+    // whole library, so the number beside it is the answer rather than the size of
+    // the library it was cut from.
+    expect(find.text('1 match'), findsOneWidget);
+    expect(
+      gateway.mediaListQueries.last,
+      'broll',
+      reason: 'the filter must reach the engine, not only the loaded page',
+    );
 
     await tester.enterText(
       find.byKey(const ValueKey('media-search')),
       'nothing here',
     );
     await tester.pumpAndSettle();
+    // The engine answered for the WHOLE library, so this sentence is true now: it
+    // is the count of matches, not a claim about rows the panel never loaded.
     expect(find.text('No media matches "nothing here".'), findsOneWidget);
+    expect(gateway.mediaListQueries.last, 'nothing here');
     expect(
       find.byKey(const ValueKey('media-search-clear')),
       findsOneWidget,
@@ -2562,6 +2573,12 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('media-search-clear')));
     await tester.pumpAndSettle();
+    expect(
+      gateway.mediaListQueries.last,
+      '',
+      reason:
+          'clearing the field must ask the engine for the unfiltered library',
+    );
     expect(find.text('2 items'), findsOneWidget);
     expect(
       find.text('No media matches "nothing here".'),
@@ -13190,6 +13207,55 @@ void main() {
   /// changed, and neither belongs to a clip — so a window that reported "the same
   /// settings" from an empty clip list would be telling a person two deliveries
   /// agree when one of them is a smeared render of the other.
+  /// The filter reached the ENGINE, so a page is a page of matches and the library
+  /// is searchable at any size. Before this the panel filtered the fifty rows it had
+  /// loaded and reported an empty result as a fact about a library it never read.
+  ///
+  /// The lane measures the request as well as the picture: a panel that filtered
+  /// perfectly in memory and never asked would draw the same list for a small
+  /// fixture, and the defect only appears once the library is longer than one page.
+  testWidgets(
+    'a search reaches the engine and finds a row beyond the loaded page',
+    (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+      // 120 rows is more than one loaded page (50), so the match the lane asks for is
+      // one the panel could not have seen by filtering what it had.
+      final gateway = _FakeProjectGateway()
+        ..initialMedia = [
+          for (var index = 0; index < 120; index++)
+            _mediaFixture(
+              'row-$index',
+              index == 117
+                  ? '/library/late-holiday.mp4'
+                  : '/library/clip-$index.mp4',
+            ),
+        ];
+      final picker = _FakeProjectPicker()
+        ..savePath = '/tmp/engine-search.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Engine search');
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('media-search')),
+        'holiday',
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        gateway.mediaListQueries.last,
+        'holiday',
+        reason: 'the field must ask the engine, not only the rows in hand',
+      );
+      expect(
+        find.text('late-holiday.mp4'),
+        findsOneWidget,
+        reason: 'a match on page three is a match',
+      );
+      expect(find.text('1 match'), findsOneWidget);
+    },
+  );
+
   testWidgets('a receipt that only moved its exposure says so', (tester) async {
     _setViewport(tester, const Size(1280, 800));
     final gateway = _FakeProjectGateway()
@@ -14865,6 +14931,9 @@ class _FakeProjectGateway implements ProjectGateway {
   int waveformRequests = 0;
   int mediaPreviewReads = 0;
   final List<int> mediaListOffsets = [];
+
+  /// Every search the panel asked the engine for.
+  final List<String> mediaListQueries = <String>[];
   final List<int> timelineClipOffsets = [];
   final List<int> timelineMarkerOffsets = [];
   int importMediaCalls = 0;
@@ -15278,27 +15347,49 @@ class _FakeProjectGateway implements ProjectGateway {
     ProjectSessionHandle handle, {
     required int offset,
     required int limit,
+    String? query,
   }) async {
     mediaListCalls++;
     final gate = mediaPageGate;
     if (gate != null) await gate.future;
     mediaListOffsets.add(offset);
+    // Recorded for EVERY page, with an absent filter as the empty string: a lane has
+    // to be able to tell "never asked" from "asked for everything", and clearing the
+    // field is the second.
+    mediaListQueries.add(query ?? '');
     final failure = mediaPageError;
     if (failure != null) {
       throw ProjectGatewayException('MEDIA_PAGE_FAILED', failure);
     }
     final session = _session(handle);
-    final start = offset.clamp(0, session.media.length).toInt();
-    final end = (start + limit).clamp(start, session.media.length).toInt();
+    // The fake filters like the engine does — over the WHOLE library before the
+    // page is cut — because a fake that filtered only the page would let a panel
+    // that still filters locally pass a lane written to catch exactly that.
+    final matched = query == null || query.trim().isEmpty
+        ? session.media
+        : session.media
+              .where(
+                (item) => item.sourceUri
+                    .split('/')
+                    .last
+                    .toLowerCase()
+                    .contains(query.trim().toLowerCase()),
+              )
+              .toList(growable: false);
+    final start = offset.clamp(0, matched.length).toInt();
+    final end = (start + limit).clamp(start, matched.length).toInt();
     return ProjectMediaPage(
       projectId: session.view.projectId,
       projectInstanceId: session.view.projectInstanceId,
       projectRevision: session.view.revision,
-      items: List.unmodifiable(session.media.sublist(start, end)),
-      totalCount: session.media.length,
+      items: List.unmodifiable(matched.sublist(start, end)),
+      totalCount: matched.length,
       offset: start,
       limit: limit,
-      nextOffset: end < session.media.length ? end : null,
+      // Against the MATCHES, not the whole library: a filtered page that claimed a
+      // next page because the library was long would offer "Load more" for rows the
+      // search excluded — the same mistake as answering a search from one page.
+      nextOffset: end < matched.length ? end : null,
     );
   }
 

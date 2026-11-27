@@ -309,6 +309,32 @@ pub fn source_file_name(source: &MediaSourceRef) -> Option<std::ffi::OsString> {
         .and_then(|path| path.file_name().map(|name| name.to_owned()))
 }
 
+/// Whether a source's file name contains `needle`, case-insensitively.
+///
+/// The library's search is served here for the same reason the availability rule is:
+/// the window filters the rows it has loaded and the CLI filters a page it asked for,
+/// and two ways of deciding "does this item match" is how a search finds a file in
+/// one surface and not the other. Matching is on the FILE NAME, because that is what
+/// `source_file_name` can answer for every kind of source and what a person reads on
+/// the row; a content URI has no name and therefore matches nothing but the empty
+/// query, which is the honest answer rather than a silent miss.
+///
+/// Case folding is ASCII-only on purpose: it is the same rule `str::to_lowercase`
+/// applies to the ASCII names this matches, it cannot allocate per character, and a
+/// Turkish dotless i would otherwise make a search behave differently on one host.
+#[must_use]
+pub fn source_matches_query(source: &MediaSourceRef, needle: &str) -> bool {
+    let needle = needle.trim();
+    if needle.is_empty() {
+        return true;
+    }
+    let Some(name) = source_file_name(source) else {
+        return false;
+    };
+    let name = name.to_string_lossy().to_ascii_lowercase();
+    name.contains(&needle.to_ascii_lowercase())
+}
+
 /// Chooses the candidate a missing source should be relinked to.
 ///
 /// Matching is by file NAME only, deliberately: a folder that moved keeps its

@@ -1761,6 +1761,7 @@ class _AppShellState extends State<AppShell> {
                   ? _importMediaFolder
                   : null,
               onLoadMoreMedia: _loadMoreMedia,
+              onSearchMedia: _searchMedia,
               onRefreshMedia: _refreshMediaLibrary,
               onRemoveMedia: _removeMedia,
               onRelinkMedia: _relinkMedia,
@@ -7281,6 +7282,48 @@ class _AppShellState extends State<AppShell> {
       if (mounted && identical(session, _activeSession)) {
         setState(() => _mediaLoadingMore = false);
       }
+    }
+  }
+
+  /// Searches the WHOLE library, from the engine, for what the field holds.
+  ///
+  /// The panel keeps filtering the rows it has so the list narrows as a person types,
+  /// but that filter cannot say whether anything else matches: it never sees the
+  /// pages it did not load. This asks the only surface that can, and the page that
+  /// comes back carries a `totalCount` that is a count of MATCHES.
+  ///
+  /// Every keystroke starts a search, and a later answer never overtakes an earlier
+  /// one: `_mediaRefreshGeneration` is the same guard a refresh uses, so a slow answer
+  /// to "hol" cannot replace the page for "holiday".
+  Future<void> _searchMedia(String query) async {
+    final session = _activeSession;
+    final project = _activeProject;
+    if (session == null || project == null) return;
+    final generation = ++_mediaRefreshGeneration;
+    try {
+      final page = await widget.projectGateway.listMediaPage(
+        session,
+        offset: 0,
+        limit: _mediaPageSize,
+        query: query.trim().isEmpty ? null : query.trim(),
+      );
+      if (!mounted ||
+          !identical(session, _activeSession) ||
+          generation != _mediaRefreshGeneration) {
+        return;
+      }
+      setState(() {
+        _mediaPage = page;
+        _mediaLoadError = null;
+      });
+      _queueMediaPreviews(session, page.items);
+    } on ProjectGatewayException catch (error) {
+      if (!mounted ||
+          !identical(session, _activeSession) ||
+          generation != _mediaRefreshGeneration) {
+        return;
+      }
+      setState(() => _mediaLoadError = error.message);
     }
   }
 

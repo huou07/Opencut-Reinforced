@@ -4072,10 +4072,18 @@ abstract interface class ProjectGateway {
     ProjectSessionHandle session,
     ProjectReadModel current,
   );
+
+  /// A page of the library, narrowed to names containing [query] when given.
+  ///
+  /// The filter runs in the engine over the WHOLE library. It cannot run in the
+  /// panel: the panel holds the pages it has loaded, so "is there anything else that
+  /// matches" is a question it has no rows to answer — which is why an empty search
+  /// used to read as a fact about a library nobody had read.
   Future<ProjectMediaPage> listMediaPage(
     ProjectSessionHandle session, {
     required int offset,
     required int limit,
+    String? query,
   });
 
   /// The credits the open project owes, resolved from the catalogue it names.

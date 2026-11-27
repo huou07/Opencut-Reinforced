@@ -308,9 +308,16 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   /// knows the path rather than from a UI guess at the file location.
   Future<List<ProjectLutView>> listLuts();
 
+  /// A page of the library, narrowed to names containing `query` when given.
+  ///
+  /// The filter runs in the core, over the WHOLE library. It cannot run here: the
+  /// window holds fifty loaded rows and the question "is there anything else that
+  /// matches" is unanswerable from them, which is why the panel used to report an
+  /// empty search as a fact about a library it had never read.
   Future<ProjectMediaPageView> listMediaPage({
     required BigInt offset,
     required BigInt limit,
+    String? query,
   });
 
   Future<ProjectTimelineClipPageView> listTimelineClips({

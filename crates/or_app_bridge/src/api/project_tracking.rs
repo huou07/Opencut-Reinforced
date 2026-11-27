@@ -680,7 +680,7 @@ mod tracking_tests {
             "the media must import: {}",
             imported.message
         );
-        let page = handle.list_media_page(0, 10).expect("the media page");
+        let page = handle.list_media_page(0, 10, None).expect("the media page");
         let media_id = page.items[0].media_id.clone();
 
         let added = handle.add_timeline_track(

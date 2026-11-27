@@ -79,7 +79,18 @@ transcode, install a build, or file a bug.
 - **R15** Opening a project MUST NOT probe media; an offline source MUST be shown
   as offline and MUST not be treated as corrupt.
 - **R16** Search filters the library without touching project state; a search with
-  no matches names the result and offers a way to clear it.
+  no matches names the result and offers a way to clear it. The filter MUST run in
+  the CORE, over every item, and a page MUST be a page of MATCHES: the surfaces hold
+  one page each, so a match on page three is invisible to both of them and no care in
+  either could find it. `total_count` on a filtered page MUST count matches, and every
+  other caller of the same query MUST keep the unfiltered answer — the field is
+  written only when there is a search, so a request that never asked for one is
+  byte-identical to the request this build sent before searching existed. Matching
+  MUST be case-insensitive on the FILE NAME, which is the only part every kind of
+  source can answer for; a source with no name (a content URI) matches nothing rather
+  than silently missing every search. An empty search is the whole library, and
+  clearing the field MUST ask the core again rather than leaving the last answer on
+  screen.
 - **R17** Generated previews (thumbnails, waveforms) are bounded background jobs in
   disposable cache storage with a persistent LRU index; they MUST be regenerable
   and MUST NOT be part of the project. A failed preview keeps a retry control.
@@ -212,7 +223,11 @@ transcode, install a build, or file a bug.
   searched when more pages exist, and MUST NOT print the sentence that claims the
   whole library. Proven through the real panel with two hundred and twelve items
   and fifty loaded: the sentence names `of 212 items loaded so far` and the
-  whole-library wording is absent.
+  whole-library wording is absent. Once the search is served by the core the count
+  is a count of MATCHES, so the filtered line reads `1 match` rather than `1 of 2
+  items` and the empty sentence may speak for the library — both halves are proven
+  by `R16`'s lanes, which search a library longer than one page and find a row the
+  panel could not have loaded.
 
 - **AC10** Folder import refuses more than 64 files and non-regular entries before
   mutating state.
@@ -232,6 +247,7 @@ transcode, install a build, or file a bug.
 | AC8 | `crates/or_core/src/application/tests/media.rs`; `apps/or_app/test/library_screen_test.dart` | unit + widget |
 | AC9 | `crates/or_core/tests/project_storage.rs` (open validates URIs without probing) | integration |
 | AC11 | `apps/or_app/test/widget_test.dart::a search that finds nothing names the part it searched` — the real panel with 212 items and 50 loaded. **Proven red** by disabling the bounded sentence: `Found 0 widgets with text containing of 212 items loaded so` | widget |
+| R16 | `crates/or_core/src/application/tests/media.rs::media_list_searches_the_whole_library_before_cutting_a_page` (both holidays across two one-row pages, case folding, a name fragment, no match, absent filter, empty filter, project unchanged); `crates/or_cli/tests/commands.rs::a_media_search_finds_a_source_beyond_the_first_page` (page two is the other match, the empty search does not read as an empty library); `apps/or_app/test/widget_test.dart::a search reaches the engine and finds a row beyond the loaded page` (120 rows, the match on page three). **Proven red** by: the core ignoring the filter (`both holidays match / left: 3 right: 2`), the core filtering the id instead of the name (`left: 0 right: 2`), the CLI dropping `--query` from its accepted flags (`unknown option: --query`), the CLI parsing the flag and omitting it from the request (`left: Number(3) right: 2`), the empty-search sentence folded into the empty library (`an empty search must not read as an empty library: No media items (0 total).`), the shell never asking (`the field must ask the engine, not only the rows in hand`, `Expected: 'holiday' / Actual: ''`), and the field never notifying (`Expected: 'holiday' / Actual: ''`) | core, CLI, widget |
 | AC1 end to end | `scripts/ui_scenarios/existing-project-import.json` | journey |
 
 ## Non-goals and rejected alternatives

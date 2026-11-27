@@ -4481,6 +4481,7 @@ mod desktop {
                 key.project_instance_id,
                 offset,
                 PAGE_SIZE,
+                None,
             ))?;
             ensure_key(&result, key)?;
             let page = result.media_page.ok_or_else(|| {

@@ -1072,18 +1072,28 @@ impl QueryEnvelope {
         }
     }
 
+    /// A page of the library, optionally narrowed to names containing `query`.
+    ///
+    /// `query` is written only when there is one, so a request with no search stays
+    /// byte-identical to the one this build sent before searching existed — a
+    /// difference nobody would notice until a stored request stopped matching.
     pub fn media_list(
         project_id: ProjectId,
         project_instance_id: ProjectInstanceId,
         offset: usize,
         limit: usize,
+        query: Option<&str>,
     ) -> Self {
+        let mut arguments = serde_json::json!({ "offset": offset, "limit": limit });
+        if let Some(query) = query {
+            arguments["query"] = serde_json::Value::String(query.to_owned());
+        }
         Self {
             query_id: MEDIA_LIST_ID.to_owned(),
             schema_version: OPERATION_SCHEMA_VERSION,
             project_id,
             project_instance_id,
-            arguments: serde_json::json!({ "offset": offset, "limit": limit }),
+            arguments,
         }
     }
 

@@ -4618,19 +4618,22 @@ fn run_media_probe(args: &[OsString], json: bool) -> Result<String, CliError> {
 fn run_media_list(args: &[OsString], json: bool) -> Result<String, CliError> {
     let options = Options::parse(
         args,
-        &["--project", "--attach", "--offset", "--limit"],
+        &["--project", "--attach", "--query", "--offset", "--limit"],
         &[],
         json,
     )?;
     let (path, attached) = media_project_path(&options, json)?;
     let offset = optional_usize(&options, "--offset", 0, json)?;
     let limit = optional_usize(&options, "--limit", or_core::MAX_MEDIA_PAGE_SIZE, json)?;
+    let query = options
+        .value("--query")
+        .map(|value| value.to_string_lossy().into_owned());
     let result = if attached {
-        attached_media_list(&path, offset, limit, json)?
+        attached_media_list(&path, offset, limit, query.as_deref(), json)?
     } else {
-        headless_media_list(&path, offset, limit, json)?
+        headless_media_list(&path, offset, limit, query.as_deref(), json)?
     };
-    render_media_list(&result, json)
+    render_media_list(&result, query.as_deref(), json)
 }
 
 fn run_media_add(args: &[OsString], json: bool) -> Result<String, CliError> {
@@ -10551,6 +10554,7 @@ fn headless_media_list(
     path: &Path,
     offset: usize,
     limit: usize,
+    query: Option<&str>,
     json: bool,
 ) -> Result<QueryResult, CliError> {
     let mut session =
@@ -10560,6 +10564,7 @@ fn headless_media_list(
         session.session().project_instance_id(),
         offset,
         limit,
+        query,
         json,
     )?;
     expect_query(
@@ -10572,6 +10577,7 @@ fn attached_media_list(
     path: &Path,
     offset: usize,
     limit: usize,
+    query: Option<&str>,
     json: bool,
 ) -> Result<QueryResult, CliError> {
     let client = attached_client(path, json)?;
@@ -10583,6 +10589,7 @@ fn attached_media_list(
         description.project_instance_id,
         offset,
         limit,
+        query,
         json,
     )?;
     expect_remote_query(
@@ -10790,6 +10797,7 @@ fn media_list_request(
     project_instance_id: or_core::ProjectInstanceId,
     offset: usize,
     limit: usize,
+    query: Option<&str>,
     json: bool,
 ) -> Result<QueryEnvelope, CliError> {
     let schema_version = query_catalog()
@@ -10802,11 +10810,18 @@ fn media_list_request(
         schema_version,
         project_id,
         project_instance_id,
-        arguments: json!({"offset": offset, "limit": limit}),
+        arguments: match query {
+            Some(query) => json!({"offset": offset, "limit": limit, "query": query}),
+            None => json!({"offset": offset, "limit": limit}),
+        },
     })
 }
 
-fn render_media_list(result: &QueryResult, json: bool) -> Result<String, CliError> {
+fn render_media_list(
+    result: &QueryResult,
+    query: Option<&str>,
+    json: bool,
+) -> Result<String, CliError> {
     let page = result
         .media_page
         .as_ref()
@@ -10818,7 +10833,18 @@ fn render_media_list(result: &QueryResult, json: bool) -> Result<String, CliErro
     }
 
     let mut lines = if page.items.is_empty() {
-        vec![format!("No media items ({} total).", page.total_count)]
+        // A filtered listing that found nothing must not read as an empty library:
+        // the core searched every item, so the sentence can say so, and "no media
+        // items" is a claim about the project rather than about the search.
+        match query {
+            // `total_count` here is a count of MATCHES, so it carries no
+            // information about the library and the sentence must not imply it
+            // does. What makes the claim honest is that the core read every item.
+            Some(query) => vec![format!(
+                "No media matches \"{query}\"; every item in the project was searched."
+            )],
+            None => vec![format!("No media items ({} total).", page.total_count)],
+        }
     } else {
         let first = page.offset.saturating_add(1);
         let last = page.offset.saturating_add(page.items.len());

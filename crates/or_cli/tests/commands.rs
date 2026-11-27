@@ -693,6 +693,138 @@ fn a_bounded_candidate_search_does_not_claim_the_file_is_absent() {
 /// printed the same item as an ordinary line with its format and duration intact —
 /// which reads as a file that will play. Both now ask the core one question
 /// (`MediaSourceRef::is_available`) instead of the bridge keeping its own copy.
+/// The listing's own filter reached the core, so it searches the WHOLE library.
+///
+/// The app used to filter the fifty rows it had loaded and print "No media matches"
+/// about a library it had never read; the CLI printed one page and was silent about
+/// the rest. Asking the core means a page is a page of matches and the count on the
+/// line is a count of matches.
+#[test]
+fn a_media_search_finds_a_source_beyond_the_first_page() {
+    let directory = AuditScratch::new("media-search");
+    let project = directory.0.join("media-search.orproj");
+    let project_text = project.to_str().expect("utf-8 path");
+    run(&[
+        "project",
+        "create",
+        "--file",
+        project_text,
+        "--name",
+        "Search",
+    ]);
+
+    // Three sources: two share a fragment, and the one the lane looks for is the LAST
+    // so a page of one cannot find it by accident.
+    let sources: Vec<std::path::PathBuf> =
+        ["holiday-clip.mp3", "theme-song.mp3", "holiday-extra.mp3"]
+            .iter()
+            .map(|name| {
+                // A real fixture, because a hand-written header is refused by the import
+                // matrix before the listing under test is ever reached.
+                let path = directory.0.join(name);
+                std::fs::copy(
+                    concat!(
+                        env!("CARGO_MANIFEST_DIR"),
+                        "/../or_media/tests/fixtures/cc0_music_excerpt.mp3"
+                    ),
+                    &path,
+                )
+                .expect("the source");
+                path
+            })
+            .collect();
+    for source in &sources {
+        run(&[
+            "media",
+            "add",
+            "--project",
+            project_text,
+            "--source",
+            source.to_str().expect("utf-8 path"),
+            "--json",
+        ]);
+    }
+
+    let found = json(&[
+        "media",
+        "list",
+        "--project",
+        project_text,
+        "--query",
+        "holiday",
+        "--limit",
+        "1",
+        "--json",
+    ]);
+    assert_eq!(found["media_page"]["total_count"], 2);
+    assert_eq!(found["media_page"]["items"].as_array().unwrap().len(), 1);
+    assert!(
+        found["media_page"]["next_offset"].is_number(),
+        "a second match must offer the next page: {found}"
+    );
+
+    let second = json(&[
+        "media",
+        "list",
+        "--project",
+        project_text,
+        "--query",
+        "holiday",
+        "--offset",
+        "1",
+        "--limit",
+        "1",
+        "--json",
+    ]);
+    assert_eq!(second["media_page"]["total_count"], 2);
+    assert_ne!(
+        second["media_page"]["items"][0]["id"], found["media_page"]["items"][0]["id"],
+        "page two of a search is the other match"
+    );
+
+    let none = json(&[
+        "media",
+        "list",
+        "--project",
+        project_text,
+        "--query",
+        "nothing-here",
+        "--json",
+    ]);
+    assert_eq!(none["media_page"]["total_count"], 0);
+    // And on the plain-text line an empty search must not read as an empty library:
+    // the core read every item, which is the fact that makes "no match" honest.
+    let empty = run(&[
+        "media",
+        "list",
+        "--project",
+        project_text,
+        "--query",
+        "nothing-here",
+    ]);
+    let empty = String::from_utf8_lossy(&empty.stdout);
+    assert!(
+        empty.contains("every item in the project was searched"),
+        "an empty search must not read as an empty library: {empty}"
+    );
+    assert!(
+        !empty.contains("No media items"),
+        "the library has three items: {empty}"
+    );
+
+    // And the plain-text line reports the match count rather than one page's worth.
+    let output = run(&[
+        "media",
+        "list",
+        "--project",
+        project_text,
+        "--query",
+        "holiday",
+    ]);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("of 2"), "the line must count matches: {text}");
+}
+
 #[test]
 fn a_media_line_says_when_its_source_is_gone() {
     let directory = AuditScratch::new("missing-source");

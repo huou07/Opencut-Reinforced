@@ -124,6 +124,33 @@ duplicate request over a page that was just appended.
 - `apps/or_app/lib/screens/editor_media_preview.dart` — one item's preview states
 - `apps/or_app/lib/` — import, relink and artifact loading flows
 
+## The search runs where the library is
+
+The panel and the CLI each hold one page. So a filter in either of them can only
+answer for the rows it has: with two hundred items and fifty loaded, a match on page
+three is invisible to both, and no care in the panel could find it — it never receives
+the rows it did not ask for. That is why the sentence `No media matches "…"` used to be
+a claim about a library nobody had read.
+
+The filter now runs in the core, before the page is cut, so a page is a page of
+MATCHES and `total_count` is a count of matches. `or media list --query TEXT` exposes
+it, `list_media_page` on the bridge carries it, and the panel's field sends every
+keystroke — a search a person has to press Enter for is not the same control as a
+filter that answers as they type. Matching is on the file name, case-insensitively,
+because that is the only part every kind of source can answer for; a content URI has
+no name and therefore matches nothing rather than silently missing every search.
+
+Two consequences worth stating plainly. The filtered line reads `1 match` rather than
+`1 of 2 items`, because the number beside it is the answer and not the size of the
+library it was cut from. And clearing the field asks again: setting a controller's
+text programmatically does not fire `onChanged`, so a clear that only emptied the field
+left the previous search's page on screen.
+
+With no search the request is byte-identical to the one this build sent before the
+field existed — the core writes `query` only when there is one, so every other caller
+(import indexing, relink, the preview's media scan) keeps the whole-library answer it
+always had.
+
 ## A filter over part of a library says which part
 
 The library loads fifty items at a time, and the search field filters the rows it

@@ -400,6 +400,7 @@ impl ProjectHostHandle {
                 described.summary.project_instance_id,
                 offset,
                 or_core::MAX_MEDIA_PAGE_SIZE,
+                None,
             );
             let Ok(result) = self.query(request) else {
                 break;
@@ -528,6 +529,7 @@ impl ProjectHostHandle {
                 described.summary.project_instance_id,
                 offset,
                 or_core::MAX_MEDIA_PAGE_SIZE,
+                None,
             );
             let Ok(result) = self.query(request) else {
                 break;

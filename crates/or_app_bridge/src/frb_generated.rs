@@ -1884,6 +1884,7 @@ fn wire__crate__api__project__ProjectHostHandle_list_media_page_impl(
             >>::sse_decode(&mut deserializer);
             let api_offset = <u64>::sse_decode(&mut deserializer);
             let api_limit = <u64>::sse_decode(&mut deserializer);
+            let api_query = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::views::ProjectBridgeError>((move || {
@@ -1905,6 +1906,7 @@ fn wire__crate__api__project__ProjectHostHandle_list_media_page_impl(
                         &*api_that_guard,
                         api_offset,
                         api_limit,
+                        api_query,
                     )?;
                     std::result::Result::Ok(output_ok)
                 })(

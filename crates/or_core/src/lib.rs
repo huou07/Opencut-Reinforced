@@ -123,6 +123,7 @@ pub use media::{
     MAX_MEDIA_STREAMS, MediaId, MediaItem, MediaMetadata, MediaMetadataValidationError,
     MediaSourceRef, MediaSourceUri, MediaSourceUriError, MediaStreamMetadata, MissingSourceMatch,
     OtherStreamMetadata, VideoStreamMetadata, match_missing_source, source_file_name,
+    source_matches_query,
 };
 pub use media_artifacts::{
     MediaArtifactErrorCode, MediaArtifactEvent, MediaArtifactEventState,

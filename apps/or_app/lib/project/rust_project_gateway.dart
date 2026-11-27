@@ -357,11 +357,14 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session, {
     required int offset,
     required int limit,
+    String? query,
   }) async {
     try {
-      final page = await _host(
-        session,
-      ).listMediaPage(offset: BigInt.from(offset), limit: BigInt.from(limit));
+      final page = await _host(session).listMediaPage(
+        offset: BigInt.from(offset),
+        limit: BigInt.from(limit),
+        query: query,
+      );
       return ProjectMediaPage(
         projectId: page.projectId,
         projectInstanceId: page.projectInstanceId,

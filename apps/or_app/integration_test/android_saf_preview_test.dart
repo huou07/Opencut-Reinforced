@@ -386,10 +386,16 @@ class _ObservedGateway extends RustProjectGateway {
     ProjectSessionHandle session, {
     required int offset,
     required int limit,
+    String? query,
   }) async {
     if (traceImportRefresh) debugPrint('ANDROID_SAF_REFRESH_START media-page');
     try {
-      return await super.listMediaPage(session, offset: offset, limit: limit);
+      return await super.listMediaPage(
+        session,
+        offset: offset,
+        limit: limit,
+        query: query,
+      );
     } finally {
       if (traceImportRefresh) {
         debugPrint('ANDROID_SAF_REFRESH_COMPLETE media-page');

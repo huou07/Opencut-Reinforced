@@ -233,11 +233,26 @@ impl ProjectSession {
             return Err(OperationError::new(OperationErrorCode::InvalidArguments));
         }
 
-        let items = self.project.media_items();
-        let total_count = items.len();
+        // The filter is applied BEFORE the page is cut, so a page is a page of
+        // matches rather than a page of rows that happens to contain some. This is
+        // the whole point of serving it here: the window used to filter the fifty
+        // rows it had loaded and report an empty result as if it had searched the
+        // library, and no amount of care in the panel could fix that, because the
+        // panel never sees the rows it did not load.
+        let needle = arguments.query.as_deref().unwrap_or_default();
+        let matched: Vec<&crate::MediaItem> = self
+            .project
+            .media_items()
+            .iter()
+            .filter(|item| crate::source_matches_query(item.source(), needle))
+            .collect();
+        let total_count = matched.len();
         let start = offset.min(total_count);
         let end = offset.saturating_add(limit).min(total_count);
-        let page_items = items[start..end].to_vec();
+        let page_items = matched[start..end]
+            .iter()
+            .map(|item| (*item).clone())
+            .collect();
         Ok(MediaListPage {
             items: page_items,
             total_count,
@@ -264,6 +279,16 @@ impl ProjectSession {
 struct MediaListArguments {
     offset: u64,
     limit: u64,
+    /// The name fragment to search for, if the caller asked for a search.
+    ///
+    /// Optional and absent rather than an empty string when there is no search, so a
+    /// stored request that predates the field reads as "no filter" — which is what it
+    /// meant. `#[serde(default)]` is what keeps the schema version at 1: a field that
+    /// an older writer never sent and a newer reader can do without is an addition,
+    /// not a break, and bumping the number would refuse requests that are still
+    /// perfectly answerable.
+    #[serde(default)]
+    query: Option<String>,
 }
 
 #[derive(Deserialize)]

@@ -59,6 +59,7 @@ class EditorMediaLibraryPanel extends StatelessWidget {
     this.onClose,
     this.showTitle = true,
     this.searchController,
+    this.onSearch,
   });
 
   final ProjectMediaPage? page;
@@ -99,6 +100,15 @@ class EditorMediaLibraryPanel extends StatelessWidget {
   /// a controller so a keystroke re-filters without rebuilding the editor.
   final TextEditingController? searchController;
 
+  /// Asks the engine to search the WHOLE library for this text.
+  ///
+  /// Without it the field can only filter the pages this panel has loaded, which is
+  /// why an empty result used to read as a fact about a library nobody had read:
+  /// the panel never sees the rows it did not load, so no amount of care here could
+  /// answer "is there anything else". With it, the page that comes back IS the
+  /// answer, and its `totalCount` is a count of matches rather than of rows seen.
+  final ValueChanged<String>? onSearch;
+
   @override
   Widget build(BuildContext context) {
     final controller = searchController;
@@ -110,9 +120,17 @@ class EditorMediaLibraryPanel extends StatelessWidget {
         builder: (context, live, _) => _panel(context, '', liveUpdates: live),
       );
     }
-    void clearSearch() => controller
-      ..text = ''
-      ..selection = const TextSelection.collapsed(offset: 0);
+    // Setting `text` programmatically does NOT fire `onChanged`, so clearing has to
+    // tell the engine itself: without this the field went empty, the local filter
+    // showed every loaded row, and the engine's page stayed the one answer it gave
+    // for the search that was just erased.
+    void clearSearch() {
+      controller
+        ..text = ''
+        ..selection = const TextSelection.collapsed(offset: 0);
+      onSearch?.call('');
+    }
+
     if (updates == null) {
       return ValueListenableBuilder<TextEditingValue>(
         valueListenable: controller,
@@ -239,6 +257,12 @@ class EditorMediaLibraryPanel extends StatelessWidget {
               child: TextField(
                 key: const ValueKey('media-search'),
                 controller: searchController,
+                // The engine searches the whole library; the local filter below is
+                // what keeps the field responsive while that answer is in flight, so
+                // the two are not alternatives. `onSearch` carries every keystroke
+                // because a search a person has to press Enter for is not the same
+                // control as a filter that answers as they type.
+                onChanged: onSearch,
                 textInputAction: TextInputAction.search,
                 style: const TextStyle(
                   color: OrColors.text,
@@ -288,13 +312,19 @@ class EditorMediaLibraryPanel extends StatelessWidget {
                 0,
               ),
               child: Text(
-                // "12 of 50 items" would read as "the library has 50" while
-                // only the loaded page is counted; say so when a page remains.
+                // A search is answered by the ENGINE over the whole library, so the
+                // page in hand is a page of matches and its `totalCount` counts
+                // matches. That is why the filtered line says "match" rather than
+                // "of N items": the number beside it is the answer, not the size of
+                // the library. An unfiltered page is still a slice of everything, so
+                // it keeps saying how much of it is on screen.
                 switch ((filtering, page?.nextOffset != null)) {
                   (true, true) =>
-                    '${items.length} of ${library.length} '
+                    '${items.length} of ${page?.totalCount ?? items.length} '
                         'matches · more available',
-                  (true, false) => '${items.length} of ${library.length} items',
+                  (true, false) =>
+                    '${page?.totalCount ?? items.length} '
+                        '${(page?.totalCount ?? items.length) == 1 ? 'match' : 'matches'}',
                   (false, true) =>
                     '${library.length} '
                         '${library.length == 1 ? 'item' : 'items'} · more available',

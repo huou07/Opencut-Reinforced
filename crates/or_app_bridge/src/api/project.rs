@@ -938,10 +938,17 @@ impl ProjectHostHandle {
         self.project_view().map_err(host_error)
     }
 
+    /// A page of the library, narrowed to names containing `query` when given.
+    ///
+    /// The filter runs in the core, over the WHOLE library. It cannot run here: the
+    /// window holds fifty loaded rows and the question "is there anything else that
+    /// matches" is unanswerable from them, which is why the panel used to report an
+    /// empty search as a fact about a library it had never read.
     pub fn list_media_page(
         &self,
         offset: u64,
         limit: u64,
+        query: Option<String>,
     ) -> Result<ProjectMediaPageView, ProjectBridgeError> {
         let summary = self.host.describe().map_err(host_error)?;
         let offset = usize::try_from(offset).map_err(|_| invalid_arguments())?;
@@ -951,6 +958,7 @@ impl ProjectHostHandle {
             summary.summary.project_instance_id,
             offset,
             limit,
+            query.as_deref(),
         );
         let result = match self
             .host
@@ -1039,6 +1047,7 @@ impl ProjectHostHandle {
                 described.summary.project_instance_id,
                 offset,
                 or_core::MAX_MEDIA_PAGE_SIZE,
+                None,
             );
             let Ok(result) = self.query(request) else {
                 break;
@@ -1201,6 +1210,7 @@ impl ProjectHostHandle {
                 described.summary.project_instance_id,
                 offset,
                 or_core::MAX_MEDIA_PAGE_SIZE,
+                None,
             );
             let Ok(result) = self.query(request) else {
                 break;
@@ -1238,6 +1248,7 @@ impl ProjectHostHandle {
                 described.summary.project_instance_id,
                 offset,
                 or_core::MAX_MEDIA_PAGE_SIZE,
+                None,
             );
             let Ok(result) = self.query(request) else {
                 break;

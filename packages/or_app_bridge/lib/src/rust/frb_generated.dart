@@ -356,6 +356,7 @@ abstract class RustLibApi extends BaseApi {
     required ProjectHostHandle that,
     required BigInt offset,
     required BigInt limit,
+    String? query,
   });
 
   Future<ProjectTimelineClipPageView>
@@ -2993,6 +2994,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required ProjectHostHandle that,
     required BigInt offset,
     required BigInt limit,
+    String? query,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -3004,6 +3006,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_u_64(offset, serializer);
           sse_encode_u_64(limit, serializer);
+          sse_encode_opt_String(query, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -3016,7 +3019,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_project_bridge_error,
         ),
         constMeta: kCrateApiProjectProjectHostHandleListMediaPageConstMeta,
-        argValues: [that, offset, limit],
+        argValues: [that, offset, limit, query],
         apiImpl: this,
       ),
     );
@@ -3025,7 +3028,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiProjectProjectHostHandleListMediaPageConstMeta =>
       const TaskConstMeta(
         debugName: "ProjectHostHandle_list_media_page",
-        argNames: ["that", "offset", "limit"],
+        argNames: ["that", "offset", "limit", "query"],
       );
 
   @override
@@ -20460,13 +20463,21 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
   Future<List<ProjectLutView>> listLuts() =>
       RustLib.instance.api.crateApiProjectProjectHostHandleListLuts(that: this);
 
+  /// A page of the library, narrowed to names containing `query` when given.
+  ///
+  /// The filter runs in the core, over the WHOLE library. It cannot run here: the
+  /// window holds fifty loaded rows and the question "is there anything else that
+  /// matches" is unanswerable from them, which is why the panel used to report an
+  /// empty search as a fact about a library it had never read.
   Future<ProjectMediaPageView> listMediaPage({
     required BigInt offset,
     required BigInt limit,
+    String? query,
   }) => RustLib.instance.api.crateApiProjectProjectHostHandleListMediaPage(
     that: this,
     offset: offset,
     limit: limit,
+    query: query,
   );
 
   Future<ProjectTimelineClipPageView> listTimelineClips({

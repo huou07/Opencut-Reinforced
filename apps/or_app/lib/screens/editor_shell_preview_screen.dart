@@ -62,6 +62,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onImportMedia,
     this.onImportMediaFolder,
     this.onLoadMoreMedia,
+    this.onSearchMedia,
     this.onRefreshMedia,
     this.onRemoveMedia,
     this.onRelinkMedia,
@@ -173,6 +174,12 @@ class EditorShellPreviewScreen extends StatefulWidget {
   final VoidCallback? onImportMedia;
   final VoidCallback? onImportMediaFolder;
   final VoidCallback? onLoadMoreMedia;
+
+  /// Asks the engine to search the whole library for this text.
+  ///
+  /// The panel receives it as `onSearch`; the editor passes it straight through so
+  /// the field has one owner and the search one implementation.
+  final ValueChanged<String>? onSearchMedia;
   final VoidCallback? onRefreshMedia;
   final ValueChanged<ProjectMediaItem>? onRemoveMedia;
   final ValueChanged<ProjectMediaItem>? onRelinkMedia;
@@ -1705,6 +1712,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                       ? null
                       : widget.onImportMediaFolder,
                   onLoadMoreMedia: widget.onLoadMoreMedia,
+                  onSearchMedia: widget.onSearchMedia,
                   onRefreshMedia: widget.onRefreshMedia,
                   onRetryMediaPreview: widget.onRetryMediaPreview,
                   onRemoveMedia: widget.busy ? null : widget.onRemoveMedia,
@@ -2181,6 +2189,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                     ? null
                     : widget.onImportMediaFolder,
                 onLoadMoreMedia: widget.onLoadMoreMedia,
+                onSearchMedia: widget.onSearchMedia,
                 onRefreshMedia: widget.onRefreshMedia,
                 onRetryMediaPreview: widget.onRetryMediaPreview,
                 onRemoveMedia: widget.busy ? null : widget.onRemoveMedia,
@@ -2490,6 +2499,7 @@ class _EditorToolPanel extends StatelessWidget {
     required this.onImportMedia,
     required this.onImportMediaFolder,
     required this.onLoadMoreMedia,
+    this.onSearchMedia,
     required this.onRefreshMedia,
     required this.onRemoveMedia,
     required this.onRelinkMedia,
@@ -2598,6 +2608,7 @@ class _EditorToolPanel extends StatelessWidget {
   final VoidCallback? onImportMedia;
   final VoidCallback? onImportMediaFolder;
   final VoidCallback? onLoadMoreMedia;
+  final ValueChanged<String>? onSearchMedia;
   final VoidCallback? onRefreshMedia;
   final ValueChanged<ProjectMediaItem>? onRemoveMedia;
   final ValueChanged<ProjectMediaItem>? onRelinkMedia;
@@ -2679,6 +2690,7 @@ class _EditorToolPanel extends StatelessWidget {
       return EditorMediaLibraryPanel(
         showTitle: false,
         searchController: mediaSearchController,
+        onSearch: onSearchMedia,
         page: page,
         previews: mediaPreviews,
         previewUpdates: mediaPreviewUpdates,

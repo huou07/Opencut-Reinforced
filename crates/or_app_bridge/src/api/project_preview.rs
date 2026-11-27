@@ -729,7 +729,10 @@ mod clip_transition_preview_tests {
             "the media must import: {}",
             imported.message
         );
-        let media_id = handle.list_media_page(0, 10).expect("the media page").items[0]
+        let media_id = handle
+            .list_media_page(0, 10, None)
+            .expect("the media page")
+            .items[0]
             .media_id
             .clone();
         let added = handle.add_timeline_track(
