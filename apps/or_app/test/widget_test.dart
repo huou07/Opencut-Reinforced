@@ -7893,6 +7893,25 @@ void main() {
       findsOneWidget,
       reason: 'choosing a join must show the join',
     );
+    // And the departure side has one too. The arrival preview shipped a round
+    // before the departure one did, so the two rows had the same three controls
+    // and only one of them answered "what does this look like".
+    //
+    // Scrolled to the row's LAST control rather than to the preview itself: a
+    // scroll that cannot find its target throws `Bad state: No element`, which
+    // reports the scroll helper rather than the missing widget this lane is
+    // about.
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('inspector-transition-transition_out_easing')),
+      200,
+      scrollable: inspectorScrollable,
+      maxScrolls: 80,
+    );
+    expect(
+      find.byKey(const ValueKey('transition-out-preview')),
+      findsOneWidget,
+      reason: 'choosing how a clip leaves must show how it leaves',
+    );
 
     await tester.tap(find.byKey(const ValueKey('inspector-visual-apply')));
     await tester.pumpAndSettle();

@@ -271,7 +271,14 @@ would send a person looking for a broken animation.
 **An eye beside each saved preset.** Tapping a preset chip loads its kind, length
 and curve into the form — that is a choice. The eye beside it draws the preset's
 join without writing anything, so two saved cuts can be compared before either is
-chosen. The preview is keyed by the preset's SLUG, not its kind: two presets can
+chosen.
+
+**A preview on both ends.** A clip has two joins, and only the arrival had a
+picture. The departure row had the same three controls — kind, duration, pace — and
+a list of names where the picture belonged, which teaches a person that leaving
+cannot be seen. Both ends now draw their own join, over the same footage and
+through the same pass, as two separate widgets keyed by their end: one shared
+preview would redraw whichever was chosen last. The preview is keyed by the preset's SLUG, not its kind: two presets can
 share a kind and differ only in length and curve, and a cache keyed by kind would
 show the first one's frames under the second one's name.
 

@@ -2878,14 +2878,19 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// Read from the field rather than from a second copy of the state: the
   /// dropdown writes `_fields['transition_in_kind']`, and a preview that kept its
   /// own value would show one join while the form held another.
-  String get _transitionInWireName {
-    final code = int.tryParse(_fields['transition_in_kind']?.text ?? '') ?? 0;
+  String _transitionWireName(String field) {
+    final code = int.tryParse(_fields[field]?.text ?? '') ?? 0;
     final kind = code >= 0 && code < ProjectTimelineTransition.values.length
         ? ProjectTimelineTransition.values[code]
         : ProjectTimelineTransition.none;
     if (kind == ProjectTimelineTransition.none) return '';
     return transitionWireName(kind) ?? '';
   }
+
+  String get _transitionInWireName => _transitionWireName('transition_in_kind');
+
+  String get _transitionOutWireName =>
+      _transitionWireName('transition_out_kind');
 
   /// One frame of the chosen join, drawn by the renderer's own transition pass.
   ///
@@ -5128,6 +5133,18 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                       _transitionOutEasing = easing;
                       _updateTransitionOut = true;
                     }),
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  // The same preview the arrival side has, for the same reason:
+                  // a person choosing how a clip LEAVES is asking what it looks
+                  // like, and a row of names cannot answer that. The two rows are
+                  // separate widgets because they show two different joins of the
+                  // same clip, and one shared preview would redraw whichever was
+                  // chosen last.
+                  TransitionPreview(
+                    key: const ValueKey('transition-out-preview'),
+                    kind: _transitionOutWireName,
+                    loadFrame: _loadTransitionFrame,
                   ),
                   const SizedBox(height: OrSpacing.x3),
                   if (widget.gateway != null &&
