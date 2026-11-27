@@ -220,7 +220,13 @@ lines (not by trusting one host's total), after the loudness round added 9 lanes
 the glow/grain round added 7.
 
 Those numbers are from before the round that grew the suite; the current shape,
-measured 2026-11-27 at `4a77d657`, is macOS **1019**, Debian **1013 passed and
+measured 2026-11-27 at `43ab956d`, is macOS **1019**, Debian **1013 passed and
+6 skipped**, Windows **1012 passed and 7 skipped** (the matcher round added one
+Rust lane and no Flutter ones, and its Windows run found the same class of
+platform-dependent lane a third time: `MediaSourceRef::from_file_path` requires an
+ABSOLUTE path, so `/archive/clip.mp4` panicked at the lane's own `.expect`), and
+before it
+at `4a77d657` it was macOS **1019**, Debian **1013 passed and
 6 skipped**, Windows **1012 passed and 7 skipped** (the bounded-search round added
 one Rust lane and no Flutter ones), and before it
 at `50840d83` it was macOS **1019**, Debian **1013 passed and
@@ -248,8 +254,8 @@ at `1f05fc13` it was macOS **1017**, Debian **1011 passed and
 added three Flutter lanes and no Rust ones), and before it
 at `023949c8` it was macOS **1014**, Debian **1008 passed and
 6 skipped**, Windows **1007 passed and 7 skipped** (the
-Rust workspace beside it at `4a77d657`: Debian 2002 passed / 41 ignored, macOS
-2003, Windows 1981 — the totals differ per host by design, so a per-host figure is never
+Rust workspace beside it at `43ab956d`: Debian 2003 passed / 41 ignored, macOS
+2004, Windows 1982 — the totals differ per host by design, so a per-host figure is never
 compared with another host's; the bus-mute round itself measured 1991 at
 `1cc7d209` before the two docs commits on top (the shell rounds that followed —
 the departure preview, the strip gestures and the remembered playhead — added
