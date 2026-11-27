@@ -220,7 +220,11 @@ lines (not by trusting one host's total), after the loudness round added 9 lanes
 the glow/grain round added 7.
 
 Those numbers are from before the round that grew the suite; the current shape,
-measured 2026-11-27 at `290f12b8`, is macOS **1022**, Debian **1016 passed and
+measured 2026-11-27 at `3bfa718b`, is macOS **1022**, Debian **1017 passed and
+6 skipped**, Windows **1015 passed and 7 skipped** (the engine-search round added one
+Flutter lane that searches 120 rows for a match on page three, and two Rust lanes for
+the core filter and the CLI flag), and before it
+at `290f12b8` it was macOS **1022**, Debian **1016 passed and
 6 skipped**, Windows **1015 passed and 7 skipped** (the filter round added one Flutter
 lane that mounts the real panel with 212 items and 50 loaded), and before it
 at `2982cdaf` it was macOS **1021**, Debian **1015 passed and

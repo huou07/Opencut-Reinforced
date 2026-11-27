@@ -572,11 +572,16 @@ fn media_list_searches_the_whole_library_before_cutting_a_page() {
     // to both. A page is a page of MATCHES, and `total_count` counts matches — a
     // count of rows seen would answer a question nobody asked.
     let mut session = fixed_session();
+    // Paths under `temp_dir()`, not a literal `file:///library/...`: a URI with no
+    // drive letter does not turn back into a path on Windows, so the matcher would
+    // have nothing to match and this lane would fail for a platform reason rather
+    // than for the rule it exists to pin.
+    let library = std::env::temp_dir().join("or-media-search");
     let names = ["holiday-clip.mp4", "theme-song.wav", "holiday-extra.mp4"];
     for name in names {
         let item = MediaItem::new(
             MediaId::generate(),
-            MediaSourceRef::local_file(format!("file:///library/{name}")).unwrap(),
+            MediaSourceRef::from_file_path(library.join(name)).unwrap(),
             MediaMetadata::from_probe(vec!["mp4".to_owned()], None, 42, Vec::new()),
         )
         .unwrap();
