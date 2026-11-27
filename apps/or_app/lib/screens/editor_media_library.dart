@@ -30,6 +30,7 @@ class EditorMediaLibraryPanel extends StatelessWidget {
     this.onRetryPreview,
     required this.onRemove,
     required this.onRelink,
+    this.onRelinkMissing,
     required this.onGenerateCaptions,
     this.onManageSpeechModel,
     required this.onCleanUpAudio,
@@ -56,6 +57,14 @@ class EditorMediaLibraryPanel extends StatelessWidget {
   final ValueChanged<ProjectMediaItem>? onRetryPreview;
   final ValueChanged<ProjectMediaItem>? onRemove;
   final ValueChanged<ProjectMediaItem>? onRelink;
+
+  /// Offered when the page holds at least one source this host cannot see.
+  ///
+  /// The per-row menu fixes one file, which is right for one file; a folder that
+  /// moved breaks every file in it, and the CLI answers that case in one command.
+  /// A surface that only offered the per-row route would make the same work a
+  /// person's problem purely because they are in the app.
+  final VoidCallback? onRelinkMissing;
   final Future<void> Function(ProjectMediaItem media)? onGenerateCaptions;
   final VoidCallback? onManageSpeechModel;
   final Future<void> Function(ProjectMediaItem media)? onCleanUpAudio;
@@ -116,6 +125,10 @@ class EditorMediaLibraryPanel extends StatelessWidget {
       return true;
     }());
     final library = page?.items ?? const <ProjectMediaItem>[];
+    // Counted from the page the panel already holds, not passed in: a second caller
+    // computing the same number is a second thing that can disagree with the rows a
+    // person can see.
+    final missingCount = library.where((item) => !item.sourceAvailable).length;
     final needle = searchQuery.trim().toLowerCase();
     final items = needle.isEmpty
         ? library
@@ -180,6 +193,17 @@ class EditorMediaLibraryPanel extends StatelessWidget {
                   icon: const Icon(Icons.create_new_folder_outlined, size: 16),
                   label: const Text('Import Folder'),
                 ),
+                // Drawn only when something is actually missing: a repair button on
+                // a healthy library is a control that teaches people it does
+                // nothing, and the count goes in the label so the row says how much
+                // work it is about to do.
+                if (onRelinkMissing != null && missingCount > 0)
+                  OutlinedButton.icon(
+                    key: const ValueKey('media-relink-missing'),
+                    onPressed: onRelinkMissing,
+                    icon: const Icon(Icons.link_off, size: 16),
+                    label: Text('Relink $missingCount Missing…'),
+                  ),
               ],
             ),
           ),

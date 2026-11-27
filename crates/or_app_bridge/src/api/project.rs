@@ -2107,7 +2107,7 @@ impl ProjectHostHandle {
         }
     }
 
-    fn project_view(&self) -> Result<ProjectView, LiveProjectHostError> {
+    pub(crate) fn project_view(&self) -> Result<ProjectView, LiveProjectHostError> {
         let result = self.host.describe()?;
         Ok(view_from_query(
             &result,
@@ -4110,7 +4110,7 @@ fn recovery_conflict_name(reason: RecoveryConflictReason) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     /// A `file:` URI naming a file that is not there is missing, whatever
     /// platform wrote the path.
     ///
@@ -4176,14 +4176,14 @@ mod tests {
     use or_ipc::{ExportRequestHandler, LiveProjectHost, TranscriptionRequestHandler};
     use std::sync::Arc;
 
-    pub(super) struct TestHostDirectory(PathBuf);
+    pub(crate) struct TestHostDirectory(PathBuf);
 
     impl TestHostDirectory {
-        pub(super) fn root(&self) -> &PathBuf {
+        pub(crate) fn root(&self) -> &PathBuf {
             &self.0
         }
 
-        pub(super) fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let unique = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -4282,7 +4282,7 @@ mod tests {
         assert_eq!(media_artifact_worker_count_for(10), 4);
     }
 
-    pub(super) fn handle_without_artifact_service(
+    pub(crate) fn handle_without_artifact_service(
         directory: &TestHostDirectory,
     ) -> ProjectHostHandle {
         ProjectHostHandle {

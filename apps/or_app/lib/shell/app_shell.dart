@@ -1764,6 +1764,7 @@ class _AppShellState extends State<AppShell> {
               onRefreshMedia: _refreshMediaLibrary,
               onRemoveMedia: _removeMedia,
               onRelinkMedia: _relinkMedia,
+              onRelinkMissingMedia: _relinkMissingMedia,
               onAddVideoTrack: () =>
                   _addTimelineTrack(ProjectTimelineTrackKind.video),
               onAddAudioTrack: () =>
@@ -7110,6 +7111,62 @@ class _AppShellState extends State<AppShell> {
       (session, current) =>
           widget.projectGateway.removeMedia(session, current, item.mediaId),
     );
+  }
+
+  /// Relinks every missing source to a file in a folder the person picks.
+  ///
+  /// The per-row menu fixes one file; this is the same batch the CLI answers with
+  /// one command, for the folder that moved and broke every file in it. It sends
+  /// the files the folder holds and lets the engine decide which source each one
+  /// belongs to — `or_core::match_missing_source`, the same function the CLI uses,
+  /// so the two surfaces cannot relink different files from the same candidates.
+  Future<void> _relinkMissingMedia() async {
+    final session = _activeSession;
+    if (session == null || _activeProject == null || _busy) return;
+    List<String> candidates;
+    try {
+      candidates = await widget.projectFilePicker.openMediaFolderPaths();
+    } catch (_) {
+      _showUnavailable('A folder could not be selected.');
+      return;
+    }
+    if (candidates.isEmpty || !mounted || !identical(session, _activeSession)) {
+      return;
+    }
+    await _runProjectAction((session, current) async {
+      final result = await widget.projectGateway.relinkMissingMedia(
+        session,
+        current,
+        candidates,
+      );
+      if (!result.succeeded) {
+        return ProjectActionResult(
+          succeeded: false,
+          errorCode: result.errorCode,
+          message: result.errorMessage,
+        );
+      }
+      // Said out loud even when everything matched, because a batch that silently
+      // fixes four rows leaves a person checking each one to find out.
+      final relinked = result.relinked.length;
+      final skipped = result.skipped.length;
+      // The same surface the importer uses for its own summary: a batch that fixed
+      // four rows and said nothing leaves a person checking each one.
+      if (skipped == 0) {
+        _showUnavailable(
+          relinked == 1
+              ? 'Relinked 1 source.'
+              : 'Relinked $relinked sources.',
+        );
+      } else {
+        _showUnavailable(
+          'Relinked $relinked source${relinked == 1 ? '' : 's'}; '
+          'left $skipped alone because the folder did not determine '
+          '${skipped == 1 ? 'it' : 'them'}.',
+        );
+      }
+      return const ProjectActionResult(succeeded: true);
+    });
   }
 
   Future<void> _relinkMedia(ProjectMediaItem item) async {

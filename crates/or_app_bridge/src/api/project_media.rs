@@ -11,6 +11,7 @@ use super::project::{
 };
 use super::views::{
     DeliveryDifferenceView, DeliveryReceiptView, MediaCleanupResultView, ProjectActionResult,
+    ProjectMissingMediaRelinkView, ProjectMissingMediaSkipView,
 };
 
 /// What a receipt says, given the snapshot the project resolves to now.
@@ -327,6 +328,178 @@ impl ProjectHostHandle {
         ))
     }
 
+    /// Relinks every missing source to a file a folder listing offered.
+    ///
+    /// The window can reach one broken source through the row menu, which is right
+    /// for one file; a folder that moved breaks every file in it, and the CLI
+    /// answers that case in one command. This is the same command for the window,
+    /// and it decides with the same function the CLI uses:
+    /// `or_core::match_missing_source`, so the two surfaces cannot relink different
+    /// files from the same candidates.
+    ///
+    /// `candidates` is what the app's folder picker returned — a flat list of file
+    /// URIs, because that is what the picker produces — and the source each entry
+    /// belongs to is already known from the project. Each relink is dispatched with
+    /// the revision the session reports AT THAT MOMENT, because the previous one
+    /// moved it: a batch that sent the revision it started with would be refused as
+    /// a conflict from the second file on and silently fix only the first.
+    #[allow(clippy::too_many_arguments)]
+    pub fn relink_missing_media(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        candidates: Vec<String>,
+    ) -> ProjectMissingMediaRelinkView {
+        let (project_id, project_instance_id, _revision) =
+            match parse_session_identity(&project_id, &project_instance_id, expected_revision) {
+                Ok(identity) => identity,
+                Err(error) => {
+                    return ProjectMissingMediaRelinkView {
+                        succeeded: false,
+                        error_code: error.code,
+                        error_message: error.message,
+                        relinked: Vec::new(),
+                        skipped: Vec::new(),
+                    };
+                }
+            };
+        let Ok(described) = self.host.describe() else {
+            return ProjectMissingMediaRelinkView {
+                succeeded: false,
+                error_code: "PROJECT_UNAVAILABLE".to_owned(),
+                error_message: "The project could not be read.".to_owned(),
+                relinked: Vec::new(),
+                skipped: Vec::new(),
+            };
+        };
+        // Two forms reach this: the picker's `file:` URIs and native paths, because
+        // a caller holding the picker's answer has URIs and one that walked a folder
+        // has paths. A candidate neither form can read becomes a path anyway rather
+        // than being dropped, because dropping turns every source into "nothing
+        // matched" — a folder full of files reported as empty.
+        let candidates: Vec<std::path::PathBuf> = candidates
+            .iter()
+            .map(|candidate| {
+                or_core::MediaSourceUri::parse(candidate)
+                    .ok()
+                    .and_then(|uri| uri.to_file_path().ok())
+                    .unwrap_or_else(|| std::path::PathBuf::from(candidate))
+            })
+            .collect();
+        let mut relinked: Vec<String> = Vec::new();
+        let mut skipped: Vec<ProjectMissingMediaSkipView> = Vec::new();
+        // The page is read once, before any relink moves the revision: what is
+        // missing is a fact about the project, and re-reading it after each dispatch
+        // would spend one query per file for an answer that does not change.
+        let mut missing: Vec<(String, or_core::MediaSourceRef)> = Vec::new();
+        let mut offset = 0usize;
+        loop {
+            let request = QueryEnvelope::media_list(
+                described.summary.project_id,
+                described.summary.project_instance_id,
+                offset,
+                or_core::MAX_MEDIA_PAGE_SIZE,
+            );
+            let Ok(result) = self.query(request) else {
+                break;
+            };
+            let Some(page) = result.media_page else {
+                break;
+            };
+            for item in &page.items {
+                if item.source().is_available() {
+                    continue;
+                }
+                missing.push((item.id().to_string(), item.source().clone()));
+            }
+            match page.next_offset {
+                Some(next) if next > offset => offset = next,
+                _ => break,
+            }
+        }
+        for (media_id, source) in missing {
+            match or_core::match_missing_source(&source, candidates.iter().cloned()) {
+                or_core::MissingSourceMatch::One(path) => {
+                    let Some(parsed) = MediaId::from_str(&media_id).ok() else {
+                        continue;
+                    };
+                    let Ok(prepared) = prepare_import_source(&path.to_string_lossy()) else {
+                        skipped.push(ProjectMissingMediaSkipView {
+                            media_id,
+                            reason: "the file could not be read".to_owned(),
+                            candidates: Vec::new(),
+                        });
+                        continue;
+                    };
+                    let item = match MediaItem::new(
+                        parsed,
+                        prepared.source().clone(),
+                        prepared.metadata().clone(),
+                    ) {
+                        Ok(item) => item,
+                        Err(_) => {
+                            skipped.push(ProjectMissingMediaSkipView {
+                                media_id,
+                                reason: "the file is not one this project can hold".to_owned(),
+                                candidates: Vec::new(),
+                            });
+                            continue;
+                        }
+                    };
+                    // The revision is read HERE, between files: the previous relink
+                    // moved it, and a batch that sent the revision it started with
+                    // would fix the first file and report a conflict for the rest.
+                    let Ok(current) = self.host.describe() else {
+                        skipped.push(ProjectMissingMediaSkipView {
+                            media_id,
+                            reason: "the project could not be read between files".to_owned(),
+                            candidates: Vec::new(),
+                        });
+                        continue;
+                    };
+                    let result = self.dispatch_command(CommandEnvelope::relink_media(
+                        project_id,
+                        project_instance_id,
+                        current.summary.project_revision,
+                        item,
+                    ));
+                    if result.succeeded {
+                        relinked.push(media_id);
+                    } else {
+                        skipped.push(ProjectMissingMediaSkipView {
+                            media_id,
+                            reason: result.message,
+                            candidates: Vec::new(),
+                        });
+                    }
+                }
+                or_core::MissingSourceMatch::None => skipped.push(ProjectMissingMediaSkipView {
+                    media_id,
+                    reason: "no chosen file carries that name".to_owned(),
+                    candidates: Vec::new(),
+                }),
+                or_core::MissingSourceMatch::Ambiguous(paths) => {
+                    skipped.push(ProjectMissingMediaSkipView {
+                        media_id,
+                        reason: "more than one chosen file carries that name".to_owned(),
+                        candidates: paths
+                            .iter()
+                            .map(|path| path.to_string_lossy().into_owned())
+                            .collect(),
+                    })
+                }
+            }
+        }
+        ProjectMissingMediaRelinkView {
+            succeeded: true,
+            error_code: String::new(),
+            error_message: String::new(),
+            relinked,
+            skipped,
+        }
+    }
+
     /// The credits the open project owes, from the catalogue entries its files name.
     ///
     /// A project records which catalogue asset each imported file is, and
@@ -515,6 +688,114 @@ mod credit_tests {
             .and_then(|entry| entry.attribution_line())
             .expect("a bundled sound states a credit");
         assert_eq!(credits, vec![expected.to_owned()]);
+    }
+
+    /// The batch fixes more than the first file.
+    ///
+    /// The revision moves on every relink, so a batch that sent the revision it
+    /// STARTED with would be refused as a conflict from the second file on and
+    /// report one relink for a folder of four. This lane is the reason the revision
+    /// is re-read between files rather than passed in once: something has to fail
+    /// when that stops being true.
+    #[test]
+    fn a_batch_relink_fixes_every_missing_source_not_only_the_first() {
+        use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};
+
+        let directory = TestHostDirectory::new();
+        let host = handle_without_artifact_service(&directory);
+        let project = host.project_view().unwrap();
+        let mut hosts: Vec<(String, String)> = Vec::new();
+        // Two sources, each in its own folder, so both go missing at once and both
+        // candidates are offered together.
+        for (index, wavelength) in [440_usize, 660].into_iter().enumerate() {
+            let folder = directory.root().join(format!("origin-{index}"));
+            std::fs::create_dir_all(&folder).unwrap();
+            let file = folder.join(format!("tone-{index}.wav"));
+            let samples: Vec<i16> = (0..48_000)
+                .map(|sample| {
+                    let phase =
+                        sample as f64 * 2.0 * std::f64::consts::PI * wavelength as f64 / 48_000.0;
+                    (phase.sin() * 8_000.0) as i16
+                })
+                .collect();
+            let mut bytes: Vec<u8> = Vec::new();
+            bytes.extend_from_slice(b"RIFF");
+            let data_len = (samples.len() * 2) as u32;
+            bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+            bytes.extend_from_slice(b"WAVEfmt ");
+            bytes.extend_from_slice(&16_u32.to_le_bytes());
+            bytes.extend_from_slice(&1_u16.to_le_bytes());
+            bytes.extend_from_slice(&1_u16.to_le_bytes());
+            bytes.extend_from_slice(&48_000_u32.to_le_bytes());
+            bytes.extend_from_slice(&96_000_u32.to_le_bytes());
+            bytes.extend_from_slice(&2_u16.to_le_bytes());
+            bytes.extend_from_slice(&16_u16.to_le_bytes());
+            bytes.extend_from_slice(b"data");
+            bytes.extend_from_slice(&data_len.to_le_bytes());
+            for sample in &samples {
+                bytes.extend_from_slice(&sample.to_le_bytes());
+            }
+            std::fs::write(&file, &bytes).unwrap();
+            // The revision moves on every import, so each one is sent the revision
+            // the session reports NOW; sending the one the lane started with is a
+            // stale-base conflict from the second file on.
+            let revision = host.project_view().unwrap().revision;
+            let action = host.import_media(
+                project.project_id.clone(),
+                project.project_instance_id.clone(),
+                revision,
+                file.to_string_lossy().into_owned(),
+            );
+            let item = action.view;
+            assert!(
+                item.is_some(),
+                "the import must succeed: {} {}",
+                action.error_code,
+                action.message
+            );
+            hosts.push((
+                file.file_name().unwrap().to_string_lossy().into_owned(),
+                file.to_string_lossy().into_owned(),
+            ));
+        }
+        // Both files leave together, the way a moved folder takes them.
+        let moved = directory.root().join("moved");
+        std::fs::create_dir_all(&moved).unwrap();
+        for (_, path) in &hosts {
+            let name = std::path::Path::new(path).file_name().unwrap().to_owned();
+            std::fs::rename(path, moved.join(&name)).unwrap();
+        }
+        let candidates: Vec<String> = hosts
+            .iter()
+            .map(|(name, _)| moved.join(name).to_string_lossy().into_owned())
+            .collect();
+        let current = host.project_view().unwrap();
+        let view = host.relink_missing_media(
+            current.project_id.clone(),
+            current.project_instance_id.clone(),
+            current.revision,
+            candidates,
+        );
+        assert!(
+            view.succeeded,
+            "the batch must run: {} {}",
+            view.error_code, view.error_message
+        );
+        assert_eq!(
+            view.relinked.len(),
+            hosts.len(),
+            "every missing source must be relinked, not only the first: {} skipped {:?}",
+            view.relinked.len(),
+            view.skipped
+                .iter()
+                .map(|skip| &skip.reason)
+                .collect::<Vec<_>>()
+        );
+        let after = host.project_view().unwrap();
+        assert!(
+            after.revision > current.revision,
+            "the relinks must move the revision"
+        );
     }
 
     /// A receipt written for another project must not read as agreement.

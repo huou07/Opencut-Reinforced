@@ -36,6 +36,30 @@ pub struct ProjectActionResult {
     pub view: Option<ProjectView>,
 }
 
+/// What a batch relink did, file by file.
+///
+/// `succeeded` says the batch RAN, not that every file was fixed: a folder that
+/// matched one of four sources is a useful outcome, and reporting it as a failure
+/// would send the person looking for a problem that is not there. The two lists
+/// are what the app turns into "relinked 3, left 1 alone because…".
+#[derive(Clone, Debug)]
+pub struct ProjectMissingMediaRelinkView {
+    pub succeeded: bool,
+    pub error_code: String,
+    pub error_message: String,
+    pub relinked: Vec<String>,
+    pub skipped: Vec<ProjectMissingMediaSkipView>,
+}
+
+/// One source a batch relink could not apply, and why.
+#[derive(Clone, Debug)]
+pub struct ProjectMissingMediaSkipView {
+    pub media_id: String,
+    pub reason: String,
+    /// The files that made the choice ambiguous, when that is the reason.
+    pub candidates: Vec<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct ProjectCaptionImportPreviewView {
     pub format_name: String,

@@ -65,6 +65,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onRefreshMedia,
     this.onRemoveMedia,
     this.onRelinkMedia,
+    this.onRelinkMissingMedia,
     this.onAddVideoTrack,
     this.onAddAudioTrack,
     this.onAddTextTrack,
@@ -175,6 +176,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
   final VoidCallback? onRefreshMedia;
   final ValueChanged<ProjectMediaItem>? onRemoveMedia;
   final ValueChanged<ProjectMediaItem>? onRelinkMedia;
+  final VoidCallback? onRelinkMissingMedia;
   final VoidCallback? onAddVideoTrack;
   final VoidCallback? onAddAudioTrack;
   final VoidCallback? onAddTextTrack;
@@ -1707,6 +1709,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   onRetryMediaPreview: widget.onRetryMediaPreview,
                   onRemoveMedia: widget.busy ? null : widget.onRemoveMedia,
                   onRelinkMedia: widget.busy ? null : widget.onRelinkMedia,
+                  onRelinkMissingMedia: widget.busy
+                      ? null
+                      : widget.onRelinkMissingMedia,
                   onGenerateCaptions: widget.busy
                       ? null
                       : widget.onGenerateCaptions,
@@ -2180,6 +2185,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 onRetryMediaPreview: widget.onRetryMediaPreview,
                 onRemoveMedia: widget.busy ? null : widget.onRemoveMedia,
                 onRelinkMedia: widget.busy ? null : widget.onRelinkMedia,
+                onRelinkMissingMedia: widget.busy
+                    ? null
+                    : widget.onRelinkMissingMedia,
                 onGenerateCaptions: widget.busy
                     ? null
                     : widget.onGenerateCaptions,
@@ -2485,6 +2493,7 @@ class _EditorToolPanel extends StatelessWidget {
     required this.onRefreshMedia,
     required this.onRemoveMedia,
     required this.onRelinkMedia,
+    this.onRelinkMissingMedia,
     required this.onGenerateCaptions,
     this.onManageSpeechModel,
     this.onRecordVoice,
@@ -2592,6 +2601,7 @@ class _EditorToolPanel extends StatelessWidget {
   final VoidCallback? onRefreshMedia;
   final ValueChanged<ProjectMediaItem>? onRemoveMedia;
   final ValueChanged<ProjectMediaItem>? onRelinkMedia;
+  final VoidCallback? onRelinkMissingMedia;
   final Future<void> Function(ProjectMediaItem media)? onGenerateCaptions;
   final VoidCallback? onManageSpeechModel;
   final VoidCallback? onRecordVoice;
@@ -2682,6 +2692,7 @@ class _EditorToolPanel extends StatelessWidget {
         onRetryPreview: onRetryMediaPreview,
         onRemove: onRemoveMedia,
         onRelink: onRelinkMedia,
+        onRelinkMissing: onRelinkMissingMedia,
         onGenerateCaptions: onGenerateCaptions,
         onManageSpeechModel: onManageSpeechModel,
         onCleanUpAudio: onCleanUpAudio,

@@ -82,7 +82,12 @@ debug build may link a different, smaller set. See
   that bound says the folder was not read to the end instead of reporting the file
   as absent. The matching DECISION is one function in the core
   (`match_missing_source`), so the CLI's walk and the app's folder picker cannot
-  drift into relinking different files from the same candidates.
+  drift into relinking different files from the same candidates. Both surfaces offer
+  the batch: `Relink N Missing…` appears in the media library only when something is
+  actually missing, and it sends the files the folder pick has returned rather than a
+  location the app re-derives. The batch re-reads the revision between files — the
+  previous relink moves it — so a folder of four is four relinks, not one and three
+  conflicts.
 - A source this host cannot inspect is reported AVAILABLE rather than falsely
   missing: an Android SAF document is only checkable by asking its provider, and a
   `file:` URI this platform cannot resolve is a file this host cannot see, so it is

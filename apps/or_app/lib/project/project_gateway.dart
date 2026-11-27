@@ -1149,6 +1149,42 @@ class ProjectActionResult {
   final ProjectReadModel? view;
 }
 
+/// What a batch relink did, file by file.
+///
+/// `succeeded` says the batch RAN, not that every file was fixed: a folder that
+/// matched three of four sources is a useful outcome, and the two lists are what
+/// the window turns into "relinked 3, left 1 alone because…".
+class ProjectMissingMediaRelinkResult {
+  const ProjectMissingMediaRelinkResult({
+    required this.succeeded,
+    this.errorCode = '',
+    this.errorMessage = '',
+    this.relinked = const [],
+    this.skipped = const [],
+  });
+
+  final bool succeeded;
+  final String errorCode;
+  final String errorMessage;
+  final List<String> relinked;
+  final List<ProjectMissingMediaSkip> skipped;
+}
+
+/// One source a batch relink could not apply, and why.
+class ProjectMissingMediaSkip {
+  const ProjectMissingMediaSkip({
+    required this.mediaId,
+    required this.reason,
+    this.candidates = const [],
+  });
+
+  final String mediaId;
+  final String reason;
+
+  /// The files that made the choice ambiguous, when that is the reason.
+  final List<String> candidates;
+}
+
 class ProjectCaptionImportPreview {
   const ProjectCaptionImportPreview({
     required this.formatName,
@@ -4548,6 +4584,19 @@ abstract interface class ProjectGateway {
     ProjectReadModel current,
     String mediaId,
     String source,
+  );
+
+  /// Relinks every source whose file this host cannot see to a file the folder
+  /// listing offered.
+  ///
+  /// The result reports what was RELINKED and what was left alone with a reason,
+  /// because a folder that matches three of four sources is a useful outcome and
+  /// not a failure — reporting it as one would send a person looking for a problem
+  /// that is not there.
+  Future<ProjectMissingMediaRelinkResult> relinkMissingMedia(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    List<String> candidatePaths,
   );
   Future<ProjectActionResult> removeMedia(
     ProjectSessionHandle session,

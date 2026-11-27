@@ -387,6 +387,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ProjectMissingMediaSkipView>
+  dco_decode_list_project_missing_media_skip_view(dynamic raw);
+
+  @protected
   List<ProjectTimelineClipView> dco_decode_list_project_timeline_clip_view(
     dynamic raw,
   );
@@ -679,6 +683,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectMediaPageView dco_decode_project_media_page_view(dynamic raw);
+
+  @protected
+  ProjectMissingMediaRelinkView dco_decode_project_missing_media_relink_view(
+    dynamic raw,
+  );
+
+  @protected
+  ProjectMissingMediaSkipView dco_decode_project_missing_media_skip_view(
+    dynamic raw,
+  );
 
   @protected
   ProjectModelDownloadView dco_decode_project_model_download_view(dynamic raw);
@@ -1320,6 +1334,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ProjectMissingMediaSkipView>
+  sse_decode_list_project_missing_media_skip_view(SseDeserializer deserializer);
+
+  @protected
   List<ProjectTimelineClipView> sse_decode_list_project_timeline_clip_view(
     SseDeserializer deserializer,
   );
@@ -1704,6 +1722,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectMediaPageView sse_decode_project_media_page_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectMissingMediaRelinkView sse_decode_project_missing_media_relink_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectMissingMediaSkipView sse_decode_project_missing_media_skip_view(
     SseDeserializer deserializer,
   );
 
@@ -2504,6 +2532,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_project_missing_media_skip_view(
+    List<ProjectMissingMediaSkipView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_project_timeline_clip_view(
     List<ProjectTimelineClipView> self,
     SseSerializer serializer,
@@ -2971,6 +3005,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_media_page_view(
     ProjectMediaPageView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_missing_media_relink_view(
+    ProjectMissingMediaRelinkView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_missing_media_skip_view(
+    ProjectMissingMediaSkipView self,
     SseSerializer serializer,
   );
 

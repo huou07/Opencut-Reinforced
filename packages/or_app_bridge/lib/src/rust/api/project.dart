@@ -509,6 +509,28 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     String? assetId,
   });
 
+  /// Relinks every missing source to a file a folder listing offered.
+  ///
+  /// The window can reach one broken source through the row menu, which is right
+  /// for one file; a folder that moved breaks every file in it, and the CLI
+  /// answers that case in one command. This is the same command for the window,
+  /// and it decides with the same function the CLI uses:
+  /// `or_core::match_missing_source`, so the two surfaces cannot relink different
+  /// files from the same candidates.
+  ///
+  /// `candidates` is what the app's folder picker returned — a flat list of file
+  /// URIs, because that is what the picker produces — and the source each entry
+  /// belongs to is already known from the project. Each relink is dispatched with
+  /// the revision the session reports AT THAT MOMENT, because the previous one
+  /// moved it: a batch that sent the revision it started with would be refused as
+  /// a conflict from the second file on and silently fix only the first.
+  Future<ProjectMissingMediaRelinkView> relinkMissingMedia({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required List<String> candidates,
+  });
+
   Future<ProjectActionResult> removeMedia({
     required String projectId,
     required String projectInstanceId,

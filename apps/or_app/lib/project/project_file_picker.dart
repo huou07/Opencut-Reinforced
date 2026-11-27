@@ -24,6 +24,14 @@ abstract interface class ProjectFilePicker {
   /// Asks for the one file a companion job cannot run without.
   ///
   /// The file is used where it is: OR never copies a source the person owns.
+  /// The files in a folder a person picks, as native paths.
+  ///
+  /// Separate from `openMediaFolderSources`, which walks the folder for IMPORT and
+  /// returns sources to add. Relinking needs the folder's CONTENTS to match against
+  /// sources already in the project, and it needs them as paths — a batch that had
+  /// to re-derive them from URIs would be doing the picker's work again.
+  Future<List<String>> openMediaFolderPaths();
+
   Future<String?> openCompanionInput({
     required String label,
     required List<String> extensions,
@@ -72,6 +80,34 @@ const _folderMediaExtensions = {
 };
 
 /// Returns a stable, bounded list of supported media files under a folder.
+/// Every file under a folder, as native paths, for MATCHING against the project.
+///
+/// The walk is the same one `enumerateMediaFolderSources` does, and it is bounded
+/// the same way, because a person may pick their home folder. A walk that reaches
+/// the bound returns what it has: the caller relinks what matched and leaves the
+/// rest alone with a reason, which is why this can be a plain list — the failure a
+/// bound would hide is "nothing matched", and that is reported per source rather
+/// than as a claim about the folder.
+Future<List<String>> enumerateMediaFolderPaths(
+  Directory directory, {
+  int maxEntries = 4000,
+}) async {
+  final paths = <String>[];
+  try {
+    await for (final entity in directory.list(
+      recursive: true,
+      followLinks: false,
+    )) {
+      if (entity is! File) continue;
+      paths.add(entity.path);
+      if (paths.length >= maxEntries) break;
+    }
+  } on FileSystemException {
+    return paths;
+  }
+  return paths;
+}
+
 Future<List<String>> enumerateMediaFolderSources(Directory directory) async {
   final sources = <String>[];
   try {
@@ -182,12 +218,26 @@ class FileSelectorProjectPicker implements ProjectFilePicker {
 
   @override
   Future<List<String>> openMediaFolderSources() async {
-    if (!isSupported) return const [];
-    final path = Platform.isMacOS
-        ? await _invokeMacFileAccess<String>('openMediaFolder')
-        : await getDirectoryPath(confirmButtonText: 'Import Folder');
+    final path = await _pickMediaFolder();
     if (path == null) return const [];
     return enumerateMediaFolderSources(Directory(path));
+  }
+
+  @override
+  Future<List<String>> openMediaFolderPaths() async {
+    final path = await _pickMediaFolder();
+    if (path == null) return const [];
+    return enumerateMediaFolderPaths(Directory(path));
+  }
+
+  /// The one place a media folder is chosen, so the two callers cannot diverge in
+  /// which dialog they open or whether one asks for a confirmation the other does
+  /// not.
+  Future<String?> _pickMediaFolder() async {
+    if (!isSupported) return null;
+    return Platform.isMacOS
+        ? await _invokeMacFileAccess<String>('openMediaFolder')
+        : await getDirectoryPath(confirmButtonText: 'Import Folder');
   }
 
   @override
@@ -525,6 +575,15 @@ class AndroidSafProjectPicker implements ProjectFilePicker {
       );
     }
   }
+
+  /// A SAF picker cannot hand back native paths: the documents it returns are
+  /// content URIs this process cannot turn into filesystem paths.
+  ///
+  /// Answering an empty list is the honest result — the batch then reports every
+  /// source as unmatched rather than relinking files it cannot see — and it is
+  /// stated here rather than left for the caller to discover.
+  @override
+  Future<List<String>> openMediaFolderPaths() async => const [];
 
   @override
   Future<String?> saveExportPath({

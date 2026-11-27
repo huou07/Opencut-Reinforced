@@ -3686,6 +3686,55 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  /// The batch fixes more than the row the person could see.
+  ///
+  /// The per-row menu fixes one source, so a folder that moved needs one gesture
+  /// per file. This drives the batch: a project with a missing source, a folder
+  /// pick that offers one file, and an assertion that the app SENT the candidate
+  /// list — not merely that a button is drawn, which a build that dropped the list
+  /// would also satisfy.
+  testWidgets('a moved folder is relinked in one gesture', (tester) async {
+    _setViewport(tester, const Size(1440, 900));
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/moved-folder.orproj'
+      ..folderPaths = const ['/moved/clip.mp4'];
+    // Set before mounting: the page is read when the media panel first opens, so a
+    // fixture assigned afterwards would never reach the list this lane is about.
+    final gateway = _FakeProjectGateway()
+      ..initialMedia = [
+        // One source this host cannot see, so the batch button exists at all — a
+        // repair control on a healthy library teaches people it does nothing.
+        ProjectMediaItem(
+          mediaId: 'missing-source',
+          sourceUri: Uri.file('/gone/clip.mp4').toString(),
+          formatNames: const ['mp4'],
+          duration: '10 s',
+          videoDetails: '1920×1080 h264',
+          audioDetails: null,
+          sourceAvailable: false,
+        ),
+      ];
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Moved folder');
+    gateway.relinkMissingResult = const ProjectMissingMediaRelinkResult(
+      succeeded: true,
+      relinked: ['missing-source'],
+    );
+    await tester.tap(find.text('Media'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('media-relink-missing')),
+      findsOneWidget,
+      reason: 'a missing source must offer the batch',
+    );
+    await tester.tap(find.byKey(const ValueKey('media-relink-missing')));
+    await tester.pumpAndSettle();
+    expect(gateway.relinkMissingCalls.single, [
+      '/moved/clip.mp4',
+    ], reason: 'the batch must send the files the folder holds');
+    expect(picker.relinkOpenCalls, 1, reason: 'one folder pick, one batch');
+  });
+
   testWidgets('the project inspector changes the sequence shutter', (
     tester,
   ) async {
@@ -14170,6 +14219,10 @@ class _FakeCoreGateway implements CoreGateway {
 }
 
 class _FakeProjectPicker implements ProjectFilePicker {
+  /// What a folder pick returns; empty by default so a lane that does not set it
+  /// exercises the "nothing to apply" path rather than inventing files.
+  List<String> folderPaths = const [];
+
   _FakeProjectPicker({this.supported = true});
 
   final bool supported;
@@ -14188,6 +14241,7 @@ class _FakeProjectPicker implements ProjectFilePicker {
   int openCalls = 0;
   int mediaOpenCalls = 0;
   int mediaFolderOpenCalls = 0;
+  int relinkOpenCalls = 0;
   int saveCalls = 0;
   String? lastSuggestedProjectName;
   int exportPathCalls = 0;
@@ -14226,6 +14280,12 @@ class _FakeProjectPicker implements ProjectFilePicker {
   Future<List<String>> openMediaSources() async {
     mediaOpenCalls++;
     return mediaPaths ?? [?mediaPath];
+  }
+
+  @override
+  Future<List<String>> openMediaFolderPaths() async {
+    relinkOpenCalls++;
+    return folderPaths;
   }
 
   @override
@@ -14411,6 +14471,21 @@ final Uint8List _onePixelPng = Uint8List.fromList(<int>[
 ]);
 
 class _FakeProjectGateway implements ProjectGateway {
+  /// Every batch relink the app asked for, in order.
+  final List<List<String>> relinkMissingCalls = [];
+  ProjectMissingMediaRelinkResult relinkMissingResult =
+      const ProjectMissingMediaRelinkResult(succeeded: true);
+
+  @override
+  Future<ProjectMissingMediaRelinkResult> relinkMissingMedia(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    List<String> candidatePaths,
+  ) async {
+    relinkMissingCalls.add(candidatePaths);
+    return relinkMissingResult;
+  }
+
   /// Lets a widget test exercise the installable-runtime path.
   bool transcriptionProviderAvailable = false;
 

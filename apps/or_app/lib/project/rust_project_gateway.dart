@@ -2139,6 +2139,36 @@ class RustProjectGateway implements ProjectGateway {
   );
 
   @override
+  @override
+  Future<ProjectMissingMediaRelinkResult> relinkMissingMedia(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    List<String> candidatePaths,
+  ) async {
+    final view = await _host(session).relinkMissingMedia(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      candidates: candidatePaths,
+    );
+    return ProjectMissingMediaRelinkResult(
+      succeeded: view.succeeded,
+      errorCode: view.errorCode,
+      errorMessage: view.errorMessage,
+      relinked: view.relinked,
+      skipped: view.skipped
+          .map(
+            (skip) => ProjectMissingMediaSkip(
+              mediaId: skip.mediaId,
+              reason: skip.reason,
+              candidates: skip.candidates,
+            ),
+          )
+          .toList(growable: false),
+    );
+  }
+
+  @override
   Future<ProjectActionResult> relinkMedia(
     ProjectSessionHandle session,
     ProjectReadModel current,

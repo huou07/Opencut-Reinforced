@@ -1994,6 +1994,9 @@ class _NativeProjectPicker implements ProjectFilePicker {
   bool get supportsExport => true;
 
   @override
+  Future<List<String>> openMediaFolderPaths() async => const [];
+
+  @override
   Future<String?> openProjectPath() async => openPath;
 
   @override
@@ -2092,6 +2095,13 @@ Uint8List _silentWave({required int sampleRate, required int frames}) {
 }
 
 class _ObservedRustProjectGateway implements ProjectGateway {
+  @override
+  Future<ProjectMissingMediaRelinkResult> relinkMissingMedia(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    List<String> candidatePaths,
+  ) => _gateway.relinkMissingMedia(session, current, candidatePaths);
+
   int reversedCalls = 0;
   bool? lastReversed;
   int frozenCalls = 0;

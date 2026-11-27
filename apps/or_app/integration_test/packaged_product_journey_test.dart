@@ -828,6 +828,9 @@ Future<void> _waitForMediaAddToTimelineButton(
 }
 
 class _JourneyPicker implements ProjectFilePicker {
+  @override
+  Future<List<String>> openMediaFolderPaths() async => const [];
+
   _JourneyPicker({
     required this.projectPath,
     required this.mediaPaths,
