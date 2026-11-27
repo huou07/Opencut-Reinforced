@@ -220,7 +220,12 @@ lines (not by trusting one host's total), after the loudness round added 9 lanes
 the glow/grain round added 7.
 
 Those numbers are from before the round that grew the suite; the current shape,
-measured 2026-11-27 at `43779518`, is macOS **1019**, Debian **1013 passed and
+measured 2026-11-27 at `d070b95f`, is macOS **1019**, Debian **1013 passed and
+6 skipped**, Windows **1012 passed and 7 skipped** (the media-source round added
+three Rust lanes and no Flutter ones, and its Windows run found a real
+platform-dependent assertion: the lane compared the stored `file:` URI against the
+native path it passed in, which passes on Debian and fails on Windows), and before it
+at `43779518` it was macOS **1019**, Debian **1013 passed and
 6 skipped**, Windows **1012 passed and 7 skipped** (the refusal-sentence round
 added two Flutter lanes and no Rust ones), and before it
 at `bc78de73` it was macOS **1017**, Debian **1011 passed and
@@ -237,8 +242,8 @@ at `1f05fc13` it was macOS **1017**, Debian **1011 passed and
 added three Flutter lanes and no Rust ones), and before it
 at `023949c8` it was macOS **1014**, Debian **1008 passed and
 6 skipped**, Windows **1007 passed and 7 skipped** (the
-Rust workspace beside it at `43779518`: Debian 1996 passed / 41 ignored, macOS
-1997, Windows 1975 — the totals differ per host by design, so a per-host figure is never
+Rust workspace beside it at `d070b95f`: Debian 1998 passed / 41 ignored, macOS
+1999, Windows 1977 — the totals differ per host by design, so a per-host figure is never
 compared with another host's; the bus-mute round itself measured 1991 at
 `1cc7d209` before the two docs commits on top (the shell rounds that followed —
 the departure preview, the strip gestures and the remembered playhead — added
