@@ -1,7 +1,7 @@
 # Specification — Decoder and media preparation
 
 Status: READY
-Last reviewed: 2026-11-11
+Last reviewed: 2026-11-27
 
 Scope: turning a media source into exact-timed frames and audio chunks, including
 seek behaviour, generation/revision rejection, cancellation, resource budgets and
@@ -50,6 +50,23 @@ obsolete.
 - **R12** A hardware decode path MUST NOT be assumed: the current path is software
   decode for all release hosts, and enabling a hardware decoder is a contract
   change backed by measurement.
+- **R13** A source that DECLARES its colour matrix MUST be converted with that
+  matrix, and a source that declares none MUST keep the default this build has
+  always applied (BT.601 limited range). The declaration is read from the
+  decoded frame, per frame, because a bitstream can change it and a scaler
+  cached only by geometry would keep converting with the first one it saw. The
+  matrix MUST be part of the scaler cache key for the same reason.
+  WHICH side of the conversion the matrix belongs on depends on the output, and
+  getting it wrong is a silent no-op rather than an error, so both paths MUST
+  state it: a YUV→RGB conversion reads only the input table, so an RGBA frame
+  names the source matrix in; a YUV→YUV conversion reads both, so an NV12 frame
+  names the source matrix in AND the limited-range BT.601 form out, because
+  every NV12 consumer in this tree inverts that form (`fs_main` in
+  `crates/or_render/src/lib.rs`). A matrix this build cannot name MUST fall back
+  to the default rather than guess.
+  The NV12 destination range is load-bearing and MUST be limited; the RGBA
+  destination range is not, and a comment that claims it clamps is false —
+  measured: passing limited range to a YUV→RGB conversion changes no pixel.
 
 ## Data model and invariants
 
@@ -121,6 +138,12 @@ obsolete.
 - **AC7** A SAF source yields the same metadata and frames as a local file.
 - **AC8** Exceeding a documented limit fails with that limit named.
 - **AC9** The import decode gate admits only a frame it can actually decode.
+- **AC10** A BT.709-tagged file decodes to the colour it declares, an
+  untagged file and a file with the matrix erased both keep the default, and
+  the NV12 path converts a tagged source into the matrix its consumers invert.
+  The assertion is against the numbers a viewer would see (`ffprobe` plus
+  `ffmpeg -pix_fmt rgba` on the same file), and the tagged and untagged
+  numbers MUST differ by more than rounding, or the lane proves nothing.
 
 ## Test mapping
 
@@ -135,6 +158,7 @@ obsolete.
 | AC7 | `crates/or_media/tests/software_decode.rs::software_decoder_uses_transient_seekable_io_for_a_saf_source`, `::seekable_saf_probe_returns_metadata_accepted_by_the_core_import_matrix` | integration |
 | AC8 | `crates/or_media/src/decoder.rs` limit tests | unit |
 | AC9 | `crates/or_media/tests/software_decode.rs::the_import_decode_gate_admits_a_frame_it_can_decode` | integration |
+| AC10 | `crates/or_media/tests/software_decode.rs::a_bt709_file_decodes_with_the_matrix_it_declares`, `::an_untagged_file_keeps_the_default_matrix`, `::a_file_that_declares_no_matrix_keeps_the_default_one`, `::the_nv12_path_converts_a_bt709_source_into_the_matrix_its_consumers_invert` | integration |
 | R9 | `crates/or_core/tests/artifact_throughput.rs::artifact_throughput_by_pool_width` | integration |
 
 ## Non-goals and rejected alternatives

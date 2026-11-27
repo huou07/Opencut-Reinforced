@@ -164,6 +164,33 @@ everything is loaded. This is the same correction the CLI's bounded folder walk
 needed: a "not found" that really means "I stopped looking" is the answer that makes
 a person stop looking too.
 
+## A colour is read from the file, not assumed
+
+Every video file may say which colour matrix it was converted with, and most of
+them say nothing. OR used to assume BT.601 for all of them, which is right for
+most and wrong in a way nobody notices: a BT.709-tagged file decoded 12 counts of
+red away from the colour it declares, while the same picture untagged decoded
+correctly. A wrong answer that appears only on files which state what they are is
+the kind that survives a test suite made of untagged fixtures.
+
+The matrix is now read from the decoded frame and handed to the scaler, and it is
+part of the scaler cache key so a session that sees a new declaration rebuilds
+rather than converting with the first one it met. Two details are worth knowing:
+
+- **Which side of the conversion the matrix belongs on depends on the output, and
+  the wrong choice is a silent no-op rather than an error.** A YUV→RGB conversion
+  reads only the input table, so a packed frame names the source matrix in. A
+  YUV→YUV conversion reads both, so an NV12 frame names the source matrix in AND
+  the limited-range BT.601 form out — because every NV12 consumer in OR inverts
+  that form. Passing the same table twice, which was the first version, converts
+  nothing and is byte-identical to passing no colour at all.
+- **An untagged file keeps exactly the code path it had before.** A matrix this
+  build cannot name falls back to the default rather than guessing, so a BT.2020
+  file decodes as it did yesterday instead of as something confidently wrong.
+
+Measured against `ffmpeg` decoding the same files: the tagged fixture matches to
+one count, and the untagged and erased-matrix fixtures keep BT.601 exactly.
+
 ## Known gaps
 
 Representative camera-media compatibility and Android physical-device

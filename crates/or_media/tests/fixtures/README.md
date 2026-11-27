@@ -95,3 +95,38 @@ audio stream offset as leading silence. SHA-256:
 audio packets from the middle while retaining source PTS. It verifies a
 forward timestamp gap becomes silence. SHA-256:
 `858c4abe961b68b6960c7fe230bc7f8f1caf6701eab293a5bc6998c2dd9c69fe`.
+
+`or-colour-tagged.mp4`, `or-colour-untagged.mp4` and `or-colour-unspecified.mp4`
+are generated on a development machine and carry no third-party authorship: a
+128×128 four-quadrant picture (`#C85A28`, `#28A05A`, `#5A5AC8`, `#E0E0E0`) at
+`-qp 0` so the YUV planes are lossless.
+
+```
+ffmpeg -f lavfi -i color=c=0xC85A28:s=64x64:d=1 -f lavfi -i color=c=0x28A05A:s=64x64:d=1 \
+       -f lavfi -i color=c=0x5A5AC8:s=64x64:d=1 -f lavfi -i color=c=0xE0E0E0:s=64x64:d=1 \
+       -filter_complex "[0][1]hstack[top];[2][3]hstack[bottom];[top][bottom]vstack,format=rgb24" \
+       -frames:v 1 quad.png
+# tagged: declares BT.709 in the bitstream and in the container
+ffmpeg -loop 1 -i quad.png -frames:v 1 -vf "scale=out_color_matrix=bt709:out_range=tv" \
+       -c:v libx264 -qp 0 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 \
+       -color_trc bt709 -color_range tv or-colour-tagged.mp4
+# untagged: the same picture, converted with BT.601 and declared as such
+ffmpeg -loop 1 -i quad.png -frames:v 1 -vf "scale=out_color_matrix=bt601:out_range=tv" \
+       -c:v libx264 -qp 0 -pix_fmt yuv420p -colorspace bt470bg -color_primaries bt470bg \
+       -color_trc bt709 -color_range tv or-colour-untagged.mp4
+# unspecified: the same planes as the untagged file with the matrix coefficient erased
+ffmpeg -loop 1 -i quad.png -frames:v 1 -vf "scale=out_color_matrix=bt601:out_range=tv" \
+       -c:v libx264 -qp 0 -pix_fmt yuv420p \
+       -bsf:v h264_metadata=colour_primaries=2:transfer_characteristics=2:matrix_coefficients=2 \
+       or-colour-unspecified.mp4
+```
+
+The four quadrant colours as ffmpeg's own decoder reports them are
+`[[197, 87, 40], [39, 159, 88], [87, 87, 197], [223, 223, 223]]` for the tagged
+file and `[[197, 86, 38], [38, 159, 88], [88, 88, 197], [223, 223, 223]]` for
+the other two. They exist so a lane can prove the decoder reads a file's colour
+matrix instead of applying BT.601 to everything; the two matrices differ by 10
+counts of red on the first quadrant, which is far more than rounding.
+Their SHA-256 hashes are `99f0709ca7f08d867b6f3c38fe67839c77e45a7888742b19a087b53e5f462384`,
+`3a5a59c1a87234538514e6e533ea89f1be387832c4bce5feeae7195b52312306` and
+`e0d016da671670754ddb73d0121e71270afa9b74c09f1977ecaf57a15a4c065e`.

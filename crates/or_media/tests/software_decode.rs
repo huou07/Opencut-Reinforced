@@ -54,6 +54,13 @@ fn big_buck_bunny_fixture_source() -> MediaSourceRef {
     MediaSourceRef::local_file(file_uri(&path)).unwrap()
 }
 
+fn colour_fixture_source(file_name: &str) -> MediaSourceRef {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(file_name);
+    MediaSourceRef::local_file(file_uri(&path)).unwrap()
+}
+
 fn phone_portrait_fixture_source() -> MediaSourceRef {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(PHONE_PORTRAIT_FIXTURE);
     MediaSourceRef::local_file(file_uri(&path)).unwrap()
@@ -1035,5 +1042,156 @@ fn an_audio_window_decoded_alone_matches_a_continuous_decode() {
     assert!(
         worst < 1.0 / 32768.0,
         "a windowed decode drifted from the continuous decode by {worst:e}, more than one 16-bit LSB"
+    );
+}
+
+/// The corner colours of the colour fixtures' four quadrants.
+///
+/// Sampled at the centre of each quadrant rather than at a corner, because a
+/// corner pixel is a chroma block shared with its neighbour and would report a
+/// colour the fixture does not actually hold there.
+const QUADRANT_SAMPLES: [(usize, usize); 4] = [(32, 32), (96, 32), (32, 96), (96, 96)];
+
+fn quadrant_colours(pixels: &[u8], width: usize) -> Vec<[u8; 3]> {
+    QUADRANT_SAMPLES
+        .iter()
+        .map(|(x, y)| {
+            let index = (y * width + x) * 4;
+            [pixels[index], pixels[index + 1], pixels[index + 2]]
+        })
+        .collect()
+}
+
+fn decoded_quadrants(file_name: &str) -> Vec<[u8; 3]> {
+    let decoder = SoftwareMediaDecoder::new(&colour_fixture_source(file_name), budgets()).unwrap();
+    let cancellation = CancellationToken::new();
+    let frame = decoder
+        .decode_video_frame_at(time(0, 1), &cancellation)
+        .unwrap()
+        .unwrap();
+    quadrant_colours(frame.pixels(), 128)
+}
+
+/// The four colours the fixtures hold, as ffmpeg's own decoder reports them.
+///
+/// `ffmpeg -i or-colour-tagged.mp4 -frames:v 1 -f rawvideo -pix_fmt rgba`
+/// gives exactly these, and the numbers matter: they are what a viewer would
+/// see, so a decoder that ignores the file's colour matrix reports the SECOND
+/// row instead of the first and this lane is what notices.
+const TAGGED_QUADRANTS: [[u8; 3]; 4] =
+    [[197, 87, 40], [39, 159, 88], [87, 87, 197], [223, 223, 223]];
+const UNTAGGED_QUADRANTS: [[u8; 3]; 4] =
+    [[197, 86, 38], [38, 159, 88], [88, 88, 197], [223, 223, 223]];
+
+fn within_one(left: [u8; 3], right: [u8; 3]) -> bool {
+    left.iter().zip(right).all(|(l, r)| l.abs_diff(r) <= 1)
+}
+
+#[test]
+fn a_bt709_file_decodes_with_the_matrix_it_declares() {
+    let decoded = decoded_quadrants("or-colour-tagged.mp4");
+    assert!(
+        decoded
+            .iter()
+            .copied()
+            .zip(TAGGED_QUADRANTS)
+            .all(|(got, want)| within_one(got, want)),
+        "a BT.709 file must decode to the colour it declares: got {decoded:?}, want {TAGGED_QUADRANTS:?}"
+    );
+    // The two matrices differ by more than a rounding step on a saturated
+    // picture, which is what makes the assertion above able to fail: a decoder
+    // that ignored the declaration would report the BT.601 numbers instead.
+    assert!(
+        !within_one(decoded[0], UNTAGGED_QUADRANTS[0]),
+        "the two matrices must differ on this fixture, or this lane proves nothing"
+    );
+}
+
+#[test]
+fn an_untagged_file_keeps_the_default_matrix() {
+    let decoded = decoded_quadrants("or-colour-untagged.mp4");
+    assert!(
+        decoded
+            .iter()
+            .copied()
+            .zip(UNTAGGED_QUADRANTS)
+            .all(|(got, want)| within_one(got, want)),
+        "reading a colour matrix must not change a file that declares BT.601: got {decoded:?}"
+    );
+}
+
+#[test]
+fn a_file_that_declares_no_matrix_keeps_the_default_one() {
+    // This fixture is the same picture as the untagged one with the H.264
+    // matrix coefficient erased, so it exercises the branch a genuinely
+    // unspecified file takes rather than the BT.601 one beside it.
+    let decoded = decoded_quadrants("or-colour-unspecified.mp4");
+    assert!(
+        decoded
+            .iter()
+            .copied()
+            .zip(UNTAGGED_QUADRANTS)
+            .all(|(got, want)| within_one(got, want)),
+        "an unspecified matrix must fall back to the default: got {decoded:?}"
+    );
+}
+
+/// Reads four quadrant centres out of OR's own NV12 planes, using the exact
+/// arithmetic of the shader that consumes them.
+///
+/// Copied from `fs_main` in `crates/or_render/src/lib.rs` rather than called
+/// through it: this crate does not depend on the renderer, and a lane that
+/// asked the renderer to decode the planes it is testing would agree with any
+/// change to the renderer's matrix.
+fn nv12_quadrants(planes: &[u8]) -> Vec<[u8; 3]> {
+    const WIDTH: usize = 128;
+    let luma = &planes[..WIDTH * WIDTH];
+    let chroma = &planes[WIDTH * WIDTH..];
+    QUADRANT_SAMPLES
+        .iter()
+        .map(|(x, y)| {
+            let l = (f64::from(luma[y * WIDTH + x]) - 16.0) / 219.0;
+            let index = (y / 2) * WIDTH + (x / 2) * 2;
+            let u = (f64::from(chroma[index]) - 128.0) / 224.0;
+            let v = (f64::from(chroma[index + 1]) - 128.0) / 224.0;
+            [l + 1.4020 * v, l - 0.3441 * u - 0.7141 * v, l + 1.7720 * u]
+                .map(|channel: f64| (channel.clamp(0.0, 1.0) * 255.0).round() as u8)
+        })
+        .collect()
+}
+
+#[test]
+fn the_nv12_path_converts_a_bt709_source_into_the_matrix_its_consumers_invert() {
+    // The NV12 planes are read by a shader that inverts the BT.601
+    // limited-range form (`fs_main` in `crates/or_render/src/lib.rs`), so a
+    // BT.709 source has to be converted INTO BT.601 here rather than handed
+    // over as BT.709 planes. Decoding the planes with that same arithmetic is
+    // the only way to say whether it happened.
+    let decoder =
+        SoftwareMediaDecoder::new(&colour_fixture_source("or-colour-tagged.mp4"), budgets())
+            .unwrap();
+    let cancellation = CancellationToken::new();
+    let mut session = decoder
+        .open_video_session_with_output(
+            or_media::DecodeOutput::Nv12 {
+                width: 128,
+                height: 128,
+            },
+            &cancellation,
+        )
+        .unwrap();
+    let frame = session
+        .frame_at(time(0, 1), &cancellation)
+        .unwrap()
+        .unwrap();
+    let planes = frame.pixels();
+    let decoded = crate::nv12_quadrants(planes);
+    assert!(
+        decoded
+            .iter()
+            .copied()
+            .zip(TAGGED_QUADRANTS)
+            .all(|(got, want)| within_one(got, want)),
+        "the NV12 path must hand over planes that read back as the declared colour: got {decoded:?}"
     );
 }

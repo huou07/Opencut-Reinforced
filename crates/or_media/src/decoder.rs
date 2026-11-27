@@ -1,4 +1,5 @@
 use crate::{SnapshotQueue, SnapshotQueueSendError};
+use ffmpeg::ffi;
 use ffmpeg::{
     ChannelLayout, ChannelLayoutMask, Error as FfmpegError, codec, format, frame,
     software::{resampling, scaling},
@@ -38,9 +39,143 @@ const MAX_TRANSCRIPTION_FRAME_BYTES: u128 = 64 * 1024 * 1024;
 const MAX_SOFTWARE_FRAME_BYTES: usize = 256 * 1024 * 1024;
 
 /// Cached swscale context keyed by the exact input and output descriptors it
-/// was built for. Keying on the output as well lets one session alternate
-/// between RGBA (rotation fallback) and NV12 output safely.
-type ScalerCache = Option<(Pixel, u32, u32, Pixel, u32, u32, scaling::Context)>;
+/// was built for, including the INPUT colour matrix. Keying on the output as
+/// well lets one session alternate between RGBA (rotation fallback) and NV12
+/// output safely; keying on the matrix lets a session whose frames change
+/// declaration rebuild rather than keep converting with the first one it saw.
+type ScalerCache = Option<(
+    Pixel,
+    ColourMatrix,
+    u32,
+    u32,
+    Pixel,
+    u32,
+    u32,
+    scaling::Context,
+)>;
+
+/// The YUV matrix a decoded frame declares, in the terms libswscale accepts.
+///
+/// A file may say nothing about its colour at all, which is the common case:
+/// `Unspecified` then asks for the matrix this build has always used
+/// (`BITSTREAM_DEFAULT_MATRIX`, BT.601 limited range), because changing the
+/// meaning of every untagged file to gain the tagged ones would be a different
+/// bug. `Other` is every declaration whose matrix this build cannot name; it
+/// keeps the default too, and is a distinct value so a lane can count it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ColourMatrix {
+    /// libswscale's own default: BT.601, the matrix `SWS_CS_DEFAULT` names.
+    Default601,
+    Bt709,
+    /// A declaration this build recognises but does not convert with.
+    Other,
+}
+
+impl ColourMatrix {
+    /// Reads what a decoded frame declares about its colour.
+    fn of(frame: &VideoFrameBuffer) -> Self {
+        Self::from_space(frame.color_space())
+    }
+
+    fn from_space(space: ffmpeg::color::Space) -> Self {
+        match space {
+            ffmpeg::color::Space::BT709 => Self::Bt709,
+            // BT.601 exists under three names in the containers this build
+            // reads, and they share the coefficients swscale's default uses.
+            ffmpeg::color::Space::BT470BG
+            | ffmpeg::color::Space::SMPTE170M
+            | ffmpeg::color::Space::Unspecified => Self::Default601,
+            _ => Self::Other,
+        }
+    }
+
+    /// The `SWS_CS_*` constant whose coefficients this matrix converts with.
+    const fn code(self) -> i32 {
+        match self {
+            Self::Bt709 => ffi::SWS_CS_ITU709,
+            Self::Default601 | Self::Other => ffi::SWS_CS_DEFAULT,
+        }
+    }
+
+    /// Whether the scaler needs telling at all.
+    ///
+    /// A `SwsContext` built by `Context::get` already converts with its default
+    /// matrix, so the untagged case costs no call. This is an OPTIMISATION, not
+    /// a correctness property, and no lane can prove it: forcing the call for
+    /// every matrix (including the default) leaves every fixture byte-identical,
+    /// because naming the default table twice is what the context already holds.
+    /// What it buys is that a file declaring nothing takes exactly the code path
+    /// it took before this increment existed.
+    const fn needs_override(self) -> bool {
+        matches!(self, Self::Bt709)
+    }
+}
+
+/// Applies a source matrix and a destination matrix to a freshly built scaler.
+///
+/// The whole point of building the context through `Context::get` and then
+/// correcting it is that the wrapper exposes no colour settings; the call is
+/// the generation this build links, `sws_setColorspaceDetails`, and it fails
+/// loudly rather than silently converting with the wrong one.
+///
+/// WHICH table matters depends on the direction, and getting it wrong is a
+/// no-op rather than an error: a YUV→RGB conversion reads only the INPUT
+/// table, so an RGBA frame wants the source matrix on the input side; a
+/// YUV→YUV conversion reads BOTH, so an NV12 frame wants the source matrix in
+/// and the matrix this build's shaders decode with out. Passing the same table
+/// twice converts nothing, which is exactly the bug this signature prevents
+/// (a table on both sides was measured byte-identical to passing no colour at
+/// all).
+///
+/// `destination_range` is FULL for RGBA and LIMITED for NV12, and only the NV12
+/// one is load-bearing. A YUV→YUV conversion reads it and rewrites the planes
+/// accordingly; a YUV→RGB conversion ignores it, which was measured rather than
+/// assumed: passing LIMITED to the RGBA path changes no pixel on either
+/// fixture, so the value there states what the data means and cannot be proven
+/// by a lane. The NV12 value IS proven — passing FULL there produces
+/// `[208, 85, 29]` where the picture is `[197, 87, 40]`.
+fn apply_colour_matrix(
+    scaler: &scaling::Context,
+    source: ColourMatrix,
+    destination: ColourMatrix,
+    destination_range: i32,
+) -> Result<(), DecodeError> {
+    if !source.needs_override() && source == destination {
+        return Ok(());
+    }
+    // SAFETY: `scaler` owns a live `SwsContext` for the duration of the call,
+    // the coefficient tables are libswscale's own static tables, and every
+    // argument is a plain integer. The cast to `*mut` is what the C signature
+    // takes; the wrapper only ever hands out `*const`.
+    let configured = unsafe {
+        ffi::sws_setColorspaceDetails(
+            scaler.as_ptr().cast_mut(),
+            ffi::sws_getCoefficients(source.code()),
+            limited_range_code(),
+            ffi::sws_getCoefficients(destination.code()),
+            destination_range,
+            0,
+            1 << 16,
+            1 << 16,
+        )
+    };
+    if configured < 0 {
+        return Err(DecodeError::Ffmpeg(FfmpegError::Other {
+            errno: configured,
+        }));
+    }
+    Ok(())
+}
+
+/// `sws_setColorspaceDetails`'s srcRange flag: 0 is limited range (16..235).
+const fn limited_range_code() -> i32 {
+    0
+}
+
+/// `sws_setColorspaceDetails`'s dstRange flag: 1 is full range (0..255).
+const fn full_range_code() -> i32 {
+    1
+}
 
 /// Opens a video decoder with frame threading enabled.
 ///
@@ -1703,6 +1838,7 @@ fn make_video_frame(
     budgets: &RuntimeBudgets,
 ) -> Result<VideoFrame, DecodeError> {
     let (width, height, input_format) = (decoded.width(), decoded.height(), decoded.format());
+    let matrix = ColourMatrix::of(decoded);
     // Rotated media cannot be turned by swscale, so it always takes the RGBA
     // path where the rotation is applied while packing rows.
     if let DecodeOutput::Nv12 {
@@ -1730,29 +1866,34 @@ fn make_video_frame(
         .decode()
         .try_acquire(packed_len as u64)
         .map_err(DecodeError::Budget)?;
-    if !matches!(scaler, Some((format, w, h, Pixel::RGBA, ow, oh, _)) if *format == input_format && *w == width && *h == height && *ow == width && *oh == height)
+    if !matches!(scaler, Some((format, matrix_seen, w, h, Pixel::RGBA, ow, oh, _)) if *format == input_format && *matrix_seen == matrix && *w == width && *h == height && *ow == width && *oh == height)
     {
-        *scaler = Some((
+        let built = scaling::Context::get(
             input_format,
             width,
             height,
             Pixel::RGBA,
             width,
             height,
-            scaling::Context::get(
-                input_format,
-                width,
-                height,
-                Pixel::RGBA,
-                width,
-                height,
-                scaling::Flags::BILINEAR,
-            )
-            .map_err(DecodeError::Ffmpeg)?,
+            scaling::Flags::BILINEAR,
+        )
+        .map_err(DecodeError::Ffmpeg)?;
+        // The output side of a YUV→RGB conversion is the RGB triple itself, so
+        // the destination table is never read; the range still is.
+        apply_colour_matrix(&built, matrix, matrix, full_range_code())?;
+        *scaler = Some((
+            input_format,
+            matrix,
+            width,
+            height,
+            Pixel::RGBA,
+            width,
+            height,
+            built,
         ));
     }
 
-    let Some((_, _, _, _, _, _, scaler)) = scaler.as_mut() else {
+    let Some((_, _, _, _, _, _, _, scaler)) = scaler.as_mut() else {
         return Err(DecodeError::InvalidFrameData);
     };
     let mut rgba = VideoFrameBuffer::empty();
@@ -1844,6 +1985,7 @@ fn make_nv12_frame(
     {
         return Err(DecodeError::InvalidFrameData);
     }
+    let matrix = ColourMatrix::of(decoded);
     let frame_bytes = (target_width as usize)
         .checked_mul(target_height as usize)
         .and_then(|luma| luma.checked_add(luma / 2))
@@ -1853,28 +1995,41 @@ fn make_nv12_frame(
         .decode()
         .try_acquire(frame_bytes as u64)
         .map_err(DecodeError::Budget)?;
-    if !matches!(scaler, Some((format, w, h, Pixel::NV12, ow, oh, _)) if *format == input_format && *w == width && *h == height && *ow == target_width && *oh == target_height)
+    if !matches!(scaler, Some((format, matrix_seen, w, h, Pixel::NV12, ow, oh, _)) if *format == input_format && *matrix_seen == matrix && *w == width && *h == height && *ow == target_width && *oh == target_height)
     {
-        *scaler = Some((
+        let built = scaling::Context::get(
             input_format,
             width,
             height,
             Pixel::NV12,
             target_width,
             target_height,
-            scaling::Context::get(
-                input_format,
-                width,
-                height,
-                Pixel::NV12,
-                target_width,
-                target_height,
-                scaling::Flags::BILINEAR,
-            )
-            .map_err(DecodeError::Ffmpeg)?,
+            scaling::Flags::BILINEAR,
+        )
+        .map_err(DecodeError::Ffmpeg)?;
+        // A YUV→YUV conversion reads BOTH tables. The destination is the
+        // byte order every NV12 consumer in this tree inverts, so a BT.709
+        // source is converted INTO BT.601 here rather than being handed over
+        // as BT.709 planes that the shader would read as BT.601 (measured 8 to
+        // 11 counts of error on a saturated picture, against 2 for converting).
+        apply_colour_matrix(
+            &built,
+            matrix,
+            ColourMatrix::Default601,
+            limited_range_code(),
+        )?;
+        *scaler = Some((
+            input_format,
+            matrix,
+            width,
+            height,
+            Pixel::NV12,
+            target_width,
+            target_height,
+            built,
         ));
     }
-    let Some((_, _, _, _, _, _, scaler)) = scaler.as_mut() else {
+    let Some((_, _, _, _, _, _, _, scaler)) = scaler.as_mut() else {
         return Err(DecodeError::InvalidFrameData);
     };
     let mut buffer = VideoFrameBuffer::empty();
