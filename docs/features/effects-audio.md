@@ -292,6 +292,20 @@ satisfied by a linear falloff, by a halved exponential and by a stretched one, a
 three render a visibly different picture. A property that many wrong values share
 cannot carry a claim about which value ships.
 
+### The fused run was fused in one dimension
+
+Five pointwise effects are drawn as one run so the frame is read and written once
+instead of five times. That part worked. What did not: the run was single-threaded
+while every per-pixel pass beside it had been banded for rounds. Fusing saved memory
+traffic and no time, so five effects cost five threads' worth of nothing — 61.11 ms
+at 1920×1080 against 8.76 banded.
+
+The measurement that made the shape visible was the asymmetry between stacks. One
+brightness alone cost 14.54 ms and had never entered the fused path at all, because
+a run of one effect is left to its own pass. Routing that path through the same
+banded run took it to 3.59 ms and removed the second implementation of "draw a
+pointwise grade".
+
 ### The halves around the blur were the expensive part
 
 A glow is four passes: isolate what is bright, spread it with the two box passes a
