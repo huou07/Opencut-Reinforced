@@ -124,6 +124,19 @@ duplicate request over a page that was just appended.
 - `apps/or_app/lib/screens/editor_media_preview.dart` — one item's preview states
 - `apps/or_app/lib/` — import, relink and artifact loading flows
 
+## A filter over part of a library says which part
+
+The library loads fifty items at a time, and the search field filters the rows it
+has loaded. So an empty result is a fact about those rows, not about the library —
+and with two hundred and twelve items the old sentence "No media matches this
+search." was a claim about the hundred and sixty-two it had never read.
+
+The panel now says `No match among the 50 of 212 items loaded so far. Load more to
+keep searching.` while a page remains, and only falls back to the short sentence when
+everything is loaded. This is the same correction the CLI's bounded folder walk
+needed: a "not found" that really means "I stopped looking" is the answer that makes
+a person stop looking too.
+
 ## Known gaps
 
 Representative camera-media compatibility and Android physical-device

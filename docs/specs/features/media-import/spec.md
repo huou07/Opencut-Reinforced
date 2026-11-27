@@ -101,6 +101,16 @@ transcode, install a build, or file a bug.
   same row with its format and duration, and a line that omits the warning reads as
   a file that will play. Every surface that lists an item MUST ask that one
   function rather than keeping its own answer.
+- **R19b** A surface that FILTERS a library MUST NOT report an empty result as a
+  fact about the whole library when it has read only part of it. The media panel
+  filters the pages it has loaded — fifty at a time — so with two hundred items and
+  one page in hand an empty match is a fact about fifty rows, and the sentence
+  "No media matches this search." was a claim about the other hundred and sixty-two.
+  The same wrong answer the bounded folder walk had to stop giving (`R20`'s
+  `search_stopped`): a caller who reads "no match" stops looking. The sentence MUST
+  name how many rows were searched and how many exist, and the load-more control
+  beside it is the way to widen the search.
+
 - **R20** A project with MANY missing sources MUST be answerable in one command, and
   the batch MUST NOT guess: `or media missing` reports each gone source with the
   files under a caller-named folder whose NAME matches, and
@@ -198,6 +208,12 @@ transcode, install a build, or file a bug.
   and timeline references and is undoable.
 - **AC9** Opening a project with a missing source does not probe it and does not
   fail.
+- **AC11** A filtered library that matches nothing MUST say how much of it was
+  searched when more pages exist, and MUST NOT print the sentence that claims the
+  whole library. Proven through the real panel with two hundred and twelve items
+  and fifty loaded: the sentence names `of 212 items loaded so far` and the
+  whole-library wording is absent.
+
 - **AC10** Folder import refuses more than 64 files and non-regular entries before
   mutating state.
 
@@ -215,6 +231,7 @@ transcode, install a build, or file a bug.
 | AC7 | `scripts/ui_scenarios/mov-import.json` with `OR_FFPROBE_PATH` pointing at a missing executable | journey |
 | AC8 | `crates/or_core/src/application/tests/media.rs`; `apps/or_app/test/library_screen_test.dart` | unit + widget |
 | AC9 | `crates/or_core/tests/project_storage.rs` (open validates URIs without probing) | integration |
+| AC11 | `apps/or_app/test/widget_test.dart::a search that finds nothing names the part it searched` — the real panel with 212 items and 50 loaded. **Proven red** by disabling the bounded sentence: `Found 0 widgets with text containing of 212 items loaded so` | widget |
 | AC1 end to end | `scripts/ui_scenarios/existing-project-import.json` | journey |
 
 ## Non-goals and rejected alternatives

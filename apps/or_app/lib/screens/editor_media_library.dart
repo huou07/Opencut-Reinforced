@@ -14,6 +14,27 @@ import 'editor_panel_header.dart';
 /// Number of `EditorMediaLibraryPanel` builds, for rebuild-cost tests.
 int mediaLibraryPanelBuilds = 0;
 
+/// What an empty filtered library says, given how much of it is loaded.
+///
+/// The filter runs over the rows in hand, never over the library, so the honest
+/// answer depends on whether more pages exist. A panel holding fifty of two hundred
+/// and twelve items cannot say "no media matches" — that is a claim about the whole
+/// library — and the sentence has to name the part it did look at, with the load
+/// button beside it as the way to widen the search.
+String _emptySearchSentence(String needle, ProjectMediaPage? page) {
+  final loaded = page?.items.length ?? 0;
+  final total = page?.totalCount ?? 0;
+  final more = page?.nextOffset != null;
+  if (more) {
+    return 'No match among the $loaded of $total items loaded so far. '
+        'Load more to keep searching.';
+  }
+  if (needle.isEmpty) {
+    return 'No media matches this search.';
+  }
+  return 'No media matches "$needle".';
+}
+
 class EditorMediaLibraryPanel extends StatelessWidget {
   const EditorMediaLibraryPanel({
     super.key,
@@ -307,9 +328,17 @@ class EditorMediaLibraryPanel extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        (searchController?.text ?? '').isEmpty
-                            ? 'No media matches this search.'
-                            : 'No media matches "${searchController!.text}".',
+                        // A filter runs over the pages this panel has LOADED, so an
+                        // empty result is a fact about those rows, not about the
+                        // library: saying "no media matches" while fifty of two
+                        // hundred and twelve items are in hand is the same wrong
+                        // answer the CLI's bounded folder walk had to stop giving.
+                        // When more pages exist the sentence says what was searched
+                        // and the button beside it loads the rest.
+                        _emptySearchSentence(
+                          searchController?.text ?? '',
+                          page,
+                        ),
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           color: OrColors.textMuted,

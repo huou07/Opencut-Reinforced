@@ -3762,6 +3762,86 @@ void main() {
     );
   });
 
+  /// A search that finds nothing says how much of the library it searched.
+  ///
+  /// The filter runs over the LOADED pages, so with two hundred items and fifty in
+  /// hand an empty result is a fact about fifty rows. The old sentence ("No media
+  /// matches this search.") claimed the whole library, which is the wrong answer in
+  /// the one state a person is most likely to believe it — the CLI's bounded folder
+  /// walk had to stop making the same claim.
+  testWidgets('a search that finds nothing names the part it searched', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    // The panel filters through a controller its OWNER holds; without one it draws
+    // the unfiltered list, so the lane has to supply it the way the shell does.
+    final search = TextEditingController();
+    addTearDown(search.dispose);
+    final items = List<ProjectMediaItem>.generate(
+      50,
+      (index) => ProjectMediaItem(
+        mediaId: 'row-$index',
+        sourceUri: Uri.file('/library/clip-$index.mp4').toString(),
+        formatNames: const ['mp4'],
+        duration: '1 s',
+        videoDetails: '640×360 h264',
+        audioDetails: null,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 900,
+            height: 700,
+            child: EditorMediaLibraryPanel(
+              searchController: search,
+              page: ProjectMediaPage(
+                projectId: 'project',
+                projectInstanceId: 'instance',
+                projectRevision: BigInt.one,
+                items: items,
+                totalCount: 212,
+                offset: 0,
+                limit: 50,
+                nextOffset: 50,
+              ),
+              previews: const {},
+              loading: false,
+              loadingMore: false,
+              error: null,
+              onImport: () {},
+              onImportFolder: () {},
+              onLoadMore: () {},
+              onRefresh: () {},
+              onRemove: (_) {},
+              onRelink: (_) {},
+              onGenerateCaptions: (_) async {},
+              onCleanUpAudio: (_) async {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.enterText(
+      find.byKey(const ValueKey('media-search')),
+      'nothing-matches-this',
+    );
+    await tester.pump();
+    expect(
+      find.textContaining('of 212 items loaded so far'),
+      findsOneWidget,
+      reason: 'an empty filter over two hundred items must name how many it looked at',
+    );
+    expect(
+      find.text('No media matches "nothing-matches-this".'),
+      findsNothing,
+      reason:
+          'that sentence claims the whole library, and only 50 rows were read',
+    );
+  });
+
   /// The batch fixes more than the row the person could see.
   ///
   /// The per-row menu fixes one source, so a folder that moved needs one gesture
