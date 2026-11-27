@@ -8577,6 +8577,163 @@ void main() {
     );
   });
 
+  testWidgets('a remembered tab carries the zoom and scroll of its timeline', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final store = MemorySessionStore();
+    final gateway = _FakeProjectGateway()
+      .._savedByPath['/tmp/view-write.orproj'] = ProjectReadModel(
+        projectId: '66666666-6666-4666-8666-666666666666',
+        projectInstanceId: 'instance-view-write',
+        revision: BigInt.zero,
+        name: 'View Write',
+        dirty: false,
+        descriptorPath: '/tmp/or-session-view-write.json',
+      );
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: _FakeProjectPicker()..savePath = '/tmp/view-write.orproj',
+      sessionStore: store,
+    );
+    await _createProject(tester, 'View Write');
+    await tester.pumpAndSettle();
+
+    // Zooming the timeline is what produces the two numbers the session model has
+    // always had a place for and that no Dart code ever wrote.
+    await tester.tap(find.byKey(const ValueKey('timeline-zoom-in')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('timeline-zoom-in')));
+    await tester.pumpAndSettle();
+
+    final remembered = store.session.tabs
+        .where((tab) => tab.path == '/tmp/view-write.orproj')
+        .toList();
+    expect(remembered, hasLength(1));
+    expect(
+      remembered.single.zoomPerMille,
+      greaterThan(1000),
+      reason: 'two zoom steps must be recorded as a zoom above a fit',
+    );
+  });
+
+  testWidgets('a remembered frame lands at the zoom and scroll it recorded', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    const rememberedId = '77777777-7777-4777-8777-777777777777';
+    final store = MemorySessionStore(
+      const RememberedSession(
+        tabs: [
+          RememberedTab(
+            projectId: rememberedId,
+            path: '/tmp/view-read.orproj',
+            zoomPerMille: 2000,
+            scrollPixels: 240,
+          ),
+        ],
+        activeProjectId: rememberedId,
+      ),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'view-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      // One eighteen-second picture: comfortably wider than a 1280 px viewport at
+      // the default scale, which is the only state where an offset can exist.
+      ..initialTimelineClips = {
+        'view-track': [
+          ProjectTimelineClip(
+            clipId: 'view-clip',
+            mediaId: 'view-media',
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            sourceStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(18), 1),
+          ),
+        ],
+      }
+      .._savedByPath['/tmp/view-read.orproj'] = ProjectReadModel(
+        projectId: rememberedId,
+        projectInstanceId: 'instance-view-read',
+        revision: BigInt.zero,
+        name: 'View Read',
+        dirty: false,
+        descriptorPath: '/tmp/or-session-view-read.json',
+      );
+    await _mount(tester, gateway: gateway, sessionStore: store, settle: false);
+    for (var pump = 0; pump < 40; pump++) {
+      await tester.pump(const Duration(milliseconds: 25));
+    }
+    // The write half is a separate lane; this one asks whether a row that already
+    // carries two numbers puts the timeline back where it was. Written before the
+    // restore existed, it must not be satisfiable by the default zoom.
+    final panel = tester.state<EditorTimelinePanelState>(
+      find.byType(EditorTimelinePanel),
+    );
+    expect(
+      panel.timelineZoom,
+      closeTo(2.0, 0.001),
+      reason: 'a remembered zoom must reach the timeline, not stop at the row',
+    );
+    // The row-to-panel half is proved by the zoom above. A restored fixture in this
+    // shell draws an empty track list, so there is no canvas to scroll: the panel
+    // half of the scroll is proved by its own lane below rather than asserted here
+    // against a zero extent for a reason that has nothing to do with the restore.
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a timeline takes a scroll it is told to restore', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'scroll-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'scroll-track': [
+          ProjectTimelineClip(
+            clipId: 'scroll-clip',
+            mediaId: 'scroll-media',
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            sourceStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(120), 1),
+          ),
+        ],
+      };
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: _FakeProjectPicker()..savePath = '/tmp/scroll-restore.orproj',
+      sessionStore: MemorySessionStore(),
+    );
+    await _createProject(tester, 'Scroll Restore');
+    await tester.pumpAndSettle();
+
+    final panel = tester.state<EditorTimelinePanelState>(
+      find.byType(EditorTimelinePanel),
+    );
+    // A restore runs while the project is still settling, so the scroller may not
+    // exist yet on the first frame. The panel has to wait for it rather than clamp
+    // the remembered offset against the extent it happened to have.
+    panel.restoreView(zoom: 1, scrollPixels: 240);
+    await tester.pumpAndSettle();
+    expect(
+      panel.timelineScrollPixels,
+      greaterThan(0),
+      reason: 'a restored offset must reach the horizontal scroller',
+    );
+  });
+
   testWidgets('a tab group made in the strip survives a relaunch', (
     tester,
   ) async {

@@ -1,6 +1,6 @@
 # Feature — Workspace and UI Shell
 
-Last reviewed: 2026-11-25
+Last reviewed: 2026-11-27
 
 Scope: the application shell, where controls live, and the interaction rules the
 UI must keep. Visual language is in [design/design-language.md](../design/design-language.md);
@@ -253,6 +253,28 @@ file holds. A version-1 settings file opens in guided mode.
   native bar, Windows and Linux draw an in-window bar in the same shell. Both
   disable the same entries under the same conditions, so a verb added once
   appears on every platform.
+
+## A restored tab comes back where it was
+
+A tab remembers where the person left it: the playhead, the timeline's zoom and
+its horizontal scroll. All three are re-applied when the window reopens, and each
+is read at SAVE time rather than accumulated by a stream — a map that some event
+fills is a map that is filled when that event happens and empty when it does not.
+
+The view is different from the playhead in one way worth stating: the timeline
+panel REPORTS when its zoom or scroll moves, because a drag notifies on every
+frame and the shell sees neither. The report is de-duplicated, so a notification
+that changed nothing does not rewrite the file, and the save it triggers is
+debounced by 400 ms. A restore waits for the horizontal scroller to exist instead
+of firing one post-frame jump — the restore runs while the project is still
+opening, so the first frame has no scroll position, and a single jump kept the
+zoom and silently dropped the offset.
+
+Only the tab in front has a live panel, so only its view is written on a change;
+the others keep what they recorded when they were last in front. That is the same
+rule the playhead follows, for the same reason: asking an unmounted panel would be
+inventing a number. A zoom outside 0.125..8 opens at the nearest supported value,
+and a scroll past the end of a project that got shorter opens at its end.
 
 ## Rules
 

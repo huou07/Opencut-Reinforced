@@ -97,9 +97,20 @@ class EditorTimelinePanel extends StatefulWidget {
     required this.mediaPreviews,
     required this.onAddMediaToTimeline,
     this.onClipSelectionChanged,
+    this.onViewChanged,
   });
 
   final bool compact;
+
+  /// Reports the timeline's zoom and scroll whenever either one changes.
+  ///
+  /// The shell remembers a tab's view, and until this existed the panel kept its
+  /// zoom in a private field and its scroll in a controller: nothing outside could
+  /// see either, so `TabViewState.scroll_pixels` and `zoom_per_mille` were
+  /// serialised, bridged and validated and never once written. Reported on change
+  /// rather than read at save time because the panel is the only object that knows
+  /// when a value MOVED, and a save that polled would have to ask every frame.
+  final void Function(double zoom, double scrollPixels)? onViewChanged;
 
   /// The guided next step, rendered as the first toolbar item so it can
   /// never change a pane's height.
@@ -368,6 +379,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
   void initState() {
     super.initState();
     widget.previewState.addListener(_onPreviewStateChanged);
+    _horizontalController.addListener(_reportTimelineView);
   }
 
   void _onPreviewStateChanged() {
@@ -389,6 +401,11 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     if (oldWidget.previewState != widget.previewState) {
       oldWidget.previewState.removeListener(_onPreviewStateChanged);
       widget.previewState.addListener(_onPreviewStateChanged);
+    }
+    if (oldWidget.onViewChanged != widget.onViewChanged) {
+      _reportedZoom = null;
+      _reportedPixels = null;
+      _reportTimelineView();
     }
     final previousProject = oldWidget.project;
     final nextProject = widget.project;
@@ -1571,6 +1588,86 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
   /// Current zoom, so a zoom key steps from where the timeline already is.
   double get timelineZoom => _timelineZoom;
 
+  /// How far the timeline is scrolled, in pixels.
+  ///
+  /// Read from the controller rather than kept beside it: a scroll offset the panel
+  /// tracked itself would be a second answer to a question the scroll view already
+  /// answers, and the two would disagree the first time a gesture moved it.
+  double get timelineScrollPixels =>
+      _horizontalController.hasClients ? _horizontalController.offset : 0.0;
+
+  /// Puts the timeline back where a remembered tab left it.
+  ///
+  /// The jump happens after the next frame because the scroll view has no extent
+  /// until it has laid out: a `jumpTo` in the same frame is clamped to zero, which
+  /// is how a restore silently returns to the start of the timeline. The offset is
+  /// still clamped to what the view can reach, because a project that got shorter
+  /// while the window was closed must not ask for a position it cannot show.
+  /// A view a restore asked for that the timeline could not yet take.
+  ///
+  /// The restore runs while the project is still opening, and the horizontal
+  /// scrollable is not attached until the tracks arrive and lay out. A one-shot
+  /// post-frame callback therefore found no scroll position at all and the zoom
+  /// landed while the scroll silently did not, which is the exact half-restore
+  /// this change exists to remove.
+  ({double zoom, double scrollPixels, int attempts})? _pendingView;
+
+  /// How many frames a restore waits for the timeline to be able to scroll.
+  ///
+  /// Two seconds at 60 Hz: the wait is a layout the next frame will do anyway, and
+  /// a track list that never arrives costs nothing visible past it.
+  static const int _restoreFrameAttempts = 120;
+
+  void restoreView({required double zoom, required double scrollPixels}) {
+    if (zoom <= 0 || !zoom.isFinite) return;
+    setState(() {
+      _timelineZoom = zoom.clamp(0.125, 8).toDouble();
+      _fitTimelineToView = false;
+    });
+    // Reset first so the zoom change does not report the OLD offset as the view the
+    // person just restored: the pair about to be applied is the one worth writing.
+    _reportedZoom = null;
+    _reportedPixels = null;
+    _pendingView = (zoom: zoom, scrollPixels: scrollPixels, attempts: 0);
+    _applyPendingView();
+  }
+
+  void _applyPendingView() {
+    final pending = _pendingView;
+    if (pending == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final position = _horizontalController.hasClients
+          ? _horizontalController.position
+          : null;
+      // Nothing to scroll into yet, or the canvas is still the width the old zoom
+      // gave it: both mean the next frame can still answer yes, so wait for it
+      // rather than clamping the remembered offset against a stale extent.
+      final ready =
+          position != null &&
+          (position.maxScrollExtent > 0 || pending.scrollPixels <= 0);
+      if (!ready) {
+        if (pending.attempts >= _restoreFrameAttempts) {
+          _pendingView = null;
+          return;
+        }
+        _pendingView = (
+          zoom: pending.zoom,
+          scrollPixels: pending.scrollPixels,
+          attempts: pending.attempts + 1,
+        );
+        _applyPendingView();
+        return;
+      }
+      _pendingView = null;
+      final offset = pending.scrollPixels
+          .clamp(0.0, position.maxScrollExtent)
+          .toDouble();
+      if (offset > 0) _horizontalController.jumpTo(offset);
+      _reportTimelineView();
+    });
+  }
+
   void changeZoom(double zoom) => _changeTimelineZoom(zoom);
 
   void fitToView() {
@@ -1926,6 +2023,26 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     unawaited(widget.onRippleDeleteClip!(project, clip));
   }
 
+  /// The last pair this panel reported, so a scroll notification that changed
+  /// nothing does not write the session file again.
+  ///
+  /// A scroll controller notifies on every frame of a drag and again on every
+  /// layout, and a save per notification would rewrite the row ten times a second
+  /// for a gesture nobody has finished making.
+  double? _reportedZoom;
+  double? _reportedPixels;
+
+  void _reportTimelineView() {
+    final report = widget.onViewChanged;
+    if (report == null || !mounted) return;
+    final zoom = _timelineZoom;
+    final pixels = timelineScrollPixels;
+    if (_reportedZoom == zoom && _reportedPixels == pixels) return;
+    _reportedZoom = zoom;
+    _reportedPixels = pixels;
+    report(zoom, pixels);
+  }
+
   void _changeTimelineZoom(double zoom) {
     final leftTime = _horizontalController.hasClients && _pixelsPerSecond > 0
         ? _horizontalController.offset / _pixelsPerSecond
@@ -1934,6 +2051,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       _fitTimelineToView = false;
       _timelineZoom = zoom.clamp(0.125, 8).toDouble();
     });
+    _reportTimelineView();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_horizontalController.hasClients) return;
       final offset = (leftTime * _pixelsPerSecond)

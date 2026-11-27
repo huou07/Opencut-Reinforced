@@ -553,6 +553,10 @@ class _AppShellState extends State<AppShell> {
     RememberedSession remembered,
   ) async {
     final tab = remembered.tabs.where((tab) => tab.path == path).firstOrNull;
+    // The view is restored BEFORE the playhead is considered, and separately from
+    // it: a tab whose row carries a zoom and no playhead still left the timeline
+    // somewhere, and nesting this under the playhead's early return threw that away.
+    _applyRememberedTimelineView(tab?.view);
     final playhead = tab?.view.playhead;
     if (playhead == null) return;
     final session = _activeSession;
@@ -572,6 +576,42 @@ class _AppShellState extends State<AppShell> {
       _pendingPreviewSeekInstance = project.projectInstanceId;
     });
   }
+
+  /// Puts the timeline back at the zoom and scroll a tab's row recorded.
+  ///
+  /// A post-frame callback because a scroll offset means nothing until the timeline
+  /// has laid out, and [zoomPerMille] zero means the row predates this field being
+  /// written — a tab remembered before then must open at the default rather than
+  /// being restored to a zoom nobody chose.
+  void _applyRememberedTimelineView(RememberedView? view, {int attempt = 0}) {
+    if (view == null || view.zoomPerMille <= 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final editor = _editorKey.currentState;
+      if (editor == null) {
+        // The restore is asked for the moment the file opens, and the editor pane
+        // is built a frame or two later, so the first attempts have nothing to
+        // speak to. Retried on frames rather than on a timer: the wait is a layout
+        // the next frame is already going to do, and a timer would add latency to
+        // every restore that did not need it.
+        if (attempt < _rememberedViewAttempts) {
+          _applyRememberedTimelineView(view, attempt: attempt + 1);
+        }
+        return;
+      }
+      editor.restoreTimelineView(
+        zoom: view.zoomPerMille / 1000.0,
+        scrollPixels: view.scrollPixels.toDouble(),
+      );
+    });
+  }
+
+  /// How many frames a remembered view waits for its editor pane to exist.
+  ///
+  /// Two seconds of frames at 60 Hz: long enough for a project that opens from a
+  /// cold media probe, short enough that a pane which never appears costs nothing
+  /// visible.
+  static const int _rememberedViewAttempts = 120;
 
   /// The project's content end, or null when the preview could not say.
   ///
@@ -627,6 +667,23 @@ class _AppShellState extends State<AppShell> {
   /// overwrite a remembered row with the empty one the window starts with. That is
   /// the failure mode this guard exists for: remembering a launch that has not
   /// finished restoring forgets everything.
+  /// Writes the session row when the timeline's zoom or scroll moves.
+  ///
+  /// Debounced through a short timer because a drag notifies on every frame and a
+  /// save per frame would rewrite the file dozens of times for one gesture. The
+  /// timer is cancelled on dispose: a window closed mid-drag must not leave a save
+  /// armed against a store whose shell is gone.
+  Timer? _viewRemembered;
+  static const Duration _viewRememberDelay = Duration(milliseconds: 400);
+
+  void _onTimelineViewChanged(double zoom, double scrollPixels) {
+    _viewRemembered?.cancel();
+    _viewRemembered = Timer(_viewRememberDelay, () {
+      if (!mounted) return;
+      unawaited(_rememberSession());
+    });
+  }
+
   Future<void> _rememberSession() async {
     if (!_sessionRestored) return;
     try {
@@ -643,11 +700,20 @@ class _AppShellState extends State<AppShell> {
             await _previewPosition(tab.session) ??
             _rememberedPlayheads[tab.path];
       }
+      // The timeline's own view is read from the LIVE panel, which only exists for
+      // the tab in front: the others keep whatever they recorded before, because
+      // asking an unmounted panel would be inventing a number. Its two fields have
+      // been in the session model since it was written and nothing ever produced
+      // them, so a restored tab always opened at the default zoom on the left edge.
+      final view = _editorKey.currentState?.timelineView;
       await _sessionStore.save(
         rememberedFrom(
           _tabs,
           projectIdFor: (path) => _projectIdsByPath[path],
           playheadFor: (path) => playheads[path],
+          viewFor: (path) => path == _activeProjectPath && view != null
+              ? (zoom: view.zoom, scrollPixels: view.scrollPixels)
+              : null,
         ),
       );
     } catch (_) {
@@ -1005,6 +1071,8 @@ class _AppShellState extends State<AppShell> {
     // callback that outlives this State.
     _saveNotice?.cancel();
     _saveNotice = null;
+    _viewRemembered?.cancel();
+    _viewRemembered = null;
     _welcomeDeadline?.cancel();
     _motionInsertLog.dispose();
     _mediaPreviewUpdates.dispose();
@@ -1707,6 +1775,7 @@ class _AppShellState extends State<AppShell> {
               onOpenMotion: () => unawaited(_openMotionMaterialize()),
               onCopyClip: _copyTimelineClip,
               onPasteClip: _pasteTimelineClip,
+              onTimelineViewChanged: _onTimelineViewChanged,
               motionOutputDirectory: _motionOutputDirectory,
               motionInsertLog: _motionInsertLog,
               onInsertMotionClip: _addMaterializedIllustration,

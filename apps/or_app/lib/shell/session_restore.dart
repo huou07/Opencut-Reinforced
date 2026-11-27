@@ -279,6 +279,13 @@ RememberedSession rememberedFrom(
   ProjectTabs tabs, {
   required String? Function(String path) projectIdFor,
   ProjectRationalTime? Function(String path)? playheadFor,
+
+  /// How the tab's timeline was zoomed and scrolled, in the model's own units.
+  ///
+  /// Per-mille for the zoom and pixels for the offset, which is what `TabViewState`
+  /// stores. A callback rather than a field on a tab for the same reason the other
+  /// two are: only the tab in front has a live panel to ask.
+  ({double zoom, double scrollPixels})? Function(String path)? viewFor,
 }) {
   final remembered = <RememberedTab>[];
   String? activeProjectId;
@@ -291,11 +298,17 @@ RememberedSession rememberedFrom(
     // had watched. `playheadFor` is a callback rather than a field on a tab for the
     // same reason `projectIdFor` is: a tab knows its session, not its view, and
     // asking the session at save time is what makes the value the CURRENT one.
+    final view = viewFor?.call(tab.path);
     remembered.add(
       RememberedTab(
         projectId: id,
         path: tab.path,
         playhead: RememberedTab.encodePlayhead(playheadFor?.call(tab.path)),
+        // Rounded to the nearest thousandth of a fit and stored as a whole
+        // per-mille, because that is the unit the session model validates: a
+        // fractional value would be a second way to say the same thing.
+        scrollPixels: view == null ? 0 : view.scrollPixels.round(),
+        zoomPerMille: view == null ? 0 : (view.zoom * 1000).round(),
         groupId: tab.groupId,
       ),
     );

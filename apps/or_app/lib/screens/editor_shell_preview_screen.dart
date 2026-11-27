@@ -72,6 +72,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onOpenMotion,
     this.onCopyClip,
     this.onPasteClip,
+    this.onTimelineViewChanged,
     this.motionOutputDirectory,
     this.motionInsertLog,
     this.onInsertMotionClip,
@@ -191,6 +192,9 @@ class EditorShellPreviewScreen extends StatefulWidget {
     ProjectRationalTime position,
   )?
   onPasteClip;
+
+  /// Called when the timeline's zoom or scroll moves, so the shell can remember it.
+  final void Function(double zoom, double scrollPixels)? onTimelineViewChanged;
 
   /// A project-adjacent folder where materialised motion clips are written.
   final String? motionOutputDirectory;
@@ -1451,6 +1455,29 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     (_timelineKey.currentState?.timelineZoom ?? 1) * factor,
   );
 
+  /// How the timeline is zoomed and scrolled, for the shell to remember.
+  ///
+  /// Null when there is no timeline to ask. These two numbers have been part of the
+  /// session model since it was written — serialised, bridged and validated — and
+  /// no Dart code ever produced them, so the file recorded zero and a restored tab
+  /// always opened at the default zoom on the left edge.
+  ({double zoom, double scrollPixels})? get timelineView {
+    final panel = _timelineKey.currentState;
+    if (panel == null) return null;
+    return (zoom: panel.timelineZoom, scrollPixels: panel.timelineScrollPixels);
+  }
+
+  /// Puts the timeline where a remembered tab left it.
+  void restoreTimelineView({
+    required double zoom,
+    required double scrollPixels,
+  }) {
+    _timelineKey.currentState?.restoreView(
+      zoom: zoom,
+      scrollPixels: scrollPixels,
+    );
+  }
+
   void fitTimeline() => _timelineKey.currentState?.fitToView();
 
   void duplicateSelectedClip() =>
@@ -1910,6 +1937,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             mediaPreviews: widget.mediaPreviews,
             onAddMediaToTimeline: widget.onAddMediaToTimeline,
             onClipSelectionChanged: _onTimelineClipSelectionChanged,
+            onViewChanged: widget.onTimelineViewChanged,
           ),
         ),
       ],
@@ -2025,6 +2053,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             mediaPreviews: widget.mediaPreviews,
             onAddMediaToTimeline: widget.onAddMediaToTimeline,
             onClipSelectionChanged: _onTimelineClipSelectionChanged,
+            onViewChanged: widget.onTimelineViewChanged,
           ),
         ),
         _MobileToolDock(
