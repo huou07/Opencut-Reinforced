@@ -81,6 +81,38 @@ Mutants that DID go red, as they should:
 | NV12 destination = source matrix | NV12 lane red |
 | NV12 destination range = full | NV12 lane red |
 
+## What the macOS gate found
+
+The first version of the lanes compared against ffmpeg's Debian numbers with a
+one-count tolerance. The macOS gate came back **red on both tagged lanes**:
+
+```
+macOS  got [[198, 88, 40], [39, 160, 89], [88, 89, 198], [224, 224, 224]]
+Debian got [[197, 87, 40], [39, 159, 88], [87, 87, 197], [223, 223, 223]]
+```
+
+The decoder was right on both hosts; the two libswscale builds round the same
+coefficients differently. So the tolerance is now two counts, with the
+measurement in the comment and the reason: the separation that carries the
+claim is TEN counts, and a one-count bound is an assertion that gets deleted
+rather than read.
+
+**A second defect in the same lane, found while fixing the first.** The "this
+lane could not pass trivially" guard compared the tagged result against the
+UNTAGGED fixture — but those are two different encodes of the same picture, and
+the untagged one converted with BT.601 lands within two counts of the tagged
+one's correct answer. The guard would therefore have stayed green on a decoder
+that ignored the declaration completely. It now compares against
+`TAGGED_IF_IGNORED`, the numbers the tagged file produces when the fix is
+reverted, measured rather than assumed. Both mutants still go red with the wider
+tolerance:
+
+```
+revert BT709 => Default601
+  got [[187, 79, 43], …]     want [[197, 87, 40], …]
+  NV12 got [[188, 80, 44], …]
+```
+
 ## What this does NOT establish
 
 - **Not BT.2020 and not HDR.** A matrix this build cannot name falls back to the

@@ -1075,16 +1075,39 @@ fn decoded_quadrants(file_name: &str) -> Vec<[u8; 3]> {
 /// The four colours the fixtures hold, as ffmpeg's own decoder reports them.
 ///
 /// `ffmpeg -i or-colour-tagged.mp4 -frames:v 1 -f rawvideo -pix_fmt rgba`
-/// gives exactly these, and the numbers matter: they are what a viewer would
-/// see, so a decoder that ignores the file's colour matrix reports the SECOND
-/// row instead of the first and this lane is what notices.
+/// gives exactly these on Debian, and the numbers matter: they are what a viewer
+/// would see.
 const TAGGED_QUADRANTS: [[u8; 3]; 4] =
     [[197, 87, 40], [39, 159, 88], [87, 87, 197], [223, 223, 223]];
 const UNTAGGED_QUADRANTS: [[u8; 3]; 4] =
     [[197, 86, 38], [38, 159, 88], [88, 88, 197], [223, 223, 223]];
 
-fn within_one(left: [u8; 3], right: [u8; 3]) -> bool {
-    left.iter().zip(right).all(|(l, r)| l.abs_diff(r) <= 1)
+/// What the TAGGED fixture decodes to when its declaration is ignored.
+///
+/// Measured by reverting `ColourMatrix::from_space` to answer `Default601` for
+/// every declaration. It is the picture this lane exists to be different from,
+/// and it is a separate constant rather than "the untagged fixture" because that
+/// fixture is a DIFFERENT ENCODE of the same picture: converting it with BT.601
+/// lands within two counts of the tagged file's correct answer, so comparing the
+/// two would pass on a decoder that ignored the declaration entirely.
+const TAGGED_IF_IGNORED: [[u8; 3]; 4] =
+    [[187, 79, 43], [49, 176, 90], [88, 81, 192], [223, 223, 223]];
+
+/// Two counts, not one, and the number is measured rather than chosen.
+///
+/// The same file decodes to `[[197, 87, 40], [39, 159, 88], [87, 87, 197], …]`
+/// on Debian's libswscale and `[[198, 88, 40], [39, 160, 89], [88, 89, 198], …]`
+/// on the macOS one the gate runs on: the two builds round the same coefficients
+/// differently. A one-count tolerance made this lane red on macOS for a decoder
+/// that was right, which is the kind of assertion that gets deleted instead of
+/// read. The separation that matters is ten counts (see `TAGGED_IF_IGNORED`), so
+/// two leaves seven of slack.
+const COLOUR_TOLERANCE: u8 = 2;
+
+fn within_tolerance(left: [u8; 3], right: [u8; 3]) -> bool {
+    left.iter()
+        .zip(right)
+        .all(|(l, r)| l.abs_diff(r) <= COLOUR_TOLERANCE)
 }
 
 #[test]
@@ -1095,15 +1118,19 @@ fn a_bt709_file_decodes_with_the_matrix_it_declares() {
             .iter()
             .copied()
             .zip(TAGGED_QUADRANTS)
-            .all(|(got, want)| within_one(got, want)),
+            .all(|(got, want)| within_tolerance(got, want)),
         "a BT.709 file must decode to the colour it declares: got {decoded:?}, want {TAGGED_QUADRANTS:?}"
     );
-    // The two matrices differ by more than a rounding step on a saturated
-    // picture, which is what makes the assertion above able to fail: a decoder
-    // that ignored the declaration would report the BT.601 numbers instead.
+    // The assertion above can only fail if the two matrices are far enough
+    // apart on this picture, so the separation is asserted rather than assumed.
     assert!(
-        !within_one(decoded[0], UNTAGGED_QUADRANTS[0]),
-        "the two matrices must differ on this fixture, or this lane proves nothing"
+        decoded
+            .iter()
+            .copied()
+            .zip(TAGGED_IF_IGNORED)
+            .any(|(got, ignored)| !within_tolerance(got, ignored)),
+        "ignoring the declaration must produce a different picture, or this lane \
+         proves nothing: got {decoded:?}, ignoring gives {TAGGED_IF_IGNORED:?}"
     );
 }
 
@@ -1115,7 +1142,7 @@ fn an_untagged_file_keeps_the_default_matrix() {
             .iter()
             .copied()
             .zip(UNTAGGED_QUADRANTS)
-            .all(|(got, want)| within_one(got, want)),
+            .all(|(got, want)| within_tolerance(got, want)),
         "reading a colour matrix must not change a file that declares BT.601: got {decoded:?}"
     );
 }
@@ -1131,7 +1158,7 @@ fn a_file_that_declares_no_matrix_keeps_the_default_one() {
             .iter()
             .copied()
             .zip(UNTAGGED_QUADRANTS)
-            .all(|(got, want)| within_one(got, want)),
+            .all(|(got, want)| within_tolerance(got, want)),
         "an unspecified matrix must fall back to the default: got {decoded:?}"
     );
 }
@@ -1191,7 +1218,7 @@ fn the_nv12_path_converts_a_bt709_source_into_the_matrix_its_consumers_invert() 
             .iter()
             .copied()
             .zip(TAGGED_QUADRANTS)
-            .all(|(got, want)| within_one(got, want)),
+            .all(|(got, want)| within_tolerance(got, want)),
         "the NV12 path must hand over planes that read back as the declared colour: got {decoded:?}"
     );
 }

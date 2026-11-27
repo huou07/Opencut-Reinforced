@@ -142,8 +142,15 @@ obsolete.
   untagged file and a file with the matrix erased both keep the default, and
   the NV12 path converts a tagged source into the matrix its consumers invert.
   The assertion is against the numbers a viewer would see (`ffprobe` plus
-  `ffmpeg -pix_fmt rgba` on the same file), and the tagged and untagged
-  numbers MUST differ by more than rounding, or the lane proves nothing.
+  `ffmpeg -pix_fmt rgba` on the same file). The tolerance MUST be measured
+  rather than assumed: two libswscale builds round the same coefficients
+  differently by one count, so a one-count bound goes red on a decoder that is
+  right, and the separation that carries the claim MUST be shown to exceed the
+  tolerance by a wide margin. A lane's "this would otherwise pass trivially"
+  guard MUST compare against what the DEFECT produces, never against a
+  different encode of the same picture — the untagged fixture lands within
+  two counts of the tagged one's correct answer, so guarding with it proves
+  nothing.
 
 ## Test mapping
 
