@@ -1222,7 +1222,11 @@ CLI without a second code path.
   MUST be held until after that segment's submit. A lane MUST assert the ORDER rather
   than race for the defect, because a race that fires once in four thousand frames
   leaves a broken build green most runs — measured: eight runs of a racing lane caught
-  it once.
+  it once. The recording mark the counter reads MUST be cleared by a guard rather than
+  by a statement after the submit, so that a future error path inside a recording cannot
+  leave a thread marked and turn the counter into an accusation of correct code; and a
+  comment MUST say where the guard earns its keep instead of pretending a lane proves
+  it, because no error path is reachable there today.
 - **AC49** A transition that reads only its own rows and writes only its own pixels
   MUST be banded across rows, because it is a frame-wide serial pass in a renderer
   that bands every other one: measured at 1920×1080 on a single binary, the whip pan

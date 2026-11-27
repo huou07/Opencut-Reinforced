@@ -2596,7 +2596,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             // a blended frame that silently loses its blend under load, which is how
             // `darken_and_lighten_pick_per_channel` failed once on the Windows gate.
             let mut returned: Vec<TargetTexture> = Vec::new();
-            TARGET_WRITE_IN_FLIGHT.with(|recording| recording.set(true));
+            let recording = TargetRecording::begin();
             if has_blend {
                 let accum = self.checkout_target(size)?;
                 let mut pending_start = 0_usize;
@@ -2654,7 +2654,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 )?;
             }
             self.queue.submit(Some(encoder.finish()));
-            TARGET_WRITE_IN_FLIGHT.with(|recording| recording.set(false));
+            // The recording is over the moment the command buffer is submitted; a
+            // target may only be published after that, and the guard says so.
+            drop(recording);
             for target in returned {
                 self.return_target(target);
             }
@@ -6409,6 +6411,34 @@ thread_local! {
 /// proof where winning the actual race would only be evidence.
 static PREMATURE_TARGET_RETURNS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
+
+/// Marks the current thread as recording into pooled targets, clearing on DROP.
+///
+/// A guard rather than a `store(true)` / `store(false)` pair because the reset has to
+/// survive every way a recording can end, and only one of those ways is the normal
+/// submit. A thread left marked would make every later return on it count as premature,
+/// which turns a proof into a false alarm.
+///
+/// Today no error path is reachable between `begin` and the submit — the layer
+/// validation and the size checks all happen before a recording starts — so this is
+/// correctness by construction rather than a lane. Written as a guard because the
+/// alternative is a rule that the next person to add a `?` inside the recording would
+/// have to remember, and the counter a lane reads would then be wrong in the direction
+/// of accusing correct code.
+struct TargetRecording;
+
+impl TargetRecording {
+    fn begin() -> Self {
+        TARGET_WRITE_IN_FLIGHT.with(|recording| recording.set(true));
+        Self
+    }
+}
+
+impl Drop for TargetRecording {
+    fn drop(&mut self) {
+        TARGET_WRITE_IN_FLIGHT.with(|recording| recording.set(false));
+    }
+}
 
 /// How many row bands a transition may be split into.
 ///

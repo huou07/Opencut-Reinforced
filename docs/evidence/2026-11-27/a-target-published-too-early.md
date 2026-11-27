@@ -93,6 +93,26 @@ composites twenty blended stacks and requires the counter to be zero.
 
 Deterministic in both directions, in ten milliseconds, on any host.
 
+## The guard the counter needed, and why it has no lane
+
+The counter is only a proof while "this thread is recording" is cleared on every way out
+of a recording. I first wrote it as a `store(true)` at the start and a `store(false)` after
+the submit — which is correct today, because every check that can fail (layer validation,
+the size limits) happens BEFORE a recording begins, so the record-and-submit body has no
+early return in it.
+
+That is correctness by construction, not by test, and it is one `?` away from being
+wrong: a mark left set would make every later return on that thread count as premature,
+so the lane would report a defect in code that is correct. It is now an RAII guard that
+clears on `Drop`, which needs no discipline from the next person to add a `?` there.
+
+I tried to write a lane for it and withdrew it. Both `RgbaVideoLayer::new` and
+`Nv12VideoLayer::new` validate their own buffers, so a layer that would fail mid-recording
+cannot be constructed — the test panicked at its own fixture rather than at the compositor.
+What shipped instead is the guard plus a comment stating exactly how much it is worth,
+which is the honest shape: a mechanism that cannot fail today and a note saying so, rather
+than a lane that would be testing a condition the code cannot reach.
+
 ## What this does NOT establish
 
 - **The counter proves ordering, not memory safety.** It says no target was published
