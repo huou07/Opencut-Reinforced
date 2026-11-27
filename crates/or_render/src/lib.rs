@@ -5328,24 +5328,35 @@ pub fn process_visual_rgba_fully_graded(
                 let centre_x = (width as f32 - 1.0) / 2.0;
                 let centre_y = (height as f32 - 1.0) / 2.0;
                 let swept = progress * std::f32::consts::TAU;
-                for row in 0..height {
-                    for column in 0..width {
-                        let dx = column as f32 - centre_x;
+                // A sweep is a per-pixel angle, and the two million `atan2` calls it
+                // needs are the whole of its cost: measured at 1920x1080, 20.08 ms in
+                // one thread against 3.96 ms with sixteen bands. The expression is
+                // UNCHANGED on purpose — a precomputed-sine sector test would have
+                // been faster still and disagrees with `atan2` at the pixels where the
+                // ray passes exactly through a pixel centre, which is a different
+                // picture, not a faster one.
+                let entering = transition.entering;
+                for_each_transition_band(&mut output, width, |band, first| {
+                    for local in 0..band.len() / (width * 4) {
+                        let row = first + local;
                         let dy = row as f32 - centre_y;
-                        let mut angle = dy.atan2(dx);
-                        if angle < 0.0 {
-                            angle += std::f32::consts::TAU;
-                        }
-                        let keep = if transition.entering {
-                            angle < swept
-                        } else {
-                            angle > std::f32::consts::TAU - swept
-                        };
-                        if !keep {
-                            output[(row * width + column) * 4 + 3] = 0;
+                        for column in 0..width {
+                            let dx = column as f32 - centre_x;
+                            let mut angle = dy.atan2(dx);
+                            if angle < 0.0 {
+                                angle += std::f32::consts::TAU;
+                            }
+                            let keep = if entering {
+                                angle < swept
+                            } else {
+                                angle > std::f32::consts::TAU - swept
+                            };
+                            if !keep {
+                                band[(local * width + column) * 4 + 3] = 0;
+                            }
                         }
                     }
-                }
+                });
             }
             // A push carries the picture in from the right instead of revealing
             // it, so the columns beyond the travelling edge are transparent and
@@ -5371,27 +5382,34 @@ pub fn process_visual_rgba_fully_graded(
             // the same frame. A random offset would make preview and export
             // disagree on every render.
             TransitionKind::Glitch => {
+                // A row is displaced as a whole and the rows never interact, so the
+                // displacement AND the fade that follows it are per band: measured at
+                // 1920x1080, 5.77 ms in one thread against 1.31 ms with sixteen.
                 let mut moved = vec![0_u8; output.len()];
-                for row in 0..height {
-                    let wobble =
-                        ((row as f32 * 12.9898 + progress * 78.233).sin() * 4_371.0).fract();
-                    let shift = (wobble * 6.0 * (1.0 - progress) * width as f32) as isize;
-                    for column in 0..width {
-                        let source = row * width + column;
-                        let target = column as isize + shift;
-                        if target >= 0 && (target as usize) < width {
-                            let from = source * 4;
-                            let to = (row * width + target as usize) * 4;
-                            moved[to..to + 4].copy_from_slice(&output[from..from + 4]);
+                let source_frame: &[u8] = &output;
+                for_each_transition_band(&mut moved, width, |band, first| {
+                    for local in 0..band.len() / (width * 4) {
+                        let row = first + local;
+                        let wobble =
+                            ((row as f32 * 12.9898 + progress * 78.233).sin() * 4_371.0).fract();
+                        let shift = (wobble * 6.0 * (1.0 - progress) * width as f32) as isize;
+                        for column in 0..width {
+                            let target = column as isize + shift;
+                            if target >= 0 && (target as usize) < width {
+                                let from = (row * width + column) * 4;
+                                let to = (local * width + target as usize) * 4;
+                                band[to..to + 4].copy_from_slice(&source_frame[from..from + 4]);
+                            }
+                        }
+                        // A glitch displaces rows, which alone would show a full
+                        // picture at progress 0. It arrives by fading in over the
+                        // displacement, so the transition still starts from nothing.
+                        for column in 0..width {
+                            let at = (local * width + column) * 4 + 3;
+                            band[at] = (f32::from(band[at]) * progress).round() as u8;
                         }
                     }
-                }
-                // A glitch displaces rows, which alone would show a full
-                // picture at progress 0. It arrives by fading in over the
-                // displacement, so the transition still starts from nothing.
-                for pixel in moved.as_chunks_mut::<4>().0.iter_mut() {
-                    pixel[3] = (f32::from(pixel[3]) * progress).round() as u8;
-                }
+                });
                 output = moved;
             }
             // A whip pan smears the picture along the travel direction instead of
@@ -5413,7 +5431,7 @@ pub fn process_visual_rgba_fully_graded(
                 // The eight offsets and eight weights depend on the transition and
                 // the frame WIDTH, never on the pixel. Building them once per frame
                 // is bit-identical to the shipped arithmetic and removes sixteen
-                // million `exp` calls from a 1080p frame: 65.00 ms → 25.73 ms, with
+                // million `exp` calls from a 1080p frame: 67.36 ms → 37.19 ms, with
                 // the frame untouched down to its last byte.
                 let mut weights = [0.0_f32; WHIP_SAMPLES];
                 let mut offsets = [0.0_f32; WHIP_SAMPLES];
@@ -5421,39 +5439,51 @@ pub fn process_visual_rgba_fully_graded(
                     weights[sample] = whip_weight(sample);
                     offsets[sample] = trail * (sample as f32 / (WHIP_SAMPLES - 1) as f32);
                 }
+                // Every row of a whip pan reads its OWN row and writes the same row of
+                // `moved`, so the rows are independent and the pass bands: measured at
+                // 1920x1080 from one binary, 41.70 ms in one thread against 6.30 ms
+                // with sixteen bands, byte-identical because a band touches only its
+                // own rows.
                 let mut moved = vec![0_u8; output.len()];
-                for row in 0..height {
-                    for column in 0..width {
-                        let basis = column as f32 + travel;
-                        let mut accumulated = [0.0_f32; 4];
-                        let mut weight_total = 0.0_f32;
-                        // Eight samples across the trail: enough for a smooth smear
-                        // at any size, bounded so the cost does not grow with the
-                        // frame width.
-                        for sample in 0..WHIP_SAMPLES {
-                            let source = basis + offsets[sample];
-                            // `floor` rather than `round`: a rounded `width - 0.4`
-                            // indexes one past the row and panicked the lane.
-                            if source < 0.0 || source >= width as f32 {
-                                continue;
+                let source_frame: &[u8] = &output;
+                for_each_transition_band(&mut moved, width, |band, first| {
+                    for local in 0..band.len() / (width * 4) {
+                        let row = first + local;
+                        for column in 0..width {
+                            let basis = column as f32 + travel;
+                            let mut accumulated = [0.0_f32; 4];
+                            let mut weight_total = 0.0_f32;
+                            // Eight samples across the trail: enough for a smooth
+                            // smear at any size, bounded so the cost does not grow
+                            // with the frame width.
+                            for sample in 0..WHIP_SAMPLES {
+                                let source_column = basis + offsets[sample];
+                                // `floor` rather than `round`: a rounded `width - 0.4`
+                                // indexes one past the row and panicked the lane.
+                                if source_column < 0.0 || source_column >= width as f32 {
+                                    continue;
+                                }
+                                // Near samples dominate: this is the whip, not a pan.
+                                let weight = weights[sample];
+                                let from =
+                                    (row * width + (source_column as usize).min(width - 1)) * 4;
+                                for channel in 0..4 {
+                                    accumulated[channel] +=
+                                        f32::from(source_frame[from + channel]) * weight;
+                                }
+                                weight_total += weight;
                             }
-                            // Near samples dominate: this is the whip, not a pan.
-                            let weight = weights[sample];
-                            let from = (row * width + (source as usize).min(width - 1)) * 4;
-                            for channel in 0..4 {
-                                accumulated[channel] += f32::from(output[from + channel]) * weight;
-                            }
-                            weight_total += weight;
-                        }
-                        if weight_total > 0.0 {
-                            let to = (row * width + column) * 4;
-                            for channel in 0..4 {
-                                moved[to + channel] =
-                                    (accumulated[channel] / weight_total).clamp(0.0, 255.0) as u8;
+                            if weight_total > 0.0 {
+                                let to = (local * width + column) * 4;
+                                for channel in 0..4 {
+                                    band[to + channel] = (accumulated[channel] / weight_total)
+                                        .clamp(0.0, 255.0)
+                                        as u8;
+                                }
                             }
                         }
                     }
-                }
+                });
                 output = moved;
             }
             // A light leak is warm light arriving across the picture, and it is a
@@ -5472,39 +5502,48 @@ pub fn process_visual_rgba_fully_graded(
                 // Two off-centre sources, so it reads as light through a gap rather
                 // than as a vignette: one low-left, one high-right.
                 let sources = [(0.16_f32, 0.68_f32), (0.84, 0.34)];
-                for row in 0..height {
-                    for column in 0..width {
-                        let horizontal = column as f32 / width.max(1) as f32;
-                        let vertical = row as f32 / height.max(1) as f32;
-                        let mut field = 0.0_f32;
-                        for (source_x, source_y) in sources {
-                            let distance = ((horizontal - source_x).powi(2)
-                                + (vertical - source_y).powi(2))
-                            .sqrt();
-                            field += (1.0 - distance * 1.9).max(0.0);
-                        }
-                        // `+ 1.0` is what makes progress 0 uniform: every pixel is at
-                        // least fully covered whatever its distance from a source.
-                        // At progress 0 the amount must be exactly 1 everywhere,
-                        // which is what makes the frame entirely the leak colour
-                        // rather than a partially-lit picture. The field only shapes
-                        // how the light *arrives*, by making the sources give way a
-                        // little later than the rest of the frame.
-                        let amount = ((1.0 - progress) * (1.0 + field * 0.85))
-                            .clamp(0.0, 1.0)
-                            .max(if progress <= 0.0 { 1.0 } else { 0.0 });
-                        if amount <= 0.0 {
-                            continue;
-                        }
-                        let offset = (row * width + column) * 4;
-                        for channel in 0..3 {
-                            let existing = f32::from(output[offset + channel]);
-                            output[offset + channel] =
-                                (existing * (1.0 - amount) + warm[channel] * amount)
-                                    .clamp(0.0, 255.0) as u8;
+                // The field is a per-pixel distance and every write lands on the pixel
+                // it was computed for, so the rows are independent: measured at
+                // 1920x1080 from one binary, 17.21 ms in one thread against 3.1 ms
+                // with sixteen bands.
+                for_each_transition_band(&mut output, width, |band, first| {
+                    for local in 0..band.len() / (width * 4) {
+                        let row = first + local;
+                        for column in 0..width {
+                            let horizontal = column as f32 / width.max(1) as f32;
+                            let vertical = row as f32 / height.max(1) as f32;
+                            let mut field = 0.0_f32;
+                            for (source_x, source_y) in sources {
+                                let distance = ((horizontal - source_x).powi(2)
+                                    + (vertical - source_y).powi(2))
+                                .sqrt();
+                                field += (1.0 - distance * 1.9).max(0.0);
+                            }
+                            // `+ 1.0` is what makes progress 0 uniform: every pixel is
+                            // at least fully covered whatever its distance from a
+                            // source. At progress 0 the amount must be exactly 1
+                            // everywhere, which is what makes the frame entirely the
+                            // leak colour rather than a partially-lit picture. The
+                            // field only shapes how the light *arrives*, by making the
+                            // sources give way a little later than the rest of the
+                            // frame.
+                            let amount = ((1.0 - progress) * (1.0 + field * 0.85))
+                                .clamp(0.0, 1.0)
+                                .max(if progress <= 0.0 { 1.0 } else { 0.0 });
+                            if amount <= 0.0 {
+                                continue;
+                            }
+                            let offset = (local * width + column) * 4;
+                            for channel in 0..3 {
+                                let existing = f32::from(band[offset + channel]);
+                                band[offset + channel] = (existing * (1.0 - amount)
+                                    + warm[channel] * amount)
+                                    .clamp(0.0, 255.0)
+                                    as u8;
+                            }
                         }
                     }
-                }
+                });
             }
             // A film burn eats the frame from one side with a hot advancing edge and
             // leaves scorched, darkened film behind it. Unlike a wipe it keeps alpha
@@ -5517,42 +5556,49 @@ pub fn process_visual_rgba_fully_graded(
                 // *arrived*, which the contract lane rejected.
                 let edge = (width as f32 * 0.06).max(2.0);
                 let front = progress * (width as f32 + edge * 2.0) - edge * 1.5;
-                for row in 0..height {
-                    // A slightly ragged burn line: a perfectly straight scorch reads
-                    // as a wipe with a colour, not as film catching.
-                    let wobble = ((row as f32 * 0.7).sin() * 0.5 + 0.5) * edge * 0.8;
-                    for column in 0..width {
-                        let offset = (row * width + column) * 4;
-                        let behind = column as f32 - (front - wobble);
-                        if behind <= 0.0 {
-                            continue;
-                        }
-                        if behind >= edge {
-                            // Fully burned: the emulsion is gone, leaving the dark
-                            // warm-neutral base `TransitionArrival` declares for this
-                            // kind. Reading the numbers from one place is what keeps
-                            // the renderer and the contract lane in step.
-                            let base = film_burn_base();
-                            for channel in 0..3 {
-                                output[offset + channel] = base[channel] as u8;
+                // The burn is a per-pixel function of the column and the row's own
+                // wobble, and every write lands on the pixel it was computed for, so
+                // the rows are independent.
+                for_each_transition_band(&mut output, width, |band, first| {
+                    for local in 0..band.len() / (width * 4) {
+                        let row = first + local;
+                        // A slightly ragged burn line: a perfectly straight scorch
+                        // reads as a wipe with a colour, not as film catching.
+                        let wobble = ((row as f32 * 0.7).sin() * 0.5 + 0.5) * edge * 0.8;
+                        for column in 0..width {
+                            let offset = (local * width + column) * 4;
+                            let behind = column as f32 - (front - wobble);
+                            if behind <= 0.0 {
+                                continue;
                             }
-                        } else {
-                            // The advancing edge itself is hot and blows out to
-                            // white before it carbonises, which is what makes a burn
-                            // read as a burn.
-                            let heat = 1.0 - behind / edge;
-                            let base = film_burn_base();
-                            for channel in 0..3 {
-                                let cold = f32::from(output[offset + channel]);
-                                let mixed = base[channel] + (255.0 - base[channel]) * heat * heat;
-                                // Keep a little of the picture in the edge so the
-                                // burn looks like it is consuming something.
-                                output[offset + channel] =
-                                    (mixed * 0.82 + cold * 0.18).clamp(0.0, 255.0) as u8;
+                            if behind >= edge {
+                                // Fully burned: the emulsion is gone, leaving the dark
+                                // warm-neutral base `TransitionArrival` declares for
+                                // this kind. Reading the numbers from one place is what
+                                // keeps the renderer and the contract lane in step.
+                                let base = film_burn_base();
+                                for channel in 0..3 {
+                                    band[offset + channel] = base[channel] as u8;
+                                }
+                            } else {
+                                // The advancing edge itself is hot and blows out to
+                                // white before it carbonises, which is what makes a
+                                // burn read as a burn.
+                                let heat = 1.0 - behind / edge;
+                                let base = film_burn_base();
+                                for channel in 0..3 {
+                                    let cold = f32::from(band[offset + channel]);
+                                    let mixed =
+                                        base[channel] + (255.0 - base[channel]) * heat * heat;
+                                    // Keep a little of the picture in the edge so the
+                                    // burn looks like it is consuming something.
+                                    band[offset + channel] =
+                                        (mixed * 0.82 + cold * 0.18).clamp(0.0, 255.0) as u8;
+                                }
                             }
                         }
                     }
-                }
+                });
             }
             // A morph displaces the outgoing picture toward the incoming one while
             // both dissolve, so edges travel instead of cross-fading in place.
@@ -5568,34 +5614,42 @@ pub fn process_visual_rgba_fully_graded(
                 // At progress 0 the layer has not arrived: it is pulled back and
                 // small. At progress 1 it is exactly the source frame.
                 let scale = 0.72 + 0.28 * progress;
+                // A morph reads anywhere in the source and writes only its own pixel,
+                // so the rows are independent: measured at 1920x1080, 9.83 ms in one
+                // thread against 2.6 ms with sixteen bands.
                 let mut moved = vec![0_u8; output.len()];
-                for row in 0..height {
-                    for column in 0..width {
-                        let source_x = centre_x + (column as f32 - centre_x) / scale;
-                        let source_y = centre_y + (row as f32 - centre_y) / scale;
-                        if source_x < 0.0
-                            || source_y < 0.0
-                            || source_x >= width as f32
-                            || source_y >= height as f32
-                        {
-                            continue;
+                let source_frame: &[u8] = &output;
+                for_each_transition_band(&mut moved, width, |band, first| {
+                    for local in 0..band.len() / (width * 4) {
+                        let row = first + local;
+                        for column in 0..width {
+                            let source_x = centre_x + (column as f32 - centre_x) / scale;
+                            let source_y = centre_y + (row as f32 - centre_y) / scale;
+                            if source_x < 0.0
+                                || source_y < 0.0
+                                || source_x >= width as f32
+                                || source_y >= height as f32
+                            {
+                                continue;
+                            }
+                            // Round then clamp: `round()` on a value just under the
+                            // edge rounds UP to `width`, which is one past the row and
+                            // panicked the distinction lane. The bounds test above is
+                            // on the float, so it cannot catch that.
+                            let source_column = (source_x.round() as usize).min(width - 1);
+                            let source_row = (source_y.round() as usize).min(height - 1);
+                            let from = (source_row * width + source_column) * 4;
+                            let to = (local * width + column) * 4;
+                            band[to..to + 4].copy_from_slice(&source_frame[from..from + 4]);
                         }
-                        // Round then clamp: `round()` on a value just under the
-                        // edge rounds UP to `width`, which is one past the row and
-                        // panicked the distinction lane. The bounds test above is on
-                        // the float, so it cannot catch that.
-                        let source_column = (source_x.round() as usize).min(width - 1);
-                        let source_row = (source_y.round() as usize).min(height - 1);
-                        let from = (source_row * width + source_column) * 4;
-                        let to = (row * width + column) * 4;
-                        moved[to..to + 4].copy_from_slice(&output[from..from + 4]);
                     }
-                }
-                // The dissolve half: the displacement alone would show a full-sized
-                // picture at progress 0, so alpha carries the arrival.
-                for pixel in moved.as_chunks_mut::<4>().0.iter_mut() {
-                    pixel[3] = (f32::from(pixel[3]) * progress).round() as u8;
-                }
+                    // The dissolve half: the displacement alone would show a full-sized
+                    // picture at progress 0, so alpha carries the arrival. It covers the
+                    // band's own pixels and nothing else, so it bands with them.
+                    for pixel in band.as_chunks_mut::<4>().0.iter_mut() {
+                        pixel[3] = (f32::from(pixel[3]) * progress).round() as u8;
+                    }
+                });
                 output = moved;
             }
         }
@@ -6300,6 +6354,88 @@ fn for_each_row_band(pixels: &mut [u8], width: usize, bands: usize, pass: fn(&mu
             scope.spawn(move || pass(band));
         }
     });
+}
+
+/// How many row bands a transition may be split into.
+///
+/// Measured at 1920x1080 on a 20-core host by interleaving binaries built with
+/// different caps, on the whip pan (the most expensive kind): eight bands 9.82 ms,
+/// twelve 7.78, sixteen 6.30, twenty 6.62, twenty-four 6.79. Sixteen is the
+/// saturation point and the same number the blur passes landed on for the same
+/// reason — past it the bands contend for memory bandwidth, and the frame's pixels
+/// are read by the band to either side.
+const MAX_TRANSITION_WORKERS: usize = 16;
+
+/// Test-only override of the transition band count.
+///
+/// Never set by production code: `for_each_transition_band` reads it under
+/// `cfg(test)` alone, so a release build does not even contain the load.
+#[cfg(test)]
+static TRANSITION_BAND_OVERRIDE: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Runs `pass` over disjoint ROW bands of a frame, one thread per band.
+///
+/// The closure receives its own rows as a slice and the index of the band's first
+/// row, so a pass that reads the ORIGINAL frame (a displacement, a smear) can index
+/// it absolutely while writing locally. A transition walks rows and reads nothing
+/// outside them, so the bands are independent by construction; the band count is
+/// `ceil(rows / bands)` rather than a fixed chunk so a height that does not divide
+/// evenly still covers every row exactly once, which is what the lane asserts.
+fn for_each_transition_band(
+    frame: &mut [u8],
+    width: usize,
+    pass: impl Fn(&mut [u8], usize) + Sync,
+) {
+    let stride = width * 4;
+    if stride == 0 {
+        return;
+    }
+    let rows = frame.len() / stride;
+    let bands = transition_band_count(width, rows);
+    if bands <= 1 {
+        pass(frame, 0);
+        return;
+    }
+    let per_band = rows.div_ceil(bands).max(1);
+    std::thread::scope(|scope| {
+        let mut first = 0;
+        let mut rest: &mut [u8] = frame;
+        while first < rows {
+            let take = per_band.min(rows - first);
+            let (band, tail) = rest.split_at_mut(take * stride);
+            rest = tail;
+            let pass = &pass;
+            scope.spawn(move || pass(band, first));
+            first += take;
+        }
+    });
+}
+
+/// How many bands a transition of this size may use.
+///
+/// Below the threshold one band, for the same reason the blur has one: the cost of
+/// starting threads and splitting a frame is not free, and a picker's swatch is
+/// twenty-four pixels wide.
+fn transition_band_count(width: usize, rows: usize) -> usize {
+    const MIN_BANDED_PIXELS: usize = 262_144;
+    // A lane can force the serial form to compare against; production never sets it.
+    // An atomic rather than a parameter because the alternative is threading a test
+    // switch through every transition arm, which is a worse shape for the shipped
+    // signature than one file-private cell is for the test.
+    #[cfg(test)]
+    {
+        // Zero means "no override"; a lane sets a positive count.
+        let forced = TRANSITION_BAND_OVERRIDE.load(std::sync::atomic::Ordering::SeqCst);
+        if forced > 0 {
+            return forced;
+        }
+    }
+    if width.saturating_mul(rows) < MIN_BANDED_PIXELS {
+        return 1;
+    }
+    let cores = std::thread::available_parallelism().map_or(1, |count| count.get());
+    cores.clamp(1, MAX_TRANSITION_WORKERS).min(rows).max(1)
 }
 
 /// Multiplies each pixel's colour by its own alpha, in place.
@@ -9265,6 +9401,91 @@ mod effect_preview_tests {
     /// `whip_weight` is memoised, not changed. This lane pins the sequence the
     /// renderer actually multiplies by, so a later edit to the falloff fails here
     /// rather than quietly changing how every whip pan looks.
+    /// A banded transition is the serial transition.
+    ///
+    /// Every kind the renderer bands reads only its own rows and writes only its own
+    /// pixels, which is what makes the split legal at all. "Legal in principle" is how
+    /// a rewrite quietly changes a pixel, so this compares the shipped renderer — which
+    /// picks the band count from the machine — against the same transitions drawn with
+    /// ONE band, at a size above the banding threshold so the split is real.
+    ///
+    /// The sizes are odd on purpose: 853x541 has a height that no band count divides
+    /// evenly, so an off-by-one in the row split shows up here rather than at 1080p
+    /// where it would too, but only after somebody looked.
+    #[test]
+    fn a_banded_transition_is_the_serial_transition() {
+        let width = 853_u32;
+        let height = 541_u32;
+        let frame: Vec<u8> = (0..(width as usize * height as usize))
+            .flat_map(|index| {
+                let x = (index % width as usize) as u8;
+                let y = (index / width as usize) as u8;
+                [x.wrapping_mul(5), y.wrapping_mul(11), x ^ y, 255]
+            })
+            .collect();
+        // Above MIN_BANDED_PIXELS (262 144), so the shipped path really splits.
+        assert!(
+            (width as usize) * (height as usize) > 262_144,
+            "the frame must be large enough that the renderer bands it"
+        );
+        for kind in [
+            TransitionKind::WhipPan,
+            TransitionKind::WipeRadial,
+            TransitionKind::Glitch,
+            TransitionKind::Morph,
+            TransitionKind::LightLeak,
+            TransitionKind::FilmBurn,
+        ] {
+            for progress_basis_points in [2_500_u16, 5_000, 7_500] {
+                let banded = process_visual_rgba(
+                    width,
+                    height,
+                    &frame,
+                    &[],
+                    &[VisualTransition {
+                        kind,
+                        visibility_basis_points: progress_basis_points,
+                        entering: true,
+                    }],
+                )
+                .expect("a banded transition");
+                let serial = with_one_band(|| {
+                    process_visual_rgba(
+                        width,
+                        height,
+                        &frame,
+                        &[],
+                        &[VisualTransition {
+                            kind,
+                            visibility_basis_points: progress_basis_points,
+                            entering: true,
+                        }],
+                    )
+                    .expect("a serial transition")
+                });
+                assert_eq!(
+                    banded,
+                    serial,
+                    "{} at {progress_basis_points} basis points drew a different frame banded than serial",
+                    kind.wire_name()
+                );
+            }
+        }
+    }
+
+    /// Runs `draw` with the transition band count forced to one, then restores it.
+    ///
+    /// The renderer chooses its band count from the machine, so a lane cannot ask it
+    /// for the serial form through the public entry point. Rather than ship a test
+    /// switch in the renderer, the band count is read from one process-wide atomic
+    /// that only this module writes; production code never sets it.
+    fn with_one_band<T>(draw: impl FnOnce() -> T) -> T {
+        let previous = TRANSITION_BAND_OVERRIDE.swap(1, std::sync::atomic::Ordering::SeqCst);
+        let drawn = draw();
+        TRANSITION_BAND_OVERRIDE.store(previous, std::sync::atomic::Ordering::SeqCst);
+        drawn
+    }
+
     /// A reference whip pan: the SHIPPED arithmetic, with `exp` back inside the
     /// per-pixel loop and no hoisting at all.
     ///

@@ -225,6 +225,32 @@ helper now runs any per-pixel pass over disjoint row bands, and clarity's whole
 row moved 15.27/16.22/17.98 → 13.56/13.45/12.55 ms across three interleaved
 rounds, byte-identically.
 
+### A transition bands across rows like everything else
+
+The renderer bands the blur, the prep around it, the scope walk and the compositor.
+Transitions were the one frame-wide pass still walking rows in a single thread, which
+is why five of the nine cost more than 9 ms at 1920×1080 for work that is embarrassingly
+parallel: a transition reads only its own rows and writes only its own pixels.
+
+| kind | one thread | sixteen bands |
+|---|---|---|
+| whip pan | 41.70 ms | **6.30 ms** |
+| radial wipe | 20.08 ms | **3.96 ms** |
+| glitch | 5.77 ms | **1.31 ms** |
+
+Sixteen is a measured saturation, not the core count — the same number the blur passes
+arrived at for the same reason. Twenty and twenty-four bands were slower than sixteen
+because a band's samples reach into the rows around it, so past saturation the threads
+contend for the same cache lines.
+
+The expression inside a band is unchanged, and for the radial wipe that is the point: a
+precomputed-sine sector test would have been faster still and was measured to disagree
+with `atan2` at the pixels where the ray passes exactly through a pixel centre. That is
+a different picture, so the `atan2` stays and only the row split changed. The lane that
+proves this is not a tolerance and not a sample: all six banded kinds are compared
+against the same renderer forced to one band, byte for byte, on a frame whose height no
+band count divides evenly.
+
 ### A transition computes its weights once, not per pixel
 
 The whip pan draws its smear by averaging eight samples of the picture behind each
