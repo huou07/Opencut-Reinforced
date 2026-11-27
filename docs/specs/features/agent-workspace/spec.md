@@ -77,6 +77,16 @@ could corrupt a project file.
   the one verb the render-plan guides tell it to use.
 - **R12** The tools are model-free except transcription: narration uses the system
   voice and music is synthesised, so quality is bounded by those local providers.
+- **R11b** The same rule one level down, for nested sub-actions and for verbs that
+  take no option at all. A nested group (`or motion asset`, `or assets user`,
+  `or effects presets`, `or effects transitions`) MUST refuse an option none of its
+  sub-actions take rather than accepting and dropping it, because a caller that
+  filters a listing and receives every row has been told "there is only one row",
+  which is worse than a refusal. `effects presets list` and `effects transitions
+  list` never consulted the parser at all, so `presets list --query TEXT` answered
+  with the whole store. A reading verb therefore MUST pass its arguments through the
+  same option parser the writing verbs use, with no flags declared.
+
 - **R13** A project-folder or chosen-folder workspace has no `project.json`
   pointer, so the CLI attach guidance applies only to the default workspace and
   those sessions fall back to the MCP tools.
@@ -161,6 +171,13 @@ could corrupt a project file.
   and `or effects` omitted `transitions` while both verbs dispatched. A noun that
   prints no help block of its own, and a nested noun with no scoped help, are
   OUTSIDE the check and MUST be named as such rather than silently skipped.
+- **AC11b** Every nested sub-action MUST refuse an option it does not take, proven
+  by one unknown flag per sub-action through the shipped binary: a sub-action that
+  answers anything but `unknown option: --bogus-flag-probe` is parsing nothing. The
+  check MUST name every nested group (`motion asset`, `assets user`,
+  `effects presets`, `effects transitions`) so a group added later joins it rather
+  than being discovered by a caller whose filter was silently dropped.
+
 - **AC12** The same two-direction rule applies one level down, to the FLAGS a verb's
   usage line prints: every flag a `--help` line prints MUST be a flag that verb
   accepts, and every flag a verb accepts SHOULD be printed on its own line. Both
@@ -184,6 +201,7 @@ could corrupt a project file.
 | AC9 | `tooling/or-agent-workspace/test/bundle.test.mjs::the scaffold writes a scene the V1 envelope accepts`; `tools.test.mjs` music/voiceover cases | node |
 | AC10 | `tooling/or-agent-workspace/test/bundle.test.mjs::{no rendered production content ships in the bundle, no hidden container metadata leaks into the bundle}` | node |
 | AC11 | `crates/or_cli/tests/commands.rs::the_timeline_help_and_its_refusal_name_the_same_surface` and `::every_noun_help_and_refusal_name_the_same_surface` — parse each noun's `--help`, assert every documented verb answers its own scoped help, and assert the refusal names every one, over `project`, `media`, `motion`, `workspace`, `export`, `assets`, `effects` and `composition`. **Proven red four ways**: the shipped constant missing four verbs reports `a refusal must name the whole surface; it omits ["loudness-target", "plan", "add-keyframe", "clear-animation"]`; a help line renamed to a verb that does not dispatch reports `["render-plan"]`; narrowing the project refusal reports `or project's refusal must name the whole surface; it omits ["audit", "receipt"]`; narrowing the effects one reports `["transitions"]` | cli |
+| AC11b | `crates/or_cli/tests/commands.rs::every_nested_reading_verb_refuses_an_option_it_does_not_take` — one unknown flag per sub-action of all four nested groups, through the shipped binary. **Proven red twice**: with the guards removed it reports `or effects presets list ignores an option it does not take` AND `or effects transitions list ignores an option it does not take`; with either guard restored alone only the other is named | cli |
 | AC12 | `crates/or_cli/tests/commands.rs::every_flag_a_timeline_usage_line_prints_is_a_flag_that_verb_accepts` and `::every_flag_a_timeline_verb_accepts_is_a_flag_its_usage_line_prints` — for all 48 timeline verbs, parse the usage line's flag names and probe each one alone through the binary; the second lane runs the pairs in parallel (53 s serial, 4 s at eight workers). **Proven red three ways**: the shipped text reported `or timeline tracks documents --offset and refuses it` (plus `--limit`, and `roll-clip --edge`/`--to`); a flag added back to the `tracks` line reports `documents --limit and refuses it`; the three flags `set-clip-visual` accepted but never printed report `accepts --bypass and never prints it` (plus `--clear-effects`, `--preset`) | cli |
 
 Recorded test gaps: no test drives the install into a real application-support

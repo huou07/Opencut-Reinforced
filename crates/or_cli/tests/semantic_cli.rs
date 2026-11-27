@@ -6001,13 +6001,12 @@ fn a_saved_look_records_the_licence_it_came_under() {
 
     // The listing answers for it too, since that is what a picker and a credits
     // page read.
+    // No `--project`: the preset store is one directory per machine, chosen by
+    // `OR_PRESET_ROOT`, and the listing read no project even before it enforced
+    // that. This lane used to pass `--project` anyway, which is exactly the sort of
+    // option a verb that parses nothing used to swallow.
     let (listed, _) = json_success_with_env(
-        path_args(
-            &["effects", "presets", "list"],
-            "--project",
-            &project_path,
-            &["--json"],
-        ),
+        words(&["effects", "presets", "list", "--json"]),
         "OR_PRESET_ROOT",
         &presets,
     );

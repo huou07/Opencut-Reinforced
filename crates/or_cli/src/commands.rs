@@ -3564,6 +3564,13 @@ fn run_effects_presets(args: &[OsString], json: bool) -> Result<String, CliError
     };
     match action {
         "list" => {
+            // A verb that reads a store accepts no options at all, and says so.
+            // Without this the parser is never consulted, so `presets list --query
+            // TEXT` answered with the whole store: a caller filtering a listing it
+            // asked to filter got every row plus no hint that the filter was
+            // discarded. `Options::parse` with no flags refuses anything, including
+            // a flag another verb on this noun does take.
+            Options::parse(&args[1..], &[], &[], json)?;
             let store = or_core::PresetStore::default();
             let presets = store.list();
             if json {
@@ -3727,6 +3734,9 @@ fn run_transition_presets(args: &[OsString], json: bool) -> Result<String, CliEr
     let store = or_core::TransitionPresetStore::default();
     match action {
         "list" => {
+            // Same rule as `effects presets list`: a reading verb takes no option,
+            // so an option it does not take is refused rather than dropped.
+            Options::parse(&args[1..], &[], &[], json)?;
             let presets = store.list();
             if json {
                 let items: Vec<serde_json::Value> = presets

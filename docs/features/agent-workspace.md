@@ -37,6 +37,22 @@ beat shape, cue rules, voice settings) without any story content; the machinery
 templates hold the scripts. `.agents/skills` is the harness's project skill root;
 the app does not copy skills into a user-global directory.
 
+## A reading verb refuses an option instead of dropping it
+
+`or effects presets list --query TEXT` used to answer with the whole store. The verb
+read the preset directory and never consulted the option parser, so a caller that
+asked to filter a listing received every row and no hint that the filter was
+discarded — which reads as "there is only one preset" rather than as an error. The
+same was true of `or effects transitions list`.
+
+Both now pass their arguments through the same parser the writing verbs use, with no
+flags declared, so an option neither takes is refused with `unknown option`. A lane
+probes one unknown flag per sub-action of all four nested groups (`motion asset`,
+`assets user`, `effects presets`, `effects transitions`) through the shipped binary,
+because the flag-vs-usage surveys cannot see this case: they compare what a usage
+LINE promises against what a verb ACCEPTS, and a verb that parses nothing accepts
+everything.
+
 ## Every verb the help names is a verb the refusal names
 
 An agent learns the CLI surface without documentation, from two places: the

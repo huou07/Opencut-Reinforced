@@ -805,6 +805,65 @@ fn every_flag_a_timeline_usage_line_prints_is_a_flag_that_verb_accepts() {
     );
 }
 
+/// A verb that takes no option refuses one instead of ignoring it.
+///
+/// The survey that produced the two flag lanes above compared usage lines against
+/// what each verb accepts, and it could not see this case at all: a reading verb
+/// (`effects presets list`, `effects transitions list`) never called the option
+/// parser, so EVERY option it was given was accepted and dropped. `presets list
+/// --query TEXT` answered with the whole store — the caller asked to filter a
+/// listing and silently got every row, which is the failure mode that reads as
+/// "there is only one preset" rather than as an error.
+///
+/// The probe is one unknown flag per verb: a verb that answers anything but
+/// `unknown option: --bogus-flag` is parsing nothing.
+#[test]
+fn every_nested_reading_verb_refuses_an_option_it_does_not_take() {
+    let groups: [(&str, &str, &[&str]); 4] = [
+        (
+            "motion",
+            "asset",
+            &[
+                "list",
+                "validate",
+                "save",
+                "instantiate",
+                "remove",
+                "import",
+            ],
+        ),
+        (
+            "assets",
+            "user",
+            &["list", "add", "remove", "verify", "credits"],
+        ),
+        ("effects", "presets", &["list", "save", "delete"]),
+        ("effects", "transitions", &["list", "get", "save", "delete"]),
+    ];
+    let mut ignored = Vec::new();
+    for (noun, group, actions) in groups {
+        for action in actions {
+            let probe = spawn(&[noun, group, action, "--bogus-flag-probe"]);
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&probe.stdout),
+                String::from_utf8_lossy(&probe.stderr)
+            );
+            if !text.contains("unknown option: --bogus-flag-probe") {
+                ignored.push(format!(
+                    "or {noun} {group} {action} ignores an option it does not take"
+                ));
+            }
+        }
+    }
+    assert!(
+        ignored.is_empty(),
+        "a reading verb must refuse an option rather than drop it:\
+\n  {}",
+        ignored.join("\n  ")
+    );
+}
+
 /// The other direction: a verb that ACCEPTS a flag must print it.
 ///
 /// The lane above catches a usage line that promises more than the parser takes.
