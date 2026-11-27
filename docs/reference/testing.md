@@ -220,7 +220,10 @@ lines (not by trusting one host's total), after the loudness round added 9 lanes
 the glow/grain round added 7.
 
 Those numbers are from before the round that grew the suite; the current shape,
-measured 2026-11-28 at `f9d3ebf6`, is macOS **1031**, Debian **1025 passed and
+measured 2026-11-28 at `e456cd27`, is macOS **1031**, Debian **1025 passed and
+6 skipped**, Windows **1024 passed and 7 skipped** (the curve-table round changed
+no Flutter lane), and before it
+at `f9d3ebf6` it was macOS **1031**, Debian **1025 passed and
 6 skipped**, Windows **1024 passed and 7 skipped** (the motion-drop round added one
 widget lane and three unit lanes, and no Rust lane), and before it
 at `18b65c5a` it was macOS **1027**, Debian **1021 passed and
@@ -285,7 +288,9 @@ at `1f05fc13` it was macOS **1017**, Debian **1011 passed and
 added three Flutter lanes and no Rust ones), and before it
 at `023949c8` it was macOS **1014**, Debian **1008 passed and
 6 skipped**, Windows **1007 passed and 7 skipped** (the
-Rust workspace beside it at `f9d3ebf6`: Debian 2015 passed / 41 ignored, macOS
+Rust workspace beside it at `e456cd27`: Debian **2020** passed / 41 ignored, macOS
+**2021** and Windows **1999** (the curve-table round added five `or_render` lanes),
+and before it at `f9d3ebf6` it was Debian 2015 passed / 41 ignored, macOS
 2016 and Windows 1994 (the motion-drop round changed no Rust, so the totals are
 the same as the round before it), and before it at `18b65c5a` it was Debian 2015
 passed / 41 ignored, macOS
