@@ -121,8 +121,15 @@ duplicate request over a page that was just appended.
 
 ## Known gaps
 
-Large-library cache behaviour, a broad offline/bulk-relink workflow, representative
-camera-media compatibility, and Android physical-device performance.
+Representative camera-media compatibility and Android physical-device
+performance. Two gaps that used to be listed here have closed: a moved folder is
+now one command (`media missing` reports, `media relink --all-from` applies, and the
+matching decision is one function in the core), and the bulk path was measured at
+~45 ms per file on this host rather than assumed.
+
+Large-library cache behaviour under thousands of items remains UNMEASURED, and it
+stays named rather than estimated: nothing here has run a project with thousands of
+items, so the honest statement is that its cost is unknown, not that it is fine.
 
 ## Related
 

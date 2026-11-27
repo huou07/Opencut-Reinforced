@@ -227,5 +227,8 @@ transcode, install a build, or file a bug.
 
 - Representative camera-media compatibility is not measured; the matrix is a
   container/codec claim, not a claim about every camera file.
-- Large-library cache behaviour under thousands of items is unmeasured.
+- Large-library cache behaviour under thousands of items is unmeasured. The
+  offline/bulk-relink workflow that used to be listed here is CLOSED by R20, and the
+  batch cost was measured rather than guessed (~45 ms per file: one probe plus a
+  document read and write per relink, ~1.8 s at forty files).
 - Android physical-device import performance is `UNVERIFIED`.
