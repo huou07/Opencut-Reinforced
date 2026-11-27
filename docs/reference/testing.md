@@ -263,7 +263,10 @@ at `1f05fc13` it was macOS **1017**, Debian **1011 passed and
 added three Flutter lanes and no Rust ones), and before it
 at `023949c8` it was macOS **1014**, Debian **1008 passed and
 6 skipped**, Windows **1007 passed and 7 skipped** (the
-Rust workspace beside it at `2982cdaf`: Debian 2004 passed / 41 ignored, macOS
+Rust workspace beside it at `585eb774`: Debian 2005 passed / 41 ignored, macOS
+2006, Windows 1984 (the reading-verb round added one CLI lane and no Flutter lane,
+so the window counts stand from `2982cdaf`), and before it
+at `2982cdaf` it was Debian 2004 passed / 41 ignored, macOS
 2005, Windows 1983 — the totals differ per host by design, so a per-host figure is never
 compared with another host's; the bus-mute round itself measured 1991 at
 `1cc7d209` before the two docs commits on top (the shell rounds that followed —
