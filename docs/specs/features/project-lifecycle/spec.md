@@ -1,7 +1,7 @@
 # Specification — Project lifecycle
 
 Status: READY
-Last reviewed: 2026-11-26
+Last reviewed: 2026-11-27
 
 Scope: create, open, save, recover, close and relink — the contract that decides
 whether the user's work survives. Project-file structure is in
@@ -253,6 +253,17 @@ silently destroy it.
   the sentence (the close path says the project stays open) composes it around
   the mapper's text rather than repeating it, because two copies of one sentence
   is how `PROJECT_FILE_CHANGED` came to read two ways.
+- **AC16** The rule covers the EXPORT refusals too, and covers all of them rather
+  than the one that was noticed: every error code the export bridge can return MUST
+  have wording in one table (`exportRefusalSentence`), and every surface that shows
+  an export failure MUST read that table rather than the engine's message. The
+  engine's strings are written for a log — `add timed timeline content before
+  exporting` addresses whoever composed the programme, not whoever is exporting it —
+  so preferring one over the table is the defect, not the fallback. A code the table
+  does not know MUST still fall through to the engine's message and MUST be
+  distinguishable from a mapped one, so a new code is visible rather than silent. The
+  job centre and the export panel are two surfaces for one refusal and MUST NOT
+  disagree.
 
 ## Test mapping
 
@@ -272,6 +283,7 @@ silently destroy it.
 | AC12 | `crates/or_core/src/project_storage.rs::the_busy_codes_belong_to_this_platform` (both arms under `cfg`, because the predicate's own doc claimed a platform behaviour its body did not have), `::the_shipped_publish_spends_the_measured_budget`, `::a_publish_outlasts_a_destination_another_program_holds`, `::a_publish_that_never_lands_names_the_lock`, `::a_publish_failure_that_waiting_cannot_fix_is_reported_at_once`, `::a_publish_over_a_directory_is_not_called_a_busy_file`, `::a_publish_is_given_a_budget_that_beats_the_measured_stall` | unit |
 | AC11 | `crates/or_core/src/project_file_session.rs::a_save_outlasts_a_destination_that_stayed_busy_for_seconds` (asserts the budget is at least twice the measured 3.688 s and that the third attempt lands), `::a_destination_that_never_lets_go_is_reported_as_busy`, `::a_busy_wait_that_uncovers_a_newer_file_refuses_instead_of_overwriting` (the base check runs before another attempt), `::a_permanent_failure_is_not_retried_by_the_outlast`; `apps/or_app/test/widget_test.dart::a save that outlasts a lock says it is still saving`; `apps/or_app/test/project_error_message_test.dart` (the busy sentence names the lock and the next step) | unit + widget |
 | AC15 | `apps/or_app/test/project_error_message_test.dart::one code has one sentence, whoever asks` (the fuller wording, and the shorter one asserted absent); `apps/or_app/test/widget_test.dart::a save whose destination stayed locked says so` (saves over a busy destination and asserts the "locked by another program … save again" sentence appears — red before the save path consulted the mapper and green after), `apps/or_app/test/project_error_message_test.dart` | widget + unit |
+| AC16 | `apps/or_app/test/export_flow_test.dart::every refusal code the bridge returns reads as a sentence` (all seventeen codes, asserting both the sentence and that the engine text did not win) and `apps/or_app/test/job_center_test.dart::one code reads the same in the centre and the panel` (the centre and the panel print one sentence, and an unknown code maps to null). **Proven red twice**: without the `EXPORT_EMPTY_TIMELINE` entry the panel reports `Expected: 'There is nothing to export yet — …' / Actual: 'the engine sentence this code used to show'`, and the centre lane reports `Expected: not null / the table must know this code` | widget + unit |
 | AC14 | `apps/or_app/test/widget_test.dart::a pending save notice does not outlive the shell` (saves with the notice armed, disposes the tree, and relies on the binding's pending-timer check — which FAILED before the `dispose` cancel and passes after) | widget |
 | AC1, AC3 end to end | `scripts/ui_scenarios/save-reopen.json`, `scripts/ui_scenarios/autosave-checkpoint.json` | journey |
 

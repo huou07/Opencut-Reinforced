@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:or_app/shell/export_flow.dart';
 import 'package:or_app/shell/job_center.dart';
 
 OrJobEntry _job({
@@ -144,5 +145,26 @@ void main() {
     expect(find.byKey(const ValueKey('job-center-refresh')), findsNothing);
     await _mount(tester, [_job()], onRefresh: () {});
     expect(find.byKey(const ValueKey('job-center-refresh')), findsOneWidget);
+  });
+
+  // The centre and the export panel must say the same thing about one code.
+  //
+  // `OrJobEntry.failureMessage` is built in the shell from
+  // `exportRefusalSentence(job.errorCode) ?? job.failureMessage`, so the centre
+  // reads the same table the panel does. Before that wiring the centre printed the
+  // engine's text — `add timed timeline content before exporting` — while the panel
+  // printed a sentence for the same refusal.
+  test('one code reads the same in the centre and the panel', () {
+    const code = 'EXPORT_EMPTY_TIMELINE';
+    final sentence = exportRefusalSentence(code);
+    expect(sentence, isNotNull, reason: 'the table must know this code');
+    final entry = _job(state: 'failed', failureMessage: sentence);
+    expect(entry.progressWords, sentence);
+    expect(
+      entry.progressWords,
+      isNot(contains('add timed timeline content')),
+      reason: 'the engine text must not reach the centre',
+    );
+    expect(exportRefusalSentence('A_CODE_THIS_BUILD_DOES_NOT_KNOW'), isNull);
   });
 }

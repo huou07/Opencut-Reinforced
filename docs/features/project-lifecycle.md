@@ -1,6 +1,6 @@
 # Feature — Project Lifecycle
 
-Last reviewed: 2026-11-26
+Last reviewed: 2026-11-27
 
 Scope: create, open, save, reopen, recover, relink and recent-project behaviour
 from the user's point of view, and the invariants that make it safe.
@@ -39,6 +39,15 @@ leaves a recovery checkpoint that the user can inspect, apply or discard.
   there is one publish path — no caller can choose the form that fails fast for
   the work that cannot be re-done cheaply. An image sequence publishes by
   renaming its folder, so there a held destination is temporary by definition.
+- Every refusal has a sentence, and it is ONE sentence per code: the export
+  surface reads the same rule the save surface does. Seventeen codes can come back
+  from an export and only one of them had wording, so the other sixteen showed the
+  engine's text — `add timed timeline content before exporting` addresses whoever
+  composed the programme, not whoever pressed Export. They live in one table
+  (`exportRefusalSentence`) that both the export panel and the job centre read, so a
+  refusal cannot read two ways depending on which of them drew it. A code the table
+  does not know still falls through to the engine's message, which is how a new one
+  stays visible instead of being folded into a generic apology.
 - Opening validates stored media URIs without opening or probing sources.
 - A stale exact-base save is rejected as a conflict; the user resolves it.
 - Schema migrations run on open; opening a v1 project works and an unknown future

@@ -283,6 +283,74 @@ void main() {
     flow.dispose();
   });
 
+  // The export flow mapped exactly one refusal code (`EXPORT_GATE_BUSY`) and
+  // passed every other one through as the engine's own sentence. Those sentences
+  // are written for a log: `add timed timeline content before exporting` and
+  // `set the sequence frame rate before exporting` are instructions to whoever
+  // composed the programme, addressed to nobody, in the engine's voice. The same
+  // rule the project lifecycle states (a refusal a person can act on reads as a
+  // sentence on every surface) applies to the seventeen codes the export bridge
+  // can return, not to the one that happened to be noticed.
+  test('every refusal code the bridge returns reads as a sentence', () async {
+    const codes = <String, String>{
+      'EXPORT_EMPTY_TIMELINE':
+          'There is nothing to export yet — add a clip to the timeline first.',
+      'SEQUENCE_FRAME_RATE_REQUIRED':
+          'Choose a frame rate for this sequence before exporting.',
+      'EXPORT_DURATION_INVALID':
+          'This sequence’s length cannot be turned into whole frames. Check the '
+          'frame rate and the clip lengths.',
+      'EXPORT_UNAVAILABLE':
+          'This build can only export on a desktop app, not here.',
+      'EXPORT_DESTINATION_NOT_WRITABLE':
+          'That folder cannot be written to. Choose one inside your home folder, '
+          'such as Videos.',
+      'FFMPEG_UNAVAILABLE':
+          'The bundled encoder is missing, so nothing can be exported. Reinstall '
+          'the app to restore it.',
+      'INVALID_EXPORT_PROFILE':
+          'That export format is not one this build recognises. Pick MP4, WebM, '
+          'FFV1, WAV or an image sequence.',
+      'INVALID_EXPORT_PERFORMANCE':
+          'That performance setting is not one this build recognises.',
+      'INVALID_EXPORT_DESTINATION': 'That destination cannot be exported to. Choose a file name or a folder.',
+      'REVISION_CONFLICT':
+          'The project changed while the export was starting, so it was stopped '
+          'rather than exporting a mix of two versions. Start it again.',
+      'EXPORT_HOST_UNAVAILABLE': 'The export engine is not running, so nothing can be exported right now.',
+      'EXPORT_JOB_NOT_FOUND':
+          'That export is no longer listed — it may have finished, or the app was '
+          'restarted.',
+      'EXPORT_JOB_UNAVAILABLE':
+          'That export could not be inspected. Start it again.',
+      'EXPORT_REQUEST_FAILED': 'The export could not be started. Try again.',
+      'PROJECT_INSTANCE_MISMATCH':
+          'This export belongs to a different project window, so it was not '
+          'touched.',
+      'INVALID_EXPORT_JOB_ID': 'That export is not one this window started.',
+    };
+    for (final entry in codes.entries) {
+      final job = ProjectExportJob(
+        succeeded: false,
+        errorCode: entry.key,
+        message: 'the engine sentence this code used to show',
+        jobId: '',
+        state: 'idle',
+      );
+      final label = exportJobLabel(job);
+      expect(
+        label,
+        entry.value,
+        reason: '${entry.key} must read as a sentence a person can act on',
+      );
+      expect(
+        label.startsWith('the engine sentence'),
+        isFalse,
+        reason: '${entry.key} must not fall through to the engine text',
+      );
+    }
+  });
+
   test('a busy machine says so, and the next attempt is not blocked', () async {
     final gateway = _FakeGateway();
     final picker = _FakePicker();

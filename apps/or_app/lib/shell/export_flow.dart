@@ -378,6 +378,63 @@ class ExportFlow extends ChangeNotifier {
   }
 }
 
+/// What an export refusal means, for the codes the bridge can return.
+///
+/// One table rather than a branch inside the label: the label has four call sites,
+/// and a sentence that exists in one of them is the same defect as no sentence at
+/// all (see the project lifecycle's AC15). Null means "no wording here", which is
+/// how an unrecognised code stays visible instead of being folded into a generic
+/// apology.
+///
+/// The engine's own message is never preferred over this table: those strings are
+/// addressed to whoever composed the programme, not to whoever is exporting it.
+String? exportRefusalSentence(String code) => switch (code) {
+  // A refusal because the machine is already encoding is not a failure to fix:
+  // the same button works once a slot frees. It is also the OLD shape — a busy
+  // machine now queues the export inside the job — but a host that predates the
+  // queue is a real thing to be looking at, and reading "export failed" there
+  // would send the person to the format dialog.
+  'EXPORT_GATE_BUSY' =>
+    'Another export is using the machine — try again when it finishes',
+  'EXPORT_EMPTY_TIMELINE' =>
+    'There is nothing to export yet — add a clip to the timeline first.',
+  'SEQUENCE_FRAME_RATE_REQUIRED' =>
+    'Choose a frame rate for this sequence before exporting.',
+  'EXPORT_DURATION_INVALID' =>
+    'This sequence’s length cannot be turned into whole frames. Check the frame '
+        'rate and the clip lengths.',
+  'EXPORT_UNAVAILABLE' =>
+    'This build can only export on a desktop app, not here.',
+  'EXPORT_DESTINATION_NOT_WRITABLE' =>
+    'That folder cannot be written to. Choose one inside your home folder, such '
+        'as Videos.',
+  'FFMPEG_UNAVAILABLE' =>
+    'The bundled encoder is missing, so nothing can be exported. Reinstall the '
+        'app to restore it.',
+  'INVALID_EXPORT_PROFILE' =>
+    'That export format is not one this build recognises. Pick MP4, WebM, FFV1, '
+        'WAV or an image sequence.',
+  'INVALID_EXPORT_PERFORMANCE' =>
+    'That performance setting is not one this build recognises.',
+  'INVALID_EXPORT_DESTINATION' =>
+    'That destination cannot be exported to. Choose a file name or a folder.',
+  'REVISION_CONFLICT' =>
+    'The project changed while the export was starting, so it was stopped rather '
+        'than exporting a mix of two versions. Start it again.',
+  'EXPORT_HOST_UNAVAILABLE' =>
+    'The export engine is not running, so nothing can be exported right now.',
+  'EXPORT_JOB_NOT_FOUND' =>
+    'That export is no longer listed — it may have finished, or the app was '
+        'restarted.',
+  'EXPORT_JOB_UNAVAILABLE' =>
+    'That export could not be inspected. Start it again.',
+  'EXPORT_REQUEST_FAILED' => 'The export could not be started. Try again.',
+  'PROJECT_INSTANCE_MISMATCH' =>
+    'This export belongs to a different project window, so it was not touched.',
+  'INVALID_EXPORT_JOB_ID' => 'That export is not one this window started.',
+  _ => null,
+};
+
 /// The one-line label the workspace shows for [job].
 String exportJobLabel(ProjectExportJob job) {
   if (!job.succeeded) {
@@ -389,9 +446,13 @@ String exportJobLabel(ProjectExportJob job) {
     // job, so this branch only fires against a host that predates the queue. It
     // stays because a stale host is a real thing to be looking at, and reading
     // "export failed" there would send the person to the format dialog.
-    if (job.errorCode == 'EXPORT_GATE_BUSY') {
-      return 'Another export is using the machine — try again when it finishes';
-    }
+    // Every code the export bridge can return has a sentence here, not just the
+    // one that happened to be noticed. The engine's own text is written for a log
+    // ("add timed timeline content before exporting") and reading it is what makes
+    // a refusal feel like a stack trace; a code this table does not know falls
+    // through to it deliberately, so a new code is visible rather than silent.
+    final sentence = exportRefusalSentence(job.errorCode);
+    if (sentence != null) return sentence;
     return job.message.isEmpty ? 'Export failed' : job.message;
   }
   return switch (job.state) {

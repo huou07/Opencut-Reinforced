@@ -4278,7 +4278,13 @@ class _AppShellState extends State<AppShell> {
           completed: job.progressCompleted,
           total: job.progressTotal,
           detail: job.detail,
-          failureMessage: job.failureMessage,
+          // The sentence the export panel shows, not the engine's text: the
+          // centre is a second surface for the same refusal, and two wordings
+          // for one code is the defect the project lifecycle's AC15 names. A
+          // code the table does not know still falls through to the engine's
+          // message, so a new one is not swallowed.
+          failureMessage:
+              exportRefusalSentence(job.errorCode) ?? job.failureMessage,
         ),
       );
     }
