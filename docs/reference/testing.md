@@ -220,10 +220,14 @@ lines (not by trusting one host's total), after the loudness round added 9 lanes
 the glow/grain round added 7.
 
 Those numbers are from before the round that grew the suite; the current shape,
-measured 2026-11-27 at `023949c8`, is macOS **1014**, Debian **1008 passed and
+measured 2026-11-27 at `1f05fc13`, is macOS **1017**, Debian **1011 passed and
+6 skipped**, Windows **1010 passed and 7 skipped** (the remembered-view round
+added three Flutter lanes and no Rust ones, so the workspace total below is
+unchanged from the previous tip), and before it
+at `023949c8` it was macOS **1014**, Debian **1008 passed and
 6 skipped**, Windows **1007 passed and 7 skipped** (the
-Rust workspace beside it: Debian 1991 passed / 41 ignored, macOS 1992, Windows
-1970 — the totals differ per host by design, so a per-host figure is never
+Rust workspace beside it at `1f05fc13`: Debian 1991 passed / 41 ignored, macOS
+1992, Windows 1970 — the totals differ per host by design, so a per-host figure is never
 compared with another host's; the bus-mute round itself measured 1991 at
 `1cc7d209` before the two docs commits on top (the shell rounds that followed —
 the departure preview, the strip gestures and the remembered playhead — added
