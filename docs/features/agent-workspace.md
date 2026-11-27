@@ -49,12 +49,20 @@ the refusal listed 44: `add-keyframe`, `clear-animation`, `loudness-target` and
 `or timeline plans` taught it a surface that did not include `plan` — the verb the
 render-plan guides tell it to use.
 
-The list is now compared through the shipped binary, in both directions:
-`crates/or_cli/tests/commands.rs::the_timeline_help_and_its_refusal_name_the_same_surface`
-parses the help output, asserts each documented verb answers its own scoped help,
-and asserts the refusal names every one. It reads the output rather than a
-constant, because a lane that compared the constant with itself would agree with
-itself.
+Fixing that one list was worth nothing on its own, so the same comparison ran
+against every noun with an action list and found two more gaps: `or project`
+documents `audit` and `receipt` and its refusal named neither — `receipt` is the
+verb that answers what a delivered file actually rendered — and `or effects`
+documents `transitions` and its refusal named only the other three.
+
+`crates/or_cli/tests/commands.rs` now has two lanes for this, one for the timeline
+list and one over `project`, `media`, `motion`, `workspace`, `export`, `assets`,
+`effects` and `composition`. Both parse the help OUTPUT, assert each documented verb
+answers its own scoped help, and assert the refusal names every one — because a
+lane that compared a constant with itself would agree with itself. `lut` and
+`recovery` print no help block, and a nested noun like `or effects presets` has no
+scoped help, so those are outside the check and are named as such in the evidence
+page rather than silently skipped.
 
 ## Installation
 

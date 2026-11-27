@@ -178,16 +178,83 @@ fn the_timeline_help_and_its_refusal_name_the_same_surface() {
     );
 }
 
+/// The same rule for the other nouns that carry an action list.
+///
+/// The timeline lane above found four verbs missing from one refusal. This
+/// generalisation is the audit that finding promised, and it found two more nouns
+/// with the same gap: `or project` documents `audit` and `receipt` and its refusal
+/// named neither (`receipt` is how a delivered file is checked against the project
+/// that produced it), and `or effects` documents `transitions` and its refusal
+/// named only the other three. Both directions again, through the binary.
+#[test]
+fn every_noun_help_and_refusal_name_the_same_surface() {
+    for noun in [
+        "project",
+        "media",
+        "motion",
+        "workspace",
+        "export",
+        "assets",
+        "effects",
+        "composition",
+    ] {
+        let help = run(&[noun, "--help"]);
+        assert!(
+            help.status.success(),
+            "or {noun} --help must answer: {}",
+            String::from_utf8_lossy(&help.stderr)
+        );
+        let documented = documented_verbs(&String::from_utf8_lossy(&help.stdout), noun);
+        assert!(
+            documented.len() > 2,
+            "or {noun} --help must document its actions, parsed {}",
+            documented.len()
+        );
+        for verb in &documented {
+            let scoped = spawn(&[noun, verb, "--help"]);
+            assert!(
+                scoped.status.success(),
+                "or {noun} {verb} is documented but not dispatchable: {}",
+                String::from_utf8_lossy(&scoped.stderr)
+            );
+        }
+        let refusal = spawn(&[noun, "nonsense-action"]);
+        assert!(!refusal.status.success(), "or {noun} must refuse");
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&refusal.stdout),
+            String::from_utf8_lossy(&refusal.stderr)
+        );
+        let missing: Vec<&String> = documented
+            .iter()
+            .filter(|verb| {
+                !text.contains(&format!(" {verb}")) && !text.contains(&format!(", {verb}"))
+            })
+            .filter(|verb| !text.contains(&format!(" {verb},")))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "or {noun}'s refusal must name the whole surface; it omits {missing:?}\n{text}"
+        );
+    }
+}
+
 /// The verbs a `or timeline --help` block documents, in the order it prints them.
 ///
 /// Read from the output rather than from the source: the point of the lane above
 /// is that the SHIPPED text and the SHIPPED refusal agree, and a lane that read
 /// the same constant twice would agree with itself.
 fn documented_timeline_verbs(help: &str) -> Vec<String> {
+    documented_verbs(help, "timeline")
+}
+
+/// The verbs a `or <noun> --help` block documents.
+fn documented_verbs(help: &str, noun: &str) -> Vec<String> {
+    let prefix = format!("or {noun} ");
     let mut verbs = Vec::new();
     for line in help.lines() {
         let line = line.trim_start();
-        let Some(rest) = line.strip_prefix("or timeline ") else {
+        let Some(rest) = line.strip_prefix(&prefix) else {
             continue;
         };
         // A line documents either one verb or an alternation: `tracks|markers`,

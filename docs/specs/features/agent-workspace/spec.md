@@ -156,7 +156,11 @@ could corrupt a project file.
   shipped binary: every documented verb MUST dispatch (and answer its own scoped
   `--help`), and a refusal MUST name every documented verb. The check MUST read the
   help OUTPUT rather than restating a constant in source, because a lane that read
-  the same constant twice would agree with itself.
+  the same constant twice would agree with itself. It MUST cover every such noun,
+  not the one that happened to break: `or project` omitted `audit` and `receipt`
+  and `or effects` omitted `transitions` while both verbs dispatched. A noun that
+  prints no help block of its own, and a nested noun with no scoped help, are
+  OUTSIDE the check and MUST be named as such rather than silently skipped.
 
 ## Test mapping
 
@@ -169,7 +173,7 @@ could corrupt a project file.
 | AC8 | `tooling/or-agent-workspace/test/bundle.test.mjs::every skill declares a kebab-case name equal to its directory` | node |
 | AC9 | `tooling/or-agent-workspace/test/bundle.test.mjs::the scaffold writes a scene the V1 envelope accepts`; `tools.test.mjs` music/voiceover cases | node |
 | AC10 | `tooling/or-agent-workspace/test/bundle.test.mjs::{no rendered production content ships in the bundle, no hidden container metadata leaks into the bundle}` | node |
-| AC11 | `crates/or_cli/tests/commands.rs::the_timeline_help_and_its_refusal_name_the_same_surface` — parses `or timeline --help`, asserts each documented verb answers its own scoped help, and asserts the refusal names every one. **Proven red both ways**: with the constant missing four verbs it reports `a refusal must name the whole surface; it omits ["loudness-target", "plan", "add-keyframe", "clear-animation"]`; with a help line renamed to a verb that does not dispatch it reports the same shape with `["render-plan"]` | cli |
+| AC11 | `crates/or_cli/tests/commands.rs::the_timeline_help_and_its_refusal_name_the_same_surface` and `::every_noun_help_and_refusal_name_the_same_surface` — parse each noun's `--help`, assert every documented verb answers its own scoped help, and assert the refusal names every one, over `project`, `media`, `motion`, `workspace`, `export`, `assets`, `effects` and `composition`. **Proven red four ways**: the shipped constant missing four verbs reports `a refusal must name the whole surface; it omits ["loudness-target", "plan", "add-keyframe", "clear-animation"]`; a help line renamed to a verb that does not dispatch reports `["render-plan"]`; narrowing the project refusal reports `or project's refusal must name the whole surface; it omits ["audit", "receipt"]`; narrowing the effects one reports `["transitions"]` | cli |
 
 Recorded test gaps: no test drives the install into a real application-support
 folder on Linux or Windows; the packaged-bundle CLI resolution (`Contents/MacOS/or`)

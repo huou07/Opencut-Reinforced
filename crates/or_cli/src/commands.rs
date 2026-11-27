@@ -478,7 +478,7 @@ fn run_project(args: &[OsString], json: bool) -> Result<String, CliError> {
         }
         _ => Err(CliError::usage(
             json,
-            "unknown project action; expected create, summary, rename, or save",
+            "unknown project action; expected create, audit, receipt, summary, rename, or save",
         )),
     }
 }
@@ -3548,7 +3548,7 @@ fn run_effects(args: &[OsString], json: bool) -> Result<String, CliError> {
         "transitions" => run_transition_presets(&args[1..], json),
         _ => Err(CliError::usage(
             json,
-            "unknown effects action; expected list, preview or presets",
+            "unknown effects action; expected list, preview, presets or transitions",
         )),
     }
 }

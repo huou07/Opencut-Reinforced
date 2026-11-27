@@ -83,11 +83,38 @@ The second mutant is the one that keeps the fix from inverting the defect: addin
 four verbs to the constant fixes today's gap, and the reverse check is what stops
 a future help line from documenting a verb nobody wrote.
 
+## The audit the first finding promised
+
+Fixing one refusal is worth nothing if the next noun has the same gap, so the
+same comparison was run against every noun with an action list. It found two more:
+
+| noun | documented | refusal named |
+|---|---|---|
+| `or project` | `create`, `audit`, `receipt`, `summary`, `rename`, `save` | neither `audit` nor `receipt` |
+| `or effects` | `list`, `preview`, `presets`, `transitions` | only the first three |
+
+`or project receipt` is the verb the previous round shipped — the one that answers
+"what did this delivered file actually render" — and `or project audit` is what
+reads a project's integrity findings. Both dispatched; neither was discoverable
+from a refusal.
+
+`every_noun_help_and_refusal_name_the_same_surface` now runs the same two-direction
+check over `project`, `media`, `motion`, `workspace`, `export`, `assets`, `effects`
+and `composition`, through the binary. **Proven red twice**, once per noun:
+narrowing the project refusal reports `or project's refusal must name the whole
+surface; it omits ["audit", "receipt"]`, and narrowing the effects one reports
+`or effects's refusal must name the whole surface; it omits ["transitions"]`.
+
 ## What this is NOT
 
-- It covers `or timeline` only. `workspace`, `export` and `media` have their own
-  action lists and their own help blocks and none of them is compared this way
-  yet; the same audit would be a separate increment.
+- The audit below covers six nouns and leaves two out. `lut` and `recovery` print
+  no help block at all (`or lut --help` and `or recovery --help` answer with the
+  global block), so there is no second list to compare them against; their
+  refusals are hand-written sentences with nothing to check them. `tools` refuses
+  with `unknown tools command` followed by a usage line rather than a verb list.
+- A NESTED noun (`or effects presets …`) has no scoped `--help` of its own, so the
+  lane cannot ask it the same question. `or effects presets --help` exits 2 with
+  `no help for \`or effects presets\``.
 - It says nothing about whether a verb's ARGUMENTS are documented. A verb that
   answers its own `--help` can still omit a flag, and the block is hand-written
   text with no schema to compare against.
