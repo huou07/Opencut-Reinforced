@@ -220,12 +220,15 @@ lines (not by trusting one host's total), after the loudness round added 9 lanes
 the glow/grain round added 7.
 
 Those numbers are from before the round that grew the suite; the current shape,
-measured 2026-11-27 at `ee82bfe9`, is macOS **1011**, Debian **1005 passed and
-6 skipped**, Windows **1004 passed and 7 skipped** (the
+measured 2026-11-27 at `023949c8`, is macOS **1014**, Debian **1008 passed and
+6 skipped**, Windows **1007 passed and 7 skipped** (the
 Rust workspace beside it: Debian 1991 passed / 41 ignored, macOS 1992, Windows
 1970 — the totals differ per host by design, so a per-host figure is never
 compared with another host's; the bus-mute round itself measured 1991 at
-`1cc7d209` before the two docs commits on top, and before it the pitch round
+`1cc7d209` before the two docs commits on top (the shell rounds that followed —
+the departure preview, the strip gestures and the remembered playhead — added
+Flutter lanes and no Rust ones, so the workspace total did not move), and before it
+the pitch round
 measured 1981/1982/1960 at `ef77f52d`, the seek round 1968/1969/1947 at
 `9a7b518a`, the save-outlast round 1953/1954/1932 at `37139ed6`, the scopes round
 1943/1944/1922 at `f8695368` and the readback round 1939/1940/1918 at
