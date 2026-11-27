@@ -86,7 +86,31 @@ at zero, and the difference is the document write the feature already had. The 5
 floor is the ffprobe. So the reason a large library is not slow is that the expensive
 part of every operation is per-file work that never looks at the list.
 
-What this does NOT establish: the WINDOW at that size. Scrolling five thousand rows
+The WINDOW was measured next, and it produced the round's most useful correction.
+
+| library | first layout |
+|---|---|
+| 2 000 rows | **371 ms** |
+| 5 000 rows | **367 ms** |
+
+The same wall clock for two and a half times the rows. I had expected the opposite
+twice over: first that `ListView(children:)` — the eager constructor, not
+`ListView.builder` — would build every row, and then that if it did, the cost would
+grow with the count. Both were wrong in the same direction: the framework LAYS OUT
+lazily even when the constructor eagerly constructs, so the panel was already doing
+the right thing while looking like it was not.
+
+The lane that came out of it pins the property rather than the implementation — a
+five-thousand-item library must lay out inside a second — and prints
+`MEDIA_ROW_LAYOUT rows=5000 elapsed_ms=367` so a later change has a number to beat.
+An earlier version of that lane asserted "fewer than 120 row builds" and PASSED,
+which is the tell: an assertion that passes before the change it was written for did
+not measure the thing it named.
+
+What this does NOT establish: SCROLLING such a list. A widget test mounts and lays
+out once; a person drags, and that is a running window.
+
+## What this does NOT establish: the WINDOW at that size. Scrolling five thousand rows
 and painting their thumbnails needs a running app, and that is what the gap now says
 instead of a blanket "unmeasured".
 

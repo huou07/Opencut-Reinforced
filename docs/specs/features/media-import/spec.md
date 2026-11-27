@@ -244,6 +244,18 @@ transcode, install a build, or file a bug.
   document read, so the paginated query is not where a large library hurts. What is
   still unmeasured is the app's SCROLL and thumbnail behaviour at that size, which
   needs a running window rather than a command.
+- The WINDOW at that size is now measured too, and the answer is that layout does
+  not scale with the row count: a five-thousand-item list lays out in **367 ms** on
+  this host, and a two-thousand-item list in **371 ms** — the same wall clock, because
+  `ListView(children:)` LAYS OUT lazily even though it constructs its children
+  eagerly. A lane now pins it (a five-thousand-item library must lay out inside a
+  second), and the measurement is printed as `MEDIA_ROW_LAYOUT` so a later change to
+  the panel has a number to beat rather than a claim to trust. Two of this round's
+  three hypotheses about that list were wrong — that `ListView(children:)` would
+  build every row, and that cost would grow with the count — and both were wrong in
+  the same direction: the framework was already doing the thing the code looked like
+  it was not. The remaining unmeasured surface is SCROLLING that list at that size,
+  which needs a running window rather than a widget test.
 - The offline/bulk-relink workflow that used to be listed here is CLOSED by R20, and
   the batch cost was measured rather than guessed (~45 ms per file: one probe plus a
   document read and write per relink, ~1.8 s at forty files).

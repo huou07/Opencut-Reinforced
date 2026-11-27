@@ -3686,6 +3686,82 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  /// A large library lays out quickly enough to open.
+  ///
+  /// The panel accumulates pages as a person scrolls, so a five-thousand-item
+  /// library is one `ListView` handed five thousand children. `ListView(children:)`
+  /// LAYS OUT lazily even though it constructs its children eagerly, which is why
+  /// this measures the wall clock of the first frame rather than a row counter: a
+  /// counter would have reported the eager construction and this lane would have
+  /// been asserting the wrong property. Two thousand rows on a 1440x900 viewport
+  /// must lay out well under a second, which is the claim the spec's "large library"
+  /// row needs.
+  testWidgets('a five-thousand-item library lays out inside a frame budget', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    final items = List<ProjectMediaItem>.generate(
+      5000,
+      (index) => ProjectMediaItem(
+        mediaId: 'row-$index',
+        sourceUri: Uri.file('/library/clip-$index.mp4').toString(),
+        formatNames: const ['mp4'],
+        duration: '1 s',
+        videoDetails: '640×360 h264',
+        audioDetails: null,
+      ),
+    );
+    final started = DateTime.now();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 400,
+            height: 600,
+            child: EditorMediaLibraryPanel(
+              page: ProjectMediaPage(
+                projectId: 'project',
+                projectInstanceId: 'instance',
+                projectRevision: BigInt.one,
+                items: items,
+                totalCount: items.length,
+                offset: 0,
+                limit: items.length,
+                nextOffset: null,
+              ),
+              previews: const {},
+              loading: false,
+              loadingMore: false,
+              error: null,
+              onImport: () {},
+              onImportFolder: () {},
+              onLoadMore: () {},
+              onRefresh: () {},
+              onRemove: (_) {},
+              onRelink: (_) {},
+              onGenerateCaptions: (_) async {},
+              onCleanUpAudio: (_) async {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final elapsed = DateTime.now().difference(started);
+    // Printed as well as asserted: the number is the point of the lane, and a
+    // later person tuning the panel needs it in the log rather than in a diff.
+    debugPrint(
+      'MEDIA_ROW_LAYOUT rows=5000 elapsed_ms=${elapsed.inMilliseconds}',
+    );
+    expect(
+      elapsed.inMilliseconds,
+      lessThan(1000),
+      reason:
+          'five thousand rows must lay out inside a second; measured '
+          '${elapsed.inMilliseconds} ms',
+    );
+  });
+
   /// The batch fixes more than the row the person could see.
   ///
   /// The per-row menu fixes one source, so a folder that moved needs one gesture

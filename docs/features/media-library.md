@@ -136,9 +136,13 @@ A five-thousand-item library was measured on 2026-11-27, and it holds up: the
 project file reaches 4.2 MB, reading it takes 11 ms, writing it 4 ms, and one page of
 a hundred items 18 ms in a release build. The cost of adding a source is the ffprobe
 (~45 ms) at every library size — 59 ms at five thousand items against 50 ms at zero —
-so nothing in this list grows badly with the library. What remains unmeasured is the
-WINDOW at that size: scrolling and thumbnail behaviour need a running app, not a
-command, and that is the honest form of the gap now.
+so nothing in this list grows badly with the library. The WINDOW was measured
+next, and it does not scale either: a five-thousand-item list lays out in 367 ms
+against 371 ms for two thousand, because `ListView(children:)` lays out lazily even
+though it constructs its children eagerly. A lane pins that (inside a second) and
+prints `MEDIA_ROW_LAYOUT`. What remains unmeasured is SCROLLING such a list, which
+needs a running window rather than a widget test, and that is the honest form of the
+gap now.
 
 ## Related
 
