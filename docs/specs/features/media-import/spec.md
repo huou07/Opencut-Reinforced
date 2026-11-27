@@ -232,8 +232,19 @@ transcode, install a build, or file a bug.
 
 - Representative camera-media compatibility is not measured; the matrix is a
   container/codec claim, not a claim about every camera file.
-- Large-library cache behaviour under thousands of items is unmeasured. The
-  offline/bulk-relink workflow that used to be listed here is CLOSED by R20, and the
-  batch cost was measured rather than guessed (~45 ms per file: one probe plus a
+- Large-library cache behaviour is MEASURED at five thousand items (2026-11-27):
+  the project file reaches **4.2 MB**, reading it takes **11 ms**, writing it back
+  takes **4 ms**, one page of a hundred items takes **18 ms** in a release build and
+  **155 ms** in a debug one, and the per-item cost of an import stays dominated by
+  the ffprobe (**~45 ms**) rather than by the library's size — adding a source costs
+  **59 ms** at five thousand items against **50 ms** at zero. Two lessons are
+  recorded with the numbers: a measurement taken against the DEBUG binary reads
+  about eight times slow and would have sent this round hunting a defect that does
+  not exist, and `media list`'s own cost is the process start (2–3 ms) plus the
+  document read, so the paginated query is not where a large library hurts. What is
+  still unmeasured is the app's SCROLL and thumbnail behaviour at that size, which
+  needs a running window rather than a command.
+- The offline/bulk-relink workflow that used to be listed here is CLOSED by R20, and
+  the batch cost was measured rather than guessed (~45 ms per file: one probe plus a
   document read and write per relink, ~1.8 s at forty files).
 - Android physical-device import performance is `UNVERIFIED`.

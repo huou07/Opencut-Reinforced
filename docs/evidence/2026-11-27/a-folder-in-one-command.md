@@ -55,6 +55,41 @@ missing" into the slowest command in the product. Neither limit truncates
 silently in a way that lies: the report says which files it found, and a caller
 who gets nothing can point at a narrower folder.
 
+## What a five-thousand-item library actually costs
+
+The spec had carried "large-library cache behaviour under thousands of items is
+unmeasured" as an open decision. Measurements replace it, taken on 2026-11-27 with a
+project built by importing five thousand one-second WAV files:
+
+| measurement | value |
+|---|---|
+| project file | **4.2 MB** for 5 003 items |
+| `load_project_file` | **11 ms** |
+| `encode_project` | **5.5 ms** |
+| `project save` (write the whole document) | **4 ms** |
+| `project rename` (same write) | **4 ms** |
+| `media list`, page of 100 | **18 ms** release / **155 ms** debug |
+| `media list`, empty project | **2–3 ms** release |
+| `media add` at 5 000 items | **59 ms** |
+| `media add` at 0 items | **50 ms** |
+
+Two things in that table are the point.
+
+**A debug binary reads about eight times slow.** The first pass measured `media list`
+at 155 ms and the read path looked like it grew badly. Splitting it with a throwaway
+example against the library showed `open` 11 ms, `query` 0.03 ms and encode 0.03 ms —
+so the 155 ms was the unoptimised binary, and the release build answers in 18 ms. A
+performance claim taken only against `target/debug` is a claim about the compiler.
+
+**Nothing here scales with the library.** Adding a source costs 59 ms against 50 ms
+at zero, and the difference is the document write the feature already had. The 50 ms
+floor is the ffprobe. So the reason a large library is not slow is that the expensive
+part of every operation is per-file work that never looks at the list.
+
+What this does NOT establish: the WINDOW at that size. Scrolling five thousand rows
+and painting their thumbnails needs a running app, and that is what the gap now says
+instead of a blanket "unmeasured".
+
 ## The decision had to move into the core
 
 While looking for the app's half of this, I found a reason a button there would
