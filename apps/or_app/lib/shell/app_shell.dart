@@ -7154,9 +7154,7 @@ class _AppShellState extends State<AppShell> {
       // four rows and said nothing leaves a person checking each one.
       if (skipped == 0) {
         _showUnavailable(
-          relinked == 1
-              ? 'Relinked 1 source.'
-              : 'Relinked $relinked sources.',
+          relinked == 1 ? 'Relinked 1 source.' : 'Relinked $relinked sources.',
         );
       } else {
         _showUnavailable(
