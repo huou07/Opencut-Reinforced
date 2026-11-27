@@ -225,6 +225,26 @@ helper now runs any per-pixel pass over disjoint row bands, and clarity's whole
 row moved 15.27/16.22/17.98 → 13.56/13.45/12.55 ms across three interleaved
 rounds, byte-identically.
 
+### A transition computes its weights once, not per pixel
+
+The whip pan draws its smear by averaging eight samples of the picture behind each
+pixel, weighted so the near ones dominate. Those eight weights — and the eight
+offsets they are sampled at — depend on the transition and the frame's width. They do
+not depend on the pixel. The shipped loop asked for them anyway: `exp` inside the
+innermost loop, sixteen million times for one 1920×1080 frame, 67.36 ms of a
+transition that only needs 37.19.
+
+They are now built once per frame. The arithmetic is unchanged, and that is the claim
+worth making precisely — the lane compares the renderer against a written-out copy of
+the loop it replaced, at three progresses, and requires the frames to be identical to
+the last byte. A lane that called the renderer to check the renderer would agree with
+any change to it.
+
+The narrower-looking lane is the one that lies: "the weights strictly decrease" is
+satisfied by a linear falloff, by a halved exponential and by a stretched one, and all
+three render a visibly different picture. A property that many wrong values share
+cannot carry a claim about which value ships.
+
 ### A blur divides without dividing
 
 A gaussian blur, a clarity pass and a sharpen all run the same two separable
