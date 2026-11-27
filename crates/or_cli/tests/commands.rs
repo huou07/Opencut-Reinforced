@@ -318,9 +318,12 @@ fn a_media_line_says_when_its_source_is_gone() {
     ]);
     let present = run(&["media", "list", "--project", project_text]);
     let present_text = String::from_utf8_lossy(&present.stdout).into_owned();
+    // The line carries the stored URI, not the native path this host passed in —
+    // `file:///C:/Users/...` on Windows against `C:\Users\...` — so the file NAME
+    // is what both forms share, and it is also the part a person reads.
     assert!(
-        present_text.contains(sound_text),
-        "the source path must be on the line: {present_text}"
+        present_text.contains("or-sfx-tick.wav"),
+        "the source must be on the line: {present_text}"
     );
     assert!(
         !present_text.contains("MISSING SOURCE"),
