@@ -602,10 +602,79 @@ void main() {
       find.byKey(const ValueKey('composition-render-link-broken')),
     );
     await tester.pumpAndSettle();
-    // The row is still there and still stale: a failed render is not a state change,
-    // and the engine's own message is where the reason is reported.
+    // The row is still there and still stale: a failed render is not a state change.
     expect(find.textContaining('Stale'), findsOneWidget);
     expect(tester.takeException(), isNull);
     expect(find.text('Rendering again…'), findsNothing);
+    // The reference to "the engine's own message is where the reason is reported" was
+    // a claim about a surface that did not exist: this row dropped the exception, so
+    // the reason reached nobody. A failure this build does not recognise still says so.
+    expect(
+      find.textContaining('The render did not finish'),
+      findsOneWidget,
+      reason:
+          'an unrecognised failure must still reach the person who pressed it',
+    );
+  });
+
+  testWidgets('a refused render says what the engine said', (tester) async {
+    // The defect this lane exists for: `_render` awaited the answer and threw it
+    // away, so a refusal and a success looked the same — the spinner stopped and the
+    // row went on saying what it said before. A person pressing the button learned
+    // nothing, which reads as a button that does nothing.
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [_link(id: 'link-refused', state: 'stale')],
+          onRefresh: () {},
+          onRender: (id) async => throw const ProjectGatewayException(
+            'COMPOSITION_RENDER_FAILED',
+            'the scene did not validate',
+          ),
+        ),
+      ),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('composition-render-link-refused')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('The render did not finish'),
+      findsOneWidget,
+      reason: 'a refusal must read as a sentence, not as a stopped spinner',
+    );
+    expect(
+      find.textContaining('the scene did not validate'),
+      findsNothing,
+      reason: 'the engine text must not be the sentence the row shows',
+    );
+  });
+
+  testWidgets('a render with nothing to do says so on the row', (tester) async {
+    // The other answer that changes no ledger state: the link is stale by digest but
+    // the render declines. `ProjectCompositionRefresh.label` already carries the
+    // sentence, and the row used to drop it.
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [_link(id: 'link-current', state: 'stale')],
+          onRefresh: () {},
+          onRender: (id) async => ProjectCompositionRefresh(
+            id: id,
+            rendered: false,
+            refusal: 'it has moved on',
+          ),
+        ),
+      ),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('composition-render-link-current')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Left alone'),
+      findsOneWidget,
+      reason: 'a declined render must say why it declined',
+    );
   });
 }

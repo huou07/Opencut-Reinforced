@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:or_app/project/project_gateway.dart';
-import 'package:or_app/shell/project_error_message.dart';
+import 'package:or_app/project/project_error_message.dart';
 
 ProjectGatewayException _error(String code, [String message = '']) =>
     ProjectGatewayException(code, message);
@@ -50,6 +50,67 @@ void main() {
       projectErrorMessage(_error('SOMETHING_ELSE', 'The media probe failed.')),
       'The media probe failed.',
     );
+  });
+
+  test('a composition refusal names the move, not the file it could not reach', () {
+    // Every code the bridge can answer a composition call with. The failure this
+    // pins: the panel dropped the exception entirely, so all five reached nobody;
+    // now each must read as a step a person can take, and none may fall through to
+    // the engine's own wording (which names paths and internal states).
+    const codes = [
+      'COMPOSITION_NOT_FOUND',
+      'COMPOSITION_LEDGER_UNREADABLE',
+      'COMPOSITION_LEDGER_UNWRITABLE',
+      'COMPOSITION_RENDER_FAILED',
+      'COMPOSITION_SOURCE_UNREADABLE',
+    ];
+    for (final code in codes) {
+      final sentence = projectErrorMessage(_error(code, 'engine text'));
+      expect(
+        sentence,
+        isNot(contains('engine text')),
+        reason: '$code must have a sentence of its own, not the engine\'s',
+      );
+      expect(
+        sentence,
+        anyOf(
+          contains('again'),
+          contains('timeline'),
+          contains('clip'),
+          contains('render'),
+          contains('project'),
+        ),
+        reason:
+            '$code must name what the person can do next, and it reads: $sentence',
+      );
+    }
+  });
+
+  test('an asset refusal names what the file is not', () {
+    // The five asset and motion codes the window can be handed. Same rule: a person
+    // who opened a file must be told what is wrong with it in words, not handed a
+    // wire identifier or a path.
+    const codes = [
+      'ASSET_INVALID_FILE',
+      'ASSET_UNKNOWN_KIND',
+      'MOTION_ASSET_NOT_SCENE',
+      'MOTION_ASSET_EMPTY_SCENE',
+      'MOTION_ASSET_INVALID_JSON',
+      'MOTION_ASSET_INVALID_VALUE',
+    ];
+    for (final code in codes) {
+      final sentence = projectErrorMessage(_error(code, 'engine text'));
+      expect(
+        sentence,
+        isNot(contains('engine text')),
+        reason: '$code must have a sentence of its own, not the engine\'s',
+      );
+      expect(
+        sentence.length,
+        greaterThan(20),
+        reason: '$code reads: $sentence',
+      );
+    }
   });
 
   test('an empty message still says something', () {

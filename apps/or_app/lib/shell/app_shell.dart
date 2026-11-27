@@ -67,7 +67,7 @@ import '../screens/agent_plan_dialog.dart';
 import 'command_palette.dart';
 import 'shortcut_sheet.dart';
 import 'autosave_controller.dart';
-import 'project_error_message.dart';
+import '../project/project_error_message.dart';
 import 'project_recovery.dart';
 import 'project_recovery_dialogs.dart';
 import 'export_dialog_parts.dart';

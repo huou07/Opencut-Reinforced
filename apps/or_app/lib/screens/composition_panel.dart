@@ -4,6 +4,7 @@ import 'package:or_app/design/or_colors.dart';
 import 'package:or_app/design/or_spacing.dart';
 import 'package:or_app/design/or_typography.dart';
 import 'package:or_app/project/project_gateway.dart';
+import 'package:or_app/project/project_error_message.dart';
 import 'package:or_app/screens/editor_panel_header.dart';
 
 /// Which rendered clips no longer match what produced them.
@@ -153,6 +154,14 @@ class _CompositionRow extends StatefulWidget {
 }
 
 class _CompositionRowState extends State<_CompositionRow> {
+  /// What the last render answered, empty before the first one.
+  ///
+  /// A render has three answers and only one of them changes the row: it wrote a file,
+  /// it declined because there was nothing to do, or it failed. The row is drawn from
+  /// the ledger, so without this line the first and the third look identical — the
+  /// spinner stops and the row still says what it said.
+  String _answer = '';
+
   /// The files, once somebody has asked. Null means "not asked yet", which is a
   /// different thing from "asked and there are none".
   List<ProjectCompositionDependency>? _dependencies;
@@ -174,10 +183,21 @@ class _CompositionRowState extends State<_CompositionRow> {
     if (render == null) return;
     setState(() => _rendering = true);
     try {
-      await render();
-    } catch (_) {
-      // A render that failed is not this panel's to report: the engine's own message is
-      // where the reason lives, and the row stays stale, which is the honest state.
+      final answer = await render();
+      if (mounted) setState(() => _answer = answer.label);
+    } on ProjectGatewayException catch (error) {
+      // The engine's own message is where the reason lives, so it is read here rather
+      // than dropped: a spinner that stops with the row unchanged is indistinguishable
+      // from a button that was never wired up.
+      if (mounted) setState(() => _answer = projectErrorMessage(error));
+    } catch (error) {
+      // Anything that is not a bridge refusal still has to be visible. A missing catch
+      // here would leave the row silent AND the exception unhandled, which is the worse
+      // of the two: the person sees a button that does nothing and the log sees nothing
+      // either.
+      if (mounted) {
+        setState(() => _answer = 'The render did not finish: $error');
+      }
     } finally {
       if (mounted) setState(() => _rendering = false);
     }
@@ -323,6 +343,20 @@ class _CompositionRowState extends State<_CompositionRow> {
                 height: 1.3,
               ),
             ),
+            // The answer to the last render, beside the state rather than instead of
+            // it: the state is the ledger's truth about the file, and this is what the
+            // button just said. One replacing the other would mean a person could
+            // either see what the link is or what pressing did, never both.
+            if (_answer.isNotEmpty)
+              Text(
+                _answer,
+                key: ValueKey('composition-answer-${composition.id}'),
+                style: const TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                  height: 1.3,
+                ),
+              ),
             // Only when there is something to say. A code render reads nothing but
             // itself, and "reads 0 files" on every one of those rows is a line that
             // teaches people to stop reading the lines.

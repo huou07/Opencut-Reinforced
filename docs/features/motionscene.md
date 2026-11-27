@@ -1,6 +1,6 @@
 # Feature — MotionScene (Deterministic Code-to-Video)
 
-Last reviewed: 2026-11-25
+Last reviewed: 2026-11-27
 
 Scope: turning source code into a short, deterministic illustration that can be
 previewed, materialised, inserted into an ordinary timeline and exported.
@@ -257,6 +257,18 @@ which is a person doing bookkeeping to recover from a file edit.
 | `stale` | re-rendered, and re-recorded, so the row reads `current` afterwards | re-rendered, and re-recorded |
 | `missing` | refused: restore the file, then refresh | skipped, naming the cause |
 | `detached` | refused: bring the clip back first | skipped, naming the cause |
+
+A render answers in three ways, and only one of them changes the row: it wrote a
+file, it declined because there was nothing to do, or it failed. The panel draws
+that answer as its own line beside the state, because the state is what the ledger
+says about the file and the answer is what the button just said. Until it did, a
+refusal and a success looked identical from the outside — the spinner stopped and
+the row went on saying what it said, which is what a button that was never wired
+up looks like too.
+
+A refusal the build does not recognise is still shown, worded as a failure. The
+one thing that must never happen is a press that produces nothing on screen and
+nothing in the log.
 
 Two details decide whether the verb is usable:
 
