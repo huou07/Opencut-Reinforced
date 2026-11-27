@@ -220,7 +220,11 @@ lines (not by trusting one host's total), after the loudness round added 9 lanes
 the glow/grain round added 7.
 
 Those numbers are from before the round that grew the suite; the current shape,
-measured 2026-11-27 at `9b6f6c16`, is macOS **1020**, Debian **1014 passed and
+measured 2026-11-27 at `2982cdaf`, is macOS **1021**, Debian **1015 passed and
+6 skipped**, Windows **1014 passed and 7 skipped** (the large-library round added no
+Rust lanes and one Flutter lane that lays out five thousand media rows and pins the
+wall clock), and before it
+at `9b6f6c16` it was macOS **1020**, Debian **1014 passed and
 6 skipped**, Windows **1013 passed and 7 skipped** (the window-side batch relink
 added one Rust lane and one Flutter lane: the button appears only when a source is
 missing, and the app sends the folder's files rather than a location it re-derives),
@@ -259,7 +263,7 @@ at `1f05fc13` it was macOS **1017**, Debian **1011 passed and
 added three Flutter lanes and no Rust ones), and before it
 at `023949c8` it was macOS **1014**, Debian **1008 passed and
 6 skipped**, Windows **1007 passed and 7 skipped** (the
-Rust workspace beside it at `9b6f6c16`: Debian 2004 passed / 41 ignored, macOS
+Rust workspace beside it at `2982cdaf`: Debian 2004 passed / 41 ignored, macOS
 2005, Windows 1983 — the totals differ per host by design, so a per-host figure is never
 compared with another host's; the bus-mute round itself measured 1991 at
 `1cc7d209` before the two docs commits on top (the shell rounds that followed —
