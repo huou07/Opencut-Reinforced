@@ -276,6 +276,174 @@ fn documented_verbs(help: &str, noun: &str) -> Vec<String> {
     verbs
 }
 
+/// Every flag a timeline verb's usage line prints is a flag it accepts.
+///
+/// The verb-surface lanes above compare the LIST of verbs. This is the same
+/// question one level down: a verb can answer `--help` and then refuse a flag its
+/// own line printed, because the help block is hand-written text and the parser's
+/// flag list is a separate literal. Two verbs had exactly that — `tracks` promised
+/// `[--offset N] [--limit N]` on a line it shares with `markers` (which does
+/// paginate, while `timeline.tracks` calls `parse_empty_arguments`), and
+/// `roll-clip` promised the `--edge … --to …` shape of its neighbour `trim-clip`
+/// while it actually rolls by a signed `--delta`.
+///
+/// The probe names each flag alone rather than with a value: a flag the parser
+/// knows answers `--limit requires a value` (or the missing-project refusal, which
+/// happens later), and a flag it does not know answers `unknown option: --limit`.
+/// Passing a value would let a boolean flag's absent value be reported as the
+/// unknown token, which is how the first version of this survey produced 22 false
+/// positives.
+#[test]
+fn every_flag_a_timeline_usage_line_prints_is_a_flag_that_verb_accepts() {
+    let help = run(&["timeline", "--help"]);
+    let verbs = documented_timeline_verbs(&String::from_utf8_lossy(&help.stdout));
+    assert!(verbs.len() > 40, "parsed {} timeline verbs", verbs.len());
+    let mut rejected = Vec::new();
+    for verb in &verbs {
+        let scoped = run(&["timeline", verb, "--help"]);
+        let usage = String::from_utf8_lossy(&scoped.stdout).into_owned();
+        for flag in documented_flags(&usage) {
+            if flag == "--json" || flag == "--help" {
+                continue;
+            }
+            let probe = spawn(&["timeline", verb, &flag]);
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&probe.stdout),
+                String::from_utf8_lossy(&probe.stderr)
+            );
+            if text.contains(&format!("unknown option: {flag}")) {
+                rejected.push(format!(
+                    "or timeline {verb} documents {flag} and refuses it"
+                ));
+            }
+        }
+    }
+    assert!(
+        rejected.is_empty(),
+        "a usage line must not print a flag its verb refuses:\
+\n  {}",
+        rejected.join("\n  ")
+    );
+}
+
+/// The other direction: a verb that ACCEPTS a flag must print it.
+///
+/// The lane above catches a usage line that promises more than the parser takes.
+/// This catches the opposite mistake, which is worse in one specific way: a flag
+/// nobody documented still works, so the only way to discover it is to guess the
+/// right word. Three were in that state — `set-clip-visual` accepted `--bypass`,
+/// `--clear-effects` and `--preset` (all reached through `apply_visual_edits`) and
+/// printed none of them. `--preset` is how a saved look is applied, which the
+/// effects guides tell a person to do.
+///
+/// `--attach` on `follow-motion`/`steady-shot` is a deliberate case rather than a
+/// gap: the parser accepts it and then refuses with a sentence explaining that the
+/// decoder lives in the running application, which is more useful than "unknown
+/// option". It is documented now, so the lane needs no exception list.
+#[test]
+fn every_flag_a_timeline_verb_accepts_is_a_flag_its_usage_line_prints() {
+    let help = run(&["timeline", "--help"]);
+    let help_text = String::from_utf8_lossy(&help.stdout).into_owned();
+    let verbs = documented_timeline_verbs(&help_text);
+    let every_flag: Vec<String> = documented_flags(&help_text)
+        .into_iter()
+        .filter(|flag| flag != "--json" && flag != "--help")
+        .collect();
+    assert!(every_flag.len() > 100, "parsed {} flags", every_flag.len());
+    // Every (verb, flag) pair whose flag is documented somewhere but not on this
+    // verb is a candidate. That is a few thousand process spawns, so they run eight
+    // at a time: the check is exact either way, and a serial version spent 53
+    // seconds doing it.
+    let mut candidates: Vec<(String, String)> = Vec::new();
+    for verb in &verbs {
+        let scoped = run(&["timeline", verb, "--help"]);
+        let documented = documented_flags(&String::from_utf8_lossy(&scoped.stdout));
+        for flag in &every_flag {
+            if !documented.contains(flag) {
+                candidates.push((verb.clone(), flag.clone()));
+            }
+        }
+    }
+    let workers = std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(1)
+        .clamp(1, 8);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let hidden = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some((verb, flag)) = candidates.get(index) else {
+                        break;
+                    };
+                    let probe = spawn(&["timeline", verb.as_str(), flag.as_str()]);
+                    let text = format!(
+                        "{}{}",
+                        String::from_utf8_lossy(&probe.stdout),
+                        String::from_utf8_lossy(&probe.stderr)
+                    );
+                    if !text.contains(&format!("unknown option: {flag}")) {
+                        hidden
+                            .lock()
+                            .expect("the reject list is not poisoned")
+                            .push(format!(
+                                "or timeline {verb} accepts {flag} and never prints it"
+                            ));
+                    }
+                }
+            });
+        }
+    });
+    let hidden = hidden
+        .into_inner()
+        .expect("the reject list is not poisoned");
+    assert!(
+        hidden.is_empty(),
+        "a flag nobody documents can only be found by guessing:\
+\n  {}",
+        hidden.join("\n  ")
+    );
+}
+
+/// The long flags a usage line names, with duplicates collapsed.
+fn documented_flags(usage: &str) -> Vec<String> {
+    let mut flags: Vec<String> = Vec::new();
+    for token in
+        usage.split(|character: char| !(character.is_ascii_alphanumeric() || character == '-'))
+    {
+        let Some(rest) = token.strip_prefix("--") else {
+            continue;
+        };
+        if rest.is_empty() || !rest.starts_with(|c: char| c.is_ascii_lowercase()) {
+            continue;
+        }
+        let flag = format!("--{rest}");
+        if !flags.contains(&flag) {
+            flags.push(flag);
+        }
+    }
+    flags
+}
+
+/// A helper the survey above relies on: the flag NAMES a usage line prints.
+///
+/// It exists as a lane of its own because the survey is only as good as this
+/// parser: a parser that dropped a flag would silently pass the verb that
+/// documents it.
+#[test]
+fn the_usage_line_flag_parser_reads_the_names_it_is_looking_for() {
+    let flags = documented_flags(
+        "  or timeline split-clip --project PATH|--attach DESCRIPTOR --clip CLIP_ID --at NUM/DEN [--id NEW_CLIP_ID] [--json]",
+    );
+    assert_eq!(
+        flags,
+        vec!["--project", "--attach", "--clip", "--at", "--id", "--json"]
+    );
+}
+
 /// A nested verb answers `--help` with its own usage line.
 ///
 /// The mission asks for help on every nested verb, and this was missing: a verb

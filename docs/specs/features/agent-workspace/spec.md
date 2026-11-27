@@ -161,6 +161,16 @@ could corrupt a project file.
   and `or effects` omitted `transitions` while both verbs dispatched. A noun that
   prints no help block of its own, and a nested noun with no scoped help, are
   OUTSIDE the check and MUST be named as such rather than silently skipped.
+- **AC12** The same two-direction rule applies one level down, to the FLAGS a verb's
+  usage line prints: every flag a `--help` line prints MUST be a flag that verb
+  accepts, and every flag a verb accepts SHOULD be printed on its own line. Both
+  directions MUST be checked through the shipped binary, and both MUST read the help
+  OUTPUT. The probe MUST name a flag ALONE rather than with a value, because a
+  boolean flag's absent value is otherwise reported as the unknown token and the
+  survey fills with false positives. A verb that accepts a flag only to refuse it
+  with a longer sentence is a legitimate case (`follow-motion --attach` explains
+  that the decoder lives in the running application) and MUST document the flag
+  rather than being excepted.
 
 ## Test mapping
 
@@ -174,6 +184,7 @@ could corrupt a project file.
 | AC9 | `tooling/or-agent-workspace/test/bundle.test.mjs::the scaffold writes a scene the V1 envelope accepts`; `tools.test.mjs` music/voiceover cases | node |
 | AC10 | `tooling/or-agent-workspace/test/bundle.test.mjs::{no rendered production content ships in the bundle, no hidden container metadata leaks into the bundle}` | node |
 | AC11 | `crates/or_cli/tests/commands.rs::the_timeline_help_and_its_refusal_name_the_same_surface` and `::every_noun_help_and_refusal_name_the_same_surface` — parse each noun's `--help`, assert every documented verb answers its own scoped help, and assert the refusal names every one, over `project`, `media`, `motion`, `workspace`, `export`, `assets`, `effects` and `composition`. **Proven red four ways**: the shipped constant missing four verbs reports `a refusal must name the whole surface; it omits ["loudness-target", "plan", "add-keyframe", "clear-animation"]`; a help line renamed to a verb that does not dispatch reports `["render-plan"]`; narrowing the project refusal reports `or project's refusal must name the whole surface; it omits ["audit", "receipt"]`; narrowing the effects one reports `["transitions"]` | cli |
+| AC12 | `crates/or_cli/tests/commands.rs::every_flag_a_timeline_usage_line_prints_is_a_flag_that_verb_accepts` and `::every_flag_a_timeline_verb_accepts_is_a_flag_its_usage_line_prints` — for all 48 timeline verbs, parse the usage line's flag names and probe each one alone through the binary; the second lane runs the pairs in parallel (53 s serial, 4 s at eight workers). **Proven red three ways**: the shipped text reported `or timeline tracks documents --offset and refuses it` (plus `--limit`, and `roll-clip --edge`/`--to`); a flag added back to the `tracks` line reports `documents --limit and refuses it`; the three flags `set-clip-visual` accepted but never printed report `accepts --bypass and never prints it` (plus `--clear-effects`, `--preset`) | cli |
 
 Recorded test gaps: no test drives the install into a real application-support
 folder on Linux or Windows; the packaged-bundle CLI resolution (`Contents/MacOS/or`)

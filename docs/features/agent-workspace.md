@@ -64,6 +64,25 @@ lane that compared a constant with itself would agree with itself. `lut` and
 scoped help, so those are outside the check and are named as such in the evidence
 page rather than silently skipped.
 
+The same question applies one level down, to the flags on a verb's own line, and
+two more defects were there. `or timeline tracks` is printed on a line it shares
+with `markers`: `tracks|markers … [--offset N] [--limit N]`. `markers` really does
+paginate, while `timeline.tracks` calls `parse_empty_arguments` — so the line
+promised pagination that half of it refused. `roll-clip` printed the `--edge
+start|end --to NUM/DEN` shape of its neighbour `trim-clip` while the command it
+sends rolls a shared boundary by a signed `--delta`.
+
+The reverse direction mattered more. `set-clip-visual` accepts `--bypass`,
+`--clear-effects` and `--preset` and printed none of them; `--preset` is how a
+saved look is applied, which the effects guides tell a person to use. A flag
+nobody documents still works, so the only way to find it is to guess the right
+word — which is the same failure as the verb list, with less to read.
+
+Both directions are lanes now, over all 48 timeline verbs. The second one runs its
+few thousand probes in parallel (53 s serial, 4 s at eight workers) and reports
+`or timeline set-clip-visual accepts --preset and never prints it` when a flag goes
+missing from a line again.
+
 ## Installation
 
 - The source tree is `tooling/or-agent-workspace/`. `node build.mjs` packs it into
