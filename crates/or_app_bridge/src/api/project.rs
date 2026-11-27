@@ -2516,16 +2516,11 @@ fn hex_digit(byte: u8) -> Option<u8> {
 /// The distinction that matters: `None` means "not a local file this host can
 /// inspect", which must not be reported as missing; `Some(false)` means a local
 /// file that is not there, which the user has to be told about.
+// One answer, in the core: the app draws a missing source as a warning on the
+// library row and `or media list` prints the same item, so two copies of this
+// rule are two chances to disagree about whether a file is there.
 fn source_is_available(source: &or_core::MediaSourceRef) -> bool {
-    match source {
-        or_core::MediaSourceRef::FileUri { .. } => source
-            .to_file_path()
-            .map(|path| path.exists())
-            // A `file:` URI that this platform cannot parse as a path is still a
-            // file this host cannot see, and saying so is the honest answer.
-            .unwrap_or(false),
-        or_core::MediaSourceRef::AndroidSafDocumentUri { .. } => true,
-    }
+    source.is_available()
 }
 
 fn media_item_view(item: &MediaItem) -> ProjectMediaItemView {

@@ -246,6 +246,29 @@ impl MediaSourceRef {
             Self::AndroidSafDocumentUri { .. } => Err(MediaSourceUriError::NotLocalFile),
         }
     }
+
+    /// Whether this host can still see the bytes this reference names.
+    ///
+    /// Lives here rather than in a presentation layer because it is a question
+    /// several surfaces have to answer the same way: the app draws a missing
+    /// source as a warning on the library row, and `or media list` prints the same
+    /// item, so a version that disagreed would tell one reader the file is there
+    /// and another that it is gone.
+    ///
+    /// An Android SAF document is reported AVAILABLE: this process cannot describe
+    /// the document without asking the provider, and claiming a file is missing
+    /// because this host cannot check it would be worse than saying nothing.
+    pub fn is_available(&self) -> bool {
+        match self {
+            Self::FileUri { .. } => self
+                .to_file_path()
+                .map(|path| path.exists())
+                // A `file:` URI this platform cannot parse as a path is still a
+                // file this host cannot see, and saying so is the honest answer.
+                .unwrap_or(false),
+            Self::AndroidSafDocumentUri { .. } => true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -956,6 +979,42 @@ mod tests {
         VideoStreamMetadata, parse_decimal_duration,
     };
     use crate::{RationalRate, RationalTime};
+
+    /// The availability answer is the core's, and it says three different things.
+    ///
+    /// It moved out of the app bridge because two surfaces ask it — the library row
+    /// draws a warning and `or media list` prints a note — and a second copy is how
+    /// one reader learns a file is gone while another is told it will play.
+    #[test]
+    fn a_source_is_available_exactly_when_this_host_can_see_it() {
+        let scratch = std::env::temp_dir().join(format!(
+            "or-source-availability-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&scratch).expect("scratch directory");
+        let present = scratch.join("present.mp4");
+        std::fs::write(&present, b"bytes").expect("write the file");
+
+        let here = MediaSourceRef::from_file_path(&present).expect("a local reference");
+        assert!(here.is_available(), "a file that exists is available");
+        std::fs::remove_file(&present).expect("remove the file");
+        assert!(!here.is_available(), "a file that is gone is not");
+
+        // An Android SAF document is AVAILABLE by policy, not by accident: this
+        // process cannot describe the document without asking the provider, and
+        // calling it missing because this host cannot check it would be worse than
+        // saying nothing.
+        let saf = MediaSourceRef::android_saf_document_uri(
+            "content://com.android.providers.media.documents/document/video%3A42",
+        )
+        .expect("a SAF reference");
+        assert!(saf.is_available());
+        let _ = std::fs::remove_dir_all(scratch);
+    }
     use std::{num::NonZeroU32, str::FromStr};
     use uuid::Uuid;
 

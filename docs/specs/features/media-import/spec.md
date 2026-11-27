@@ -1,7 +1,7 @@
 # Specification — Media import
 
 Status: READY
-Last reviewed: 2026-11-11
+Last reviewed: 2026-11-27
 
 Scope: how an external file becomes a media item in a project — accepted
 containers and codecs, refusal semantics, batch behaviour, cancellation, probing
@@ -95,7 +95,12 @@ transcode, install a build, or file a bug.
   is a file this host cannot see — missing, not available. Measured 2026-11-16: a
   project made on macOS for `file:///private/tmp/clip.mp4`, opened on Windows where
   `Url::to_file_path` refuses a path without a drive letter, reported its deleted
-  source as available and the library showed no warning.
+  source as available and the library showed no warning. The question MUST be
+  answered ONCE, in the core (`MediaSourceRef::is_available`), because the library
+  row is not the only surface that lists a media item: `or media list` prints the
+  same row with its format and duration, and a line that omits the warning reads as
+  a file that will play. Every surface that lists an item MUST ask that one
+  function rather than keeping its own answer.
 - **R18** A library page that fails MUST say so in a footer with its own retry that
   reloads project state rather than appending a duplicate page; that retry MUST be
   unavailable while a request is in flight.
@@ -176,7 +181,7 @@ transcode, install a build, or file a bug.
 
 | Criterion | Check | Kind |
 | R19 | `scripts/ui_scenarios/missing-media.json` — opens `crates/or_core/tests/fixtures/missing-media.orproj` (a real project whose media was deleted after the clip was placed) and asserts `media-missing-<id>` exists; proven red by reporting every source available, and proven red on Windows by the `file:`-uri escape above | journey |
-| R19 | `a_file_uri_for_a_missing_file_is_missing_on_every_platform` and `a_source_this_host_cannot_inspect_is_not_called_missing` in `crates/or_app_bridge/src/api/project.rs` | unit |
+| R19 | `a_file_uri_for_a_missing_file_is_missing_on_every_platform` and `a_source_this_host_cannot_inspect_is_not_called_missing` in `crates/or_app_bridge/src/api/project.rs`; `crates/or_core/src/media.rs::a_source_is_available_exactly_when_this_host_can_see_it` (the rule itself, including the SAF policy — proven red by reporting a SAF document missing); `crates/or_cli/tests/commands.rs::a_media_line_says_when_its_source_is_gone` (the same item on the CLI, present then deleted — proven red by dropping the note) | unit + cli |
 |---|---|---|
 | AC1 | `crates/or_core/tests/media_probe_integration.rs`, `media_artifacts_integration.rs`; `scripts/ui_scenarios/existing-project-import.json` | integration + journey |
 | AC2, AC3, AC10 | `crates/or_core/src/media_import.rs` unit tests (`an_in_process_probe_is_held_to_the_same_import_matrix`, `a_decoder_that_cannot_run_on_this_machine_is_refused_with_the_reason`, `non_regular_path_is_rejected_before_spawning_ffprobe`) | unit |

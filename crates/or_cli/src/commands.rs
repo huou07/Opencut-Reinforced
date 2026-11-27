@@ -10501,8 +10501,18 @@ fn render_media_item(item: &MediaItem) -> String {
             _ => {}
         }
     }
+    // A source this host cannot see still lists its format and duration, so
+    // without this the line reads as a file that will play — which is exactly what
+    // the app stopped saying when it drew the missing-source warning. The wording
+    // is the app's, because a person reading either surface is being told the same
+    // thing and should not have to learn two phrasings for it.
+    let missing = if item.source().is_available() {
+        String::new()
+    } else {
+        " | MISSING SOURCE: relink it to point at the file again".to_owned()
+    };
     format!(
-        "{} | {} | {} | {}{}",
+        "{} | {} | {} | {}{}{}",
         item.id(),
         item.source().uri(),
         format,
@@ -10511,7 +10521,8 @@ fn render_media_item(item: &MediaItem) -> String {
             String::new()
         } else {
             format!(" | {}", characteristics.join(" | "))
-        }
+        },
+        missing
     )
 }
 

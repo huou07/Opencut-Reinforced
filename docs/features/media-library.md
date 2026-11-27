@@ -1,6 +1,6 @@
 # Feature — Media Library and Import
 
-Last reviewed: 2026-11-05
+Last reviewed: 2026-11-27
 
 Scope: bringing media into a project, showing it, replacing it, and telling the
 user precisely what is wrong when it cannot be used.
@@ -65,7 +65,16 @@ debug build may link a different, smaller set. See
 - Removing an item is a command and is guarded when timeline clips reference it.
 - Relink replaces one item's source under the same `MediaId` and preserves
   timeline references; it is undoable.
-- Offline/missing sources are shown as such; loading a project never probes them.
+- Offline/missing sources are shown as such on EVERY surface that lists an item,
+  because they all ask one question: the library row draws a warning naming Relink
+  Source, and `or media list` ends the line with `MISSING SOURCE: relink it to point
+  at the file again`. Before that the CLI printed the same item as an ordinary line —
+  format, duration, codecs — which reads as a file that will play. Loading a project
+  never probes a source either way.
+- A source this host cannot inspect is reported AVAILABLE rather than falsely
+  missing: an Android SAF document is only checkable by asking its provider, and a
+  `file:` URI this platform cannot resolve is a file this host cannot see, so it is
+  missing rather than available.
 
 ## Generated previews
 

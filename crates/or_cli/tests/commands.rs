@@ -276,6 +276,71 @@ fn documented_verbs(help: &str, noun: &str) -> Vec<String> {
     verbs
 }
 
+/// A media line says when its source is gone, on both surfaces.
+///
+/// The app draws a missing source as a warning on the library row
+/// (`media-missing-<id>`, "Source file is missing — Relink Source"), and the CLI
+/// printed the same item as an ordinary line with its format and duration intact —
+/// which reads as a file that will play. Both now ask the core one question
+/// (`MediaSourceRef::is_available`) instead of the bridge keeping its own copy.
+#[test]
+fn a_media_line_says_when_its_source_is_gone() {
+    let directory = AuditScratch::new("missing-source");
+    let project = directory.0.join("missing-source.orproj");
+    let project_text = project.to_str().expect("utf-8 path");
+    run(&[
+        "project",
+        "create",
+        "--file",
+        project_text,
+        "--name",
+        "Missing source",
+    ]);
+    let sound = directory.0.join("or-sfx-tick.wav");
+    let sound_text = sound.to_str().expect("utf-8 path");
+    run(&[
+        "assets",
+        "render",
+        "--id",
+        "or-sfx-tick",
+        "--out",
+        sound_text,
+    ]);
+    run(&[
+        "media",
+        "add",
+        "--project",
+        project_text,
+        "--source",
+        sound_text,
+        "--asset",
+        "or-sfx-tick",
+    ]);
+    let present = run(&["media", "list", "--project", project_text]);
+    let present_text = String::from_utf8_lossy(&present.stdout).into_owned();
+    assert!(
+        present_text.contains(sound_text),
+        "the source path must be on the line: {present_text}"
+    );
+    assert!(
+        !present_text.contains("MISSING SOURCE"),
+        "a source that is there must not be called missing: {present_text}"
+    );
+
+    // The file moves, which is what makes a source missing in the first place.
+    std::fs::remove_file(&sound).expect("remove the rendered sound");
+    let absent = run(&["media", "list", "--project", project_text]);
+    let absent_text = String::from_utf8_lossy(&absent.stdout).into_owned();
+    assert!(
+        absent_text.contains("MISSING SOURCE"),
+        "a source that is gone must say so: {absent_text}"
+    );
+    assert!(
+        absent_text.contains("relink"),
+        "the line must name the verb that fixes it: {absent_text}"
+    );
+}
+
 /// Every flag a timeline verb's usage line prints is a flag it accepts.
 ///
 /// The verb-surface lanes above compare the LIST of verbs. This is the same
