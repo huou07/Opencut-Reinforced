@@ -225,6 +225,27 @@ helper now runs any per-pixel pass over disjoint row bands, and clarity's whole
 row moved 15.27/16.22/17.98 → 13.56/13.45/12.55 ms across three interleaved
 rounds, byte-identically.
 
+### A pooled target is published after its submit, not before
+
+The compositor reuses two render targets instead of allocating one per frame. When a
+stack names a blend mode it needs a scratch target for the backdrop as well, so a
+blended frame checks out up to three. Those targets used to be handed back to the pool
+as soon as the command buffer that wrote them was finished recording — before it was
+submitted. A second thread compositing at that moment could check out a texture this
+one's command buffer still writes into, and the blend lost its backdrop.
+
+It surfaced once on the Windows gate as `darken_and_lighten_pick_per_channel` returning
+`[64, 192, 30, 255]` — the picture BEFORE the blend — where the formula says
+`[128, 192, 200, 255]`. Twenty consecutive runs of that lane on that host passed, which
+is the shape of a race: the frame it loses is roughly one in four thousand.
+
+The fix is an ordering rule, and the lane is not a race. A racing lane was written,
+measured, and deleted: it failed once in eight runs on the broken build, which is a lane
+that would be green on what it names seven runs in eight. What shipped instead is an
+exact counter — a thread-local flag set while a segment records, read by `return_target`
+— so a lane can assert that no target was ever published mid-recording. That assertion
+is deterministic in both directions.
+
 ### A transition bands across rows like everything else
 
 The renderer bands the blur, the prep around it, the scope walk and the compositor.

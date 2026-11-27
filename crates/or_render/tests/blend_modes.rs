@@ -6,7 +6,7 @@
 //! target, so a mode that silently falls back to Normal, or one whose backdrop
 //! is stale by a frame, fails here rather than in a user's export.
 use or_core::BlendMode;
-use or_render::{CompositorLayer, RenderSize, RgbaVideoLayer};
+use or_render::{CompositorLayer, RenderDevice, RenderSize, RgbaVideoLayer};
 mod support;
 
 const SIZE: u32 = 8;
@@ -69,6 +69,46 @@ fn close(actual: [u8; 4], expected: [u8; 4], label: &str) {
             "{label} channel {index}: expected {expected:?}, got {actual:?}"
         );
     }
+}
+
+/// A blended frame is composited without publishing a target its thread still writes.
+///
+/// The segmented path used to hand its pooled targets back BEFORE submitting the
+/// encoder that wrote into them, so a second thread compositing at the same moment
+/// checked out a live texture and overwrote it — a blend silently losing its backdrop.
+/// The Windows gate saw it once; the race itself fires about once in four thousand
+/// frames, so a lane that raced for it would be green on the broken build most runs.
+/// This asserts the RULE instead: no target may be returned while the thread that owns
+/// it is still recording.
+#[test]
+fn a_blended_frame_publishes_its_targets_only_after_the_submit() {
+    let renderer = match device() {
+        Ok(renderer) => renderer,
+        Err(error) => {
+            println!("BLEND UNVERIFIED no usable wgpu adapter: {error}");
+            return;
+        }
+    };
+    RenderDevice::forget_premature_target_returns();
+    for _ in 0..20 {
+        let base = flat([64, 192, 30, 255], BlendMode::Normal);
+        let over = flat([128, 128, 200, 255], BlendMode::Lighten);
+        let size = RenderSize::new(SIZE, SIZE).expect("a non-zero size");
+        renderer
+            .composite_layers(
+                size,
+                &[
+                    CompositorLayer::Rgba(layer(base, BlendMode::Normal)),
+                    CompositorLayer::Rgba(layer(over, BlendMode::Lighten)),
+                ],
+            )
+            .expect("a composited frame");
+    }
+    assert_eq!(
+        RenderDevice::premature_target_returns(),
+        0,
+        "a pooled target must not be published while its thread is still recording into it"
+    );
 }
 
 /// `Normal` under a full-opacity layer is just the top layer.

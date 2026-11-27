@@ -2589,6 +2589,14 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             let has_blend = draws
                 .iter()
                 .any(|draw| !draw.nv12 && draw.blend != BlendMode::Normal);
+            // Targets checked out below are returned to the pool AT THE END, after the
+            // submit. Returning one here would publish a texture the unsubmitted encoder
+            // still writes into, and a second thread compositing at the same moment
+            // would check it out and be overwritten by this thread's command buffer —
+            // a blended frame that silently loses its blend under load, which is how
+            // `darken_and_lighten_pick_per_channel` failed once on the Windows gate.
+            let mut returned: Vec<TargetTexture> = Vec::new();
+            TARGET_WRITE_IN_FLIGHT.with(|recording| recording.set(true));
             if has_blend {
                 let accum = self.checkout_target(size)?;
                 let mut pending_start = 0_usize;
@@ -2620,7 +2628,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                         },
                         size,
                     )?;
-                    self.return_target(scratch);
+                    returned.push(scratch);
                     pending_start = index + 1;
                 }
                 self.draw_normal_run(
@@ -2633,7 +2641,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     size,
                 )?;
                 self.blit_into_loading(&mut encoder, &accum.view, target_view, size);
-                self.return_target(accum);
+                returned.push(accum);
             } else {
                 self.draw_normal_run(
                     &mut encoder,
@@ -2646,6 +2654,10 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 )?;
             }
             self.queue.submit(Some(encoder.finish()));
+            TARGET_WRITE_IN_FLIGHT.with(|recording| recording.set(false));
+            for target in returned {
+                self.return_target(target);
+            }
             crate::trace::record_at("compose_draw", trace_draw);
             Ok(())
         })();
@@ -2920,6 +2932,21 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         })
     }
 
+    /// How many pooled targets have been published while their thread was recording.
+    ///
+    /// Zero on a compositor that returns a target only after the submit that writes
+    /// it. A lane asserts this rather than trying to win the race, because the race
+    /// fires about once in four thousand frames — measured — which is exactly how a
+    /// green lane on a broken build happens.
+    pub fn premature_target_returns() -> usize {
+        PREMATURE_TARGET_RETURNS.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Forgets every premature return counted so far, so a lane starts from zero.
+    pub fn forget_premature_target_returns() {
+        PREMATURE_TARGET_RETURNS.store(0, std::sync::atomic::Ordering::SeqCst);
+    }
+
     fn checkout_target(&self, size: RenderSize) -> Result<TargetTexture, RenderError> {
         {
             let mut pool = self
@@ -2963,6 +2990,14 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     fn return_target(&self, target: TargetTexture) {
+        // A target handed back while this thread's command buffer still writes into
+        // it is published in the pool one submit too early: another thread compositing
+        // at that moment checks it out and is overwritten. That is a blend silently
+        // losing its backdrop under load, which the Windows gate saw once as
+        // `darken_and_lighten_pick_per_channel` returning the picture BEFORE the blend.
+        if TARGET_WRITE_IN_FLIGHT.with(|recording| recording.get()) {
+            PREMATURE_TARGET_RETURNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         let mut pool = self
             .compositor_pool
             .lock()
@@ -6355,6 +6390,25 @@ fn for_each_row_band(pixels: &mut [u8], width: usize, bands: usize, pass: fn(&mu
         }
     });
 }
+
+thread_local! {
+    /// True on a thread whose command buffer is recording into pooled targets.
+    ///
+    /// Per THREAD, not global: two threads compositing at once must not blame each
+    /// other's returns, and the defect this exists to catch is one thread publishing a
+    /// texture it still writes into.
+    static TARGET_WRITE_IN_FLIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// How many times a pooled target was published while its own thread was still
+/// recording into it.
+///
+/// A diagnostic, not a test hook: reading it after compositing a blended stack is
+/// zero on a correct compositor and at least one on a compositor that returns a target
+/// before the submit that writes it. The counter is exact, which is what makes it a
+/// proof where winning the actual race would only be evidence.
+static PREMATURE_TARGET_RETURNS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 /// How many row bands a transition may be split into.
 ///
