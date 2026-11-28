@@ -8017,3 +8017,76 @@ fn fs_main(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
         "{failure}"
     );
 }
+
+/// A shader can be drawn over a picture, and what comes back is a PNG of the same size.
+///
+/// The check verb proves a source is legal; only a draw proves the renderer can run it.
+/// The picture is deliberately the renderer's own reference, so the lane needs no fixture
+/// file and no host-specific image.
+#[test]
+fn effects_render_shader_writes_a_picture_of_the_requested_size() {
+    let directory = TestDirectory::new();
+    let source = directory.path().join("half-green.wgsl");
+    fs::write(
+        &source,
+        "@group(0) @binding(0) var picture: texture_2d<f32>;\n\
+         @fragment\n\
+         fn fs_main(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {\n\
+             let texel = textureLoad(picture, vec2<i32>(i32(at.x), i32(at.y)), 0);\n\
+             return vec4<f32>(texel.r, texel.g * 0.5, texel.b, texel.a);\n\
+         }\n",
+    )
+    .unwrap();
+    let output_path = directory.path().join("drawn.png");
+    let args = vec![
+        "effects".into(),
+        "render-shader".into(),
+        "--source".into(),
+        source.clone().into(),
+        "--output".into(),
+        output_path.clone().into(),
+        "--width".into(),
+        "48".into(),
+        "--height".into(),
+        "32".into(),
+        "--json".into(),
+    ];
+    // Not `json_success`: the device writes `error: XDG_RUNTIME_DIR is invalid or not set
+    // in the environment.` to stderr on a headless host, and that assertion is about OUR
+    // output rather than wgpu's. The exit status and the JSON body are checked here.
+    let drawn = cli(args.clone());
+    assert!(
+        drawn.status.success(),
+        "stdout: {}, stderr: {}",
+        String::from_utf8_lossy(&drawn.stdout),
+        String::from_utf8_lossy(&drawn.stderr)
+    );
+    let answer: Value = serde_json::from_slice(&drawn.stdout).expect("a JSON answer");
+    assert_eq!(answer["width"], 48);
+    assert_eq!(answer["height"], 32);
+    let written = fs::read(&output_path).expect("the picture was written");
+    assert_eq!(
+        written.len(),
+        answer["bytes_written"].as_u64().unwrap() as usize
+    );
+    // A PNG, and one a decoder accepts: the bytes start with the signature and the
+    // decoded size matches what the verb promised.
+    assert!(written.starts_with(&[0x89, b'P', b'N', b'G']), "not a PNG");
+    let decoded = or_render::decode_png(&output_path).expect("the drawn picture");
+    assert_eq!((decoded.width(), decoded.height()), (48, 32));
+
+    // And a shader the contract refuses is refused BY THIS VERB, with the shader's own
+    // code — a person debugging a shader sees the same reason here as in the check.
+    let bad = directory.path().join("bad.wgsl");
+    fs::write(&bad, "@fragment fn fs_main() -> @location(0) vec4<f32> {").unwrap();
+    let mut refusing = args;
+    refusing[3] = bad.into();
+    refusing[5] = directory.path().join("never.png").into();
+    let output = cli(refusing);
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    let failure: Value = serde_json::from_slice(&output.stdout).expect("a JSON refusal");
+    assert_eq!(
+        failure["error"]["code"], "USER_SHADER_UNREADABLE",
+        "{failure}"
+    );
+}

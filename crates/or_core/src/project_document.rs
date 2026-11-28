@@ -107,6 +107,12 @@ impl ProjectDocument {
     }
 
     /// Replaces the shader list for a command that already staged its history.
+    ///
+    /// Used by the shader commands (`timeline.shader.create` and friends). Until they
+    /// land it is exercised only through the document's own construction, which is why
+    /// it is allowed to be unused here rather than removed: the command path is the next
+    /// slice of this row, and a setter that exists is a setter a command can use.
+    #[allow(dead_code)]
     pub(crate) fn set_shaders_for_command(
         &mut self,
         shaders: Vec<HeldShader>,

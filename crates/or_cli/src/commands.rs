@@ -3679,9 +3679,10 @@ fn run_effects(args: &[OsString], json: bool) -> Result<String, CliError> {
         "presets" => run_effects_presets(&args[1..], json),
         "transitions" => run_transition_presets(&args[1..], json),
         "check-shader" => run_effects_check_shader(&args[1..], json),
+        "render-shader" => run_effects_render_shader(&args[1..], json),
         _ => Err(CliError::usage(
             json,
-            "unknown effects action; expected list, preview, presets, transitions or check-shader",
+            "unknown effects action; expected list, preview, presets, transitions, check-shader or render-shader",
         )),
     }
 }
@@ -4252,6 +4253,110 @@ fn run_effects_check_shader(args: &[OsString], json: bool) -> Result<String, Cli
         ));
     }
     Ok(answer)
+}
+
+/// `or effects render-shader` — draws a shader over a picture, so it can be seen.
+///
+/// A shader a person wrote is code; a checker says whether it is legal, and only a draw
+/// says what it looks like. The input picture is a PNG (or the renderer's own reference
+/// when none is given), and the output is a PNG, so the verb composes with the rest of
+/// the CLI and with any image viewer.
+fn run_effects_render_shader(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(
+        args,
+        &["--source", "--output", "--input", "--width", "--height"],
+        &[],
+        json,
+    )?;
+    let source_path = required_path(&options, "--source", json)?;
+    let output = required_path(&options, "--output", json)?;
+    let width = parse_positive_u32(&options, "--width", json)?.unwrap_or(1920);
+    let height = parse_positive_u32(&options, "--height", json)?.unwrap_or(1080);
+    let bytes = std::fs::read(&source_path)
+        .map_err(|error| CliError::usage(json, format!("the shader could not be read: {error}")))?;
+    let source = String::from_utf8(bytes).map_err(|error| {
+        CliError::new(
+            4,
+            json,
+            "effects_render_shader",
+            "USER_SHADER_UNREADABLE",
+            format!("a shader is text, and this file is not UTF-8: {error}"),
+        )
+    })?;
+    let picture = match options.value("--input") {
+        Some(input) => {
+            let input = std::path::PathBuf::from(input);
+            let decoded = or_render::decode_png(&input).map_err(|error| {
+                // The decoder reports one class of failure — a picture this build cannot
+                // read — and the sentence names the file rather than the class.
+                CliError::new(
+                    2,
+                    json,
+                    "effects_render_shader",
+                    error.code(),
+                    format!(
+                        "the input picture could not be read as an eight-bit RGBA or RGB PNG: {}",
+                        input.display()
+                    ),
+                )
+            })?;
+            if decoded.width() != width || decoded.height() != height {
+                return Err(CliError::usage(
+                    json,
+                    format!(
+                        "--input is {}x{}, and the frame asked for is {width}x{height}; give the same size or none",
+                        decoded.width(),
+                        decoded.height()
+                    ),
+                ));
+            }
+            decoded.into_pixels()
+        }
+        None => or_render::reference_picture(width, height).map_err(|error| {
+            CliError::new(
+                4,
+                json,
+                "effects_render_shader",
+                error.code(),
+                error.to_string(),
+            )
+        })?,
+    };
+    let renderer = or_render::RenderDevice::shared().map_err(|error| {
+        CliError::new(4, json, "effects_render_shader", "RENDER_NO_DEVICE", error)
+    })?;
+    let drawn = renderer
+        .render_user_shader(width, height, &picture, &source, &[])
+        .map_err(|error| {
+            CliError::new(
+                4,
+                json,
+                "effects_render_shader",
+                error.code(),
+                error.to_string(),
+            )
+        })?;
+    let png = or_render::encode_png(width, height, &drawn)
+        .map_err(|error| CliError::motion_raster(error, json))?;
+    std::fs::write(&output, &png).map_err(|error| {
+        CliError::usage(
+            json,
+            format!("the drawn picture could not be written: {error}"),
+        )
+    })?;
+    if json {
+        return Ok(json_string(json!({
+            "output": output.display().to_string(),
+            "width": width,
+            "height": height,
+            "bytes_written": png.len(),
+        })));
+    }
+    Ok(format!(
+        "Wrote {} ({width}x{height}, {} bytes)",
+        output.display(),
+        png.len()
+    ))
 }
 
 fn run_effects_preview(args: &[OsString], json: bool) -> Result<String, CliError> {

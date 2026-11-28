@@ -1239,6 +1239,76 @@ pub fn encode_png(width: u32, height: u32, pixels: &[u8]) -> Result<Vec<u8>, Mot
     Ok(bytes)
 }
 
+/// A PNG picture, decoded to packed RGBA.
+///
+/// The sibling of [`encode_png`], for the verbs that take a picture IN: a shader has to
+/// be drawable over somebody's frame, and the frame's first form is a file. Only eight-bit
+/// RGBA and RGB are accepted — a sixteen-bit or palette picture would have to be
+/// converted, and a silent conversion is a picture the person did not hand over.
+pub fn decode_png(path: &std::path::Path) -> Result<DecodedPng, MotionRasterError> {
+    let file = std::fs::File::open(path).map_err(|_| MotionRasterError::InvalidCanvas)?;
+    let decoder = png::Decoder::new(std::io::BufReader::new(file));
+    let mut reader = decoder
+        .read_info()
+        .map_err(|_| MotionRasterError::InvalidCanvas)?;
+    let mut buffer = vec![0; reader.output_buffer_size()];
+    let info = reader
+        .next_frame(&mut buffer)
+        .map_err(|_| MotionRasterError::InvalidCanvas)?;
+    if info.bit_depth != png::BitDepth::Eight {
+        return Err(MotionRasterError::InvalidCanvas);
+    }
+    let (width, height) = (info.width, info.height);
+    let pixels = match info.color_type {
+        png::ColorType::Rgba => buffer[..info.buffer_size()].to_vec(),
+        // An RGB picture has no alpha, and an image with no alpha is opaque. Inventing
+        // a different answer here would make a shader's `texel.a` a surprise.
+        png::ColorType::Rgb => {
+            let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+            for pixel in buffer[..info.buffer_size()].as_chunks::<3>().0 {
+                rgba.extend_from_slice(pixel);
+                rgba.push(u8::MAX);
+            }
+            rgba
+        }
+        _ => return Err(MotionRasterError::InvalidCanvas),
+    };
+    if pixels.len() != width as usize * height as usize * 4 {
+        return Err(MotionRasterError::InvalidCanvas);
+    }
+    Ok(DecodedPng {
+        width,
+        height,
+        pixels,
+    })
+}
+
+/// A picture read back from a file, ready to be drawn over.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DecodedPng {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+}
+
+impl DecodedPng {
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    pub fn pixels(&self) -> &[u8] {
+        &self.pixels
+    }
+
+    pub fn into_pixels(self) -> Vec<u8> {
+        self.pixels
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

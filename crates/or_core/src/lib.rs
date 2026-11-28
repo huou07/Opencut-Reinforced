@@ -150,7 +150,7 @@ pub use project::{
     ProjectId, ProjectInstanceId, ProjectRevision, ProjectRevisionOverflow, UuidV4ParseError,
 };
 pub use project_document::{
-    CURRENT_PROJECT_SCHEMA_VERSION, HeldSequence, ProjectCodecError, ProjectDocument,
+    CURRENT_PROJECT_SCHEMA_VERSION, HeldSequence, HeldShader, ProjectCodecError, ProjectDocument,
     decode_project, encode_project,
 };
 pub use project_file_session::{

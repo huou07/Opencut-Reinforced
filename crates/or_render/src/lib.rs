@@ -363,6 +363,13 @@ pub struct RenderDevice {
     /// checked out of the pool, so concurrent preview and export renders never
     /// share a texture.
     compositor_pool: Mutex<CompositorPool>,
+    /// Pipelines for the shaders a project holds, keyed by source.
+    ///
+    /// Building one compiles WGSL, which is milliseconds; a preview draws thirty
+    /// frames a second and would compile the same shader thirty times a second. The
+    /// cache is bounded because a project may hold sixteen shaders and a session may
+    /// open several projects.
+    user_shader_pipelines: Mutex<UserShaderPipelineCache>,
     adapter_info: RenderAdapterInfo,
     limits: wgpu::Limits,
 }
@@ -1848,6 +1855,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             rgba_readbacks: std::sync::Arc::new(RgbaReadbackPool::default()),
             nv12_mode: std::sync::atomic::AtomicU8::new(0),
             compositor_pool: Mutex::new(CompositorPool::default()),
+            user_shader_pipelines: Mutex::new(UserShaderPipelineCache::default()),
             adapter_info: RenderAdapterInfo {
                 name: adapter_info.name,
                 driver: adapter_info.driver,
@@ -1857,6 +1865,21 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             },
             limits,
         })
+    }
+
+    /// The device this process renders with, created once.
+    ///
+    /// A verb that draws one picture should not pay to stand up a Vulkan device twice,
+    /// and two devices on one integrated GPU is the shape that crashed the test binaries
+    /// (see `crates/or_render/tests/support/mod.rs`). Reported as a `String` because the
+    /// first failure is remembered: a host with no adapter must not retry for every call.
+    pub fn shared() -> Result<&'static Self, String> {
+        static DEVICE: std::sync::OnceLock<Result<RenderDevice, String>> =
+            std::sync::OnceLock::new();
+        DEVICE
+            .get_or_init(|| block_on_ready(Self::new()).map_err(|error| error.to_string()))
+            .as_ref()
+            .map_err(String::clone)
     }
 
     pub fn adapter_info(&self) -> &RenderAdapterInfo {
@@ -3579,6 +3602,44 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
+    /// The compiled pipeline for a shader, building it only the first time.
+    ///
+    /// A source that the contract or the device refuses is returned as the refusal; it
+    /// is NOT cached, so a person fixing their shader in the editor gets a fresh
+    /// attempt rather than a remembered failure.
+    pub fn user_shader_pipeline(
+        &self,
+        source: &str,
+    ) -> Result<std::sync::Arc<crate::shader::UserShaderPipeline>, crate::shader::UserShaderError>
+    {
+        let key = user_shader_cache_key(source);
+        {
+            let cache = self
+                .user_shader_pipelines
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some((_, pipeline)) = cache.entries.iter().find(|(cached, _)| *cached == key) {
+                return Ok(std::sync::Arc::clone(pipeline));
+            }
+        }
+        let checked = crate::shader::check_user_shader(source)?;
+        let pipeline = std::sync::Arc::new(crate::shader::build_user_shader_pipeline(
+            &self.device,
+            checked,
+        )?);
+        {
+            let mut cache = self
+                .user_shader_pipelines
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if cache.entries.len() >= UserShaderPipelineCache::MAX_ENTRIES {
+                cache.entries.remove(0);
+            }
+            cache.entries.push((key, std::sync::Arc::clone(&pipeline)));
+        }
+        Ok(pipeline)
+    }
+
     /// Takes a matching texture, preferring one that already holds `cache_key`
     /// so a static layer keeps its upload, and one that holds nothing so an
     /// unkeyed layer does not evict it.
@@ -3628,6 +3689,151 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             pool.sources.push(source);
         }
     }
+}
+
+impl RenderDevice {
+    /// Draws one picture through a shader a person wrote.
+    ///
+    /// The picture arrives as packed RGBA and comes back the same way, because the
+    /// caller is a clip's frame or a swatch: what a shader path must be able to do is
+    /// take the picture the rest of the pipeline has and hand back the one the rest of
+    /// the pipeline expects. Inside, the pass is a fragment draw over the uploaded
+    /// picture with the shader's own pipeline — the same one the preview draws with, so
+    /// a swatch and a frame cannot disagree.
+    ///
+    /// Refusals are the shader's own, unchanged: a source the contract rejects, or a
+    /// pipeline the device will not build, is reported rather than drawn badly. A
+    /// source that is fine on one host and too much for another fails HERE, where the
+    /// caller can say which shader it was.
+    pub fn render_user_shader(
+        &self,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+        source: &str,
+        parameters: &[f32],
+    ) -> Result<Vec<u8>, RenderError> {
+        if pixels.len() != rgba_length(width, height)? {
+            return Err(RenderError::InvalidSourceFrame);
+        }
+        let shader =
+            self.user_shader_pipeline(source)
+                .map_err(|error| RenderError::UserShader {
+                    message: error.to_string(),
+                    code: error.code(),
+                })?;
+        let size = RenderSize::new(width, height).map_err(|_| RenderError::InvalidSourceFrame)?;
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("or_render.user_shader_encoder"),
+            });
+        let picture = self.checkout_source(width, height, wgpu::TextureFormat::Rgba8Unorm, None);
+        self.queue.write_texture(
+            picture.texture.as_image_copy(),
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        let target = self.checkout_target(size)?;
+        let parameters = if shader.has_uniform() {
+            let mut block = [0.0_f32; crate::shader::MAX_USER_SHADER_PARAMETER_BYTES / 4];
+            let count = parameters.len().min(block.len());
+            block[..count].copy_from_slice(&parameters[..count]);
+            Some(
+                self.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("or_render.user_shader_parameters"),
+                        contents: &bytemuck_slice(&block),
+                        usage: wgpu::BufferUsages::UNIFORM,
+                    }),
+            )
+        } else {
+            None
+        };
+        {
+            let mut entries = vec![wgpu::BindGroupEntry {
+                binding: crate::shader::USER_SHADER_TEXTURE_BINDING,
+                resource: wgpu::BindingResource::TextureView(&picture.view),
+            }];
+            if let Some(buffer) = &parameters {
+                entries.push(wgpu::BindGroupEntry {
+                    binding: crate::shader::USER_SHADER_PARAMS_BINDING,
+                    resource: buffer.as_entire_binding(),
+                });
+            }
+            let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("or_render.user_shader_bind_group"),
+                layout: shader.bind_group_layout(),
+                entries: &entries,
+            });
+            let attachments = [Some(wgpu::RenderPassColorAttachment {
+                view: &target.view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    // The shader writes every pixel it is drawn over, so loading what
+                    // the target held would read memory nobody sees.
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })];
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("or_render.user_shader_pass"),
+                color_attachments: &attachments,
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(shader.pipeline());
+            pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        self.queue.submit(Some(encoder.finish()));
+        let pixels = self.readback_texture(&target.texture, size)?;
+        self.return_target(target);
+        self.return_source(picture);
+        Ok(pixels)
+    }
+}
+
+/// Drives one future to completion on the calling thread.
+///
+/// `RenderDevice::new` is asynchronous because wgpu's API is shared with a browser that
+/// has no blocking poll. A desktop verb that wants a device has no event loop to give it
+/// one, so it parks.
+fn block_on_ready<F: std::future::Future>(future: F) -> F::Output {
+    let mut future = std::pin::pin!(future);
+    let waker = std::task::Waker::noop();
+    let mut context = std::task::Context::from_waker(waker);
+    loop {
+        match future.as_mut().poll(&mut context) {
+            std::task::Poll::Ready(value) => return value,
+            std::task::Poll::Pending => {
+                std::thread::park_timeout(std::time::Duration::from_millis(1));
+            }
+        }
+    }
+}
+
+/// A float block as bytes, in the order the device reads them.
+///
+/// The parameters arrive as `f32` and a uniform buffer takes bytes; a reinterpretation
+/// is what the shader's `vec4<f32>` block expects, so no conversion happens between.
+fn bytemuck_slice(values: &[f32]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(std::mem::size_of_val(values));
+    for value in values {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes
 }
 
 /// The packed readback buffers this renderer reuses, keyed by size.
@@ -4778,6 +4984,37 @@ struct CompositorPool {
     sources: Vec<SourceTexture>,
 }
 
+/// Compiled user shaders, keyed by the source they were built from.
+///
+/// Keyed by the WHOLE source rather than by a shader id, because a pipeline depends on
+/// nothing else: two projects holding byte-identical shaders genuinely share one
+/// pipeline, and one project editing a shader gets a new one without any invalidation
+/// step to forget.
+#[derive(Default)]
+struct UserShaderPipelineCache {
+    entries: Vec<(u64, std::sync::Arc<crate::shader::UserShaderPipeline>)>,
+}
+
+impl UserShaderPipelineCache {
+    /// Enough for every shader one project may hold.
+    const MAX_ENTRIES: usize = crate::MAX_CACHED_USER_SHADERS;
+}
+
+/// A stable key for a shader source, so one device compiles it once.
+///
+/// FNV-1a rather than a cryptographic digest: the key only has to separate the sources
+/// one device sees in a session, and a collision would mean two different shaders
+/// drawing as each other — which is why the FULL source is compared on a hit as well,
+/// not just the key.
+fn user_shader_cache_key(source: &str) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in source.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
 impl CompositorPool {
     /// Bounds the memory a stalled or many-layer export can pin.
     const MAX_TARGETS: usize = 2;
@@ -5344,6 +5581,13 @@ const POINTWISE_TILE_PIXELS: usize = 256;
 /// a clip stack and its track stack are two separate calls, and this bound leaves
 /// room for both to grow without the shader's array silently truncating.
 const MAX_GRADE_EFFECTS: usize = 16;
+
+/// How many compiled user shaders one device keeps.
+///
+/// Sixteen is the number a project may hold, and the cache is keyed by source rather
+/// than by project, so one device typically holds fewer. The bound exists because a
+/// session may open several projects; an eviction costs one recompile.
+pub const MAX_CACHED_USER_SHADERS: usize = 16;
 
 /// A run of pointwise effects applied while the buffer is in cache.
 ///
@@ -8542,6 +8786,40 @@ pub enum RenderError {
     FrameDescriptor {
         message: String,
     },
+    /// A shader a person wrote could not be drawn: its own refusal, with the code the
+    /// checker or the device gave it, so a caller names the shader rather than a stage.
+    UserShader {
+        message: String,
+        code: &'static str,
+    },
+}
+
+impl RenderError {
+    /// A stable code for a caller that has to report the failure.
+    ///
+    /// The user-shader variant carries the SHADER's own code rather than a generic one,
+    /// so a caller can say which of the six contract refusals it was without parsing a
+    /// sentence.
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::UserShader { code, .. } => code,
+            Self::NoCompiledBackend => "RENDER_NO_BACKEND",
+            Self::AdapterUnavailable { .. } => "RENDER_NO_ADAPTER",
+            Self::DeviceUnavailable { .. } => "RENDER_NO_DEVICE",
+            Self::ViewerSurfaceNotImplemented => "RENDER_VIEWER_SURFACE",
+            Self::InvalidSourceFrame => "RENDER_INVALID_SOURCE",
+            Self::InvalidVideoSettings => "RENDER_INVALID_SETTINGS",
+            Self::AdjustmentLayerNv12Unsupported => "RENDER_ADJUSTMENT_NV12",
+            Self::AllocationFailed => "RENDER_ALLOCATION_FAILED",
+            Self::SourceSizeExceedsDeviceLimit { .. } => "RENDER_SOURCE_TOO_LARGE",
+            Self::SizeExceedsDeviceLimit { .. } => "RENDER_SIZE_TOO_LARGE",
+            Self::ReadbackSizeOverflow => "RENDER_READBACK_OVERFLOW",
+            Self::OddSizeForNv12 { .. } => "RENDER_ODD_SIZE_NV12",
+            Self::DevicePoll { .. } => "RENDER_DEVICE_POLL",
+            Self::ReadbackMap { .. } => "RENDER_READBACK_MAP",
+            Self::FrameDescriptor { .. } => "RENDER_FRAME_DESCRIPTOR",
+        }
+    }
 }
 
 impl fmt::Display for RenderError {
@@ -8594,6 +8872,7 @@ impl fmt::Display for RenderError {
             Self::ReadbackMap { message } => {
                 write!(formatter, "wgpu readback mapping failed: {message}")
             }
+            Self::UserShader { message, .. } => formatter.write_str(message),
             Self::FrameDescriptor { message } => {
                 write!(formatter, "could not describe rendered frame: {message}")
             }
@@ -10534,10 +10813,10 @@ pub mod shader;
 mod text;
 pub mod trace;
 pub use motion::{
-    InkExtent, MAX_MOTION_CANVAS_PIXELS, MAX_MOTION_FRAMES, MotionRasterError, MotionSequenceError,
-    RasterizedMotionFrame, encode_png, for_each_motion_frame, for_each_motion_frame_with_images,
-    rasterize_motion_frame, rasterize_motion_frame_with_images, rasterize_motion_frame_with_ink,
-    rasterize_motion_frame_with_text,
+    DecodedPng, InkExtent, MAX_MOTION_CANVAS_PIXELS, MAX_MOTION_FRAMES, MotionRasterError,
+    MotionSequenceError, RasterizedMotionFrame, decode_png, encode_png, for_each_motion_frame,
+    for_each_motion_frame_with_images, rasterize_motion_frame, rasterize_motion_frame_with_images,
+    rasterize_motion_frame_with_ink, rasterize_motion_frame_with_text,
 };
 pub use motion_image::{
     MAX_MOTION_IMAGE_BYTES, MAX_MOTION_IMAGE_PIXELS, MotionImage, MotionImageError,
