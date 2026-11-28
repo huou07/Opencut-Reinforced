@@ -4123,6 +4123,9 @@ fn operation_error_code(code: OperationErrorCode) -> &'static str {
         OperationErrorCode::TimelineLimitExceeded => "TIMELINE_LIMIT_EXCEEDED",
         OperationErrorCode::TimelineMarkerIdAlreadyExists => "TIMELINE_MARKER_ID_ALREADY_EXISTS",
         OperationErrorCode::TimelineMarkerNotFound => "TIMELINE_MARKER_NOT_FOUND",
+        OperationErrorCode::TimelineSequenceNotFound => "TIMELINE_SEQUENCE_NOT_FOUND",
+        OperationErrorCode::TimelineSequenceTooDeep => "TIMELINE_SEQUENCE_TOO_DEEP",
+        OperationErrorCode::TimelineSequenceInUse => "TIMELINE_SEQUENCE_IN_USE",
     }
 }
 
@@ -4633,6 +4636,7 @@ pub(super) mod tests {
             timeline_snap: None,
             timeline_marker_page: None,
             timeline_sequence_settings: None,
+            project_sequences: None,
         };
         let clip_id = ClipId::generate();
         let text_clip_id = ClipId::generate();
@@ -4768,6 +4772,7 @@ pub(super) mod tests {
             timeline_snap: None,
             timeline_marker_page: None,
             timeline_sequence_settings: None,
+            project_sequences: None,
         };
         let marker_id = MarkerId::generate();
         let marker_page = TimelineMarkerPage {
@@ -4823,6 +4828,7 @@ pub(super) mod tests {
             timeline_snap: None,
             timeline_marker_page: None,
             timeline_sequence_settings: None,
+            project_sequences: None,
         };
         let snap = TimelineSnapResult {
             raw_target_time: RationalTime::new(5, 2).unwrap(),

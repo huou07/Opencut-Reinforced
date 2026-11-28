@@ -69,6 +69,14 @@ one validated command path with exact, comparable values.
   normally.
 - **R15** Playback speed is per-clip and exact (1/16×–16×); reverse is a separate
   flag. Neither is a presentation-only setting.
+- **R16a** A sequence MUST be created and removed by a command, not by writing a
+  file: `timeline.sequences.create` takes the three things decided before drawing in
+  one (its name, its frame rate, its canvas) and `timeline.sequences.remove` refuses
+  while any compound clip still names it. A removal that left a dangling reference
+  would not be an edit — it would be a project the encoder refuses, so the refusal
+  belongs where it can name the clip rather than at save time. Two verbs rather than
+  one whole-set write, because a sequence carries a timeline and a timeline is edited
+  clip by clip through the commands the root timeline already uses.
 - **R16** A compound clip MUST name its sequence, not embed it. A sequence is held
   once, at document level, and is drawn by any number of compound clips. The reason
   is not size alone: an embedded copy would make "the same inner timeline" and "two
@@ -158,6 +166,11 @@ requirement is satisfied by a per-platform implementation.
 - **AC8** A gesture produces exactly one revision increment.
 - **AC9** Undo after a rejected command returns to the pre-command state with no
   extra history entry.
+- **AC10a** Creating a sequence holds it with its trimmed name, its frame rate and
+  its canvas; a blank name, one longer than the ceiling and a duplicate id are all
+  refused; creating and removing are each one undo step; a sequence a compound clip
+  draws cannot be removed; a compound clip naming a sequence the project lacks, or
+  sitting on an audio track, is refused.
 - **AC10** A compound clip survives a save and a load pointing at the SAME sequence,
   by id, with the inner clips it had. A clip naming a sequence that the document does
   not hold is refused when read, and a sequence that reaches itself is refused both
@@ -180,6 +193,7 @@ requirement is satisfied by a per-platform implementation.
 | AC9 | `crates/or_core/src/application/tests/history.rs` | unit |
 | R9, R10, R11 | `apps/or_app/test/shortcut_sheet_test.dart`, `apps/or_app/test/widget_test.dart`, `scripts/ui_scenarios/compact-editor-journey.json` | widget + journey |
 | R12 | `crates/or_core/src/application/tests/queries.rs` (bounded page); `crates/or_app_bridge/src/api/project.rs::media_display_name_tests` (a file URI, a percent-escaped name, a raw path on either separator, a source with no name) and the clip page view test asserting `media_name`; `apps/or_app/test/widget_test.dart` "a clip whose media sits on an unloaded library page still names its file" | unit + widget |
+| R16a, AC10a | `crates/or_core/src/application/tests/sequences.rs` (six lanes: name/rate/canvas, a name it cannot show, one undo step each, a sequence a clip draws, a missing sequence, an audio track); `crates/or_cli/tests/semantic_cli.rs::timeline_sequences_are_created_listed_and_removed`; `apps/or_app/test/project_error_message_test.dart` (the three refusals read as sentences) | unit + CLI + widget |
 | R16, AC10 | `crates/or_core/src/project_document.rs::a_compound_clip_keeps_its_sequence_across_a_save_and_a_load` (a compound clip resolves to the same inner clip id after a round trip, and an empty registry writes no key), `::a_compound_clip_naming_a_missing_sequence_is_refused`, `::a_sequence_that_contains_itself_cannot_be_written` (the encoder refuses it, and a hand-patched file is refused by the reader through the same walk) | unit |
 
 ## Non-goals and rejected alternatives
@@ -187,10 +201,11 @@ requirement is satisfied by a per-platform implementation.
 - Not implemented and not promised: a graph editor, effect-parameter keyframes
   (transform and opacity keyframes do ship), linked-clip semantics, speed ramps,
   multicam, adjustment layers.
-- Compound clips ship at the MODEL and FORMAT level only as of R16: a project can
-  hold sequences and a clip can name one, but no command creates a compound clip yet,
-  so nothing the UI can do produces one and the preview does not draw one. Promising
-  either would be the defect.
+- Compound clips ship at the MODEL, FORMAT and COMMAND level as of R16/R16a: a
+  sequence is created and removed by a command, listed by a query, and a clip can
+  name one. What is NOT there: no command inserts a compound CLIP (a client would
+  have to send `timeline.clip.insert_content` itself, which is how the lanes do it),
+  and the preview does not draw a sequence yet, so a compound clip draws nothing.
 - Optimistic local geometry reconciled after dispatch was rejected: a rejected
   command would leave the UI showing an edit the project never had.
 - Storing whole-document snapshots per edit was rejected in favour of storing the

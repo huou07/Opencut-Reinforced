@@ -81,6 +81,10 @@ String projectErrorMessage(
     'A marker with that ID is already in this project. Try the edit again.',
   'TIMELINE_BUS_NOT_FOUND' => 'That group is no longer in this project. Refresh the project to see its groups.',
   'TIMELINE_BUS_IN_USE' => 'That group still has tracks feeding it. Point those tracks elsewhere before removing it.',
+  'TIMELINE_SEQUENCE_NOT_FOUND' => 'That sequence is no longer in this project. Refresh the project to see its sequences.',
+  'TIMELINE_SEQUENCE_IN_USE' => 'A clip still draws that sequence. Remove the clip, or point it at another sequence, before removing the sequence.',
+  'TIMELINE_SEQUENCE_TOO_DEEP' => 'That sequence already contains this one. A sequence cannot reach itself.',
+
   'TIMELINE_LINKED_RIPPLE_UNSUPPORTED' => 'That clip is linked to another clip, and a ripple trim would move them out of step. Unlink them first.',
   'TIMELINE_NOTHING_TO_DUCK' => 'Ducking needs a voice clip that overlaps the music clip, and none does. Move them onto the same span first.',
   'TIMELINE_OVERWRITE_SPLIT_REQUIRES_CLIP_ID' => 'That drop lands inside an existing clip, so it needs the clip it splits. Try the drop again.',

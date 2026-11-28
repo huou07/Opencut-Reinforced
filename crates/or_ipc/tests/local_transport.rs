@@ -149,6 +149,8 @@ fn real_local_transport_runs_semantic_requests_saves_and_shuts_down_cleanly() {
             "timeline.sequence.set_shutter",
             "timeline.master.set",
             "timeline.buses.set",
+            "timeline.sequences.create",
+            "timeline.sequences.remove",
             "timeline.clips.link",
         ]
     );
@@ -167,6 +169,7 @@ fn real_local_transport_runs_semantic_requests_saves_and_shuts_down_cleanly() {
             "timeline.snap",
             "timeline.markers",
             "timeline.sequence.settings",
+            "project.sequences",
         ]
     );
     let describe_json = serde_json::to_string(&describe).unwrap();

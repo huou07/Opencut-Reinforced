@@ -7807,3 +7807,69 @@ fn motion_publish_refreshes_a_render_whose_source_moved() {
         "and it says so: {swept_again}"
     );
 }
+
+#[test]
+fn timeline_sequences_are_created_listed_and_removed() {
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    create_project(&path, "Sequences");
+
+    let mut create_args = path_args(
+        &["timeline", "add-sequence"],
+        "--project",
+        &path,
+        &[
+            "--name",
+            "Shot A",
+            "--rate",
+            "24/1",
+            "--canvas",
+            "1920x1080",
+        ],
+    );
+    create_args.push("--json".into());
+    let (created, _) = json_success(create_args);
+    assert_eq!(
+        created["command"]["command_id"],
+        "timeline.sequences.create"
+    );
+    let sequence_id = created["sequence_id"]
+        .as_str()
+        .expect("the answer names the sequence")
+        .to_owned();
+
+    let mut list_args = path_args(&["timeline", "sequences"], "--project", &path, &[]);
+    list_args.push("--json".into());
+    let (listed, _) = json_success(list_args);
+    let rows = listed["project_sequences"]
+        .as_array()
+        .or_else(|| listed["sequences"].as_array())
+        .expect("a list of sequences");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], sequence_id.as_str());
+    assert_eq!(rows[0]["name"], "Shot A");
+    assert_eq!(rows[0]["tracks"], 0);
+    assert_eq!(rows[0]["clips"], 0);
+
+    let mut remove_args = path_args(
+        &["timeline", "remove-sequence"],
+        "--project",
+        &path,
+        &["--id", &sequence_id],
+    );
+    remove_args.push("--json".into());
+    let (removed, _) = json_success(remove_args);
+    assert_eq!(
+        removed["command"]["command_id"],
+        "timeline.sequences.remove"
+    );
+
+    let mut after_args = path_args(&["timeline", "sequences"], "--project", &path, &[]);
+    after_args.push("--json".into());
+    let (after, _) = json_success(after_args);
+    let rows = after["project_sequences"]
+        .as_array()
+        .or_else(|| after["sequences"].as_array())
+        .expect("a list of sequences");
+    assert!(rows.is_empty());
+}

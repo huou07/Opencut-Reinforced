@@ -106,6 +106,10 @@ impl ProjectSession {
             StagedHistoryChange::SetBuses(buses) => {
                 self.project.set_buses_for_command(buses, after_revision);
             }
+            StagedHistoryChange::SetSequences(sequences) => {
+                self.project
+                    .set_sequences_for_command(sequences, after_revision);
+            }
             StagedHistoryChange::InsertMedia { item, index } => {
                 self.project
                     .insert_media_for_command(item, index, after_revision);

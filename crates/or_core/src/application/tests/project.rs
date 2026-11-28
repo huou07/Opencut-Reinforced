@@ -234,6 +234,18 @@ fn catalogs_are_exact_unique_and_deterministic() {
                 allowed_in_transaction: false,
             },
             CommandDescriptor {
+                id: "timeline.sequences.create",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "timeline.sequences.remove",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
                 id: "timeline.clips.link",
                 schema_version: 1,
                 mutates_project: true,
@@ -276,6 +288,10 @@ fn catalogs_are_exact_unique_and_deterministic() {
                 id: "timeline.sequence.settings",
                 schema_version: 1,
             },
+            QueryDescriptor {
+                id: "project.sequences",
+                schema_version: 1,
+            },
         ]
     );
     assert_eq!(command_catalog(), command_catalog());
@@ -284,7 +300,7 @@ fn catalogs_are_exact_unique_and_deterministic() {
     // this project, each time needing the same edit and each time telling nobody
     // anything the equality above had not already said. What actually needs guarding
     // is that the list above and the catalog agree, which the comparison does.
-    assert_eq!(QUERIES.len(), 8);
+    assert_eq!(QUERIES.len(), 9);
 }
 
 #[test]

@@ -46,12 +46,12 @@ pub use application::{
     MAX_MEDIA_PAGE_SIZE, MAX_TIMELINE_CLIP_PAGE_SIZE, MAX_TIMELINE_MARKER_PAGE_SIZE, MediaListPage,
     MotionMaterializeRequest, MotionMaterializeResponse, OperationError, OperationErrorCode,
     ProjectChange, ProjectSession, ProjectSummary, QueryDescriptor, QueryEnvelope, QueryResult,
-    TimelineClipPage, TimelineClipPageV2, TimelineClipState, TimelineEditMode, TimelineMarkerPage,
-    TimelineMarkerState, TimelineSequenceSettings, TimelineSnapMovingAnchor, TimelineSnapOperation,
-    TimelineSnapResult, TimelineSnapTargetKind, TimelineTrackSummary, TimelineTrackSummaryV2,
-    TimelineTrimEdge, TransactionEnvelope, TransactionResult, TranscriptionFailure,
-    TranscriptionJobView, TranscriptionProposalView, TranscriptionRequest, TranscriptionResponse,
-    TranscriptionSegmentView, command_catalog, query_catalog,
+    SequenceSummary, TimelineClipPage, TimelineClipPageV2, TimelineClipState, TimelineEditMode,
+    TimelineMarkerPage, TimelineMarkerState, TimelineSequenceSettings, TimelineSnapMovingAnchor,
+    TimelineSnapOperation, TimelineSnapResult, TimelineSnapTargetKind, TimelineTrackSummary,
+    TimelineTrackSummaryV2, TimelineTrimEdge, TransactionEnvelope, TransactionResult,
+    TranscriptionFailure, TranscriptionJobView, TranscriptionProposalView, TranscriptionRequest,
+    TranscriptionResponse, TranscriptionSegmentView, command_catalog, query_catalog,
 };
 pub use asset_catalog::{
     ASSETS, AssetEntry, AssetKind, AssetLicence, AssetSearch, AssetSource, AssetView,
@@ -149,8 +149,8 @@ pub use project::{
     ProjectId, ProjectInstanceId, ProjectRevision, ProjectRevisionOverflow, UuidV4ParseError,
 };
 pub use project_document::{
-    CURRENT_PROJECT_SCHEMA_VERSION, ProjectCodecError, ProjectDocument, decode_project,
-    encode_project,
+    CURRENT_PROJECT_SCHEMA_VERSION, HeldSequence, ProjectCodecError, ProjectDocument,
+    decode_project, encode_project,
 };
 pub use project_file_session::{
     ProjectFileMediaImportError, ProjectFileMediaRelinkError, ProjectFileSession,
@@ -188,9 +188,9 @@ pub use timeline::{
     ClipAnimation, ClipContent, ClipId, ClipSettings, CompressorSettings, Corner, CornerPin, Crop,
     DEFAULT_TEXT_LINE_HEIGHT_PERMILLE, EchoSettings, EffectReference, EqSettings, FontIdentity,
     GLOW_THRESHOLD_BASIS_POINTS, Keyframe, KeyframeEasing, KeyframeTrack, LinkId, LutReference,
-    MAX_AUDIO_GAIN_MILLIDECIBELS, MAX_CLIP_EFFECTS, MAX_KEYFRAMES_PER_CHANNEL,
+    MAX_AUDIO_GAIN_MILLIDECIBELS, MAX_CLIP_EFFECTS, MAX_HELD_SEQUENCES, MAX_KEYFRAMES_PER_CHANNEL,
     MAX_MASTER_GAIN_MILLIDECIBELS, MAX_MOTION_BLUR_DISTANCE_MILLI, MAX_NOISE_REDUCTION_DECIBELS,
-    MAX_TEXT_LETTER_SPACING_MILLI_POINTS, MAX_TEXT_LINE_HEIGHT_PERMILLE,
+    MAX_SEQUENCE_NAME_BYTES, MAX_TEXT_LETTER_SPACING_MILLI_POINTS, MAX_TEXT_LINE_HEIGHT_PERMILLE,
     MAX_TEXT_SIZE_MILLI_POINTS, MAX_TIMELINE_CAPTION_BYTES, MAX_TIMELINE_CLIPS,
     MAX_TIMELINE_CLIPS_PER_TRACK, MAX_TIMELINE_MARKER_LABEL_BYTES, MAX_TIMELINE_MARKERS,
     MAX_TIMELINE_TEXT_BYTES, MAX_TIMELINE_TRACKS, MAX_TRANSFORM_POSITION_MILLI_CANVAS,

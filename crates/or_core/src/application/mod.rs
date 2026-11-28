@@ -48,7 +48,10 @@ const TIMELINE_SEQUENCE_SET_CANVAS_ID: &str = "timeline.sequence.set_canvas";
 const TIMELINE_SEQUENCE_SET_SHUTTER_ID: &str = "timeline.sequence.set_shutter";
 const TIMELINE_MASTER_SET_ID: &str = "timeline.master.set";
 const TIMELINE_BUSES_SET_ID: &str = "timeline.buses.set";
+const TIMELINE_SEQUENCES_CREATE_ID: &str = "timeline.sequences.create";
+const TIMELINE_SEQUENCES_REMOVE_ID: &str = "timeline.sequences.remove";
 const TIMELINE_SEQUENCE_SETTINGS_ID: &str = "timeline.sequence.settings";
+const PROJECT_SEQUENCES_ID: &str = "project.sequences";
 const OPERATION_SCHEMA_VERSION: u64 = 1;
 pub const MAX_MEDIA_PAGE_SIZE: usize = 100;
 pub const MAX_TIMELINE_CLIP_PAGE_SIZE: usize = 100;
@@ -635,6 +638,12 @@ impl ProjectSession {
             }
             TIMELINE_MASTER_SET_ID => self.apply_timeline_master_set(envelope.arguments)?,
             TIMELINE_BUSES_SET_ID => self.apply_timeline_buses_set(envelope.arguments)?,
+            TIMELINE_SEQUENCES_CREATE_ID => {
+                self.apply_timeline_sequences_create(envelope.arguments)?
+            }
+            TIMELINE_SEQUENCES_REMOVE_ID => {
+                self.apply_timeline_sequences_remove(envelope.arguments)?
+            }
             _ => return Err(OperationError::new(OperationErrorCode::UnknownCommand)),
         };
 
@@ -730,6 +739,7 @@ impl ProjectSession {
             timeline_snap: None,
             timeline_marker_page: None,
             timeline_sequence_settings: None,
+            project_sequences: None,
         };
 
         if result.query_id == PROJECT_SUMMARY_ID {
@@ -772,6 +782,29 @@ impl ProjectSession {
                 master: self.project.timeline().master().clone(),
                 buses: self.project.timeline().buses().to_vec(),
             }));
+        } else if result.query_id == PROJECT_SEQUENCES_ID {
+            if !is_empty_object(&envelope.arguments) {
+                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            }
+            result.project_sequences = Some(
+                self.project
+                    .sequences()
+                    .iter()
+                    .map(|sequence| SequenceSummary {
+                        id: sequence.id(),
+                        name: sequence.name().to_owned(),
+                        tracks: sequence.timeline().tracks().len(),
+                        clips: sequence
+                            .timeline()
+                            .tracks()
+                            .iter()
+                            .map(|track| track.clips().len())
+                            .sum(),
+                        sequence_frame_rate: sequence.timeline().sequence_frame_rate(),
+                        sequence_canvas: sequence.timeline().sequence_canvas(),
+                    })
+                    .collect(),
+            );
         } else {
             return Err(OperationError::new(OperationErrorCode::UnknownQuery));
         }

@@ -27,7 +27,7 @@ pub struct QueryDescriptor {
     pub schema_version: u64,
 }
 
-pub(super) const COMMANDS: [CommandDescriptor; 34] = [
+pub(super) const COMMANDS: [CommandDescriptor; 36] = [
     CommandDescriptor {
         id: PROJECT_RENAME_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -227,6 +227,18 @@ pub(super) const COMMANDS: [CommandDescriptor; 34] = [
         allowed_in_transaction: false,
     },
     CommandDescriptor {
+        id: TIMELINE_SEQUENCES_CREATE_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: TIMELINE_SEQUENCES_REMOVE_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
         id: TIMELINE_CLIPS_LINK_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
         mutates_project: true,
@@ -234,7 +246,7 @@ pub(super) const COMMANDS: [CommandDescriptor; 34] = [
     },
 ];
 
-pub(super) const QUERIES: [QueryDescriptor; 8] = [
+pub(super) const QUERIES: [QueryDescriptor; 9] = [
     QueryDescriptor {
         id: PROJECT_SUMMARY_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -265,6 +277,10 @@ pub(super) const QUERIES: [QueryDescriptor; 8] = [
     },
     QueryDescriptor {
         id: TIMELINE_SEQUENCE_SETTINGS_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: PROJECT_SEQUENCES_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
     },
 ];
@@ -983,6 +999,54 @@ impl CommandEnvelope {
         }
     }
 
+    /// Creates an empty sequence a compound clip can then name.
+    ///
+    /// A CREATION verb rather than a whole-set one, because a sequence carries a
+    /// whole timeline and a timeline is not a command argument — it is edited clip by
+    /// clip through the same commands the root timeline uses. What a sequence needs
+    /// at birth is the three things a person decides before drawing in it: its name,
+    /// its frame rate and its canvas.
+    pub fn create_timeline_sequence(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        sequence_id: crate::SequenceId,
+        name: String,
+        frame_rate: RationalRate,
+        canvas: SequenceCanvas,
+    ) -> Self {
+        Self {
+            command_id: TIMELINE_SEQUENCES_CREATE_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({
+                "sequence_id": sequence_id,
+                "name": name,
+                "frame_rate": frame_rate,
+                "canvas": canvas,
+            }),
+        }
+    }
+
+    /// Removes a sequence, refusing while any compound clip still names it.
+    pub fn remove_timeline_sequence(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        sequence_id: crate::SequenceId,
+    ) -> Self {
+        Self {
+            command_id: TIMELINE_SEQUENCES_REMOVE_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({ "sequence_id": sequence_id }),
+        }
+    }
+
     pub fn undo(
         project_id: ProjectId,
         project_instance_id: ProjectInstanceId,
@@ -1219,6 +1283,19 @@ impl QueryEnvelope {
         }
     }
 
+    pub fn project_sequences(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+    ) -> Self {
+        Self {
+            query_id: PROJECT_SEQUENCES_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            arguments: serde_json::json!({}),
+        }
+    }
+
     pub fn timeline_sequence_settings(
         project_id: ProjectId,
         project_instance_id: ProjectInstanceId,
@@ -1402,6 +1479,46 @@ pub enum TimelineTrimEdge {
     End,
 }
 
+/// One held sequence, in the shape a change set can carry.
+///
+/// A change set is BOTH a description for a client and the thing undo replays, so it
+/// has to hold enough to rebuild the state it replaced — a list of names would let a
+/// client redraw a picker and would leave undo unable to restore a deleted sequence.
+/// It is therefore the DURABLE shape of the sequence, which is serialisable and
+/// describes the same thing, rather than the domain value, whose timeline is not.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SequenceRow {
+    pub id: crate::SequenceId,
+    pub name: String,
+    /// The sequence's own tracks, markers and camera settings, in the same shape the
+    /// project file uses. Carried whole because a change set that described a
+    /// sequence without its contents would be a description nothing could replay.
+    pub timeline: serde_json::Value,
+}
+
+impl SequenceRow {
+    pub(crate) fn of(sequence: &crate::HeldSequence) -> Self {
+        Self {
+            id: sequence.id(),
+            name: sequence.name().to_owned(),
+            timeline: serde_json::to_value(crate::project_document::durable_sequence(sequence))
+                .expect("a held sequence has a durable shape"),
+        }
+    }
+
+    /// The domain sequence this row describes.
+    ///
+    /// `None` when the row's timeline cannot be read as one, which is what a change
+    /// set from a newer build would look like: refusing here is the same answer the
+    /// project reader gives a file it cannot hold.
+    pub(crate) fn into_domain(self) -> Option<crate::HeldSequence> {
+        let durable: crate::project_document::HeldSequenceV1 =
+            serde_json::from_value(self.timeline).ok()?;
+        crate::project_document::sequence_from_durable(durable).ok()
+    }
+}
+
 /// One canonical project-state delta produced by a command or transaction.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -1425,6 +1542,17 @@ pub enum ProjectChange {
     TimelineSequenceCanvasChanged {
         before: Option<SequenceCanvas>,
         after: Option<SequenceCanvas>,
+    },
+    /// The held-sequence registry changed: which sequences exist, and their names.
+    ///
+    /// The ROWS, not the sequences: a change set travels through a history entry and
+    /// is serialisable, while a sequence carries a whole `ProjectTimeline` that is
+    /// not. What a client needs from this change is the list it can offer — an id and
+    /// a name — and what undo needs is the registry it replaced, which the history
+    /// entry holds beside this description rather than inside it.
+    TimelineSequencesChanged {
+        before: Vec<SequenceRow>,
+        after: Vec<SequenceRow>,
     },
     TimelineShutterChanged {
         before: crate::ShutterInterval,
@@ -1694,6 +1822,16 @@ impl ChangeSet {
         Self::try_single(ProjectChange::TimelineSequenceCanvasChanged { before, after })
     }
 
+    pub(super) fn timeline_sequences_changed(
+        before: Vec<SequenceRow>,
+        after: Vec<SequenceRow>,
+    ) -> Result<Self, OperationError> {
+        if before == after {
+            return Ok(Self::default());
+        }
+        Self::try_single(ProjectChange::TimelineSequencesChanged { before, after })
+    }
+
     pub(super) fn timeline_shutter_changed(
         before: crate::ShutterInterval,
         after: crate::ShutterInterval,
@@ -1776,6 +1914,45 @@ impl ChangeSet {
                 Ok((
                     StagedHistoryChange::SetSequenceCanvas(target),
                     Self::timeline_sequence_canvas_changed(current, target)?,
+                ))
+            }
+            ProjectChange::TimelineSequencesChanged { before, after } => {
+                let (expected, target) = if reverse {
+                    (after.clone(), before.clone())
+                } else {
+                    (before.clone(), after.clone())
+                };
+                let current = project
+                    .sequences()
+                    .iter()
+                    .map(SequenceRow::of)
+                    .collect::<Vec<_>>();
+                if current != expected {
+                    return Err(OperationError::new(OperationErrorCode::HistoryConflict));
+                }
+                // The rows say WHICH sequences changed; the registry itself is not in
+                // them, so staging reads the domains from the project it is reverting
+                // against. `before` rows are the caller's, and the value they describe
+                // is still in `project` while a forward change has not been applied yet
+                // and in the history entry while one is being undone.
+                let (from_rows, to_rows) = if reverse {
+                    (after.clone(), before.clone())
+                } else {
+                    (before.clone(), after.clone())
+                };
+                let mut target = Vec::with_capacity(to_rows.len());
+                for row in to_rows.clone() {
+                    // The row carries the sequence, so undo can restore one the
+                    // project no longer holds — which is the whole point of undoing a
+                    // creation.
+                    let sequence = row
+                        .into_domain()
+                        .ok_or_else(|| OperationError::new(OperationErrorCode::HistoryConflict))?;
+                    target.push(sequence);
+                }
+                Ok((
+                    StagedHistoryChange::SetSequences(target),
+                    Self::timeline_sequences_changed(from_rows, to_rows)?,
                 ))
             }
             ProjectChange::TimelineShutterChanged { before, after } => {
@@ -2216,6 +2393,7 @@ pub(super) enum StagedHistoryChange {
     SetShutter(crate::ShutterInterval),
     SetMaster(crate::MasterBus),
     SetBuses(Vec<crate::AudioBus>),
+    SetSequences(Vec<crate::HeldSequence>),
     InsertMedia {
         item: MediaItem,
         index: usize,
@@ -2360,6 +2538,24 @@ pub struct QueryResult {
     pub timeline_marker_page: Option<Box<TimelineMarkerPage>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline_sequence_settings: Option<Box<TimelineSequenceSettings>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_sequences: Option<Vec<SequenceSummary>>,
+}
+
+/// One held sequence as a list shows it.
+///
+/// A summary rather than the sequence: a client that wants to draw a picker needs a
+/// name and a size, and a query answer carrying every inner timeline would make
+/// listing the sequences cost as much as opening the project.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SequenceSummary {
+    pub id: crate::SequenceId,
+    pub name: String,
+    pub tracks: usize,
+    pub clips: usize,
+    pub sequence_frame_rate: Option<RationalRate>,
+    pub sequence_canvas: Option<SequenceCanvas>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -2545,6 +2741,13 @@ pub enum OperationErrorCode {
     TimelineMarkerNotFound,
     /// No voice clip on the selected track overlaps the music clip.
     TimelineNothingToDuck,
+    /// A compound clip names a sequence the document does not hold.
+    TimelineSequenceNotFound,
+    /// A compound clip would nest deeper than `MAX_COMPOUND_DEPTH`, or would
+    /// reach a sequence it is already inside.
+    TimelineSequenceTooDeep,
+    /// A sequence is still named by a compound clip, so it cannot be removed.
+    TimelineSequenceInUse,
 }
 
 /// A safe structured operation error with a stable code and optional context.
@@ -2625,6 +2828,15 @@ impl fmt::Display for OperationError {
             }
             OperationErrorCode::TimelineClipNotFound => "timeline clip was not found",
             OperationErrorCode::TimelineNothingToDuck => "no voice clip overlaps the music clip",
+            OperationErrorCode::TimelineSequenceNotFound => {
+                "the sequence this clip names is not held by the project"
+            }
+            OperationErrorCode::TimelineSequenceTooDeep => {
+                "the sequence this clip names nests deeper than a sequence may"
+            }
+            OperationErrorCode::TimelineSequenceInUse => {
+                "a compound clip still draws this sequence"
+            }
             OperationErrorCode::TimelineMediaIncompatible => {
                 "media has no stream compatible with the timeline track"
             }

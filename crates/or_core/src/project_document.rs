@@ -142,6 +142,16 @@ impl ProjectDocument {
             .validate_compound_references(&by_id, 0, &mut Vec::new())
     }
 
+    /// Replaces the sequence registry from the validated command path.
+    pub(crate) fn set_sequences_for_command(
+        &mut self,
+        sequences: Vec<HeldSequence>,
+        revision: ProjectRevision,
+    ) {
+        self.sequences = sequences;
+        self.revision = revision;
+    }
+
     #[cfg(test)]
     pub(crate) fn set_timeline_for_test(&mut self, timeline: ProjectTimeline) {
         self.timeline = timeline;
@@ -1046,7 +1056,7 @@ impl HeldSequence {
 /// other.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct HeldSequenceV1 {
+pub(crate) struct HeldSequenceV1 {
     id: SequenceId,
     name: String,
     #[serde(flatten)]
@@ -2434,6 +2444,30 @@ impl From<&ProjectDocument> for ProjectFileV15 {
             },
         }
     }
+}
+
+/// The durable row for a held sequence, for a change set that must replay it.
+pub(crate) fn durable_sequence(sequence: &HeldSequence) -> HeldSequenceV1 {
+    HeldSequenceV1 {
+        id: sequence.id,
+        name: sequence.name.clone(),
+        timeline: ProjectTimelineV7::from_timeline(&sequence.timeline),
+    }
+}
+
+/// The domain sequence a durable row describes.
+///
+/// Crate-visible because undo rebuilds a deleted sequence from the row a change set
+/// recorded, and that rebuild must run the same validation a load does — a second,
+/// laxer path is how an unloadable state gets restored.
+pub(crate) fn sequence_from_durable(
+    durable: HeldSequenceV1,
+) -> Result<HeldSequence, crate::timeline::TimelineValidationError> {
+    if durable.name.trim().is_empty() {
+        return Err(crate::timeline::TimelineValidationError);
+    }
+    let timeline = durable.timeline.into_domain(&[])?;
+    Ok(HeldSequence::new(durable.id, durable.name, timeline))
 }
 
 impl ProjectTimelineV7 {

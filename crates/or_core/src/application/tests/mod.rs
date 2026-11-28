@@ -41,6 +41,7 @@ mod plan;
 mod project;
 mod queries;
 mod recut;
+mod sequences;
 mod support;
 mod tracks;
 mod trim;

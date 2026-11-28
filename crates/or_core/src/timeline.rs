@@ -28,6 +28,13 @@ pub const MAX_TIMELINE_CLIPS_PER_TRACK: usize = 100_000;
 /// root that no other sequence may name — so a cycle is refused by name rather
 /// than by a frame budget running out mid-render.
 pub const MAX_COMPOUND_DEPTH: u8 = 3;
+/// How many sequences one project may hold.
+///
+/// A ceiling rather than a design: a picker with a thousand entries is a picker
+/// nobody uses, and every held sequence is validated on every load.
+pub const MAX_HELD_SEQUENCES: usize = 256;
+/// The longest a sequence's name may be, in bytes.
+pub const MAX_SEQUENCE_NAME_BYTES: usize = 200;
 pub const MAX_TIMELINE_MARKERS: usize = 10_000;
 pub const MAX_TIMELINE_MARKER_LABEL_BYTES: usize = 256;
 pub const MAX_TIMELINE_TEXT_BYTES: usize = 65_536;

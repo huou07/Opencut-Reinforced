@@ -10,12 +10,13 @@ use or_core::{
     ProjectFileMediaImportError, ProjectFileMediaRelinkError, ProjectFileSession,
     ProjectFileSessionError, QueryEnvelope, QueryResult, RationalRate, RationalTime,
     RecoveryApplyOutcome, RecoveryConflictReason, RecoveryInspection, ReverbSettings,
-    SequenceCanvas, TextAlignment, TextBackground, TextColor, TextFormatting, TextVerticalAnchor,
-    TextWeight, TimelineClipState, TrackId, TrackKind, TrackState, TranscriptionRequest,
-    TranscriptionResponse, TransitionEasing, TransitionKind, TransitionReference, VisualSettings,
-    VoiceEnhanceSettings, apply_project_recovery, command_catalog, discard_project_recovery,
-    encode_caption_file, inspect_project_recovery, load_ledger, parse_caption_file,
-    prepare_media_import, query_catalog, save_ledger, stored_source_path,
+    SequenceCanvas, SequenceId, TextAlignment, TextBackground, TextColor, TextFormatting,
+    TextVerticalAnchor, TextWeight, TimelineClipState, TrackId, TrackKind, TrackState,
+    TranscriptionRequest, TranscriptionResponse, TransitionEasing, TransitionKind,
+    TransitionReference, VisualSettings, VoiceEnhanceSettings, apply_project_recovery,
+    command_catalog, discard_project_recovery, encode_caption_file, inspect_project_recovery,
+    load_ledger, parse_caption_file, prepare_media_import, query_catalog, save_ledger,
+    stored_source_path,
 };
 use or_ipc::{
     ApplicationSuccess, DescribeResponse, IpcErrorCode, IpcProtocolError, LocalIpcClient,
@@ -1012,6 +1013,27 @@ fn timeline_buses(path: &Path, attached: bool, json: bool) -> Result<Vec<AudioBu
         .timeline_sequence_settings
         .ok_or_else(|| CliError::operation_message(json, "the settings response was empty"))?;
     Ok(settings.buses)
+}
+
+/// The project's held sequences, read from the query the panel uses.
+fn project_sequences(
+    path: &Path,
+    attached: bool,
+    json: bool,
+) -> Result<Vec<or_core::SequenceSummary>, CliError> {
+    let result = timeline_query(path, attached, "project.sequences", json!({}), json)?;
+    result
+        .project_sequences
+        .ok_or_else(|| CliError::operation_message(json, "project.sequences returned nothing"))
+}
+
+/// Reads a canvas as `WIDTHxHEIGHT`.
+fn parse_cli_canvas(value: &str, json: bool) -> Result<SequenceCanvas, CliError> {
+    let invalid = || CliError::usage(json, "--canvas must be WIDTHxHEIGHT, e.g. 1920x1080");
+    let (width, height) = value.split_once('x').ok_or_else(invalid)?;
+    let width = width.parse::<u32>().map_err(|_| invalid())?;
+    let height = height.parse::<u32>().map_err(|_| invalid())?;
+    SequenceCanvas::new(width, height).ok_or_else(invalid)
 }
 
 /// Writes a bus set back, returning the rendered command result.
@@ -5428,6 +5450,9 @@ const TIMELINE_ACTIONS: &[&str] = &[
     "add-bus",
     "set-bus",
     "remove-bus",
+    "sequences",
+    "add-sequence",
+    "remove-sequence",
     "remove-track",
     "move-track",
     "insert-clip",
@@ -7683,6 +7708,116 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 })
                 .collect();
             set_timeline_buses(&path, attached, buses, json)
+        }
+        "sequences" => {
+            let options = Options::parse(action_args, &["--project", "--attach"], &[], json)?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let sequences = project_sequences(&path, attached, json)?;
+            if json {
+                let rows: Vec<serde_json::Value> = sequences
+                    .iter()
+                    .map(|sequence| {
+                        json!({
+                            "id": sequence.id.to_string(),
+                            "name": sequence.name,
+                            "tracks": sequence.tracks,
+                            "clips": sequence.clips,
+                        })
+                    })
+                    .collect();
+                return Ok(serde_json::to_string_pretty(&json!({ "sequences": rows }))
+                    .expect("a sequence list is serialisable"));
+            }
+            if sequences.is_empty() {
+                return Ok("no sequences".to_owned());
+            }
+            let mut text = String::new();
+            for sequence in &sequences {
+                text.push_str(&format!(
+                    "{}  {}  {} track(s), {} clip(s)\n",
+                    sequence.id, sequence.name, sequence.tracks, sequence.clips
+                ));
+            }
+            Ok(text.trim_end().to_owned())
+        }
+        "add-sequence" => {
+            let options = Options::parse(
+                action_args,
+                &[
+                    "--project",
+                    "--attach",
+                    "--name",
+                    "--rate",
+                    "--canvas",
+                    "--id",
+                ],
+                &[],
+                json,
+            )?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let name = required_name(&options, "--name", json)?;
+            let sequence_id = match options.value("--id") {
+                Some(value) => value
+                    .to_str()
+                    .ok_or_else(|| CliError::usage(json, "--id must be valid UTF-8"))?
+                    .parse::<SequenceId>()
+                    .map_err(|_| CliError::usage(json, "--id must be a sequence ID"))?,
+                None => SequenceId::generate(),
+            };
+            let frame_rate = match options.value("--rate") {
+                Some(value) => parse_cli_rate(
+                    value
+                        .to_str()
+                        .ok_or_else(|| CliError::usage(json, "--rate must be valid UTF-8"))?,
+                    "--rate",
+                    json,
+                )?,
+                None => RationalRate::new(24, 1)
+                    .map_err(|_| CliError::usage(json, "--rate must be an exact positive rate"))?,
+            };
+            let canvas = match options.value("--canvas") {
+                Some(value) => parse_cli_canvas(
+                    value
+                        .to_str()
+                        .ok_or_else(|| CliError::usage(json, "--canvas must be valid UTF-8"))?,
+                    json,
+                )?,
+                None => SequenceCanvas::new(1920, 1080).expect("the default canvas is valid"),
+            };
+            let result = timeline_mutation(
+                &path,
+                attached,
+                "timeline.sequences.create",
+                json!({
+                    "sequence_id": sequence_id,
+                    "name": name,
+                    "frame_rate": frame_rate,
+                    "canvas": canvas,
+                }),
+                json,
+            )?;
+            Ok(render_timeline_command(
+                &result,
+                attached,
+                json,
+                Some(("sequence_id", sequence_id.to_string())),
+            ))
+        }
+        "remove-sequence" => {
+            let options =
+                Options::parse(action_args, &["--project", "--attach", "--id"], &[], json)?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let sequence_id = required_name(&options, "--id", json)?
+                .parse::<SequenceId>()
+                .map_err(|_| CliError::usage(json, "--id must be a sequence ID"))?;
+            let result = timeline_mutation(
+                &path,
+                attached,
+                "timeline.sequences.remove",
+                json!({ "sequence_id": sequence_id }),
+                json,
+            )?;
+            Ok(render_timeline_command(&result, attached, json, None))
         }
         "add-marker" => {
             let options = Options::parse(

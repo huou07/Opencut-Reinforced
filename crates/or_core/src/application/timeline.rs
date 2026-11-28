@@ -1,6 +1,6 @@
 use crate::{
-    ClipId, ClipSettings, MAX_TIMELINE_MARKERS, RationalTime, ShutterInterval, TimelineTrack,
-    TrackId, TrackKind, TrackState,
+    ClipId, ClipSettings, HeldSequence, MAX_TIMELINE_MARKERS, ProjectTimeline, RationalRate,
+    RationalTime, SequenceCanvas, ShutterInterval, TimelineTrack, TrackId, TrackKind, TrackState,
 };
 use serde_json::Value;
 
@@ -2178,6 +2178,87 @@ impl ProjectSession {
     /// it would leave a file naming a channel that is not there. The tracks are
     /// checked here rather than left to validation, so the refusal names the
     /// problem instead of "invalid arguments".
+    pub(super) fn apply_timeline_sequences_create(
+        &mut self,
+        arguments: Value,
+    ) -> Result<ChangeSet, OperationError> {
+        let arguments: TimelineSequencesCreateArguments = serde_json::from_value(arguments)
+            .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        let name = arguments.name.trim().to_owned();
+        if name.is_empty()
+            || name.len() > crate::MAX_SEQUENCE_NAME_BYTES
+            || self.project.sequence(arguments.sequence_id).is_some()
+            || self.project.sequences().len() >= crate::MAX_HELD_SEQUENCES
+        {
+            return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+        }
+        let frame_rate = arguments.frame_rate;
+        if frame_rate.numerator() <= 0 || frame_rate.denominator() <= 0 {
+            return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+        }
+        let mut timeline = ProjectTimeline::default();
+        timeline.set_sequence_frame_rate_for_command(Some(frame_rate));
+        timeline.set_sequence_canvas_for_command(Some(arguments.canvas));
+        let sequence = HeldSequence::new(arguments.sequence_id, name, timeline);
+        self.apply_sequence_registry_change(move |sequences| sequences.push(sequence))
+    }
+
+    pub(super) fn apply_timeline_sequences_remove(
+        &mut self,
+        arguments: Value,
+    ) -> Result<ChangeSet, OperationError> {
+        let arguments: TimelineSequencesRemoveArguments = serde_json::from_value(arguments)
+            .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        // Refused while a compound clip still names it. A removal that left a
+        // dangling reference would not be an edit, it would be a project that can no
+        // longer be saved: the encoder refuses the state the command would create.
+        let named = self.project.timeline().tracks().iter().any(|track| {
+            track
+                .clips()
+                .iter()
+                .any(|clip| clip.content().sequence_id() == Some(arguments.sequence_id))
+        });
+        if named {
+            return Err(OperationError::new(
+                OperationErrorCode::TimelineSequenceInUse,
+            ));
+        }
+        let id = arguments.sequence_id;
+        self.apply_sequence_registry_change(move |sequences| {
+            sequences.retain(|sequence| sequence.id() != id)
+        })
+    }
+
+    /// Runs one registry mutation through the revision, history and change-set path.
+    ///
+    /// Shared by create and remove so a third verb cannot forget one of the four
+    /// things a mutation must do: change the project, bump the revision, record an
+    /// undo entry, and report the net change.
+    fn apply_sequence_registry_change(
+        &mut self,
+        mutate: impl FnOnce(&mut Vec<HeldSequence>),
+    ) -> Result<ChangeSet, OperationError> {
+        let before = self.project.sequences().to_vec();
+        let mut after = before.clone();
+        mutate(&mut after);
+        if before == after {
+            return Ok(ChangeSet::default());
+        }
+        let before_rows = before.iter().map(SequenceRow::of).collect::<Vec<_>>();
+        let after_rows = after.iter().map(SequenceRow::of).collect::<Vec<_>>();
+        let after_revision = self
+            .project_revision()
+            .checked_next()
+            .map_err(|_| OperationError::new(OperationErrorCode::RevisionOverflow))?;
+        let change_set = ChangeSet::timeline_sequences_changed(before_rows, after_rows)?;
+        let history_entry = change_set.clone();
+        self.project
+            .set_sequences_for_command(after, after_revision);
+        self.history.undo.push(history_entry);
+        self.history.redo.clear();
+        Ok(change_set)
+    }
+
     pub(super) fn apply_timeline_buses_set(
         &mut self,
         arguments: Value,
@@ -2620,6 +2701,21 @@ struct TimelineClipInsertContentArguments {
     timeline_duration: RationalTimeArguments,
     content: ClipContent,
     settings: ClipSettings,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimelineSequencesCreateArguments {
+    sequence_id: crate::SequenceId,
+    name: String,
+    frame_rate: RationalRate,
+    canvas: SequenceCanvas,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimelineSequencesRemoveArguments {
+    sequence_id: crate::SequenceId,
 }
 
 #[derive(Deserialize)]
@@ -4105,6 +4201,27 @@ pub(super) fn validate_clip_state(
             if text.trim().is_empty() || text.len() > max_bytes || !formatting.is_valid() {
                 return Err(OperationError::new(OperationErrorCode::InvalidArguments));
             }
+        }
+        // A compound clip draws a sequence, so the sequence has to exist and the
+        // clip has to be able to reach it without going deeper than the ceiling.
+        // This is the same walk the codec runs on read; it runs here too because a
+        // command is a second door into the same state and a rule enforced at one
+        // door is a rule a caller can walk around.
+        (ClipContent::Compound { sequence_id }, TrackKind::Video) => {
+            let sequence = project
+                .sequence(*sequence_id)
+                .ok_or_else(|| OperationError::new(OperationErrorCode::TimelineSequenceNotFound))?;
+            let mut by_id = std::collections::HashMap::with_capacity(project.sequences().len());
+            for held in project.sequences() {
+                if held.id() != *sequence_id {
+                    by_id.insert(held.id(), held.timeline());
+                }
+            }
+            by_id.insert(sequence.id(), sequence.timeline());
+            sequence
+                .timeline()
+                .validate_compound_references(&by_id, 1, &mut vec![sequence.id()])
+                .map_err(|_| OperationError::new(OperationErrorCode::TimelineSequenceTooDeep))?;
         }
         _ => return Err(OperationError::new(OperationErrorCode::InvalidArguments)),
     }
