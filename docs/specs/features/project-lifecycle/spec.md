@@ -278,6 +278,21 @@ silently destroy it.
   WRITER's file rather than as damage. This is the prerequisite for any clip kind
   added later, a compound/nested sequence above all.
 
+- **R16** A shader a person wrote MUST be held by the DOCUMENT, once, by id, rather
+  than copied into each clip that uses it — a shader may be used by several clips, and
+  a copy per clip would let two clips drift apart while claiming to share one look.
+  The document MUST store the source as text and MUST NOT judge whether it is valid
+  WGSL: the checker lives in `or_render`, which this crate may not depend on
+  (`scripts/check_or_core_deps.py`), so putting the front end here would install a
+  compiler in the data layer. What the document MUST judge is what it can see without
+  one — a non-empty trimmed name within `MAX_SHADER_NAME_BYTES`, a non-empty source
+  within `MAX_SHADER_SOURCE_BYTES`, no two shaders under one id, and no more than
+  `MAX_HELD_SHADERS` — checked where a project is WRITTEN as well as where it is read,
+  because a file this build produces must be a file this build accepts. The file
+  version MUST move so that a build which predates shaders reports "not supported"
+  rather than "damaged", and a project holding none MUST write no `shaders` key at
+  all, so an ordinary project reserialises as it did.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -297,6 +312,7 @@ silently destroy it.
 | AC12 | `crates/or_core/src/project_storage.rs::the_busy_codes_belong_to_this_platform` (both arms under `cfg`, because the predicate's own doc claimed a platform behaviour its body did not have), `::the_shipped_publish_spends_the_measured_budget`, `::a_publish_outlasts_a_destination_another_program_holds`, `::a_publish_that_never_lands_names_the_lock`, `::a_publish_failure_that_waiting_cannot_fix_is_reported_at_once`, `::a_publish_over_a_directory_is_not_called_a_busy_file`, `::a_publish_is_given_a_budget_that_beats_the_measured_stall` | unit |
 | AC11 | `crates/or_core/src/project_file_session.rs::a_save_outlasts_a_destination_that_stayed_busy_for_seconds` (asserts the budget is at least twice the measured 3.688 s and that the third attempt lands), `::a_destination_that_never_lets_go_is_reported_as_busy`, `::a_busy_wait_that_uncovers_a_newer_file_refuses_instead_of_overwriting` (the base check runs before another attempt), `::a_permanent_failure_is_not_retried_by_the_outlast`; `apps/or_app/test/widget_test.dart::a save that outlasts a lock says it is still saving`; `apps/or_app/test/project_error_message_test.dart` (the busy sentence names the lock and the next step) | unit + widget |
 | AC15 | `apps/or_app/test/project_error_message_test.dart::one code has one sentence, whoever asks` (the fuller wording, and the shorter one asserted absent); `apps/or_app/test/widget_test.dart::a save whose destination stayed locked says so` (saves over a busy destination and asserts the "locked by another program … save again" sentence appears — red before the save path consulted the mapper and green after), `apps/or_app/test/project_error_message_test.dart` | widget + unit |
+| R16 | `crates/or_core/src/project_document.rs::a_shader_keeps_its_source_across_a_save_and_a_load` (the source and trimmed name survive, the file says `"schema_version": 16`, a project with no shader writes no key), `::a_shader_the_document_cannot_hold_is_refused_rather_than_stored` (blank name, oversized name, blank source and oversized source are refused; a source that is NOT WGSL is stored, because this layer does not own a shader compiler; two shaders under one id are refused at the encoder). **Proven red** by making the encoder's id check a no-op: the duplicate-id case encoded both rows under one id | unit |
 | AC16 | `apps/or_app/test/export_flow_test.dart::every refusal code the bridge returns reads as a sentence` (all seventeen codes, asserting both the sentence and that the engine text did not win) and `apps/or_app/test/job_center_test.dart::one code reads the same in the centre and the panel` (the centre and the panel print one sentence, and an unknown code maps to null). **Proven red twice**: without the `EXPORT_EMPTY_TIMELINE` entry the panel reports `Expected: 'There is nothing to export yet — …' / Actual: 'the engine sentence this code used to show'`, and the centre lane reports `Expected: not null / the table must know this code` | widget + unit |
 | AC14 | `apps/or_app/test/widget_test.dart::a pending save notice does not outlive the shell` (saves with the notice armed, disposes the tree, and relies on the binding's pending-timer check — which FAILED before the `dispose` cancel and passes after) | widget |
 | AC1, AC3 end to end | `scripts/ui_scenarios/save-reopen.json`, `scripts/ui_scenarios/autosave-checkpoint.json` | journey |

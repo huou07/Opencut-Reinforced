@@ -35,6 +35,20 @@ pub const MAX_COMPOUND_DEPTH: u8 = 3;
 pub const MAX_HELD_SEQUENCES: usize = 256;
 /// The longest a sequence's name may be, in bytes.
 pub const MAX_SEQUENCE_NAME_BYTES: usize = 200;
+/// How many shaders one project may hold.
+///
+/// The same reasoning as `MAX_HELD_SEQUENCES`, with a smaller number: a shader is a
+/// source file a person wrote, and a project with more than sixteen of them is a
+/// project that is really a library of them.
+pub const MAX_HELD_SHADERS: usize = 16;
+/// The longest a shader's name may be, in bytes.
+pub const MAX_SHADER_NAME_BYTES: usize = 200;
+/// The largest shader source a project may hold, in bytes.
+///
+/// This is the same bound the renderer's checker applies, restated where the project
+/// lives so a file can be refused on load rather than when it is first drawn. The two
+/// numbers must agree, and a lane compares them.
+pub const MAX_SHADER_SOURCE_BYTES: usize = 64 * 1024;
 pub const MAX_TIMELINE_MARKERS: usize = 10_000;
 pub const MAX_TIMELINE_MARKER_LABEL_BYTES: usize = 256;
 pub const MAX_TIMELINE_TEXT_BYTES: usize = 65_536;
@@ -142,6 +156,7 @@ timeline_id!(LinkId);
 timeline_id!(ClipId);
 timeline_id!(MarkerId);
 timeline_id!(SequenceId);
+timeline_id!(ShaderId);
 
 impl Ord for MarkerId {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
