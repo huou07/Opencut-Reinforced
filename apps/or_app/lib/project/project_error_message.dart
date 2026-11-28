@@ -48,6 +48,36 @@ String projectErrorMessage(
     'The saved scene could not be read: it is not JSON this build understands.',
   'MOTION_ASSET_INVALID_VALUE' =>
     'The saved scene has a value its own parameter does not allow.',
+  // A timeline edit is refused because of a fact about the project the person
+  // asked to change — a track is locked, a clip is not there any more — so the
+  // engine's fragment ("clips overlap") is not an answer: each sentence names the
+  // move that resolves it. These twenty codes are what `operation_error_code`
+  // emits for a timeline or media command, and every one reaches this table
+  // through the window's own action path.
+  'TIMELINE_TRACK_LOCKED' => 'Clips cannot be dropped on that track because it is locked. Unlock it in the track header, then try again.',
+  'TIMELINE_OVERLAP' => 'That clip overlaps another clip on the same track. Move it, or trim the clip it runs into.',
+  'TIMELINE_MEDIA_INCOMPATIBLE' => 'That media has no stream this track can show. Put it on a track of its own kind.',
+  'TIMELINE_CLIP_NOT_FOUND' => 'That clip is no longer on the timeline. Refresh the project to see the current cut.',
+  'TIMELINE_TRACK_NOT_FOUND' => 'That track is no longer in this project. Refresh the project to see its tracks.',
+  'TIMELINE_TRACK_NOT_EMPTY' => 'That track still holds clips. Remove or move them before removing the track.',
+  'TIMELINE_TRACK_ID_ALREADY_EXISTS' =>
+    'The project already has a track with that ID. Try the edit again.',
+  'TIMELINE_CLIP_ID_ALREADY_EXISTS' =>
+    'A clip with that ID is already on the timeline. Try the edit again.',
+  'TIMELINE_MARKER_NOT_FOUND' => 'That marker is no longer in this project. Refresh the project to see its markers.',
+  'TIMELINE_MARKER_ID_ALREADY_EXISTS' =>
+    'A marker with that ID is already in this project. Try the edit again.',
+  'TIMELINE_BUS_NOT_FOUND' => 'That group is no longer in this project. Refresh the project to see its groups.',
+  'TIMELINE_BUS_IN_USE' => 'That group still has tracks feeding it. Point those tracks elsewhere before removing it.',
+  'TIMELINE_LINKED_RIPPLE_UNSUPPORTED' => 'That clip is linked to another clip, and a ripple trim would move them out of step. Unlink them first.',
+  'TIMELINE_NOTHING_TO_DUCK' => 'Ducking needs a voice clip that overlaps the music clip, and none does. Move them onto the same span first.',
+  'TIMELINE_OVERWRITE_SPLIT_REQUIRES_CLIP_ID' => 'That drop lands inside an existing clip, so it needs the clip it splits. Try the drop again.',
+  'TIMELINE_LIMIT_EXCEEDED' => 'The project has reached a limit this build sets. Remove something before adding more.',
+  'MEDIA_NOT_FOUND' => 'That item is no longer in this project. Refresh the library to see what it holds.',
+  'MEDIA_IN_USE' => 'That item is used by a clip on the timeline. Remove the clip first, or remove the media and the clip with it.',
+  'MEDIA_ID_ALREADY_EXISTS' =>
+    'That item is already in this project. Refresh the library to see it.',
+  'MEDIA_SOURCE_ALREADY_EXISTS' => 'That file is already in this project under another entry. Use the existing row instead of importing it again.',
   _ => error.message.isEmpty ? 'The project operation failed.' : error.message,
 };
 

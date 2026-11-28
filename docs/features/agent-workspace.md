@@ -203,6 +203,21 @@ they are capture or provider surfaces, not project edits.
   workspace `AGENTS.md` and the five skills. The bundle test also refuses any
   `videos/` entry, so a finished production cannot ship as workspace content.
 
+## A refusal names the move, not the engine's fragment
+
+The window has one table that turns a refusal code into a sentence. Twenty codes a
+timeline or media command can return were not in it: a locked track, a clip that is no
+longer there, a group still fed by tracks, media already imported, a drop that lands
+inside a clip. Each reached a person as lowercase engine prose — "timeline clip overlaps
+another clip on the same track" — which describes the state and says nothing about what
+to do with the clip in hand.
+
+All twenty now say what resolves them: unlock it in the track header, trim the clip it
+runs into, point those tracks elsewhere. The set is enumerated from
+`operation_error_code`, the function that decides every code path that reaches the
+window, and the lane asserts both halves — the sentence is present, and the engine's
+text did not win.
+
 ## Gaps
 
 - No in-app editor or "reveal in Finder" for the workspace; it is a folder the

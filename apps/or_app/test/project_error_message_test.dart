@@ -31,6 +31,50 @@ void main() {
     );
   });
 
+  test('every timeline refusal a command can return reads as a sentence', () {
+    // The codes `operation_error_code` emits for a timeline or media command, which
+    // is what the window's action path puts in front of a person. Each one is a
+    // fact about the project they asked to change, so the engine's fragment ("clips
+    // overlap") is not an answer: the sentence has to name the move.
+    const codes = <String, String>{
+      'TIMELINE_TRACK_LOCKED': 'it is locked',
+      'TIMELINE_OVERLAP': 'overlaps another clip',
+      'TIMELINE_MEDIA_INCOMPATIBLE': 'no stream this track can show',
+      'TIMELINE_CLIP_NOT_FOUND': 'no longer on the timeline',
+      'TIMELINE_TRACK_NOT_FOUND': 'no longer in this project',
+      'TIMELINE_TRACK_NOT_EMPTY': 'still holds clips',
+      'TIMELINE_TRACK_ID_ALREADY_EXISTS': 'already has a track',
+      'TIMELINE_CLIP_ID_ALREADY_EXISTS': 'already on the timeline',
+      'TIMELINE_MARKER_NOT_FOUND': 'no longer in this project',
+      'TIMELINE_MARKER_ID_ALREADY_EXISTS': 'already in this project',
+      'TIMELINE_BUS_NOT_FOUND': 'no longer in this project',
+      'TIMELINE_BUS_IN_USE': 'still has tracks feeding it',
+      'TIMELINE_LINKED_RIPPLE_UNSUPPORTED': 'linked to another clip',
+      'TIMELINE_NOTHING_TO_DUCK': 'Ducking needs a voice clip',
+      'TIMELINE_OVERWRITE_SPLIT_REQUIRES_CLIP_ID': 'needs the clip it splits',
+      'TIMELINE_LIMIT_EXCEEDED': 'reached a limit',
+      'MEDIA_NOT_FOUND': 'no longer in this project',
+      'MEDIA_IN_USE': 'used by a clip',
+      'MEDIA_ID_ALREADY_EXISTS': 'already in this project',
+      'MEDIA_SOURCE_ALREADY_EXISTS': 'already in this project',
+    };
+    for (final entry in codes.entries) {
+      final sentence = projectErrorMessage(
+        ProjectGatewayException(entry.key, 'the engine fragment'),
+      );
+      expect(
+        sentence,
+        contains(entry.value),
+        reason: '${entry.key} must read as a sentence a person can act on',
+      );
+      expect(
+        sentence,
+        isNot(contains('the engine fragment')),
+        reason: '${entry.key} must not fall back to the engine text',
+      );
+    }
+  });
+
   test('one code has one sentence, whoever asks', () {
     // `PROJECT_FILE_CHANGED` used to read "…was blocked" here and "…was blocked
     // to protect those changes" in the shell's own branch, so the same refusal
