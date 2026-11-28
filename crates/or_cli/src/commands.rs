@@ -3678,9 +3678,10 @@ fn run_effects(args: &[OsString], json: bool) -> Result<String, CliError> {
         "preview" => run_effects_preview(&args[1..], json),
         "presets" => run_effects_presets(&args[1..], json),
         "transitions" => run_transition_presets(&args[1..], json),
+        "check-shader" => run_effects_check_shader(&args[1..], json),
         _ => Err(CliError::usage(
             json,
-            "unknown effects action; expected list, preview, presets or transitions",
+            "unknown effects action; expected list, preview, presets, transitions or check-shader",
         )),
     }
 }
@@ -4184,6 +4185,73 @@ fn run_effects_list(args: &[OsString], json: bool) -> Result<String, CliError> {
     }
     output.push_str(&format!("{} entries\n", entries.len()));
     Ok(output)
+}
+
+/// Checks a WGSL shader against the contract before it can reach a project.
+///
+/// A verb rather than a GUI-only check because the refusal has to be inspectable:
+/// a person writing a shader needs the reason, and an agent scripting one needs a
+/// code. It answers exit 4 with `USER_SHADER_*` when the source is refused, and
+/// prints what an accepted shader binds when it is not.
+fn run_effects_check_shader(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(args, &["--source"], &[], json)?;
+    let source_path = required_path(&options, "--source", json)?;
+    let bytes = std::fs::read(&source_path)
+        .map_err(|error| CliError::usage(json, format!("the shader could not be read: {error}")))?;
+    // A shader is text, and a file that is not UTF-8 is not a shader this build can
+    // check: saying so is more useful than a parse error about a byte sequence.
+    let source = String::from_utf8(bytes).map_err(|error| {
+        CliError::new(
+            4,
+            json,
+            "effects_check_shader",
+            "USER_SHADER_UNREADABLE",
+            format!("a shader is text, and this file is not UTF-8: {error}"),
+        )
+    })?;
+    let checked = or_render::shader::check_user_shader(&source).map_err(|error| {
+        CliError::new(
+            4,
+            json,
+            "effects_check_shader",
+            error.code(),
+            error.to_string(),
+        )
+    })?;
+    let bindings: Vec<_> = checked
+        .bindings()
+        .iter()
+        .map(|binding| {
+            serde_json::json!({
+                "group": binding.group,
+                "binding": binding.binding,
+                "kind": match binding.kind {
+                    or_render::shader::CheckedBindingKind::Texture => "texture",
+                    or_render::shader::CheckedBindingKind::Uniform => "uniform",
+                },
+            })
+        })
+        .collect();
+    if json {
+        return Ok(serde_json::to_string_pretty(&serde_json::json!({
+            "accepted": true,
+            "bytes": checked.source().len(),
+            "bindings": bindings,
+        }))
+        .expect("a JSON object"));
+    }
+    let mut answer = format!(
+        "accepted: {} bytes, {} binding(s)",
+        checked.source().len(),
+        checked.bindings().len()
+    );
+    for binding in &bindings {
+        answer.push_str(&format!(
+            "\n  @group({}) @binding({}) {}",
+            binding["group"], binding["binding"], binding["kind"]
+        ));
+    }
+    Ok(answer)
 }
 
 fn run_effects_preview(args: &[OsString], json: bool) -> Result<String, CliError> {

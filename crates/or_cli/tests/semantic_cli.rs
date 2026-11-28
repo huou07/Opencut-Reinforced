@@ -7958,3 +7958,62 @@ fn timeline_sequences_are_created_listed_and_removed() {
         .expect("a list of sequences");
     assert!(rows.is_empty());
 }
+
+/// A WGSL shader a person writes is checked before it can reach a project.
+///
+/// The check is a verb rather than a GUI-only path because the refusal has to be
+/// inspectable: a person writing a shader needs the reason and an agent needs the
+/// code. This walks both ends — an accepted shader reports what it binds, and a
+/// refused one answers exit 4 with a `USER_SHADER_*` code rather than a render
+/// failure discovered later.
+#[test]
+fn effects_check_shader_accepts_a_drawing_and_refuses_the_rest() {
+    let directory = TestDirectory::new();
+    let accepted = directory.path().join("tint.wgsl");
+    fs::write(
+        &accepted,
+        r#"
+@group(0) @binding(0) var picture: texture_2d<f32>;
+struct Params { amount: vec4<f32> }
+@group(0) @binding(1) var<uniform> params: Params;
+@fragment
+fn fs_main(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    let texel = textureLoad(picture, vec2<i32>(i32(at.x), i32(at.y)), 0);
+    return vec4<f32>(texel.rgb * params.amount.x, texel.a);
+}
+"#,
+    )
+    .unwrap();
+    let mut args = vec![
+        "effects".into(),
+        "check-shader".into(),
+        "--source".into(),
+        accepted.clone().into(),
+        "--json".into(),
+    ];
+    let (answer, _) = json_success(args.clone());
+    assert_eq!(answer["accepted"], true);
+    let bindings = answer["bindings"].as_array().expect("bindings");
+    assert_eq!(bindings.len(), 2);
+    assert_eq!(bindings[0]["kind"], "texture");
+    assert_eq!(bindings[1]["kind"], "uniform");
+
+    // A shader that writes memory is not a shader that draws, and the refusal says
+    // which rule it broke rather than that the render failed.
+    let refusing = directory.path().join("writes.wgsl");
+    fs::write(
+        &refusing,
+        "@group(0) @binding(0) var<storage, read_write> scratch: array<f32>;\n\
+         @fragment\n\
+         fn fs_main() -> @location(0) vec4<f32> { scratch[0] = 1.0; return vec4<f32>(1.0); }\n",
+    )
+    .unwrap();
+    args[3] = refusing.into();
+    let output = cli(args);
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    let failure: Value = serde_json::from_slice(&output.stdout).expect("a JSON refusal");
+    assert_eq!(
+        failure["error"]["code"], "USER_SHADER_OUTSIDE_CONTRACT",
+        "{failure}"
+    );
+}

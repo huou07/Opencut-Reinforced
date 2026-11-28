@@ -17,6 +17,7 @@
 use super::super::*;
 use super::support::*;
 use super::*;
+use crate::RationalRate;
 use serde_json::json;
 use std::str::FromStr;
 

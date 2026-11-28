@@ -1,7 +1,7 @@
 use crate::{
     ClipContent, ClipId, MAX_TIMELINE_MARKER_LABEL_BYTES, MarkerId, MediaId, MediaItem,
-    ProjectDocument, ProjectId, ProjectInstanceId, ProjectRevision, RationalRate, RationalTime,
-    TimeRange, TimelineClip, TimelineTrack, TrackId,
+    ProjectDocument, ProjectId, ProjectInstanceId, ProjectRevision, RationalTime, TimeRange,
+    TimelineClip, TimelineTrack, TrackId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

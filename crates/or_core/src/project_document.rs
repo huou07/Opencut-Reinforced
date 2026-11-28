@@ -4604,7 +4604,7 @@ mod tests {
             ClipContent::Compound { sequence_id },
             ClipSettings::Visual(VisualSettings::default()),
         );
-        let mut document = ProjectDocument {
+        let document = ProjectDocument {
             timeline: ProjectTimeline::from_parts_for_codec(
                 vec![TimelineTrack::from_parts_for_codec(
                     TrackId::from_str("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb").unwrap(),

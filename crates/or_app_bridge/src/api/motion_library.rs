@@ -1138,7 +1138,7 @@ fn is_lottie_document(source: &std::path::Path) -> bool {
     const PEEK: u64 = 64 * 1024;
     let mut head = Vec::new();
     match std::fs::File::open(source) {
-        Ok(mut file) => {
+        Ok(file) => {
             use std::io::Read;
             if file.take(PEEK).read_to_end(&mut head).is_err() {
                 return false;

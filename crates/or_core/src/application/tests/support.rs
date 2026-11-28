@@ -2,6 +2,11 @@
 
 use super::super::*;
 use super::*;
+// `RationalRate` is used by the sequence-rate helper below; it reached this module
+// through `application`'s own import list until that import was removed as unused in
+// the non-test build, so the test module names it directly rather than depending on
+// a production import that exists for another reason.
+use crate::RationalRate;
 use serde_json::{Value, json};
 use std::str::FromStr;
 

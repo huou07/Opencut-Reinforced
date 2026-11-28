@@ -42,6 +42,24 @@ accepted-shader lane failed, which is the useful direction: a contract that refu
 everything correct is a contract nobody can use, and it failed immediately rather than
 after the renderer half existed.
 
+## The verb
+
+The check is not GUI-only, because a refusal has to be inspectable: a person writing a
+shader needs the reason, and an agent scripting one needs a code.
+
+```
+$ or effects check-shader --source tint.wgsl --json
+{"accepted": true, "bytes": 412,
+ "bindings": [{"group": 0, "binding": 0, "kind": "texture"},
+              {"group": 0, "binding": 1, "kind": "uniform"}]}
+
+$ or effects check-shader --source writes.wgsl --json ; echo $?
+{"error": {"category": "effects_check_shader",
+           "code": "USER_SHADER_OUTSIDE_CONTRACT",
+           "message": "this shader does more than draw a picture: `scratch` lives in Storage { access: ReadWrite }, and a shader may only bind resources"}}
+4
+```
+
 ## Lanes
 
 Seven in `crates/or_render/src/shader.rs::tests`:
@@ -55,6 +73,7 @@ Seven in `crates/or_render/src/shader.rs::tests`:
 | two textures are refused | forcing the texture count false: the lane accepted both bindings |
 | whitespace-only source is refused | — |
 | an oversized source is refused before parsing | forcing the size bound false: the lane reported the parse failure instead |
+| the verb accepts a drawing and refuses a writer, with the code a caller branches on | `crates/or_cli/tests/semantic_cli.rs::effects_check_shader_accepts_a_drawing_and_refuses_the_rest` |
 
 ## What this does NOT claim
 
