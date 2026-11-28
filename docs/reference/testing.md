@@ -220,7 +220,11 @@ lines (not by trusting one host's total), after the loudness round added 9 lanes
 the glow/grain round added 7.
 
 Those numbers are from before the round that grew the suite; the current shape,
-measured 2026-11-28 at `39ffd72d`, is macOS **1035**, Debian **1029 passed and
+measured 2026-11-28 at `63d5afef`, is macOS **1035**, Debian **1029 passed and
+6 skipped**, Windows **1028 passed and 7 skipped** (the job-code round changed no
+Flutter lane; its export-table lane lives in an existing widget test file), and
+before it
+at `39ffd72d` it was macOS **1035**, Debian **1029 passed and
 6 skipped**, Windows **1028 passed and 7 skipped** (the audio-failure round added
 two mapper lanes), and before it
 at `59c11287` it was macOS **1033**, Debian **1027 passed and
@@ -300,7 +304,10 @@ at `1f05fc13` it was macOS **1017**, Debian **1011 passed and
 added three Flutter lanes and no Rust ones), and before it
 at `023949c8` it was macOS **1014**, Debian **1008 passed and
 6 skipped**, Windows **1007 passed and 7 skipped** (the
-Rust workspace beside it at `39ffd72d`: Debian **2028** passed / 41 ignored, macOS
+Rust workspace beside it at `63d5afef`: Debian **2031** passed / 41 ignored, macOS
+**2032** and Windows **2010** (the job-code round added three lanes: two in
+`or_core::jobs` and one in the bridge's job view), and before it at `39ffd72d` it
+was Debian **2028** passed / 41 ignored, macOS
 **2029** and Windows **2007** (the audio-failure round added three `or_app_bridge`
 lanes), and before it at `59c11287` it was Debian **2025** passed / 41 ignored, macOS
 **2026** and Windows **2004** (the missing-source round added two `or_app_bridge`
