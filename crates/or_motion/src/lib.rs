@@ -44,7 +44,14 @@ pub const MOTION_SCENE_FORMAT: &str = "opencut-reinforced-motion-scene";
 /// height, tracking) and the optional text box. They are additive: a version 1
 /// document parses unchanged and renders exactly as it did, which is why the
 /// upgrade needs no migration step.
-pub const MOTION_SCENE_SCHEMA_VERSION: u32 = 5;
+///
+/// Version 6 added PER-KEYFRAME easing: a keyframe may carry its own `easing` or
+/// `easing_curve`, which governs the segment that STARTS at it, falling back to
+/// the animation's own easing when absent. A Lottie keyframe stores its curve on
+/// the segment rather than on the track, so without this an imported animation
+/// would have to flatten every segment to one curve. The keys are additive: a
+/// version 1-5 document parses unchanged and renders exactly as before.
+pub const MOTION_SCENE_SCHEMA_VERSION: u32 = 6;
 /// The oldest schema this crate still reads.
 pub const MIN_MOTION_SCENE_SCHEMA_VERSION: u32 = 1;
 /// The largest scene this accepts. A scene is authored text, not media, so this is
@@ -483,6 +490,14 @@ pub enum MotionEasing {
 pub struct MotionKeyframe {
     pub at: RationalTime,
     pub value: f64,
+    /// The easing of the segment that starts at THIS keyframe. Absent means the
+    /// animation's own `easing`/`easing_curve` governs, which is why a version 5
+    /// document keeps its exact behaviour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub easing: Option<MotionEasing>,
+    /// A per-segment cubic Bézier curve, with the same rules as the animation's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub easing_curve: Option<[f64; 4]>,
 }
 
 /// One animated property of one node.
@@ -743,16 +758,15 @@ pub fn validate_scene(scene: &MotionScene) -> MotionValidation {
         } else {
             animated.push((animation.node_id.clone(), animation.property));
         }
-        if let Some(curve) = animation.easing_curve {
-            let finite = curve.iter().all(|value| value.is_finite());
-            let in_range = (0.0..=1.0).contains(&curve[0]) && (0.0..=1.0).contains(&curve[2]);
-            if !finite || !in_range {
-                errors.push(MotionDiagnostic::new(
-                    "MOTION_INVALID_EASING_CURVE",
-                    format!("{path}/easing_curve"),
-                    "an easing curve needs four finite numbers with both x components between 0 and 1",
-                ));
-            }
+        if animation
+            .easing_curve
+            .is_some_and(|curve| !easing_curve_is_valid(curve))
+        {
+            errors.push(MotionDiagnostic::new(
+                "MOTION_INVALID_EASING_CURVE",
+                format!("{path}/easing_curve"),
+                EASING_CURVE_RULE,
+            ));
         }
         if animation.keyframes.is_empty() {
             errors.push(MotionDiagnostic::new(
@@ -794,6 +808,19 @@ pub fn validate_scene(scene: &MotionScene) -> MotionValidation {
                 ));
             }
             previous = Some(keyframe.at);
+            // A keyframe's own curve governs the segment starting at it, so it is
+            // held to the same rule as the animation's: it must stay a function of
+            // time, or two hosts stepping the same frame would disagree.
+            if keyframe
+                .easing_curve
+                .is_some_and(|curve| !easing_curve_is_valid(curve))
+            {
+                errors.push(MotionDiagnostic::new(
+                    "MOTION_INVALID_EASING_CURVE",
+                    format!("{keyframe_path}/easing_curve"),
+                    EASING_CURVE_RULE,
+                ));
+            }
             if animation.property == MotionProperty::Opacity
                 && !(0.0..=1.0).contains(&keyframe.value)
             {
@@ -1550,10 +1577,14 @@ mod tests {
                     MotionKeyframe {
                         at: RationalTime::new(0, 1).unwrap(),
                         value: 0.0,
+                        easing: None,
+                        easing_curve: None,
                     },
                     MotionKeyframe {
                         at: RationalTime::new(1, 1).unwrap(),
                         value: 1.0,
+                        easing: None,
+                        easing_curve: None,
                     },
                 ],
                 easing: MotionEasing::EaseOut,
@@ -2045,6 +2076,92 @@ mod tests {
     }
 
     #[test]
+    fn a_keyframe_easing_governs_only_the_segment_that_starts_at_it() {
+        // A Lottie keyframe stores its curve on the SEGMENT, not on the track, so a
+        // per-keyframe value is what an imported animation needs to keep its own
+        // timing. This asserts the two halves of that: the first segment follows its
+        // own curve, and the second falls back to the animation's named easing.
+        let scene = MotionScene {
+            animations: vec![MotionAnimation {
+                node_id: "code".to_owned(),
+                property: MotionProperty::Opacity,
+                keyframes: vec![
+                    MotionKeyframe {
+                        at: RationalTime::new(0, 1).unwrap(),
+                        value: 0.0,
+                        easing: None,
+                        // A strong ease-out: way past half its span by mid-segment.
+                        easing_curve: Some([0.0, 0.9, 0.2, 1.0]),
+                    },
+                    MotionKeyframe {
+                        at: RationalTime::new(2, 1).unwrap(),
+                        value: 1.0,
+                        easing: None,
+                        easing_curve: None,
+                    },
+                    MotionKeyframe {
+                        at: RationalTime::new(4, 1).unwrap(),
+                        value: 0.0,
+                        easing: None,
+                        easing_curve: None,
+                    },
+                ],
+                easing: MotionEasing::Linear,
+                easing_curve: None,
+            }],
+            ..scene()
+        };
+        assert!(validate_scene(&scene).ok);
+        let at = |seconds: i64| {
+            evaluate_scene(&scene, RationalTime::new(seconds, 1).unwrap())
+                .unwrap()
+                .instructions
+                .iter()
+                .find(|instruction| instruction.kind == MotionNodeKind::Text)
+                .map(|instruction| instruction.opacity)
+                .unwrap()
+        };
+        // The first segment is half over at 1 s and follows the curve, not `linear`.
+        let expected = ease_curve([0.0, 0.9, 0.2, 1.0], 0.5);
+        assert!((at(1) - expected).abs() < 0.000_1, "{}", at(1));
+        assert!(
+            at(1) > 0.5,
+            "a curve keyframe must beat the linear midpoint"
+        );
+        // The second segment carries no curve of its own, so the track's LINEAR
+        // easing runs it: exactly half way from 1.0 down to 0.0 at 3 s.
+        assert!((at(3) - 0.5).abs() < 0.000_1, "{}", at(3));
+    }
+
+    #[test]
+    fn a_keyframe_curve_that_is_not_a_function_of_time_is_refused_by_its_own_path() {
+        let mut value = serde_json::to_value(scene()).unwrap();
+        value["animations"][0]["keyframes"][0]["easing_curve"] =
+            serde_json::json!([0.0, 0.9, 1.4, 1.0]);
+        let parsed = parse_motion_scene(&serde_json::to_vec(&value).unwrap()).unwrap();
+        let validation = validate_scene(&parsed);
+        assert!(!validation.ok);
+        assert_eq!(validation.errors[0].code, "MOTION_INVALID_EASING_CURVE");
+        assert_eq!(
+            validation.errors[0].path, "/animations/0/keyframes/0/easing_curve",
+            "the diagnostic must name the KEYFRAME, not the track"
+        );
+    }
+
+    #[test]
+    fn a_version_five_scene_still_parses_and_does_not_grow_a_keyframe_easing_key() {
+        // Version 6 is additive: a version 5 keyframe has no `easing` and no
+        // `easing_curve`, and writing it back must not invent either.
+        let mut value = serde_json::to_value(scene()).unwrap();
+        value["schema_version"] = serde_json::json!(5);
+        let parsed = parse_motion_scene(&serde_json::to_vec(&value).unwrap()).expect("it parses");
+        assert_eq!(parsed.schema_version, 5);
+        assert!(validate_scene(&parsed).ok);
+        let encoded = serde_json::to_string(&parsed).unwrap();
+        assert!(!encoded.contains("\"easing_curve\""), "{encoded}");
+    }
+
+    #[test]
     fn a_duplicate_node_id_anywhere_in_the_tree_is_refused() {
         let mut value = serde_json::to_value(scene()).unwrap();
         value["nodes"][2]["node_id"] = serde_json::json!("code");
@@ -2241,10 +2358,14 @@ mod tests {
                     MotionKeyframe {
                         at: RationalTime::new(0, 1).unwrap(),
                         value: 0.0,
+                        easing: None,
+                        easing_curve: None,
                     },
                     MotionKeyframe {
                         at: RationalTime::new(2, 1).unwrap(),
                         value: 100.0,
+                        easing: None,
+                        easing_curve: None,
                     },
                 ],
                 easing: MotionEasing::Linear,
@@ -2257,10 +2378,14 @@ mod tests {
                     MotionKeyframe {
                         at: RationalTime::new(0, 1).unwrap(),
                         value: 1.0,
+                        easing: None,
+                        easing_curve: None,
                     },
                     MotionKeyframe {
                         at: RationalTime::new(2, 1).unwrap(),
                         value: 2.0,
+                        easing: None,
+                        easing_curve: None,
                     },
                 ],
                 easing: MotionEasing::Linear,
@@ -2273,10 +2398,14 @@ mod tests {
                     MotionKeyframe {
                         at: RationalTime::new(0, 1).unwrap(),
                         value: 1.0,
+                        easing: None,
+                        easing_curve: None,
                     },
                     MotionKeyframe {
                         at: RationalTime::new(2, 1).unwrap(),
                         value: 2.0,
+                        easing: None,
+                        easing_curve: None,
                     },
                 ],
                 easing: MotionEasing::Linear,
@@ -2539,20 +2668,32 @@ pub fn evaluate_scene(
     })
 }
 
+/// The sentence a malformed easing curve is refused with. One string, so the
+/// animation, a keyframe's segment and the camera cannot drift apart in wording.
+const EASING_CURVE_RULE: &str =
+    "an easing curve needs four finite numbers with both x components between 0 and 1";
+
+/// Whether a curve is a function of time: finite, with both x components inside
+/// `0..=1`. The y components are free, which is what an overshoot needs.
+fn easing_curve_is_valid(curve: [f64; 4]) -> bool {
+    curve.iter().all(|value| value.is_finite())
+        && (0.0..=1.0).contains(&curve[0])
+        && (0.0..=1.0).contains(&curve[2])
+}
+
 fn validate_camera(scene: &MotionScene, errors: &mut Vec<MotionDiagnostic>) {
     let Some(camera) = &scene.camera else {
         return;
     };
-    if let Some(curve) = camera.easing_curve {
-        let finite = curve.iter().all(|value| value.is_finite());
-        let in_range = (0.0..=1.0).contains(&curve[0]) && (0.0..=1.0).contains(&curve[2]);
-        if !finite || !in_range {
-            errors.push(MotionDiagnostic::new(
-                "MOTION_INVALID_EASING_CURVE",
-                "/camera/easing_curve",
-                "an easing curve needs four finite numbers with both x components between 0 and 1",
-            ));
-        }
+    if camera
+        .easing_curve
+        .is_some_and(|curve| !easing_curve_is_valid(curve))
+    {
+        errors.push(MotionDiagnostic::new(
+            "MOTION_INVALID_EASING_CURVE",
+            "/camera/easing_curve",
+            EASING_CURVE_RULE,
+        ));
     }
     if camera.keyframes.len() > MAX_MOTION_KEYFRAMES {
         errors.push(MotionDiagnostic::new(
@@ -2809,9 +2950,15 @@ pub fn sample_animation(animation: &MotionAnimation, time: RationalTime) -> Opti
             let span = end.at.checked_sub(start.at).ok()?;
             let offset = time.checked_sub(start.at).ok()?;
             let progress = ratio(offset, span);
-            let eased = match animation.easing_curve {
+            // A segment's own easing wins over the track's: a keyframe carries the
+            // curve that governs the span STARTING at it, which is how a Lottie
+            // keyframe stores its curve. Absent keys fall back to the animation's,
+            // so a version 5 document keeps exactly the curve it always had.
+            let curve = start.easing_curve.or(animation.easing_curve);
+            let named = start.easing.unwrap_or(animation.easing);
+            let eased = match curve {
                 Some(curve) => ease_curve(curve, progress),
-                None => ease(animation.easing, progress),
+                None => ease(named, progress),
             };
             return Some(start.value + (end.value - start.value) * eased);
         }

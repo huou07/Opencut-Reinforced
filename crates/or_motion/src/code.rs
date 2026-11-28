@@ -685,6 +685,8 @@ fn opacity_keyframe(milliseconds: u32, value: f64) -> MotionKeyframe {
         at: RationalTime::new(i64::from(milliseconds), 1000)
             .expect("millisecond times always have a nonzero denominator"),
         value,
+        easing: None,
+        easing_curve: None,
     }
 }
 

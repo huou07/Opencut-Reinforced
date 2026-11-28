@@ -1255,10 +1255,14 @@ mod tests {
                 MotionKeyframe {
                     at: RationalTime::ZERO,
                     value,
+                    easing: None,
+                    easing_curve: None,
                 },
                 MotionKeyframe {
                     at: RationalTime::new(1, 1).unwrap(),
                     value,
+                    easing: None,
+                    easing_curve: None,
                 },
             ],
             easing: MotionEasing::Linear,
@@ -1937,10 +1941,14 @@ mod tests {
                 MotionKeyframe {
                     at: RationalTime::ZERO,
                     value: 1.0,
+                    easing: None,
+                    easing_curve: None,
                 },
                 MotionKeyframe {
                     at: RationalTime::new(2, 1).unwrap(),
                     value: 0.0,
+                    easing: None,
+                    easing_curve: None,
                 },
             ],
             easing: MotionEasing::EaseInOut,
@@ -1972,6 +1980,8 @@ mod tests {
         vec![MotionKeyframe {
             at: RationalTime::ZERO,
             value: 1.0,
+            easing: None,
+            easing_curve: None,
         }]
     }
 }
