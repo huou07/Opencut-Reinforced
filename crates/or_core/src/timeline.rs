@@ -2,7 +2,9 @@ use crate::tone_curve::ToneCurves;
 use crate::{
     MediaId, MediaItem, MediaStreamMetadata, RationalRate, RationalTime, TimeError, TimeRange,
 };
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::ser::SerializeStruct;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::BTreeMap;
 use std::{
     collections::{HashMap, HashSet},
     error::Error,
@@ -1298,13 +1300,7 @@ impl Default for Opacity {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    content = "value",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EffectReference {
     Brightness {
         amount_milli: i16,
@@ -1567,7 +1563,154 @@ pub struct EffectParameterSpec {
     /// thousandths, `basis_points` means ten-thousandths, and `levels` and
     /// `hundredths` are counts rather than fractions.
     pub unit: &'static str,
+    /// The value that leaves the picture alone.
+    ///
+    /// Held beside the bounds rather than derived from them, because "neutral"
+    /// is not arithmetic: a contrast of 1.0 and a posterize of 64 both mean
+    /// "draw it as it came", and neither can be computed from its range. It
+    /// exists so a missing control in a stored file reads as no change instead
+    /// of reading as a change the author never asked for — which is what makes
+    /// adding a parameter to a kind additive.
+    pub neutral: i64,
 }
+
+/// The key set a stored row may carry, and how a name maps to a control.
+///
+/// An effect is written as `{"kind": "brightness", "parameters": {...}}`. The
+/// controls are a MAP rather than a struct because that is what makes the format
+/// additive: a control this build has never heard of is a key it can name in a
+/// sentence, and a control a row omits is one it reads at the schema's neutral
+/// value. With a struct per kind, adding a parameter was a format change the
+/// frozen mirror had to follow, and two rows of one kind could never disagree
+/// about which controls they carried.
+///
+/// The older spelling is still read. `{"kind": …, "value": {…}}` was the shape
+/// every file written before schema version 14 carries, and its keys are already
+/// the schema's names — the parameter table was derived from those fields — so one
+/// reader covers both spellings and no document has to be migrated to be read.
+impl Serialize for EffectReference {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let parameters: BTreeMap<&'static str, i64> =
+            self.stored_parameters().into_iter().collect();
+        let mut row = serializer.serialize_struct("EffectReference", 2)?;
+        row.serialize_field("kind", self.wire_name())?;
+        // Written even when empty, so a row at its neutral values still says which
+        // kind it is rather than turning into a bare string a reader would have to
+        // special-case.
+        row.serialize_field("parameters", &parameters)?;
+        row.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for EffectReference {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        /// One stored row, in either spelling.
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Row {
+            kind: String,
+            #[serde(default)]
+            parameters: Option<BTreeMap<String, i64>>,
+            /// The pre-14 spelling. Read, never written.
+            #[serde(default)]
+            value: Option<BTreeMap<String, i64>>,
+        }
+
+        let row = Row::deserialize(deserializer)?;
+        let controls = match (row.parameters, row.value) {
+            (Some(parameters), None) => parameters,
+            (None, Some(value)) => value,
+            (None, None) => BTreeMap::new(),
+            (Some(_), Some(_)) => {
+                return Err(serde::de::Error::custom(format!(
+                    "effect `{}` carries both `parameters` and `value`; a row is one spelling",
+                    row.kind
+                )));
+            }
+        };
+        EffectReference::from_parameters(
+            &row.kind,
+            controls.iter().map(|(name, value)| (name.as_str(), *value)),
+        )
+        .map_err(|error| match error {
+            // A kind this build does not carry is the shape a newer writer leaves
+            // behind, so it is reported with serde's own `unknown variant` wording
+            // and the project reader turns that into "written by a newer build".
+            EffectParameterError::UnknownKind(kind) => {
+                serde::de::Error::unknown_variant(&kind, EFFECT_KIND_NAMES)
+            }
+            // "unknown parameter" is the phrase the project reader looks for, so an
+            // extra control is reported as "written by a newer build" rather than as
+            // damage. The wording is load-bearing, which is why it is in a lane.
+            other => serde::de::Error::custom(other.to_string()),
+        })
+    }
+}
+
+/// Every kind's wire name, for the "expected one of" half of a refusal.
+pub const EFFECT_KIND_NAMES: &[&str] = &[
+    "brightness",
+    "contrast",
+    "saturation",
+    "gaussian_blur",
+    "exposure",
+    "temperature",
+    "tint",
+    "vibrance",
+    "vignette",
+    "sharpen",
+    "posterize",
+    "hue_rotate",
+    "motion_blur",
+    "spin_blur",
+    "zoom_blur",
+    "glow",
+    "grain",
+    "shadow_highlight",
+    "clarity",
+    "pixelate",
+    "glitch",
+    "edge_detect",
+    "sketch",
+    "vhs",
+];
+
+/// Why a keyed effect row could not become an effect.
+///
+/// Each arm carries the name it refused. A file that will not open is only
+/// fixable if the sentence says which control to look at, and "invalid project
+/// data" says nothing — which is why these are values rather than a unit error.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum EffectParameterError {
+    /// No effect this build knows is called that.
+    UnknownKind(String),
+    /// The effect has no control by that name, so the row was written by a build
+    /// that carries a control this one does not.
+    UnknownParameter { kind: String, name: String },
+    /// The control exists but the value is outside what the schema accepts.
+    OutOfRange {
+        kind: String,
+        name: String,
+        value: i64,
+    },
+}
+
+impl fmt::Display for EffectParameterError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownKind(kind) => write!(formatter, "unknown effect kind `{kind}`"),
+            Self::UnknownParameter { kind, name } => {
+                write!(formatter, "unknown effect parameter `{name}` for `{kind}`")
+            }
+            Self::OutOfRange { kind, name, value } => write!(
+                formatter,
+                "effect parameter `{name}` of `{kind}` does not accept {value}"
+            ),
+        }
+    }
+}
+
+impl Error for EffectParameterError {}
 
 impl EffectParameterSpec {
     fn holds(self, value: i64) -> bool {
@@ -1585,48 +1728,82 @@ impl EffectReference {
             Self::Brightness { .. } => &[EffectParameterSpec {
                 name: "amount_milli",
                 label: "Amount",
-                min: -1_000,
-                max: 1_000,
+                min: -1000,
+                max: 1000,
                 unit: "milli",
+                neutral: 0,
             }],
-            Self::Contrast { .. } | Self::Saturation { .. } | Self::Vignette { .. } => {
-                &[EffectParameterSpec {
-                    name: "amount_milli",
-                    label: "Amount",
-                    min: 0,
-                    max: 4_000,
-                    unit: "milli",
-                }]
-            }
+            Self::Contrast { .. } => &[EffectParameterSpec {
+                name: "amount_milli",
+                label: "Amount",
+                min: 0,
+                max: 4000,
+                unit: "milli",
+                neutral: 1000,
+            }],
+            Self::Saturation { .. } => &[EffectParameterSpec {
+                name: "amount_milli",
+                label: "Amount",
+                min: 0,
+                max: 4000,
+                unit: "milli",
+                neutral: 1000,
+            }],
+            Self::Vignette { .. } => &[EffectParameterSpec {
+                name: "amount_milli",
+                label: "Amount",
+                min: 0,
+                max: 4000,
+                unit: "milli",
+                neutral: 0,
+            }],
             Self::GaussianBlur { .. } => &[EffectParameterSpec {
                 name: "radius_milli",
                 label: "Radius",
                 min: 0,
-                max: 128_000,
+                max: 128000,
                 unit: "milli",
+                neutral: 0,
             }],
             Self::Exposure { .. } => &[EffectParameterSpec {
                 name: "stops_milli",
                 label: "Stops",
-                min: -4_000,
-                max: 4_000,
+                min: -4000,
+                max: 4000,
                 unit: "milli",
+                neutral: 0,
             }],
-            Self::Temperature { .. } | Self::Tint { .. } | Self::Vibrance { .. } => {
-                &[EffectParameterSpec {
-                    name: "amount_milli",
-                    label: "Amount",
-                    min: -1_000,
-                    max: 1_000,
-                    unit: "milli",
-                }]
-            }
+            Self::Temperature { .. } => &[EffectParameterSpec {
+                name: "amount_milli",
+                label: "Amount",
+                min: -1000,
+                max: 1000,
+                unit: "milli",
+                neutral: 0,
+            }],
+            Self::Tint { .. } => &[EffectParameterSpec {
+                name: "amount_milli",
+                label: "Amount",
+                min: -1000,
+                max: 1000,
+                unit: "milli",
+                neutral: 0,
+            }],
+            Self::Vibrance { .. } => &[EffectParameterSpec {
+                name: "amount_milli",
+                label: "Amount",
+                min: -1000,
+                max: 1000,
+                unit: "milli",
+                neutral: 0,
+            }],
             Self::HueRotate { .. } => &[EffectParameterSpec {
                 name: "degrees_milli",
                 label: "Degrees",
-                min: -360_000,
-                max: 360_000,
+                min: -360000,
+                max: 360000,
                 unit: "millidegrees",
+                neutral: 0,
             }],
             Self::MotionBlur { .. } => &[
                 EffectParameterSpec {
@@ -1635,21 +1812,24 @@ impl EffectReference {
                     min: 0,
                     max: MAX_MOTION_BLUR_DISTANCE_MILLI as i64,
                     unit: "milli",
+                    neutral: 0,
                 },
                 EffectParameterSpec {
                     name: "angle_milli_degrees",
                     label: "Angle",
-                    min: -360_000,
-                    max: 360_000,
+                    min: -360000,
+                    max: 360000,
                     unit: "millidegrees",
+                    neutral: 0,
                 },
             ],
             Self::SpinBlur { .. } => &[EffectParameterSpec {
                 name: "sweep_milli_degrees",
                 label: "Sweep",
-                min: -180_000,
-                max: 180_000,
+                min: -180000,
+                max: 180000,
                 unit: "millidegrees",
+                neutral: 0,
             }],
             Self::ZoomBlur { .. } => &[EffectParameterSpec {
                 name: "amount_basis_points",
@@ -1657,79 +1837,84 @@ impl EffectReference {
                 min: 0,
                 max: MAX_ZOOM_BLUR_BASIS_POINTS as i64,
                 unit: "basis_points",
+                neutral: 0,
             }],
             Self::Clarity { .. } => &[
                 EffectParameterSpec {
                     name: "amount_basis_points",
                     label: "Clarity",
                     min: 0,
-                    max: 10_000,
+                    max: 10000,
                     unit: "basis_points",
+                    neutral: 0,
                 },
                 EffectParameterSpec {
                     name: "radius_milli",
                     label: "Radius",
-                    min: 1_000,
-                    max: 64_000,
+                    min: 1000,
+                    max: 64000,
                     unit: "milli",
+                    neutral: 1000,
                 },
             ],
             Self::Pixelate { .. } => &[EffectParameterSpec {
                 name: "size_milli",
                 label: "Block size",
-                min: 1_000,
-                max: 200_000,
+                min: 1000,
+                max: 200000,
                 unit: "milli",
+                neutral: 1000,
             }],
             Self::Glitch { .. } => &[
                 EffectParameterSpec {
                     name: "distance_milli",
                     label: "Displacement",
                     min: 0,
-                    max: 200_000,
+                    max: 200000,
                     unit: "milli",
+                    neutral: 0,
                 },
                 EffectParameterSpec {
                     name: "band_milli",
                     label: "Band height",
-                    // Thousandths of the picture height, so the band scales with
-                    // the frame rather than with the composition: ten is one per
-                    // cent of the picture, and a thousand is the whole picture as
-                    // one band. The upper end was two hundred frames tall in the
-                    // first draft, which is not a band anybody can see.
                     min: 10,
-                    max: 1_000,
+                    max: 1000,
                     unit: "milli",
+                    neutral: 10,
                 },
             ],
             Self::EdgeDetect { .. } => &[EffectParameterSpec {
                 name: "amount_basis_points",
                 label: "Edge strength",
                 min: 0,
-                max: 10_000,
+                max: 10000,
                 unit: "basis_points",
+                neutral: 0,
             }],
             Self::Sketch { .. } => &[EffectParameterSpec {
                 name: "amount_basis_points",
                 label: "Pencil strength",
                 min: 0,
-                max: 10_000,
+                max: 10000,
                 unit: "basis_points",
+                neutral: 0,
             }],
             Self::Vhs { .. } => &[
                 EffectParameterSpec {
                     name: "chroma_shift_milli",
                     label: "Chroma bleed",
                     min: 0,
-                    max: 100_000,
+                    max: 100000,
                     unit: "milli",
+                    neutral: 0,
                 },
                 EffectParameterSpec {
                     name: "scanline_basis_points",
                     label: "Scanlines",
                     min: 0,
-                    max: 10_000,
+                    max: 10000,
                     unit: "basis_points",
+                    neutral: 0,
                 },
             ],
             Self::ShadowHighlight { .. } => &[
@@ -1737,15 +1922,17 @@ impl EffectReference {
                     name: "lift_basis_points",
                     label: "Lift shadows",
                     min: 0,
-                    max: 10_000,
+                    max: 10000,
                     unit: "basis_points",
+                    neutral: 0,
                 },
                 EffectParameterSpec {
                     name: "recover_basis_points",
                     label: "Recover highlights",
                     min: 0,
-                    max: 10_000,
+                    max: 10000,
                     unit: "basis_points",
+                    neutral: 0,
                 },
             ],
             Self::Glow { .. } => &[
@@ -1753,15 +1940,17 @@ impl EffectReference {
                     name: "radius_milli",
                     label: "Radius",
                     min: 0,
-                    max: 128_000,
+                    max: 128000,
                     unit: "milli",
+                    neutral: 0,
                 },
                 EffectParameterSpec {
                     name: "amount_basis_points",
                     label: "Amount",
                     min: 0,
-                    max: 10_000,
+                    max: 10000,
                     unit: "basis_points",
+                    neutral: 0,
                 },
             ],
             Self::Grain { .. } => &[
@@ -1769,8 +1958,9 @@ impl EffectReference {
                     name: "amount_basis_points",
                     label: "Amount",
                     min: 0,
-                    max: 10_000,
+                    max: 10000,
                     unit: "basis_points",
+                    neutral: 0,
                 },
                 EffectParameterSpec {
                     name: "size_hundredths",
@@ -1778,6 +1968,7 @@ impl EffectReference {
                     min: 1,
                     max: 16,
                     unit: "hundredths",
+                    neutral: 1,
                 },
             ],
             Self::Sharpen { .. } => &[
@@ -1785,15 +1976,17 @@ impl EffectReference {
                     name: "amount_milli",
                     label: "Amount",
                     min: 0,
-                    max: 4_000,
+                    max: 4000,
                     unit: "milli",
+                    neutral: 0,
                 },
                 EffectParameterSpec {
                     name: "radius_milli",
                     label: "Radius",
                     min: 0,
-                    max: 32_000,
+                    max: 32000,
                     unit: "milli",
+                    neutral: 0,
                 },
             ],
             Self::Posterize { .. } => &[EffectParameterSpec {
@@ -1802,6 +1995,7 @@ impl EffectReference {
                 min: 2,
                 max: 64,
                 unit: "levels",
+                neutral: 64,
             }],
         }
     }
@@ -2112,6 +2306,152 @@ impl EffectReference {
                 scanline_basis_points,
             } => chroma_shift_milli != 0 || scanline_basis_points != 0,
         }
+    }
+
+    /// The effect a row means when a file names its kind and a set of controls.
+    ///
+    /// The controls arrive by NAME, and any the row does not carry stay at the
+    /// schema's neutral value — which is what makes a stored effect row additive:
+    /// a build that never heard of a parameter still writes an effect that keeps
+    /// its picture, because "absent" and "no change" are the same thing here.
+    ///
+    /// Three refusals, each naming what it refused. A name this build has no
+    /// variant for is a row written by a newer build. A parameter name this kind
+    /// does not publish is the same thing one level down, and saying so is why the
+    /// parameter set is a map rather than a struct: a later build's extra control
+    /// arrives as a name rather than as an unrecognised field of a struct that this
+    /// build would report as damage.
+    pub fn from_parameters<'a, I>(id: &str, parameters: I) -> Result<Self, EffectParameterError>
+    where
+        I: IntoIterator<Item = (&'a str, i64)>,
+    {
+        let Some(effect) = Self::zero_of(id) else {
+            return Err(EffectParameterError::UnknownKind(id.to_owned()));
+        };
+        let specs = effect.parameters();
+        // Seeded from the schema, not from the placeholder instance: a control the
+        // row omits has to be the value that leaves the picture alone, and taking
+        // it from the instance would make `zero_of` a second neutral table that
+        // could disagree with the first.
+        let mut values = [0_i64; 2];
+        for (index, spec) in specs.iter().enumerate() {
+            if let Some(slot) = values.get_mut(index) {
+                *slot = spec.neutral;
+            }
+        }
+        for (name, value) in parameters {
+            let Some(index) = specs.iter().position(|spec| spec.name == name) else {
+                return Err(EffectParameterError::UnknownParameter {
+                    kind: id.to_owned(),
+                    name: name.to_owned(),
+                });
+            };
+            if !specs[index].holds(value) {
+                return Err(EffectParameterError::OutOfRange {
+                    kind: id.to_owned(),
+                    name: name.to_owned(),
+                    value,
+                });
+            }
+            values[index] = value;
+        }
+        effect
+            .with_parameter_values(&values)
+            .ok_or_else(|| EffectParameterError::OutOfRange {
+                kind: id.to_owned(),
+                name: specs[0].name.to_owned(),
+                value: values[0],
+            })
+    }
+
+    /// Every control this effect carries, with the neutral one left out.
+    ///
+    /// What a file writes. A neutral control is omitted because a reader already
+    /// reads a missing control as neutral, so writing it would only be a longer
+    /// way of saying nothing — and omitting it is what lets a build that adds a
+    /// control write files an older build still opens.
+    pub fn stored_parameters(&self) -> Vec<(&'static str, i64)> {
+        self.parameters_named()
+            .into_iter()
+            .filter(|(name, value)| {
+                self.parameters()
+                    .iter()
+                    .find(|spec| spec.name == *name)
+                    .is_some_and(|spec| spec.neutral != *value)
+            })
+            .collect()
+    }
+
+    /// One instance of a kind, before any control is set.
+    ///
+    /// The values are placeholders and `from_parameters` never reads them: it seeds
+    /// every slot from `parameters()`. They exist because a variant has to name its
+    /// fields, and this is the one place that maps a wire name to a constructor, so
+    /// the loader does not carry a second list of kinds.
+    const fn zero_of(id: &str) -> Option<Self> {
+        Some(match id.as_bytes() {
+            b"brightness" => Self::Brightness { amount_milli: 0 },
+            b"contrast" => Self::Contrast {
+                amount_milli: 1_000,
+            },
+            b"saturation" => Self::Saturation {
+                amount_milli: 1_000,
+            },
+            b"gaussian_blur" => Self::GaussianBlur { radius_milli: 0 },
+            b"exposure" => Self::Exposure { stops_milli: 0 },
+            b"temperature" => Self::Temperature { amount_milli: 0 },
+            b"tint" => Self::Tint { amount_milli: 0 },
+            b"vibrance" => Self::Vibrance { amount_milli: 0 },
+            b"vignette" => Self::Vignette { amount_milli: 0 },
+            b"sharpen" => Self::Sharpen {
+                amount_milli: 0,
+                radius_milli: 0,
+            },
+            b"posterize" => Self::Posterize { levels: 64 },
+            b"hue_rotate" => Self::HueRotate { degrees_milli: 0 },
+            b"motion_blur" => Self::MotionBlur {
+                distance_milli: 0,
+                angle_milli_degrees: 0,
+            },
+            b"spin_blur" => Self::SpinBlur {
+                sweep_milli_degrees: 0,
+            },
+            b"zoom_blur" => Self::ZoomBlur {
+                amount_basis_points: 0,
+            },
+            b"glow" => Self::Glow {
+                radius_milli: 0,
+                amount_basis_points: 0,
+            },
+            b"grain" => Self::Grain {
+                amount_basis_points: 0,
+                size_hundredths: 1,
+            },
+            b"shadow_highlight" => Self::ShadowHighlight {
+                lift_basis_points: 0,
+                recover_basis_points: 0,
+            },
+            b"clarity" => Self::Clarity {
+                amount_basis_points: 0,
+                radius_milli: 1_000,
+            },
+            b"pixelate" => Self::Pixelate { size_milli: 1_000 },
+            b"glitch" => Self::Glitch {
+                distance_milli: 0,
+                band_milli: 10,
+            },
+            b"edge_detect" => Self::EdgeDetect {
+                amount_basis_points: 0,
+            },
+            b"sketch" => Self::Sketch {
+                amount_basis_points: 0,
+            },
+            b"vhs" => Self::Vhs {
+                chroma_shift_milli: 0,
+                scanline_basis_points: 0,
+            },
+            _ => return None,
+        })
     }
 
     /// The effect's stable wire name, which is also what the CLI accepts.
@@ -5831,25 +6171,206 @@ mod tests {
                 effect.parameter_values()
             );
 
-            // The schema names the values the wire shape actually holds, so a
-            // rename in one place cannot silently stop matching the other.
+            // The schema names the controls the wire shape actually writes, so a
+            // rename in one place cannot silently stop matching the other. A control
+            // is either written with the value it carries or left out because that
+            // value is the neutral one — and a control left out is still read back at
+            // the neutral value, which is the property this checks rather than the
+            // spelling alone.
             let wire = serde_json::to_value(effect).expect("effect serialises");
-            let value = &wire["value"];
+            let parameters = wire
+                .get("parameters")
+                .and_then(serde_json::Value::as_object)
+                .unwrap_or_else(|| panic!("{} writes no parameters map", effect.wire_name()));
             for (index, spec) in specs.iter().enumerate() {
                 let carried = effect.parameter_values()[index];
-                assert_eq!(
-                    value.get(spec.name).and_then(serde_json::Value::as_i64),
-                    Some(carried),
-                    "{}'s schema names {} but its wire shape holds {:?}",
-                    effect.wire_name(),
-                    spec.name,
-                    value
-                );
+                let written = parameters
+                    .get(spec.name)
+                    .and_then(serde_json::Value::as_i64);
+                match written {
+                    Some(value) => assert_eq!(
+                        value,
+                        carried,
+                        "{}'s schema names {} but its wire shape holds {value}",
+                        effect.wire_name(),
+                        spec.name
+                    ),
+                    None => assert_eq!(
+                        carried,
+                        spec.neutral,
+                        "{} left {} out but carries {}, which is not neutral",
+                        effect.wire_name(),
+                        spec.name,
+                        carried
+                    ),
+                }
             }
+            assert_eq!(
+                parameters.len(),
+                specs
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, spec)| { effect.parameter_values()[*index] != spec.neutral })
+                    .count(),
+                "{} writes a control it is neutral on, or omits one it is not",
+                effect.wire_name()
+            );
+            // And the round trip: what was written is what is read back, fields and
+            // all, so an omitted neutral control really does land on its neutral
+            // value rather than on the placeholder the constructor happens to carry.
+            let reread: EffectReference =
+                serde_json::from_value(wire).expect("a written effect reads back");
+            assert_eq!(
+                reread,
+                effect,
+                "{} did not survive its own wire shape",
+                effect.wire_name()
+            );
         }
         // The count is the guard against a variant added to the enum and forgotten in the
         // sample list. It must move with the enum, and 24 is Vhs.
         assert_eq!(seen.len(), 24, "every effect variant is covered once");
+
+        // And the published name list is the SAME set. Without this, a kind could
+        // gain a wire name and no entry in `EFFECT_KIND_NAMES`, which is the list a
+        // refusal quotes back — so the sentence a person reads would not mention the
+        // kind they are looking at.
+        let mut published: Vec<&str> = EFFECT_KIND_NAMES.to_vec();
+        published.sort_unstable();
+        let mut walked: Vec<&str> = seen.into_iter().collect();
+        walked.sort_unstable();
+        assert_eq!(
+            walked, published,
+            "the published kind names drifted from the variants the enum carries"
+        );
+    }
+
+    /// A stored effect row is a kind and a MAP, so two rows of one kind can carry
+    /// different controls, and a control one of them never heard of is additive.
+    ///
+    /// This is the property the row on the capability matrix denies today: with a
+    /// struct per kind, the set of keys a row carries is the set the enum declares,
+    /// so "add a parameter" is a format change and two rows can never disagree.
+    #[test]
+    fn two_rows_of_one_kind_can_carry_different_controls() {
+        let bare = EffectReference::from_parameters("clarity", [("amount_basis_points", 4_000)])
+            .expect("a clarity with only its amount");
+        let fuller = EffectReference::from_parameters(
+            "clarity",
+            [("amount_basis_points", 4_000), ("radius_milli", 12_000)],
+        )
+        .expect("a clarity with both");
+        // The same picture when the extra control sits at its neutral value, and a
+        // different one when it does not — which is what makes the map additive.
+        assert_eq!(
+            bare,
+            EffectReference::from_parameters("clarity", [("amount_basis_points", 4_000)]).unwrap()
+        );
+        assert_ne!(bare, fuller);
+
+        let bare_json = serde_json::to_value(bare).expect("serialises");
+        let fuller_json = serde_json::to_value(fuller).expect("serialises");
+        assert_eq!(bare_json["kind"], fuller_json["kind"]);
+        assert_eq!(
+            bare_json["parameters"],
+            serde_json::json!({"amount_basis_points": 4_000}),
+            "a neutral control must be omitted, or the file says nothing twice"
+        );
+        assert_eq!(
+            fuller_json["parameters"],
+            serde_json::json!({"amount_basis_points": 4_000, "radius_milli": 12_000})
+        );
+    }
+
+    /// A row written before the map existed is still read, control for control.
+    ///
+    /// Version 13 and older wrote `{"kind": …, "value": {…}}`. Its keys ARE the
+    /// schema's control names, so the reader takes both spellings and no document
+    /// is migrated. A file that stops opening because a spelling changed is a data
+    /// loss, not a version bump.
+    #[test]
+    fn the_older_value_object_is_still_read() {
+        let older = serde_json::json!({
+            "kind": "glitch",
+            "value": { "distance_milli": 12_000, "band_milli": 30 }
+        });
+        let read: EffectReference = serde_json::from_value(older).expect("the old spelling reads");
+        // The schema lists `distance` first and `band` second while the wire slots
+        // are the other way round, so a transposed read shows up as swapped numbers
+        // rather than as a refusal.
+        assert_eq!(
+            read,
+            EffectReference::Glitch {
+                distance_milli: 12_000,
+                band_milli: 30
+            }
+        );
+
+        // And a row that spells its controls both ways is refused rather than
+        // resolved by a rule a reader would have to know.
+        let both = serde_json::json!({
+            "kind": "brightness",
+            "value": { "amount_milli": 100 },
+            "parameters": { "amount_milli": 100 }
+        });
+        let error = serde_json::from_value::<EffectReference>(both).expect_err("one spelling");
+        assert!(error.to_string().contains("both"), "{error}");
+    }
+
+    /// A control this build has never heard of is NAMED, not silently dropped.
+    ///
+    /// The difference matters to a person: "this file was written by a newer OR"
+    /// is actionable, and quietly rendering without the control is not.
+    #[test]
+    fn a_control_this_build_lacks_is_refused_by_name() {
+        let newer = serde_json::json!({
+            "kind": "brightness",
+            "parameters": { "amount_milli": 100, "lift_basis_points": 250 }
+        });
+        let error = serde_json::from_value::<EffectReference>(newer).expect_err("unknown control");
+        assert!(error.to_string().contains("lift_basis_points"), "{error}");
+
+        let unknown_kind = serde_json::json!({ "kind": "sundial", "parameters": {} });
+        let error =
+            serde_json::from_value::<EffectReference>(unknown_kind).expect_err("unknown kind");
+        // `unknown_variant` is what the project reader turns into "written by a
+        // newer build", so the kind has to fail in exactly that shape.
+        assert!(error.to_string().contains("unknown variant"), "{error}");
+        assert!(error.to_string().contains("sundial"), "{error}");
+    }
+
+    /// Every kind this build carries has a constructor in `zero_of`, and every name
+    /// in the published list names one.
+    ///
+    /// Two lists that must agree is exactly where a kind goes missing, and a kind
+    /// that cannot be constructed from its wire name is one no file can carry.
+    #[test]
+    fn every_published_kind_name_can_be_constructed() {
+        let mut names: Vec<&str> = EFFECT_KIND_NAMES.to_vec();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(
+            names.len(),
+            EFFECT_KIND_NAMES.len(),
+            "the published list carries a duplicate"
+        );
+        for name in EFFECT_KIND_NAMES {
+            let effect = EffectReference::from_parameters(*name, [])
+                .unwrap_or_else(|error| panic!("{name} cannot be built: {error}"));
+            assert_eq!(effect.wire_name(), *name, "a name maps to a different kind");
+            // Zero controls means every control at its neutral value, so the effect
+            // must leave the picture alone — that is what neutral MEANS here.
+            assert!(
+                !effect.changes_the_picture(),
+                "{name} at its neutral controls still changes the picture"
+            );
+            assert!(effect.is_valid(), "{name} is not valid at its own neutrals");
+        }
+        assert_eq!(
+            EFFECT_KIND_NAMES.len(),
+            24,
+            "every effect kind is listed once"
+        );
     }
 
     /// A value just outside a spec's range is refused, and the value just inside

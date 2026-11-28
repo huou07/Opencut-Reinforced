@@ -16,7 +16,7 @@ use serde_json::value::RawValue;
 use std::{collections::HashSet, error::Error, fmt, num::NonZeroU32};
 
 const PROJECT_FORMAT_MARKER: &str = "opencut-reinforced-project";
-pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 13;
+pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 14;
 
 /// Canonical persistent state for a project.
 ///
@@ -529,6 +529,27 @@ impl ProjectDocument {
         })
     }
 
+    /// Version 14's payload means the same thing as version 13's.
+    ///
+    /// It is a separate step rather than a shared one because the two differ in
+    /// WHICH refusal they name: an effect row that will not parse in a version 14
+    /// file is a version 14 problem, and reporting it as "version 13 data is
+    /// invalid" is the same defect as naming the wrong kind of thing.
+    fn from_v14(project: ProjectStateV8) -> Result<Self, ProjectCodecError> {
+        let media = decode_media_library_v7(project.media, ProjectCodecError::InvalidV14Data)?;
+        let timeline = project
+            .timeline
+            .into_domain(&media)
+            .map_err(|_| ProjectCodecError::InvalidV14Data)?;
+        Ok(Self {
+            id: project.id,
+            revision: project.revision,
+            name: project.name,
+            media,
+            timeline,
+        })
+    }
+
     fn from_v7_state(
         project: ProjectStateV7,
         invalid_data: ProjectCodecError,
@@ -835,6 +856,26 @@ struct ProjectFileV12 {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectFileV13 {
+    format: String,
+    schema_version: u32,
+    project: ProjectStateV8,
+}
+
+/// Version 14: an effect's controls are a keyed map.
+///
+/// The payload is still `ProjectStateV8`; the one changed key is an effect row,
+/// which is now `{"kind": …, "parameters": {…}}` instead of
+/// `{"kind": …, "value": {…}}`. The number moved because a version 13 build reads
+/// `EffectReference` with `deny_unknown_fields` and no `value` key, so it would
+/// report a version 14 document as *damaged* — and "schema version 14 is not
+/// supported" is the sentence that tells a person to open it in a newer OR.
+///
+/// Version 14 also READS version 13 and older rows: the old spelling's keys are
+/// the schema's own control names, so no migration is needed and no document
+/// changed meaning. Only what this build writes moved.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectFileV14 {
     format: String,
     schema_version: u32,
     project: ProjectStateV8,
@@ -2121,6 +2162,7 @@ pub enum ProjectCodecError {
     InvalidV11Data,
     InvalidV12Data,
     InvalidV13Data,
+    InvalidV14Data,
     /// Version 11 or later data that names something this build does not know.
     ///
     /// A project naming a value the engine has no variant for — an effect, a track
@@ -2157,7 +2199,12 @@ impl ProjectCodecError {
     /// one that names the wrong kind of thing.
     fn unknown_name(error: serde_json::Error, fallback: Self) -> Self {
         let message = error.to_string();
-        if message.contains("unknown variant") {
+        // Two shapes are a newer writer rather than damage: a closed set that grew
+        // (an effect kind, a track kind, a font) and an effect's control set that
+        // grew. Both name the thing they could not place, and both are fixed by
+        // opening the file in a newer build — which is exactly what the sentence
+        // says, so both belong here rather than in "this file is damaged".
+        if message.contains("unknown variant") || message.contains("unknown effect parameter") {
             return Self::UnknownNamedValue(message);
         }
         fallback
@@ -2204,6 +2251,9 @@ impl fmt::Display for ProjectCodecError {
             Self::InvalidV13Data => {
                 formatter.write_str("project schema version 13 data is invalid")
             }
+            Self::InvalidV14Data => {
+                formatter.write_str("project schema version 14 data is invalid")
+            }
             Self::UnknownNamedValue(detail) => {
                 write!(
                     formatter,
@@ -2222,11 +2272,11 @@ impl Error for ProjectCodecError {}
 
 /// Encodes canonical project state as readable UTF-8 JSON with a trailing newline.
 pub fn encode_project(document: &ProjectDocument) -> Result<String, ProjectCodecError> {
-    validate_media_library(&document.media, ProjectCodecError::InvalidV13Data)?;
+    validate_media_library(&document.media, ProjectCodecError::InvalidV14Data)?;
     document
         .timeline
         .validate(&document.media)
-        .map_err(|_| ProjectCodecError::InvalidV13Data)?;
+        .map_err(|_| ProjectCodecError::InvalidV14Data)?;
     let mut encoded = serde_json::to_string_pretty(&ProjectFileV11::from(document))
         .map_err(|_| ProjectCodecError::SerializationFailure)?;
     encoded.push('\n');
@@ -2365,6 +2415,15 @@ pub fn decode_project(encoded: &str) -> Result<ProjectDocument, ProjectCodecErro
             }
             ProjectDocument::from_v13(file.project)
         }
+        14 => {
+            let file: ProjectFileV14 = serde_json::from_str(encoded).map_err(|error| {
+                ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV14Data)
+            })?;
+            if file.format != PROJECT_FORMAT_MARKER || file.schema_version != 14 {
+                return Err(ProjectCodecError::InvalidV14Data);
+            }
+            ProjectDocument::from_v14(file.project)
+        }
         _ => Err(ProjectCodecError::UnsupportedSchemaVersion(schema_version)),
     }
 }
@@ -2404,11 +2463,11 @@ mod tests {
     /// reported as "schema version 11 data is invalid". A person reading that would
     /// go looking for a version 11 build that does not exist. A lane caught it.
     #[test]
-    fn a_version_thirteen_file_never_reports_itself_as_an_older_version() {
+    fn a_current_version_file_never_reports_itself_as_an_older_version() {
         let encoded = encode_project(&ProjectDocument::new("Version twelve")).expect("encode");
         let value: Value = serde_json::from_str(&encoded).expect("json");
         assert_eq!(value["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
-        assert_eq!(value["schema_version"], 13);
+        assert_eq!(value["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
 
         // A known value opens.
         assert!(decode_project(&encoded).is_ok());
@@ -2435,8 +2494,8 @@ mod tests {
         assert_ne!(damaged, encoded, "the fixture must actually be patched");
         assert_eq!(
             decode_project(&damaged),
-            Err(ProjectCodecError::InvalidV13Data),
-            "a damaged version 13 file must not be reported against an older version"
+            Err(ProjectCodecError::InvalidV14Data),
+            "a damaged current-version file must not be reported against an older version"
         );
     }
 
@@ -2476,6 +2535,86 @@ mod tests {
                 );
             }
             other => panic!("expected a named refusal, got {other:?}"),
+        }
+    }
+
+    /// A control a newer writer added is reported as a newer writer's work.
+    ///
+    /// This is the property the version bump exists for. A version 13 file could
+    /// only hold the controls its struct had fields for; a version 14 row holds a
+    /// MAP, so a build between then and now that meets `radius_milli` on a clarity
+    /// effect has two possible readings — "this file is damaged" or "this file was
+    /// written by something newer than me" — and only the second one tells a person
+    /// to update. The map is what makes that distinction expressible; a struct with
+    /// `deny_unknown_fields` cannot make it at all.
+    #[test]
+    fn a_control_a_newer_writer_added_reads_as_a_newer_writer() {
+        let mut project = fixed_project();
+        let clip = TimelineClip::from_content_for_codec(
+            ClipId::from_str("55555555-5555-4555-8555-555555555555").unwrap(),
+            RationalTime::new(0, 1).unwrap(),
+            RationalTime::new(4, 1).unwrap(),
+            ClipContent::Text {
+                text: "caption".to_owned(),
+                formatting: TextFormatting::default(),
+            },
+            ClipSettings::Visual(VisualSettings {
+                effects: vec![crate::EffectReference::Clarity {
+                    amount_basis_points: 2_000,
+                    radius_milli: 2_000,
+                }],
+                ..VisualSettings::default()
+            }),
+        );
+        project.timeline = ProjectTimeline::from_parts_for_codec(
+            vec![TimelineTrack::from_parts_for_codec(
+                TrackId::from_str("33333333-3333-4333-8333-333333333333").unwrap(),
+                TrackKind::Text,
+                vec![clip],
+            )],
+            Vec::new(),
+        );
+        let encoded = encode_project(&project).expect("encodes");
+        assert!(
+            encoded.contains("\"radius_milli\": 2000"),
+            "the fixture must carry the control at all: {encoded}"
+        );
+
+        // A control the kind does not accept cannot be told from a control a newer
+        // build added to it — both are "a key this build has no rule for" — so the
+        // honest answer names the key rather than guessing which it is. What must
+        // NOT happen is the map silently swallowing it, which is why the reader
+        // refuses an unknown key at all instead of ignoring it.
+        let mistyped =
+            encoded.replacen("\"radius_milli\": 2000", "\"sweep_milli_degrees\": 2000", 1);
+        assert_ne!(mistyped, encoded);
+        match decode_project(&mistyped) {
+            Err(ProjectCodecError::UnknownNamedValue(detail)) => assert!(
+                detail.contains("sweep_milli_degrees"),
+                "the message must name the control: {detail}"
+            ),
+            other => panic!("an unknown control must be named, got {other:?}"),
+        }
+
+        // And a control this build has never heard of is the version-skew case
+        // itself: the row is well-formed, the kind is known, and only the key is
+        // new — exactly what a newer writer leaves behind when it adds one. The
+        // document is patched to say `spread_milli`, a name no build has ever
+        // published, rather than patched into malformedness.
+        let newer = encoded.replacen(
+            "\"amount_basis_points\": 2000",
+            "\"amount_basis_points\": 2000, \"spread_milli\": 5",
+            1,
+        );
+        assert_ne!(newer, encoded, "the fixture must carry the extra control");
+        match decode_project(&newer) {
+            Err(ProjectCodecError::UnknownNamedValue(detail)) => {
+                assert!(
+                    detail.contains("spread_milli"),
+                    "the message must name the control it did not recognise: {detail}"
+                );
+            }
+            other => panic!("a newer control must read as a newer writer, got {other:?}"),
         }
     }
 
@@ -2638,7 +2777,7 @@ mod tests {
 
         let encoded = encode_project(&project).unwrap();
         let value: Value = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(value["schema_version"], 13);
+        assert_eq!(value["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
         assert_eq!(
             value["project"]["timeline"]["tracks"][0]["clips"][0]["content"]["playback_rate"],
             json!({"numerator": 3, "denominator": 2})
@@ -2740,7 +2879,7 @@ mod tests {
 
         let encoded = encode_project(&project).unwrap();
         let value: Value = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(value["schema_version"], 13);
+        assert_eq!(value["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
         assert_eq!(
             value["project"]["media"][0]["source"]["kind"],
             "android_saf_document_uri"
@@ -2773,7 +2912,7 @@ mod tests {
             value,
             json!({
                 "format": "opencut-reinforced-project",
-                "schema_version": 13,
+                "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
                 "project": {
                     "id": project.id().to_string(),
                     "revision": 0,
@@ -2789,8 +2928,7 @@ mod tests {
             })
         );
         assert!(encoded.ends_with('\n'));
-        assert_eq!(value["schema_version"], 13);
-        assert_eq!(CURRENT_PROJECT_SCHEMA_VERSION, 13);
+        assert_eq!(value["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
     }
 
     /// A catalogue asset id survives a save and a reopen, and an imported file
@@ -2888,11 +3026,11 @@ mod tests {
         assert_ne!(patched, encoded, "the fixture must actually be patched");
         assert_eq!(
             decode_project(&patched),
-            Err(ProjectCodecError::InvalidV13Data)
+            Err(ProjectCodecError::InvalidV14Data)
         );
     }
 
-    /// A version 12 file opens as a version 13 one and still writes version 13.
+    /// A version 12 file opens as the current version and still rewrites as it.
     #[test]
     fn a_version_twelve_file_opens_and_rewrites_as_version_thirteen() {
         let mut project = fixed_project();
@@ -2909,7 +3047,7 @@ mod tests {
         let opened = decode_project(&older.to_string()).unwrap();
         assert_eq!(opened.media_items()[0].asset_id(), None);
         let rewritten: Value = serde_json::from_str(&encode_project(&opened).unwrap()).unwrap();
-        assert_eq!(rewritten["schema_version"], json!(13));
+        assert_eq!(rewritten["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
     }
 
     #[test]
@@ -2955,7 +3093,7 @@ mod tests {
         let decoded = decode_project(&legacy.to_string()).unwrap();
         assert_eq!(decoded, project);
         let rewritten: Value = serde_json::from_str(&encode_project(&decoded).unwrap()).unwrap();
-        assert_eq!(rewritten["schema_version"], 13);
+        assert_eq!(rewritten["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
     }
 
     #[test]
@@ -2981,7 +3119,7 @@ mod tests {
 
         let encoded = encode_project(&migrated).unwrap();
         let value: Value = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(value["schema_version"], 13);
+        assert_eq!(value["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
         assert_eq!(
             value["project"]["timeline"]["sequence_frame_rate"],
             Value::Null
@@ -3010,7 +3148,7 @@ mod tests {
         assert!(migrated.timeline().tracks().is_empty());
         assert!(migrated.timeline().markers().is_empty());
         let encoded: Value = serde_json::from_str(&encode_project(&migrated).unwrap()).unwrap();
-        assert_eq!(encoded["schema_version"], 13);
+        assert_eq!(encoded["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
         assert_eq!(
             encoded["project"]["timeline"]["sequence_frame_rate"],
             Value::Null
@@ -3036,7 +3174,7 @@ mod tests {
         assert_eq!(migrated.timeline().sequence_frame_rate(), None);
 
         let encoded: Value = serde_json::from_str(&encode_project(&migrated).unwrap()).unwrap();
-        assert_eq!(encoded["schema_version"], 13);
+        assert_eq!(encoded["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
         assert_eq!(encoded["project"]["revision"], 19);
         assert_eq!(
             encoded["project"]["timeline"]["sequence_frame_rate"],
@@ -3190,7 +3328,7 @@ mod tests {
 
         let encoded = encode_project(&project).unwrap();
         let value: Value = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(value["schema_version"], 13);
+        assert_eq!(value["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
         assert_eq!(
             value["project"]["timeline"]["tracks"][0]["state"]["locked"],
             true
@@ -3241,7 +3379,7 @@ mod tests {
             json!(true);
         assert_eq!(
             decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV13Data)
+            Err(ProjectCodecError::InvalidV14Data)
         );
 
         let mut invalid = value;
@@ -3249,7 +3387,7 @@ mod tests {
             json!("x".repeat(MAX_TIMELINE_TEXT_BYTES + 1));
         assert_eq!(
             decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV13Data)
+            Err(ProjectCodecError::InvalidV14Data)
         );
     }
 
@@ -3323,7 +3461,7 @@ mod tests {
         let value: Value = serde_json::from_str(&encoded).unwrap();
         let decoded = decode_project(&encoded).unwrap();
 
-        assert_eq!(value["schema_version"], 13);
+        assert_eq!(value["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
         assert_eq!(value["project"]["timeline"]["markers"], json!([]));
         assert_eq!(value["project"]["timeline"]["tracks"][0]["kind"], "video");
         assert_eq!(value["project"]["timeline"]["tracks"][1]["kind"], "audio");
@@ -3605,7 +3743,7 @@ mod tests {
         for case in cases {
             assert_eq!(
                 decode_project(&case.to_string()),
-                Err(ProjectCodecError::InvalidV13Data)
+                Err(ProjectCodecError::InvalidV14Data)
             );
         }
 
@@ -3616,7 +3754,7 @@ mod tests {
         ]);
         assert_eq!(
             decode_project(&out_of_order.to_string()),
-            Err(ProjectCodecError::InvalidV13Data)
+            Err(ProjectCodecError::InvalidV14Data)
         );
 
         let too_many = (0..=crate::MAX_TIMELINE_MARKERS)
@@ -3632,7 +3770,7 @@ mod tests {
         too_many_value["project"]["timeline"]["markers"] = json!(too_many);
         assert_eq!(
             decode_project(&too_many_value.to_string()),
-            Err(ProjectCodecError::InvalidV13Data)
+            Err(ProjectCodecError::InvalidV14Data)
         );
     }
 
