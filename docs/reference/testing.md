@@ -245,7 +245,11 @@ lines (not by trusting one host's total), after the loudness round added 9 lanes
 the glow/grain round added 7.
 
 Those numbers are from before the round that grew the suite; the current shape,
-measured 2026-11-28 at `d4725b73`, is macOS **1042**, Debian **1036 passed and
+measured 2026-11-28 at `95e41699`, is macOS **1042**, Debian **1036 passed and
+6 skipped**, Windows **1035 passed and 7 skipped** (the export-table round added one
+Rust integration lane and no Flutter lane, so the window counts did not move from
+`d4725b73`), and before it
+at `d4725b73` it was macOS **1042**, Debian **1036 passed and
 6 skipped**, Windows **1035 passed and 7 skipped** (the self-enforcing refusal-table
 round added three Rust lanes and no Dart lane, so the Flutter counts did not move),
 and before it
@@ -356,7 +360,10 @@ at `1f05fc13` it was macOS **1017**, Debian **1011 passed and
 added three Flutter lanes and no Rust ones), and before it
 at `023949c8` it was macOS **1014**, Debian **1008 passed and
 6 skipped**, Windows **1007 passed and 7 skipped** (the
-Rust workspace beside it at `d4725b73`: Debian **2035** passed / 41 ignored, macOS
+Rust workspace beside it at `95e41699`: Debian **2036** passed / 41 ignored, macOS
+**2037** and Windows **2015** (the export-table round added one `or_app_bridge`
+integration lane that reads the bridge's source), and before it at `d4725b73` it was
+Debian **2035** passed / 41 ignored, macOS
 **2036** and Windows **2014** (the self-enforcing refusal-table round added three
 `or_app_bridge` integration lanes that read both sources), and before it at `cf342c8a`
 it was Debian **2032** passed / 41 ignored, macOS
