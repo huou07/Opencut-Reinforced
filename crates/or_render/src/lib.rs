@@ -10530,6 +10530,7 @@ pub mod motion;
 mod motion_image;
 pub(crate) mod motion_path;
 pub mod scopes;
+pub mod shader;
 mod text;
 pub mod trace;
 pub use motion::{
