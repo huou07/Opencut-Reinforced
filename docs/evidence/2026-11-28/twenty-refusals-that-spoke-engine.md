@@ -90,3 +90,51 @@ text" would pass on the empty-message fallback.
   `operation_error_code` will not fail any lane until someone extends the table by
   hand. That is the same shape as the verb-surface and flag-surface defects already
   recorded, one level further out.
+
+## The second half: the table enforces itself
+
+The Dart lane above lists the twenty codes by hand. That is the same shape as the
+defect: a hand-kept copy of a set decided in Rust. The twenty-first refusal would have
+reached a person as engine prose and no lane would have said so.
+
+What makes the set derivable is that `OperationErrorCode` carries
+`#[serde(rename_all = "SCREAMING_SNAKE_CASE")]` — a variant's NAME is the code it
+publishes. So `crates/or_app_bridge/tests/refusal_sentences.rs` reads the variant list
+out of `crates/or_core/src/application/types.rs`, derives each code, reads the codes
+`apps/or_app/lib/project/project_error_message.dart` answers, and compares them.
+
+Three lanes:
+
+| lane | what it holds |
+|---|---|
+| `every_command_refusal_code_has_a_sentence_in_the_app_table` | every timeline/media variant has a sentence |
+| `the_app_table_holds_no_command_code_the_enum_does_not` | the table has no sentence for a code nothing returns |
+| `the_serialised_names_are_the_names_serde_writes` | the derivation itself (three shapes) |
+
+### Proven red both ways
+
+| mutant | result |
+|---|---|
+| delete `'TIMELINE_TRACK_LOCKED' =>` from the table | `a person would read the engine's own words for ["TIMELINE_TRACK_LOCKED"]` |
+| ADD a `TimelineProbeAdded` variant **and** its bridge arm (needed to compile) | `a person would read the engine's own words for ["TIMELINE_PROBE_ADDED"]` |
+
+The second is the one that answers the objection. A code that did not exist when the
+lane was written fails it, so the lane covers the future and not just the past.
+
+### The trap this lane itself fell into
+
+The first version asserted the variant count was EXACTLY twenty. The mutant that added
+a variant therefore failed on the count, not on the missing sentence — a lane red for
+the wrong reason reports the wrong thing to whoever reads it next. The count became a
+FLOOR, which only exists so that a broken parse cannot pass by finding nothing; after
+that the added variant reports the sentence.
+
+## What the two halves do NOT establish, together
+
+- The Dart lane proves the TABLE answers; the Rust lane proves the SET is covered. Neither
+  drives a command into a refusal through the bridge, so a code the bridge never actually
+  returns still passes both.
+- `mediaDecodeFailed` is excluded by name in the Rust lane (it is a preview refusal the
+  banner table owns). That exclusion is a decision, not a measurement: if it ever starts
+  arriving on a command result, nothing here would notice.
+- The other 61 unmapped codes are still unaudited.

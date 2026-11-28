@@ -218,6 +218,18 @@ runs into, point those tracks elsewhere. The set is enumerated from
 window, and the lane asserts both halves — the sentence is present, and the engine's
 text did not win.
 
+The set is now derived rather than restated. `OperationErrorCode` publishes with
+`SCREAMING_SNAKE_CASE`, so a variant's NAME is the code it writes, and
+`crates/or_app_bridge/tests/refusal_sentences.rs` reads the variant list out of
+`crates/or_core/src/application/types.rs`, derives each code the way serde does, and
+requires one in the app's table. A lane that listed the twenty by hand would pass for
+ever while the twenty-first reached a person as engine prose — which is how the first
+twenty got there.
+
+Both directions are held: a sentence removed from the table reports which code a person
+would now read the engine's words for, and a refusal ADDED to the enum reports the code
+that did not exist when the lane was written.
+
 ## Gaps
 
 - No in-app editor or "reveal in Finder" for the workspace; it is a folder the
