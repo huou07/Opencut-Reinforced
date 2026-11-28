@@ -1211,32 +1211,40 @@ mod tests {
     /// shapes it does not.
     #[test]
     fn the_file_name_fast_path_agrees_with_the_parser_and_declines_the_rest() {
-        let parsed = |uri: &str| {
-            MediaSourceRef::local_file(uri)
-                .expect("a local reference")
+        let parsed = |source: &MediaSourceRef| {
+            source
                 .to_file_path()
                 .ok()
                 .and_then(|path| path.file_name().map(|name| name.to_owned()))
         };
-        for uri in [
-            "file:///library/clip.mp4",
-            "file:///library/two%20words.mp4",
-            "file:///library/sub/folder/clip.mp4",
-            "file:///library/",
+        // Built from PATHS under temp_dir, never from a literal `file:///...`: a URI
+        // with no drive letter is not a path this platform can resolve, so the parser
+        // answers `None` on Windows and the lane would be comparing against that.
+        let root = std::env::temp_dir().join("or-name-fast-path");
+        for path in [
+            root.join("clip.mp4"),
+            root.join("two words.mp4"),
+            root.join("sub").join("folder").join("clip.mp4"),
         ] {
-            let source = MediaSourceRef::local_file(uri).expect("a local reference");
+            let source = MediaSourceRef::from_file_path(&path).expect("a local reference");
             assert_eq!(
-                crate::media::source_file_name(&source),
-                parsed(uri),
-                "{uri} must read the same name the parser does"
+                super::source_file_name(&source),
+                parsed(&source),
+                "{} must read the same name the parser does",
+                path.display()
             );
         }
 
         // The shapes the fast path must REFUSE rather than guess about, checked on
-        // the helper directly: a `%` escape, a query, and a path with no name.
+        // the helper directly: a percent escape, a query, a fragment, another scheme,
+        // and a trailing separator with no name of its own.
         for refused in [
             "file:///library/two%20words.mp4",
+            "file:///library/a?b.mp4",
+            "file:///library/a#b.mp4",
             "content://com.android.providers/document/1",
+            "file://",
+            "file:///library/..",
         ] {
             assert!(
                 super::file_name_of_uri(refused).is_none(),
@@ -1246,6 +1254,15 @@ mod tests {
         assert_eq!(
             super::file_name_of_uri("file:///library/clip.mp4"),
             Some("clip.mp4")
+        );
+        // A percent escape that the parser WOULD resolve differently: this is the
+        // shape the whole fallback exists for.
+        assert_eq!(
+            super::source_file_name(
+                &MediaSourceRef::local_file("file:///library/two%20words.mp4")
+                    .expect("a reference")
+            ),
+            Some(std::ffi::OsString::from("two words.mp4"))
         );
     }
 
