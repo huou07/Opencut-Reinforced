@@ -5,8 +5,8 @@ use or_core::{
     AudioSettings, BlendMode, ChromaKey, ClipContent, ClipSettings, CommandEnvelope,
     CompressorSettings, Corner, CornerPin, Crop, EchoSettings, EqSettings, Keyframe,
     KeyframeEasing, KeyframeTrack, Mask, MaskShape, Opacity, ProjectId, ProjectInstanceId,
-    ProjectRevision, RationalRate, RationalTime, TimelineClipState, TrackKind, Transform,
-    VisualSettings,
+    ProjectRevision, QueryEnvelope, RationalRate, RationalTime, TimelineClipState, TrackKind,
+    Transform, VisualSettings,
 };
 
 impl ProjectHostHandle {
@@ -54,7 +54,28 @@ impl ProjectHostHandle {
             return action_error(unsupported_visual_settings());
         };
         let project_path = self.host.project_path();
-        if let Err(error) = apply_visual_settings(&mut visual, &settings, project_path.as_deref()) {
+        // The library is read through the same query the renderer uses, so the panel and
+        // the picture cannot disagree about which names a project holds.
+        let described = match self.host.describe() {
+            Ok(described) => described,
+            Err(error) => return action_error(host_error(error)),
+        };
+        let held: Vec<String> = match self.query(QueryEnvelope::project_shaders(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+        )) {
+            Ok(result) => result
+                .project_shaders
+                .unwrap_or_default()
+                .into_iter()
+                .map(|shader| shader.name)
+                .collect(),
+            Err(error) => return action_error(error),
+        };
+        let held: Vec<&str> = held.iter().map(String::as_str).collect();
+        if let Err(error) =
+            apply_visual_settings(&mut visual, &settings, project_path.as_deref(), &held)
+        {
             return action_error(error);
         }
         self.dispatch_command(CommandEnvelope::update_timeline_clip(
@@ -574,6 +595,7 @@ fn apply_visual_settings(
     visual: &mut VisualSettings,
     settings: &ProjectTimelineVisualSettingsView,
     project_path: Option<&std::path::Path>,
+    held_shaders: &[&str],
 ) -> Result<(), ProjectBridgeError> {
     visual.transform = Transform {
         x_milli_canvas: settings.x_milli_canvas,
@@ -747,6 +769,34 @@ fn apply_visual_settings(
                 });
             }
             visual.lut = Some(reference);
+        }
+    }
+    if settings.update_shader {
+        // A shader is held by the PROJECT, so a name is checked against the document
+        // rather than a folder: storing a name the project does not hold would show a
+        // look in the panel that draws nothing.
+        let name = settings.shader_name.trim();
+        if name.is_empty() || name == "none" {
+            visual.shader = None;
+        } else {
+            if !held_shaders.contains(&name) {
+                return Err(ProjectBridgeError {
+                    code: "SHADER_NOT_FOUND".to_owned(),
+                    message: format!("this project holds no shader named \"{name}\""),
+                });
+            }
+            let reference = or_core::ShaderReference {
+                name: name.to_owned(),
+                amount_basis_points: settings.shader_amount_basis_points,
+                parameters: settings.shader_parameters_milli.clone(),
+            };
+            if !reference.is_valid() {
+                return Err(ProjectBridgeError {
+                    code: "INVALID_SHADER_REFERENCE".to_owned(),
+                    message: "a shader's intensity must be between 0 and 100% and its values must be within the range a shader can read".to_owned(),
+                });
+            }
+            visual.shader = Some(reference);
         }
     }
     if settings.update_chroma_key {
@@ -1067,6 +1117,70 @@ mod visual_write_tests {
         visual_settings_view(visual)
     }
 
+    /// A shader reference is written only when the caller asks for it, and only
+    /// against a name the project actually holds.
+    ///
+    /// Two claims in one lane because they are the two halves of the same mistake:
+    /// writing the reference when nothing asked would blank a look on every drag, and
+    /// storing a name the project lacks would show a look in the panel that draws
+    /// nothing at all.
+    #[test]
+    fn a_shader_reference_is_written_only_when_asked_and_only_if_held() {
+        let mut visual = graded();
+        let mut view = view_of(&visual);
+        assert_eq!(view.shader_name, "", "an unshaded layer names nothing");
+        assert!(!view.update_shader, "and an update does not write one");
+
+        // An update that does not mention the shader keeps what is there.
+        visual.shader = Some(or_core::ShaderReference {
+            name: "Warm fade".to_owned(),
+            amount_basis_points: 4_000,
+            parameters: vec![500],
+        });
+        let untouched = view_of(&visual);
+        let mut kept = visual.clone();
+        apply_visual_settings(&mut kept, &untouched, None, &["Warm fade"])
+            .expect("an update that ignores the shader is valid");
+        assert_eq!(
+            kept.shader.as_ref().map(|shader| shader.name.as_str()),
+            Some("Warm fade"),
+            "a drag that never mentioned the shader must not clear it"
+        );
+
+        // Asking for a name the project does not hold is refused.
+        let mut unheld = view_of(&visual);
+        unheld.update_shader = true;
+        unheld.shader_name = "Nowhere".to_owned();
+        let error = apply_visual_settings(&mut kept, &unheld, None, &["Warm fade"])
+            .expect_err("the project holds no such shader");
+        assert_eq!(error.code, "SHADER_NOT_FOUND");
+        assert_eq!(
+            kept.shader.as_ref().map(|shader| shader.name.as_str()),
+            Some("Warm fade"),
+            "nothing was stored"
+        );
+
+        // Asking for one it does hold writes the whole reference.
+        let mut held = view_of(&visual);
+        held.update_shader = true;
+        held.shader_name = "Warm fade".to_owned();
+        held.shader_amount_basis_points = 8_000;
+        held.shader_parameters_milli = vec![250, -1_500];
+        apply_visual_settings(&mut kept, &held, None, &["Warm fade"]).expect("a held shader");
+        let reference = kept.shader.as_ref().expect("the reference is stored");
+        assert_eq!(reference.name, "Warm fade");
+        assert_eq!(reference.amount_basis_points, 8_000);
+        assert_eq!(reference.parameters, vec![250, -1_500]);
+
+        // "none" clears it, which is what the panel's None row means.
+        let mut cleared = view_of(&kept);
+        cleared.update_shader = true;
+        cleared.shader_name = "none".to_owned();
+        apply_visual_settings(&mut kept, &cleared, None, &["Warm fade"])
+            .expect("clearing is valid");
+        assert_eq!(kept.shader, None);
+    }
+
     /// The settings a person built up: a mask, a key colour, a blend mode and a
     /// grade, none of which a move gesture mentions.
     fn graded() -> VisualSettings {
@@ -1131,7 +1245,7 @@ mod visual_write_tests {
         view.chroma_key_present = false;
         view.corner_pin_present = false;
 
-        apply_visual_settings(&mut visual, &view, None).expect("a transform is always valid");
+        apply_visual_settings(&mut visual, &view, None, &[]).expect("a transform is always valid");
 
         assert_eq!(visual.transform.x_milli_canvas, 250, "the move lands");
         assert_eq!(visual.blend, BlendMode::Screen, "the blend mode survives");
@@ -1150,7 +1264,7 @@ mod visual_write_tests {
         view.update_chroma_key = true;
         view.blend_kind = 2;
 
-        apply_visual_settings(&mut visual, &view, None).expect("a stated value is valid");
+        apply_visual_settings(&mut visual, &view, None, &[]).expect("a stated value is valid");
 
         assert_eq!(visual.blend, BlendMode::Screen);
         assert_eq!(visual.mask, graded().mask);
@@ -1166,7 +1280,7 @@ mod visual_write_tests {
         let mut view = view_of(&original);
         view.update_corner_pin = true;
 
-        apply_visual_settings(&mut visual, &view, None).expect("the corners form a quad");
+        apply_visual_settings(&mut visual, &view, None, &[]).expect("the corners form a quad");
 
         assert_eq!(visual.corner_pin, original.corner_pin);
         assert_eq!(
@@ -1187,8 +1301,8 @@ mod visual_write_tests {
         view.corner_pin_top_left_y_basis_points = 12_000;
         view.corner_pin_top_right_y_basis_points = 12_000;
 
-        let error =
-            apply_visual_settings(&mut visual, &view, None).expect_err("a bowtie has no transform");
+        let error = apply_visual_settings(&mut visual, &view, None, &[])
+            .expect_err("a bowtie has no transform");
 
         assert_eq!(error.code, "INVALID_CORNER_PIN");
         assert_eq!(visual.corner_pin, None, "nothing was stored");
@@ -1211,7 +1325,7 @@ mod visual_write_tests {
         view.corner_pin_bottom_left_x_basis_points = 0;
         view.corner_pin_bottom_left_y_basis_points = 10_000;
 
-        apply_visual_settings(&mut visual, &view, None).expect("the identity is valid");
+        apply_visual_settings(&mut visual, &view, None, &[]).expect("the identity is valid");
 
         assert_eq!(visual.corner_pin, None);
     }
@@ -1229,7 +1343,7 @@ mod visual_write_tests {
         view.update_adjustment = false;
         view.update_corner_pin = true;
 
-        let error = apply_visual_settings(&mut visual, &view, None)
+        let error = apply_visual_settings(&mut visual, &view, None, &[])
             .expect_err("a grade carries no picture");
 
         assert_eq!(error.code, "INVALID_CORNER_PIN");
@@ -1356,7 +1470,8 @@ mod visual_write_tests {
             view.update_sketch = matches!(wanted, EffectReference::Sketch { .. });
             view.update_vhs = matches!(wanted, EffectReference::Vhs { .. });
             let mut visual = VisualSettings::default();
-            apply_visual_settings(&mut visual, &view, None).expect("one stated effect is valid");
+            apply_visual_settings(&mut visual, &view, None, &[])
+                .expect("one stated effect is valid");
             assert_eq!(
                 visual.effects,
                 vec![wanted],
@@ -1488,7 +1603,8 @@ mod visual_write_tests {
             view.update_edge_detect = matches!(after, EffectReference::EdgeDetect { .. });
             view.update_sketch = matches!(after, EffectReference::Sketch { .. });
             view.update_vhs = matches!(after, EffectReference::Vhs { .. });
-            apply_visual_settings(&mut visual, &view, None).expect("one stated change is valid");
+            apply_visual_settings(&mut visual, &view, None, &[])
+                .expect("one stated change is valid");
             assert_eq!(
                 visual.effects,
                 vec![EffectReference::Saturation { amount_milli: 800 }, after],
@@ -1508,7 +1624,7 @@ mod visual_write_tests {
         view.mask_shape_kind = 0;
         view.chroma_key_present = false;
 
-        apply_visual_settings(&mut visual, &view, None).expect("a reset is valid");
+        apply_visual_settings(&mut visual, &view, None, &[]).expect("a reset is valid");
 
         assert_eq!(visual.blend, BlendMode::Normal);
         assert_eq!(visual.mask, None);

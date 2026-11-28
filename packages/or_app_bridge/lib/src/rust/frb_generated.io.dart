@@ -350,6 +350,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Float64List dco_decode_list_prim_f_64_strict(dynamic raw);
 
   @protected
+  Int32List dco_decode_list_prim_i_32_strict(dynamic raw);
+
+  @protected
   Uint32List dco_decode_list_prim_u_32_strict(dynamic raw);
 
   @protected
@@ -392,6 +395,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ProjectSequenceView> dco_decode_list_project_sequence_view(dynamic raw);
+
+  @protected
+  List<ProjectShaderView> dco_decode_list_project_shader_view(dynamic raw);
 
   @protected
   List<ProjectTimelineClipView> dco_decode_list_project_timeline_clip_view(
@@ -713,6 +719,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectSequenceView dco_decode_project_sequence_view(dynamic raw);
+
+  @protected
+  ProjectShaderListView dco_decode_project_shader_list_view(dynamic raw);
+
+  @protected
+  ProjectShaderView dco_decode_project_shader_view(dynamic raw);
 
   @protected
   ProjectTextBackgroundView dco_decode_project_text_background_view(
@@ -1298,6 +1310,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Float64List sse_decode_list_prim_f_64_strict(SseDeserializer deserializer);
 
   @protected
+  Int32List sse_decode_list_prim_i_32_strict(SseDeserializer deserializer);
+
+  @protected
   Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer);
 
   @protected
@@ -1348,6 +1363,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ProjectSequenceView> sse_decode_list_project_sequence_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ProjectShaderView> sse_decode_list_project_shader_view(
     SseDeserializer deserializer,
   );
 
@@ -1771,6 +1791,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectSequenceView sse_decode_project_sequence_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectShaderListView sse_decode_project_shader_list_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectShaderView sse_decode_project_shader_view(
     SseDeserializer deserializer,
   );
 
@@ -2499,6 +2529,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_prim_i_32_strict(
+    Int32List self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_32_strict(
     Uint32List self,
     SseSerializer serializer,
@@ -2564,6 +2600,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_project_sequence_view(
     List<ProjectSequenceView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_project_shader_view(
+    List<ProjectShaderView> self,
     SseSerializer serializer,
   );
 
@@ -3077,6 +3119,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_sequence_view(
     ProjectSequenceView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_shader_list_view(
+    ProjectShaderListView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_shader_view(
+    ProjectShaderView self,
     SseSerializer serializer,
   );
 

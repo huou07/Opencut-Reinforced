@@ -1289,6 +1289,32 @@ impl ProjectHostHandle {
         Ok(timeline_marker_page_view(&result, page))
     }
 
+    /// Every shader the project holds, for the editor's picker and its source field.
+    pub fn project_shaders(&self) -> Result<ProjectShaderListView, ProjectBridgeError> {
+        let described = self.host.describe().map_err(host_error)?;
+        let result = self.query(QueryEnvelope::project_shaders(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+        ))?;
+        let items = result
+            .project_shaders
+            .as_ref()
+            .ok_or_else(unexpected_response_error)?;
+        Ok(ProjectShaderListView {
+            project_id: result.summary.project_id.to_string(),
+            project_instance_id: result.summary.project_instance_id.to_string(),
+            project_revision: result.summary.project_revision.value(),
+            items: items
+                .iter()
+                .map(|shader| ProjectShaderView {
+                    id: shader.id.to_string(),
+                    name: shader.name.clone(),
+                    source: shader.source.clone(),
+                })
+                .collect(),
+        })
+    }
+
     /// Every sequence the project holds, for a picker to choose from.
     ///
     /// The list the sequencer UI needs and the one query that answers it: a person
@@ -3241,6 +3267,23 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
             .as_ref()
             .map_or(or_core::LutReference::FULL, |lut| lut.amount_basis_points),
         update_lut: false,
+        shader_name: settings
+            .shader
+            .as_ref()
+            .map(|shader| shader.name.clone())
+            .unwrap_or_default(),
+        shader_amount_basis_points: settings
+            .shader
+            .as_ref()
+            .map_or(or_core::ShaderReference::FULL, |shader| {
+                shader.amount_basis_points
+            }),
+        shader_parameters_milli: settings
+            .shader
+            .as_ref()
+            .map(|shader| shader.parameters.clone())
+            .unwrap_or_default(),
+        update_shader: false,
         curve_master: format_curve(settings.curves.as_ref().map(|curves| &curves.master)),
         curve_red: format_curve(settings.curves.as_ref().map(|curves| &curves.red)),
         curve_green: format_curve(settings.curves.as_ref().map(|curves| &curves.green)),

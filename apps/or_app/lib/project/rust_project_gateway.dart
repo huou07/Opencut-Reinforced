@@ -668,6 +668,10 @@ class RustProjectGateway implements ProjectGateway {
         lutName: settings.lutName,
         lutAmountBasisPoints: settings.lutAmountBasisPoints,
         updateLut: settings.updateLut,
+        shaderName: settings.shaderName,
+        shaderAmountBasisPoints: settings.shaderAmountBasisPoints,
+        shaderParametersMilli: Int32List.fromList(settings.shaderParametersMilli),
+        updateShader: settings.updateShader,
         adjustment: settings.adjustment,
         updateAdjustment: settings.updateAdjustment,
         brightnessAmountMilli: settings.brightnessAmountMilli,
@@ -816,6 +820,10 @@ class RustProjectGateway implements ProjectGateway {
         lutName: settings.lutName,
         lutAmountBasisPoints: settings.lutAmountBasisPoints,
         updateLut: settings.updateLut,
+        shaderName: settings.shaderName,
+        shaderAmountBasisPoints: settings.shaderAmountBasisPoints,
+        shaderParametersMilli: Int32List.fromList(settings.shaderParametersMilli),
+        updateShader: settings.updateShader,
         adjustment: settings.adjustment,
         updateAdjustment: settings.updateAdjustment,
         brightnessAmountMilli: settings.brightnessAmountMilli,
@@ -1730,6 +1738,7 @@ class RustProjectGateway implements ProjectGateway {
     );
   }
 
+  @override
   @override
   Future<ProjectActionResult> insertTimelineCompoundClip(
     ProjectSessionHandle session,
@@ -3036,6 +3045,46 @@ class _RustProjectSession
   Future<List<String>> listLuts() async {
     final listing = await host.listLuts();
     return listing.map((lut) => lut.name).toList(growable: false);
+  }
+
+  @override
+  Future<ProjectActionResult> addShader(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String name,
+    required String source,
+  }) async => RustProjectGateway._action(await host.addShader(name: name, source: source));
+
+  @override
+  Future<ProjectActionResult> updateShader(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String shaderId,
+    required String name,
+    required String source,
+  }) async => RustProjectGateway._action(
+    await host.updateShader(shaderId: shaderId, name: name, source: source),
+  );
+
+  @override
+  Future<ProjectActionResult> removeShader(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String shaderId,
+  }) async => RustProjectGateway._action(await host.removeShader(shaderId: shaderId));
+
+  @override
+  Future<List<ProjectShaderSummary>> listShaders() async {
+    final listing = await host.projectShaders();
+    return listing.items
+        .map(
+          (shader) => ProjectShaderSummary(
+            id: shader.id,
+            name: shader.name,
+            source: shader.source,
+          ),
+        )
+        .toList(growable: false);
   }
 
   @override

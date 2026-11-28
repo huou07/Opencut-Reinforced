@@ -20,6 +20,7 @@ import 'editor_timeline_dialogs.dart';
 import 'effect_browser_panel.dart';
 import 'automation_editor.dart';
 import 'inspector_audio_validation.dart';
+import 'shader_editor_dialog.dart';
 import 'transition_preview.dart';
 
 /// Human-facing unit conversion for the inspector. Canonical state stays in the
@@ -551,11 +552,13 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
           : null;
       if (luts != null) {
         final names = await luts.listLuts();
+        final shaders = await luts.listShaders();
         if (mounted) {
           setState(() {
             _lutNames
               ..clear()
               ..addAll(names);
+            _shaders = shaders;
           });
         }
       }
@@ -677,6 +680,15 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
 
   /// The tables this project's folder holds, for the chooser.
   final List<String> _lutNames = [];
+
+  /// The shader the inspector will write, empty for none, and how much of it.
+  String _shaderName = '';
+  double _shaderPercent = 100;
+  bool _updateShader = false;
+
+  /// The shaders this project holds, with their sources, for the chooser and the
+  /// editor's own reading of what a layer is drawing.
+  List<ProjectShaderSummary> _shaders = const [];
 
   @override
   void initState() {
@@ -1348,6 +1360,9 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _adjustment = settings.adjustment;
     _updateAdjustment = false;
     _lutName = settings.lutName;
+    _shaderName = settings.shaderName;
+    _shaderPercent = settings.shaderAmountBasisPoints / 100;
+    _updateShader = false;
     _lutPercent = settings.lutAmountBasisPoints / 100;
     _updateLut = false;
     _curveMaster = settings.curveMaster;
@@ -1627,6 +1642,9 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       lutName: _lutName,
       lutAmountBasisPoints: (_lutPercent * 100).round(),
       updateLut: _updateLut,
+      shaderName: _shaderName,
+      shaderAmountBasisPoints: (_shaderPercent * 100).round(),
+      updateShader: _updateShader,
       brightnessAmountMilli: brightness,
       contrastAmountMilli: contrast,
       saturationAmountMilli: saturation,
@@ -2553,6 +2571,166 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         ),
         const SizedBox(height: OrSpacing.x1),
         _curveField(field, label),
+      ],
+    );
+  }
+
+  /// Opens the shader editor for the selected shader, or for a new one.
+  ///
+  /// Creating or editing a shader RELOADS the library afterwards, because the picker
+  /// offers names the project holds: a dialog that wrote a shader the list never learned
+  /// about would leave the person looking at their own work missing from the menu.
+  Future<void> _editShader({ProjectShaderSummary? existing}) async {
+    final handle = widget.session;
+    final project = widget.project;
+    if (handle is! ProjectLutHandle || project == null) return;
+    final luts = handle as ProjectLutHandle;
+    final session = handle as ProjectSessionHandle;
+    final decision = await showDialog<ShaderEditorDecision>(
+      context: context,
+      builder: (context) => ShaderEditorDialog(
+        id: existing?.id ?? '',
+        name: existing?.name ?? '',
+        source: existing?.source ?? '',
+        canRemove: existing != null,
+      ),
+    );
+    if (decision == null || !mounted) return;
+    setState(() => _saving = true);
+    final ProjectActionResult result;
+    switch (decision) {
+      case ShaderEditorRemove(:final id):
+        result = await luts.removeShader(session, project, shaderId: id);
+      case ShaderEditorSave(:final id, :final name, :final source):
+        result = id.isEmpty
+            ? await luts.addShader(session, project, name: name, source: source)
+            : await luts.updateShader(
+                session,
+                project,
+                shaderId: id,
+                name: name,
+                source: source,
+              );
+    }
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (result.succeeded) {
+      final shaders = await luts.listShaders();
+      if (!mounted) return;
+      setState(() {
+        _shaders = shaders;
+        _shaderError = null;
+        // A removed or renamed shader can no longer be the one this layer names.
+        if (!_shaders.any((shader) => shader.name == _shaderName)) {
+          _shaderName = '';
+          _updateShader = true;
+        }
+      });
+    } else {
+      setState(() => _shaderError = result.message);
+    }
+  }
+
+  /// The last shader edit's refusal, shown beside the picker.
+  String? _shaderError;
+
+  /// The shader the layer draws, and how much of it to mix in.
+  ///
+  /// A name the project does not hold cannot be shown, because a reference is
+  /// resolved by name when the frame is built: the list IS the project's library, so
+  /// the row can only offer what would actually draw.
+  Widget _shaderRow() {
+    final known = _shaders.any((shader) => shader.name == _shaderName);
+    final selected = _shaderName.isEmpty
+        ? ''
+        : (known ? _shaderName : null);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        DropdownButton<String>(
+          key: const ValueKey('inspector-visual-shader'),
+          value: selected,
+          hint: Text(_shaderName.isEmpty ? 'No shader' : '$_shaderName (missing)'),
+          isExpanded: true,
+          items: [
+            const DropdownMenuItem<String>(value: '', child: Text('No shader')),
+            for (final shader in _shaders)
+              DropdownMenuItem<String>(value: shader.name, child: Text(shader.name)),
+          ],
+          onChanged: widget.busy || _saving || _loading || widget.trackLocked
+              ? null
+              : (value) {
+                  setState(() {
+                    _shaderName = value ?? '';
+                    _updateShader = true;
+                  });
+                },
+        ),
+        const SizedBox(height: OrSpacing.x1),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                key: const ValueKey('inspector-visual-shader-edit'),
+                onPressed:
+                    widget.busy || _saving || _loading || widget.trackLocked
+                    ? null
+                    : () => unawaited(
+                        _editShader(
+                          existing: _shaders
+                              .where((shader) => shader.name == _shaderName)
+                              .firstOrNull,
+                        ),
+                      ),
+                child: Text(_shaderName.isEmpty ? 'Write a shader' : 'Edit shader'),
+              ),
+            ),
+          ],
+        ),
+        if (_shaderError != null) ...[
+          const SizedBox(height: OrSpacing.x1),
+          Text(
+            _shaderError!,
+            key: const ValueKey('inspector-visual-shader-error'),
+            style: TextStyle(color: OrColors.danger, fontSize: OrType.tinySize),
+          ),
+        ],
+        if (_shaderName.isNotEmpty) ...[
+          const SizedBox(height: OrSpacing.x1),
+          Row(
+            children: [
+              Expanded(
+                child: Slider(
+                  key: const ValueKey('inspector-visual-shader-strength'),
+                  value: _shaderPercent,
+                  max: 100,
+                  divisions: 20,
+                  label: '${_shaderPercent.round()}%',
+                  onChanged:
+                      widget.busy || _saving || _loading || widget.trackLocked
+                      ? null
+                      : (value) {
+                          setState(() {
+                            _shaderPercent = value;
+                            _updateShader = true;
+                          });
+                        },
+                ),
+              ),
+              SizedBox(
+                width: 48,
+                child: Text(
+                  '${_shaderPercent.round()}%',
+                  textAlign: TextAlign.end,
+                  style: TextStyle(
+                    color: OrColors.textMuted,
+                    fontSize: OrType.tinySize,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
       ],
     );
   }
@@ -4732,6 +4910,27 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   ),
                   const SizedBox(height: OrSpacing.x1),
                   _lutRow(),
+                  const SizedBox(height: OrSpacing.x3),
+                  Text(
+                    'SHADER',
+                    style: TextStyle(
+                      color: OrColors.textMuted,
+                      fontSize: OrType.tinySize,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  Text(
+                    'WGSL a person wrote, held by this project and drawn over this '
+                    'layer. Strength 100% is the shader itself; it runs after the '
+                    'table.',
+                    style: TextStyle(
+                      color: OrColors.textMuted,
+                      fontSize: OrType.tinySize,
+                    ),
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  _shaderRow(),
                   const SizedBox(height: OrSpacing.x1),
                   Row(
                     children: [

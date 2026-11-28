@@ -319,6 +319,32 @@ class AssetEntry {
 abstract interface class ProjectLutHandle {
   /// Every `.cube` the project's folder holds, sorted by name.
   Future<List<String>> listLuts();
+
+  /// Every shader this project holds, with its source, for the inspector's picker.
+  ///
+  /// A shader is chosen by NAME in the clip's settings, so the list is what a person
+  /// picks from and the source is what they read beside it.
+  Future<List<ProjectShaderSummary>> listShaders();
+
+  /// Adds a shader to the project's library.
+  Future<ProjectActionResult> addShader(ProjectSessionHandle session, ProjectReadModel current,
+      {required String name, required String source});
+
+  /// Replaces a held shader's name and source.
+  Future<ProjectActionResult> updateShader(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String shaderId,
+    required String name,
+    required String source,
+  });
+
+  /// Removes a shader from the project's library.
+  Future<ProjectActionResult> removeShader(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String shaderId,
+  });
 }
 
 /// The terms a saved look came under, as a person states them.
@@ -1889,6 +1915,19 @@ class ProjectTimelineTracks {
 }
 
 /// One sequence the project holds, as a picker needs it.
+/// One shader a project holds.
+class ProjectShaderSummary {
+  const ProjectShaderSummary({
+    required this.id,
+    required this.name,
+    required this.source,
+  });
+
+  final String id;
+  final String name;
+  final String source;
+}
+
 class ProjectSequenceSummary {
   const ProjectSequenceSummary({
     required this.id,
@@ -2079,6 +2118,10 @@ class ProjectTimelineVisualSettings {
     this.lutName = '',
     this.lutAmountBasisPoints = 10000,
     this.updateLut = false,
+    this.shaderName = '',
+    this.shaderAmountBasisPoints = 10000,
+    this.shaderParametersMilli = const [],
+    this.updateShader = false,
     this.adjustment = false,
     this.updateAdjustment = false,
     this.audio,
@@ -2106,6 +2149,9 @@ class ProjectTimelineVisualSettings {
     // Reset also drops a lookup table: it is the clip's grade, and a Reset that
     // leaves a table applied is the same defect as a Reset that leaves a curve.
     updateLut: true,
+    // And a shader, for the same reason: a Reset that leaves a look on the layer
+    // has not reset it.
+    updateShader: true,
     // The same for the three wheels: all nine numbers are zero above, and
     // `updateWheels` is what makes the engine write them.
     updateWheels: true,
@@ -2222,6 +2268,17 @@ class ProjectTimelineVisualSettings {
   /// The lookup table this clip names, empty for none, and how much of it.
   final String lutName;
   final int lutAmountBasisPoints;
+
+  /// The shader this clip names, empty for none, and how much of it to mix in.
+  final String shaderName;
+  final int shaderAmountBasisPoints;
+
+  /// The values the shader reads, in thousandths, so the file and the device agree
+  /// on the number a person typed.
+  final List<int> shaderParametersMilli;
+
+  /// Whether an update writes the shader reference at all.
+  final bool updateShader;
 
   /// Whether this update writes the table reference, so a caller editing a crop
   /// does not clear a grade it never mentioned.
@@ -2412,6 +2469,10 @@ class ProjectTimelineVisualSettings {
     String? lutName,
     int? lutAmountBasisPoints,
     bool? updateLut,
+    String? shaderName,
+    int? shaderAmountBasisPoints,
+    List<int>? shaderParametersMilli,
+    bool? updateShader,
     int? brightnessAmountMilli,
     int? contrastAmountMilli,
     int? saturationAmountMilli,
@@ -2512,6 +2573,11 @@ class ProjectTimelineVisualSettings {
     lutName: lutName ?? this.lutName,
     lutAmountBasisPoints: lutAmountBasisPoints ?? this.lutAmountBasisPoints,
     updateLut: updateLut ?? this.updateLut,
+    shaderName: shaderName ?? this.shaderName,
+    shaderAmountBasisPoints:
+        shaderAmountBasisPoints ?? this.shaderAmountBasisPoints,
+    shaderParametersMilli: shaderParametersMilli ?? this.shaderParametersMilli,
+    updateShader: updateShader ?? this.updateShader,
     brightnessAmountMilli: brightnessAmountMilli ?? this.brightnessAmountMilli,
     contrastAmountMilli: contrastAmountMilli ?? this.contrastAmountMilli,
     saturationAmountMilli: saturationAmountMilli ?? this.saturationAmountMilli,

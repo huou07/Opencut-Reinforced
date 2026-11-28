@@ -50,6 +50,15 @@ Future<ExportCapabilityView> exportCapabilities() =>
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ProjectHostHandle>>
 abstract class ProjectHostHandle implements RustOpaqueInterface {
+  /// Adds a shader to the project's library.
+  ///
+  /// Its own verb rather than a field on a clip's settings: a shader is the project's,
+  /// not a clip's, and the same source can be named by many layers.
+  Future<ProjectActionResult> addShader({
+    required String name,
+    required String source,
+  });
+
   /// Appends a named bus, or replaces one of the same id.
   ///
   /// The whole set is written, so this READ-modify-writes the buses the project
@@ -494,6 +503,9 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   /// cannot place a compound clip they cannot name.
   Future<ProjectSequenceListView> projectSequences();
 
+  /// Every shader the project holds, for the editor's picker and its source field.
+  Future<ProjectShaderListView> projectShaders();
+
   Future<MediaArtifactBytesView?> readMediaArtifact({
     required MediaArtifactKindView kind,
     required String cacheKey,
@@ -567,6 +579,9 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required BigInt expectedRevision,
     required String mediaId,
   });
+
+  /// Removes a shader from the project's library.
+  Future<ProjectActionResult> removeShader({required String shaderId});
 
   Future<ProjectActionResult> removeTimelineTrack({
     required String projectId,
@@ -839,6 +854,13 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String projectId,
     required String projectInstanceId,
     required BigInt expectedRevision,
+  });
+
+  /// Replaces a held shader's name and source.
+  Future<ProjectActionResult> updateShader({
+    required String shaderId,
+    required String name,
+    required String source,
   });
 
   /// Changes the room on a group both voices already feed.

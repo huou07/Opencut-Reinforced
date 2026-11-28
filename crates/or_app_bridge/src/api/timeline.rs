@@ -1685,3 +1685,70 @@ mod bus_room_tests {
         assert_eq!(error.0, "INVALID_BUS_ID");
     }
 }
+
+impl ProjectHostHandle {
+    /// Adds a shader to the project's library.
+    ///
+    /// Its own verb rather than a field on a clip's settings: a shader is the project's,
+    /// not a clip's, and the same source can be named by many layers.
+    pub fn add_shader(&self, name: String, source: String) -> ProjectActionResult {
+        let described = match self.host.describe() {
+            Ok(described) => described,
+            Err(error) => return action_error(host_error(error)),
+        };
+        let envelope = CommandEnvelope::add_shader(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+            described.summary.project_revision,
+            or_core::ShaderId::generate(),
+            name,
+            source,
+        );
+        self.dispatch_command(envelope)
+    }
+
+    /// Replaces a held shader's name and source.
+    pub fn update_shader(
+        &self,
+        shader_id: String,
+        name: String,
+        source: String,
+    ) -> ProjectActionResult {
+        let shader_id = match or_core::ShaderId::from_str(&shader_id) {
+            Ok(shader_id) => shader_id,
+            Err(error) => return invalid_timeline_id("INVALID_SHADER_ID", error.to_string()),
+        };
+        let described = match self.host.describe() {
+            Ok(described) => described,
+            Err(error) => return action_error(host_error(error)),
+        };
+        let envelope = CommandEnvelope::update_shader(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+            described.summary.project_revision,
+            shader_id,
+            name,
+            source,
+        );
+        self.dispatch_command(envelope)
+    }
+
+    /// Removes a shader from the project's library.
+    pub fn remove_shader(&self, shader_id: String) -> ProjectActionResult {
+        let shader_id = match or_core::ShaderId::from_str(&shader_id) {
+            Ok(shader_id) => shader_id,
+            Err(error) => return invalid_timeline_id("INVALID_SHADER_ID", error.to_string()),
+        };
+        let described = match self.host.describe() {
+            Ok(described) => described,
+            Err(error) => return action_error(host_error(error)),
+        };
+        let envelope = CommandEnvelope::remove_shader(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+            described.summary.project_revision,
+            shader_id,
+        );
+        self.dispatch_command(envelope)
+    }
+}

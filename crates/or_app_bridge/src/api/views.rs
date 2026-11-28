@@ -845,6 +845,26 @@ pub struct ProjectSequenceView {
     pub sequence_canvas: Option<SequenceCanvasView>,
 }
 
+/// One shader a project holds, as a picker needs it: an id, a name and the source.
+///
+/// The SOURCE travels because the editor is where a person reads and edits it, and a
+/// second round trip per shader would be a query for a document bounded at
+/// `MAX_HELD_SHADERS` entries.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectShaderView {
+    pub id: String,
+    pub name: String,
+    pub source: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectShaderListView {
+    pub project_id: String,
+    pub project_instance_id: String,
+    pub project_revision: u64,
+    pub items: Vec<ProjectShaderView>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectSequenceListView {
     pub project_id: String,
@@ -965,6 +985,15 @@ pub struct ProjectTimelineVisualSettingsView {
     /// folder does not hold is refused rather than stored, so a reference is
     /// never a grade that silently renders ungraded.
     pub update_lut: bool,
+    /// The shader this clip names, empty for none, how much of it to mix in, and the
+    /// values it reads in thousandths.
+    pub shader_name: String,
+    pub shader_amount_basis_points: u16,
+    pub shader_parameters_milli: Vec<i32>,
+    /// Whether an update writes the shader reference at all. A name the project does
+    /// not hold is refused rather than stored, so the panel can never show a shader
+    /// that silently draws nothing.
+    pub update_shader: bool,
     pub brightness_amount_milli: i16,
     pub contrast_amount_milli: u16,
     pub saturation_amount_milli: u16,
