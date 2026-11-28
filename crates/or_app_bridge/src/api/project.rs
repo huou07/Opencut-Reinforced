@@ -1289,6 +1289,41 @@ impl ProjectHostHandle {
         Ok(timeline_marker_page_view(&result, page))
     }
 
+    /// Every sequence the project holds, for a picker to choose from.
+    ///
+    /// The list the sequencer UI needs and the one query that answers it: a person
+    /// cannot place a compound clip they cannot name.
+    pub fn project_sequences(&self) -> Result<ProjectSequenceListView, ProjectBridgeError> {
+        let described = self.host.describe().map_err(host_error)?;
+        let result = self.query(QueryEnvelope::project_sequences(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+        ))?;
+        let items = result
+            .project_sequences
+            .as_ref()
+            .ok_or_else(unexpected_response_error)?;
+        Ok(ProjectSequenceListView {
+            project_id: result.summary.project_id.to_string(),
+            project_instance_id: result.summary.project_instance_id.to_string(),
+            project_revision: result.summary.project_revision.value(),
+            items: items
+                .iter()
+                .map(|sequence| ProjectSequenceView {
+                    id: sequence.id.to_string(),
+                    name: sequence.name.clone(),
+                    tracks: sequence.tracks as u64,
+                    clips: sequence.clips as u64,
+                    sequence_frame_rate: sequence.sequence_frame_rate.map(rational_rate_view),
+                    sequence_canvas: sequence.sequence_canvas.map(|canvas| SequenceCanvasView {
+                        width: canvas.width(),
+                        height: canvas.height(),
+                    }),
+                })
+                .collect(),
+        })
+    }
+
     pub fn timeline_sequence_settings(
         &self,
     ) -> Result<ProjectTimelineSequenceSettingsView, ProjectBridgeError> {

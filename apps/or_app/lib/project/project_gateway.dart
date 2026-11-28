@@ -1447,7 +1447,15 @@ class ProjectMediaPage {
 
 enum ProjectTimelineTrackKind { video, audio, text, caption }
 
-enum ProjectTimelineClipContentKind { media, text, caption }
+enum ProjectTimelineClipContentKind {
+  media,
+  text,
+  caption,
+
+  /// A clip that draws a sequence the project holds, named by
+  /// [ProjectTimelineClip.sequenceId].
+  compound,
+}
 
 enum ProjectFontIdentity { bundledInter, beVietnamPro }
 
@@ -1880,6 +1888,39 @@ class ProjectTimelineTracks {
   final List<ProjectAudioBus> buses;
 }
 
+/// One sequence the project holds, as a picker needs it.
+class ProjectSequenceSummary {
+  const ProjectSequenceSummary({
+    required this.id,
+    required this.name,
+    required this.tracks,
+    required this.clips,
+    this.sequenceFrameRate,
+    this.sequenceCanvas,
+  });
+
+  final String id;
+  final String name;
+  final int tracks;
+  final int clips;
+  final ProjectRationalRate? sequenceFrameRate;
+  final ProjectSequenceCanvas? sequenceCanvas;
+}
+
+class ProjectSequenceList {
+  const ProjectSequenceList({
+    required this.projectId,
+    required this.projectInstanceId,
+    required this.projectRevision,
+    required this.items,
+  });
+
+  final String projectId;
+  final String projectInstanceId;
+  final int projectRevision;
+  final List<ProjectSequenceSummary> items;
+}
+
 class ProjectTimelineClip {
   const ProjectTimelineClip({
     required this.clipId,
@@ -1897,10 +1938,17 @@ class ProjectTimelineClip {
     this.sourceStart,
     this.animated = false,
     this.link,
+    this.sequenceId,
   });
 
   final String clipId;
   final ProjectTimelineClipContentKind contentKind;
+
+  /// The sequence a [ProjectTimelineClipContentKind.compound] clip draws.
+  ///
+  /// Absent for every other kind: a media clip names its media, a text clip
+  /// carries its text, and only a compound clip names a timeline.
+  final String? sequenceId;
   final ProjectRationalRate playbackRate;
 
   /// Whether the clip walks its source backwards.
@@ -4403,6 +4451,25 @@ abstract interface class ProjectGateway {
     required ProjectRationalTime timelineStart,
     required ProjectRationalTime timelineDuration,
     required ProjectTimelineTextContent content,
+  });
+  /// Every sequence the project holds, for a picker to choose from.
+  ///
+  /// A summary per sequence, not the sequences: a list carrying every inner
+  /// timeline would make opening the picker cost as much as opening them all.
+  Future<ProjectSequenceList> listProjectSequences(ProjectSessionHandle session);
+
+  /// Places a compound clip: a clip whose picture is a held sequence.
+  ///
+  /// Its own method rather than a content argument on the text one, because a
+  /// compound clip has no text, no font and no formatting, and a shared entry point
+  /// would accept arguments it must ignore.
+  Future<ProjectActionResult> insertTimelineCompoundClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String sequenceId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
   });
   Future<ProjectActionResult> updateTimelineTextClip(
     ProjectSessionHandle session,

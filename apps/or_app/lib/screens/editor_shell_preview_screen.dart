@@ -115,6 +115,8 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onAddMediaToTimeline,
     this.onEnsureTrack,
     this.onInsertTimelineTextClip,
+    this.onInsertTimelineCompoundClip,
+    this.onListProjectSequences,
     this.onUpdateTimelineTextClip,
     this.onMoveTimelineClip,
     this.onMoveTimelineClips,
@@ -301,6 +303,16 @@ class EditorShellPreviewScreen extends StatefulWidget {
     ProjectTimelineTextContent,
   )?
   onInsertTimelineTextClip;
+  final Future<void> Function(
+    ProjectReadModel,
+    ProjectTimelineTrack,
+    ProjectRationalTime,
+    ProjectRationalTime,
+    String sequenceId,
+  )?
+  onInsertTimelineCompoundClip;
+  final Future<List<ProjectSequenceSummary>?> Function()?
+  onListProjectSequences;
   final Future<void> Function(
     ProjectReadModel,
     ProjectTimelineTrack,
@@ -1426,7 +1438,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     return switch (clip.contentKind) {
       ProjectTimelineClipContentKind.text ||
       ProjectTimelineClipContentKind.caption => clip,
-      ProjectTimelineClipContentKind.media => null,
+      // A compound clip draws a sequence, so it has no text to edit here and no
+      // media to relink: the same answer media gets, for a different reason.
+      ProjectTimelineClipContentKind.media ||
+      ProjectTimelineClipContentKind.compound => null,
     };
   }
 
@@ -1967,6 +1982,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onAddCaption: () => _showAddTimelineTextClip(
               ProjectTimelineClipContentKind.caption,
             ),
+            onInsertSequenceClip: widget.onInsertTimelineCompoundClip != null &&
+                    widget.onListProjectSequences != null
+                ? _showAddTimelineSequenceClip
+                : null,
             onRequestMarker: widget.isProjectWorkspace
                 ? _showAddTimelineMarker
                 : null,
@@ -2279,6 +2298,72 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       project: project,
       onAdd: onAdd,
     );
+  }
+
+  /// Places a compound clip, after asking which sequence it should draw.
+  ///
+  /// The picker is a list, not a text field: a person placing a sequence clip knows
+  /// which sequence they mean by its NAME, and an id typed from memory is how a clip
+  /// comes to name a sequence the project does not hold.
+  Future<void> _showAddTimelineSequenceClip() async {
+    final project = widget.project;
+    final onInsert = widget.onInsertTimelineCompoundClip;
+    final listSequences = widget.onListProjectSequences;
+    if (!widget.isProjectWorkspace ||
+        project == null ||
+        onInsert == null ||
+        listSequences == null ||
+        widget.busy) {
+      return;
+    }
+    final sequences = await listSequences();
+    if (!mounted) return;
+    if (sequences == null || sequences.isEmpty) {
+      _showTimelineEditError(
+        'This project has no sequences yet. Create one before placing a sequence clip.',
+      );
+      return;
+    }
+    final track = () {
+      for (final candidate
+          in widget.timelineTracks?.items ?? const <ProjectTimelineTrack>[]) {
+        if (candidate.kind == ProjectTimelineTrackKind.video &&
+            !candidate.state.locked) {
+          return candidate;
+        }
+      }
+      return null;
+    }();
+    if (track == null) {
+      _showTimelineEditError('Add an unlocked video track first.');
+      return;
+    }
+    final start =
+        _previewState.value?.position ?? ProjectRationalTime(BigInt.zero, 1);
+    final chosen = await showDialog<ProjectSequenceSummary>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('Place a sequence clip'),
+        children: [
+          for (final sequence in sequences)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(dialogContext).pop(sequence),
+              child: Text(
+                '${sequence.name} · ${sequence.clips} clip(s)',
+              ),
+            ),
+        ],
+      ),
+    );
+    if (chosen != null && mounted) {
+      await onInsert(
+        project,
+        track,
+        start,
+        ProjectRationalTime(BigInt.from(5), 1),
+        chosen.id,
+      );
+    }
   }
 
   Future<void> _showAddTimelineTextClip(

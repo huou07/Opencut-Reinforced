@@ -268,6 +268,23 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     String? overwriteSplitClipId,
   });
 
+  /// Places a compound clip: a clip whose picture is a held sequence.
+  ///
+  /// Its own verb rather than a `content` argument on the text one, because a
+  /// compound clip is not text: it has no text, no font and no formatting, and a
+  /// shared entry point would have to accept arguments it must ignore.
+  Future<ProjectActionResult> insertTimelineCompoundClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String trackId,
+    required String sequenceId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+  });
+
   Future<ProjectActionResult> insertTimelineTextClip({
     required String projectId,
     required String projectInstanceId,
@@ -470,6 +487,12 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   /// a person reads is the one the licence states and a correction in a later
   /// build reaches this list too.
   Future<List<String>> projectAssetCredits();
+
+  /// Every sequence the project holds, for a picker to choose from.
+  ///
+  /// The list the sequencer UI needs and the one query that answers it: a person
+  /// cannot place a compound clip they cannot name.
+  Future<ProjectSequenceListView> projectSequences();
 
   Future<MediaArtifactBytesView?> readMediaArtifact({
     required MediaArtifactKindView kind,

@@ -91,6 +91,7 @@ class EditorTimelinePanel extends StatefulWidget {
     this.onExportCaptions,
     this.onAddTitle,
     this.onAddCaption,
+    this.onInsertSequenceClip,
     this.onRequestMarker,
     required this.onTimelineEditError,
     required this.mediaItems,
@@ -332,6 +333,12 @@ class EditorTimelinePanel extends StatefulWidget {
   final VoidCallback? onExportCaptions;
   final VoidCallback? onAddTitle;
   final VoidCallback? onAddCaption;
+
+  /// Places a compound clip: a clip whose picture is a sequence the project holds.
+  ///
+  /// Absent when the screen cannot place one (no gateway, or a read-only
+  /// viewer), which is why the menu entry is conditional rather than disabled.
+  final VoidCallback? onInsertSequenceClip;
 
   /// Opens the labelled marker dialog; the panel does not invent marker names.
   final VoidCallback? onRequestMarker;
@@ -1530,6 +1537,8 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                       widget.onAddTitle?.call();
                     case 'caption-clip':
                       widget.onAddCaption?.call();
+                    case 'sequence-clip':
+                      widget.onInsertSequenceClip?.call();
                     case 'marker':
                       widget.onRequestMarker?.call();
                     case 'import-captions':
@@ -1561,6 +1570,11 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                     value: 'caption-clip',
                     child: Text('Add caption'),
                   ),
+                  if (widget.onInsertSequenceClip != null)
+                    const PopupMenuItem(
+                      value: 'sequence-clip',
+                      child: Text('Add sequence clip…'),
+                    ),
                   const PopupMenuItem(
                     value: 'marker',
                     child: Text('Add marker at playhead'),
@@ -2302,6 +2316,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
         ProjectTimelineClipContentKind.caption => 'Caption clip',
         ProjectTimelineClipContentKind.media =>
           clip.mediaName ?? _loadedMediaName(clip) ?? 'Clip',
+        ProjectTimelineClipContentKind.compound => 'Sequence clip',
       };
     }
     final start = clockLabel(rationalSeconds(clip.timelineStart));
@@ -4159,6 +4174,10 @@ class _TimelineTrackLane extends StatelessWidget {
             (media == null ? 'Clip' : mediaDisplayName(media.sourceUri)),
       ProjectTimelineClipContentKind.text => 'Text: $textLabel',
       ProjectTimelineClipContentKind.caption => 'Caption: $textLabel',
+      // The clip does not carry the sequence's NAME, only its id, and printing an
+      // identifier on a clip the person is looking at would be worse than printing
+      // the kind. The name is one query away when a sequencer UI needs it.
+      ProjectTimelineClipContentKind.compound => 'Sequence',
     };
     final durationLabel = clip.timelineDuration.canonical;
     final visualTrack = track.kind != ProjectTimelineTrackKind.audio;
@@ -4264,6 +4283,8 @@ class _TimelineTrackLane extends StatelessWidget {
         '${clip.mediaName ?? 'Media'}\nSource range: ${clip.sourceStart?.canonical ?? ''} + ${clip.timelineDuration.canonical}',
       ProjectTimelineClipContentKind.text => 'Title: ${clip.text ?? ''}',
       ProjectTimelineClipContentKind.caption => 'Caption: ${clip.text ?? ''}',
+      ProjectTimelineClipContentKind.compound =>
+        'Sequence\nDuration: ${clip.timelineDuration.canonical}',
     };
     return Positioned(
       left: left,

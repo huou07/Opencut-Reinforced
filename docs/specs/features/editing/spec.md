@@ -77,6 +77,15 @@ one validated command path with exact, comparable values.
   belongs where it can name the clip rather than at save time. Two verbs rather than
   one whole-set write, because a sequence carries a timeline and a timeline is edited
   clip by clip through the commands the root timeline already uses.
+- **R16c** A compound clip MUST be PLACEABLE from the app, and MUST survive a copy
+  and a paste as the same kind of clip. A person placing one chooses a sequence by
+  NAME from a list of the sequences the project holds — `project.sequences` reaches
+  the app as a summary per sequence (id, name, track and clip counts, frame rate,
+  canvas), never the inner timelines, because a picker that cost as much as opening
+  every sequence would be a picker nobody opens. The clipboard for a compound clip
+  carries the sequence it names and nothing else; a compound clip whose sequence is
+  absent is not copied at all, because recreating it would mean inventing a
+  reference.
 - **R16b** A compound clip MUST be DRAWN: the picture it contributes is the
   sequence's own frame, byte for byte, rendered by the same renderer at the
   sequence's own canvas. A nested programme is resolved while the programme is built
@@ -181,6 +190,10 @@ requirement is satisfied by a per-platform implementation.
   refused; creating and removing are each one undo step; a sequence a compound clip
   draws cannot be removed; a compound clip naming a sequence the project lacks, or
   sitting on an audio track, is refused.
+- **AC10c** A sequence clip copies the sequence it draws rather than its (empty)
+  text, and a sequence clip with no sequence is not copied; a sequence clip pastes
+  as a sequence clip on a video track. `ProjectHost::insert_timeline_compound_clip`
+  places one and `ProjectHost::project_sequences` feeds the picker.
 - **AC10b** A compound clip's frame is the sequence's own frame byte for byte,
   proven with a nested programme holding a text clip: the outer frame and the
   sequence rendered on its own compare equal, and the lane fails with "not a blank
@@ -210,6 +223,7 @@ requirement is satisfied by a per-platform implementation.
 | R9, R10, R11 | `apps/or_app/test/shortcut_sheet_test.dart`, `apps/or_app/test/widget_test.dart`, `scripts/ui_scenarios/compact-editor-journey.json` | widget + journey |
 | R12 | `crates/or_core/src/application/tests/queries.rs` (bounded page); `crates/or_app_bridge/src/api/project.rs::media_display_name_tests` (a file URI, a percent-escaped name, a raw path on either separator, a source with no name) and the clip page view test asserting `media_name`; `apps/or_app/test/widget_test.dart` "a clip whose media sits on an unloaded library page still names its file" | unit + widget |
 | R16a, AC10a | `crates/or_core/src/application/tests/sequences.rs` (six lanes: name/rate/canvas, a name it cannot show, one undo step each, a sequence a clip draws, a missing sequence, an audio track); `crates/or_cli/tests/semantic_cli.rs::timeline_sequences_are_created_listed_and_removed`; `apps/or_app/test/project_error_message_test.dart` (the three refusals read as sentences) | unit + CLI + widget |
+| R16c, AC10c | `apps/or_app/test/sequence_clip_paste_test.dart` (both lanes proven red by disabling the compound clipboard arm) | widget |
 | R16b, AC10b | `crates/or_app_bridge/src/preview.rs::a_compound_clip_draws_the_sequence_it_names` (byte identity, proven red by disabling the nested branch); `crates/or_cli/tests/semantic_cli.rs::a_compound_clip_can_be_placed_and_is_refused_when_it_names_nothing` | unit + CLI |
 | R16, AC10 | `crates/or_core/src/project_document.rs::a_compound_clip_keeps_its_sequence_across_a_save_and_a_load` (a compound clip resolves to the same inner clip id after a round trip, and an empty registry writes no key), `::a_compound_clip_naming_a_missing_sequence_is_refused`, `::a_sequence_that_contains_itself_cannot_be_written` (the encoder refuses it, and a hand-patched file is refused by the reader through the same walk) | unit |
 

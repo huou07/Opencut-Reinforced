@@ -246,6 +246,10 @@ Future<TimelineTextClipEdit?> showTimelineTextClipDialog({
     ProjectTimelineClipContentKind.caption =>
       text.isEmpty ? 'Add Manual Caption' : 'Edit Manual Caption',
     ProjectTimelineClipContentKind.media => '',
+    // This dialog edits TEXT; reaching it for a compound clip would be a
+    // caller's mistake, and an empty title is the honest answer rather than a
+    // sentence about sequences in a box meant for words.
+    ProjectTimelineClipContentKind.compound => '',
   };
   try {
     return await showDialog<TimelineTextClipEdit>(

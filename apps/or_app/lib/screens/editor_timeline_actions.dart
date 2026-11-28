@@ -207,6 +207,10 @@ Future<void> showTimelineClipActions({
           'Title: ${clip.text ?? ''}\nTimeline start: ${clip.timelineStart.canonical}\nDuration: ${clip.timelineDuration.canonical}',
         ProjectTimelineClipContentKind.caption =>
           'Caption: ${clip.text ?? ''}\nTimeline start: ${clip.timelineStart.canonical}\nDuration: ${clip.timelineDuration.canonical}',
+        // A compound clip has no source of its own: its picture is the sequence
+        // it names, so the range it shows is its own place on the timeline.
+        ProjectTimelineClipContentKind.compound =>
+          'Sequence\nTimeline start: ${clip.timelineStart.canonical}\nDuration: ${clip.timelineDuration.canonical}',
       }),
       actions: [
         SizedBox(

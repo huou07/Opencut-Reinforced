@@ -696,6 +696,62 @@ impl ProjectHostHandle {
         )
     }
 
+    /// Places a compound clip: a clip whose picture is a held sequence.
+    ///
+    /// Its own verb rather than a `content` argument on the text one, because a
+    /// compound clip is not text: it has no text, no font and no formatting, and a
+    /// shared entry point would have to accept arguments it must ignore.
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_timeline_compound_clip(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        track_id: String,
+        sequence_id: String,
+        timeline_start_numerator: i64,
+        timeline_start_denominator: u32,
+        timeline_duration_numerator: i64,
+        timeline_duration_denominator: u32,
+    ) -> ProjectActionResult {
+        let track_id = match TrackId::from_str(&track_id) {
+            Ok(track_id) => track_id,
+            Err(error) => return invalid_timeline_id("INVALID_TRACK_ID", error.to_string()),
+        };
+        let sequence_id = match or_core::SequenceId::from_str(&sequence_id) {
+            Ok(sequence_id) => sequence_id,
+            Err(error) => return invalid_timeline_id("INVALID_SEQUENCE_ID", error.to_string()),
+        };
+        let timeline_start =
+            match RationalTime::new(timeline_start_numerator, timeline_start_denominator) {
+                Ok(time) => time,
+                Err(_) => return action_error(timeline_arguments_error()),
+            };
+        let timeline_duration =
+            match RationalTime::new(timeline_duration_numerator, timeline_duration_denominator) {
+                Ok(time) => time,
+                Err(_) => return action_error(timeline_arguments_error()),
+            };
+        self.timeline_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            |project_id, project_instance_id, revision| {
+                CommandEnvelope::insert_timeline_clip_content(
+                    project_id,
+                    project_instance_id,
+                    revision,
+                    ClipId::generate(),
+                    track_id,
+                    timeline_start,
+                    timeline_duration,
+                    ClipContent::Compound { sequence_id },
+                    ClipSettings::Visual(VisualSettings::default()),
+                )
+            },
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn update_timeline_text_clip(
         &self,

@@ -16,6 +16,26 @@ class _Session implements ProjectSessionHandle {}
 
 /// Records the walks the panel asked for, and answers with a fixed result.
 class _FakeTrackingGateway implements ProjectGateway {
+  @override
+  Future<ProjectActionResult> insertTimelineCompoundClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String sequenceId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+  }) async => const ProjectActionResult(succeeded: true);
+
+  @override
+  Future<ProjectSequenceList> listProjectSequences(
+    ProjectSessionHandle session,
+  ) async => ProjectSequenceList(
+    projectId: 'project',
+    projectInstanceId: 'instance',
+    projectRevision: 0,
+    items: const [],
+  );
+
   _FakeTrackingGateway({
     this.result = const ProjectClipTracking(succeeded: true),
   });

@@ -15138,6 +15138,26 @@ final Uint8List _onePixelPng = Uint8List.fromList(<int>[
 ]);
 
 class _FakeProjectGateway implements ProjectGateway {
+  @override
+  Future<ProjectActionResult> insertTimelineCompoundClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String sequenceId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+  }) async => const ProjectActionResult(succeeded: true);
+
+  @override
+  Future<ProjectSequenceList> listProjectSequences(
+    ProjectSessionHandle session,
+  ) async => ProjectSequenceList(
+    projectId: 'project',
+    projectInstanceId: 'instance',
+    projectRevision: 0,
+    items: const [],
+  );
+
   /// Every batch relink the app asked for, in order.
   final List<List<String>> relinkMissingCalls = [];
   ProjectMissingMediaRelinkResult relinkMissingResult =

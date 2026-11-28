@@ -831,7 +831,28 @@ pub struct ProjectTimelineClipView {
     pub sequence_id: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+/// One sequence the project holds, as the picker needs it.
+///
+/// A summary, not the sequence: a list carrying every inner timeline would make
+/// opening the picker cost as much as opening every sequence in the project.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectSequenceView {
+    pub id: String,
+    pub name: String,
+    pub tracks: u64,
+    pub clips: u64,
+    pub sequence_frame_rate: Option<RationalRateView>,
+    pub sequence_canvas: Option<SequenceCanvasView>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectSequenceListView {
+    pub project_id: String,
+    pub project_instance_id: String,
+    pub project_revision: u64,
+    pub items: Vec<ProjectSequenceView>,
+}
+
 pub struct ProjectTimelineClipPageView {
     pub project_id: String,
     pub project_instance_id: String,

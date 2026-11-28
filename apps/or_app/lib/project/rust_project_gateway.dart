@@ -546,7 +546,10 @@ class RustProjectGateway implements ProjectGateway {
                     ProjectTimelineClipContentKind.text,
                   rust.TimelineClipContentKindView.caption =>
                     ProjectTimelineClipContentKind.caption,
+                  rust.TimelineClipContentKindView.compound =>
+                    ProjectTimelineClipContentKind.compound,
                 },
+                sequenceId: clip.sequenceId,
                 mediaId: clip.mediaId,
                 mediaName: clip.mediaName,
                 text: clip.text,
@@ -1695,6 +1698,60 @@ class RustProjectGateway implements ProjectGateway {
     ),
   );
 
+
+  @override
+  Future<ProjectSequenceList> listProjectSequences(
+    ProjectSessionHandle session,
+  ) async {
+    final list = await _host(session).projectSequences();
+    return ProjectSequenceList(
+      projectId: list.projectId,
+      projectInstanceId: list.projectInstanceId,
+      projectRevision: list.projectRevision.toInt(),
+      items: list.items
+          .map(
+            (sequence) => ProjectSequenceSummary(
+              id: sequence.id,
+              name: sequence.name,
+              tracks: sequence.tracks.toInt(),
+              clips: sequence.clips.toInt(),
+              sequenceFrameRate: sequence.sequenceFrameRate == null
+                  ? null
+                  : _projectRationalRate(sequence.sequenceFrameRate!),
+              sequenceCanvas: sequence.sequenceCanvas == null
+                  ? null
+                  : ProjectSequenceCanvas(
+                      sequence.sequenceCanvas!.width,
+                      sequence.sequenceCanvas!.height,
+                    ),
+            ),
+          )
+          .toList(growable: false),
+    );
+  }
+
+  @override
+  Future<ProjectActionResult> insertTimelineCompoundClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String sequenceId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+  }) async => _action(
+    await _host(session).insertTimelineCompoundClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      trackId: trackId,
+      sequenceId: sequenceId,
+      timelineStartNumerator: timelineStart.numerator.toInt(),
+      timelineStartDenominator: timelineStart.denominator,
+      timelineDurationNumerator: timelineDuration.numerator.toInt(),
+      timelineDurationDenominator: timelineDuration.denominator,
+    ),
+  );
+
   @override
   Future<ProjectActionResult> updateTimelineTextClip(
     ProjectSessionHandle session,
@@ -2659,6 +2716,8 @@ class RustProjectGateway implements ProjectGateway {
       rust.TimelineClipContentKindView.text,
     ProjectTimelineClipContentKind.caption =>
       rust.TimelineClipContentKindView.caption,
+    ProjectTimelineClipContentKind.compound =>
+      rust.TimelineClipContentKindView.compound,
   };
 
   static ProjectPreviewState _preview(rust.ProjectPreviewStateView value) =>

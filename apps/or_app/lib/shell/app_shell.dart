@@ -1816,6 +1816,8 @@ class _AppShellState extends State<AppShell> {
               onAddMediaToTimeline: _insertMediaIntoTimeline,
               onEnsureTrack: _ensureTimelineTrack,
               onInsertTimelineTextClip: _insertTimelineTextClip,
+              onInsertTimelineCompoundClip: _insertTimelineCompoundClip,
+              onListProjectSequences: _listProjectSequences,
               onUpdateTimelineTextClip: _updateTimelineTextClip,
               onUpdateTimelineClipVisualSettings:
                   _updateTimelineClipVisualSettings,
@@ -6300,6 +6302,42 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
+  /// Places a compound clip: a clip whose picture is a held sequence.
+  Future<ProjectReadModel?> _insertTimelineCompoundClip(
+    ProjectReadModel expected,
+    ProjectTimelineTrack track,
+    ProjectRationalTime timelineStart,
+    ProjectRationalTime timelineDuration,
+    String sequenceId,
+  ) async {
+    return _runProjectActionAtSnapshot(
+      expected,
+      (session, current) => widget.projectGateway.insertTimelineCompoundClip(
+        session,
+        current,
+        trackId: track.trackId,
+        sequenceId: sequenceId,
+        timelineStart: timelineStart,
+        timelineDuration: timelineDuration,
+      ),
+    );
+  }
+
+  /// Every sequence the project holds, for the picker.
+  ///
+  /// Answers null when there is no live session, so the picker can say the project
+  /// has no sequences rather than opening an empty list on a failed read.
+  Future<List<ProjectSequenceSummary>?> _listProjectSequences() async {
+    final session = _activeSession;
+    if (session == null) return null;
+    try {
+      final list = await widget.projectGateway.listProjectSequences(session);
+      return list.items;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<ProjectReadModel?> _insertTimelineTextClip(
     ProjectReadModel expected,
     ProjectTimelineTrack track,
@@ -6588,6 +6626,30 @@ class _AppShellState extends State<AppShell> {
   ) async {
     final clip = _clipboardClip;
     if (clip == null) return;
+    // A compound clip pastes as a compound clip. Before this arm existed the paste
+    // fell through to the text path and recreated the clip as a TITLE carrying the
+    // literal empty string: a clipboard that silently changes a sequence into an
+    // empty caption is worse than one that refuses.
+    if (clip.contentKind == ProjectTimelineClipContentKind.compound) {
+      final sequenceId = clip.sequenceId;
+      if (sequenceId == null) return;
+      if (track.kind != ProjectTimelineTrackKind.video) {
+        _showUnavailable('Select a video track to paste a sequence clip.');
+        return;
+      }
+      await _runProjectActionAtSnapshot(
+        expected,
+        (session, current) => widget.projectGateway.insertTimelineCompoundClip(
+          session,
+          current,
+          trackId: track.trackId,
+          sequenceId: sequenceId,
+          timelineStart: position,
+          timelineDuration: clip.duration,
+        ),
+      );
+      return;
+    }
     final wantsTextTrack =
         clip.contentKind == ProjectTimelineClipContentKind.text ||
         clip.contentKind == ProjectTimelineClipContentKind.caption;
