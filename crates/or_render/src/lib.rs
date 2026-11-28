@@ -6852,7 +6852,10 @@ fn clarity_pixels(
         radius,
         false,
     )?;
-    for_each_row_band(blurred, width as usize, bands, un_premultiply_in_place);
+    // The un-premultiply is NOT a pass of its own. Every pixel of the blurred
+    // copy is read exactly once, by the local-contrast band that owns it, so the
+    // division happens there instead of over the whole frame first: one traversal
+    // fewer, and the same arithmetic on the same value.
     // Basis points: 10 000 is 1.0, so 5 000 is half strength. Dividing by 1 000 here
     // was a real defect the lanes caught: amount 5 000 became 5.0, five times the
     // local difference, which clamped every pixel to an extreme and made a one-pixel
@@ -6863,15 +6866,15 @@ fn clarity_pixels(
     // effect: at 1080p on the M5 this took clarity from 10.0 ms to 7.0 ms with
     // the two blur passes already banded. `blur_band_count(false)` would size the
     // bands by columns; rows are what the loop walks, so the row count decides.
-    let bands = blur_band_count(width as usize, height as usize, true);
+    let bands = band_override(blur_band_count(width as usize, height as usize, true));
     let rows_per_band = (height as usize).div_ceil(bands.max(1));
     let stride = width as usize * 4;
     std::thread::scope(|scope| {
         let mut handles = Vec::new();
-        let mut average = &blurred[..length];
+        let mut average = &mut blurred[..length];
         for band in pixels.chunks_mut(rows_per_band * stride) {
             let rows = band.len() / stride;
-            let (head, tail) = average.split_at(rows * stride);
+            let (head, tail) = average.split_at_mut(rows * stride);
             average = tail;
             handles.push(scope.spawn(move || clarity_band(band, head, amount)));
         }
@@ -6883,7 +6886,14 @@ fn clarity_pixels(
 }
 
 /// One band of the local-contrast pass: a luminance difference per pixel.
-fn clarity_band(pixels: &mut [u8], averages: &[u8], amount: f32) {
+fn clarity_band(pixels: &mut [u8], averages: &mut [u8], amount: f32) {
+    // Undo the premultiply the blur needed, here rather than in a pass of its own.
+    // The blur averages premultiplied colour, which is the only way a transparent
+    // neighbour does not drag an opaque one's colour towards black; the contrast
+    // below compares real luminance, so each average has to be divided back out
+    // first. `averages` is this band's own disjoint slice, so no pixel is divided
+    // twice and no pixel is skipped.
+    un_premultiply_in_place(averages);
     for (pixel, average) in pixels
         .as_chunks_mut::<4>()
         .0
@@ -8713,6 +8723,94 @@ mod tests {
         assert_eq!(input.surface().size(), size);
         assert_eq!(input.scene().clear_color(), SyntheticColor::GREEN);
         assert_eq!(input.snapshot().requested_range().start(), time(1, 24));
+    }
+
+    /// The fused un-premultiply divides the average EXACTLY ONCE per pixel.
+    ///
+    /// The contrast pass used to read a frame-wide un-premultiplied average and now
+    /// divides its own band's average first. Two things can go wrong and neither is
+    /// visible in a picture: a layout that overlapped or skipped rows would divide
+    /// twice or not at all, and a band that never divided would work from
+    /// premultiplied luminance — which is darker than the picture, so it would
+    /// sharpen the wrong edges rather than fail.
+    ///
+    /// So the lane states both halves directly. Passing the RAW premultiplied bytes
+    /// as the average must produce the same frame as computing the contrast by hand
+    /// from the DIVIDED bytes; and the real band splits must all agree.
+    #[test]
+    fn a_fused_un_premultiply_divides_the_average_exactly_once() {
+        let (width, height) = (257_u32, 61_u32);
+        let mut source = Vec::with_capacity((width * height * 4) as usize);
+        let mut state = 0x9e37_79b9_u64;
+        for _ in 0..(width * height) {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            let alpha = 96 + (state >> 33) as u8 % 160;
+            // Premultiplied, as a decoded frame is: colour never exceeds alpha.
+            source.extend_from_slice(&[
+                (state >> 41) as u8 % alpha,
+                (state >> 49) as u8 % alpha,
+                (state >> 57) as u8 % alpha,
+                alpha,
+            ]);
+        }
+        let divided = {
+            let mut averages = source.clone();
+            un_premultiply_in_place(&mut averages);
+            averages
+        };
+        // The hand-computed answer: the same contrast the band draws, from the
+        // DIVIDED average and the same rounding, written here so the band cannot
+        // agree with its own defect.
+        let amount = 0.8_f32;
+        let expected = {
+            let mut frame = source.clone();
+            for (pixel, average) in frame
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(divided.as_chunks::<4>().0)
+            {
+                let luma = |p: &[u8]| {
+                    0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])
+                };
+                let shift = amount * (luma(pixel) - luma(average));
+                for channel in &mut pixel[..3] {
+                    *channel = (f32::from(*channel) + shift).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+            frame
+        };
+        let mut actual = source.clone();
+        let mut raw_average = source.clone();
+        clarity_band(&mut actual, &mut raw_average, amount);
+        let differing = expected
+            .iter()
+            .zip(&actual)
+            .filter(|(left, right)| left != right)
+            .count();
+        assert_eq!(
+            differing, 0,
+            "clarity divided its average into {differing} bytes that a single \
+             un-premultiply does not explain"
+        );
+        // And the band splits the real pipeline uses all answer the same frame.
+        let mut serial = source.clone();
+        SHADOW_BAND_OVERRIDE.store(1, std::sync::atomic::Ordering::Relaxed);
+        clarity_pixels(&mut serial, &mut None, width, height, 3, 8_000).expect("one band");
+        for bands in [2_usize, 3, 5, 8] {
+            let mut banded = source.clone();
+            SHADOW_BAND_OVERRIDE.store(bands, std::sync::atomic::Ordering::Relaxed);
+            clarity_pixels(&mut banded, &mut None, width, height, 3, 8_000).expect("banded");
+            let differing = serial
+                .iter()
+                .zip(&banded)
+                .filter(|(left, right)| left != right)
+                .count();
+            assert_eq!(differing, 0, "{bands} bands changed {differing} bytes");
+        }
+        SHADOW_BAND_OVERRIDE.store(0, std::sync::atomic::Ordering::Relaxed);
     }
 
     #[test]
