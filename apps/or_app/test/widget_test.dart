@@ -6325,6 +6325,75 @@ void main() {
     );
   });
 
+  testWidgets('a viewer banner names the file, not the decoder that noticed', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway()
+      ..preview = ProjectPreviewState(
+        position: ProjectRationalTime(BigInt.zero, 1),
+        contentEnd: ProjectRationalTime(BigInt.from(10), 1),
+        playing: false,
+        generation: BigInt.zero,
+        frameSequence: BigInt.one,
+        width: 1280,
+        height: 720,
+        errorCode: 'MEDIA_SOURCE_MISSING',
+        errorMessage: 'FFmpeg operation failed: No such file or directory',
+      );
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/preview-missing.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Missing source');
+    await tester.pumpAndSettle();
+
+    final banner = find.byKey(const ValueKey('preview-error'));
+    expect(banner, findsOneWidget);
+    final said = tester.widget<Text>(banner).data ?? '';
+    expect(
+      said,
+      contains('Relink the source'),
+      reason: 'the banner must name the move a person can make',
+    );
+    expect(
+      said,
+      isNot(contains('FFmpeg')),
+      reason: 'the engine\'s own sentence must not reach the banner',
+    );
+    expect(
+      said,
+      isNot(contains('No such file')),
+      reason: 'the tool that noticed the problem is not the file that has one',
+    );
+  });
+
+  testWidgets('a superseded preview request raises no banner', (tester) async {
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway()
+      ..preview = ProjectPreviewState(
+        position: ProjectRationalTime(BigInt.zero, 1),
+        contentEnd: ProjectRationalTime(BigInt.from(10), 1),
+        playing: false,
+        generation: BigInt.zero,
+        frameSequence: BigInt.one,
+        width: 1280,
+        height: 720,
+        errorCode: 'PREVIEW_CANCELLED',
+        errorMessage: 'preview request was superseded',
+      );
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/preview-cancelled.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cancelled preview');
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('preview-error')),
+      findsNothing,
+      reason: 'a drag replaces its own request and that is not a failure',
+    );
+  });
+
   testWidgets(
     'an edit refreshes the viewer frame without rebuilding the viewer',
     (tester) async {

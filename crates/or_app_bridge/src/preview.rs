@@ -1520,6 +1520,11 @@ mod desktop {
                         ),
                     }
                 }
+                // A request the next one superseded is not a failure, and saying
+                // so would put "preview request was superseded" on screen every
+                // time somebody dragged the playhead. The frame simply did not
+                // land; the one that follows will.
+                Err(error) if error.code == "PREVIEW_CANCELLED" => {}
                 Err(error) => self.set_error(request.generation, &error.code, error.message),
             }
         }
@@ -1844,7 +1849,11 @@ mod desktop {
             // stops and gets graded. Keeping it in this list (rather than skipping
             // it) is what preserves the stack order a grade's scope depends on.
             let mut adjustments: Vec<(usize, &VideoClip)> = Vec::new();
-            let mut decode_error = None;
+            // The kind of failure decides which sentence the viewer can act on:
+            // a source this host cannot see needs "find the file", a decoder that
+            // refused the bytes needs "this file cannot be read". A string would
+            // force whoever printed it to match on English.
+            let mut decode_error: Option<DecodeFailure> = None;
             let has_active_video = program.video_clips.iter().any(|clip| {
                 clip.timeline_start
                     .checked_add(clip.duration)
@@ -2087,7 +2096,7 @@ mod desktop {
                         return Err(PreviewError::new("PREVIEW_CANCELLED", error.to_string()));
                     }
                     Err(error) => {
-                        decode_error.get_or_insert_with(|| error.to_string());
+                        decode_error.get_or_insert_with(|| DecodeFailure::of(&error));
                     }
                 }
             }
@@ -2101,10 +2110,10 @@ mod desktop {
                     "preview request was superseded",
                 ));
             }
-            if fail_on_decode_error && let Some(message) = &decode_error {
+            if fail_on_decode_error && let Some(failure) = &decode_error {
                 return Err(PreviewError::new(
                     "EXPORT_MEDIA_DECODE_FAILED",
-                    message.clone(),
+                    failure.detail.clone(),
                 ));
             }
 
@@ -2512,10 +2521,8 @@ mod desktop {
                 planes,
                 pending_planes,
                 pending_pixels,
-                error_code: decode_error
-                    .as_ref()
-                    .map(|_| "MEDIA_DECODE_FAILED".to_owned()),
-                error_message: decode_error,
+                error_code: decode_error.as_ref().map(|failure| failure.code.to_owned()),
+                error_message: decode_error.map(|failure| failure.message()),
             };
             or_render::trace::record_at("finish", trace_finish);
             Ok(presentation)
@@ -4131,6 +4138,65 @@ mod desktop {
                     .or_insert(measured);
                 for (destination, sample) in output.iter_mut().zip(buffer.iter()) {
                     *destination += sample;
+                }
+            }
+        }
+    }
+
+    /// Why a clip in the frame could not be decoded, in the two words that
+    /// decide what a person can do about it.
+    ///
+    /// Two kinds, not one per `DecodeError` variant: the viewer's sentence has to
+    /// name an action, and "the file is not where the project says it is" and
+    /// "the file is there and cannot be read" are the only two different actions
+    /// there are. Everything else — a missing stream, an odd time base — a person
+    /// answers the same way, by replacing the clip.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum DecodeFailureKind {
+        /// The source is not a file this host can see.
+        Missing,
+        /// The source is there and the decoder refused it.
+        Unreadable,
+    }
+
+    /// A decode failure with the code the surfaces report and the engine's own
+    /// words kept as DETAIL rather than as the message.
+    ///
+    /// The message is what a viewer shows in a banner under the picture, and the
+    /// detail is what a bug report needs. Printing the detail there instead read
+    /// as `FFmpeg operation failed: No such file or directory`, which names the
+    /// tool that noticed the problem instead of the file that has one.
+    struct DecodeFailure {
+        kind: DecodeFailureKind,
+        code: &'static str,
+        detail: String,
+    }
+
+    impl DecodeFailure {
+        fn of(error: &or_media::DecodeError) -> Self {
+            let detail = error.to_string();
+            match error {
+                or_media::DecodeError::SourceMissing => Self {
+                    kind: DecodeFailureKind::Missing,
+                    code: "MEDIA_SOURCE_MISSING",
+                    detail,
+                },
+                _ => Self {
+                    kind: DecodeFailureKind::Unreadable,
+                    code: "MEDIA_DECODE_FAILED",
+                    detail,
+                },
+            }
+        }
+
+        /// What a person sees: an action, in the size a banner holds.
+        fn message(&self) -> String {
+            match self.kind {
+                DecodeFailureKind::Missing => {
+                    "This clip's file is not where the project says it is. Relink the source to point at it again.".to_owned()
+                }
+                DecodeFailureKind::Unreadable => {
+                    "This clip's file could not be read. Replace the clip or choose the file again.".to_owned()
                 }
             }
         }
@@ -13750,6 +13816,114 @@ mod desktop {
     /// "something changed". The second half renders the same programme twice —
     /// closed and half-open — and asks what a frame looks like, because the
     /// feature is a claim about pictures and nothing else can check it.
+    /// A clip whose file is gone must say so in words a person can act on.
+    ///
+    /// It used to say `FFmpeg operation failed: No such file or directory` — the
+    /// tool that noticed the problem named instead of the file that has one — and
+    /// the viewer banner showed that string verbatim because it reads
+    /// `errorMessage` and ignores `errorCode` entirely.
+    #[cfg(test)]
+    mod missing_source_tests {
+        use super::*;
+
+        fn program_with_source(uri: &str) -> PreviewProgram {
+            let mut clip = super::blend_shortcut_tests::video_clip_for_test(BlendMode::Normal);
+            clip.source = MediaSourceRef::local_file(uri).expect("a source");
+            let document = or_core::ProjectDocument::new("missing source");
+            PreviewProgram {
+                canvas: None,
+                shutter: or_core::ShutterInterval::CLOSED,
+                key: ProgramKey {
+                    project_id: document.id(),
+                    project_instance_id: ProjectInstanceId::generate(),
+                    revision: document.revision(),
+                },
+                frame_rate: Some(RationalRate::new(30, 1).expect("rate")),
+                content_end: Some(RationalTime::new(1, 1).expect("a second")),
+                video_clips: vec![clip],
+                text_clips: Vec::new(),
+                audio_clips: Vec::new(),
+                audio_tracks: Vec::new(),
+                master: or_core::MasterBus::UNITY,
+                buses: Vec::new(),
+            }
+        }
+
+        fn resources() -> RenderResources {
+            RenderResources {
+                budgets: RuntimeBudgets::new(
+                    BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
+                    BudgetLimits::new(8, 32 * 1024 * 1024).expect("audio budget"),
+                    BudgetLimits::new(16, 256 * 1024 * 1024).expect("decode budget"),
+                ),
+                text_rasterizer: Mutex::new(TextRasterizer::new()),
+                video_sessions: Mutex::new(VecDeque::new()),
+            }
+        }
+
+        fn frame_of(program: &PreviewProgram) -> Presentation {
+            resources()
+                .render_with_background(
+                    program,
+                    RationalTime::ZERO,
+                    Some((320, 180)),
+                    None,
+                    false,
+                    RenderOutput::Packed,
+                    or_render::SyntheticColor::BLACK,
+                    &CancellationToken::new(),
+                )
+                .expect("a frame")
+        }
+
+        #[test]
+        fn a_clip_whose_file_is_gone_names_the_file_and_not_the_tool() {
+            let missing = std::env::temp_dir().join("or-missing-source-fixture.mp4");
+            assert!(!missing.exists(), "the fixture must not exist");
+            let uri = format!("file://{}", missing.display());
+            let presentation = frame_of(&program_with_source(&uri));
+            assert_eq!(
+                presentation.error_code.as_deref(),
+                Some("MEDIA_SOURCE_MISSING"),
+                "a file this host cannot see is its own code"
+            );
+            let message = presentation.error_message.expect("a message");
+            assert!(
+                message.contains("Relink"),
+                "the sentence must name the move: {message}"
+            );
+            for tool in ["FFmpeg", "ffmpeg", "No such file"] {
+                assert!(
+                    !message.contains(tool),
+                    "the banner must not name {tool}: {message}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_file_that_is_there_and_cannot_be_read_is_a_different_answer() {
+            let unreadable = std::env::temp_dir().join("or-unreadable-source-fixture.mp4");
+            std::fs::write(&unreadable, b"not a video").expect("a fixture");
+            let uri = format!("file://{}", unreadable.display());
+            let presentation = frame_of(&program_with_source(&uri));
+            std::fs::remove_file(&unreadable).ok();
+            assert_eq!(
+                presentation.error_code.as_deref(),
+                Some("MEDIA_DECODE_FAILED"),
+                "a file the decoder refused is not a missing file"
+            );
+            let message = presentation.error_message.expect("a message");
+            assert!(
+                message.contains("could not be read"),
+                "the sentence must say the file was refused: {message}"
+            );
+            assert!(
+                !message.contains("Relink"),
+                "relinking would not help a file that is present: {message}"
+            );
+        }
+    }
+
     #[cfg(test)]
     mod shutter_integration_tests {
         use super::*;

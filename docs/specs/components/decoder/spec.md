@@ -68,6 +68,20 @@ obsolete.
   destination range is not, and a comment that claims it clamps is false —
   measured: passing limited range to a YUV→RGB conversion changes no pixel.
 
+- **R14** A SOURCE THIS HOST CANNOT SEE MUST BE ITS OWN ANSWER, not a general
+  decode failure. The open happens before the demuxer is asked, because FFmpeg
+  reports "no such file" and "this file is not video" as the same class of
+  operation failure, so a reader of the error cannot tell a file that has been
+  moved from a file that was never right — and the two ask for different actions
+  (find the file; replace the clip). `DecodeError::SourceMissing` is therefore a
+  variant of its own and MUST stay distinguishable from `Ffmpeg`.
+  Anything that PRESENTS a decode failure MUST report a sentence naming the
+  action and MUST NOT print the decoder's own words, which name the tool that
+  noticed the problem rather than the file that has one: the viewer banner read
+  `FFmpeg operation failed: No such file or directory` because it showed
+  `errorMessage` verbatim and never looked at `errorCode` at all. The engine's
+  detail is kept for a bug report, not for a banner.
+
 ## Data model and invariants
 
 - `VideoFrame` carries a descriptor (dimensions, pixel format, colour, timestamp)
@@ -138,6 +152,16 @@ obsolete.
 - **AC7** A SAF source yields the same metadata and frames as a local file.
 - **AC8** Exceeding a documented limit fails with that limit named.
 - **AC9** The import decode gate admits only a frame it can actually decode.
+- **AC14** A clip whose file has been deleted reports `MEDIA_SOURCE_MISSING`
+  with a sentence that names relinking, and a file that is present but that the
+  decoder refuses reports `MEDIA_DECODE_FAILED` with a sentence that does not.
+  Neither may contain the decoder's own words: the lane asserts the absence of
+  `FFmpeg` and of `No such file`. The viewer banner MUST ask the same table, and
+  a superseded request (`PREVIEW_CANCELLED`) MUST raise no banner at all,
+  because a drag replaces its own requests.
+  Verified by `crates/or_app_bridge/src/preview.rs::missing_source_tests::{a_clip_whose_file_is_gone_names_the_file_and_not_the_tool, a_file_that_is_there_and_cannot_be_read_is_a_different_answer}`
+  and `apps/or_app/test/widget_test.dart::{a viewer banner names the file, not the decoder that noticed, a superseded preview request raises no banner}`.
+
 - **AC10** A BT.709-tagged file decodes to the colour it declares, an
   untagged file and a file with the matrix erased both keep the default, and
   the NV12 path converts a tagged source into the matrix its consumers invert.
@@ -166,6 +190,7 @@ obsolete.
 | AC8 | `crates/or_media/src/decoder.rs` limit tests | unit |
 | AC9 | `crates/or_media/tests/software_decode.rs::the_import_decode_gate_admits_a_frame_it_can_decode` | integration |
 | AC10 | `crates/or_media/tests/software_decode.rs::a_bt709_file_decodes_with_the_matrix_it_declares`, `::an_untagged_file_keeps_the_default_matrix`, `::a_file_that_declares_no_matrix_keeps_the_default_one`, `::the_nv12_path_converts_a_bt709_source_into_the_matrix_its_consumers_invert` | integration |
+| AC14 | `crates/or_app_bridge/src/preview.rs::missing_source_tests::a_clip_whose_file_is_gone_names_the_file_and_not_the_tool`, `...::a_file_that_is_there_and_cannot_be_read_is_a_different_answer`, `apps/or_app/test/widget_test.dart::a viewer banner names the file, not the decoder that noticed`, `...::a superseded preview request raises no banner`. **Proven red**: restoring the raw detail and the single `MEDIA_DECODE_FAILED` code fails both preview lanes; classifying `SourceMissing` as unreadable fails the first; showing `state.errorMessage` verbatim fails the banner lane with `Actual: 'FFmpeg operation failed: No such file or directory'`; mapping `PREVIEW_CANCELLED` to a message fails the cancellation lane | unit + widget |
 | R9 | `crates/or_core/tests/artifact_throughput.rs::artifact_throughput_by_pool_width` | integration |
 
 ## Non-goals and rejected alternatives

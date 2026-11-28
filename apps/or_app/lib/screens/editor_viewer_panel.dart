@@ -9,6 +9,7 @@ import 'package:or_viewer_texture/or_viewer_texture.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import 'editor_frame_rate.dart';
 import 'editor_labels.dart';
@@ -387,7 +388,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     setState(() {
       _preview = state;
       _scrubPosition = null;
-      _error = state.errorMessage;
+      _error = previewErrorMessage(state.errorCode, state.errorMessage);
     });
     _previewNotifier.value = state;
     widget.onStateChanged(state);

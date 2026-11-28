@@ -50,3 +50,36 @@ String projectErrorMessage(
     'The saved scene has a value its own parameter does not allow.',
   _ => error.message.isEmpty ? 'The project operation failed.' : error.message,
 };
+
+/// What a viewer banner says about a frame the engine could not draw.
+///
+/// The banner used to show `state.errorMessage` verbatim, which is the engine's
+/// own sentence — and for a clip whose file had been deleted that sentence was
+/// `FFmpeg operation failed: No such file or directory`, naming the tool that
+/// noticed the problem instead of the file that has one. The code decides here
+/// and the message is only a fallback, so a new code with no sentence yet still
+/// shows something true rather than nothing.
+///
+/// Returns null when there is nothing to say: a superseded request and a stale
+/// generation are ordinary events during a scrub, not failures, and a banner that
+/// flickered on every drag would train a person to ignore it.
+String? previewErrorMessage(String? code, String? message) {
+  if (message == null || message.isEmpty) return null;
+  return switch (code) {
+    'MEDIA_SOURCE_MISSING' => "This clip's file is not where the project says it is. Relink the source to point at it again.",
+    'MEDIA_DECODE_FAILED' => "This clip's file could not be read. Replace the clip or choose the file again.",
+    'FFMPEG_UNAVAILABLE' =>
+      'The video decoder could not be loaded, so the picture cannot be drawn.',
+    'SHUTTER_FRAME_RATE_REQUIRED' =>
+      'Set the sequence frame rate before exporting with a shutter.',
+    'TEXT_RENDER_LIMIT' => 'There is more text on this frame than one draw can hold. Reduce the text or split the clip.',
+    'VISUAL_PROCESS_LIMIT' =>
+      'The effects on this frame need more memory than the renderer allows.',
+    'RENDER_UNAVAILABLE' => 'The picture could not be drawn on this device.',
+    // Ordinary during a drag: the request was replaced by a newer one.
+    'PREVIEW_CANCELLED' ||
+    'PREVIEW_GENERATION_STALE' ||
+    'STALE_PREVIEW_REQUEST' => null,
+    _ => message,
+  };
+}

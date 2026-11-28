@@ -514,6 +514,12 @@ impl SoftwareMediaDecoder {
                 _io: Some(io),
             });
         }
+        // A file this host does not have is a different answer from a file the
+        // demuxer refused, and the surfaces act on the difference. Asked before
+        // opening, because FFmpeg reports both as an operation failure.
+        if !self.path.exists() {
+            return Err(DecodeError::SourceMissing);
+        }
         Ok(MediaInput {
             input: format::input(&self.path).map_err(DecodeError::Ffmpeg)?,
             #[cfg(unix)]
@@ -2448,6 +2454,14 @@ fn is_again(error: FfmpegError) -> bool {
 #[derive(Debug)]
 pub enum DecodeError {
     SourceUri(MediaSourceUriError),
+    /// The source names a file this host does not have.
+    ///
+    /// Its own variant rather than an `Ffmpeg` error, because the two ask for
+    /// different things: a file that is not there needs finding, while a file the
+    /// demuxer refused needs replacing. Before this the open error read as
+    /// `FFmpeg operation failed: No such file or directory` and every surface had
+    /// to match on English to tell the two apart.
+    SourceMissing,
     Ffmpeg(FfmpegError),
     Io(io::Error),
     Time(TimeError),
@@ -2491,6 +2505,7 @@ impl fmt::Display for DecodeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::SourceUri(error) => write!(formatter, "invalid media source: {error}"),
+            Self::SourceMissing => formatter.write_str("the media source file does not exist"),
             Self::Ffmpeg(error) => write!(formatter, "FFmpeg operation failed: {error}"),
             Self::Io(error) => write!(formatter, "audio output failed: {error}"),
             Self::Time(error) => write!(formatter, "invalid media timestamp: {error}"),

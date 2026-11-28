@@ -186,6 +186,26 @@ dropped frames and no late ticks at either — the benchmark takes
 speed change pauses and resumes and an origin read before one shows up as a
 constant offset that reads exactly like drift.
 
+### A missing file is a sentence, not a decoder's log line
+
+A clip whose file has been deleted used to make the viewer banner say
+`FFmpeg operation failed: No such file or directory`. Every word of that is true
+and none of it helps: it names the tool that noticed the problem instead of the
+file that has one, and it says nothing about what to do.
+
+Two fixes, and the second is why the first could not work alone. The decoder now
+answers `SourceMissing` — asked before the demuxer, because FFmpeg reports "no
+such file" and "this is not video" as the same class of failure — so the bridge
+can tell `MEDIA_SOURCE_MISSING` ("Relink the source to point at it again") from
+`MEDIA_DECODE_FAILED` ("Replace the clip or choose the file again"). The banner
+then asks a table keyed by CODE, where it used to print `errorMessage` verbatim
+and never look at `errorCode` at all.
+
+A superseded request raises no banner either. Dragging the playhead replaces its
+own requests, so the previous one is cancelled every time; reporting that as a
+failure would flash a red line under the picture on every gesture and teach a
+person to ignore it.
+
 ## Known gaps
 
 No hardware decode path is approved; 1080p software decode is the current path.
