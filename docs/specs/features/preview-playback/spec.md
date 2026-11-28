@@ -194,6 +194,17 @@ the numbers there are the current basis, not a permanent target.
 - **AC4** A scrub to an exact rational time presents the frame at that time, not the
   nearest frame boundary.
 - **AC5** Playback, scrub, seek and frame step leave the revision unchanged.
+- **R7** A mixer failure MUST say which of the three things happened, in words a
+  person can act on: a clip's audio could not be read (`AUDIO_SOURCE_UNREADABLE`),
+  the output device went away (`AUDIO_OUTPUT_UNAVAILABLE`), or this build could
+  not produce the block (`AUDIO_PLAYBACK_FAILED`). The engine's own words are
+  kept as a DETAIL for a bug report and MUST NOT be the sentence: the viewer used
+  to show `audio output failed: …` because the failure was stored as a string the
+  moment it happened and folded into the snapshot verbatim. The kind travels with
+  the failure rather than being re-derived at the surface, so the code and the
+  sentence cannot disagree, and a code this build has no sentence for still shows
+  something true rather than nothing.
+
 - **AC6** At 0.5× speed, audio plays with its pitch intact and the project is
   unchanged when the speed changes. The stretcher's own lanes MUST show that a
   tone keeps its frequency at 0.25×, 0.5×, 0.75×, 1.5× and 2×; that the output
@@ -262,6 +273,7 @@ the numbers there are the current basis, not a permanent target.
 | AC4 | `crates/or_media/tests/software_decode.rs::software_video_seek_produces_an_owned_exact_time_rgba_frame` | integration |
 | AC5 | `crates/or_core/src/application/tests/queries.rs`; preview revision guards in `crates/or_app_bridge/src/preview.rs` | unit + integration |
 | AC6 | `crates/or_audio/src/stretch.rs::a_stretched_tone_keeps_its_pitch`, `::a_flushed_stream_delivers_the_frames_an_unflushed_one_drops`, `::a_faster_speed_shortens_the_audio`, `::a_slower_speed_lengthens_the_audio`, `::a_stretched_signal_keeps_its_level`, `::a_silent_channel_stays_silent`, `::a_stream_cut_anywhere_is_the_same_stream`, `::a_unity_speed_copies_its_input`, `::padding_the_stream_with_silence_delivers_every_frame`, `::the_aligner_keeps_its_pitch_down_to_a_hundred_hertz_and_not_below`, `::a_speed_that_is_not_a_positive_number_is_refused`; `crates/or_audio/src/lib.rs::a_slowed_block_is_larger_than_the_ring_that_must_hold_it`, `::a_stretched_clock_converts_at_the_speed_it_was_given`, `::a_slowed_clock_converts_at_the_speed_it_was_given`, `::the_two_conversions_are_inverses_at_every_supported_speed`; `crates/or_app_bridge/src/preview.rs::a_prepared_tick_at_a_non_unit_speed_starts_the_mixer_the_same_way`, `::a_speed_change_leaves_the_transport_playing`; `apps/or_app/test/widget_test.dart::both speed menus offer the stretching note`, `::skip and speed controls reach the preview gateway` | widget + unit |
+| R7 | `crates/or_app_bridge/src/preview.rs::audio_failure_tests::{an_unreadable_clip_is_a_source_failure_with_a_sentence_of_its_own, a_build_fault_and_a_device_stop_are_not_one_sentence, a_worker_failure_reaches_the_snapshot_with_its_own_code}`, `apps/or_app/test/project_error_message_test.dart::{a preview failure reads as a sentence, and a superseded one says nothing, an audio failure names the device or the clip, never the mixer}`. **Proven red**: the snapshot folding the detail instead of the sentence reports `the engine's detail must not be the sentence: decode failed`; the device sentence without its next step fails the separation lane; a source failure carrying `AUDIO_PLAYBACK_FAILED` fails both the sentence lane and the snapshot lane; and the app's table returning the message fails `AUDIO_SOURCE_UNREADABLE must not repeat the mixer's own words` | unit + widget |
 | AC7 | `crates/or_media/tests/software_decode.rs::cancelled_software_video_seek_returns_before_opening_media` | integration |
 | AC8 | `crates/or_app_bridge/src/preview.rs::a_canvas_exports_at_its_exact_size`; `apps/or_app/test/widget_test.dart` | unit + widget |
 | AC9 | `python3 scripts/or_ui.py run scripts/ui_scenarios/playback-pacing.json` (release build, `OR_PACING_LOG`) | journey |

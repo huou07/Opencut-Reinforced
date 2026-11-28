@@ -1061,14 +1061,14 @@ mod desktop {
                     if let Some(audio) = state.audio_playback.as_ref() {
                         state.audio_error = audio
                             .error()
-                            .or_else(|| audio.failed().then(|| audio.stopped_message()));
+                            .or_else(|| audio.failed().then(|| audio.stopped()));
                     }
                     return Ok(state.snapshot());
                 };
                 if let Some(audio) = state.audio_playback.as_ref() {
                     state.audio_error = audio
                         .error()
-                        .or_else(|| audio.failed().then(|| audio.stopped_message()));
+                        .or_else(|| audio.failed().then(|| audio.stopped()));
                 }
                 let generation = self.generation.load(Ordering::SeqCst);
                 let cancellation = lock(&self.cancellation).clone();
@@ -2689,7 +2689,7 @@ mod desktop {
         height: u32,
         error_code: Option<String>,
         error_message: Option<String>,
-        audio_error: Option<String>,
+        audio_error: Option<AudioFailure>,
         /// The scopes of the last published frame.
         ///
         /// Kept beside the frame rather than computed from it on demand: the
@@ -2762,12 +2762,14 @@ mod desktop {
                 error_code: self.error_code.clone().or_else(|| {
                     self.audio_error
                         .as_ref()
-                        .map(|_| "AUDIO_PLAYBACK_FAILED".to_owned())
+                        .map(|failure| failure.code.to_owned())
                 }),
+                // A picture error wins, and it is the one already in words a
+                // person can act on: the engine's own message never reaches here.
                 error_message: self
                     .error_message
                     .clone()
-                    .or_else(|| self.audio_error.clone()),
+                    .or_else(|| self.audio_error.as_ref().map(AudioFailure::message)),
                 scopes: self.scopes.clone(),
                 track_levels: {
                     let meters = lock(&self.track_meters);
@@ -6662,7 +6664,7 @@ mod desktop {
         block_start: RationalTime,
         budgets: RuntimeBudgets,
         cancellation: &CancellationToken,
-        error: &Mutex<Option<String>>,
+        error: &Mutex<Option<AudioFailure>>,
         fail_on_decode_error: bool,
         track_levels: &mut std::collections::HashMap<or_core::TrackId, Levels>,
     ) -> Result<(), String> {
@@ -6752,7 +6754,10 @@ mod desktop {
                     buses,
                 )?,
                 None => {
-                    let error = Mutex::new(None);
+                    // The export reports failures as an engine detail rather than
+                    // as a sentence, so this path takes the DETAIL out of the same
+                    // typed failure the viewer turns into words.
+                    let error: Mutex<Option<AudioFailure>> = Mutex::new(None);
                     mix_audio_window_bussed(
                         &mut mixed,
                         &program.audio_clips,
@@ -6766,8 +6771,8 @@ mod desktop {
                         &mut levels,
                         buses,
                     )?;
-                    if let Some(message) = error.into_inner().unwrap_or_default() {
-                        return Err(message);
+                    if let Some(failure) = error.into_inner().unwrap_or_default() {
+                        return Err(failure.detail);
                     }
                 }
             }
@@ -6805,7 +6810,7 @@ mod desktop {
         output: AudioDeviceOutput,
         cancellation: CancellationToken,
         worker: Option<JoinHandle<()>>,
-        error: Arc<Mutex<Option<String>>>,
+        error: Arc<Mutex<Option<AudioFailure>>>,
     }
 
     impl AudioPlayback {
@@ -6841,7 +6846,7 @@ mod desktop {
             .map_err(audio_output_error)?;
             let cancellation = CancellationToken::new();
             let worker_cancellation = cancellation.clone();
-            let worker_error = Arc::new(Mutex::new(None));
+            let worker_error: Arc<Mutex<Option<AudioFailure>>> = Arc::new(Mutex::new(None));
             let thread_error = Arc::clone(&worker_error);
             let (ready_sender, ready_receiver) = mpsc::sync_channel(1);
             let clips = program.audio_clips.clone();
@@ -6908,16 +6913,24 @@ mod desktop {
         /// message; it is counted instead, and folded in here so a bug report says
         /// whether the device had been glitching before it went away. The count is
         /// omitted entirely when zero, because "0 glitches" is noise.
-        fn stopped_message(&self) -> String {
-            match self.output.xruns() {
-                0 => "The audio output device stopped.".to_owned(),
-                xruns => format!(
-                    "The audio output device stopped after {xruns} recovered buffer underrun(s)."
-                ),
+        fn stopped(&self) -> AudioFailure {
+            let xruns = self.output.xruns();
+            AudioFailure {
+                kind: AudioFailureKind::Device,
+                code: "AUDIO_OUTPUT_UNAVAILABLE",
+                // The device went away on its own; nothing this build did causes
+                // it and nothing here can bring it back, so the sentence asks for
+                // the one thing that helps.
+                detail: match xruns {
+                    0 => "The audio output device stopped.".to_owned(),
+                    xruns => format!(
+                        "The audio output device stopped after {xruns} recovered buffer underrun(s)."
+                    ),
+                },
             }
         }
 
-        fn error(&self) -> Option<String> {
+        fn error(&self) -> Option<AudioFailure> {
             lock(&self.error).clone()
         }
     }
@@ -6946,7 +6959,7 @@ mod desktop {
         bus_meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::BusId, Meter>>>,
         loudness_meter: Arc<std::sync::Mutex<or_audio::LoudnessMeter>>,
         spectrum: Arc<std::sync::Mutex<or_audio::SpectrumAnalyser>>,
-    ) -> (Option<AudioPlayback>, Option<String>) {
+    ) -> (Option<AudioPlayback>, Option<AudioFailure>) {
         match AudioPlayback::start(
             program,
             origin,
@@ -6959,7 +6972,7 @@ mod desktop {
             spectrum,
         ) {
             Ok(audio) => (Some(audio), None),
-            Err(error) => (None, Some(error.message)),
+            Err(error) => (None, Some(AudioFailure::start_of(&error))),
         }
     }
 
@@ -6999,7 +7012,7 @@ mod desktop {
         budgets: RuntimeBudgets,
         cancellation: &CancellationToken,
         gates: &mut HashMap<String, ClipDsp>,
-        error: &Mutex<Option<String>>,
+        error: &Mutex<Option<AudioFailure>>,
     ) {
         for clip in clips {
             if cancellation.is_cancelled() {
@@ -7096,7 +7109,7 @@ mod desktop {
                 // Priming is an improvement to a preview, never a reason to
                 // refuse to play: the gate simply starts where it used to.
                 if !cancellation.is_cancelled() {
-                    set_audio_error(error, &message);
+                    set_audio_error(error, AudioFailure::decode(message));
                 }
                 gates.remove(&clip.id);
             }
@@ -7113,7 +7126,7 @@ mod desktop {
         content_end: Option<RationalTime>,
         budgets: RuntimeBudgets,
         cancellation: &CancellationToken,
-        error: &Mutex<Option<String>>,
+        error: &Mutex<Option<AudioFailure>>,
         ready: mpsc::SyncSender<()>,
         meters: Arc<std::sync::Mutex<std::collections::HashMap<or_core::TrackId, Meter>>>,
         master_meter: Arc<std::sync::Mutex<Meter>>,
@@ -7128,12 +7141,18 @@ mod desktop {
             return;
         };
         let Ok(remaining) = content_end.checked_sub(origin) else {
-            set_audio_error(error, "audio playback range overflowed");
+            set_audio_error(
+                error,
+                AudioFailure::internal("audio playback range overflowed"),
+            );
             let _ = ready.send(());
             return;
         };
         let Ok(end_frame) = audio_frames_floor(remaining) else {
-            set_audio_error(error, "audio playback range exceeds the sample clock");
+            set_audio_error(
+                error,
+                AudioFailure::internal("audio playback range exceeds the sample clock"),
+            );
             let _ = ready.send(());
             return;
         };
@@ -7145,7 +7164,10 @@ mod desktop {
         let mut stretcher = match or_audio::TimeStretcher::new(stretch_speed) {
             Some(stretcher) => stretcher,
             None => {
-                set_audio_error(error, "the playback speed cannot be stretched");
+                set_audio_error(
+                    error,
+                    AudioFailure::internal("the playback speed cannot be stretched"),
+                );
                 let _ = ready.send(());
                 return;
             }
@@ -7188,7 +7210,7 @@ mod desktop {
             let block_start = match block_start {
                 Ok(value) => value,
                 Err(_) => {
-                    set_audio_error(error, "audio block time overflowed");
+                    set_audio_error(error, AudioFailure::internal("audio block time overflowed"));
                     break;
                 }
             };
@@ -7205,7 +7227,7 @@ mod desktop {
                 &mut track_levels,
                 &mut bus_mixer,
             ) {
-                set_audio_error(error, &message);
+                set_audio_error(error, AudioFailure::decode(message));
             }
             // Measured BEFORE the clamp: the sum that goes over full scale is
             // exactly what a person needs to see, and a level taken after
@@ -7297,7 +7319,7 @@ mod desktop {
         producer: &mut AudioProducer,
         stretched: &[f32],
         cancellation: &CancellationToken,
-        error: &Mutex<Option<String>>,
+        error: &Mutex<Option<AudioFailure>>,
         ready: &mut Option<mpsc::SyncSender<()>>,
     ) -> bool {
         for piece in stretched.chunks(AUDIO_BUFFER_FRAMES * 2) {
@@ -7317,7 +7339,10 @@ mod desktop {
                     }
                     Err(or_audio::AudioPushError::Cancelled) => return false,
                     Err(or_audio::AudioPushError::IncompleteFrame) => {
-                        set_audio_error(error, "audio mixer produced an incomplete frame");
+                        set_audio_error(
+                            error,
+                            AudioFailure::internal("audio mixer produced an incomplete frame"),
+                        );
                         if let Some(ready) = ready.take() {
                             let _ = ready.send(());
                         }
@@ -7338,7 +7363,7 @@ mod desktop {
         block_start: RationalTime,
         budgets: RuntimeBudgets,
         cancellation: &CancellationToken,
-        error: &Mutex<Option<String>>,
+        error: &Mutex<Option<AudioFailure>>,
         fail_on_decode_error: bool,
         track_levels: &mut std::collections::HashMap<or_core::TrackId, Levels>,
         buses: &mut BusMixer,
@@ -7389,7 +7414,7 @@ mod desktop {
             let decoder = match media_decoder(&clip.source, budgets.clone()) {
                 Ok(decoder) => decoder,
                 Err(decode_error) => {
-                    set_audio_error(error, &decode_error.to_string());
+                    set_audio_error(error, AudioFailure::decode(decode_error.to_string()));
                     continue;
                 }
             };
@@ -7443,7 +7468,7 @@ mod desktop {
                     mix_error.get_or_insert_with(|| decode_error.to_string());
                 }
                 if let Some(message) = mix_error {
-                    set_audio_error(error, &message);
+                    set_audio_error(error, AudioFailure::decode(message));
                 }
                 Ok::<(), String>(())
             });
@@ -7451,13 +7476,13 @@ mod desktop {
                 if cancellation.is_cancelled() {
                     break;
                 }
-                set_audio_error(error, &message);
+                set_audio_error(error, AudioFailure::decode(message));
             }
         }
         // After every clip, never during: a bus processes the SUM of what fed it.
         buses.finish_block(output);
-        if fail_on_decode_error && let Some(message) = lock(error).clone() {
-            return Err(message);
+        if fail_on_decode_error && let Some(failure) = lock(error).clone() {
+            return Err(failure.detail);
         }
         Ok(())
     }
@@ -7730,10 +7755,104 @@ mod desktop {
         i64::try_from(rounded).map_err(|_| ())
     }
 
-    fn set_audio_error(error: &Mutex<Option<String>>, message: &str) {
+    /// Why the mixer stopped, in the two words that decide what a person can do.
+    ///
+    /// Two kinds, not one per message: a source the decoder could not read needs
+    /// the file found or replaced, and a buffer that could not be produced is a
+    /// fault in this build. Neither is a sentence a decoder or an allocator wrote,
+    /// which is what the viewer used to show — `audio output failed: …` — because
+    /// the failure was recorded as a string the moment it happened and printed
+    /// verbatim where it landed.
+    #[derive(Clone, PartialEq, Eq)]
+    struct AudioFailure {
+        kind: AudioFailureKind,
+        code: &'static str,
+        /// The engine's own words, for a bug report and never for a banner.
+        detail: String,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum AudioFailureKind {
+        /// A clip's audio could not be read.
+        Source,
+        /// The output device went away.
+        Device,
+        /// This build could not produce the block: a range, a budget, a worker.
+        Internal,
+    }
+
+    impl AudioFailure {
+        fn source(detail: impl Into<String>) -> Self {
+            Self {
+                kind: AudioFailureKind::Source,
+                code: "AUDIO_SOURCE_UNREADABLE",
+                detail: detail.into(),
+            }
+        }
+
+        fn decode(detail: impl Into<String>) -> Self {
+            Self::source(detail)
+        }
+
+        /// A refusal from opening the output, keeping the code the opener named.
+        fn start_of(error: &PreviewError) -> Self {
+            Self::start_owned(
+                error.code.clone(),
+                format!("{}: {}", error.code, error.message),
+            )
+        }
+
+        fn start_owned(code: String, detail: impl Into<String>) -> Self {
+            let kind = match code.as_str() {
+                "AUDIO_OUTPUT_UNAVAILABLE" => AudioFailureKind::Device,
+                _ => AudioFailureKind::Internal,
+            };
+            // The code is a `'static` name from this build's own table, so it is
+            // matched rather than stored: a caller cannot introduce a string that
+            // no surface has a sentence for.
+            let code = match code.as_str() {
+                "AUDIO_OUTPUT_UNAVAILABLE" => "AUDIO_OUTPUT_UNAVAILABLE",
+                "AUDIO_STARTUP_TIMEOUT" => "AUDIO_STARTUP_TIMEOUT",
+                _ => "AUDIO_WORKER_FAILED",
+            };
+            Self {
+                kind,
+                code,
+                detail: detail.into(),
+            }
+        }
+
+        fn internal(detail: impl Into<String>) -> Self {
+            Self {
+                kind: AudioFailureKind::Internal,
+                code: "AUDIO_PLAYBACK_FAILED",
+                detail: detail.into(),
+            }
+        }
+
+        /// What a person sees.
+        fn message(&self) -> String {
+            match self.kind {
+                AudioFailureKind::Source => {
+                    "A clip's audio could not be read. Relink or replace the clip to hear it again."
+                        .to_owned()
+                }
+                AudioFailureKind::Device => {
+                    "The audio output device stopped. Choose another output in Settings, then play again."
+                        .to_owned()
+                }
+                AudioFailureKind::Internal => {
+                    "The audio stopped because this build could not produce the next block. Playback continues without sound."
+                        .to_owned()
+                }
+            }
+        }
+    }
+
+    fn set_audio_error(error: &Mutex<Option<AudioFailure>>, failure: AudioFailure) {
         let mut current = lock(error);
         if current.is_none() {
-            *current = Some(message.to_owned());
+            *current = Some(failure);
         }
     }
 
@@ -10703,7 +10822,7 @@ mod desktop {
             .at_speed(speed);
             let (mut producer, mut consumer) = buffer.split(clock);
             let cancellation = CancellationToken::new();
-            let error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+            let error: Arc<Mutex<Option<AudioFailure>>> = Arc::new(Mutex::new(None));
 
             // No readiness channel: this lane is about the frames, and the worker
             // that owns readiness is not what it drives.
@@ -13822,6 +13941,73 @@ mod desktop {
     /// tool that noticed the problem named instead of the file that has one — and
     /// the viewer banner showed that string verbatim because it reads
     /// `errorMessage` and ignores `errorCode` entirely.
+    #[cfg(test)]
+    /// A mixer that could not read a clip says which clip, in words a person can
+    /// act on — not the decoder's own sentence, which is what reached the viewer.
+    mod audio_failure_tests {
+        use super::*;
+
+        #[test]
+        fn an_unreadable_clip_is_a_source_failure_with_a_sentence_of_its_own() {
+            let failure = AudioFailure::decode("audio output failed: No such file or directory");
+            assert_eq!(failure.code, "AUDIO_SOURCE_UNREADABLE");
+            let message = failure.message();
+            assert!(
+                message.contains("could not be read"),
+                "the sentence must say what happened: {message}"
+            );
+            assert!(
+                message.contains("Relink") || message.contains("replace the clip"),
+                "the sentence must name the move: {message}"
+            );
+            for tool in ["ffmpeg", "FFmpeg", "audio output failed"] {
+                assert!(
+                    !message.contains(tool),
+                    "the banner must not repeat {tool}: {message}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_build_fault_and_a_device_stop_are_not_one_sentence() {
+            let internal = AudioFailure::internal("audio block time overflowed");
+            let device = AudioFailure {
+                kind: AudioFailureKind::Device,
+                code: "AUDIO_OUTPUT_UNAVAILABLE",
+                detail: "The audio output device stopped.".to_owned(),
+            };
+            assert_ne!(internal.code, device.code);
+            assert_ne!(internal.message(), device.message());
+            assert!(
+                device.message().contains("Settings"),
+                "a device stop asks for the one thing that helps: {}",
+                device.message()
+            );
+        }
+
+        /// The snapshot is what the viewer reads, so a failure has to survive the
+        /// fold into it with its own code rather than as `AUDIO_PLAYBACK_FAILED`.
+        #[test]
+        fn a_worker_failure_reaches_the_snapshot_with_its_own_code() {
+            let mut state = SessionState {
+                width: 320,
+                height: 180,
+                ..SessionState::default()
+            };
+            state.audio_error = Some(AudioFailure::decode("decode failed"));
+            let snapshot = state.snapshot();
+            assert_eq!(
+                snapshot.error_code.as_deref(),
+                Some("AUDIO_SOURCE_UNREADABLE")
+            );
+            let message = snapshot.error_message.expect("a message");
+            assert!(
+                !message.contains("decode failed"),
+                "the engine's detail must not be the sentence: {message}"
+            );
+        }
+    }
+
     #[cfg(test)]
     mod missing_source_tests {
         use super::*;

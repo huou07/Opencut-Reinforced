@@ -186,6 +186,24 @@ dropped frames and no late ticks at either — the benchmark takes
 speed change pauses and resumes and an origin read before one shows up as a
 constant offset that reads exactly like drift.
 
+### A mixer failure names what a person can do
+
+The engine's audio failures used to travel as a bare string: whatever the decoder
+or the allocator said at the moment it gave up, folded into the snapshot and shown
+under the picture. `audio output failed: No such file or directory` is the shape it
+took most often — true, and about the wrong thing.
+
+A failure is now a record with a KIND, and there are three: a clip's audio could
+not be read (`AUDIO_SOURCE_UNREADABLE`), the output device went away
+(`AUDIO_OUTPUT_UNAVAILABLE`), or this build could not produce the next block
+(`AUDIO_PLAYBACK_FAILED`). Each has one sentence, and each sentence names a move:
+relink the clip, choose another output, or play on without sound. The engine's own
+words are kept as a detail for a bug report and never become the sentence.
+
+The kind travels with the failure rather than being re-derived where it is shown,
+so the code and the sentence cannot disagree — and a path that only wants the
+detail (the export's own error text) reads the same record.
+
 ### A missing file is a sentence, not a decoder's log line
 
 A clip whose file has been deleted used to make the viewer banner say

@@ -68,6 +68,10 @@ String? previewErrorMessage(String? code, String? message) {
   return switch (code) {
     'MEDIA_SOURCE_MISSING' => "This clip's file is not where the project says it is. Relink the source to point at it again.",
     'MEDIA_DECODE_FAILED' => "This clip's file could not be read. Replace the clip or choose the file again.",
+    'AUDIO_SOURCE_UNREADABLE' => "A clip's audio could not be read. Relink or replace the clip to hear it again.",
+    'AUDIO_OUTPUT_UNAVAILABLE' => 'The audio output device stopped. Choose another output in Settings, then play again.',
+    'AUDIO_STARTUP_TIMEOUT' =>
+      'The audio device did not start in time, so the preview plays silently.',
     'FFMPEG_UNAVAILABLE' =>
       'The video decoder could not be loaded, so the picture cannot be drawn.',
     'SHUTTER_FRAME_RATE_REQUIRED' =>

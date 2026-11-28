@@ -113,6 +113,60 @@ void main() {
     }
   });
 
+  test(
+    'a preview failure reads as a sentence, and a superseded one says nothing',
+    () {
+      expect(
+        previewErrorMessage(
+          'MEDIA_SOURCE_MISSING',
+          'FFmpeg operation failed: No such file or directory',
+        ),
+        contains('Relink'),
+      );
+      expect(
+        previewErrorMessage('MEDIA_DECODE_FAILED', 'engine text'),
+        contains('could not be read'),
+      );
+      // Ordinary while dragging: the request was replaced by a newer one.
+      for (final code in [
+        'PREVIEW_CANCELLED',
+        'PREVIEW_GENERATION_STALE',
+        'STALE_PREVIEW_REQUEST',
+      ]) {
+        expect(
+          previewErrorMessage(code, 'preview request was superseded'),
+          isNull,
+        );
+      }
+      expect(previewErrorMessage(null, null), isNull);
+      expect(previewErrorMessage(null, ''), isNull);
+    },
+  );
+
+  test('an audio failure names the device or the clip, never the mixer', () {
+    for (final code in [
+      'AUDIO_SOURCE_UNREADABLE',
+      'AUDIO_OUTPUT_UNAVAILABLE',
+      'AUDIO_STARTUP_TIMEOUT',
+    ]) {
+      // The audio codes reach the VIEWER banner, not the project-action mapper:
+      // they arrive on `state.errorCode`, which is what `previewErrorMessage`
+      // reads. Asking the project mapper for them would test a path they never
+      // take.
+      final sentence = previewErrorMessage(code, 'audio output failed')!;
+      expect(
+        sentence,
+        isNot(contains('audio output failed')),
+        reason: '$code must not repeat the mixer\'s own words',
+      );
+      expect(
+        sentence.length,
+        greaterThan(20),
+        reason: '$code reads: $sentence',
+      );
+    }
+  });
+
   test('an empty message still says something', () {
     expect(projectErrorMessage(_error('SOMETHING_ELSE')), isNotEmpty);
   });
