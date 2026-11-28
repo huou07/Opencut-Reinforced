@@ -1919,6 +1919,7 @@ dependencies = [
  "or_motion",
  "or_render",
  "or_runtime",
+ "or_scratch",
  "or_tools",
  "or_track",
  "png 0.17.16",
@@ -1954,6 +1955,7 @@ dependencies = [
 name = "or_core"
 version = "0.1.31"
 dependencies = [
+ "or_scratch",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1982,6 +1984,7 @@ dependencies = [
  "ffmpeg-the-third",
  "or_core",
  "or_runtime",
+ "or_scratch",
  "png 0.17.16",
  "resvg",
  "serde_json",
@@ -2022,10 +2025,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "or_scratch"
+version = "0.1.31"
+
+[[package]]
 name = "or_tools"
 version = "0.1.31"
 dependencies = [
  "or_core",
+ "or_scratch",
  "serde",
  "serde_json",
 ]

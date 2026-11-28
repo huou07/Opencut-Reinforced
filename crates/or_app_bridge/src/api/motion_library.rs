@@ -395,8 +395,12 @@ pub fn motion_scene_new(name: String, width: u32, height: u32, seconds: u32) -> 
     if !validate_scene(&scene).ok {
         return scene_failure("MOTION_INVALID_SCENE", "the scene did not validate");
     }
-    // An empty scene has no image assets, so the temporary library is unused.
-    match MotionLibrary::open(std::env::temp_dir().join("or-motion-empty")) {
+    // An empty scene carries no image assets, so this library only has to exist for
+    // the preview render. Two things were wrong with the fixed name it used to open
+    // (`temp_dir()/or-motion-empty`): every call shared one directory, so two "new
+    // scene" requests at once wrote into the same place, and nothing ever removed it.
+    let scratch = TransientDirectory::new();
+    match MotionLibrary::open(scratch.path()) {
         Ok(library) => scene_view(&scene, &library),
         Err(error) => scene_failure(error.code(), error.to_string()),
     }
@@ -725,12 +729,13 @@ pub fn motion_scene_materialize(
         Ok(scene) => scene,
         Err((code, message)) => return materialize_failure(&code, message, &output_path),
     };
-    let scratch = scratch_directory();
+    let scratch = TransientDirectory::new();
+    let scratch_path = scratch.path();
     let result = (|| {
         let prepared = library
-            .prepare_scene_assets(&scene, &scratch)
+            .prepare_scene_assets(&scene, scratch_path)
             .map_err(|error| (error.code().to_owned(), error.to_string()))?;
-        let scene_path = scratch.join("scene.ormotion.json");
+        let scene_path = scratch_path.join("scene.ormotion.json");
         let encoded = serde_json::to_vec_pretty(&prepared)
             .map_err(|error| ("MOTION_INVALID_SCENE".to_owned(), error.to_string()))?;
         std::fs::write(&scene_path, encoded)
@@ -744,7 +749,6 @@ pub fn motion_scene_materialize(
             height,
         ))
     })();
-    let _ = std::fs::remove_dir_all(&scratch);
     match result {
         Ok(view) => {
             if view.succeeded {
@@ -1074,12 +1078,13 @@ fn render_preview(
     library: &MotionLibrary,
     at_milliseconds: i64,
 ) -> Result<(Vec<u8>, u32, u32), (String, String)> {
-    let scratch = scratch_directory();
+    let scratch = TransientDirectory::new();
+    let scratch = scratch.path();
     let result = (|| {
         let prepared = library
-            .prepare_scene_assets(scene, &scratch)
+            .prepare_scene_assets(scene, scratch)
             .map_err(|error| (error.code().to_owned(), error.to_string()))?;
-        let images = or_render::load_motion_scene_images(&prepared, &scratch)
+        let images = or_render::load_motion_scene_images(&prepared, scratch)
             .map_err(|error| (error.code().to_owned(), error.to_string()))?;
         let at = or_core::RationalTime::new(at_milliseconds.max(0), 1000).map_err(|_| {
             (
@@ -1095,7 +1100,6 @@ fn render_preview(
             .map_err(|error| (error.code().to_owned(), error.code().to_owned()))?;
         Ok((png, canvas.width(), canvas.height()))
     })();
-    let _ = std::fs::remove_dir_all(&scratch);
     result
 }
 
@@ -1195,8 +1199,34 @@ fn open_library(root: &str) -> Result<MotionLibrary, MotionLibraryError> {
     MotionLibrary::open(root)
 }
 
-fn scratch_directory() -> PathBuf {
-    std::env::temp_dir().join(format!("or-motion-bridge-{}", uuid::Uuid::new_v4()))
+/// A working directory for one render, which removes itself.
+///
+/// This is PRODUCT code, not a lane, and it used to be the single largest source of
+/// leftover folders on this host: every preview render minted
+/// `temp_dir()/or-motion-bridge-<uuid>`, and the four subdirectories
+/// `MotionLibrary::prepare_scene_assets` creates were only removed on the path that
+/// reached the end of `render_preview` — an early `?` returned through `result` and
+/// the folder stayed. A person dragging a slider renders continuously, so this is the
+/// one place where a leak grows while the product is being used.
+///
+/// `Drop` is what makes it hold for every early return, and there is no `?` to
+/// forget.
+struct TransientDirectory(PathBuf);
+
+impl TransientDirectory {
+    fn new() -> Self {
+        Self(std::env::temp_dir().join(format!("or-motion-render-{}", uuid::Uuid::new_v4())))
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TransientDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 fn asset_failure(code: &str, message: impl Into<String>) -> MotionAssetView {

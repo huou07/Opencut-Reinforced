@@ -25,6 +25,10 @@ resvg = { version = "0.49.0", default-features = false, features = ["text"] }
 
 [dev-dependencies]
 png = "=0.17.16"
+# A lane that writes frames needs somewhere for them to go; this host's 7.7 GB `/tmp`
+# tmpfs filled with leftover `or-*` folders because that answer used to be "a fixed
+# path, never removed". `or_scratch` removes itself on the way out.
+or_scratch = { path = "../or_scratch" }
 
 [lints]
 workspace = true

@@ -656,22 +656,20 @@ fn validate_name(name: &str) -> Result<(), UserAssetError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     /// A store in its own folder.
     ///
     /// Per-lane and per-process rather than a fixed path: a fixed temp path is a
     /// lane that fails under concurrency for reasons that have nothing to do with
     /// the change.
-    fn scratch(name: &str) -> (UserAssetStore, PathBuf) {
-        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "or-user-asset-{name}-{}-{}",
-            std::process::id(),
-            SEQUENCE.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        (UserAssetStore::at(&path), path)
+    fn scratch(name: &str) -> (or_scratch::Scratch, UserAssetStore, PathBuf) {
+        // The guard is returned FIRST so a lane can keep it alive for its whole body
+        // with `let (_guard, store, root) = scratch(...)`. It removes the folder on
+        // the way out, including on a panic — which the previous version did not, and
+        // a `user_asset` lane leaves eight folders per run.
+        let guard = or_scratch::Scratch::new(name);
+        let path = guard.path().to_path_buf();
+        (guard, UserAssetStore::at(&path), path)
     }
 
     fn source(directory: &Path, file_name: &str, bytes: &[u8]) -> PathBuf {
@@ -693,7 +691,7 @@ mod tests {
 
     #[test]
     fn a_file_a_person_adds_comes_back_with_its_bytes_and_its_licence() {
-        let (store, root) = scratch("adds");
+        let (_guard, store, root) = scratch("adds");
         let source_path = source(&root, "knock.wav", b"RIFF....WAVE");
         let added = store
             .add(
@@ -736,7 +734,7 @@ mod tests {
 
     #[test]
     fn a_copy_that_somebody_edited_is_reported_as_changed_not_kept_quietly() {
-        let (store, root) = scratch("changed");
+        let (_guard, store, root) = scratch("changed");
         let source_path = source(&root, "logo.svg", b"<svg/>");
         let added = store
             .add(
@@ -765,7 +763,7 @@ mod tests {
 
     #[test]
     fn an_entry_with_no_credit_line_says_so_rather_than_returning_a_blank_one() {
-        let (store, root) = scratch("nocr");
+        let (_guard, store, root) = scratch("nocr");
         let source_path = source(&root, "bed.wav", b"abc");
         let added = store
             .add(
@@ -797,7 +795,7 @@ mod tests {
 
     #[test]
     fn a_file_with_no_extension_is_refused_by_name() {
-        let (store, root) = scratch("noext");
+        let (_guard, store, root) = scratch("noext");
         let source_path = source(&root, "mystery", b"bytes");
         let error = store
             .add(
@@ -819,7 +817,7 @@ mod tests {
 
     #[test]
     fn an_empty_file_is_refused_rather_than_listed_as_an_asset() {
-        let (store, root) = scratch("empty");
+        let (_guard, store, root) = scratch("empty");
         let source_path = source(&root, "nothing.wav", b"");
         let error = store
             .add(
@@ -844,7 +842,7 @@ mod tests {
 
     #[test]
     fn a_name_is_refused_by_the_same_rule_the_preset_stores_use() {
-        let (store, root) = scratch("names");
+        let (_guard, store, root) = scratch("names");
         let source_path = source(&root, "a.wav", b"a");
         for name in ["", "   ", "has/slash", "has:colon"] {
             let error = store
@@ -885,7 +883,7 @@ mod tests {
 
     #[test]
     fn re_adding_a_name_replaces_it_and_removes_the_file_it_used_to_own() {
-        let (store, root) = scratch("replace");
+        let (_guard, store, root) = scratch("replace");
         let wav = source(&root, "a.wav", b"first");
         store
             .add(
@@ -929,7 +927,7 @@ mod tests {
 
     #[test]
     fn delete_reports_whether_there_was_something_to_delete() {
-        let (store, root) = scratch("delete");
+        let (_guard, store, root) = scratch("delete");
         let source_path = source(&root, "a.wav", b"a");
         store
             .add(
@@ -959,7 +957,7 @@ mod tests {
 
     #[test]
     fn a_library_is_full_at_its_cap_and_a_replacement_still_lands() {
-        let (store, root) = scratch("full");
+        let (_guard, store, root) = scratch("full");
         let source_path = source(&root, "a.wav", b"a");
         for index in 0..MAX_USER_ASSETS {
             // The cap is large, so the fixtures are made cheap: a name per slot,
@@ -1021,7 +1019,7 @@ mod tests {
 
     #[test]
     fn a_file_larger_than_the_library_takes_is_refused_before_it_is_copied() {
-        let (store, _root) = scratch("large");
+        let (_guard, store, _root) = scratch("large");
         let error = store
             .add_bytes(
                 &UserAssetFacts {
@@ -1043,7 +1041,7 @@ mod tests {
 
     #[test]
     fn an_old_entry_without_a_licence_field_does_not_hide_the_ones_beside_it() {
-        let (store, root) = scratch("stray");
+        let (_guard, store, root) = scratch("stray");
         let source_path = source(&root, "a.wav", b"a");
         store
             .add(

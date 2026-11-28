@@ -440,6 +440,27 @@ close. The Windows lane needs the Rust toolchain on `PATH` as well as Flutter's:
 run through a `.ps1` with only `C:\orb\flutter\bin` prepended, the native-asset
 build fails with `Building native assets failed` before a single test runs.
 
+**A fixture removes itself, or the suite eventually cannot run.** This host's
+`/tmp` is a 7.7 GB tmpfs and it reached 0 bytes free, and the first symptom was
+`error: failed to write ... due to error No space left on device (os error 28)` from
+`cargo expand` during `scripts/regenerate_bindings.sh` — a failure that names the
+wrong thing entirely. The inventory was 22 385 leftover `or-*` directories taking
+6.7 GB, every one of them written by a lane. There are now three rules:
+
+- A lane that needs somewhere to write uses `or_scratch::Scratch`, which removes
+  the directory in `Drop` — so it cleans up when a lane PANICS, which is exactly
+  when a person re-runs it.
+- Uniqueness is not optional. Two lanes in one binary must never share a fixture
+  directory; `Scratch` puts the process id and a counter in the name, because two
+  lanes here once deleted each other's staging folder.
+- `let _ = std::fs::remove_dir_all(&path);` BEFORE creating is not cleanup: it
+  protects against a stale run and leaves this run's directory behind. `ctx.path`
+  in a fixture is a leak; a guard is not.
+
+A fixture that must outlive individual lanes — a compiled stub shared through a
+`OnceLock`, say — belongs under `target/or-test-tmp/`, off the tmpfs, not in the
+system temporary directory.
+
 **What Windows found that three other hosts could not.** At `e15f5586` the lane
 `user_asset_panel_test.dart::the facts a person states are the facts that are
 stored` failed on Windows alone:

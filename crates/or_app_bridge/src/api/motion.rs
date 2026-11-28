@@ -352,19 +352,19 @@ mod tests {
         serde_json::to_string(&scene).expect("a scene serialises")
     }
 
-    fn scene_file(name: &str, source: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "or-motion-bridge-{}-{name}.json",
-            std::process::id()
-        ));
-        std::fs::write(&path, source).unwrap();
-        path
+    /// A scene file inside a folder that removes itself, returned with its guard.
+    fn scene_file(name: &str, source: &str) -> (or_scratch::Scratch, PathBuf) {
+        let guard = or_scratch::Scratch::new(name);
+        let path = guard.join(&format!("scene-{name}.json"));
+        std::fs::write(&path, source).expect("the fixture writes");
+        (guard, path)
     }
 
     #[test]
     fn refuses_code_it_cannot_read_or_build() {
-        let missing = std::env::temp_dir().join("or-motion-bridge-no-source.rs");
-        let output = std::env::temp_dir().join("or-motion-bridge-no-source.mkv");
+        let home = or_scratch::Scratch::new("no-source");
+        let missing = home.join("absent.rs");
+        let output = home.join("absent.mkv");
         let view = materialize_motion_scene_from_code(
             missing.display().to_string(),
             output.display().to_string(),
@@ -382,12 +382,11 @@ mod tests {
     #[test]
     #[ignore = "encodes with the codec-enabled FFmpeg profile; run with the lane's helper"]
     fn materialises_a_scene_built_from_code() {
-        let source = scene_file(
+        let (_guard_sample, source) = scene_file(
             "motion_sample.rs",
             "fn main() {\n    let edit = \"make the timeline feel direct\";\n    println!(\"Hello, {edit}!\");\n}\n",
         );
-        let output =
-            std::env::temp_dir().join(format!("or-motion-from-code-{}.mkv", std::process::id()));
+        let output = _guard_sample.join("from-code.mkv");
         let _ = std::fs::remove_file(&output);
         let view = materialize_motion_scene_from_code(
             source.display().to_string(),
@@ -426,8 +425,8 @@ mod tests {
 
     #[test]
     fn refuses_a_frame_rate_it_cannot_materialise() {
-        let scene = scene_file("rate", &scene_source());
-        let output = std::env::temp_dir().join("or-motion-bridge-rate.mkv");
+        let (_guardrate, scene) = scene_file("rate", &scene_source());
+        let output = _guardrate.join("rate.mkv");
         let view = materialize_motion_scene(
             scene.display().to_string(),
             output.display().to_string(),
@@ -444,8 +443,9 @@ mod tests {
 
     #[test]
     fn refuses_a_scene_it_cannot_read_or_validate() {
-        let missing = std::env::temp_dir().join("or-motion-bridge-missing.json");
-        let output = std::env::temp_dir().join("or-motion-bridge-missing.mkv");
+        let home = or_scratch::Scratch::new("missing");
+        let missing = home.join("absent.json");
+        let output = home.join("absent.mkv");
         let view = materialize_motion_scene(
             missing.display().to_string(),
             output.display().to_string(),
@@ -456,7 +456,7 @@ mod tests {
         );
         assert_eq!(view.code, "MOTION_SCENE_UNREADABLE");
 
-        let invalid = scene_file("invalid", "{\"format\":\"not-a-scene\"}");
+        let (_guardinvalid, invalid) = scene_file("invalid", "{\"format\":\"not-a-scene\"}");
         let view = materialize_motion_scene(
             invalid.display().to_string(),
             output.display().to_string(),
@@ -495,9 +495,10 @@ mod tests {
             },
         )
         .expect("the throughput source builds a scene");
-        let path = scene_file("throughput", &serde_json::to_string(&scene).unwrap());
-        let output =
-            std::env::temp_dir().join(format!("or-motion-throughput-{}.mkv", std::process::id()));
+        let (_guardthroughput, path) =
+            scene_file("throughput", &serde_json::to_string(&scene).unwrap());
+        let home = or_scratch::Scratch::new("throughput-output");
+        let output = home.join("throughput.mkv");
         let _ = std::fs::remove_file(&output);
         let started = std::time::Instant::now();
         let view = materialize_motion_scene(
@@ -556,8 +557,8 @@ mod tests {
             .ok()
             .and_then(|value| value.parse().ok())
             .unwrap_or(1080);
-        let output =
-            std::env::temp_dir().join(format!("or-motion-authored-{}.mkv", std::process::id()));
+        let home = or_scratch::Scratch::new("authored-output");
+        let output = home.join("authored.mkv");
         let _ = std::fs::remove_file(&output);
         let started = std::time::Instant::now();
         let view = materialize_motion_scene(
@@ -591,9 +592,9 @@ mod tests {
     #[test]
     #[ignore = "encodes with the codec-enabled FFmpeg profile; run with the lane's helper"]
     fn materialises_a_scene_into_a_video_through_the_software_encoder() {
-        let scene = scene_file("encode", &scene_source());
-        let output =
-            std::env::temp_dir().join(format!("or-motion-bridge-{}.mkv", std::process::id()));
+        let (_guardencode, scene) = scene_file("encode", &scene_source());
+        let home = or_scratch::Scratch::new("encode-output");
+        let output = home.join("encode.mkv");
         let _ = std::fs::remove_file(&output);
         let view = materialize_motion_scene(
             scene.display().to_string(),

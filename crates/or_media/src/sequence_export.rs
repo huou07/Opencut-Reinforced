@@ -635,15 +635,10 @@ mod sequence_destination_tests {
     use std::fs;
     use std::path::PathBuf;
 
-    /// A private scratch folder, so two lanes cannot see each other's probes.
-    fn scratch(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "or-sequence-destination-{}-{name}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).expect("scratch");
-        root
+    /// A private scratch folder that removes itself, so two lanes cannot see each
+    /// other's probes and neither leaves one behind.
+    fn scratch(name: &str) -> or_scratch::Scratch {
+        or_scratch::Scratch::new(name)
     }
 
     /// A folder that does not exist yet is exactly what a sequence wants.
@@ -718,13 +713,14 @@ mod sequence_refresh_tests {
     use std::fs;
     use std::path::PathBuf;
 
-    /// A private scratch folder, so two lanes cannot see each other's files.
-    fn scratch(name: &str) -> PathBuf {
-        let root =
-            std::env::temp_dir().join(format!("or-sequence-refresh-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).expect("scratch");
-        root
+    /// A private scratch folder that removes itself, with the guard returned.
+    ///
+    /// It used to be a path under `/tmp` that was created and then never removed, so
+    /// every run of these lanes left a folder per name — part of how this host's
+    /// 7.7 GB `/tmp` tmpfs filled and `cargo expand` began failing with
+    /// `No space left on device (os error 28)`.
+    fn scratch(name: &str) -> or_scratch::Scratch {
+        or_scratch::Scratch::new(name)
     }
 
     /// A delivered sequence of `frames` frames at `destination`, one flat colour.

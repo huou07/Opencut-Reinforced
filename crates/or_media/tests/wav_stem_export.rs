@@ -9,12 +9,13 @@
 use or_media::WavPcmExportWriter;
 use std::path::PathBuf;
 
-fn destination(name: &str) -> PathBuf {
-    let directory = std::env::temp_dir().join("or-wav-stem-lane");
-    std::fs::create_dir_all(&directory).expect("scratch directory");
+fn destination(name: &str) -> (or_scratch::Scratch, PathBuf) {
+    // The guard is returned with the path so the lane keeps it alive and the WAV goes
+    // with it. The old version shared ONE fixed folder under `/tmp` between every lane
+    // and every run, and removed only the file it was about to write.
+    let directory = or_scratch::Scratch::new("wav-stem");
     let path = directory.join(name);
-    let _ = std::fs::remove_file(&path);
-    path
+    (directory, path)
 }
 
 /// A ramp the reader can recognise sample by sample.
@@ -75,7 +76,7 @@ fn read_samples(path: &PathBuf) -> Vec<i16> {
 /// Every sample handed over reaches the file, and nothing else does.
 #[test]
 fn a_stem_carries_exactly_the_samples_it_was_given() {
-    let path = destination("exact.wav");
+    let (_guard, path) = destination("exact.wav");
     // Deliberately not a multiple of the writer's block size: a tail that is
     // dropped or padded is the defect this asserts against.
     let frames = 1_024 * 3 + 517;
@@ -106,12 +107,12 @@ fn the_file_does_not_depend_on_how_the_caller_chunked() {
     let frames = 5_000;
     let samples = ramp(frames);
 
-    let whole = destination("whole.wav");
+    let (_guard_whole, whole) = destination("whole.wav");
     let mut writer = WavPcmExportWriter::create(&whole).expect("the writer opens");
     writer.write_audio_frames(&samples).expect("write");
     writer.finish().expect("finish");
 
-    let chunked = destination("chunked.wav");
+    let (_guard_chunked, chunked) = destination("chunked.wav");
     let mut writer = WavPcmExportWriter::create(&chunked).expect("the writer opens");
     for chunk in samples.chunks(2 * 97) {
         writer.write_audio_frames(chunk).expect("write");
@@ -128,7 +129,7 @@ fn the_file_does_not_depend_on_how_the_caller_chunked() {
 /// half-published file.
 #[test]
 fn an_empty_stem_is_an_empty_but_valid_wav() {
-    let path = destination("empty.wav");
+    let (_guard, path) = destination("empty.wav");
     let writer = WavPcmExportWriter::create(&path).expect("the writer opens");
     writer.finish().expect("an empty stem still finishes");
     let metadata = std::fs::metadata(&path).expect("the file exists");
@@ -147,7 +148,7 @@ fn an_empty_stem_is_an_empty_but_valid_wav() {
 fn the_stem_is_48k_stereo_16_bit() {
     use ffmpeg_the_third as ffmpeg;
     ffmpeg::init().expect("ffmpeg initialises");
-    let path = destination("format.wav");
+    let (_guard, path) = destination("format.wav");
     let mut writer = WavPcmExportWriter::create(&path).expect("the writer opens");
     writer.write_audio_frames(&ramp(1_000)).expect("write");
     writer.finish().expect("finish");

@@ -854,17 +854,14 @@ mod tests {
     };
     use std::path::Path;
 
-    fn scratch(label: &str) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "or-composition-{label}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|value| value.as_nanos())
-                .unwrap_or(0)
-        ));
-        std::fs::create_dir_all(&path).expect("scratch directory");
-        path
+    /// A ledger folder that removes itself.
+    ///
+    /// It used to build a path under `/tmp` and never remove it; these lanes left an
+    /// `or-composition-*` folder each, per run, which is part of how this host's
+    /// 7.7 GB tmpfs filled and `cargo expand` began failing with
+    /// `No space left on device (os error 28)`.
+    fn scratch(label: &str) -> or_scratch::Scratch {
+        or_scratch::Scratch::new(label)
     }
 
     fn link(id: &str, source: &str, digest: &str) -> CompositionLink {
@@ -889,7 +886,8 @@ mod tests {
     /// a caller that cannot see the project at all (`None` claims nothing).
     #[test]
     fn a_render_whose_clip_is_gone_is_detached_rather_than_stale() {
-        let root = scratch("detached");
+        let guard = scratch("detached");
+        let root = guard.path().to_path_buf();
         std::fs::write(root.join("scene.js"), b"draw()").expect("the source");
         let digest = CompositionLink::digest_of(b"draw()", CompositionRender::DEFAULT);
         let mut ledger = CompositionLedger::empty();
@@ -955,7 +953,8 @@ mod tests {
     /// attention-only list against the same fixture.
     #[test]
     fn the_whole_ledger_answers_the_way_one_link_does() {
-        let root = scratch("ledger-detached");
+        let guard = scratch("ledger-detached");
+        let root = guard.path().to_path_buf();
         std::fs::write(root.join("scene.js"), b"draw()").expect("the source");
         let digest = CompositionLink::digest_of(b"draw()", CompositionRender::DEFAULT);
         let mut ledger = CompositionLedger::empty();
@@ -1049,7 +1048,8 @@ mod tests {
     /// them would report a moved source as an edit.
     #[test]
     fn a_link_reports_stale_and_missing_apart() {
-        let root = scratch("states");
+        let guard = scratch("states");
+        let root = guard.path().to_path_buf();
         let source = root.join("scene.js");
         std::fs::write(&source, b"draw(1);").expect("write the source");
         let digest = CompositionLink::digest_of(b"draw(1);", CompositionRender::DEFAULT);
@@ -1156,7 +1156,8 @@ mod tests {
     /// held, which is the failure that loses work silently.
     #[test]
     fn a_ledger_round_trips_and_a_broken_one_is_refused() {
-        let root = scratch("round-trip");
+        let guard = scratch("round-trip");
+        let root = guard.path().to_path_buf();
         let path = root.join(super::COMPOSITION_LEDGER_FILE);
         // A MISSING file is an empty ledger, not an error: a project that never used
         // a link is not a problem.
@@ -1235,7 +1236,8 @@ mod tests {
     /// A path climbing out of the project is refused, and one inside stays inside.
     #[test]
     fn a_link_cannot_read_outside_its_project() {
-        let root = scratch("escape");
+        let guard = scratch("escape");
+        let root = guard.path().to_path_buf();
         std::fs::create_dir_all(root.join("inside")).expect("inside");
         std::fs::write(root.join("inside/scene.js"), b"draw();").expect("write");
         let digest = CompositionLink::digest_of(b"draw();", CompositionRender::DEFAULT);
@@ -1273,7 +1275,8 @@ mod tests {
     /// for, rather than trusting that the reader remembered.
     #[test]
     fn a_link_hands_out_resolved_paths_and_refuses_the_same_ones() {
-        let root = scratch("resolve");
+        let guard = scratch("resolve");
+        let root = guard.path().to_path_buf();
         std::fs::create_dir_all(root.join("inside")).expect("inside");
         let digest = CompositionLink::digest_of(b"draw();", CompositionRender::DEFAULT);
         let inside = link("inside", "inside/scene.js", &digest);
@@ -1351,7 +1354,8 @@ mod tests {
     /// skips a file that is not there.
     #[test]
     fn a_dependency_list_is_read_beside_its_source() {
-        let root = scratch("read-beside");
+        let guard = scratch("read-beside");
+        let root = guard.path().to_path_buf();
         std::fs::create_dir_all(root.join("images")).expect("images");
         std::fs::write(root.join("images/logo.png"), b"one").expect("logo");
         std::fs::write(root.join("images/icon.png"), b"two").expect("icon");
@@ -1464,7 +1468,8 @@ mod tests {
     /// than a missing one.
     #[test]
     fn an_image_a_scene_reads_is_part_of_what_was_rendered() {
-        let root = scratch("dep-edited");
+        let guard = scratch("dep-edited");
+        let root = guard.path().to_path_buf();
         std::fs::write(root.join("scene.json"), br#"{"layers":[]}"#).expect("the scene");
         std::fs::create_dir_all(root.join("images")).expect("the images folder");
         std::fs::write(root.join("images/logo.png"), b"one").expect("the image");
@@ -1515,7 +1520,8 @@ mod tests {
     /// file is an answer that cannot be acted on.
     #[test]
     fn an_image_a_scene_reads_that_is_gone_asks_for_the_file_not_a_render() {
-        let root = scratch("dep-missing");
+        let guard = scratch("dep-missing");
+        let root = guard.path().to_path_buf();
         std::fs::write(root.join("scene.json"), b"scene").expect("the scene");
         std::fs::create_dir_all(root.join("images")).expect("the images folder");
         std::fs::write(root.join("images/logo.png"), b"one").expect("the image");
@@ -1609,7 +1615,8 @@ mod tests {
     /// An older ledger has no dependency list, and that is not a broken ledger.
     #[test]
     fn a_ledger_written_before_dependencies_still_reads() {
-        let root = scratch("dep-old");
+        let guard = scratch("dep-old");
+        let root = guard.path().to_path_buf();
         std::fs::write(root.join("scene.js"), b"draw()").expect("the source");
         let digest = CompositionLink::digest_of(b"draw()", CompositionRender::DEFAULT);
         // Built as a document rather than a literal so it is exactly what a build

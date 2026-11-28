@@ -955,22 +955,18 @@ mod tests {
     /// `No such file or directory` in the middle of an assertion about a script
     /// that was just written. The panic that exposed it here was exactly that,
     /// in a lane that had nothing to do with the change under test.
-    fn scratch_directory(name: &str) -> PathBuf {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let directory = std::env::temp_dir().join(format!(
-            "or-process-{name}-{}-{sequence}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&directory);
-        fs::create_dir_all(&directory).unwrap();
-        directory
+    fn scratch_directory(name: &str) -> or_scratch::Scratch {
+        // The guard removes the folder on the way out, including on a panic. The
+        // previous version earned its uniqueness the hard way (two lanes once deleted
+        // each other's folder) but still left every folder behind, which is part of how
+        // this host's 7.7 GB `/tmp` tmpfs filled.
+        or_scratch::Scratch::new(name)
     }
 
     #[test]
     fn a_staged_script_lands_in_the_companion_folder() {
         let directory = scratch_directory("stage-script");
+        let directory = directory.path().to_path_buf();
         let script = or_core::ToolScript {
             file: "render.js",
             contents: "console.log('staged');\n",
@@ -1113,6 +1109,7 @@ mod tests {
     #[test]
     fn an_unknown_tool_is_not_started() {
         let root = scratch_directory("unknown");
+        let root = root.path().to_path_buf();
         let error = start_in(&root, "no-such-tool", &[]).expect_err("unknown tools are rejected");
         assert!(error.contains("unknown companion tool"), "{error}");
     }

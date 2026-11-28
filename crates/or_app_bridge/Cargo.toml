@@ -41,6 +41,11 @@ serde_json = "1.0.151"
 # what the writer put on disk is to decode it again. Same crate and pin as the
 # writer in `or_media`, so a reader/writer mismatch cannot pass as a defect.
 png = "=0.17.16"
+# Every lane that needed somewhere to write built its own temp path and leaked it;
+# this host's 7.7 GB `/tmp` tmpfs filled with 22 385 leftover `or-*` directories and
+# `cargo expand` started failing with `No space left on device`. `or_scratch` is the
+# one guard that removes itself, including when a lane panics.
+or_scratch = { path = "../or_scratch" }
 
 # This crate cannot write `[lints] workspace = true` because it already sets
 # `unexpected_cfgs` below, and Cargo refuses to combine the two. The clippy rules

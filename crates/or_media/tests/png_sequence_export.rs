@@ -20,11 +20,12 @@ use std::path::PathBuf;
 /// make it count another test's leftovers. That is exactly what happened first —
 /// the lane reported `.mismatch.or-sequence-…` alongside its own, because the
 /// mutant run before it had left one behind.
-fn scratch(name: &str) -> PathBuf {
-    let parent = std::env::temp_dir().join("or-png-sequence-lane").join(name);
-    let _ = std::fs::remove_dir_all(&parent);
-    std::fs::create_dir_all(&parent).expect("the scratch parent");
-    parent.join("sequence")
+fn scratch(name: &str) -> or_scratch::Scratch {
+    // The guard IS the parent now, and it removes itself; the lane returns
+    // `guard.join("sequence")` from it. The old version created a fixed folder under
+    // `/tmp` and never removed it, so the suite left `or-png-sequence-lane` behind
+    // forever.
+    or_scratch::Scratch::new(name)
 }
 
 /// A frame whose every pixel is distinguishable, so a swapped or lost frame
@@ -47,7 +48,8 @@ fn frame(frame_index: u8, width: u32, height: u32) -> Vec<u8> {
 /// The sequence is complete and numbered from one without a gap.
 #[test]
 fn every_frame_is_written_and_numbered_from_one() {
-    let destination = scratch("complete");
+    let home = scratch("complete");
+    let destination = home.join("sequence");
     let frames = 7_u64;
     let mut writer = PngSequenceExportWriter::create(&destination, 8, 4).expect("the writer opens");
     for index in 0..frames {
@@ -75,7 +77,8 @@ fn every_frame_is_written_and_numbered_from_one() {
 /// The pixels round-trip, alpha included.
 #[test]
 fn the_written_pixels_are_the_pixels_and_the_alpha_survives() {
-    let destination = scratch("pixels");
+    let home = scratch("pixels");
+    let destination = home.join("sequence");
     let mut writer = PngSequenceExportWriter::create(&destination, 5, 3).expect("the writer opens");
     let source = frame(200, 5, 3);
     writer
@@ -100,7 +103,8 @@ fn the_written_pixels_are_the_pixels_and_the_alpha_survives() {
 /// which is what a cancelled job does.
 #[test]
 fn a_sequence_that_never_finishes_publishes_nothing() {
-    let destination = scratch("cancelled");
+    let home = scratch("cancelled");
+    let destination = home.join("sequence");
     {
         let mut writer =
             PngSequenceExportWriter::create(&destination, 4, 4).expect("the writer opens");
@@ -135,7 +139,8 @@ fn a_sequence_that_never_finishes_publishes_nothing() {
 /// A folder that already holds a sequence is refused rather than mixed into.
 #[test]
 fn an_occupied_destination_is_refused() {
-    let destination = scratch("occupied");
+    let home = scratch("occupied");
+    let destination = home.join("sequence");
     let mut writer = PngSequenceExportWriter::create(&destination, 4, 4).expect("the writer opens");
     writer
         .write_video_frame(&frame(1, 4, 4), 4, 4, 0)
@@ -154,7 +159,8 @@ fn an_occupied_destination_is_refused() {
 /// A frame of the wrong size is refused instead of written.
 #[test]
 fn a_mismatched_frame_is_refused() {
-    let destination = scratch("mismatch");
+    let home = scratch("mismatch");
+    let destination = home.join("sequence");
     let mut writer = PngSequenceExportWriter::create(&destination, 4, 4).expect("the writer opens");
     let error = writer
         .write_video_frame(&frame(1, 4, 3), 4, 3, 0)

@@ -5820,19 +5820,20 @@ mod composition_view_tests {
         label: &str,
         source_text: &str,
         ledger: &str,
-    ) -> (std::path::PathBuf, std::path::PathBuf) {
-        let root = std::env::temp_dir().join(format!(
-            "or-composition-view-{label}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).expect("a scratch folder");
+    ) -> (or_scratch::Scratch, std::path::PathBuf) {
+        // The guard comes back with the folder, so the calling lane keeps it alive for
+        // as long as it reads the project and it removes itself afterwards. The old
+        // helper built a path and never removed it: 13 lanes x every run of the suite
+        // was one of the largest contributors to the 22 385 leftover `or-*`
+        // directories that filled this host's 7.7 GB `/tmp` tmpfs.
+        let guard = or_scratch::Scratch::new(label);
+        let root = guard.path().to_path_buf();
         let source = root.join("scene.json");
         std::fs::write(&source, source_text).expect("the scene source");
         std::fs::write(root.join("compositions.json"), ledger).expect("the ledger");
         let project = root.join("project.orproj");
         std::fs::write(&project, b"{}").expect("a placeholder project file");
-        (root, project)
+        (guard, project)
     }
 
     fn ledger_recording(digest: &str) -> String {
@@ -5925,10 +5926,8 @@ mod composition_view_tests {
 
     #[test]
     fn a_project_with_no_ledger_reports_no_renders_rather_than_failing() {
-        let root =
-            std::env::temp_dir().join(format!("or-composition-view-absent-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).expect("a scratch folder");
+        let guard = or_scratch::Scratch::new("absent");
+        let root = guard.path();
         let project = root.join("project.orproj");
         std::fs::write(&project, b"{}").expect("a placeholder project file");
         // Most projects never rendered a composition. A bridge that failed for them
@@ -5951,12 +5950,6 @@ mod composition_view_tests {
     fn a_ledger_row_carries_the_state_the_source_is_in_right_now() {
         let digest = {
             // Record what the CURRENT bytes hash to, so the row starts current.
-            let root = std::env::temp_dir().join(format!(
-                "or-composition-view-current-{}",
-                std::process::id()
-            ));
-            let _ = std::fs::remove_dir_all(&root);
-            std::fs::create_dir_all(&root).expect("a scratch folder");
             or_core::CompositionLink::digest_of(b"original", or_core::CompositionRender::DEFAULT)
         };
         let (_root, project) =
@@ -5995,7 +5988,7 @@ mod composition_view_tests {
             or_core::CompositionLink::digest_of(b"original", or_core::CompositionRender::DEFAULT);
         let (root, project) = project_with_ledger("stale", "original", &ledger_recording(&digest));
         // Exactly what a person does: edit the scene, save, come back.
-        std::fs::write(root.join("scene.json"), b"edited").expect("the edit");
+        std::fs::write(root.path().join("scene.json"), b"edited").expect("the edit");
         let rows = compositions_for(&project).expect("the row");
         // NOTHING rewrote the ledger: the state is computed on the way out, which is
         // the only way it can be true at the moment somebody asks.
@@ -6148,9 +6141,8 @@ mod composition_view_tests {
     /// refresh.
     #[test]
     fn a_scene_row_counts_its_images_and_names_the_one_that_moved() {
-        let root =
-            std::env::temp_dir().join(format!("or-composition-view-deps-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let guard = or_scratch::Scratch::new("deps");
+        let root = guard.path();
         // A dependency lives beside the SOURCE, which is where the renderer reads it.
         std::fs::create_dir_all(root.join("scenes/images")).expect("the scene folder");
         std::fs::write(root.join("scenes/title.json"), b"scene").expect("the scene");

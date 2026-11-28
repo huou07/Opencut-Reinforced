@@ -1324,8 +1324,24 @@ mod tests {
     fn fake_executable() -> &'static PathBuf {
         static EXECUTABLE: OnceLock<PathBuf> = OnceLock::new();
         EXECUTABLE.get_or_init(|| {
-            let root =
-                std::env::temp_dir().join(format!("or-media-artifact-stub-{}", std::process::id()));
+            // The compiled stub is shared by every lane in the binary through the
+            // `OnceLock`, so it must outlive each of them and cannot be a `Scratch`.
+            // It therefore belongs in the BUILD tree, not in the system temporary
+            // directory: this host's `/tmp` is a 7.7 GB tmpfs and a `rustc` output
+            // there is what filled it. `CARGO_TARGET_TMPDIR` is the directory Cargo
+            // provides for exactly this, and the repository's `target/` sits on the
+            // roomy disk.
+            // A LIB unit test has `CARGO_MANIFEST_DIR` rather than
+            // `CARGO_TARGET_TMPDIR` (that one is only set for integration tests), so the
+            // stub goes under the workspace `target/`, which is on the roomy disk, not
+            // under the 7.7 GB tmpfs.
+            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("..")
+                .join("target")
+                .join("or-test-tmp")
+                .join("media-artifact-stub");
+            let _ = fs::remove_dir_all(&root);
             fs::create_dir_all(&root).unwrap();
             let source = root.join("ffmpeg_stub.rs");
             let executable = root.join(if cfg!(windows) {

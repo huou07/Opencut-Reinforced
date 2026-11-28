@@ -202,17 +202,16 @@ fn session_error(error: or_core::SessionError) -> ProjectBridgeError {
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let directory = std::env::temp_dir().join(format!(
-            "or-bridge-session-{name}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|value| value.as_nanos())
-                .unwrap_or(0)
-        ));
-        std::fs::create_dir_all(&directory).expect("a scratch directory");
-        directory.join(or_core::SESSION_FILE_NAME)
+    /// A session file inside a directory that removes itself.
+    ///
+    /// The guard comes back with the path so the lane keeps it alive, and it removes
+    /// itself even when the lane panics. The old helper built a directory under `/tmp`
+    /// and never removed it: these lanes alone left an `or-bridge-session-*` folder per
+    /// run per lane, which is part of how this host's 7.7 GB `tmpfs` filled up.
+    fn scratch(name: &str) -> (or_scratch::Scratch, std::path::PathBuf) {
+        let directory = or_scratch::Scratch::new(name);
+        let path = directory.join(or_core::SESSION_FILE_NAME);
+        (directory, path)
     }
 
     fn tab(project: or_core::ProjectId, path: &str) -> RememberedTab {
@@ -231,7 +230,7 @@ mod tests {
     /// A saved session comes back with the same tabs, order and active tab.
     #[test]
     fn a_session_survives_a_save_and_a_load() {
-        let path = scratch("roundtrip");
+        let (_guard, path) = scratch("roundtrip");
         let first = or_core::ProjectId::generate();
         let second = or_core::ProjectId::generate();
         save_workspace_session(
@@ -252,7 +251,7 @@ mod tests {
     /// A tab's view survives, including the playhead as an exact fraction.
     #[test]
     fn a_playhead_survives_as_a_fraction() {
-        let path = scratch("playhead");
+        let (_guard, path) = scratch("playhead");
         let project = or_core::ProjectId::generate();
         let mut remembered = tab(project, "/view.orproj");
         remembered.playhead = "7/3".to_owned();
@@ -275,7 +274,7 @@ mod tests {
     /// A tab nobody looked at stores no view, so the file stays minimal.
     #[test]
     fn an_untouched_tab_stores_no_view() {
-        let path = scratch("untouched");
+        let (_guard, path) = scratch("untouched");
         let project = or_core::ProjectId::generate();
         save_workspace_session(
             path.to_string_lossy().into_owned(),
@@ -294,7 +293,7 @@ mod tests {
     /// A missing file is an empty session; the first launch is not an error.
     #[test]
     fn a_missing_file_is_an_empty_session() {
-        let path = scratch("missing");
+        let (_guard, path) = scratch("missing");
         let loaded = load_workspace_session(path.to_string_lossy().into_owned())
             .expect("a missing file is the first launch");
         assert!(loaded.tabs.is_empty());
@@ -304,7 +303,7 @@ mod tests {
     /// A present but unreadable file is reported, not silently replaced.
     #[test]
     fn a_broken_file_is_reported() {
-        let path = scratch("broken");
+        let (_guard, path) = scratch("broken");
         std::fs::write(&path, b"{ not json").expect("the fixture must write");
         let error = load_workspace_session(path.to_string_lossy().into_owned())
             .expect_err("a broken file must be reported");
@@ -315,7 +314,7 @@ mod tests {
     /// A malformed playhead is refused with the reason, not dropped.
     #[test]
     fn a_malformed_playhead_is_refused() {
-        let path = scratch("badplayhead");
+        let (_guard, path) = scratch("badplayhead");
         let project = or_core::ProjectId::generate();
         let mut remembered = tab(project, "/bad.orproj");
         remembered.playhead = "seven".to_owned();
@@ -338,7 +337,7 @@ mod tests {
     /// would then look for a tab that is not there.
     #[test]
     fn a_stale_active_id_does_not_lose_the_tabs() {
-        let path = scratch("staleactive");
+        let (_guard, path) = scratch("staleactive");
         let open = or_core::ProjectId::generate();
         let closed = or_core::ProjectId::generate();
         save_workspace_session(
@@ -363,17 +362,11 @@ mod tests {
 mod group_bridge_tests {
     use super::*;
 
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let directory = std::env::temp_dir().join(format!(
-            "or-bridge-groups-{name}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|value| value.as_nanos())
-                .unwrap_or(0)
-        ));
-        std::fs::create_dir_all(&directory).expect("a scratch directory");
-        directory.join(or_core::SESSION_FILE_NAME)
+    /// A session file inside a directory that removes itself. See the sibling helper.
+    fn scratch(name: &str) -> (or_scratch::Scratch, std::path::PathBuf) {
+        let directory = or_scratch::Scratch::new(name);
+        let path = directory.join(or_core::SESSION_FILE_NAME);
+        (directory, path)
     }
 
     fn tab_with(project: or_core::ProjectId, group: &str) -> RememberedTab {
@@ -391,7 +384,7 @@ mod group_bridge_tests {
 
     #[test]
     fn a_group_and_the_tab_that_joined_it_survive_a_save_and_a_load() {
-        let path = scratch("roundtrip");
+        let (_guard, path) = scratch("roundtrip");
         let first = or_core::ProjectId::generate();
         let second = or_core::ProjectId::generate();
         save_workspace_session(
@@ -423,7 +416,7 @@ mod group_bridge_tests {
 
     #[test]
     fn a_saved_group_keeps_its_id_so_the_shell_can_find_it_again() {
-        let path = scratch("identity");
+        let (_guard, path) = scratch("identity");
         let project = or_core::ProjectId::generate();
         save_workspace_session(
             path.to_string_lossy().into_owned(),
@@ -446,7 +439,7 @@ mod group_bridge_tests {
 
     #[test]
     fn a_tab_naming_a_group_that_was_not_saved_is_refused() {
-        let path = scratch("dangling");
+        let (_guard, path) = scratch("dangling");
         let project = or_core::ProjectId::generate();
         // The order matters: groups are restored before tabs, so this reaches the model's
         // own refusal rather than being repaired silently.
@@ -462,7 +455,7 @@ mod group_bridge_tests {
 
     #[test]
     fn a_session_with_no_groups_writes_no_groups_key() {
-        let path = scratch("nokeys");
+        let (_guard, path) = scratch("nokeys");
         let project = or_core::ProjectId::generate();
         save_workspace_session(
             path.to_string_lossy().into_owned(),

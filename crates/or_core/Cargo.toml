@@ -14,6 +14,12 @@ subtitler = { version = "=2.9.0", default-features = false, features = ["srt", "
 uuid = { version = "1.26.1", features = ["serde", "v4"] }
 url = { version = "2.5.8", default-features = false, features = ["std"] }
 
+[dev-dependencies]
+# A lane that writes a fixture needs somewhere for it to go, and this host's 7.7 GB
+# `/tmp` tmpfs filled with 22 385 leftover `or-*` folders because that answer used to
+# be "wherever, and never remove it". `or_scratch` removes itself on the way out.
+or_scratch = { path = "../or_scratch" }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
 

@@ -12109,10 +12109,8 @@ mod desktop {
             let duration = video.duration().expect("video duration");
 
             let frames = 6_u64;
-            let directory =
-                std::env::temp_dir().join(format!("or-rotated-export-{}", std::process::id()));
-            std::fs::create_dir_all(&directory).expect("scratch directory");
-            let destination = directory.join("rotated.mp4");
+            let home = or_scratch::Scratch::new("rotated-export");
+            let destination = home.join("rotated.mp4");
             let _ = std::fs::remove_file(&destination);
 
             let project = or_core::ProjectDocument::new("rotated export");
@@ -12239,10 +12237,8 @@ mod desktop {
         #[ignore = "encodes with the codec-enabled FFmpeg profile; run with the lane's helper"]
         fn a_cancelled_export_publishes_nothing() {
             const FRAMES: u64 = 240;
-            let directory =
-                std::env::temp_dir().join(format!("or-cancel-export-{}", std::process::id()));
-            std::fs::create_dir_all(&directory).expect("scratch directory");
-            let destination = directory.join("cancelled.mp4");
+            let home = or_scratch::Scratch::new("cancel-export");
+            let destination = home.join("cancelled.mp4");
             let _ = std::fs::remove_file(&destination);
 
             let project = or_core::ProjectDocument::new("cancelled export");
@@ -12335,7 +12331,7 @@ mod desktop {
                 "a cancelled export must not publish {}",
                 destination.display()
             );
-            let orphans: Vec<_> = std::fs::read_dir(&directory)
+            let orphans: Vec<_> = std::fs::read_dir(&home)
                 .expect("scratch directory reads")
                 .filter_map(|entry| entry.ok())
                 .map(|entry| entry.file_name().to_string_lossy().into_owned())
@@ -14232,13 +14228,15 @@ mod desktop {
         /// process, and two deliveries that landed on the same path would delete
         /// each other's staging folder — a lane failing for a reason unrelated to
         /// what it measures.
-        fn scratch(name: &str) -> std::path::PathBuf {
-            static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            std::env::temp_dir().join(format!(
-                "or-sequence-reuse-plan-{name}-{}-{sequence}",
-                std::process::id()
-            ))
+        /// A delivery folder that removes itself, with the guard returned.
+        ///
+        /// It used to be a path this module built and never removed, and a delivered
+        /// folder plus its `plan.json` is megabytes: these lanes alone left 40
+        /// `or-sequence-reuse-plan-*` entries per run in this host's 7.7 GB `/tmp`
+        /// tmpfs, which is what made `cargo expand` fail with
+        /// `No space left on device (os error 28)`.
+        fn scratch(name: &str) -> or_scratch::Scratch {
+            or_scratch::Scratch::new(name)
         }
 
         /// A delivered sequence of `frames` frames, with the plan beside it.
@@ -14246,8 +14244,13 @@ mod desktop {
             frames: u64,
             size: (u32, u32),
             delivered: &or_core::RenderPlan,
-        ) -> std::path::PathBuf {
-            let folder = scratch("delivery");
+        ) -> (or_scratch::Scratch, std::path::PathBuf) {
+            let guard = scratch("delivery");
+            // The delivery is a folder INSIDE the guard, not the guard itself: a plan
+            // is written beside the destination (``<folder>.plan.json``), so using the
+            // guard as the destination put the plan one level above it and outside the
+            // removal.
+            let folder = guard.join("frames");
             let mut writer = or_media::PngSequenceExportWriter::create(&folder, size.0, size.1)
                 .expect("the delivery opens");
             let pixels = vec![7_u8; (size.0 * size.1 * 4) as usize];
@@ -14260,7 +14263,7 @@ mod desktop {
             let plan_path = plan_sidecar_path(&folder);
             let bytes = serde_json::to_vec_pretty(delivered).expect("a plan");
             std::fs::write(&plan_path, bytes).expect("the plan is written");
-            folder
+            (guard, folder)
         }
 
         #[test]
@@ -14271,7 +14274,7 @@ mod desktop {
             // asserts exactly that, because an all-or-nothing answer would pass a
             // lane that only asked whether ANY frame was reused.
             let before = plan_spans(4, &[("a", "1", 0, 4), ("b", "1", 2, 4)]);
-            let folder = delivery(4, SIZE, &before);
+            let (_guard, folder) = delivery(4, SIZE, &before);
             let after = plan_spans(4, &[("a", "1", 0, 4), ("b", "2", 2, 4)]);
             let reuse = reuse_plan(Some(&after), Some(&folder), SIZE, 4);
             assert!(
@@ -14284,7 +14287,6 @@ mod desktop {
                 vec![0, 1],
                 "only the frames the changed clip does not draw can be copied"
             );
-            let _ = std::fs::remove_dir_all(&folder);
         }
 
         /// A real sequence export that copied a frame instead of rendering it.
@@ -14609,7 +14611,7 @@ mod desktop {
         #[test]
         fn an_unchanged_project_reuses_every_frame() {
             let before = plan(4, &[("a", "1")]);
-            let folder = delivery(4, SIZE, &before);
+            let (_guard, folder) = delivery(4, SIZE, &before);
             let reuse = reuse_plan(Some(&before), Some(&folder), SIZE, 4);
             assert!(reuse.refusal().is_none());
             assert_eq!(
@@ -14618,12 +14620,12 @@ mod desktop {
                 "nothing changed, so nothing needs rendering again"
             );
             assert_eq!(reuse.source.as_deref(), Some(folder.as_path()));
-            let _ = std::fs::remove_dir_all(&folder);
         }
 
         #[test]
         fn a_delivery_with_no_plan_beside_it_is_refused_rather_than_guessed() {
-            let folder = scratch("no-plan");
+            let guard = scratch("no-plan");
+            let folder = guard.join("frames");
             let mut writer = or_media::PngSequenceExportWriter::create(&folder, SIZE.0, SIZE.1)
                 .expect("the delivery opens");
             writer
@@ -14643,13 +14645,12 @@ mod desktop {
                 "the refusal must name what is missing: {reason}"
             );
             assert!(reuse.reused.is_empty());
-            let _ = std::fs::remove_dir_all(&folder);
         }
 
         #[test]
         fn a_delivery_of_another_shape_or_length_is_refused() {
             let before = plan(4, &[("a", "1")]);
-            let folder = delivery(4, SIZE, &before);
+            let (_guard, folder) = delivery(4, SIZE, &before);
             let wrong_shape = reuse_plan(Some(&before), Some(&folder), (32, 18), 4);
             let reason = wrong_shape
                 .refusal()
@@ -14666,7 +14667,6 @@ mod desktop {
                 reason.contains('4') && reason.contains('5'),
                 "the refusal must name both lengths: {reason}"
             );
-            let _ = std::fs::remove_dir_all(&folder);
         }
 
         #[test]
@@ -14683,7 +14683,7 @@ mod desktop {
         #[test]
         fn every_frame_differing_is_refused_in_words_rather_than_silently() {
             let before = plan(4, &[("a", "1")]);
-            let folder = delivery(4, SIZE, &before);
+            let (_guard, folder) = delivery(4, SIZE, &before);
             let after = plan(4, &[("a", "2")]);
             let reuse = reuse_plan(Some(&after), Some(&folder), SIZE, 4);
             let reason = reuse.refusal().expect("nothing to reuse is said out loud");
@@ -14691,7 +14691,6 @@ mod desktop {
                 reason.contains("every frame differs"),
                 "the refusal must say that nothing could be reused: {reason}"
             );
-            let _ = std::fs::remove_dir_all(&folder);
         }
     }
 

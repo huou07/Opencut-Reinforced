@@ -289,17 +289,15 @@ fn parse_asset_kind(name: &str) -> Option<AssetKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    fn scratch(name: &str) -> String {
-        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "or-user-asset-bridge-{name}-{}-{}",
-            std::process::id(),
-            SEQUENCE.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        path.to_string_lossy().into_owned()
+    /// A library root that removes itself.
+    ///
+    /// It used to be a path this module built and never removed, which is how 543
+    /// `or-*` directories accumulated in this host's 7.7 GB `/tmp` tmpfs and
+    /// eventually failed `cargo expand` with `No space left on device`. `Scratch`
+    /// removes the root on the way out, including when a lane panics.
+    fn scratch(name: &str) -> or_scratch::Scratch {
+        or_scratch::Scratch::new(name)
     }
 
     fn mit() -> UserAssetLicenceInput {
@@ -337,7 +335,8 @@ mod tests {
 
     #[test]
     fn a_file_added_through_the_bridge_is_listed_with_its_state_and_its_credit() {
-        let root = scratch("adds");
+        let guard = scratch("adds");
+        let root = guard.path().to_string_lossy().into_owned();
         let added = add_bytes(&root, "Front door knock");
         assert_eq!(added.id, "front-door-knock");
         assert_eq!(added.kind, "sound_effect");
@@ -371,7 +370,8 @@ mod tests {
     /// credits.
     #[test]
     fn one_credit_line_shared_by_two_entries_is_printed_once() {
-        let root = scratch("dedup");
+        let guard = scratch("dedup");
+        let root = guard.path().to_string_lossy().into_owned();
         for name in ["First knock", "Second knock"] {
             let result = add_user_asset_bytes(
                 root.clone(),
@@ -397,7 +397,8 @@ mod tests {
 
     #[test]
     fn a_refusal_says_which_rule_it_broke_rather_than_succeeding_quietly() {
-        let root = scratch("refusals");
+        let guard = scratch("refusals");
+        let root = guard.path().to_string_lossy().into_owned();
         let result = add_user_asset_bytes(
             root.clone(),
             "no-extension".to_owned(),
@@ -444,7 +445,8 @@ mod tests {
 
     #[test]
     fn a_blank_licence_name_reads_as_reserved_rather_than_as_no_licence() {
-        let root = scratch("blank-licence");
+        let guard = scratch("blank-licence");
+        let root = guard.path().to_string_lossy().into_owned();
         let result = add_user_asset_bytes(
             root,
             "bed.wav".to_owned(),
@@ -473,7 +475,8 @@ mod tests {
 
     #[test]
     fn a_deleted_entry_is_deleted_and_deleting_it_twice_is_an_answer() {
-        let root = scratch("delete");
+        let guard = scratch("delete");
+        let root = guard.path().to_string_lossy().into_owned();
         let added = add_bytes(&root, "Gone");
         let first = delete_user_asset(root.clone(), added.id.clone());
         assert!(first.succeeded);
@@ -489,7 +492,8 @@ mod tests {
 
     #[test]
     fn a_file_edited_behind_the_entry_is_reported_in_the_listing() {
-        let root = scratch("changed");
+        let guard = scratch("changed");
+        let root = guard.path().to_string_lossy().into_owned();
         let added = add_bytes(&root, "Edited");
         std::fs::write(
             std::path::Path::new(&root).join(&added.file),
@@ -511,7 +515,8 @@ mod tests {
 
     #[test]
     fn adding_a_file_from_disk_copies_it_so_the_source_can_go_away() {
-        let root = scratch("from-disk");
+        let guard = scratch("from-disk");
+        let root = guard.path().to_string_lossy().into_owned();
         let source = std::env::temp_dir().join(format!(
             "or-user-asset-source-{}-{}.wav",
             std::process::id(),
