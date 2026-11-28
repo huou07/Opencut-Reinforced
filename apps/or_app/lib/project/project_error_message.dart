@@ -48,6 +48,18 @@ String projectErrorMessage(
     'The saved scene could not be read: it is not JSON this build understands.',
   'MOTION_ASSET_INVALID_VALUE' =>
     'The saved scene has a value its own parameter does not allow.',
+  // The project HOST's own refusals. A host that is going away, that lost a lock, or
+  // that was replaced under an attachment is an ordinary event in a desktop app and
+  // not a malfunction, so each sentence says whether the work survived and what to do
+  // next. Before these, all six reached a person as the engine's fragment — "project
+  // host is closing" beside a save button that had already been pressed.
+  'PROJECT_HOST_UNAVAILABLE' => 'The part of OR that holds this project stopped responding. Save and reopen the project; nothing on disk was changed.',
+  'PROJECT_CLOSING' => 'This project is closing, so that action did not run. Wait for the window to finish closing, then reopen it.',
+  'PROJECT_UNAVAILABLE' => 'The project host is not answering right now. Close and reopen the project to reconnect.',
+  'PROJECT_SESSION_MISMATCH' => 'That action was prepared for a project that is no longer open in this place. Reopen the project and try again.',
+  'PROJECT_REVISION_CONFLICT' => 'The project changed while that action was being prepared. The current state is refreshed; try the action again.',
+  'PROJECT_ID_MISMATCH' => 'That action belongs to a different project. Reopen this one and try again.',
+  'PROJECT_INSTANCE_MISMATCH' => 'This project was reopened since that action was prepared. The current state is refreshed; try again.',
   // A timeline edit is refused because of a fact about the project the person
   // asked to change — a track is locked, a clip is not there any more — so the
   // engine's fragment ("clips overlap") is not an answer: each sentence names the

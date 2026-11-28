@@ -230,6 +230,16 @@ Both directions are held: a sentence removed from the table reports which code a
 would now read the engine's words for, and a refusal ADDED to the enum reports the code
 that did not exist when the lane was written.
 
+The project HOST's own refusals are held the same way. Six codes a project command can
+be refused with had no sentence — a host that is closing, that lost its lock, that was
+replaced under an attachment, a stale revision, a different project id, a stale instance
+— and each reached a person as the engine's fragment: "project host is closing" beside a
+save button that had already been pressed. They now say whether the work survived and
+what to do next, and `crates/or_app_bridge/tests/project_refusal_sentences.rs` scans the
+project API for project-level literals so the next one cannot arrive without a sentence.
+It scans the API rather than modelling the functions that write the codes, because the
+export table's first extractor modelled its shapes and found four of eighteen.
+
 ## Gaps
 
 - No in-app editor or "reveal in Finder" for the workspace; it is a folder the

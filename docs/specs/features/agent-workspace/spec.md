@@ -189,39 +189,6 @@ could corrupt a project file.
   that the decoder lives in the running application) and MUST document the flag
   rather than being excepted.
 
-## Test mapping
-
-| Criterion | Check | Kind |
-|---|---|---|
-| AC1, AC2 | `apps/or_app/test/agent_workspace_test.dart::a bundle refuses paths that escape the workspace` and the install-mode tests at `:47`, `:76`, `:96` | unit |
-| AC3, AC4, AC5 | `apps/or_app/test/agent_workspace_test.dart::{runtime files bind the workspace to the app, a CLI path with spaces and quotes is shell-quoted, a Windows workspace gets a batch wrapper the agent can run, the bundled asset carries the index, guides and skills}` | unit |
-| AC6 | `tooling/or-agent-workspace/test/bundle.test.mjs::{the checked-in bundle matches the workspace source, the bundle carries the index, guides, skills and tools}` | node |
-| AC7 | `tooling/or-agent-workspace/test/bundle.test.mjs::AGENTS.md routes every guide and skill` | node |
-| AC8 | `tooling/or-agent-workspace/test/bundle.test.mjs::every skill declares a kebab-case name equal to its directory` | node |
-| AC9 | `tooling/or-agent-workspace/test/bundle.test.mjs::the scaffold writes a scene the V1 envelope accepts`; `tools.test.mjs` music/voiceover cases | node |
-| AC10 | `tooling/or-agent-workspace/test/bundle.test.mjs::{no rendered production content ships in the bundle, no hidden container metadata leaks into the bundle}` | node |
-| AC11 | `crates/or_cli/tests/commands.rs::the_timeline_help_and_its_refusal_name_the_same_surface` and `::every_noun_help_and_refusal_name_the_same_surface` — parse each noun's `--help`, assert every documented verb answers its own scoped help, and assert the refusal names every one, over `project`, `media`, `motion`, `workspace`, `export`, `assets`, `effects` and `composition`. **Proven red four ways**: the shipped constant missing four verbs reports `a refusal must name the whole surface; it omits ["loudness-target", "plan", "add-keyframe", "clear-animation"]`; a help line renamed to a verb that does not dispatch reports `["render-plan"]`; narrowing the project refusal reports `or project's refusal must name the whole surface; it omits ["audit", "receipt"]`; narrowing the effects one reports `["transitions"]` | cli |
-| AC11b | `crates/or_cli/tests/commands.rs::every_nested_reading_verb_refuses_an_option_it_does_not_take` — one unknown flag per sub-action of all four nested groups, through the shipped binary. **Proven red twice**: with the guards removed it reports `or effects presets list ignores an option it does not take` AND `or effects transitions list ignores an option it does not take`; with either guard restored alone only the other is named | cli |
-| AC12 | `crates/or_cli/tests/commands.rs::every_flag_a_timeline_usage_line_prints_is_a_flag_that_verb_accepts` and `::every_flag_a_timeline_verb_accepts_is_a_flag_its_usage_line_prints` — for all 48 timeline verbs, parse the usage line's flag names and probe each one alone through the binary; the second lane runs the pairs in parallel (53 s serial, 4 s at eight workers). **Proven red three ways**: the shipped text reported `or timeline tracks documents --offset and refuses it` (plus `--limit`, and `roll-clip --edge`/`--to`); a flag added back to the `tracks` line reports `documents --limit and refuses it`; the three flags `set-clip-visual` accepted but never printed report `accepts --bypass and never prints it` (plus `--clear-effects`, `--preset`) | cli |
-| AC15 | `apps/or_app/test/project_error_message_test.dart::every timeline refusal a command can return reads as a sentence`, a table over the twenty codes `operation_error_code` emits for a timeline or media command, asserting both the sentence and that the engine's fragment did not win. **Proven red**: dropping the twenty clauses gives `Expected: contains 'it is locked' / Actual: 'the engine fragment'` — `TIMELINE_TRACK_LOCKED must read as a sentence a person can act on` | Dart unit |
-| AC15 (self-enforcing) | `crates/or_app_bridge/tests/refusal_sentences.rs` reads `OperationErrorCode`'s variants out of `crates/or_core/src/application/types.rs`, derives each code the way serde does, and reads the codes `apps/or_app/lib/project/project_error_message.dart` answers — the two questions are one file away from each other, so the table cannot drift. **Proven red**: removing `'TIMELINE_TRACK_LOCKED' =>` from the app gives `a person would read the engine's own words for ["TIMELINE_TRACK_LOCKED"]`; ADDING a `TimelineProbeAdded` variant (with its bridge arm, so it compiles) gives `["TIMELINE_PROBE_ADDED"]` — a code that did not exist when the lane was written | Rust integration |
-
-Recorded test gaps: no test drives the install into a real application-support
-folder on Linux or Windows; the packaged-bundle CLI resolution (`Contents/MacOS/or`)
-is verified by hand on macOS only.
-
-## Non-goals and rejected alternatives
-
-- No per-project workspace, no per-project motion library, no user-invocable
-  workspace command list.
-- No secret in the workspace and no project file written directly by the agent.
-- Rejected: installing the workspace outside the app's control (a user folder would
-  drift from the bundle and break the CLI binding); shipping `tools/or` as a
-  committed file (it must be regenerated per connection); auto-invoking the
-  production tools from the app (they are agent-driven, not app-driven).
-
-## Open decisions
-
 - **AC15** Every code a TIMELINE or MEDIA command can return MUST have a sentence in
   the app's one table, and that sentence MUST name the move that resolves the refusal
   rather than restate the engine's fragment: "clips overlap" is a description, and a
@@ -240,6 +207,48 @@ is verified by hand on macOS only.
   fail for the RIGHT reason: the count is a floor, so a new code reports
   "a person would read the engine's own words for [...]" and not a mismatch about
   arithmetic.
+
+  The rule covers the PROJECT HOST's own refusals as well as a command's: a host that
+  is closing, that lost its lock or that was replaced under an attachment is an ordinary
+  desktop event, and "project host is closing" beside a save button that has already
+  been pressed is not an answer. A code the project API can refuse with MUST have a
+  sentence, and the lane that holds it MUST scan the API for project-level literals
+  rather than model the functions that write them — the export table's first extractor
+  modelled its shapes and missed half the codes.
+
+## Test mapping
+
+| Criterion | Check | Kind |
+|---|---|---|
+| AC1, AC2 | `apps/or_app/test/agent_workspace_test.dart::a bundle refuses paths that escape the workspace` and the install-mode tests at `:47`, `:76`, `:96` | unit |
+| AC3, AC4, AC5 | `apps/or_app/test/agent_workspace_test.dart::{runtime files bind the workspace to the app, a CLI path with spaces and quotes is shell-quoted, a Windows workspace gets a batch wrapper the agent can run, the bundled asset carries the index, guides and skills}` | unit |
+| AC6 | `tooling/or-agent-workspace/test/bundle.test.mjs::{the checked-in bundle matches the workspace source, the bundle carries the index, guides, skills and tools}` | node |
+| AC7 | `tooling/or-agent-workspace/test/bundle.test.mjs::AGENTS.md routes every guide and skill` | node |
+| AC8 | `tooling/or-agent-workspace/test/bundle.test.mjs::every skill declares a kebab-case name equal to its directory` | node |
+| AC9 | `tooling/or-agent-workspace/test/bundle.test.mjs::the scaffold writes a scene the V1 envelope accepts`; `tools.test.mjs` music/voiceover cases | node |
+| AC10 | `tooling/or-agent-workspace/test/bundle.test.mjs::{no rendered production content ships in the bundle, no hidden container metadata leaks into the bundle}` | node |
+| AC11 | `crates/or_cli/tests/commands.rs::the_timeline_help_and_its_refusal_name_the_same_surface` and `::every_noun_help_and_refusal_name_the_same_surface` — parse each noun's `--help`, assert every documented verb answers its own scoped help, and assert the refusal names every one, over `project`, `media`, `motion`, `workspace`, `export`, `assets`, `effects` and `composition`. **Proven red four ways**: the shipped constant missing four verbs reports `a refusal must name the whole surface; it omits ["loudness-target", "plan", "add-keyframe", "clear-animation"]`; a help line renamed to a verb that does not dispatch reports `["render-plan"]`; narrowing the project refusal reports `or project's refusal must name the whole surface; it omits ["audit", "receipt"]`; narrowing the effects one reports `["transitions"]` | cli |
+| AC11b | `crates/or_cli/tests/commands.rs::every_nested_reading_verb_refuses_an_option_it_does_not_take` — one unknown flag per sub-action of all four nested groups, through the shipped binary. **Proven red twice**: with the guards removed it reports `or effects presets list ignores an option it does not take` AND `or effects transitions list ignores an option it does not take`; with either guard restored alone only the other is named | cli |
+| AC12 | `crates/or_cli/tests/commands.rs::every_flag_a_timeline_usage_line_prints_is_a_flag_that_verb_accepts` and `::every_flag_a_timeline_verb_accepts_is_a_flag_its_usage_line_prints` — for all 48 timeline verbs, parse the usage line's flag names and probe each one alone through the binary; the second lane runs the pairs in parallel (53 s serial, 4 s at eight workers). **Proven red three ways**: the shipped text reported `or timeline tracks documents --offset and refuses it` (plus `--limit`, and `roll-clip --edge`/`--to`); a flag added back to the `tracks` line reports `documents --limit and refuses it`; the three flags `set-clip-visual` accepted but never printed report `accepts --bypass and never prints it` (plus `--clear-effects`, `--preset`) | cli |
+| AC15 | `apps/or_app/test/project_error_message_test.dart::every timeline refusal a command can return reads as a sentence`, a table over the twenty codes `operation_error_code` emits for a timeline or media command, asserting both the sentence and that the engine's fragment did not win. **Proven red**: dropping the twenty clauses gives `Expected: contains 'it is locked' / Actual: 'the engine fragment'` — `TIMELINE_TRACK_LOCKED must read as a sentence a person can act on` | Dart unit |
+| AC15 (self-enforcing) | `crates/or_app_bridge/tests/refusal_sentences.rs` reads `OperationErrorCode`'s variants out of `crates/or_core/src/application/types.rs`, derives each code the way serde does, and reads the codes `apps/or_app/lib/project/project_error_message.dart` answers — the two questions are one file away from each other, so the table cannot drift. **Proven red**: removing `'TIMELINE_TRACK_LOCKED' =>` from the app gives `a person would read the engine's own words for ["TIMELINE_TRACK_LOCKED"]`; ADDING a `TimelineProbeAdded` variant (with its bridge arm, so it compiles) gives `["TIMELINE_PROBE_ADDED"]` — a code that did not exist when the lane was written | Rust integration |
+| AC15 (project host) | `crates/or_app_bridge/tests/project_refusal_sentences.rs` scans `crates/or_app_bridge/src/api/project.rs` for project-level codes — the six `host_error` writes plus the two the transcription path writes — and requires a sentence for each in `projectErrorMessage`. **Proven red**: deleting the `PROJECT_CLOSING` clause gives `a person would read the engine's own words for ["PROJECT_CLOSING"]` | Rust integration |
+
+Recorded test gaps: no test drives the install into a real application-support
+folder on Linux or Windows; the packaged-bundle CLI resolution (`Contents/MacOS/or`)
+is verified by hand on macOS only.
+
+## Non-goals and rejected alternatives
+
+- No per-project workspace, no per-project motion library, no user-invocable
+  workspace command list.
+- No secret in the workspace and no project file written directly by the agent.
+- Rejected: installing the workspace outside the app's control (a user folder would
+  drift from the bundle and break the CLI binding); shipping `tools/or` as a
+  committed file (it must be regenerated per connection); auto-invoking the
+  production tools from the app (they are agent-driven, not app-driven).
+
+## Open decisions
 
 - **Non-macOS install.** The real installed workspace is verified on macOS only;
   applying the bundle to a Linux or Windows application-support folder is
