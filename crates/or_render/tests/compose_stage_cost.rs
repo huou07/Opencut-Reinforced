@@ -133,6 +133,27 @@ fn composited_nv12_stage_cost() {
         feather_basis_points: 1_000,
         ..or_core::Mask::default()
     };
+
+    // The row the product actually pays: a blended layer that also carries the
+    // scissor the text path sets, so the backdrop copy is bounded by the glyphs
+    // rather than by the frame. This is the measurement behind
+    // `blit_rect_into` — with a full-frame copy this row and the one above it are
+    // the same, because the copy ignored the scissor entirely.
+    measure("video_plus_scissored_blended_text", || {
+        let nv12 = Nv12VideoLayer::new(WIDTH, HEIGHT, &luma, &chroma).expect("a video layer");
+        let text = RgbaVideoLayer::new(WIDTH, HEIGHT, &rgba)
+            .expect("a text layer")
+            .with_blend(or_core::BlendMode::Multiply)
+            .with_scissor(0, 0, 320, 180);
+        let planes = renderer
+            .composite_layers_nv12(
+                size,
+                &[CompositorLayer::Nv12(nv12), CompositorLayer::Rgba(text)],
+            )
+            .expect("a scissored blended composite");
+        planes.luma().len() + planes.chroma().len()
+    });
+
     measure("video_plus_blended_text", || {
         let nv12 = Nv12VideoLayer::new(WIDTH, HEIGHT, &luma, &chroma).expect("a video layer");
         let text = RgbaVideoLayer::new(WIDTH, HEIGHT, &rgba)

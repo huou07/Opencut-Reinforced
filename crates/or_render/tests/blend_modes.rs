@@ -309,3 +309,73 @@ fn an_all_normal_stack_is_unchanged() {
         "all normal",
     );
 }
+
+/// A scissored blended layer draws the same pixels inside its scissor, and nothing
+/// outside it.
+///
+/// This is the claim `blit_rect_into` rests on. The backdrop a blended layer samples is
+/// now copied only inside the layer's scissor, so the shader must never READ a pixel
+/// outside that rect and never WRITE one either. Both halves are asserted, because
+/// either failing is silent: a missing read draws a blended pixel from stale bytes, and
+/// a stray write puts the layer where it was told not to go.
+#[test]
+fn a_scissored_blended_layer_draws_only_inside_its_scissor() {
+    let base = flat([90, 60, 30, 255], BlendMode::Normal);
+    let over = flat([200, 140, 70, 255], BlendMode::Multiply);
+    let size = RenderSize::new(SIZE, SIZE).expect("a non-zero size");
+    let renderer = match device() {
+        Ok(renderer) => renderer,
+        Err(error) => {
+            println!("BLEND UNVERIFIED no usable wgpu adapter: {error}");
+            return;
+        }
+    };
+    let half = SIZE / 2;
+    let whole = renderer
+        .composite_layers(
+            size,
+            &[
+                CompositorLayer::Rgba(layer(base, BlendMode::Normal)),
+                CompositorLayer::Rgba(layer(over, BlendMode::Multiply)),
+            ],
+        )
+        .expect("a composited frame");
+    let scissored = renderer
+        .composite_layers(
+            size,
+            &[
+                CompositorLayer::Rgba(layer(base, BlendMode::Normal)),
+                CompositorLayer::Rgba(
+                    RgbaVideoLayer::new(SIZE, SIZE, over)
+                        .expect("a flat layer")
+                        .with_blend(BlendMode::Multiply)
+                        .with_scissor(0, 0, half, half),
+                ),
+            ],
+        )
+        .expect("a scissored composite");
+    let mut inside_differing = 0_usize;
+    let mut outside_changed = 0_usize;
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let at = ((y * SIZE + x) * 4) as usize;
+            let drawn = &scissored.pixels()[at..at + 4];
+            if x < half && y < half {
+                if *drawn != whole.pixels()[at..at + 4] {
+                    inside_differing += 1;
+                }
+            } else if *drawn != base[at..at + 4] {
+                outside_changed += 1;
+            }
+        }
+    }
+    assert_eq!(
+        inside_differing, 0,
+        "a scissored blend drew {inside_differing} pixels differently inside its scissor, \
+         so the bounded backdrop copy missed a pixel the shader reads"
+    );
+    assert_eq!(
+        outside_changed, 0,
+        "{outside_changed} pixels outside the scissor changed, so the layer wrote past it"
+    );
+}
