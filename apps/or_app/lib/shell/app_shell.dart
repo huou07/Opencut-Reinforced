@@ -8324,6 +8324,13 @@ class _AppShellState extends State<AppShell> {
   /// another project's file.
   Future<void> _refreshAfterTabSwitch(ProjectSessionHandle session) async {
     final refreshGeneration = ++_mediaRefreshGeneration;
+    // The remembered filter belongs to the session that just went out of front.
+    // Clearing it here as well as in `_startProject` is the whole point: two paths
+    // install a session, and a rule written in one of them is a rule the other one
+    // breaks — the shape this shell has now produced three times.
+    _mediaSearchQuery = null;
+    _mediaSearchDebounce?.cancel();
+    _mediaSearchDebounce = null;
     _timelineTracks = null;
     _timelineClipPages.clear();
     _timelineMarkerPage = null;
@@ -8349,6 +8356,11 @@ class _AppShellState extends State<AppShell> {
           (tab) => tab.copyWith(name: view.name),
         );
       });
+      // Clearing the page and stopping at the summary left the panel empty with the
+      // word "Import a video…" in it: the library of a project that plainly has one
+      // was never read again. Reading only the summary was the defect — a tab switch
+      // has to refill what the tab shows, not just its name.
+      await _refreshProjectState(session, known: view);
     } on Object {
       if (!mounted || !identical(session, _activeSession)) return;
       _showUnavailable('The project could not be read after switching tabs.');

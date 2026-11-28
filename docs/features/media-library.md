@@ -259,6 +259,12 @@ across, it loaded the new project's library narrowed by the old project's word w
 the field on screen was empty, which reads as a library that lost most of its files
 and offers no visible cause.
 
+Two paths install a session — opening a project, and activating a tab that is already
+live — and the rule was written into the first alone. A tab switch searched the other
+project with the word just left, and cleared the page without reading a new one, so
+the library of a project that plainly has one was never shown again. Both paths now
+clear the filter and refill what the tab shows.
+
 ## Known gaps
 
 Representative camera-media compatibility and Android physical-device

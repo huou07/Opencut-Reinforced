@@ -13439,6 +13439,78 @@ void main() {
     );
   });
 
+  /// Switching between open TABS forgets the search as well.
+  ///
+  /// Two paths install a session: opening a project, and activating a tab that is
+  /// already live. Only the first cleared the remembered filter, so a tab switch
+  /// loaded the other project narrowed by the word typed into the one just left —
+  /// the same absence with no cause, reached by a different gesture.
+  /// Switching between open TABS forgets the search as well.
+  ///
+  /// Two paths install a session: opening a project, and activating a tab that is
+  /// already live. Only the first cleared the remembered filter, so a tab switch
+  /// loaded the other project narrowed by the word typed into the one just left —
+  /// the same absence with no cause, reached by a different gesture.
+  testWidgets('switching tabs forgets the search of the tab just left', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway()
+      ..initialMedia = [
+        for (var index = 0; index < 20; index++)
+          _mediaFixture('row-$index', '/library/clip-$index.mp4'),
+      ];
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/tab-one.orproj'
+      ..mediaPaths = ['/tmp/interview.mp4'];
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Tab one');
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('media-search')), 'clip');
+    await _settleSearch(tester);
+    expect(gateway.mediaListQueries.last, 'clip');
+
+    // A second project opened from Home, so the strip has two tabs and the tab
+    // switch — not the open path — is what the rest of the lane exercises.
+    gateway._savedByPath['/tmp/tab-two.orproj'] = ProjectReadModel(
+      projectId: '66666666-6666-4666-8666-666666666666',
+      projectInstanceId: 'instance-tab-two',
+      revision: BigInt.zero,
+      name: 'Tab two',
+      dirty: false,
+      descriptorPath: '/tmp/or-session-tab-two.json',
+    );
+    picker.openPath = '/tmp/tab-two.orproj';
+    await tester.tap(find.byKey(const ValueKey('or-brand-home')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('home-open-project')));
+    await tester.pumpAndSettle();
+    expect(gateway.mediaListQueries.last, '');
+
+    // A word of its own in the second tab, so a filter that survived the switch is
+    // distinguishable from the one this project was already using.
+    await tester.enterText(
+      find.byKey(const ValueKey('media-search')),
+      'interview',
+    );
+    await _settleSearch(tester);
+    expect(gateway.mediaListQueries.last, 'interview');
+
+    // Back to the first tab: its library must be read whole, not narrowed by the
+    // word the tab just left was using.
+    await tester.tap(
+      find.byKey(const ValueKey('project-tab-/tmp/tab-one.orproj')),
+    );
+    for (var frame = 0; frame < 8; frame++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(
+      gateway.mediaListQueries.last,
+      '',
+      reason: 'a tab switch must not search the other project with this word',
+    );
+  });
+
   /// A refresh must keep the search that is on screen.
   ///
   /// Refreshing the library re-read the first page of the WHOLE library, so a

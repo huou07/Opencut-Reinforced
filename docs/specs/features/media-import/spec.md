@@ -112,6 +112,14 @@ transcode, install a build, or file a bug.
   same row with its format and duration, and a line that omits the warning reads as
   a file that will play. Every surface that lists an item MUST ask that one
   function rather than keeping its own answer.
+- **R26** Every path that installs a session MUST clear the remembered filter, and
+  MUST refill what the tab shows. Two paths do install one — opening a project file
+  and activating a tab that is already live — and the rule was written into the first
+  alone, so a tab switch searched the other project with the word just left and left
+  the library unread behind a page it had cleared. A rule written in one of two
+  places that must both hold is a rule the other place breaks; the pair MUST be
+  asserted, not the single site.
+
 - **R25** A remembered filter MUST NOT outlive the project it was typed against.
   Opening another project MUST start with no filter and no pending search, because the
   filter is a memory the shell keeps on the field's behalf: carried across, it loads
@@ -302,6 +310,7 @@ transcode, install a build, or file a bug.
 | R23 | `apps/or_app/test/widget_test.dart::loading more rows keeps the search that asked for them`. **Proven red twice**: dropping the `query` from the load-more request gives `Expected: 'clip' / Actual: ''` — `loading more rows must ask for more MATCHES, not the library`; and never remembering the query the search asked for gives the same failure, because the request then has nothing to carry | widget |
 | R24 | `apps/or_app/test/widget_test.dart::refreshing the library keeps the search that is on screen`. **Proven red**: dropping the `query` from the refresh gives `Expected: 'clip' / Actual: ''` — `a refresh must re-read the page the field is asking for` | widget |
 | R25 | `apps/or_app/test/widget_test.dart::opening another project forgets the last search`, which opens a second project through Home after searching the first. **Proven red**: leaving the memory in place gives `Expected: '' / Actual: 'clip'` — `a new project must not be searched with the old one's word` | widget |
+| R26 | `apps/or_app/test/widget_test.dart::switching tabs forgets the search of the tab just left`, which puts a word into the first tab, a different word into the second, and returns by the strip. **Proven red twice**: keeping the filter on the tab path gives `Expected: '' / Actual: 'interview'`; and NOT refilling the library after a switch gives the same failure, because the last request is then the one the tab that went out of front made | widget |
 | R16 | `crates/or_core/src/application/tests/media.rs::media_list_searches_the_whole_library_before_cutting_a_page` (both holidays across two one-row pages, case folding, a name fragment, no match, absent filter, empty filter, project unchanged); `crates/or_cli/tests/commands.rs::a_media_search_finds_a_source_beyond_the_first_page` (page two is the other match, the empty search does not read as an empty library); `apps/or_app/test/widget_test.dart::a search reaches the engine and finds a row beyond the loaded page` (120 rows, the match on page three). **Proven red** by: the core ignoring the filter (`both holidays match / left: 3 right: 2`), the core filtering the id instead of the name (`left: 0 right: 2`), the CLI dropping `--query` from its accepted flags (`unknown option: --query`), the CLI parsing the flag and omitting it from the request (`left: Number(3) right: 2`), the empty-search sentence folded into the empty library (`an empty search must not read as an empty library: No media items (0 total).`), the shell never asking (`the field must ask the engine, not only the rows in hand`, `Expected: 'holiday' / Actual: ''`), and the field never notifying (`Expected: 'holiday' / Actual: ''`) | core, CLI, widget |
 | AC1 end to end | `scripts/ui_scenarios/existing-project-import.json` | journey |
 
