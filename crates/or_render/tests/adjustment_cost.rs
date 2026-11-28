@@ -26,8 +26,11 @@ mod support;
 
 use std::time::Instant;
 
-use or_core::{Crop, Opacity, Transform};
-use or_render::{CompositorLayer, RenderDevice, RenderSize, RgbaVideoLayer};
+use or_core::{Crop, EffectReference, Mask, Opacity, Transform};
+use or_render::{
+    AdjustmentLayer, CompositorLayer, GradeControls, RenderDevice, RenderScale, RenderSize,
+    RgbaVideoLayer,
+};
 
 const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 1080;
@@ -241,5 +244,107 @@ fn a_grade_with_nothing_to_do_costs_about_a_copy() {
     println!(
         "adjustment_cost: an empty grade over a standing 1080p buffer costs {:.2} ms",
         median(samples)
+    );
+}
+
+/// The shape that was actually shipped: a drawable grade stays on the device.
+///
+/// The lanes above price the two SHAPES — a backdrop through the host and a
+/// backdrop on the device — on a stack with an EMPTY grade, where the host shape's
+/// arithmetic is free and only the transfer shows. This lane prices a grade with
+/// real effects in it, which is the case a person has on the timeline, and it reads
+/// the difference between a boundary the device can draw and one it cannot (a mask,
+/// here) inside one build.
+#[test]
+#[ignore = "measures cost; run with --ignored --nocapture"]
+fn a_drawable_grade_stays_on_the_device_and_a_masked_one_does_not() {
+    let renderer: &RenderDevice = match support::device() {
+        Ok(renderer) => renderer,
+        Err(error) => {
+            println!("adjustment_cost: no usable wgpu adapter: {error}");
+            return;
+        }
+    };
+    let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
+    let base = frame(40);
+    let top = frame(90);
+    static EFFECTS: [EffectReference; 3] = [
+        EffectReference::Exposure { stops_milli: 300 },
+        EffectReference::Contrast {
+            amount_milli: 1_150,
+        },
+        EffectReference::Saturation {
+            amount_milli: 1_300,
+        },
+    ];
+
+    let stack = |mask: Option<Mask>| {
+        let mut layers: Vec<CompositorLayer<'_>> = Vec::with_capacity(2);
+        layers.push(CompositorLayer::Rgba(
+            RgbaVideoLayer::new(WIDTH, HEIGHT, &base)
+                .expect("base layer")
+                .with_visual_settings(Transform::IDENTITY, Crop::NONE, Opacity::OPAQUE)
+                .expect("base settings"),
+        ));
+        layers.push(CompositorLayer::Adjustment(AdjustmentLayer {
+            effects: &EFFECTS,
+            bypassed: 0,
+            grade: GradeControls {
+                wheels: None,
+                curves: None,
+                lut: None,
+            },
+            opacity: Opacity::OPAQUE,
+            mask,
+            scale: RenderScale::UNITY,
+        }));
+        layers
+    };
+
+    let device = stack(None);
+    // Half the frame, so the boundary needs the host: the device pass has no mask
+    // of its own and must not pretend one away.
+    let host = stack(Some(Mask {
+        width_basis_points: 5_000,
+        ..Mask::default()
+    }));
+    // A mask makes the boundary undrawable on the device, so the pair is the same
+    // grade reached two ways — and the difference is what the device path is worth.
+    for _ in 0..3 {
+        let _ = renderer.composite_layers(size, &device);
+        let _ = renderer.composite_layers(size, &host);
+    }
+
+    let mut device_samples = Vec::new();
+    let mut host_samples = Vec::new();
+    for _ in 0..20 {
+        let started = Instant::now();
+        let readback = renderer.composite_layers(size, &device).expect("composite");
+        std::hint::black_box(readback.pixels());
+        device_samples.push(started.elapsed().as_secs_f64() * 1_000.0);
+
+        let started = Instant::now();
+        let readback = renderer.composite_layers(size, &host).expect("composite");
+        std::hint::black_box(readback.pixels());
+        host_samples.push(started.elapsed().as_secs_f64() * 1_000.0);
+    }
+    // The same stack with no boundary at all, which is the floor both shapes pay.
+    let mut plain_samples = Vec::new();
+    for _ in 0..20 {
+        let started = Instant::now();
+        let readback = renderer
+            .composite_layers(size, &device[..1])
+            .expect("composite");
+        std::hint::black_box(readback.pixels());
+        plain_samples.push(started.elapsed().as_secs_f64() * 1_000.0);
+    }
+    let plain = median(plain_samples);
+    println!(
+        "adjustment_cost: one 1080p layer {plain:.2} ms; a three-effect grade on the device \
+         {:.2} ms (delta {:.2}); the same grade through the host {:.2} ms (delta {:.2})",
+        median(device_samples.clone()),
+        median(device_samples) - plain,
+        median(host_samples.clone()),
+        median(host_samples) - plain
     );
 }
