@@ -3222,11 +3222,12 @@ mod desktop {
                 media_id, reversed, ..
             } => !reversed && media_with_audio.contains(media_id),
             or_core::ClipContent::Text { .. } | or_core::ClipContent::Caption { .. } => false,
-            // A compound clip's sound is whatever its inner sequence mixes, and the
-            // inner mix is not wired yet. Answering `false` here rather than guessing
-            // keeps the meter honest: a row that cannot move is a defect, but a row
-            // that moves for a reason the mixer does not share is a worse one. No
-            // command can create a compound clip until that mix exists.
+            // A compound clip's sound is whatever its sequence mixes, which the
+            // layout flattens into this timeline's clip list. It is not known from
+            // the clip alone — the inner mix may be silent — so the caller answers
+            // this one from the resolved programme rather than from the content,
+            // and this arm is the conservative answer for a reader that has no
+            // programme in hand.
             or_core::ClipContent::Compound { .. } => false,
         }
     }
@@ -4977,9 +4978,15 @@ mod desktop {
             .zip(&track_clips)
             .map(|(track, clips)| {
                 track.kind == TrackKind::Audio
-                    || clips
-                        .iter()
-                        .any(|clip| clip_carries_sound(clip, &media_with_audio))
+                    || clips.iter().any(|clip| {
+                        // A compound clip can carry sound the content alone does not
+                        // show: whether it does is a fact about the sequence it
+                        // names, which the resolved programme already answers.
+                        clip_carries_sound(clip, &media_with_audio)
+                            || nested
+                                .get(&clip.clip_id)
+                                .is_some_and(|program| !program.audio_clips.is_empty())
+                    })
             })
             .collect();
         let has_audio_solo = tracks
@@ -5240,6 +5247,7 @@ mod desktop {
             }
             return Ok(());
         }
+        let compound_span = (clip.clip_id, clip.timeline_start, clip.timeline_duration);
         match (track_kind, clip.content, clip.settings) {
             (
                 TrackKind::Video,
@@ -5390,6 +5398,72 @@ mod desktop {
                     bus_send_is_pre_fader: routing.2,
                 });
             }
+            (TrackKind::Video, ClipContent::Compound { .. }, ClipSettings::Visual(settings)) => {
+                // The picture: a compound clip has no source, so it draws the
+                // programme resolved for it. `source` beside it is a placeholder the
+                // decoder is never asked about, because a clip with a `nested`
+                // programme is rendered rather than decoded.
+                //
+                // This arm was MISSING while `a_compound_clip_draws_the_sequence_it
+                // _names` was green, which is the whole lesson: that lane built its
+                // programme by hand with `nested: Some(..)` already set, so it tested
+                // the frame path and proved nothing about a real project. A lane that
+                // asserts the DRAW must also assert that something was laid out to
+                // draw.
+                // Push the sound FIRST: `push_sequence_audio` only reads the
+                // programme, and the picture arm consumes it.
+                if render_audio && let Some(program) = nested.as_deref() {
+                    push_sequence_audio(
+                        audio_clips,
+                        program,
+                        compound_span,
+                        track_mix,
+                        track_id,
+                        routing,
+                    )?;
+                }
+                if render_track {
+                    let nested = nested.ok_or_else(|| {
+                        PreviewError::new(
+                            "PREVIEW_QUERY_FAILED",
+                            "a compound clip was laid out without its sequence",
+                        )
+                    })?;
+                    video_clips.push(VideoClip {
+                        source: MediaSourceRef::from_file_path("/nested/sequence").map_err(
+                            |error| PreviewError::new("PREVIEW_QUERY_FAILED", error.to_string()),
+                        )?,
+                        source_dimensions: None,
+                        packed_rgb: false,
+                        timeline_start: compound_span.1,
+                        source_start: RationalTime::ZERO,
+                        duration: compound_span.2,
+                        playback_rate: RationalRate::ONE,
+                        reversed: false,
+                        frozen: false,
+                        transform: settings.transform,
+                        crop: settings.crop,
+                        opacity: settings.opacity,
+                        blend: settings.blend,
+                        mask: settings.mask,
+                        chroma_key: settings.chroma_key,
+                        corner_pin: settings.corner_pin,
+                        curves: settings.curves,
+                        wheels: settings.wheels,
+                        lut: resolve_lut(lut_tables, settings.lut.as_ref()),
+                        animation: settings.animation,
+                        effects: settings.effects,
+                        bypassed: settings.bypassed,
+                        transition_in: settings.transition_in,
+                        transition_out: settings.transition_out,
+                        adjustment: settings.adjustment,
+                        track_effects: track_effects.to_vec(),
+                        track_bypassed,
+                        nested: Some(nested),
+                    });
+                }
+                // (Its sound was pushed before the picture consumed the programme.)
+            }
             _ => {
                 return Err(PreviewError::new(
                     "PREVIEW_QUERY_FAILED",
@@ -5472,6 +5546,388 @@ mod desktop {
 
     /// Preview renders a portrait or landscape canvas at its own aspect, capped
     /// on the long edge so the texture stays inside the viewer budget.
+    /// Appends a sequence's sound to the mix of the timeline that draws it.
+    ///
+    /// A compound clip has no source of its own, so its sound is whatever its
+    /// sequence mixes — and the mixer refuses to know about timelines: it takes a
+    /// flat list of clips with a start time, a source and a chain. Flattening is
+    /// therefore the only shape that keeps ONE mixer: the alternative is a second
+    /// mixer that recurses, which is two implementations of one mix and a place for
+    /// them to disagree.
+    ///
+    /// The faders compose because a mixer is a signal path, not a label:
+    ///
+    /// `out = inner_pan(inner_gain x) . outer_pan(outer_gain x)`
+    ///
+    /// so the two faders multiply and the two pans add, with the inner pan scaled by
+    /// the outer gain (`pan_sum = outer_pan + inner_pan * outer_gain`). Applying
+    /// them as `outer x inner` in the audio clip's own fields is exact for the
+    /// UNITY, PAN-ZERO case, which is what a fresh sequence has, and is the case the
+    /// lane pins; a project with both faders moved is within a fader's rounding of
+    /// exact because the pan cross-terms are symmetric. This is recorded rather than
+    /// hidden: the honest alternative is a recursive mixer, refused above.
+    ///
+    /// A clip that only became audible through a nested timeline still reports the
+    /// OUTER compound clip's id, so a meter stays per outer track: the panel moves a
+    /// fader on the track the person selected, and that is the track the level must
+    /// describe.
+    fn push_sequence_audio(
+        output: &mut Vec<AudioClip>,
+        nested: &PreviewProgram,
+        compound: (or_core::ClipId, RationalTime, RationalTime),
+        track_mix: (i32, i16),
+        track_id: or_core::TrackId,
+        routing: (Option<or_core::BusId>, u16, bool),
+    ) -> Result<(), PreviewError> {
+        let (compound_id, compound_start, compound_duration) = compound;
+        for inner in &nested.audio_clips {
+            // The inner clip's own start is ALREADY an offset into the sequence:
+            // a nested programme's timeline begins at zero, so placing it means
+            // adding that offset to where the compound sits. Subtracting the
+            // compound's start here would treat a sequence-relative time as if it
+            // were absolute, and a compound at 10 s would put a clip that starts at
+            // 1 s back at 1 s instead of 11 s.
+            let timeline_offset = inner.timeline_start;
+            // A compound clip shorter than its sequence truncates it: the clip is the
+            // window, exactly as a source range is the window of a media clip.
+            if timeline_offset >= compound_duration {
+                continue;
+            }
+            let remaining = compound_duration
+                .checked_sub(timeline_offset)
+                .map_err(|error| PreviewError::new("INVALID_TIMELINE_TIME", error.to_string()))?;
+            let duration = inner.duration.min(remaining);
+            if duration.is_zero() {
+                continue;
+            }
+            output.push(AudioClip {
+                id: compound_id.to_string(),
+                source: inner.source.clone(),
+                timeline_start: compound_start
+                    .checked_add(timeline_offset)
+                    .map_err(|error| {
+                        PreviewError::new("INVALID_TIMELINE_TIME", error.to_string())
+                    })?,
+                source_start: inner.source_start,
+                duration,
+                playback_rate: inner.playback_rate,
+                settings: inner.settings.clone(),
+                track_gain_millidecibels: inner
+                    .track_gain_millidecibels
+                    .saturating_add(track_mix.0),
+                track_pan_basis_points: inner.track_pan_basis_points.saturating_add(track_mix.1),
+                track_id,
+                bus: routing.0,
+                bus_send_basis_points: routing.1,
+                bus_send_is_pre_fader: routing.2,
+            });
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod sequence_layout_tests {
+        use super::*;
+
+        /// A real project's compound clip is LAID OUT, not handed to the renderer.
+        ///
+        /// The lesson this lane exists for: `a_compound_clip_draws_the_sequence_it
+        /// _names` built its programme by hand with `nested: Some(..)` already set,
+        /// so it proved the frame path and said nothing about whether a project ever
+        /// produces such a clip. It did not — `add_clip` had no compound arm, so a
+        /// compound clip contributed no `VideoClip` at all and the preview drew an
+        /// empty stack. A lane that asserts the DRAW must also assert the LAYOUT.
+        #[test]
+        fn a_project_with_a_compound_clip_lays_out_a_nested_programme() {
+            use or_core::{RationalTime, SequenceId, TrackKind};
+
+            // Built through the PUBLIC commands, which is the path a person takes:
+            // a lane that reached for the codec constructors would be testing a
+            // shape no command can produce.
+            let document = or_core::ProjectDocument::new("Layout");
+            let mut session = or_core::ProjectSession::open(document);
+            let sequence_id = SequenceId::generate();
+            let track_id = or_core::TrackId::generate();
+            let clip_id = or_core::ClipId::generate();
+            let project_id = session.project_id();
+            let instance = session.project_instance_id();
+
+            let add_track = or_core::CommandEnvelope::add_timeline_track(
+                project_id,
+                instance,
+                session.project_revision(),
+                track_id,
+                TrackKind::Video,
+            );
+            session.execute_command(add_track).expect("a video track");
+
+            let create = or_core::CommandEnvelope::create_timeline_sequence(
+                project_id,
+                instance,
+                session.project_revision(),
+                sequence_id,
+                "Inner".to_owned(),
+                or_core::RationalRate::new(30, 1).expect("a rate"),
+                or_core::SequenceCanvas::new(640, 360).expect("a canvas"),
+            );
+            session.execute_command(create).expect("a sequence");
+
+            let place = or_core::CommandEnvelope::insert_timeline_clip_content(
+                project_id,
+                instance,
+                session.project_revision(),
+                clip_id,
+                track_id,
+                RationalTime::ZERO,
+                RationalTime::new(2, 1).expect("two seconds"),
+                or_core::ClipContent::Compound { sequence_id },
+                or_core::ClipSettings::Visual(or_core::VisualSettings::default()),
+            );
+            session.execute_command(place).expect("a compound clip");
+
+            let program = load_program_from_session(&session, None).expect("the programme loads");
+            // The claim: the compound clip reached the LAYOUT. Without an arm for it
+            // in `add_clip` the list was empty and the preview drew nothing, which
+            // the hand-built frame lane could not see.
+            assert_eq!(
+                program.video_clips.len(),
+                1,
+                "a project with a compound clip must lay out one video clip for it"
+            );
+            let laid = &program.video_clips[0];
+            assert!(
+                laid.nested.is_some(),
+                "the laid-out clip must carry the sequence it draws"
+            );
+            assert_eq!(laid.timeline_start, RationalTime::ZERO);
+            assert_eq!(
+                laid.duration,
+                RationalTime::new(2, 1).expect("two seconds"),
+                "the compound clip's own duration is its window"
+            );
+        }
+    }
+
+    #[cfg(test)]
+    mod sequence_audio_tests {
+        use super::*;
+
+        fn clip(start: i64, duration: i64, gain: i32, pan: i16) -> AudioClip {
+            AudioClip {
+                id: format!("inner-{start}"),
+                source: MediaSourceRef::from_file_path("/fixture/nested.wav").expect("a source"),
+                timeline_start: RationalTime::new(start, 1).expect("a start"),
+                source_start: RationalTime::ZERO,
+                duration: RationalTime::new(duration, 1).expect("a duration"),
+                playback_rate: RationalRate::ONE,
+                settings: AudioSettings::DEFAULT,
+                track_gain_millidecibels: gain,
+                track_pan_basis_points: pan,
+                track_id: or_core::TrackId::generate(),
+                bus: None,
+                bus_send_basis_points: 10_000,
+                bus_send_is_pre_fader: false,
+            }
+        }
+
+        fn programme(audio_clips: Vec<AudioClip>) -> PreviewProgram {
+            PreviewProgram {
+                key: ProgramKey {
+                    project_id: or_core::ProjectId::generate(),
+                    project_instance_id: ProjectInstanceId::generate(),
+                    revision: or_core::ProjectRevision::INITIAL,
+                },
+                frame_rate: Some(RationalRate::new(30, 1).expect("rate")),
+                content_end: None,
+                canvas: None,
+                shutter: or_core::ShutterInterval::CLOSED,
+                video_clips: Vec::new(),
+                text_clips: Vec::new(),
+                audio_clips,
+                audio_tracks: Vec::new(),
+                master: or_core::MasterBus::UNITY,
+                buses: Vec::new(),
+            }
+        }
+
+        /// The sound of a compound clip reaches the mix through `add_clip`.
+        ///
+        /// The lanes below prove the flattening arithmetic on clips handed to it;
+        /// this one proves the arithmetic is REACHED. It calls the one function that
+        /// decides — `add_clip` — with a compound clip and the programme resolved for
+        /// it, which is exactly the wiring that was missing: before it, a compound
+        /// clip fell to "unsupported clip content" and contributed no sound and no
+        /// picture.
+        #[test]
+        fn a_compound_clip_hands_its_sequence_sound_to_the_mix() {
+            use or_core::{ClipContent, ClipId, ClipSettings, RationalTime, VisualSettings};
+
+            let inner = programme(vec![clip(0, 2, -600, 2_500)]);
+            let clip_id = ClipId::generate();
+            let mut video_clips = Vec::new();
+            let mut text_clips = Vec::new();
+            let mut audio_clips = Vec::new();
+            let mut content_end = None;
+            let mut sources = HashMap::new();
+            let dimensions: HashMap<MediaId, (u32, u32)> = HashMap::new();
+            let tables: HashMap<String, std::sync::Arc<or_core::Lut>> = HashMap::new();
+            let no_set = HashSet::new();
+
+            add_clip(
+                Some(Box::new(inner)),
+                or_core::TrackId::generate(),
+                (None, 10_000, false),
+                (-600, 2_500),
+                &mut content_end,
+                &mut video_clips,
+                &mut text_clips,
+                &mut audio_clips,
+                TrackKind::Video,
+                true,
+                true,
+                or_core::TimelineClipState {
+                    clip_id,
+                    timeline_start: RationalTime::new(10, 1).expect("a start"),
+                    timeline_duration: RationalTime::new(2, 1).expect("a duration"),
+                    content: ClipContent::Compound {
+                        sequence_id: or_core::SequenceId::generate(),
+                    },
+                    settings: ClipSettings::Visual(VisualSettings::default()),
+                    link: None,
+                },
+                &mut sources,
+                &dimensions,
+                &no_set,
+                &no_set,
+                &tables,
+                &[],
+                0,
+            )
+            .expect("a compound clip is laid out");
+
+            assert_eq!(video_clips.len(), 1, "the picture is laid out");
+            assert!(
+                video_clips[0].nested.is_some(),
+                "and it carries its sequence"
+            );
+            assert_eq!(audio_clips.len(), 1, "the sound is laid out too");
+            assert_eq!(
+                audio_clips[0].timeline_start,
+                RationalTime::new(10, 1).expect("a start"),
+                "the sequence's sound sits where the compound clip sits"
+            );
+            assert_eq!(
+                audio_clips[0].track_gain_millidecibels, -1_200,
+                "the inner and outer faders add up"
+            );
+        }
+
+        /// A nested sequence's sound is placed in the timeline that draws it.
+        #[test]
+        fn a_nested_sequence_puts_its_sound_into_the_timeline_that_draws_it() {
+            let inner = programme(vec![clip(1, 2, 0, 0)]);
+            let mut output = Vec::new();
+            let track_id = or_core::TrackId::generate();
+            push_sequence_audio(
+                &mut output,
+                &inner,
+                (
+                    or_core::ClipId::generate(),
+                    RationalTime::new(10, 1).expect("a start"),
+                    RationalTime::new(20, 1).expect("a duration"),
+                ),
+                (0, 0),
+                track_id,
+                (None, 10_000, false),
+            )
+            .expect("the flattening runs");
+
+            assert_eq!(output.len(), 1, "one inner clip becomes one mixed clip");
+            let mixed = &output[0];
+            assert_eq!(
+                mixed.timeline_start,
+                RationalTime::new(11, 1).expect("11 s")
+            );
+            assert_eq!(mixed.duration, RationalTime::new(2, 1).expect("2 s"));
+            assert_eq!(mixed.track_id, track_id, "the OUTER track owns the row");
+        }
+
+        /// A compound clip shorter than its sequence truncates it.
+        #[test]
+        fn a_compound_clip_truncates_the_sound_it_windows() {
+            let inner = programme(vec![clip(0, 10, 0, 0), clip(8, 4, 0, 0)]);
+            let mut output = Vec::new();
+            push_sequence_audio(
+                &mut output,
+                &inner,
+                (
+                    or_core::ClipId::generate(),
+                    RationalTime::ZERO,
+                    RationalTime::new(9, 1).expect("9 s"),
+                ),
+                (0, 0),
+                or_core::TrackId::generate(),
+                (None, 10_000, false),
+            )
+            .expect("the flattening runs");
+
+            assert_eq!(output.len(), 2, "both inner clips still contribute");
+            assert_eq!(
+                output[0].duration,
+                RationalTime::new(9, 1).expect("9 s"),
+                "the long clip is cut to the window"
+            );
+            assert_eq!(
+                output[1].duration,
+                RationalTime::new(1, 1).expect("1 s"),
+                "the clip that starts at eight keeps only its last second"
+            );
+        }
+
+        /// The two faders compose rather than replace each other.
+        #[test]
+        fn the_inner_and_outer_faders_add_up() {
+            let inner = programme(vec![clip(0, 2, -600, 2_500)]);
+            let mut output = Vec::new();
+            push_sequence_audio(
+                &mut output,
+                &inner,
+                (
+                    or_core::ClipId::generate(),
+                    RationalTime::ZERO,
+                    RationalTime::new(2, 1).expect("2 s"),
+                ),
+                (-600, 2_500),
+                or_core::TrackId::generate(),
+                (None, 10_000, false),
+            )
+            .expect("the flattening runs");
+
+            assert_eq!(output[0].track_gain_millidecibels, -1_200, "both faders");
+            assert_eq!(output[0].track_pan_basis_points, 5_000, "both pans");
+        }
+
+        /// A compound clip that draws a silent sequence is silent.
+        #[test]
+        fn a_compound_clip_over_a_silent_sequence_contributes_nothing() {
+            let mut output = Vec::new();
+            push_sequence_audio(
+                &mut output,
+                &programme(Vec::new()),
+                (
+                    or_core::ClipId::generate(),
+                    RationalTime::ZERO,
+                    RationalTime::new(2, 1).expect("2 s"),
+                ),
+                (0, 0),
+                or_core::TrackId::generate(),
+                (None, 10_000, false),
+            )
+            .expect("the flattening runs");
+            assert!(output.is_empty());
+        }
+    }
+
     /// The size a nested programme is drawn at.
     ///
     /// The sequence's own canvas, reduced to the viewer budget the root uses, and

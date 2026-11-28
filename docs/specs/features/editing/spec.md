@@ -236,7 +236,8 @@ requirement is satisfied by a per-platform implementation.
   R16/R16a/R16b: a sequence is created and removed by a command, listed by a query,
   a clip can name one, and the viewer draws it. What is NOT there: no sequencer UI
   (no drill-in, no thumbnail, no picker — the query and the verb exist so one can be
-  built), and a nested sequence's sound is not mixed.
+  built). A compound clip's sound IS mixed, by flattening the sequence into the
+  timeline that draws it, so one mixer serves both levels.
 - Optimistic local geometry reconciled after dispatch was rejected: a rejected
   command would leave the UI showing an edit the project never had.
 - Storing whole-document snapshots per edit was rejected in favour of storing the
