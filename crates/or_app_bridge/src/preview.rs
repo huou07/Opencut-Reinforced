@@ -69,6 +69,81 @@ impl fmt::Display for PreviewError {
 
 impl Error for PreviewError {}
 
+/// Why an export stopped, with the code a surface can act on.
+///
+/// A plain string was what this used to be, and it reached the job centre as
+/// `the encoder refused the frame: …` — the library's own sentence, addressed to
+/// whoever wrote the code. The code is decided where the failure happens because
+/// that is the only place that knows which of "this clip cannot be decoded",
+/// "the sequence frame rate is wrong" or "the renderer stopped early" it was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ExportFailure {
+    code: &'static str,
+    /// The engine's own words, for a bug report and never for a banner.
+    detail: String,
+    /// Raised for a cancellation the job record already reports as Cancelled.
+    cancelled: bool,
+}
+
+impl ExportFailure {
+    fn new(code: &'static str, detail: impl Into<String>) -> Self {
+        Self {
+            code,
+            detail: detail.into(),
+            cancelled: false,
+        }
+    }
+
+    fn cancelled() -> Self {
+        Self {
+            code: "EXPORT_CANCELLED",
+            detail: "export was cancelled".to_owned(),
+            cancelled: true,
+        }
+    }
+
+    /// A failure reported through a string somebody else produced.
+    fn engine(detail: impl Into<String>) -> Self {
+        Self::new("EXPORT_REQUEST_FAILED", detail)
+    }
+
+    /// The one a clip's decode failure earns.
+    fn decode(detail: impl Into<String>) -> Self {
+        Self::new("EXPORT_MEDIA_DECODE_FAILED", detail)
+    }
+
+    fn into_job_failure(self) -> or_core::JobFailure {
+        if self.cancelled {
+            // The record says Cancelled on its own; a code would name a refusal
+            // for work nobody refused.
+            return or_core::JobFailure::with_message(self.detail);
+        }
+        or_core::JobFailure::with_code(self.code, self.detail)
+    }
+}
+
+impl From<PreviewError> for ExportFailure {
+    fn from(error: PreviewError) -> Self {
+        // A `PreviewError` already carries the code its producer chose, so the
+        // only thing left to decide is which of this build's names it is: a code
+        // this build does not know becomes the generic one rather than inventing
+        // a sentence no surface has.
+        let code = match error.code.as_str() {
+            "EXPORT_MEDIA_DECODE_FAILED" => "EXPORT_MEDIA_DECODE_FAILED",
+            "PREVIEW_CANCELLED" => "EXPORT_CANCELLED",
+            "EXPORT_DESTINATION_NOT_WRITABLE" => "EXPORT_DESTINATION_NOT_WRITABLE",
+            "EXPORT_DURATION_INVALID" => "EXPORT_DURATION_INVALID",
+            "EXPORT_EMPTY_TIMELINE" => "EXPORT_EMPTY_TIMELINE",
+            _ => "EXPORT_REQUEST_FAILED",
+        };
+        Self {
+            code,
+            detail: error.message,
+            cancelled: error.code == "PREVIEW_CANCELLED",
+        }
+    }
+}
+
 pub(crate) enum PreviewPreparationAction {
     Seek(or_core::RationalTime),
     Step(or_runtime::PreviewFrameStep),
@@ -104,7 +179,9 @@ pub(crate) struct PreviewPreparation {
     target_os = "android"
 ))]
 mod desktop {
-    use super::{PreviewError, PreviewPreparation, PreviewPreparationAction, PreviewSnapshot};
+    use super::{
+        ExportFailure, PreviewError, PreviewPreparation, PreviewPreparationAction, PreviewSnapshot,
+    };
     use crate::viewer_texture;
     use or_audio::{
         AudioClockMessage, AudioProducer, AvSynchronizer, ClipDsp, Levels, Limiter, Meter,
@@ -607,7 +684,7 @@ mod desktop {
                             );
                             watcher_stopped.store(true, Ordering::SeqCst);
                             let _ = watcher.join();
-                            result.map_err(JobFailure::with_message)
+                            result.map_err(ExportFailure::into_job_failure)
                         },
                     );
                     let job_id = match submit {
@@ -669,7 +746,7 @@ mod desktop {
                                     "the export job is no longer available",
                                 );
                             }
-                            ExportResponse::success("Export status.", snapshot)
+                            ExportResponse::status("Export status.", snapshot)
                         },
                     )
                 }
@@ -5487,7 +5564,7 @@ mod desktop {
         plan: Option<&or_core::RenderPlan>,
         // A previous delivery whose unchanged frames may be copied.
         reuse_from: Option<&std::path::Path>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ExportFailure> {
         // The sidecar's path is decided from the destination before the destination
         // is consumed by the writer, which is the last place it is still nameable.
         let snapshot_path = snapshot_sidecar_path(&destination, profile);
@@ -5501,8 +5578,9 @@ mod desktop {
             .unwrap_or(0);
         let content_end = program
             .content_end
-            .ok_or_else(|| "timeline duration is unavailable".to_owned())?;
-        let total_audio_frames = audio_frames_ceil(content_end)?;
+            .ok_or_else(|| ExportFailure::engine("timeline duration is unavailable"))?;
+        let total_audio_frames = audio_frames_ceil(content_end)
+            .map_err(|error| ExportFailure::engine(error.to_string()))?;
         // A benchmark row can stop before the end of the timeline; the audio
         // clock must stop with it, or the row pays the whole project's audio
         // encode in its tail. A full export covers `content_end`, so the bound
@@ -5512,11 +5590,16 @@ mod desktop {
             .ok()
             .and_then(|time| audio_frames_ceil(time).ok())
             .map_or(total_audio_frames, |frames| frames.min(total_audio_frames));
-        i64::try_from(total_audio_frames)
-            .map_err(|_| "audio duration exceeds the output sample clock".to_owned())?;
+        i64::try_from(total_audio_frames).map_err(|_| {
+            ExportFailure::new(
+                "EXPORT_DURATION_INVALID",
+                "audio duration exceeds the output sample clock",
+            )
+        })?;
         let trace_audio_cache = or_render::trace::start();
         let audio_cache = if !export_audio_cache_enabled()
-            || estimated_export_audio_bytes(&program)? > MAX_EXPORT_AUDIO_CACHE_BYTES
+            || estimated_export_audio_bytes(&program).map_err(ExportFailure::engine)?
+                > MAX_EXPORT_AUDIO_CACHE_BYTES
         {
             None
         } else {
@@ -5584,7 +5667,7 @@ mod desktop {
                 frame_rate_denominator: frame_rate.denominator(),
             },
         )
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| ExportFailure::engine(error.to_string()))?;
         if let Some(plan) = writer.encoding_plan() {
             // The receipt names the encoder this job actually opened, not the
             // one the dialog previewed, so a fallback is visible after the fact.
@@ -5636,10 +5719,10 @@ mod desktop {
         };
         let trace = export_trace();
         let scope_started = std::time::Instant::now();
-        let written = std::thread::scope(|scope| -> Result<(), String> {
+        let written = std::thread::scope(|scope| -> Result<(), ExportFailure> {
             let (sender, receiver) = std::sync::mpsc::sync_channel::<(
                 u64,
-                Result<Presentation, String>,
+                Result<Presentation, ExportFailure>,
             )>(export_render_ahead());
             let render_program = Arc::clone(&program);
             let render_resources_for_render = Arc::clone(&render_resources);
@@ -5657,7 +5740,7 @@ mod desktop {
                     let render_started = std::time::Instant::now();
                     let produced = frame_rate
                         .frame_time(first_frame.saturating_add(frame_index))
-                        .map_err(|error| error.to_string())
+                        .map_err(|error| ExportFailure::engine(error.to_string()))
                         .and_then(|time| {
                             render_resources_for_render
                                 .render_integrated(
@@ -5674,7 +5757,7 @@ mod desktop {
                                     },
                                     cancellation,
                                 )
-                                .map_err(|error| error.to_string())
+                                .map_err(|error| ExportFailure::engine(error.to_string()))
                         });
                     if let Some(trace) = &trace_for_stage {
                         ExportStageTrace::record(&trace.render, render_started);
@@ -5694,19 +5777,25 @@ mod desktop {
             let writer_loop_started = std::time::Instant::now();
             for frame_index in 0..frame_count {
                 if job.is_cancelled() || cancellation.is_cancelled() {
-                    return Err("export was cancelled".to_owned());
+                    return Err(ExportFailure::cancelled());
                 }
                 let writer_iteration = std::time::Instant::now();
                 let frame_started = std::time::Instant::now();
                 let wait_started = std::time::Instant::now();
-                let (rendered_index, frame) = receiver
-                    .recv()
-                    .map_err(|_| "the renderer stopped before the last frame".to_owned())?;
+                let (rendered_index, frame) = receiver.recv().map_err(|_| {
+                    ExportFailure::new(
+                        "EXPORT_RENDER_STOPPED",
+                        "the renderer stopped before the last frame",
+                    )
+                })?;
                 if let Some(trace) = &trace {
                     ExportStageTrace::record(&trace.wait, wait_started);
                 }
                 if rendered_index != frame_index {
-                    return Err("the renderer produced frames out of order".to_owned());
+                    return Err(ExportFailure::new(
+                        "EXPORT_RENDER_OUT_OF_ORDER",
+                        "the renderer produced frames out of order",
+                    ));
                 }
                 let presentation = frame?;
                 // The conversion was queued a frame ago; waiting for it here
@@ -5716,7 +5805,7 @@ mod desktop {
                 let resolve_started = std::time::Instant::now();
                 let mut frame = presentation
                     .into_export_frame()
-                    .map_err(|error| error.to_string())?;
+                    .map_err(|error| ExportFailure::engine(error.to_string()))?;
                 if let Some(trace) = &trace {
                     ExportStageTrace::record(&trace.resolve, resolve_started);
                 }
@@ -5730,7 +5819,7 @@ mod desktop {
                             frame.height,
                             frame_index,
                         )
-                        .map_err(|error| error.to_string())?;
+                        .map_err(|error| ExportFailure::engine(error.to_string()))?;
                 } else {
                     // The buffer is handed over rather than borrowed so the
                     // encoder can convert it while it encodes the previous
@@ -5738,16 +5827,21 @@ mod desktop {
                     let pixels = std::mem::take(&mut frame.pixels);
                     writer
                         .write_video_frame_owned(pixels, frame.width, frame.height, frame_index)
-                        .map_err(|error| error.to_string())?;
+                        .map_err(|error| ExportFailure::engine(error.to_string()))?;
                 }
                 if let Some(trace) = &trace {
                     ExportStageTrace::record(&trace.encode, encode_started);
                 }
                 let next_time = frame_rate
                     .frame_time(first_frame.saturating_add(frame_index).saturating_add(1))
-                    .map_err(|error| error.to_string())?;
+                    .map_err(|error| ExportFailure::engine(error.to_string()))?;
                 let audio_until = audio_frames_floor(next_time)
-                    .map_err(|_| "audio output time exceeds the sample clock".to_owned())?
+                    .map_err(|_| {
+                        ExportFailure::new(
+                            "EXPORT_DURATION_INVALID",
+                            "audio output time exceeds the sample clock",
+                        )
+                    })?
                     .max(0) as u64;
                 let audio_started = std::time::Instant::now();
                 write_export_audio_until_bussed(
@@ -5763,7 +5857,7 @@ mod desktop {
                     &mut |pcm, offset| {
                         writer
                             .write_audio_frames(pcm, offset)
-                            .map_err(|error| error.to_string())
+                            .map_err(|error| ExportFailure::engine(error.to_string()))
                     },
                 )?;
                 if let Some(trace) = &trace {
@@ -5793,7 +5887,7 @@ mod desktop {
                 &mut |pcm, offset| {
                     writer
                         .write_audio_frames(pcm, offset)
-                        .map_err(|error| error.to_string())
+                        .map_err(|error| ExportFailure::engine(error.to_string()))
                 },
             )?;
             or_render::trace::record_at("writer_tail_audio", Some(tail_audio_started));
@@ -5817,10 +5911,12 @@ mod desktop {
         // filesystem, and the owner was told their export did not happen while a
         // complete file sat at the path they chose.
         if job.is_cancelled() || cancellation.is_cancelled() {
-            return Err("export was cancelled".to_owned());
+            return Err(ExportFailure::cancelled());
         }
         let trace_finish_writer = or_render::trace::start();
-        writer.finish().map_err(|error| error.to_string())?;
+        writer
+            .finish()
+            .map_err(|error| ExportFailure::new("EXPORT_PUBLISH_FAILED", error.to_string()))?;
         // The file is published and complete. Everything after this is reporting,
         // so the job is committed: a cancel racing the flush must not turn a
         // delivered export into a `Cancelled` record. This is the only place the
@@ -5935,7 +6031,7 @@ mod desktop {
         program: &PreviewProgram,
         _budgets: &RuntimeBudgets,
         cancellation: &CancellationToken,
-    ) -> Result<Vec<CachedAudioClip>, String> {
+    ) -> Result<Vec<CachedAudioClip>, ExportFailure> {
         let clips = &program.audio_clips;
         if clips.is_empty() {
             return Ok(Vec::new());
@@ -5972,7 +6068,7 @@ mod desktop {
         let next = AtomicUsize::new(0);
         let slots: Mutex<Vec<Option<CachedAudioClip>>> =
             Mutex::new((0..clips.len()).map(|_| None).collect());
-        let failure: Mutex<Option<String>> = Mutex::new(None);
+        let failure: Mutex<Option<ExportFailure>> = Mutex::new(None);
         let bytes = AtomicUsize::new(0);
         std::thread::scope(|scope| {
             for _ in 0..worker_count {
@@ -5994,7 +6090,10 @@ mod desktop {
                             Err(error) => {
                                 let mut failure = lock(&failure);
                                 if failure.is_none() {
-                                    *failure = Some(error);
+                                    *failure = Some(ExportFailure::new(
+                                        "EXPORT_AUDIO_BUDGET_EXCEEDED",
+                                        error,
+                                    ));
                                 }
                                 return;
                             }
@@ -6003,9 +6102,10 @@ mod desktop {
                         if reserved.saturating_add(estimate) > MAX_EXPORT_AUDIO_CACHE_BYTES {
                             let mut failure = lock(&failure);
                             if failure.is_none() {
-                                *failure = Some(
-                                    "the export audio cache exceeded its memory budget".to_owned(),
-                                );
+                                *failure = Some(ExportFailure::new(
+                                    "EXPORT_AUDIO_BUDGET_EXCEEDED",
+                                    "the export audio cache exceeded its memory budget",
+                                ));
                             }
                             return;
                         }
@@ -6017,10 +6117,10 @@ mod desktop {
                                     if before.saturating_add(extra) > MAX_EXPORT_AUDIO_CACHE_BYTES {
                                         let mut failure = lock(&failure);
                                         if failure.is_none() {
-                                            *failure = Some(
-                                                "the export audio cache exceeded its memory budget"
-                                                    .to_owned(),
-                                            );
+                                            *failure = Some(ExportFailure::new(
+                                                "EXPORT_AUDIO_BUDGET_EXCEEDED",
+                                                "the export audio cache exceeded its memory budget",
+                                            ));
                                         }
                                         return;
                                     }
@@ -6042,10 +6142,10 @@ mod desktop {
             }
         });
         if cancellation.is_cancelled() {
-            return Err("export was cancelled".to_owned());
+            return Err(ExportFailure::cancelled());
         }
-        if let Some(error) = lock(&failure).take() {
-            return Err(error);
+        if let Some(failure) = lock(&failure).take() {
+            return Err(failure);
         }
         Ok(lock(&slots)
             .drain(..)
@@ -6058,42 +6158,60 @@ mod desktop {
         key: ProgramKey,
         budgets: RuntimeBudgets,
         cancellation: &CancellationToken,
-    ) -> Result<CachedAudioClip, String> {
+    ) -> Result<CachedAudioClip, ExportFailure> {
         if clip.duration.numerator() == 0 {
             return Ok(CachedAudioClip::default());
         }
-        let source_duration = clip
-            .playback_rate
-            .apply(clip.duration)
-            .map_err(|_| "audio source duration overflowed".to_owned())?;
-        let range = TimeRange::new(clip.source_start, source_duration)
-            .map_err(|_| "audio source range is invalid".to_owned())?;
+        let source_duration = clip.playback_rate.apply(clip.duration).map_err(|_| {
+            ExportFailure::new(
+                "EXPORT_DURATION_INVALID",
+                "audio source duration overflowed",
+            )
+        })?;
+        let range = TimeRange::new(clip.source_start, source_duration).map_err(|_| {
+            ExportFailure::new("EXPORT_DURATION_INVALID", "audio source range is invalid")
+        })?;
         let snapshot = RenderSnapshot::new(key.project_id, key.revision, range);
         // The cache decodes several clips at once, so each queue holds fewer
         // frames: the runtime's in-flight budget is shared with playback.
         let queue = SnapshotQueue::new(snapshot, AUDIO_DECODE_QUEUE_CAPACITY.min(8))
-            .map_err(|error| error.to_string())?;
-        let decoder = media_decoder(&clip.source, budgets).map_err(|error| error.to_string())?;
+            .map_err(|error| ExportFailure::engine(error.to_string()))?;
+        let decoder = media_decoder(&clip.source, budgets)
+            .map_err(|error| ExportFailure::decode(error.to_string()))?;
         let decoder_queue = queue.clone();
         let mut cached = CachedAudioClip::default();
-        std::thread::scope(|scope| -> Result<(), String> {
+        std::thread::scope(|scope| -> Result<(), ExportFailure> {
             let decode =
                 scope.spawn(move || decoder.decode_audio(snapshot, &decoder_queue, cancellation));
             loop {
                 if cancellation.is_cancelled() {
                     break;
                 }
-                if let Some(item) = queue.try_pop_current().map_err(|error| error.to_string())? {
+                if let Some(item) = queue
+                    .try_pop_current()
+                    .map_err(|error| ExportFailure::engine(error.to_string()))?
+                {
                     let chunk = item.into_value();
                     let timestamp = chunk.timestamp();
-                    let frames = u64::try_from(chunk.samples().len() / 2)
-                        .map_err(|_| "audio chunk exceeds the sample clock".to_owned())?;
-                    let end = timestamp
-                        .checked_add(
-                            audio_time_for_frames(frames)
-                                .map_err(|_| "audio chunk duration overflowed".to_owned())?,
+                    let frames = u64::try_from(chunk.samples().len() / 2).map_err(|_| {
+                        ExportFailure::new(
+                            "EXPORT_AUDIO_BLOCK_INVALID",
+                            "audio chunk exceeds the sample clock",
                         )
-                        .map_err(|_| "audio chunk end overflowed".to_owned())?;
+                    })?;
+                    let end = timestamp
+                        .checked_add(audio_time_for_frames(frames).map_err(|_| {
+                            ExportFailure::new(
+                                "EXPORT_DURATION_INVALID",
+                                "audio chunk duration overflowed",
+                            )
+                        })?)
+                        .map_err(|_| {
+                            ExportFailure::new(
+                                "EXPORT_DURATION_INVALID",
+                                "audio chunk end overflowed",
+                            )
+                        })?;
                     cached.chunks.push(CachedAudioChunk {
                         timestamp,
                         end,
@@ -6110,8 +6228,11 @@ mod desktop {
             }
             match decode.join() {
                 Ok(Ok(_)) => Ok(()),
-                Ok(Err(error)) => Err(error.to_string()),
-                Err(_) => Err("audio decoder worker panicked".to_owned()),
+                Ok(Err(error)) => Err(ExportFailure::decode(error.to_string())),
+                Err(_) => Err(ExportFailure::new(
+                    "EXPORT_REQUEST_FAILED",
+                    "audio decoder worker panicked",
+                )),
             }
         })?;
         // The cached path holds the whole clip, so its DSP chain runs once, start
@@ -6443,7 +6564,7 @@ mod desktop {
         cancellation: &CancellationToken,
         plan: Option<&or_core::RenderPlan>,
         reuse_from: Option<&std::path::Path>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ExportFailure> {
         // Which frames can be copied from a previous delivery, and why the rest
         // cannot. Decided BEFORE the writer opens, so a reuse that turns out to be
         // impossible costs no rendered frame and a person is told once, in the job
@@ -6491,7 +6612,9 @@ mod desktop {
         } else {
             or_media::PngSequenceExportWriter::create(&destination, output_size.0, output_size.1)
         }
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| {
+            ExportFailure::new("EXPORT_DESTINATION_NOT_WRITABLE", error.to_string())
+        })?;
         job.report_detail(format!(
             "Writing {} PNG frames at {}x{} into {}.",
             frame_count,
@@ -6516,12 +6639,12 @@ mod desktop {
         if let Some(source) = copies_from.as_deref() {
             for frame_index in &reuse.reused {
                 if job.is_cancelled() || cancellation.is_cancelled() {
-                    return Err("export was cancelled".to_owned());
+                    return Err(ExportFailure::cancelled());
                 }
                 let previous = source.join(format!("frame_{:06}.png", frame_index + 1));
                 writer
                     .reuse_video_frame(&previous, *frame_index)
-                    .map_err(|error| error.to_string())?;
+                    .map_err(|error| ExportFailure::engine(error.to_string()))?;
                 copies.insert(*frame_index);
                 job.report_progress(copies.len() as u64, frame_count);
             }
@@ -6530,7 +6653,7 @@ mod desktop {
             if job.is_cancelled() || cancellation.is_cancelled() {
                 // Not finishing drops the staging folder, so a cancelled export
                 // leaves nothing where a person would look for a sequence.
-                return Err("export was cancelled".to_owned());
+                return Err(ExportFailure::cancelled());
             }
             if copies.contains(&frame_index) {
                 // Already written from the previous delivery; re-rendering it
@@ -6539,7 +6662,9 @@ mod desktop {
             }
             let time = frame_rate
                 .frame_time(first_frame.saturating_add(frame_index))
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| {
+                    ExportFailure::new("EXPORT_DURATION_INVALID", error.to_string())
+                })?;
             // A sequence is a matte pass: the whole point of a folder of PNGs
             // with an alpha channel is that an editor can put something behind
             // the picture. Starting from opaque black threw that away — every
@@ -6555,16 +6680,18 @@ mod desktop {
                     or_render::SyntheticColor::TRANSPARENT,
                     cancellation,
                 )
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| ExportFailure::engine(error.to_string()))?;
             let frame = frame
                 .into_export_frame()
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| ExportFailure::engine(error.to_string()))?;
             writer
                 .write_video_frame(&frame.pixels, frame.width, frame.height, frame_index)
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| ExportFailure::engine(error.to_string()))?;
             job.report_progress(frame_index + 1, frame_count);
         }
-        writer.finish().map_err(|error| error.to_string())?;
+        writer
+            .finish()
+            .map_err(|error| ExportFailure::new("EXPORT_PUBLISH_FAILED", error.to_string()))?;
         // Beside the delivered folder, and AFTER the rename: the frames are
         // published and correct, so a plan that could not be written must not turn
         // a delivered sequence into a failure — but it must not claim one either.
@@ -6592,9 +6719,10 @@ mod desktop {
         exported_audio_frames: u64,
         job: &JobContext,
         cancellation: &CancellationToken,
-    ) -> Result<(), String> {
-        let mut writer = or_media::WavPcmExportWriter::create(&destination)
-            .map_err(|error| error.to_string())?;
+    ) -> Result<(), ExportFailure> {
+        let mut writer = or_media::WavPcmExportWriter::create(&destination).map_err(|error| {
+            ExportFailure::new("EXPORT_DESTINATION_NOT_WRITABLE", error.to_string())
+        })?;
         job.report_detail(format!(
             "Writing {} ({}).",
             or_media::STEM_FORMAT_DESCRIPTION,
@@ -6621,10 +6749,12 @@ mod desktop {
             &mut |pcm, _offset| {
                 writer
                     .write_audio_frames(pcm)
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| ExportFailure::engine(error.to_string()))
             },
         )?;
-        writer.finish().map_err(|error| error.to_string())?;
+        writer
+            .finish()
+            .map_err(|error| ExportFailure::new("EXPORT_PUBLISH_FAILED", error.to_string()))?;
         job.report_progress(1, 1);
         Ok(())
     }
@@ -6694,8 +6824,8 @@ mod desktop {
         audio_until: u64,
         job: &JobContext,
         cancellation: &CancellationToken,
-        write_frames: &mut impl FnMut(&[i16], u64) -> Result<(), String>,
-    ) -> Result<(), String> {
+        write_frames: &mut impl FnMut(&[i16], u64) -> Result<(), ExportFailure>,
+    ) -> Result<(), ExportFailure> {
         write_export_audio_until_bussed(
             program,
             cache,
@@ -6721,24 +6851,33 @@ mod desktop {
         audio_until: u64,
         job: &JobContext,
         cancellation: &CancellationToken,
-        write_frames: &mut impl FnMut(&[i16], u64) -> Result<(), String>,
-    ) -> Result<(), String> {
+        write_frames: &mut impl FnMut(&[i16], u64) -> Result<(), ExportFailure>,
+    ) -> Result<(), ExportFailure> {
         // The export runs the same two controls as the preview, in the same order
         // and through the same helper. A master that only existed in the preview
         // would be a fader that changes what you hear but not what you ship.
         let mut limiter = or_audio::Limiter::OPEN;
         while *audio_cursor < audio_until {
             if job.is_cancelled() || cancellation.is_cancelled() {
-                return Err("export was cancelled".to_owned());
+                return Err(ExportFailure::cancelled());
             }
             let frame_count = (audio_until - *audio_cursor).min(AUDIO_BUFFER_FRAMES as u64);
             let sample_count = usize::try_from(frame_count)
                 .ok()
                 .and_then(|frames| frames.checked_mul(2))
-                .ok_or_else(|| "audio block exceeds the memory limit".to_owned())?;
+                .ok_or_else(|| {
+                    ExportFailure::new(
+                        "EXPORT_AUDIO_BLOCK_INVALID",
+                        "audio block exceeds the memory limit",
+                    )
+                })?;
             let mut mixed = vec![0.0_f32; sample_count];
-            let block_start = audio_time_for_frames(*audio_cursor)
-                .map_err(|_| "audio block time exceeds the sample clock".to_owned())?;
+            let block_start = audio_time_for_frames(*audio_cursor).map_err(|_| {
+                ExportFailure::new(
+                    "EXPORT_DURATION_INVALID",
+                    "audio block time exceeds the sample clock",
+                )
+            })?;
             // The export does not draw a meter, so it passes a map it discards:
             // one mixer, one code path, and no second version that could drift
             // from what the preview measures.
@@ -6752,7 +6891,8 @@ mod desktop {
                     block_start,
                     &mut levels,
                     buses,
-                )?,
+                )
+                .map_err(ExportFailure::decode)?,
                 None => {
                     // The export reports failures as an engine detail rather than
                     // as a sentence, so this path takes the DETAIL out of the same
@@ -6770,14 +6910,15 @@ mod desktop {
                         true,
                         &mut levels,
                         buses,
-                    )?;
+                    )
+                    .map_err(ExportFailure::decode)?;
                     if let Some(failure) = error.into_inner().unwrap_or_default() {
-                        return Err(failure.detail);
+                        return Err(ExportFailure::decode(failure.detail));
                     }
                 }
             }
             if job.is_cancelled() || cancellation.is_cancelled() {
-                return Err("export was cancelled".to_owned());
+                return Err(ExportFailure::cancelled());
             }
             apply_master_bus(&mut mixed, &program.master, &mut limiter);
             let pcm: Vec<i16> = mixed.into_iter().map(float_to_s16).collect();
@@ -8551,9 +8692,10 @@ mod desktop {
                             &cancellation,
                             &mut |pcm, _offset| {
                                 written.extend_from_slice(pcm);
-                                Ok(())
+                                Ok::<(), ExportFailure>(())
                             },
-                        )?;
+                        )
+                        .map_err(|failure| failure.detail)?;
                     }
                     let tail = &written[TAIL_FROM * 2..];
                     Ok(tail
@@ -11236,7 +11378,7 @@ mod desktop {
 
             let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
             let cancellation = CancellationToken::new();
-            let outcome: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
+            let outcome: Arc<Mutex<Option<Result<(), ExportFailure>>>> = Arc::new(Mutex::new(None));
             let slot = Arc::clone(&outcome);
             let target = destination.clone();
             jobs.submit(JobKind::Export, move |job| {
@@ -11337,7 +11479,7 @@ mod desktop {
 
             let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
             let cancellation = CancellationToken::new();
-            let outcome: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
+            let outcome: Arc<Mutex<Option<Result<(), ExportFailure>>>> = Arc::new(Mutex::new(None));
             let slot = Arc::clone(&outcome);
             let target = destination.clone();
             let stop = cancellation.clone();
@@ -11384,10 +11526,11 @@ mod desktop {
                 .expect("the export ran");
             jobs.shutdown();
 
-            let message = result.expect_err("a cancelled export reports the cancellation");
+            let failure = result.expect_err("a cancelled export reports the cancellation");
             assert!(
-                message.contains("cancelled"),
-                "expected a cancellation, got {message}"
+                failure.cancelled,
+                "expected a cancellation, got {} ({})",
+                failure.code, failure.detail
             );
             assert!(
                 !destination.exists(),
@@ -11466,7 +11609,8 @@ mod desktop {
 
                 let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
                 let cancellation = CancellationToken::new();
-                let outcome: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
+                let outcome: Arc<Mutex<Option<Result<(), ExportFailure>>>> =
+                    Arc::new(Mutex::new(None));
                 let slot = Arc::clone(&outcome);
                 let target = destination.clone();
                 let stop = cancellation.clone();
@@ -11580,7 +11724,7 @@ mod desktop {
 
             let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
             let cancellation = CancellationToken::new();
-            let outcome: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
+            let outcome: Arc<Mutex<Option<Result<(), ExportFailure>>>> = Arc::new(Mutex::new(None));
             let slot = Arc::clone(&outcome);
             let target = destination.clone();
             let started = Instant::now();
@@ -11680,7 +11824,8 @@ mod desktop {
 
                 let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
                 let cancellation = CancellationToken::new();
-                let outcome: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
+                let outcome: Arc<Mutex<Option<Result<(), ExportFailure>>>> =
+                    Arc::new(Mutex::new(None));
                 let slot = Arc::clone(&outcome);
                 let target = destination.clone();
                 jobs.submit(JobKind::Export, move |job| {
@@ -11837,7 +11982,7 @@ mod desktop {
 
             let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
             let cancellation = CancellationToken::new();
-            let outcome: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
+            let outcome: Arc<Mutex<Option<Result<(), ExportFailure>>>> = Arc::new(Mutex::new(None));
             let slot = Arc::clone(&outcome);
             let target = destination.clone();
             jobs.submit(JobKind::Export, move |job| {
@@ -11974,7 +12119,7 @@ mod desktop {
 
             let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
             let cancellation = CancellationToken::new();
-            let outcome: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
+            let outcome: Arc<Mutex<Option<Result<(), ExportFailure>>>> = Arc::new(Mutex::new(None));
             let slot = Arc::clone(&outcome);
             let target = destination.clone();
             // A snapshot passed to the export must land beside the file. This lane
@@ -12360,7 +12505,7 @@ mod desktop {
 
             let jobs = JobManager::new(JobManagerConfig::new(1, 1, 32).expect("job manager"));
             let cancellation = CancellationToken::new();
-            let outcome: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
+            let outcome: Arc<Mutex<Option<Result<(), ExportFailure>>>> = Arc::new(Mutex::new(None));
             let slot = Arc::clone(&outcome);
             let target = destination.clone();
             let started = Instant::now();
@@ -12547,7 +12692,7 @@ mod desktop {
                 .and_then(|clip| clip.source_dimensions);
             let jobs = JobManager::new(JobManagerConfig::new(1, 1, 32).expect("job manager"));
             let cancellation = CancellationToken::new();
-            let outcome: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
+            let outcome: Arc<Mutex<Option<Result<(), ExportFailure>>>> = Arc::new(Mutex::new(None));
             let slot = Arc::clone(&outcome);
             let target = destination.clone();
             let started = Instant::now();

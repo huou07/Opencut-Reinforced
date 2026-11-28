@@ -357,6 +357,7 @@ rendering.
 | Criterion | Check | Kind |
 |---|---|---|
 | AC13 | `crates/or_core/src/application/tests/plan.rs::a_shutter_change_dirties_every_frame_because_it_changes_every_frame`, `::a_canvas_change_dirties_every_frame_because_it_resizes_every_frame`, `::a_plan_from_before_the_sequence_settings_reads_as_defaults`; `crates/or_core/src/render_snapshot.rs::tests::a_shutter_or_canvas_change_is_a_difference_a_receipt_reports`, `::a_receipt_from_before_the_sequence_settings_reads_as_defaults`; `crates/or_cli/tests/commands.rs::a_receipt_says_what_a_delivered_file_rendered_and_whether_the_project_moved_on`; `crates/or_app_bridge/src/api/project_media.rs::credit_tests::a_receipt_reports_an_exposure_change_the_clip_rows_cannot_see`; `apps/or_app/test/widget_test.dart::a receipt that only moved its exposure says so` | unit, CLI, widget |
+| R36 | `crates/or_core/src/jobs/manager.rs::{a_failure_keeps_the_code_its_body_chose, a_failure_with_only_a_message_carries_no_code}`, `crates/or_app_bridge/src/api/project.rs::a_failed_job_names_its_refusal_in_the_view`, `apps/or_app/test/export_flow_test.dart::every refusal code the bridge returns reads as a sentence`. **Proven red**: the record dropping the chosen code reports `left: None / right: Some("EXPORT_MEDIA_DECODE_FAILED")`; a status answer that reports no code reports `left: "" / right: "EXPORT_MEDIA_DECODE_FAILED"`; and the app's table falling through for `EXPORT_MEDIA_DECODE_FAILED` fails `must read as a sentence a person can act on` | unit + widget |
 | AC14 | `apps/or_app/test/widget_test.dart::a receipt that only moved its exposure says so` (asserts the `delivery-receipt-sequence-shutter` row and its "Sequence shutter changed" text — red before the row existed, with `Found 0 widgets with key [<'delivery-receipt-sequence-shutter'>]`) | widget |
 | AC1 | `crates/or_media/tests/software_export.rs::writer_publishes_matroska_with_ffv1_and_pcm_s16le_streams`, `::writer_publishes_webm_with_vp9_and_opus_streams`, `::writer_publishes_mp4_with_the_host_h264_encoder_and_aac_streams` | integration |
 | AC1, AC3, AC4, AC5 | `crates/or_media/tests/software_export.rs::export_rejects_a_folder_destination_before_creating_staging`, `::exporting_over_an_existing_destination_replaces_it_atomically`, `::dropping_an_incomplete_export_preserves_destination_and_removes_staging`, `::webm_missing_encoder_preserves_an_existing_destination` | integration |
@@ -417,6 +418,18 @@ rendering.
   read as "nothing changed". A dirty answer MUST be reported as frames and as a
   share of the render, because the number that decides whether a re-render is
   worth starting is how much of it.
+
+- **R36** A job that FAILS MUST carry the code its body chose, and a status
+  answer MUST report it, because the code is what a surface can act on and the
+  message is only what a person reads. A job record kept the message alone, so
+  every failed export reached the job centre as an empty `error_code` beside
+  `the encoder refused the frame: …` — a sentence addressed to whoever wrote the
+  encoder. The code and the message MUST travel together from the moment of
+  failure, since that is the only place that knows which of "a clip could not be
+  decoded", "the sequence frame rate is wrong" or "the renderer stopped early" it
+  was; a body that reports only a message MUST NOT have a code invented for it;
+  and the engine's words MUST be kept as detail for a bug report rather than
+  becoming the sentence a person reads.
 
 - **R35** The SEQUENCE settings that decide what every frame looks like MUST be
   part of both what a plan knows and what a receipt records, for the same reason

@@ -64,20 +64,47 @@ impl fmt::Display for JobManagerConfigError {
 impl Error for JobManagerConfigError {}
 
 /// Failure returned by a job body with a bounded public diagnostic.
+///
+/// The CODE is what a surface can act on and the MESSAGE is what a person reads,
+/// and they travel together because the moment to decide the first is the moment
+/// the failure happens: a body that reported only a message left every caller
+/// matching on English to tell "this file is not there" from "the encoder died",
+/// and the export job centre printed the encoder's own text for both.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct JobFailure {
+    code: Option<String>,
     message: Option<String>,
 }
 
 impl JobFailure {
     pub const fn new() -> Self {
-        Self { message: None }
+        Self {
+            code: None,
+            message: None,
+        }
     }
 
     pub fn with_message(message: impl Into<String>) -> Self {
         Self {
+            code: None,
             message: Some(message.into()),
         }
+    }
+
+    /// A failure a surface can name, with the engine's own words kept as detail.
+    pub fn with_code(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: Some(code.into()),
+            message: Some(message.into()),
+        }
+    }
+
+    pub fn code(&self) -> Option<&str> {
+        self.code.as_deref()
+    }
+
+    pub fn message(&self) -> Option<&str> {
+        self.message.as_deref()
     }
 }
 
@@ -178,6 +205,13 @@ pub struct JobSnapshot {
     /// One job-specific fact, when the job reported one (the export encoder).
     #[serde(default)]
     pub detail: Option<String>,
+    /// What a surface can act on, when the body named one.
+    ///
+    /// Beside the message rather than derived from it: a caller that had to match
+    /// on the text to name a refusal is a caller that breaks when the wording
+    /// improves.
+    #[serde(default)]
+    pub failure_code: Option<String>,
     pub failure_message: Option<String>,
 }
 
@@ -276,6 +310,8 @@ struct JobRecord {
     progress: Arc<Mutex<Option<JobProgress>>>,
     detail: Arc<Mutex<Option<String>>>,
     committed: Arc<std::sync::atomic::AtomicBool>,
+    /// What a surface can act on, when the body named one.
+    failure_code: Option<String>,
     failure_message: Option<String>,
 }
 
@@ -445,6 +481,7 @@ impl JobManager {
                 progress,
                 detail,
                 committed,
+                failure_code: None,
                 failure_message: None,
             },
         );
@@ -482,6 +519,7 @@ impl JobManager {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clone(),
+            failure_code: record.failure_code.clone(),
             failure_message: record.failure_message.clone(),
         })
     }
@@ -560,6 +598,7 @@ impl JobManager {
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .clone(),
+                failure_code: record.failure_code.clone(),
                 failure_message: record.failure_message.clone(),
             })
             .collect();
@@ -672,17 +711,22 @@ fn worker_loop(shared: Arc<Shared>) {
         // result that is already on disk. The commit flag is what separates
         // "cancelled before the effect" from "cancelled after it".
         let was_committed = committed.load(std::sync::atomic::Ordering::SeqCst);
-        let (final_state, failure_message) = match (outcome, was_cancelled) {
-            (Ok(Ok(())), _) if was_committed => (JobState::Succeeded, None),
-            (_, true) => (JobState::Cancelled, None),
-            (Ok(Ok(())), false) => (JobState::Succeeded, None),
-            (Ok(Err(failure)), false) => (JobState::Failed, failure.message),
-            (Err(_), false) => (JobState::Failed, Some("job worker panicked".to_owned())),
+        let (final_state, failure_code, failure_message) = match (outcome, was_cancelled) {
+            (Ok(Ok(())), _) if was_committed => (JobState::Succeeded, None, None),
+            (_, true) => (JobState::Cancelled, None, None),
+            (Ok(Ok(())), false) => (JobState::Succeeded, None, None),
+            (Ok(Err(failure)), false) => (JobState::Failed, failure.code, failure.message),
+            (Err(_), false) => (
+                JobState::Failed,
+                Some("JOB_WORKER_PANICKED".to_owned()),
+                Some("job worker panicked".to_owned()),
+            ),
         };
         let completion = {
             let mut state = lock(&shared);
             if let Some(record) = state.records.get_mut(&id) {
                 record.state = final_state;
+                record.failure_code = failure_code;
                 record.failure_message = failure_message;
             }
             state.completions.remove(&id)
@@ -820,6 +864,63 @@ mod tests {
 
     fn submit_success(manager: &JobManager) -> JobId {
         manager.submit(JobKind::MediaProbe, |_| Ok(())).unwrap()
+    }
+
+    #[test]
+    fn a_failure_keeps_the_code_its_body_chose() {
+        let manager = JobManager::new(JobManagerConfig::new(1, 4, 8).expect("configuration"));
+        let id = manager
+            .submit(JobKind::Export, |_| {
+                Err(JobFailure::with_code(
+                    "EXPORT_MEDIA_DECODE_FAILED",
+                    "the encoder refused the frame",
+                ))
+            })
+            .expect("job submits");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let snapshot = manager.snapshot(id).expect("a record");
+            if snapshot.state == JobState::Failed {
+                assert_eq!(
+                    snapshot.failure_code.as_deref(),
+                    Some("EXPORT_MEDIA_DECODE_FAILED"),
+                    "the code the body chose must survive the record"
+                );
+                assert_eq!(
+                    snapshot.failure_message.as_deref(),
+                    Some("the encoder refused the frame"),
+                    "and the words stay beside it, not in place of it"
+                );
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "the job did not fail");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        manager.shutdown();
+    }
+
+    #[test]
+    fn a_failure_with_only_a_message_carries_no_code() {
+        let manager = JobManager::new(JobManagerConfig::new(1, 4, 8).expect("configuration"));
+        let id = manager
+            .submit(JobKind::Export, |_| {
+                Err(JobFailure::with_message("something went wrong"))
+            })
+            .expect("job submits");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let snapshot = manager.snapshot(id).expect("a record");
+            if snapshot.state == JobState::Failed {
+                assert!(
+                    snapshot.failure_code.is_none(),
+                    "a message-only failure must not invent a code"
+                );
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "the job did not fail");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        manager.shutdown();
     }
 
     #[test]

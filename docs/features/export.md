@@ -171,7 +171,25 @@ answered with a sentence and no row — and a reader scanned for a clip that was
 not there. `Sequence shutter changed` is now a row of its own, keyed so a lane
 can find it.
 
-### A shutter that integrates a frame instead of sampling it
+### A failed export names the refusal, not the encoder
+
+A job that stops used to leave one trace: the message the encoder wrote, carried
+through the job record and printed in the job centre. `the encoder refused the
+frame: …` is written for whoever wrote the encoder, and it was all a person got —
+the `error_code` beside it was always empty, because a job record had nowhere to
+keep one.
+
+A failure now carries the code its body chose. `EXPORT_MEDIA_DECODE_FAILED`,
+`EXPORT_ENCODE_FAILED`, `EXPORT_PUBLISH_FAILED`, `EXPORT_DURATION_INVALID` and the
+rest arrive at the surface as codes, and the app turns each into one sentence that
+names a move: relink the clip, try another profile, choose another folder. The
+engine's words are still in the record, for a bug report, and are no longer what a
+person reads.
+
+A body that reports only a message keeps no code. Inventing one would be naming a
+refusal nobody made.
+
+## A shutter that integrates a frame instead of sampling it
 
 A camera does not record an instant: it gathers the light that arrives while its
 shutter is open, which is why a fast pan smears and a fast subject streaks. A

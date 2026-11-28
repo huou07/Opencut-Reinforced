@@ -328,6 +328,21 @@ void main() {
           'This export belongs to a different project window, so it was not '
           'touched.',
       'INVALID_EXPORT_JOB_ID': 'That export is not one this window started.',
+      // The codes a FAILED JOB carries now that the record keeps the one its body
+      // chose, instead of every failure arriving as an empty code plus the
+      // encoder's text.
+      'EXPORT_MEDIA_DECODE_FAILED':
+          'A clip could not be decoded, so the export stopped. Relink or replace '
+          'that clip, then export again.',
+      'EXPORT_ENCODE_FAILED':
+          'The encoder stopped while writing this delivery. Try a different '
+          'profile, or export again.',
+      'EXPORT_PUBLISH_FAILED':
+          'The file was written but could not be moved into place. Choose another '
+          'destination folder and export again.',
+      'EXPORT_AUDIO_BUDGET_EXCEEDED':
+          'This export needs more audio memory than the machine allows at once. '
+          'Export a shorter range, or save the audio separately.',
     };
     for (final entry in codes.entries) {
       final job = ProjectExportJob(

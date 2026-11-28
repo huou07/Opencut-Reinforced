@@ -429,6 +429,13 @@ String? exportRefusalSentence(String code) => switch (code) {
   'EXPORT_JOB_UNAVAILABLE' =>
     'That export could not be inspected. Start it again.',
   'EXPORT_REQUEST_FAILED' => 'The export could not be started. Try again.',
+  'EXPORT_MEDIA_DECODE_FAILED' => 'A clip could not be decoded, so the export stopped. Relink or replace that clip, then export again.',
+  'EXPORT_ENCODE_FAILED' => 'The encoder stopped while writing this delivery. Try a different profile, or export again.',
+  'EXPORT_PUBLISH_FAILED' => 'The file was written but could not be moved into place. Choose another destination folder and export again.',
+  'EXPORT_RENDER_STOPPED' => 'The renderer stopped before the last frame. Save the project, reopen it, and export again.',
+  'EXPORT_RENDER_OUT_OF_ORDER' => 'The renderer produced frames out of order, so nothing was delivered. Export again; if it repeats, shorten the range.',
+  'EXPORT_AUDIO_BUDGET_EXCEEDED' => 'This export needs more audio memory than the machine allows at once. Export a shorter range, or save the audio separately.',
+  'EXPORT_AUDIO_BLOCK_INVALID' => 'An audio block was larger than this build can carry. Export a shorter range, or save the audio separately.',
   'PROJECT_INSTANCE_MISMATCH' =>
     'This export belongs to a different project window, so it was not touched.',
   'INVALID_EXPORT_JOB_ID' => 'That export is not one this window started.',

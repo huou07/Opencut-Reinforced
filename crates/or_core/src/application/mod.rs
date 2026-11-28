@@ -276,6 +276,26 @@ impl ExportResponse {
             job: None,
         }
     }
+
+    /// Answers a status request, carrying the job's own refusal code when the job
+    /// failed.
+    ///
+    /// `succeeded` stays true because the QUESTION was answered; the code is what
+    /// lets a surface name the refusal instead of printing the engine text the
+    /// record kept beside it. Without it a failed export reached the job centre as
+    /// an empty code and a sentence written for whoever wrote the encoder.
+    pub fn status(message: impl Into<String>, job: crate::JobSnapshot) -> Self {
+        let code = match job.state {
+            crate::JobState::Failed => job.failure_code.clone().unwrap_or_default(),
+            _ => String::new(),
+        };
+        Self {
+            succeeded: true,
+            error_code: code,
+            message: message.into(),
+            job: Some(job),
+        }
+    }
 }
 
 /// The typed result of dispatching an [`ApplicationRequest`].

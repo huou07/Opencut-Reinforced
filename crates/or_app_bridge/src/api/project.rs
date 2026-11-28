@@ -2670,6 +2670,11 @@ fn export_job_view(response: ExportResponse) -> ProjectExportJobView {
     let job = response.job;
     ProjectExportJobView {
         succeeded: response.succeeded,
+        // The refusal code arrives in `error_code`, put there by
+        // `ExportResponse::status` from the job's own record. Reading the record a
+        // second time here was a second copy of one rule: a mutant that made this
+        // view ignore it changed nothing observable, which is how the duplicate
+        // was found rather than argued about.
         error_code: response.error_code,
         message: response.message,
         job_id: job
@@ -4122,6 +4127,44 @@ fn recovery_conflict_name(reason: RecoveryConflictReason) -> &'static str {
 
 #[cfg(test)]
 pub(super) mod tests {
+    /// A failed export reaches the job centre WITH the code its body chose, so
+    /// the surface can name the refusal instead of printing the encoder's text.
+    #[test]
+    fn a_failed_job_names_its_refusal_in_the_view() {
+        let failed = |state| or_core::JobSnapshot {
+            id: or_core::JobId::generate(),
+            kind: or_core::JobKind::Export,
+            state,
+            owner: or_core::JobOwnerId::shared(),
+            priority: or_core::JobPriority::Interactive,
+            sequence: 1,
+            progress: None,
+            detail: None,
+            failure_code: Some("EXPORT_MEDIA_DECODE_FAILED".to_owned()),
+            failure_message: Some("the encoder refused the frame".to_owned()),
+        };
+        let snapshot = failed(or_core::JobState::Failed);
+        let view = super::export_job_view(or_core::ExportResponse::status(
+            "Export status.",
+            snapshot.clone(),
+        ));
+        assert_eq!(view.error_code, "EXPORT_MEDIA_DECODE_FAILED");
+        assert_eq!(view.state, "failed");
+        assert_eq!(
+            view.failure_message.as_deref(),
+            Some("the encoder refused the frame"),
+            "the engine's words stay beside the code, not in place of it"
+        );
+
+        // A job that is still running has no refusal to report.
+        let mut running = failed(or_core::JobState::Running);
+        running.failure_code = None;
+        running.failure_message = None;
+        let view =
+            super::export_job_view(or_core::ExportResponse::status("Export status.", running));
+        assert!(view.error_code.is_empty(), "a running job has no code");
+    }
+
     /// A `file:` URI naming a file that is not there is missing, whatever
     /// platform wrote the path.
     ///
