@@ -112,6 +112,15 @@ transcode, install a build, or file a bug.
   same row with its format and duration, and a line that omits the warning reads as
   a file that will play. Every surface that lists an item MUST ask that one
   function rather than keeping its own answer.
+- **R23** A page's `nextOffset` MUST be an offset into the SAME list the page was
+  cut from, and "load more" MUST ask with the filter that produced it. The engine
+  answers a search with a page of MATCHES and a `next_offset` counted in matches, so
+  a load-more that asked for the next page of the whole library asked a different
+  question and appended a different list: rows the search had excluded appeared and
+  rows it had matched vanished, leaving a library that was neither. Whatever a
+  surface needs to repeat its own request MUST be kept where that request is made
+  rather than re-derived from a control it does not own.
+
 - **R22** The search field MUST ask the engine once the typing stops, not once per
   keystroke: the filter walks the WHOLE library per request, so a request per
   character is a walk per character over a library the person is still describing.
@@ -273,6 +282,7 @@ transcode, install a build, or file a bug.
 | AC11 | `apps/or_app/test/widget_test.dart::a search that finds nothing names the part it searched` — the real panel with 212 items and 50 loaded. **Proven red** by disabling the bounded sentence: `Found 0 widgets with text containing of 212 items loaded so` | widget |
 | R21 | `crates/or_core/src/media.rs::the_file_name_fast_path_agrees_with_the_parser_and_declines_the_rest` and the existing `media_list_searches_the_whole_library_before_cutting_a_page`, which pins the ANSWER the fast path must keep. **Proven red**: deleting the percent-escape guard makes the fast path read `two%20words.mp4` where the parser reads `two words.mp4` — `left: Some("two%20words.mp4") / right: Some("two words.mp4")`. The measured numbers are in `docs/evidence/2026-11-28/a-search-that-cost-the-library.md` | unit |
 | R22 | `apps/or_app/test/widget_test.dart::a search that is still being typed asks the engine once` and `::a search with no match keeps its field and can be cleared`, plus the five earlier search lanes, which now all wait through one `_settleSearch` helper. **Proven red**: asking on every keystroke gives `Expected: empty / Actual: ['h', 'ho', 'hol', 'holi', 'holid']` — `a search mid-word must not reach the engine`; drawing the field only while the page has rows gives `a search that found nothing must not take the field with it` | widget |
+| R23 | `apps/or_app/test/widget_test.dart::loading more rows keeps the search that asked for them`. **Proven red twice**: dropping the `query` from the load-more request gives `Expected: 'clip' / Actual: ''` — `loading more rows must ask for more MATCHES, not the library`; and never remembering the query the search asked for gives the same failure, because the request then has nothing to carry | widget |
 | R16 | `crates/or_core/src/application/tests/media.rs::media_list_searches_the_whole_library_before_cutting_a_page` (both holidays across two one-row pages, case folding, a name fragment, no match, absent filter, empty filter, project unchanged); `crates/or_cli/tests/commands.rs::a_media_search_finds_a_source_beyond_the_first_page` (page two is the other match, the empty search does not read as an empty library); `apps/or_app/test/widget_test.dart::a search reaches the engine and finds a row beyond the loaded page` (120 rows, the match on page three). **Proven red** by: the core ignoring the filter (`both holidays match / left: 3 right: 2`), the core filtering the id instead of the name (`left: 0 right: 2`), the CLI dropping `--query` from its accepted flags (`unknown option: --query`), the CLI parsing the flag and omitting it from the request (`left: Number(3) right: 2`), the empty-search sentence folded into the empty library (`an empty search must not read as an empty library: No media items (0 total).`), the shell never asking (`the field must ask the engine, not only the rows in hand`, `Expected: 'holiday' / Actual: ''`), and the field never notifying (`Expected: 'holiday' / Actual: ''`) | core, CLI, widget |
 | AC1 end to end | `scripts/ui_scenarios/existing-project-import.json` | journey |
 

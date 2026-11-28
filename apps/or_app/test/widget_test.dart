@@ -13391,6 +13391,59 @@ void main() {
     ], reason: 'the quiet interval asks once, for what was actually typed');
   });
 
+  /// Loading more rows must keep the search that asked for them.
+  ///
+  /// The page carries `nextOffset` in the MATCHED list — the engine cut a page of
+  /// matches — but "load more" asked for the next page of the WHOLE library. So the
+  /// rows appended were the wrong rows: a search matching 111 of 120 items would
+  /// fetch unfiltered rows 50..99 and hide the ones that did not match, leaving a
+  /// list that was neither the matches nor the library.
+  testWidgets('loading more rows keeps the search that asked for them', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway()
+      ..initialMedia = [
+        for (var index = 0; index < 120; index++)
+          _mediaFixture('row-$index', '/library/clip-$index.mp4'),
+      ];
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/load-more-search.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Load more search');
+    await tester.pumpAndSettle();
+
+    // A search narrow enough to fit one page, so the whole page is MATCHES and
+    // the second page of matches is what "load more" must ask for.
+    await tester.enterText(find.byKey(const ValueKey('media-search')), 'clip');
+    await _settleSearch(tester);
+    expect(gateway.mediaListQueries.last, 'clip');
+
+    // The search matched more than one page, so there is more to load. The list
+    // lays its rows out lazily, so the button at its end has no element until the
+    // list is scrolled to it.
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('media-load-more')),
+      300,
+      scrollable: find.descendant(
+        of: find.byKey(const ValueKey('media-list')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    expect(
+      find.byKey(const ValueKey('media-load-more')),
+      findsOneWidget,
+      reason: 'the fixture must have a second page of matches',
+    );
+    await tester.tap(find.byKey(const ValueKey('media-load-more')));
+    await _settleSearch(tester);
+    expect(
+      gateway.mediaListQueries.last,
+      'clip',
+      reason: 'loading more rows must ask for more MATCHES, not the library',
+    );
+  });
+
   /// A search with no match must leave the field that made it.
   ///
   /// The panel narrowed to nothing while an answer was in flight, and the field was

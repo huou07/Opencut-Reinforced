@@ -227,6 +227,17 @@ had rows, so a search that matched nothing removed the control that had made it 
 the cursor and the rest of the word inside it. A search that finds nothing is exactly
 when a person needs to correct the search.
 
+## Loading more rows keeps the search
+
+A page of a search is a page of MATCHES, and the engine's `nextOffset` counts
+matches. The window's "Load more" asked for the next page of the whole library, so on
+a filtered list it appended rows the search had excluded and dropped the matches it
+had not loaded yet — a list that was neither the matches nor the library.
+
+The shell now keeps the filter it last asked for, and "Load more" sends it. It keeps
+it rather than re-reading the field, because the field belongs to the editor screen:
+the surface that makes a request is the surface that has to be able to repeat it.
+
 ## Known gaps
 
 Representative camera-media compatibility and Android physical-device

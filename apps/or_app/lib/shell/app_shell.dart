@@ -7262,12 +7262,18 @@ class _AppShellState extends State<AppShell> {
       return;
     }
     if (_mediaLoading || _mediaLoadingMore) return;
+    // The page's `nextOffset` is an offset into the MATCHES, so the request that
+    // fetches it has to carry the same filter: asking for the next page of the
+    // library instead appended rows the search had excluded and lost the ones it
+    // had matched, leaving a list that was neither.
+    final query = _mediaSearchQuery;
     setState(() => _mediaLoadingMore = true);
     try {
       final next = await widget.projectGateway.listMediaPage(
         session,
         offset: offset,
         limit: _mediaPageSize,
+        query: query,
       );
       if (!mounted ||
           !identical(session, _activeSession) ||
@@ -7331,7 +7337,16 @@ class _AppShellState extends State<AppShell> {
   /// A later answer never overtakes an earlier one: `_mediaRefreshGeneration` is the
   /// same guard a refresh uses, so a slow answer to "hol" cannot replace the page for
   /// "holiday" even if the timer somehow ran twice.
+  /// The last filter the engine was asked for, as the engine was given it.
+  ///
+  /// The shell does not own the search field — the editor screen does — so this is
+  /// the one fact it needs to keep: what the loaded page was cut from. A page's
+  /// `nextOffset` counts MATCHES, so "load more" that asked without this was
+  /// fetching a page of the whole library instead.
+  String? _mediaSearchQuery;
+
   void _searchMedia(String query) {
+    _mediaSearchQuery = query.trim().isEmpty ? null : query.trim();
     _mediaSearchDebounce?.cancel();
     _mediaSearchDebounce = Timer(_mediaSearchDelay, () {
       unawaited(_searchMediaNow(query));
