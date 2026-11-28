@@ -20,6 +20,7 @@ mod asset;
 mod code;
 mod edit;
 mod library;
+pub mod lottie;
 pub mod svg;
 
 pub use asset::*;
@@ -482,6 +483,11 @@ pub enum MotionEasing {
     EaseInOut,
     EaseOutBack,
     EaseOutBounce,
+    /// A step: the segment holds its start value until the exact end, then jumps.
+    /// This is what a Lottie `h: 1` keyframe means, and it is a value rather than
+    /// an approximation because a fast curve would still draw motion nobody asked
+    /// for.
+    Hold,
 }
 
 /// One keyframe: an exact time and a value.
@@ -3015,6 +3021,16 @@ pub fn ease_curve(curve: [f64; 4], progress: f64) -> f64 {
 pub fn ease(easing: MotionEasing, progress: f64) -> f64 {
     let progress = progress.clamp(0.0, 1.0);
     match easing {
+        // The exact end of the segment is the first instant the new value holds,
+        // which is what "hold until then" means; every instant before it, including
+        // progress 0.999, is still the start value.
+        MotionEasing::Hold => {
+            if progress >= 1.0 {
+                1.0
+            } else {
+                0.0
+            }
+        }
         MotionEasing::Linear => progress,
         MotionEasing::EaseIn => progress * progress,
         MotionEasing::EaseOut => 1.0 - (1.0 - progress) * (1.0 - progress),

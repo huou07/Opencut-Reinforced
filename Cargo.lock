@@ -1991,6 +1991,7 @@ dependencies = [
 name = "or_motion"
 version = "0.1.31"
 dependencies = [
+ "flate2",
  "or_core",
  "serde",
  "serde_json",

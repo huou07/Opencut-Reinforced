@@ -1757,11 +1757,11 @@ void main() {
   testWidgets('opening a scene asks for a scene file, not for media', (
     tester,
   ) async {
-    // The button is labelled "Open a scene file (.ormotion.json)", so it must ask
-    // the labelled scene dialog — which now also accepts a drawing, because what
-    // an SVG produces is an editable scene and refusing it here would mean the
-    // only way to open a logo is the CLI. It used to reuse the multi-select media
-    // panel:
+    // The button is labelled "Open a scene, drawing or animation", so it must ask
+    // the labelled scene dialog — which now also accepts a drawing and a Lottie,
+    // because what each produces is an editable scene and refusing one here would
+    // mean the only way to open it is the CLI. It used to reuse the multi-select
+    // media panel:
     // that panel offers video and audio this action cannot open, cannot say which
     // file was meant when several are chosen, and on macOS takes no type filter
     // at all — so a person following the label met a dialog that contradicted it.
@@ -1783,13 +1783,13 @@ void main() {
       1,
       reason: 'the scene button must use the labelled scene dialog',
     );
-    expect(picker.lastCompanionInputLabel, 'Motion scene or drawing');
+    expect(picker.lastCompanionInputLabel, 'Motion scene, drawing or animation');
     expect(
       picker.lastCompanionInputExtensions,
-      containsAll(<String>['json', 'svg']),
+      containsAll(<String>['json', 'svg', 'lottie']),
       reason:
-          'the dialog must offer both files this control can open: a scene and '
-          'an editable drawing',
+          'the dialog must offer every file this control can open: a scene, an '
+          'editable drawing and a Lottie animation',
     );
     // It must NOT have gone through the general media panel, which is the defect
     // this test pins.
@@ -1824,7 +1824,9 @@ void main() {
     // extension is checked afterwards, and a `.svg` must pass that check rather
     // than being refused with the scene-file sentence.
     expect(
-      find.text('Choose a motion scene (.ormotion.json) or a drawing (.svg).'),
+      find.text(
+        'Choose a motion scene (.ormotion.json), a drawing (.svg) or an animation (.json, .lottie).',
+      ),
       findsNothing,
       reason: 'a drawing is a file this control opens',
     );
@@ -1850,7 +1852,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.text('Choose a motion scene (.ormotion.json) or a drawing (.svg).'),
+      find.text(
+        'Choose a motion scene (.ormotion.json), a drawing (.svg) or an animation (.json, .lottie).',
+      ),
       findsOneWidget,
     );
   });

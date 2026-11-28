@@ -423,7 +423,7 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
             IconButton(
               key: const ValueKey('motion-library-import-scene'),
               iconSize: 18,
-              tooltip: 'Open a scene file (.ormotion.json)',
+              tooltip: 'Open a scene, drawing or animation',
               onPressed: controller.busy ? null : _importScene,
               icon: const Icon(Icons.file_open_outlined),
             ),

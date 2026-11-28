@@ -2238,9 +2238,9 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
-  /// Picks one `.ormotion.json` scene or one `.svg` drawing, so a scene authored
-  /// by the CLI or an agent — or a logo a designer sent — can be opened and edited
-  /// in the canvas.
+  /// Picks one `.ormotion.json` scene, one `.svg` drawing or one Lottie (`.json`
+  /// or `.lottie`) animation, so a scene authored by the CLI or an agent — or a
+  /// logo or a motion a designer sent — can be opened and edited in the canvas.
   ///
   /// An SVG arrives here rather than at the media importer because what a person
   /// wants from an imported logo is an editable drawing, not a picture of one:
@@ -2257,14 +2257,16 @@ class _AppShellState extends State<AppShell> {
   Future<String?> _pickMotionScene() async {
     try {
       final source = await widget.projectFilePicker.openCompanionInput(
-        label: 'Motion scene or drawing',
-        extensions: const ['ormotion.json', 'json', 'svg'],
+        label: 'Motion scene, drawing or animation',
+        extensions: const ['ormotion.json', 'json', 'svg', 'lottie'],
       );
       if (source == null || source.isEmpty) return null;
       final lowered = source.toLowerCase();
-      if (!lowered.endsWith('.json') && !lowered.endsWith('.svg')) {
+      if (!lowered.endsWith('.json') &&
+          !lowered.endsWith('.svg') &&
+          !lowered.endsWith('.lottie')) {
         _showUnavailable(
-          'Choose a motion scene (.ormotion.json) or a drawing (.svg).',
+          'Choose a motion scene (.ormotion.json), a drawing (.svg) or an animation (.json, .lottie).',
         );
         return null;
       }

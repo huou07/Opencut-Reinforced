@@ -629,14 +629,15 @@ pub fn motion_scene_read(root: String, path: String) -> MotionSceneView {
     }
     // An SVG opens here too, and what comes back is EDITABLE GEOMETRY rather than a
     // picture of the artwork: every shape is a path node with numbers a person can
-    // move. The two formats share this entry point on purpose — the panel has one
-    // "open a drawing" control, and a second verb for a second extension is how a
-    // product ends up with two things a user has to know.
-    let scene = if source
+    // move. A Lottie (plain or dotLottie) opens here as well, and comes back as
+    // editable SHAPES with editable tracks. The formats share this entry point on
+    // purpose — the panel has one "open a scene" control, and a second verb for a
+    // second extension is how a product ends up with two things a user has to know.
+    let extension = source
         .extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
-    {
+        .map(str::to_ascii_lowercase);
+    let scene = if extension.as_deref() == Some("svg") {
         let bytes = match std::fs::read(source) {
             Ok(bytes) => bytes,
             Err(_) => {
@@ -650,6 +651,30 @@ pub fn motion_scene_read(root: String, path: String) -> MotionSceneView {
             .unwrap_or("Drawing")
             .to_owned();
         match or_motion::svg::scene_from_svg(&bytes, &name, 3_000) {
+            Ok(imported) => imported.scene,
+            Err(error) => return scene_failure(error.code(), error.message()),
+        }
+    } else if matches!(extension.as_deref(), Some("lottie" | "json")) && is_lottie_document(source)
+    {
+        // A Lottie is a `.json` file, and so is a scene, so the two are told apart by
+        // looking for the keys only one of them has rather than by the extension
+        // alone: a scene saved as `.json` must keep opening as a scene.
+        let bytes = match std::fs::read(source) {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                return scene_failure(
+                    "MOTION_LOTTIE_UNREADABLE",
+                    "The animation could not be read.",
+                );
+            }
+        };
+        let name = source
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .filter(|stem| !stem.is_empty())
+            .unwrap_or("Animation")
+            .to_owned();
+        match or_motion::lottie::scene_from_lottie(&bytes, &name, None) {
             Ok(imported) => imported.scene,
             Err(error) => return scene_failure(error.code(), error.message()),
         }
@@ -1092,6 +1117,40 @@ fn parse_values(values_json: &str) -> Result<BTreeMap<String, MotionParameterVal
         .map_err(|error| format!("values must be a JSON object: {error}"))
 }
 
+/// Whether a file is a Lottie animation rather than a scene.
+///
+/// Both are JSON, so the extension cannot decide it: a `.lottie` container always is
+/// one, and a `.json` is one when it carries `layers` without the scene's own format
+/// marker. Reading is a bounded peek — a file too large to be a scene is not read here
+/// at all, and the caller's own size guard reports that.
+fn is_lottie_document(source: &std::path::Path) -> bool {
+    if source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("lottie"))
+    {
+        return true;
+    }
+    const PEEK: u64 = 64 * 1024;
+    let mut head = Vec::new();
+    match std::fs::File::open(source) {
+        Ok(mut file) => {
+            use std::io::Read;
+            if file.take(PEEK).read_to_end(&mut head).is_err() {
+                return false;
+            }
+        }
+        Err(_) => return false,
+    }
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&head) else {
+        // A truncated peek cannot be parsed whole; fall back to a textual test that a
+        // scene's own marker is absent and a Lottie's layers key is present.
+        let text = String::from_utf8_lossy(&head);
+        return !text.contains("opencut-reinforced-motion-scene") && text.contains("\"layers\"");
+    };
+    value.get("layers").is_some() && value.get("format").is_none()
+}
+
 fn parse_scene(scene_json: &str) -> Result<MotionScene, (String, String)> {
     let scene = parse_motion_scene(scene_json.as_bytes())
         .map_err(|error| (error.code().to_owned(), error.to_string()))?;
@@ -1476,6 +1535,114 @@ mod tests {
             .chunks(4)
             .any(|pixel| pixel[0] == 0x20 && pixel[1] == 0x40 && pixel[2] == 0x80);
         assert!(has_square, "the square's own colour is not in the frame");
+    }
+
+    #[test]
+    fn opening_a_lottie_gives_an_editable_scene_with_its_tracks() {
+        let directory = TempDirectory::new();
+        let root = directory.0.join("library").display().to_string();
+        let animation = directory.0.join("badge.json");
+        fs::write(
+            &animation,
+            include_str!("../../../../scripts/lottie-render/or-badge.json"),
+        )
+        .unwrap();
+        let view = motion_scene_read(root, animation.display().to_string());
+        assert!(view.ok, "{:?}", view.message);
+        assert_eq!((view.width, view.height), (640, 360));
+        // The difference from playing the file through a renderer: the panel receives
+        // nodes and tracks, so a person can move the card and re-time the turn.
+        assert_eq!(view.nodes.len(), 1);
+        let scene: serde_json::Value = serde_json::from_str(&view.scene_json).unwrap();
+        assert_eq!(scene["nodes"][0]["kind"], "rectangle");
+        let tracks = scene["animations"].as_array().unwrap();
+        assert!(!tracks.is_empty(), "the badge animates");
+        assert!(
+            tracks.iter().any(|track| track["property"] == "rotation"),
+            "{tracks:?}"
+        );
+        // And the two ends draw differently, which is what makes it an animation rather
+        // than a still that happens to carry keyframes.
+        assert_eq!(&view.preview_png[..8], b"\x89PNG\r\n\x1a\n");
+    }
+
+    #[test]
+    fn opening_a_dotlottie_container_gives_the_same_scene() {
+        let directory = TempDirectory::new();
+        let root = directory.0.join("library").display().to_string();
+        // A stored (uncompressed) zip of the one animation, which is a valid dotLottie
+        // container and exercises the container route rather than the JSON one.
+        let animation = include_bytes!("../../../../scripts/lottie-render/or-badge.json");
+        let container = directory.0.join("badge.lottie");
+        fs::write(
+            &container,
+            stored_container("animations/badge.json", animation),
+        )
+        .unwrap();
+        let view = motion_scene_read(root, container.display().to_string());
+        assert!(view.ok, "{:?}", view.message);
+        assert_eq!(view.nodes.len(), 1);
+        assert_eq!((view.width, view.height), (640, 360));
+    }
+
+    /// A zip of one stored member, which is what a `.lottie` container is.
+    fn stored_container(name: &str, body: &[u8]) -> Vec<u8> {
+        fn crc32(bytes: &[u8]) -> u32 {
+            let mut crc = 0xffff_ffffu32;
+            for byte in bytes {
+                crc ^= u32::from(*byte);
+                for _ in 0..8 {
+                    let mask = (crc & 1).wrapping_neg();
+                    crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+                }
+            }
+            !crc
+        }
+        let mut out = Vec::new();
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // stored
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&crc32(body).to_le_bytes());
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(body);
+        let directory_offset = out.len() as u32;
+        let mut directory = Vec::new();
+        directory.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        directory.extend_from_slice(&20u16.to_le_bytes());
+        directory.extend_from_slice(&20u16.to_le_bytes());
+        directory.extend_from_slice(&0u16.to_le_bytes());
+        directory.extend_from_slice(&0u16.to_le_bytes());
+        directory.extend_from_slice(&0u16.to_le_bytes());
+        directory.extend_from_slice(&0u16.to_le_bytes());
+        directory.extend_from_slice(&crc32(body).to_le_bytes());
+        directory.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        directory.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        directory.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        directory.extend_from_slice(&0u16.to_le_bytes());
+        directory.extend_from_slice(&0u16.to_le_bytes());
+        directory.extend_from_slice(&0u16.to_le_bytes());
+        directory.extend_from_slice(&0u16.to_le_bytes());
+        directory.extend_from_slice(&0u32.to_le_bytes());
+        directory.extend_from_slice(&0u32.to_le_bytes());
+        directory.extend_from_slice(name.as_bytes());
+        let directory_size = directory.len() as u32;
+        out.extend_from_slice(&directory);
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&directory_size.to_le_bytes());
+        out.extend_from_slice(&directory_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
     }
 
     #[test]

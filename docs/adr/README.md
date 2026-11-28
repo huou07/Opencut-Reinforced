@@ -25,6 +25,7 @@ the machine execution plan; they do not replace `docs/archive/execution/PLAN.jso
 - [0017 — A vector path node, and schema version 5](0017-a-vector-path-node-and-schema-version-5.md) (Implemented 2026-11-26: an SVG imports as editable geometry; versions 1–4 stay readable)
 - [0018 — A shutter integrates in the compositor's space, premultiplied](0018-integrating-a-frame-in-the-compositors-space.md) (Implemented 2026-11-26: the sequence shutter averages samples premultiplied and in the renderer's encoded space; preview and export share one integration)
 - [0019 — Per-keyframe easing, and schema version 6](0019-per-keyframe-easing-and-schema-version-6.md) (Implemented 2026-11-28: a keyframe carries the curve that governs the segment starting at it; versions 1–5 stay readable)
+- [0020 — A Lottie becomes a scene, not a rendered video](0020-a-lottie-becomes-a-scene-rather-than-a-video.md) (Implemented 2026-11-28: a Lottie or dotLottie imports as editable shapes and tracks; `dotlottie-rs` and its `thorvg` rasteriser are refused)
 
 All records are architecture intent. A later implementation checkpoint must
 provide its own dependency, platform, licensing, test, and migration evidence.

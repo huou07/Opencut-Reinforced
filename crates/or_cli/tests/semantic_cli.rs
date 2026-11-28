@@ -2996,6 +2996,163 @@ fn motion_from_svg_refuses_a_duration_that_is_not_a_duration() {
     assert_eq!(output.status.code(), Some(2), "{output:?}");
 }
 
+/// A Lottie a motion designer might export: one rounded card that rotates in, on a
+/// curve, over a second and a half at 30 fps.
+const BADGE_LOTTIE: &str = r##"{
+  "v": "5.7.1", "fr": 30, "ip": 0, "op": 45, "w": 640, "h": 360, "nm": "Badge",
+  "layers": [
+    {"ty": 4, "ind": 1, "nm": "Card", "ks": {
+      "o": {"a": 0, "k": 100},
+      "r": {"a": 1, "k": [
+        {"t": 0, "s": [0], "e": [90], "o": {"x": [0.6], "y": [0]}, "i": {"x": [0.4], "y": [1]}},
+        {"t": 45, "s": [90]}
+      ]},
+      "p": {"a": 0, "k": [320, 180, 0]},
+      "a": {"a": 0, "k": [0, 0, 0]},
+      "s": {"a": 0, "k": [100, 100, 100]}
+    }, "shapes": [{"ty": "gr", "it": [
+      {"ty": "rc", "s": {"a": 0, "k": [220, 220]}, "p": {"a": 0, "k": [0, 0]}, "r": {"a": 0, "k": 28}},
+      {"ty": "fl", "c": {"a": 0, "k": [0.09, 0.09, 0.11, 1]}, "o": {"a": 0, "k": 100}},
+      {"ty": "tr", "p": {"a": 0, "k": [0, 0]}, "a": {"a": 0, "k": [0, 0]},
+       "s": {"a": 0, "k": [100, 100]}, "r": {"a": 0, "k": 0}, "o": {"a": 0, "k": 100}}
+    ]}]}
+  ]
+}"##;
+
+#[test]
+fn motion_from_lottie_writes_a_scene_of_editable_shapes_and_tracks() {
+    let directory = TestDirectory::new();
+    let source = directory.0.join("badge.json");
+    fs::write(&source, BADGE_LOTTIE).unwrap();
+    let scene = directory.0.join("badge.ormotion.json");
+
+    let output = cli([
+        OsString::from("motion"),
+        OsString::from("from-lottie"),
+        OsString::from("--source"),
+        source.into_os_string(),
+        OsString::from("--output"),
+        scene.clone().into_os_string(),
+        OsString::from("--json"),
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    let summary: Value = serde_json::from_slice(&output.stdout).unwrap();
+    // One card, one rotation track: the point is that the document became values a
+    // person can edit rather than a rendered picture of itself.
+    assert_eq!(summary["node_count"], 1);
+    assert_eq!(summary["animation_count"], 1);
+    assert_eq!(summary["width"], 640);
+    assert_eq!(summary["height"], 360);
+    // The length came from the document's own end frame (45 at 30 fps), not a guess.
+    assert_eq!(summary["duration_milliseconds"], 1500);
+    assert_eq!(summary["validation_ok"], true);
+
+    let written: Value = serde_json::from_slice(&fs::read(&scene).unwrap()).unwrap();
+    let node = &written["nodes"][0];
+    assert_eq!(node["kind"], "rectangle");
+    assert_eq!(node["size"]["width"], 220.0);
+    assert_eq!(node["size"]["height"], 220.0);
+    assert_eq!(node["corner_radius"], 28.0);
+
+    let track = &written["animations"][0];
+    assert_eq!(track["property"], "rotation");
+    let keys = track["keyframes"].as_array().unwrap();
+    assert_eq!(keys[0]["value"], 0.0);
+    assert_eq!(keys[1]["value"], 90.0);
+    // Times are milliseconds in a scene, whatever unit the document keyed in.
+    assert_eq!(keys[1]["at"]["numerator"], 3);
+    assert_eq!(keys[1]["at"]["denominator"], 2);
+
+    let validated = cli([
+        OsString::from("motion"),
+        OsString::from("validate"),
+        OsString::from("--file"),
+        scene.into_os_string(),
+        OsString::from("--json"),
+    ]);
+    assert!(validated.status.success(), "{validated:?}");
+    let validation: Value = serde_json::from_slice(&validated.stdout).unwrap();
+    assert_eq!(validation["ok"], true);
+}
+
+#[test]
+fn motion_from_lottie_reports_what_it_could_not_keep() {
+    let directory = TestDirectory::new();
+    let source = directory.0.join("gradient.json");
+    // A second shape shaded with a gradient beside the card that is still a solid: the
+    // card survives as editable geometry and the shaded one is named as left behind.
+    // A document where EVERYTHING is dropped is a different case — it is refused
+    // rather than written empty — so this lane keeps one drawable shape.
+    let document = BADGE_LOTTIE.replace(
+        "\"shapes\": [",
+        r#""shapes": [{"ty": "gr", "it": [
+      {"ty": "el", "s": {"a": 0, "k": [40, 40]}, "p": {"a": 0, "k": [40, 40]}},
+      {"ty": "gf", "o": {"a": 0, "k": 100}, "g": {"p": 2, "k": {"a": 0, "k": [0, 0, 1, 0.2, 0.2, 0.9, 1, 0.5, 0.5]}}},
+      {"ty": "tr", "p": {"a": 0, "k": [0, 0]}, "a": {"a": 0, "k": [0, 0]},
+       "s": {"a": 0, "k": [100, 100]}, "r": {"a": 0, "k": 0}, "o": {"a": 0, "k": 100}}
+    ]}, "#,
+    );
+    assert!(document.contains("\"ty\": \"gf\""), "{document}");
+    fs::write(&source, document).unwrap();
+    let output = cli([
+        OsString::from("motion"),
+        OsString::from("from-lottie"),
+        OsString::from("--source"),
+        source.into_os_string(),
+        OsString::from("--output"),
+        directory.0.join("gradient.ormotion.json").into_os_string(),
+        OsString::from("--json"),
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    let summary: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(summary["node_count"], 1);
+    let dropped = summary["dropped"].as_array().unwrap();
+    assert!(
+        dropped
+            .iter()
+            .any(|note| note.as_str().unwrap_or_default().contains("gradient")),
+        "{dropped:?}"
+    );
+}
+
+#[test]
+fn motion_from_lottie_refuses_a_file_that_is_not_one() {
+    let directory = TestDirectory::new();
+    let source = directory.0.join("broken.json");
+    fs::write(&source, "{\"v\": \"5.7.1\"}").unwrap();
+    let output = cli([
+        OsString::from("motion"),
+        OsString::from("from-lottie"),
+        OsString::from("--source"),
+        source.into_os_string(),
+        OsString::from("--output"),
+        directory.0.join("broken.ormotion.json").into_os_string(),
+        OsString::from("--json"),
+    ]);
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(error["error"]["code"], "MOTION_LOTTIE_UNREADABLE");
+}
+
+#[test]
+fn motion_from_lottie_refuses_a_duration_that_is_not_a_duration() {
+    let directory = TestDirectory::new();
+    let source = directory.0.join("badge.json");
+    fs::write(&source, BADGE_LOTTIE).unwrap();
+    let output = cli([
+        OsString::from("motion"),
+        OsString::from("from-lottie"),
+        OsString::from("--source"),
+        source.into_os_string(),
+        OsString::from("--output"),
+        directory.0.join("badge.ormotion.json").into_os_string(),
+        OsString::from("--duration-ms"),
+        OsString::from("0"),
+        OsString::from("--json"),
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+}
+
 #[test]
 fn motion_from_code_refuses_a_sample_larger_than_it_draws() {
     let directory = TestDirectory::new();

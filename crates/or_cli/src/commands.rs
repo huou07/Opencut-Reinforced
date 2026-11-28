@@ -592,12 +592,13 @@ fn run_motion(args: &[OsString], json: bool) -> Result<String, CliError> {
         "render" => run_motion_render(&args[1..], json),
         "from-code" => run_motion_from_code(&args[1..], json),
         "from-svg" => run_motion_from_svg(&args[1..], json),
+        "from-lottie" => run_motion_from_lottie(&args[1..], json),
         "materialize" => run_motion_materialize(&args[1..], json),
         "publish" => run_motion_publish(&args[1..], json),
         "asset" => run_motion_asset(&args[1..], json),
         _ => Err(CliError::usage(
             json,
-            "unknown motion action; expected validate, inspect, evaluate, layout, audit, render, from-code, from-svg, materialize, publish or asset",
+            "unknown motion action; expected validate, inspect, evaluate, layout, audit, render, from-code, from-svg, from-lottie, materialize, publish or asset",
         )),
     }
 }
@@ -699,6 +700,114 @@ fn run_motion_from_svg(args: &[OsString], json: bool) -> Result<String, CliError
         "Wrote {} ({} shapes, {}x{}, {} ms) from {}",
         output.display(),
         inspection.node_count,
+        imported.scene.canvas.width,
+        imported.scene.canvas.height,
+        inspection.duration_milliseconds,
+        source_path.display()
+    );
+    if !imported.dropped.is_empty() {
+        answer.push_str(&format!(
+            "\n{} thing(s) in the document could not be kept: {}",
+            imported.dropped.len(),
+            imported.dropped.join("; ")
+        ));
+    }
+    Ok(answer)
+}
+
+/// Turns a Lottie document into an editable scene.
+///
+/// The difference from rendering the file through the sidecar is the whole point of
+/// this verb: a shape layer's rectangles, ellipses and paths become nodes a person can
+/// move, recolour or re-time, and its keyframes become tracks on the timeline. What a
+/// scene cannot express — a gradient, a trim path, a precomposed layer — is reported
+/// rather than silently approximated.
+fn run_motion_from_lottie(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(
+        args,
+        &["--source", "--output", "--title", "--duration-ms"],
+        &[],
+        json,
+    )?;
+    let source_path = required_path(&options, "--source", json)?;
+    let output = required_path(&options, "--output", json)?;
+    let bytes = std::fs::read(&source_path)
+        .map_err(|error| CliError::usage(json, format!("the source could not be read: {error}")))?;
+    let title = match options.value("--title") {
+        Some(value) => value.to_string_lossy().into_owned(),
+        None => source_path
+            .file_stem()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Animation".to_owned()),
+    };
+    // A scene has to have a duration, and most exports state theirs only as an end
+    // frame, so the requested length is optional rather than required.
+    let duration_milliseconds = match options.value("--duration-ms") {
+        Some(value) => Some(
+            value
+                .to_str()
+                .and_then(|text| text.parse::<u64>().ok())
+                .filter(|milliseconds| *milliseconds > 0)
+                .ok_or_else(|| {
+                    CliError::usage(json, "--duration-ms must be a positive whole number")
+                })?,
+        ),
+        None => None,
+    };
+    let imported = or_motion::lottie::scene_from_lottie(&bytes, &title, duration_milliseconds)
+        .map_err(|error| {
+            CliError::new(
+                4,
+                json,
+                "motion_scene",
+                error.code(),
+                error.message().to_owned(),
+            )
+        })?;
+    let validation = or_motion::validate_scene(&imported.scene);
+    if !validation.ok {
+        return Err(CliError::new(
+            5,
+            json,
+            "motion_scene",
+            "LOTTIE_SCENE_INVALID",
+            format!(
+                "the imported scene does not validate: {}",
+                validation
+                    .errors
+                    .iter()
+                    .map(|error| error.code.clone())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        ));
+    }
+    let encoded = serde_json::to_vec_pretty(&imported.scene).map_err(|error| {
+        CliError::usage(json, format!("the scene could not be encoded: {error}"))
+    })?;
+    std::fs::write(&output, &encoded).map_err(|error| {
+        CliError::usage(json, format!("the scene could not be written: {error}"))
+    })?;
+    let inspection = or_motion::inspect_motion_scene(&imported.scene);
+    if json {
+        return Ok(json_string(serde_json::json!({
+            "scene_id": imported.scene.scene_id,
+            "output": output.display().to_string(),
+            "bytes_written": encoded.len(),
+            "node_count": inspection.node_count,
+            "animation_count": imported.scene.animations.len(),
+            "width": imported.scene.canvas.width,
+            "height": imported.scene.canvas.height,
+            "duration_milliseconds": inspection.duration_milliseconds,
+            "dropped": imported.dropped,
+            "validation_ok": inspection.validation.ok,
+        })));
+    }
+    let mut answer = format!(
+        "Wrote {} ({} shapes, {} tracks, {}x{}, {} ms) from {}",
+        output.display(),
+        inspection.node_count,
+        imported.scene.animations.len(),
         imported.scene.canvas.width,
         imported.scene.canvas.height,
         inspection.duration_milliseconds,
