@@ -11773,8 +11773,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectTimelineClipView dco_decode_project_timeline_clip_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 15)
-      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
+    if (arr.length != 16)
+      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
     return ProjectTimelineClipView(
       clipId: dco_decode_String(arr[0]),
       link: dco_decode_opt_String(arr[1]),
@@ -11793,6 +11793,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       timelineDuration: dco_decode_rational_time_view(arr[12]),
       sourceStart: dco_decode_opt_box_autoadd_rational_time_view(arr[13]),
       animated: dco_decode_bool(arr[14]),
+      sequenceId: dco_decode_opt_String(arr[15]),
     );
   }
 
@@ -15674,6 +15675,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deserializer,
     );
     var var_animated = sse_decode_bool(deserializer);
+    var var_sequenceId = sse_decode_opt_String(deserializer);
     return ProjectTimelineClipView(
       clipId: var_clipId,
       link: var_link,
@@ -15690,6 +15692,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       timelineDuration: var_timelineDuration,
       sourceStart: var_sourceStart,
       animated: var_animated,
+      sequenceId: var_sequenceId,
     );
   }
 
@@ -19255,6 +19258,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_rational_time_view(self.timelineDuration, serializer);
     sse_encode_opt_box_autoadd_rational_time_view(self.sourceStart, serializer);
     sse_encode_bool(self.animated, serializer);
+    sse_encode_opt_String(self.sequenceId, serializer);
   }
 
   @protected

@@ -69,6 +69,17 @@ one validated command path with exact, comparable values.
   normally.
 - **R15** Playback speed is per-clip and exact (1/16×–16×); reverse is a separate
   flag. Neither is a presentation-only setting.
+- **R16** A compound clip MUST name its sequence, not embed it. A sequence is held
+  once, at document level, and is drawn by any number of compound clips. The reason
+  is not size alone: an embedded copy would make "the same inner timeline" and "two
+  identical inner timelines" indistinguishable, so an edit inside one compound would
+  silently not reach a sibling that a person made from the same sequence. Nesting is
+  bounded by `MAX_COMPOUND_DEPTH` (3), and the bound is enforced by walking the
+  references at validation time — from the root, carrying the ids currently being
+  entered — so a cycle written by hand into a file is REFUSED rather than discovered
+  when a render runs out of depth. A compound clip may sit on a visual track and MUST
+  NOT sit on an audio track, because nothing about a sequence says what its sound is
+  until the mix inside it is resolved.
 
 ## Data model and invariants
 
@@ -147,6 +158,11 @@ requirement is satisfied by a per-platform implementation.
 - **AC8** A gesture produces exactly one revision increment.
 - **AC9** Undo after a rejected command returns to the pre-command state with no
   extra history entry.
+- **AC10** A compound clip survives a save and a load pointing at the SAME sequence,
+  by id, with the inner clips it had. A clip naming a sequence that the document does
+  not hold is refused when read, and a sequence that reaches itself is refused both
+  where it would be written and where a hand-patched file would be read. A project
+  holding no sequences writes no `sequences` key at all.
 
 ## Test mapping
 
@@ -164,12 +180,17 @@ requirement is satisfied by a per-platform implementation.
 | AC9 | `crates/or_core/src/application/tests/history.rs` | unit |
 | R9, R10, R11 | `apps/or_app/test/shortcut_sheet_test.dart`, `apps/or_app/test/widget_test.dart`, `scripts/ui_scenarios/compact-editor-journey.json` | widget + journey |
 | R12 | `crates/or_core/src/application/tests/queries.rs` (bounded page); `crates/or_app_bridge/src/api/project.rs::media_display_name_tests` (a file URI, a percent-escaped name, a raw path on either separator, a source with no name) and the clip page view test asserting `media_name`; `apps/or_app/test/widget_test.dart` "a clip whose media sits on an unloaded library page still names its file" | unit + widget |
+| R16, AC10 | `crates/or_core/src/project_document.rs::a_compound_clip_keeps_its_sequence_across_a_save_and_a_load` (a compound clip resolves to the same inner clip id after a round trip, and an empty registry writes no key), `::a_compound_clip_naming_a_missing_sequence_is_refused`, `::a_sequence_that_contains_itself_cannot_be_written` (the encoder refuses it, and a hand-patched file is refused by the reader through the same walk) | unit |
 
 ## Non-goals and rejected alternatives
 
 - Not implemented and not promised: a graph editor, effect-parameter keyframes
-  (transform and opacity keyframes do ship), nested or compound clips, linked-clip
-  semantics, speed ramps, multicam, adjustment layers.
+  (transform and opacity keyframes do ship), linked-clip semantics, speed ramps,
+  multicam, adjustment layers.
+- Compound clips ship at the MODEL and FORMAT level only as of R16: a project can
+  hold sequences and a clip can name one, but no command creates a compound clip yet,
+  so nothing the UI can do produces one and the preview does not draw one. Promising
+  either would be the defect.
 - Optimistic local geometry reconciled after dispatch was rejected: a rejected
   command would leave the UI showing an edit the project never had.
 - Storing whole-document snapshots per edit was rejected in favour of storing the

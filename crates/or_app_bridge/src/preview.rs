@@ -3140,6 +3140,12 @@ mod desktop {
                 media_id, reversed, ..
             } => !reversed && media_with_audio.contains(media_id),
             or_core::ClipContent::Text { .. } | or_core::ClipContent::Caption { .. } => false,
+            // A compound clip's sound is whatever its inner sequence mixes, and the
+            // inner mix is not wired yet. Answering `false` here rather than guessing
+            // keeps the meter honest: a row that cannot move is a defect, but a row
+            // that moves for a reason the mixer does not share is a worse one. No
+            // command can create a compound clip until that mix exists.
+            or_core::ClipContent::Compound { .. } => false,
         }
     }
 
@@ -10548,9 +10554,9 @@ mod desktop {
                 ClipContent::Media {
                     reversed: current, ..
                 } => *current = reversed,
-                ClipContent::Text { .. } | ClipContent::Caption { .. } => {
-                    panic!("the fixture clip is media")
-                }
+                ClipContent::Text { .. }
+                | ClipContent::Caption { .. }
+                | ClipContent::Compound { .. } => panic!("the fixture clip is media"),
             }
             session
                 .execute_command(or_core::CommandEnvelope::update_timeline_clip(

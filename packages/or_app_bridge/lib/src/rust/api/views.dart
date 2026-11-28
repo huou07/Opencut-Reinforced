@@ -1814,6 +1814,13 @@ class ProjectTimelineClipView {
   /// True when the clip carries keyframes on any transform or opacity channel.
   final bool animated;
 
+  /// The sequence a compound clip draws, as an opaque id string.
+  ///
+  /// `None` for every other kind. It is carried so the timeline can say what
+  /// the clip is made of without a second query, and so a surface that cannot
+  /// yet open a sequence can still NAME it rather than showing a blank clip.
+  final String? sequenceId;
+
   const ProjectTimelineClipView({
     required this.clipId,
     this.link,
@@ -1830,6 +1837,7 @@ class ProjectTimelineClipView {
     required this.timelineDuration,
     this.sourceStart,
     required this.animated,
+    this.sequenceId,
   });
 
   @override
@@ -1848,7 +1856,8 @@ class ProjectTimelineClipView {
       timelineStart.hashCode ^
       timelineDuration.hashCode ^
       sourceStart.hashCode ^
-      animated.hashCode;
+      animated.hashCode ^
+      sequenceId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1869,7 +1878,8 @@ class ProjectTimelineClipView {
           timelineStart == other.timelineStart &&
           timelineDuration == other.timelineDuration &&
           sourceStart == other.sourceStart &&
-          animated == other.animated;
+          animated == other.animated &&
+          sequenceId == other.sequenceId;
 }
 
 class ProjectTimelineMarkerPageView {
@@ -3312,7 +3322,14 @@ enum TextVerticalAnchorView { top, center, bottom }
 
 enum TextWeightView { regular, medium, semibold, bold }
 
-enum TimelineClipContentKindView { media, text, caption }
+enum TimelineClipContentKindView {
+  media,
+  text,
+  caption,
+
+  /// A clip whose content is a sequence, named by [`ProjectTimelineClipView::sequence_id`].
+  compound,
+}
 
 enum TimelineSnapMovingAnchorView { none, start, end }
 

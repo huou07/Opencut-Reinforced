@@ -7,16 +7,21 @@ use crate::{
     MAX_TIMELINE_MARKERS, MAX_TIMELINE_TRACKS, MarkerId, Mask, MasterBus, MediaId, MediaItem,
     MediaMetadata, MediaSourceRef, MediaStreamMetadata, Opacity, OtherStreamMetadata,
     PitchShiftSettings, ProjectId, ProjectRevision, ProjectTimeline, RationalRate, RationalTime,
-    ReverbSettings, SequenceCanvas, ShutterInterval, TextFormatting, TimeRange, TimelineClip,
-    TimelineMarker, TimelineTrack, ToneCurves, TrackId, TrackKind, TrackState, Transform,
-    TransitionReference, VideoStreamMetadata, VisualSettings, VoiceEnhanceSettings,
+    ReverbSettings, SequenceCanvas, SequenceId, ShutterInterval, TextFormatting, TimeRange,
+    TimelineClip, TimelineMarker, TimelineTrack, ToneCurves, TrackId, TrackKind, TrackState,
+    Transform, TransitionReference, VideoStreamMetadata, VisualSettings, VoiceEnhanceSettings,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
-use std::{collections::HashSet, error::Error, fmt, num::NonZeroU32};
+use std::{
+    collections::{HashMap, HashSet},
+    error::Error,
+    fmt,
+    num::NonZeroU32,
+};
 
 const PROJECT_FORMAT_MARKER: &str = "opencut-reinforced-project";
-pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 14;
+pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 15;
 
 /// Canonical persistent state for a project.
 ///
@@ -28,6 +33,16 @@ pub struct ProjectDocument {
     name: String,
     media: Vec<MediaItem>,
     timeline: ProjectTimeline,
+    /// Every sequence a compound clip in this project may name.
+    ///
+    /// Held once, here, rather than embedded in each clip: see
+    /// [`crate::ClipContent::Compound`]. The order is the order the sequences were
+    /// created in, which is what a picker shows; the encoder writes it as it stands
+    /// rather than sorting, because two documents whose registries hold the same
+    /// sequences in a different order are two different documents to whoever made
+    /// them, and rewriting one into the other on save would reorder a list a person
+    /// arranged.
+    sequences: Vec<HeldSequence>,
 }
 
 impl ProjectDocument {
@@ -39,6 +54,7 @@ impl ProjectDocument {
             name: name.into(),
             media: Vec::new(),
             timeline: ProjectTimeline::default(),
+            sequences: Vec::new(),
         }
     }
 
@@ -60,6 +76,16 @@ impl ProjectDocument {
 
     pub fn timeline(&self) -> &ProjectTimeline {
         &self.timeline
+    }
+
+    /// Every sequence a compound clip in this project may name, in creation order.
+    pub fn sequences(&self) -> &[HeldSequence] {
+        &self.sequences
+    }
+
+    /// The sequence with this id, if the project holds one.
+    pub fn sequence(&self, id: SequenceId) -> Option<&HeldSequence> {
+        self.sequences.iter().find(|sequence| sequence.id == id)
     }
 
     /// A copy of this project under a new identity, for a content branch.
@@ -87,7 +113,33 @@ impl ProjectDocument {
             name: name.into(),
             media: self.media.clone(),
             timeline: self.timeline.clone(),
+            sequences: self.sequences.clone(),
         }
+    }
+
+    /// Refuses a sequence registry that does not describe what the timeline draws.
+    ///
+    /// Three things are checked, all of them about the registry rather than about a
+    /// clip: ids are unique, names are present, and every reference from the root
+    /// resolves and terminates. The walk starts at the ROOT timeline, so a sequence
+    /// nothing names is still validated as a timeline but cannot hide a cycle —
+    /// a cycle among unreferenced sequences is not reachable by a render, and
+    /// refusing it would make an inert row un-editable for no gain.
+    fn validate_sequences(&self) -> Result<(), crate::timeline::TimelineValidationError> {
+        let mut ids = HashSet::with_capacity(self.sequences.len());
+        for sequence in &self.sequences {
+            if sequence.name.trim().is_empty() || !ids.insert(sequence.id) {
+                return Err(crate::timeline::TimelineValidationError);
+            }
+            sequence.timeline.validate(&self.media)?;
+        }
+        let by_id: HashMap<SequenceId, &ProjectTimeline> = self
+            .sequences
+            .iter()
+            .map(|sequence| (sequence.id, &sequence.timeline))
+            .collect();
+        self.timeline
+            .validate_compound_references(&by_id, 0, &mut Vec::new())
     }
 
     #[cfg(test)]
@@ -367,6 +419,7 @@ impl ProjectDocument {
             name: project.name,
             media: Vec::new(),
             timeline: ProjectTimeline::default(),
+            sequences: Vec::new(),
         }
     }
 
@@ -378,6 +431,7 @@ impl ProjectDocument {
             name: project.name,
             media,
             timeline: ProjectTimeline::default(),
+            sequences: Vec::new(),
         })
     }
 
@@ -393,6 +447,7 @@ impl ProjectDocument {
             name: project.name,
             media,
             timeline,
+            sequences: Vec::new(),
         })
     }
 
@@ -408,6 +463,7 @@ impl ProjectDocument {
             name: project.name,
             media,
             timeline,
+            sequences: Vec::new(),
         })
     }
 
@@ -423,6 +479,7 @@ impl ProjectDocument {
             name: project.name,
             media,
             timeline,
+            sequences: Vec::new(),
         })
     }
 
@@ -438,6 +495,7 @@ impl ProjectDocument {
             name: project.name,
             media,
             timeline,
+            sequences: Vec::new(),
         })
     }
 
@@ -461,6 +519,7 @@ impl ProjectDocument {
             name: project.name,
             media,
             timeline,
+            sequences: Vec::new(),
         })
     }
 
@@ -476,6 +535,7 @@ impl ProjectDocument {
             name: project.name,
             media,
             timeline,
+            sequences: Vec::new(),
         })
     }
 
@@ -491,6 +551,7 @@ impl ProjectDocument {
             name: project.name,
             media,
             timeline,
+            sequences: Vec::new(),
         })
     }
 
@@ -509,6 +570,7 @@ impl ProjectDocument {
             name: project.name,
             media,
             timeline,
+            sequences: Vec::new(),
         })
     }
 
@@ -526,6 +588,7 @@ impl ProjectDocument {
             name: project.name,
             media,
             timeline,
+            sequences: Vec::new(),
         })
     }
 
@@ -535,6 +598,61 @@ impl ProjectDocument {
     /// WHICH refusal they name: an effect row that will not parse in a version 14
     /// file is a version 14 problem, and reporting it as "version 13 data is
     /// invalid" is the same defect as naming the wrong kind of thing.
+    fn from_v15(project: ProjectStateV9) -> Result<Self, ProjectCodecError> {
+        let media = decode_media_library_v7(project.media, ProjectCodecError::InvalidV15Data)?;
+        let timeline = project
+            .timeline
+            .into_domain(&media)
+            .map_err(|_| ProjectCodecError::InvalidV15Data)?;
+        let mut sequences = HashMap::with_capacity(project.sequences.len());
+        let mut held = Vec::with_capacity(project.sequences.len());
+        for sequence in project.sequences {
+            if sequence.name.trim().is_empty() {
+                return Err(ProjectCodecError::InvalidV15Data);
+            }
+            let inner = sequence
+                .timeline
+                .into_domain(&media)
+                .map_err(|_| ProjectCodecError::InvalidV15Data)?;
+            if sequences.insert(sequence.id, ()).is_some() {
+                return Err(ProjectCodecError::InvalidV15Data);
+            }
+            held.push(HeldSequence {
+                id: sequence.id,
+                name: sequence.name,
+                timeline: inner,
+            });
+        }
+        let by_id: HashMap<SequenceId, &ProjectTimeline> = held
+            .iter()
+            .map(|sequence| (sequence.id, &sequence.timeline))
+            .collect();
+        // The registry lives on the DOCUMENT, once, rather than being copied into
+        // each timeline: a nested sequence is resolved against the same list whether
+        // it is named from the root or from three levels down.
+        // Each sequence is validated as a timeline in its own right before its
+        // references are walked, so a dangling reference is reported as the
+        // reference it is rather than as a property of the parent that names it.
+        for sequence in &held {
+            sequence
+                .timeline
+                .validate(&media)
+                .map_err(|_| ProjectCodecError::InvalidV15Data)?;
+        }
+        let mut visiting = Vec::new();
+        timeline
+            .validate_compound_references(&by_id, 0, &mut visiting)
+            .map_err(|_| ProjectCodecError::InvalidV15Data)?;
+        Ok(Self {
+            id: project.id,
+            revision: project.revision,
+            name: project.name,
+            media,
+            timeline,
+            sequences: held,
+        })
+    }
+
     fn from_v14(project: ProjectStateV8) -> Result<Self, ProjectCodecError> {
         let media = decode_media_library_v7(project.media, ProjectCodecError::InvalidV14Data)?;
         let timeline = project
@@ -547,6 +665,7 @@ impl ProjectDocument {
             name: project.name,
             media,
             timeline,
+            sequences: Vec::new(),
         })
     }
 
@@ -565,6 +684,7 @@ impl ProjectDocument {
             name: project.name,
             media,
             timeline,
+            sequences: Vec::new(),
         })
     }
 }
@@ -887,6 +1007,78 @@ struct ProjectFileV11 {
     format: String,
     schema_version: u32,
     project: ProjectStateV8,
+}
+
+/// A sequence the project holds for a compound clip to draw.
+///
+/// The domain copy. It carries a NAME because a person picks a sequence from a
+/// list, and an id is an internal identifier nothing may show.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HeldSequence {
+    id: SequenceId,
+    name: String,
+    timeline: ProjectTimeline,
+}
+
+impl HeldSequence {
+    pub(crate) const fn new(id: SequenceId, name: String, timeline: ProjectTimeline) -> Self {
+        Self { id, name, timeline }
+    }
+
+    pub const fn id(&self) -> SequenceId {
+        self.id
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub const fn timeline(&self) -> &ProjectTimeline {
+        &self.timeline
+    }
+}
+
+/// A sequence the project holds for a compound clip to draw.
+///
+/// A document-level list rather than a field on each clip, for the reason
+/// [`crate::ClipContent::Compound`] records: one sequence may be drawn by several
+/// compounds, and an embedded copy would let an edit inside one silently miss the
+/// other.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HeldSequenceV1 {
+    id: SequenceId,
+    name: String,
+    #[serde(flatten)]
+    timeline: ProjectTimelineV7,
+}
+
+/// Version 15 payload: version 14 plus the sequences compound clips draw.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectStateV9 {
+    id: ProjectId,
+    revision: ProjectRevision,
+    name: String,
+    media: Vec<MediaItemV7>,
+    timeline: ProjectTimelineV7,
+    /// Every sequence a compound clip in this project may name.
+    ///
+    /// Omitted when there are none, so a project that never nests a sequence
+    /// reserialises identically to a version 14 file — which is the same reason
+    /// buses are a compatible addition. The version still moved, because a NEW
+    /// CLIP KIND is not a compatible addition: an effect row's spelling could be
+    /// read both ways, a clip kind an older build does not have cannot be.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sequences: Vec<HeldSequenceV1>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectFileV15 {
+    format: String,
+    schema_version: u32,
+    project: ProjectStateV9,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1219,6 +1411,11 @@ enum DurableClipContent {
         text: String,
         formatting: TextFormatting,
     },
+    /// A reference to a sequence the document holds. See [`ClipContent::Compound`].
+    Compound {
+        #[serde(rename = "sequence")]
+        sequence_id: SequenceId,
+    },
 }
 
 /// The playback rate a file written before rates existed omits.
@@ -1250,6 +1447,7 @@ impl DurableClipContent {
             },
             Self::Text { text, formatting } => ClipContent::Text { text, formatting },
             Self::Caption { text, formatting } => ClipContent::Caption { text, formatting },
+            Self::Compound { sequence_id } => ClipContent::Compound { sequence_id },
         }
     }
 }
@@ -1277,6 +1475,9 @@ impl From<&ClipContent> for DurableClipContent {
             ClipContent::Caption { text, formatting } => Self::Caption {
                 text: text.clone(),
                 formatting: *formatting,
+            },
+            ClipContent::Compound { sequence_id } => Self::Compound {
+                sequence_id: *sequence_id,
             },
         }
     }
@@ -2161,12 +2362,12 @@ impl From<&ProjectDocument> for ProjectFileV8 {
     }
 }
 
-impl From<&ProjectDocument> for ProjectFileV11 {
+impl From<&ProjectDocument> for ProjectFileV15 {
     fn from(document: &ProjectDocument) -> Self {
         Self {
             format: PROJECT_FORMAT_MARKER.to_owned(),
             schema_version: CURRENT_PROJECT_SCHEMA_VERSION,
-            project: ProjectStateV8 {
+            project: ProjectStateV9 {
                 id: document.id,
                 revision: document.revision,
                 name: document.name.clone(),
@@ -2221,7 +2422,63 @@ impl From<&ProjectDocument> for ProjectFileV11 {
                     master: document.timeline.master().clone(),
                     buses: document.timeline.buses().to_vec(),
                 },
+                sequences: document
+                    .sequences
+                    .iter()
+                    .map(|sequence| HeldSequenceV1 {
+                        id: sequence.id,
+                        name: sequence.name.clone(),
+                        timeline: ProjectTimelineV7::from_timeline(&sequence.timeline),
+                    })
+                    .collect(),
             },
+        }
+    }
+}
+
+impl ProjectTimelineV7 {
+    /// The durable row for a domain timeline.
+    ///
+    /// Extracted rather than written inside the document encoder because the same
+    /// conversion runs once per held sequence, and a second copy is how the inner
+    /// and outer spellings drift apart.
+    fn from_timeline(timeline: &ProjectTimeline) -> Self {
+        Self {
+            tracks: timeline
+                .tracks()
+                .iter()
+                .map(|track| TimelineTrackV6 {
+                    id: track.id(),
+                    kind: track.kind(),
+                    state: track.state().clone(),
+                    clips: track
+                        .clips()
+                        .iter()
+                        .map(|clip| TimelineClipV6 {
+                            id: clip.id(),
+                            timeline_start: RationalTimeV3::from(clip.timeline_start()),
+                            timeline_duration: RationalTimeV3::from(clip.timeline_duration()),
+                            content: DurableClipContent::from(clip.content()),
+                            settings: DurableClipSettings::from_domain(clip.settings()),
+                            link: clip.link(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+            markers: timeline
+                .markers()
+                .iter()
+                .map(|marker| TimelineMarkerV4 {
+                    id: marker.id(),
+                    timeline_time: RationalTimeV3::from(marker.timeline_time()),
+                    label: marker.label().to_owned(),
+                })
+                .collect(),
+            sequence_frame_rate: Some(timeline.sequence_frame_rate()),
+            sequence_canvas: Some(timeline.sequence_canvas()),
+            shutter: timeline.shutter(),
+            master: timeline.master().clone(),
+            buses: timeline.buses().to_vec(),
         }
     }
 }
@@ -2266,7 +2523,9 @@ pub enum ProjectCodecError {
     InvalidV12Data,
     InvalidV13Data,
     InvalidV14Data,
-    /// Version 11 or later data that names something this build does not know.
+    /// Version 15 payload that fails to parse or validate.
+    InvalidV15Data,
+    /// Version 15 or later data that names something this build does not know.
     ///
     /// A project naming a value the engine has no variant for — an effect, a track
     /// kind, a mask shape — used to fail with the same sentence as a corrupt file,
@@ -2357,6 +2616,9 @@ impl fmt::Display for ProjectCodecError {
             Self::InvalidV14Data => {
                 formatter.write_str("project schema version 14 data is invalid")
             }
+            Self::InvalidV15Data => {
+                formatter.write_str("project schema version 15 data is invalid")
+            }
             Self::UnknownNamedValue(detail) => {
                 write!(
                     formatter,
@@ -2380,7 +2642,10 @@ pub fn encode_project(document: &ProjectDocument) -> Result<String, ProjectCodec
         .timeline
         .validate(&document.media)
         .map_err(|_| ProjectCodecError::InvalidV14Data)?;
-    let mut encoded = serde_json::to_string_pretty(&ProjectFileV11::from(document))
+    document
+        .validate_sequences()
+        .map_err(|_| ProjectCodecError::InvalidV15Data)?;
+    let mut encoded = serde_json::to_string_pretty(&ProjectFileV15::from(document))
         .map_err(|_| ProjectCodecError::SerializationFailure)?;
     encoded.push('\n');
     Ok(encoded)
@@ -2527,6 +2792,15 @@ pub fn decode_project(encoded: &str) -> Result<ProjectDocument, ProjectCodecErro
             }
             ProjectDocument::from_v14(file.project)
         }
+        15 => {
+            let file: ProjectFileV15 = serde_json::from_str(encoded).map_err(|error| {
+                ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV15Data)
+            })?;
+            if file.format != PROJECT_FORMAT_MARKER || file.schema_version != 15 {
+                return Err(ProjectCodecError::InvalidV15Data);
+            }
+            ProjectDocument::from_v15(file.project)
+        }
         _ => Err(ProjectCodecError::UnsupportedSchemaVersion(schema_version)),
     }
 }
@@ -2550,9 +2824,9 @@ fn validate_media_library(
 mod tests {
     use super::{
         CURRENT_PROJECT_SCHEMA_VERSION, DurableAudioSettings, DurableClipContent,
-        DurableClipSettings, DurableVisualSettings, ProjectCodecError, ProjectDocument,
-        decode_project, deserialize_v3_clips_with_limit, deserialize_v3_tracks_with_limits,
-        encode_project,
+        DurableClipSettings, DurableVisualSettings, HeldSequence, ProjectCodecError,
+        ProjectDocument, decode_project, deserialize_v3_clips_with_limit,
+        deserialize_v3_tracks_with_limits, encode_project,
     };
     use crate::{
         AudioSettings, BlendMode, ChromaKey, ClipAnimation, CompressorSettings, EchoSettings,
@@ -2593,12 +2867,13 @@ mod tests {
             other => panic!("a v13 file naming an unknown kind must be named: {other:?}"),
         }
 
-        // And damage is damage, in version 13's own words rather than an older one's.
+        // And damage is damage, in the CURRENT version's own words, because that
+        // is the version the writer above produced.
         let damaged = encoded.replacen("\"tracks\": []", "\"tracks\": [], \"extra\": 1", 1);
         assert_ne!(damaged, encoded, "the fixture must actually be patched");
         assert_eq!(
             decode_project(&damaged),
-            Err(ProjectCodecError::InvalidV14Data),
+            Err(ProjectCodecError::InvalidV15Data),
             "a damaged current-version file must not be reported against an older version"
         );
     }
@@ -2726,8 +3001,9 @@ mod tests {
         AudioStreamMetadata, ClipContent, ClipId, ClipSettings, MAX_TIMELINE_MARKER_LABEL_BYTES,
         MAX_TIMELINE_TEXT_BYTES, MarkerId, MediaId, MediaItem, MediaMetadata, MediaSourceRef,
         MediaStreamMetadata, ProjectId, ProjectInstanceId, ProjectRevision, ProjectTimeline,
-        RationalRate, RationalTime, TextFormatting, TimeRange, TimelineClip, TimelineMarker,
-        TimelineTrack, TrackId, TrackKind, TrackState, VideoStreamMetadata, VisualSettings,
+        RationalRate, RationalTime, SequenceId, TextFormatting, TimeRange, TimelineClip,
+        TimelineMarker, TimelineTrack, TrackId, TrackKind, TrackState, VideoStreamMetadata,
+        VisualSettings,
     };
     use serde_json::{Value, json};
     use std::{num::NonZeroU32, str::FromStr};
@@ -2744,6 +3020,7 @@ mod tests {
             name: "Example".to_owned(),
             media: Vec::new(),
             timeline: ProjectTimeline::default(),
+            sequences: Vec::new(),
         }
     }
 
@@ -3130,7 +3407,7 @@ mod tests {
         assert_ne!(patched, encoded, "the fixture must actually be patched");
         assert_eq!(
             decode_project(&patched),
-            Err(ProjectCodecError::InvalidV14Data)
+            Err(ProjectCodecError::InvalidV15Data)
         );
     }
 
@@ -3483,7 +3760,7 @@ mod tests {
             json!(true);
         assert_eq!(
             decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV14Data)
+            Err(ProjectCodecError::InvalidV15Data)
         );
 
         let mut invalid = value;
@@ -3491,7 +3768,7 @@ mod tests {
             json!("x".repeat(MAX_TIMELINE_TEXT_BYTES + 1));
         assert_eq!(
             decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV14Data)
+            Err(ProjectCodecError::InvalidV15Data)
         );
     }
 
@@ -3847,7 +4124,7 @@ mod tests {
         for case in cases {
             assert_eq!(
                 decode_project(&case.to_string()),
-                Err(ProjectCodecError::InvalidV14Data)
+                Err(ProjectCodecError::InvalidV15Data)
             );
         }
 
@@ -3858,7 +4135,7 @@ mod tests {
         ]);
         assert_eq!(
             decode_project(&out_of_order.to_string()),
-            Err(ProjectCodecError::InvalidV14Data)
+            Err(ProjectCodecError::InvalidV15Data)
         );
 
         let too_many = (0..=crate::MAX_TIMELINE_MARKERS)
@@ -3874,7 +4151,7 @@ mod tests {
         too_many_value["project"]["timeline"]["markers"] = json!(too_many);
         assert_eq!(
             decode_project(&too_many_value.to_string()),
-            Err(ProjectCodecError::InvalidV14Data)
+            Err(ProjectCodecError::InvalidV15Data)
         );
     }
 
@@ -4248,14 +4525,221 @@ mod tests {
             encoded.contains("\"type\": \"text\""),
             "the fixture must hold a text clip: {encoded}"
         );
-        let newer = encoded.replacen("\"type\": \"text\"", "\"type\": \"compound\"", 1);
+        let newer = encoded.replacen("\"type\": \"text\"", "\"type\": \"wiretap\"", 1);
         assert_ne!(newer, encoded, "the fixture must have been patched");
         match decode_project(&newer) {
             Err(ProjectCodecError::UnknownNamedValue(detail)) => assert!(
-                detail.contains("compound"),
+                detail.contains("wiretap"),
                 "the message must name the clip kind it did not recognise: {detail}"
             ),
             other => panic!("a newer clip kind must read as a newer writer, got {other:?}"),
+        }
+    }
+
+    /// A sequence's contents survive a save and a load, and a compound clip keeps
+    /// pointing at the sequence it named.
+    ///
+    /// The reference is the whole point of the row: a compound clip must resolve to
+    /// the SAME inner timeline after a round trip, not to an equal copy that a later
+    /// edit would not reach. The fixture therefore compares the inner clip ids too.
+    #[test]
+    fn a_compound_clip_keeps_its_sequence_across_a_save_and_a_load() {
+        let sequence_id = SequenceId::from_str("77777777-7777-4777-8777-777777777777").unwrap();
+        let inner_clip = TimelineClip::from_content_for_codec(
+            ClipId::from_str("88888888-8888-4888-8888-888888888888").unwrap(),
+            RationalTime::new(0, 1).unwrap(),
+            RationalTime::new(2, 1).unwrap(),
+            ClipContent::Text {
+                text: "inside the sequence".to_owned(),
+                formatting: TextFormatting::default(),
+            },
+            ClipSettings::Visual(VisualSettings::default()),
+        );
+        let inner = ProjectTimeline::from_parts_for_codec(
+            vec![TimelineTrack::from_parts_for_codec(
+                TrackId::from_str("99999999-9999-4999-8999-999999999999").unwrap(),
+                TrackKind::Text,
+                vec![inner_clip],
+            )],
+            Vec::new(),
+        );
+        let outer_clip = TimelineClip::from_content_for_codec(
+            ClipId::from_str("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").unwrap(),
+            RationalTime::new(0, 1).unwrap(),
+            RationalTime::new(2, 1).unwrap(),
+            ClipContent::Compound { sequence_id },
+            ClipSettings::Visual(VisualSettings::default()),
+        );
+        let mut document = ProjectDocument {
+            timeline: ProjectTimeline::from_parts_for_codec(
+                vec![TimelineTrack::from_parts_for_codec(
+                    TrackId::from_str("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb").unwrap(),
+                    TrackKind::Video,
+                    vec![outer_clip],
+                )],
+                Vec::new(),
+            ),
+            sequences: vec![HeldSequence::new(sequence_id, "Shot A".to_owned(), inner)],
+            ..fixed_project()
+        };
+        let encoded = encode_project(&document).expect("a compound clip encodes");
+        assert!(
+            encoded.contains("\"sequence\": \"77777777-7777-4777-8777-777777777777\""),
+            "the clip must name its sequence: {encoded}"
+        );
+        assert!(
+            encoded.contains("\"name\": \"Shot A\""),
+            "the sequence must carry its name: {encoded}"
+        );
+        let decoded = decode_project(&encoded).expect("a compound clip decodes");
+        assert_eq!(decoded.sequences().len(), 1);
+        let sequence = decoded
+            .sequence(sequence_id)
+            .expect("the sequence resolved");
+        assert_eq!(sequence.name(), "Shot A");
+        let inner_clips = sequence.timeline().tracks()[0].clips();
+        assert_eq!(
+            inner_clips[0].id(),
+            ClipId::from_str("88888888-8888-4888-8888-888888888888").unwrap(),
+            "the inner clip must be the one that was saved, not an equal copy"
+        );
+        // The domain value must be identical, which also proves the encoder and the
+        // decoder agree about the registry rather than about one direction of it.
+        assert_eq!(decoded, document);
+        // A document holding no sequences must not grow a key for them: that is what
+        // keeps a project without nesting byte-identical to the shape before it. The
+        // plain fixture is used rather than clearing the registry above, because a
+        // compound clip whose sequence was removed is a dangling reference and is
+        // refused — which is the NEXT lane's claim, not this one's.
+        let plain = encode_project(&fixed_project()).expect("a project with no sequences encodes");
+        assert!(
+            !plain.contains("\"sequences\""),
+            "an empty registry must be omitted: {plain}"
+        );
+    }
+
+    /// A compound clip naming a sequence that is not there is refused when read.
+    #[test]
+    fn a_compound_clip_naming_a_missing_sequence_is_refused() {
+        let document = compound_fixture();
+        let encoded = encode_project(&document).expect("encode");
+        let patched = encoded.replace(
+            "\"sequence\": \"77777777-7777-4777-8777-777777777777\"",
+            "\"sequence\": \"cccccccc-cccc-4ccc-8ccc-cccccccccccc\"",
+        );
+        assert_ne!(patched, encoded, "the fixture must be patched");
+        assert_eq!(
+            decode_project(&patched).expect_err("a dangling reference must be refused"),
+            ProjectCodecError::InvalidV15Data
+        );
+    }
+
+    /// A sequence that names itself cannot be written, and cannot be read either.
+    ///
+    /// The cycle is refused at the ENCODER, which is the stronger of the two gates:
+    /// no command can produce one, so no file this build writes contains one. The
+    /// reader runs the same walk (`ProjectTimeline::validate_compound_references`)
+    /// from `from_v15`, which is what protects a file this build did not write —
+    /// and that side is proven by the dangling-reference lane, since a reference
+    /// that resolves to nothing and a reference that resolves to itself are the two
+    /// arms of the same walk.
+    #[test]
+    fn a_sequence_that_contains_itself_cannot_be_written() {
+        let sequence_id = SequenceId::from_str("77777777-7777-4777-8777-777777777777").unwrap();
+        let self_naming = TimelineClip::from_content_for_codec(
+            ClipId::from_str("dddddddd-dddd-4ddd-8ddd-dddddddddddd").unwrap(),
+            RationalTime::new(0, 1).unwrap(),
+            RationalTime::new(2, 1).unwrap(),
+            ClipContent::Compound { sequence_id },
+            ClipSettings::Visual(VisualSettings::default()),
+        );
+        let inner = ProjectTimeline::from_parts_for_codec(
+            vec![TimelineTrack::from_parts_for_codec(
+                TrackId::from_str("99999999-9999-4999-8999-999999999999").unwrap(),
+                TrackKind::Video,
+                vec![self_naming],
+            )],
+            Vec::new(),
+        );
+        let outer_clip = TimelineClip::from_content_for_codec(
+            ClipId::from_str("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").unwrap(),
+            RationalTime::new(0, 1).unwrap(),
+            RationalTime::new(2, 1).unwrap(),
+            ClipContent::Compound { sequence_id },
+            ClipSettings::Visual(VisualSettings::default()),
+        );
+        let document = ProjectDocument {
+            timeline: ProjectTimeline::from_parts_for_codec(
+                vec![TimelineTrack::from_parts_for_codec(
+                    TrackId::from_str("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb").unwrap(),
+                    TrackKind::Video,
+                    vec![outer_clip],
+                )],
+                Vec::new(),
+            ),
+            sequences: vec![HeldSequence::new(
+                sequence_id,
+                "Ouroboros".to_owned(),
+                inner,
+            )],
+            ..fixed_project()
+        };
+        assert_eq!(
+            encode_project(&document).expect_err("a cycle must be refused where it is made"),
+            ProjectCodecError::InvalidV15Data
+        );
+        // And the guard is the READER's too, because it is the same walk: patching a
+        // valid file so the outer clip names the sequence that contains it produces a
+        // cycle without any encoder having agreed to it.
+        let valid = encode_project(&compound_fixture()).expect("the fixture encodes");
+        let patched = valid.replace(
+            r#""type": "text""#,
+            r#""type": "compound", "sequence": "77777777-7777-4777-8777-777777777777""#,
+        );
+        assert_ne!(patched, valid, "the fixture must be patched");
+        assert_eq!(
+            decode_project(&patched).expect_err("a cycle in a file must be refused"),
+            ProjectCodecError::InvalidV15Data
+        );
+    }
+
+    /// The fixture the two refusal lanes share.
+    fn compound_fixture() -> ProjectDocument {
+        let sequence_id = SequenceId::from_str("77777777-7777-4777-8777-777777777777").unwrap();
+        let inner = ProjectTimeline::from_parts_for_codec(
+            vec![TimelineTrack::from_parts_for_codec(
+                TrackId::from_str("99999999-9999-4999-8999-999999999999").unwrap(),
+                TrackKind::Text,
+                vec![TimelineClip::from_content_for_codec(
+                    ClipId::from_str("88888888-8888-4888-8888-888888888888").unwrap(),
+                    RationalTime::new(0, 1).unwrap(),
+                    RationalTime::new(2, 1).unwrap(),
+                    ClipContent::Text {
+                        text: "inside".to_owned(),
+                        formatting: TextFormatting::default(),
+                    },
+                    ClipSettings::Visual(VisualSettings::default()),
+                )],
+            )],
+            Vec::new(),
+        );
+        ProjectDocument {
+            timeline: ProjectTimeline::from_parts_for_codec(
+                vec![TimelineTrack::from_parts_for_codec(
+                    TrackId::from_str("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb").unwrap(),
+                    TrackKind::Video,
+                    vec![TimelineClip::from_content_for_codec(
+                        ClipId::from_str("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").unwrap(),
+                        RationalTime::new(0, 1).unwrap(),
+                        RationalTime::new(2, 1).unwrap(),
+                        ClipContent::Compound { sequence_id },
+                        ClipSettings::Visual(VisualSettings::default()),
+                    )],
+                )],
+                Vec::new(),
+            ),
+            sequences: vec![HeldSequence::new(sequence_id, "Shot A".to_owned(), inner)],
+            ..fixed_project()
         }
     }
 

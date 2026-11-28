@@ -186,7 +186,9 @@ impl ProjectHostHandle {
         };
         let source_range = match &clip.content {
             ClipContent::Media { source_range, .. } => *source_range,
-            ClipContent::Text { .. } | ClipContent::Caption { .. } => {
+            ClipContent::Text { .. }
+            | ClipContent::Caption { .. }
+            | ClipContent::Compound { .. } => {
                 return action_error(ProjectBridgeError {
                     code: "UNSUPPORTED_CLIP_CONTENT".to_owned(),
                     message: "Playback speed is available for video and audio media clips."
@@ -256,7 +258,9 @@ impl ProjectHostHandle {
             ClipContent::Media {
                 reversed: current, ..
             } => *current = reversed,
-            ClipContent::Text { .. } | ClipContent::Caption { .. } => {
+            ClipContent::Text { .. }
+            | ClipContent::Caption { .. }
+            | ClipContent::Compound { .. } => {
                 return action_error(ProjectBridgeError {
                     code: "UNSUPPORTED_CLIP_CONTENT".to_owned(),
                     message: "Reverse is available for video and audio media clips.".to_owned(),
@@ -309,7 +313,9 @@ impl ProjectHostHandle {
             ClipContent::Media {
                 frozen: current, ..
             } => *current = frozen,
-            ClipContent::Text { .. } | ClipContent::Caption { .. } => {
+            ClipContent::Text { .. }
+            | ClipContent::Caption { .. }
+            | ClipContent::Compound { .. } => {
                 return action_error(ProjectBridgeError {
                     code: "UNSUPPORTED_CLIP_CONTENT".to_owned(),
                     message: "Freeze is available for video clips.".to_owned(),

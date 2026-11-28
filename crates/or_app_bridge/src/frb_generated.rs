@@ -11760,6 +11760,7 @@ impl SseDecode for crate::api::views::ProjectTimelineClipView {
         let mut var_sourceStart =
             <Option<crate::api::views::RationalTimeView>>::sse_decode(deserializer);
         let mut var_animated = <bool>::sse_decode(deserializer);
+        let mut var_sequenceId = <Option<String>>::sse_decode(deserializer);
         return crate::api::views::ProjectTimelineClipView {
             clip_id: var_clipId,
             link: var_link,
@@ -11776,6 +11777,7 @@ impl SseDecode for crate::api::views::ProjectTimelineClipView {
             timeline_duration: var_timelineDuration,
             source_start: var_sourceStart,
             animated: var_animated,
+            sequence_id: var_sequenceId,
         };
     }
 }
@@ -12548,6 +12550,7 @@ impl SseDecode for crate::api::views::TimelineClipContentKindView {
             0 => crate::api::views::TimelineClipContentKindView::Media,
             1 => crate::api::views::TimelineClipContentKindView::Text,
             2 => crate::api::views::TimelineClipContentKindView::Caption,
+            3 => crate::api::views::TimelineClipContentKindView::Compound,
             _ => unreachable!("Invalid variant for TimelineClipContentKindView: {}", inner),
         };
     }
@@ -15953,6 +15956,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineClipVie
             self.timeline_duration.into_into_dart().into_dart(),
             self.source_start.into_into_dart().into_dart(),
             self.animated.into_into_dart().into_dart(),
+            self.sequence_id.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -16766,6 +16770,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::TimelineClipContentKin
             Self::Media => 0.into_dart(),
             Self::Text => 1.into_dart(),
             Self::Caption => 2.into_dart(),
+            Self::Compound => 3.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -19152,6 +19157,7 @@ impl SseEncode for crate::api::views::ProjectTimelineClipView {
         <crate::api::views::RationalTimeView>::sse_encode(self.timeline_duration, serializer);
         <Option<crate::api::views::RationalTimeView>>::sse_encode(self.source_start, serializer);
         <bool>::sse_encode(self.animated, serializer);
+        <Option<String>>::sse_encode(self.sequence_id, serializer);
     }
 }
 
@@ -19632,6 +19638,7 @@ impl SseEncode for crate::api::views::TimelineClipContentKindView {
                 crate::api::views::TimelineClipContentKindView::Media => 0,
                 crate::api::views::TimelineClipContentKindView::Text => 1,
                 crate::api::views::TimelineClipContentKindView::Caption => 2,
+                crate::api::views::TimelineClipContentKindView::Compound => 3,
                 _ => {
                     unimplemented!("");
                 }

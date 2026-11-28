@@ -198,10 +198,10 @@ pub use timeline::{
     MIN_MASTER_GAIN_MILLIDECIBELS, MIN_TEXT_LETTER_SPACING_MILLI_POINTS,
     MIN_TEXT_LINE_HEIGHT_PERMILLE, MIN_TEXT_SIZE_MILLI_POINTS, MarkerId, Mask, MaskShape,
     MasterBus, Opacity, PitchShiftSettings, ProjectTimeline, ReverbSettings, SequenceCanvas,
-    SequenceTimingError, ShutterInterval, TextAlignment, TextBackground, TextColor, TextFormatting,
-    TextVerticalAnchor, TextWeight, TimelineClip, TimelineIdParseError, TimelineMarker,
-    TimelineTrack, TrackId, TrackKind, TrackState, Transform, TransitionArrival, TransitionEasing,
-    TransitionKind, TransitionReference, VisualSettings, VoiceEnhanceSettings,
+    SequenceId, SequenceTimingError, ShutterInterval, TextAlignment, TextBackground, TextColor,
+    TextFormatting, TextVerticalAnchor, TextWeight, TimelineClip, TimelineIdParseError,
+    TimelineMarker, TimelineTrack, TrackId, TrackKind, TrackState, Transform, TransitionArrival,
+    TransitionEasing, TransitionKind, TransitionReference, VisualSettings, VoiceEnhanceSettings,
 };
 pub use tone_curve::{
     CurvePoint, MAX_CURVE_POINTS, MIN_CURVE_POINTS, ToneCurve, ToneCurveError, ToneCurves,

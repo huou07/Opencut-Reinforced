@@ -2788,6 +2788,15 @@ fn timeline_clip_view(
             Some(text_formatting_view(*formatting)),
             None,
         ),
+        // A compound clip's picture is a sequence, so it has no media of its own
+        // and no source point: the inner sequence is what carries those.
+        ClipContent::Compound { .. } => (
+            TimelineClipContentKindView::Compound,
+            None,
+            None,
+            None,
+            None,
+        ),
     };
     ProjectTimelineClipView {
         clip_id: clip.clip_id.to_string(),
@@ -2814,6 +2823,7 @@ fn timeline_clip_view(
         timeline_start: rational_time_view(clip.timeline_start),
         timeline_duration: rational_time_view(clip.timeline_duration),
         source_start,
+        sequence_id: clip.content.sequence_id().map(|id| id.to_string()),
     }
 }
 
@@ -2971,6 +2981,13 @@ pub(crate) fn text_clip_content(
         TimelineClipContentKindView::Text => Ok(ClipContent::Text { text, formatting }),
         TimelineClipContentKindView::Caption => Ok(ClipContent::Caption { text, formatting }),
         TimelineClipContentKindView::Media => Err(ProjectBridgeError {
+            code: "INVALID_TIMELINE_TEXT_CONTENT".to_owned(),
+            message: "Only text and caption content can use the text editor.".to_owned(),
+        }),
+        // The same refusal, answering the same question: a compound clip has no
+        // text of its own. It is a separate arm rather than folded into the media
+        // arm so a later change to either sentence cannot silently join them.
+        TimelineClipContentKindView::Compound => Err(ProjectBridgeError {
             code: "INVALID_TIMELINE_TEXT_CONTENT".to_owned(),
             message: "Only text and caption content can use the text editor.".to_owned(),
         }),

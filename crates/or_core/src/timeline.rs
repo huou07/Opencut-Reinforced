@@ -16,6 +16,18 @@ use uuid::{Uuid, Version};
 pub const MAX_TIMELINE_TRACKS: usize = 256;
 pub const MAX_TIMELINE_CLIPS: usize = 100_000;
 pub const MAX_TIMELINE_CLIPS_PER_TRACK: usize = 100_000;
+/// How deep compound clips may nest.
+///
+/// A compound clip holds a sequence, and that sequence may hold compound clips in
+/// turn. The ceiling exists because each level is a full render pass and a full
+/// validation walk, and because a file written by hand can describe a cycle that no
+/// editor would produce. Three is deliberately shallow: nesting is for grouping a
+/// scene into a shot and a shot into a sequence, not for building a fractal.
+///
+/// The depth is checked by walking the references at VALIDATION time, from a
+/// root that no other sequence may name — so a cycle is refused by name rather
+/// than by a frame budget running out mid-render.
+pub const MAX_COMPOUND_DEPTH: u8 = 3;
 pub const MAX_TIMELINE_MARKERS: usize = 10_000;
 pub const MAX_TIMELINE_MARKER_LABEL_BYTES: usize = 256;
 pub const MAX_TIMELINE_TEXT_BYTES: usize = 65_536;
@@ -122,6 +134,7 @@ timeline_id!(BusId);
 timeline_id!(LinkId);
 timeline_id!(ClipId);
 timeline_id!(MarkerId);
+timeline_id!(SequenceId);
 
 impl Ord for MarkerId {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
@@ -473,6 +486,29 @@ pub enum ClipContent {
         text: String,
         formatting: TextFormatting,
     },
+    /// A whole sequence used as one clip.
+    ///
+    /// The sequence is NOT embedded here. It lives once, at document level, in
+    /// `ProjectDocument::sequences`, and this clip names it. Two reasons, both
+    /// structural:
+    ///
+    /// - A clip is a value that is moved, split, cloned and stored in an undo entry
+    ///   many times per second of editing. An embedded sequence would be copied with
+    ///   every one of those, at a cost proportional to the inner timeline rather
+    ///   than to the clip.
+    /// - A sequence can be used by more than one compound clip — that is what makes
+    ///   nesting useful — and an embedded copy would make "the same inner timeline"
+    ///   and "two identical inner timelines" indistinguishable, so an edit inside one
+    ///   would silently not reach the other.
+    ///
+    /// The cost of naming instead of embedding is that a dangling reference is
+    /// representable, which is why validation resolves every reference and refuses a
+    /// cycle or a missing sequence before anything renders.
+    Compound {
+        /// The sequence this clip draws, by id.
+        #[serde(rename = "sequence")]
+        sequence_id: SequenceId,
+    },
 }
 
 /// The playback rate of a clip written before rates existed.
@@ -495,7 +531,7 @@ impl ClipContent {
     pub const fn media_id(&self) -> Option<MediaId> {
         match self {
             Self::Media { media_id, .. } => Some(*media_id),
-            Self::Text { .. } | Self::Caption { .. } => None,
+            Self::Text { .. } | Self::Caption { .. } | Self::Compound { .. } => None,
         }
     }
 
@@ -505,7 +541,7 @@ impl ClipContent {
     pub const fn playback_rate(&self) -> RationalRate {
         match self {
             Self::Media { playback_rate, .. } => *playback_rate,
-            Self::Text { .. } | Self::Caption { .. } => RationalRate::ONE,
+            Self::Text { .. } | Self::Caption { .. } | Self::Compound { .. } => RationalRate::ONE,
         }
     }
 
@@ -517,7 +553,7 @@ impl ClipContent {
     pub const fn reversed(&self) -> bool {
         match self {
             Self::Media { reversed, .. } => *reversed,
-            Self::Text { .. } | Self::Caption { .. } => false,
+            Self::Text { .. } | Self::Caption { .. } | Self::Compound { .. } => false,
         }
     }
 
@@ -527,21 +563,29 @@ impl ClipContent {
     pub const fn frozen(&self) -> bool {
         match self {
             Self::Media { frozen, .. } => *frozen,
-            Self::Text { .. } | Self::Caption { .. } => false,
+            Self::Text { .. } | Self::Caption { .. } | Self::Compound { .. } => false,
         }
     }
 
     pub const fn source_range(&self) -> Option<TimeRange> {
         match self {
             Self::Media { source_range, .. } => Some(*source_range),
-            Self::Text { .. } | Self::Caption { .. } => None,
+            Self::Text { .. } | Self::Caption { .. } | Self::Compound { .. } => None,
         }
     }
 
     pub fn text(&self) -> Option<&str> {
         match self {
             Self::Text { text, .. } | Self::Caption { text, .. } => Some(text),
-            Self::Media { .. } => None,
+            Self::Media { .. } | Self::Compound { .. } => None,
+        }
+    }
+
+    /// The sequence a compound clip draws, if this content is one.
+    pub const fn sequence_id(&self) -> Option<SequenceId> {
+        match self {
+            Self::Compound { sequence_id } => Some(*sequence_id),
+            Self::Media { .. } | Self::Text { .. } | Self::Caption { .. } => None,
         }
     }
 }
@@ -5460,6 +5504,41 @@ impl ProjectTimeline {
         self.sequence_canvas
     }
 
+    /// Refuses a compound clip whose sequence cannot be drawn.
+    ///
+    /// A clip names a sequence by id rather than embedding it, so a reference that
+    /// resolves to nothing is representable and must be refused here rather than
+    /// discovered while rendering. The walk is bounded by
+    /// [`MAX_COMPOUND_DEPTH`], and it carries the ids it is currently inside so a
+    /// cycle is refused with the words for what it is.
+    pub(crate) fn validate_compound_references(
+        &self,
+        sequences: &std::collections::HashMap<SequenceId, &ProjectTimeline>,
+        depth: u8,
+        visiting: &mut Vec<SequenceId>,
+    ) -> Result<(), TimelineValidationError> {
+        if depth > MAX_COMPOUND_DEPTH {
+            return Err(TimelineValidationError);
+        }
+        for track in &self.tracks {
+            for clip in &track.clips {
+                let Some(sequence_id) = clip.content.sequence_id() else {
+                    continue;
+                };
+                let Some(inner) = sequences.get(&sequence_id) else {
+                    return Err(TimelineValidationError);
+                };
+                if visiting.contains(&sequence_id) {
+                    return Err(TimelineValidationError);
+                }
+                visiting.push(sequence_id);
+                inner.validate_compound_references(sequences, depth + 1, visiting)?;
+                visiting.pop();
+            }
+        }
+        Ok(())
+    }
+
     /// How long each output frame's shutter stays open.
     ///
     /// A sequence setting, not a clip effect: a shutter belongs to the camera the
@@ -5933,6 +6012,12 @@ fn validate_clip_content(
                 return Err(TimelineValidationError);
             }
         }
+        // A compound clip draws a sequence, so it carries no source of its own and
+        // may sit on any VISUAL track: a video track is where its picture goes. It
+        // may not sit on an audio track, because nothing about a sequence says what
+        // its sound is until the mix inside it is resolved, and accepting the clip
+        // there would report sound the mixer does not produce.
+        (ClipContent::Compound { .. }, TrackKind::Video) => {}
         _ => return Err(TimelineValidationError),
     }
     Ok(())

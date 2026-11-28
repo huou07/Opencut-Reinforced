@@ -8068,7 +8068,7 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             let (mut text, mut formatting, is_caption) = match &clip.content {
                 ClipContent::Text { text, formatting } => (text.clone(), *formatting, false),
                 ClipContent::Caption { text, formatting } => (text.clone(), *formatting, true),
-                ClipContent::Media { .. } => {
+                ClipContent::Media { .. } | ClipContent::Compound { .. } => {
                     return Err(CliError::usage(
                         json,
                         "set-text needs a title or caption clip",
@@ -8696,6 +8696,13 @@ fn render_timeline_clips(result: &QueryResult, json: bool) -> Result<String, Cli
                 "{} caption={:?} at={} duration={}",
                 clip.clip_id,
                 text,
+                format_cli_rational(clip.timeline_start),
+                format_cli_rational(clip.timeline_duration)
+            ),
+            ClipContent::Compound { sequence_id } => format!(
+                "{} compound={} at={} duration={}",
+                clip.clip_id,
+                sequence_id,
                 format_cli_rational(clip.timeline_start),
                 format_cli_rational(clip.timeline_duration)
             ),

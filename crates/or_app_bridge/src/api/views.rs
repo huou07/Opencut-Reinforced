@@ -702,6 +702,8 @@ pub enum TimelineClipContentKindView {
     Media,
     Text,
     Caption,
+    /// A clip whose content is a sequence, named by [`ProjectTimelineClipView::sequence_id`].
+    Compound,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -821,6 +823,12 @@ pub struct ProjectTimelineClipView {
     pub source_start: Option<RationalTimeView>,
     /// True when the clip carries keyframes on any transform or opacity channel.
     pub animated: bool,
+    /// The sequence a compound clip draws, as an opaque id string.
+    ///
+    /// `None` for every other kind. It is carried so the timeline can say what
+    /// the clip is made of without a second query, and so a surface that cannot
+    /// yet open a sequence can still NAME it rather than showing a blank clip.
+    pub sequence_id: Option<String>,
 }
 
 #[derive(Clone, Debug)]
