@@ -220,7 +220,11 @@ lines (not by trusting one host's total), after the loudness round added 9 lanes
 the glow/grain round added 7.
 
 Those numbers are from before the round that grew the suite; the current shape,
-measured 2026-11-28 at `cf342c8a`, is macOS **1039**, Debian **1033 passed and
+measured 2026-11-28 at `b4bd02fe`, is macOS **1040**, Debian **1034 passed and
+6 skipped**, and Windows **NOT re-measured at this tip** — its `flutter test` never
+got past dependency resolution on that host, three attempts, so the last Windows figure
+is `cf342c8a`'s 1032. The round added one widget lane and changed no Rust. Before it
+at `cf342c8a` it was macOS **1039**, Debian **1033 passed and
 6 skipped**, Windows **1032 passed and 7 skipped** (the refresh-carrying round added
 one widget lane), and before it
 at `c2546c91` it was macOS **1038**, Debian **1032 passed and
