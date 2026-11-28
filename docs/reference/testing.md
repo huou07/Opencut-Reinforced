@@ -220,7 +220,10 @@ lines (not by trusting one host's total), after the loudness round added 9 lanes
 the glow/grain round added 7.
 
 Those numbers are from before the round that grew the suite; the current shape,
-measured 2026-11-28 at `a039fdd3`, is macOS **1031**, Debian **1025 passed and
+measured 2026-11-28 at `59c11287`, is macOS **1033**, Debian **1027 passed and
+6 skipped**, Windows **1026 passed and 7 skipped** (the missing-source round added
+two viewer lanes), and before it
+at `a039fdd3` it was macOS **1031**, Debian **1025 passed and
 6 skipped**, Windows **1024 passed and 7 skipped** (the fused-run round changed no
 Flutter lane), and before it
 at `87990d3d` it was macOS **1031**, Debian **1025 passed and
@@ -294,7 +297,9 @@ at `1f05fc13` it was macOS **1017**, Debian **1011 passed and
 added three Flutter lanes and no Rust ones), and before it
 at `023949c8` it was macOS **1014**, Debian **1008 passed and
 6 skipped**, Windows **1007 passed and 7 skipped** (the
-Rust workspace beside it at `a039fdd3`: Debian **2023** passed / 41 ignored, macOS
+Rust workspace beside it at `59c11287`: Debian **2025** passed / 41 ignored, macOS
+**2026** and Windows **2004** (the missing-source round added two `or_app_bridge`
+lanes), and before it at `a039fdd3` it was Debian **2023** passed / 41 ignored, macOS
 **2024** and Windows **2002** (the fused-run round added one `or_render` lane),
 and before it at `87990d3d` it was Debian **2022** passed / 41 ignored, macOS
 **2023** and Windows **2001** (the banding round added two `or_render` lanes),
