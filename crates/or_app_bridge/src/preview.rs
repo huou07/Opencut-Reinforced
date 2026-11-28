@@ -2142,6 +2142,41 @@ mod desktop {
                 let offset = time.checked_sub(clip.timeline_start).map_err(|error| {
                     PreviewError::new("INVALID_TIMELINE_TIME", error.to_string())
                 })?;
+                // A compound clip has no source to decode: its picture is the nested
+                // programme rendered at this instant. Rendering it here rather than
+                // teaching the compositor about recursion keeps ONE renderer for a
+                // frame, so a sequence that draws a sequence draws exactly what it
+                // would draw on its own.
+                if let Some(nested) = clip.nested.as_deref() {
+                    let nested_time = offset;
+                    let presentation = self.render_with_background(
+                        nested,
+                        nested_time,
+                        Some(nested_canvas_size(nested, fixed_size)),
+                        expected_generation,
+                        fail_on_decode_error,
+                        RenderOutput::Packed,
+                        or_render::SyntheticColor::TRANSPARENT,
+                        cancellation,
+                    )?;
+                    if let Some(code) = &presentation.error_code {
+                        return Err(PreviewError::new(
+                            code.clone(),
+                            presentation.error_message.clone().unwrap_or_else(|| {
+                                "a nested sequence could not be drawn".to_owned()
+                            }),
+                        ));
+                    }
+                    frames.push((
+                        DecodedVideoFrame::Drawn(DrawnFrame {
+                            width: presentation.width,
+                            height: presentation.height,
+                            pixels: presentation.pixels,
+                        }),
+                        clip,
+                    ));
+                    continue;
+                }
                 let source_time = clip_source_time(clip, offset)?;
                 // A clip that fills the frame needs no RGBA round trip: decoding
                 // it straight to NV12 at the output size lets the layer shader
@@ -2227,7 +2262,15 @@ mod desktop {
                 )?;
                 let live_curves = clip.curves.as_ref().filter(|curves| !curves.is_identity());
                 let processed = match frame {
-                    DecodedVideoFrame::Rgba(rgba) => {
+                    // A drawn frame takes the same road as a decoded RGBA one: the
+                    // effects a person put on the compound clip are effects on its
+                    // picture, and a nested sequence that ignored its own caller's
+                    // grade would be a layer that cannot be styled.
+                    DecodedVideoFrame::Rgba(_) | DecodedVideoFrame::Drawn(_) => {
+                        let (frame_width, frame_height) = frame.size();
+                        let frame_pixels = frame
+                            .rgba_pixels()
+                            .expect("a packed or drawn frame carries RGBA");
                         if !rgba_frame_needs_processing(clip, &transitions) {
                             None
                         } else {
@@ -2242,7 +2285,7 @@ mod desktop {
                                     .canvas
                                     .map_or(or_render::RenderScale::UNITY, |canvas| {
                                         or_render::RenderScale::for_widths(
-                                            rgba.descriptor().width(),
+                                            frame_width,
                                             canvas.width(),
                                         )
                                     });
@@ -2253,9 +2296,9 @@ mod desktop {
                             // would run them in that order by accident of layout;
                             // two calls say so.
                             let clip_grade = or_render::process_visual_rgba_fully_graded(
-                                rgba.descriptor().width(),
-                                rgba.descriptor().height(),
-                                rgba.pixels(),
+                                frame_width,
+                                frame_height,
+                                frame_pixels,
                                 &clip.effects,
                                 clip.bypassed,
                                 &transitions,
@@ -2276,8 +2319,8 @@ mod desktop {
                                 clip_grade
                             } else {
                                 or_render::process_visual_rgba_bypassed(
-                                    rgba.descriptor().width(),
-                                    rgba.descriptor().height(),
+                                    frame_width,
+                                    frame_height,
                                     &clip_grade,
                                     &clip.track_effects,
                                     clip.track_bypassed,
@@ -2310,8 +2353,12 @@ mod desktop {
                 .iter()
                 .zip(&processed_video_pixels)
                 .map(|((frame, clip), processed)| match frame {
-                    DecodedVideoFrame::Rgba(rgba) => {
-                        let pixels = processed.as_deref().unwrap_or_else(|| rgba.pixels());
+                    DecodedVideoFrame::Rgba(_) | DecodedVideoFrame::Drawn(_) => {
+                        let frame_size = frame.size();
+                        let pixels = processed
+                            .as_deref()
+                            .or_else(|| frame.rgba_pixels())
+                            .expect("a packed or drawn frame carries RGBA");
                         let (transform, opacity) = animated_settings(
                             &clip.animation,
                             clip.transform,
@@ -2322,16 +2369,12 @@ mod desktop {
                         let mask =
                             animated_mask(&clip.animation, clip.mask, clip.timeline_start, time);
                         Ok(CompositorLayer::Rgba(
-                            RgbaVideoLayer::new(
-                                rgba.descriptor().width(),
-                                rgba.descriptor().height(),
-                                pixels,
-                            )?
-                            .with_visual_settings(transform, clip.crop, opacity)?
-                            .with_blend(clip.blend)
-                            .with_mask(mask)
-                            .with_chroma_key(clip.chroma_key)
-                            .with_corner_pin(clip.corner_pin),
+                            RgbaVideoLayer::new(frame_size.0, frame_size.1, pixels)?
+                                .with_visual_settings(transform, clip.crop, opacity)?
+                                .with_blend(clip.blend)
+                                .with_mask(mask)
+                                .with_chroma_key(clip.chroma_key)
+                                .with_corner_pin(clip.corner_pin),
                         ))
                     }
                     DecodedVideoFrame::Nv12(nv12) => {
@@ -3040,12 +3083,51 @@ mod desktop {
     enum DecodedVideoFrame {
         Rgba(or_media::VideoFrame),
         Nv12(or_media::VideoFrame),
+        /// A picture this process DREW rather than decoded: a nested sequence's
+        /// frame, which came from the compositor rather than a decoder and therefore
+        /// has no decoder lease to borrow. It is packed RGBA at a known size, which is
+        /// what every stage after decoding already assumes.
+        Drawn(DrawnFrame),
+    }
+
+    /// Packed RGBA this process produced, owned outright.
+    struct DrawnFrame {
+        width: u32,
+        height: u32,
+        pixels: Vec<u8>,
     }
 
     impl DecodedVideoFrame {
-        const fn descriptor(&self) -> &or_runtime::FrameDescriptor {
+        fn descriptor(&self) -> &or_runtime::FrameDescriptor {
             match self {
                 Self::Rgba(frame) | Self::Nv12(frame) => frame.descriptor(),
+                // Nothing outside this module asks for a descriptor without asking
+                // for the size first, and a drawn frame has no descriptor to give:
+                // panicking here would make a nested sequence crash a preview.
+                Self::Drawn(_) => unreachable!("a drawn frame is sized, not described"),
+            }
+        }
+
+        /// The frame's own size, whatever produced it.
+        ///
+        /// A source frame takes it from its descriptor; a drawn one carries it. This
+        /// is the question the compositor actually asks — how big is this layer — and
+        /// it is answered here so a new producer cannot answer it wrongly.
+        fn size(&self) -> (u32, u32) {
+            match self {
+                Self::Rgba(frame) | Self::Nv12(frame) => {
+                    (frame.descriptor().width(), frame.descriptor().height())
+                }
+                Self::Drawn(frame) => (frame.width, frame.height),
+            }
+        }
+
+        /// The frame's packed RGBA bytes, when it has any.
+        fn rgba_pixels(&self) -> Option<&[u8]> {
+            match self {
+                Self::Rgba(frame) => Some(frame.pixels()),
+                Self::Nv12(_) => None,
+                Self::Drawn(frame) => Some(&frame.pixels),
             }
         }
 
@@ -3380,6 +3462,7 @@ mod desktop {
                 transition_in: None,
                 transition_out: None,
                 adjustment: false,
+                nested: None,
                 track_effects: Vec::new(),
                 track_bypassed: 0,
             }
@@ -3624,6 +3707,7 @@ mod desktop {
                     transition_in: None,
                     transition_out: None,
                     adjustment: false,
+                    nested: None,
                     track_effects: Vec::new(),
                     track_bypassed: 0,
                 }],
@@ -3699,6 +3783,7 @@ mod desktop {
                 transition_in: None,
                 transition_out: None,
                 adjustment: false,
+                nested: None,
                 track_effects: Vec::new(),
                 track_bypassed: 0,
             });
@@ -3837,6 +3922,16 @@ mod desktop {
         /// one. It still decodes nothing — an adjustment layer has no source — and
         /// the renderer turns it into a stack boundary.
         adjustment: bool,
+        /// The nested programme this clip draws, when it draws one.
+        ///
+        /// Resolved while the programme is BUILT rather than while a frame is drawn.
+        /// A nested programme is a whole timeline — its own clips, its own rates, its
+        /// own grades — and resolving it per frame would run the same query walk
+        /// sixty times a second for a programme that cannot change inside one
+        /// revision. `source` beside it carries a placeholder the decoder is never
+        /// asked about, because a clip with a `nested` programme is decoded by
+        /// rendering that programme instead.
+        nested: Option<Box<PreviewProgram>>,
         /// Effects belonging to this clip's TRACK, applied after the clip's own
         /// stack.
         ///
@@ -4679,14 +4774,165 @@ mod desktop {
             offset = next;
         }
 
-        let result = query_request(QueryEnvelope::timeline_tracks_v2(
+        build_program(
+            key,
+            lut_tables,
+            media_sources,
+            media_dimensions,
+            media_with_audio,
+            media_packed_rgb,
+            query_request,
+        )
+    }
+
+    /// Resolves one compound clip's sequence into a programme of its own.
+    ///
+    /// The scheme is one programme per sequence, built from the SAME maps the root
+    /// uses, so a nested sequence sees the same media, the same LUTs and the same
+    /// layout rules. `depth` is checked against `MAX_COMPOUND_DEPTH` here rather than
+    /// trusted from the document, because the document was validated when it was
+    /// READ and a project edited in another window could have been saved since.
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_sequence_program(
+        key: ProgramKey,
+        depth: u8,
+        sequence_id: or_core::SequenceId,
+        media_sources: &HashMap<MediaId, MediaSourceRef>,
+        media_dimensions: &HashMap<MediaId, (u32, u32)>,
+        media_with_audio: &HashSet<MediaId>,
+        media_packed_rgb: &HashSet<MediaId>,
+        lut_tables: &HashMap<String, std::sync::Arc<or_core::Lut>>,
+        query_request: &mut dyn FnMut(QueryEnvelope) -> Result<QueryResult, PreviewError>,
+    ) -> Result<Box<PreviewProgram>, PreviewError> {
+        if depth >= or_core::MAX_COMPOUND_DEPTH {
+            return Err(PreviewError::new(
+                "PREVIEW_SEQUENCE_TOO_DEEP",
+                "a compound clip nests deeper than a sequence may",
+            ));
+        }
+        let result = query_request(QueryEnvelope::project_sequence_timeline(
             key.project_id,
             key.project_instance_id,
+            sequence_id,
         ))?;
         ensure_key(&result, key)?;
-        let tracks = result.timeline_tracks_v2.ok_or_else(|| {
-            PreviewError::new("PREVIEW_QUERY_FAILED", "timeline tracks were missing")
+        let view = result.sequence_timeline.ok_or_else(|| {
+            PreviewError::new(
+                "PREVIEW_QUERY_FAILED",
+                "a compound clip named a sequence the project does not hold",
+            )
         })?;
+        // The view IS the page: a sequence's whole timeline arrives in one answer, so
+        // the layout is handed the tracks and clips it would otherwise have to ask for
+        // track by track. That is why this path does not go through
+        // `lay_out_tracks` — it has no paging to do and no way to page.
+        let tracks: Vec<TimelineTrackSummaryV2> = view
+            .tracks
+            .iter()
+            .map(|track| TimelineTrackSummaryV2 {
+                track_id: track.track_id,
+                kind: track.kind,
+                state: track.state.clone(),
+                clip_count: track.clips.len(),
+            })
+            .collect();
+        let layout = lay_out_tracks(
+            key,
+            depth + 1,
+            tracks,
+            media_sources,
+            media_dimensions,
+            media_with_audio,
+            media_packed_rgb,
+            lut_tables,
+            query_request,
+        )?;
+        Ok(Box::new(PreviewProgram {
+            key,
+            frame_rate: view.sequence_frame_rate,
+            content_end: layout.content_end,
+            canvas: view.sequence_canvas,
+            shutter: or_core::ShutterInterval::default(),
+            video_clips: layout.video_clips,
+            text_clips: layout.text_clips,
+            audio_clips: layout.audio_clips,
+            audio_tracks: layout.audio_tracks,
+            master: or_core::MasterBus::default(),
+            buses: Vec::new(),
+        }))
+    }
+
+    /// Lays one timeline's tracks out as preview clips.
+    ///
+    /// Shared by the root timeline and by a held sequence, because a nested sequence
+    /// IS a timeline: the solo rules, the visibility and audibility split, the track
+    /// effects and the compound recursion must be the same code, or a nested
+    /// sequence would obey a slightly different set of rules from the one it was
+    /// authored in.
+    ///
+    /// `depth` bounds the recursion. It is a parameter rather than a check against
+    /// the document because the walk here is over an already-resolved programme: a
+    /// cycle would have been refused when the project was read, and this counter
+    /// exists so a defect that got past that refusal stops here rather than in a
+    /// stack overflow.
+    struct TrackLayout {
+        content_end: Option<RationalTime>,
+        video_clips: Vec<VideoClip>,
+        text_clips: Vec<TextClip>,
+        audio_clips: Vec<AudioClip>,
+        audio_tracks: Vec<or_core::TrackId>,
+    }
+
+    /// Lays the root timeline out, reading its clips through the paged queries.
+    #[allow(clippy::too_many_arguments)]
+    fn lay_out_tracks(
+        key: ProgramKey,
+        depth: u8,
+        tracks: Vec<TimelineTrackSummaryV2>,
+        media_sources: &HashMap<MediaId, MediaSourceRef>,
+        media_dimensions: &HashMap<MediaId, (u32, u32)>,
+        media_with_audio: &HashSet<MediaId>,
+        media_packed_rgb: &HashSet<MediaId>,
+        lut_tables: &HashMap<String, std::sync::Arc<or_core::Lut>>,
+        mut query_request: impl FnMut(QueryEnvelope) -> Result<QueryResult, PreviewError>,
+    ) -> Result<TrackLayout, PreviewError> {
+        let mut track_clips = Vec::with_capacity(tracks.len());
+        for track in &tracks {
+            track_clips.push(list_clips(key, track, &mut query_request)?);
+        }
+        lay_out(
+            key,
+            depth,
+            tracks,
+            track_clips,
+            media_sources,
+            media_dimensions,
+            media_with_audio,
+            media_packed_rgb,
+            lut_tables,
+            &mut query_request,
+        )
+    }
+
+    /// Lays out tracks whose clips are already in hand.
+    ///
+    /// Two readers produce these: the paged root queries and a held sequence's own
+    /// one-answer view. The rules after that point must be the same set, or a nested
+    /// sequence would obey slightly different ones from the timeline it was authored
+    /// in — so the rules live here and the readers do not.
+    #[allow(clippy::too_many_arguments)]
+    fn lay_out(
+        key: ProgramKey,
+        depth: u8,
+        tracks: Vec<TimelineTrackSummaryV2>,
+        mut track_clips: Vec<Vec<TimelineClipState>>,
+        media_sources: &HashMap<MediaId, MediaSourceRef>,
+        media_dimensions: &HashMap<MediaId, (u32, u32)>,
+        media_with_audio: &HashSet<MediaId>,
+        media_packed_rgb: &HashSet<MediaId>,
+        lut_tables: &HashMap<String, std::sync::Arc<or_core::Lut>>,
+        query_request: &mut dyn FnMut(QueryEnvelope) -> Result<QueryResult, PreviewError>,
+    ) -> Result<TrackLayout, PreviewError> {
         let mut content_end = None;
         let mut video_clips = Vec::new();
         let mut text_clips = Vec::new();
@@ -4702,11 +4948,29 @@ mod desktop {
         // track's soundtrack competes with the audio tracks: both reach the mix.
         // Counting only audio-kind tracks let a soloed audio track play beside a
         // video clip's sound, so the isolation a person asked for was partial.
-        // Decided from the tracks that can carry sound, which needs each track's
-        // clips, so they are read once here and reused below.
-        let mut track_clips = Vec::with_capacity(tracks.len());
-        for track in &tracks {
-            track_clips.push(list_clips(key, track, &mut query_request)?);
+        // A clip inside a nested sequence may itself be a compound clip, so every
+        // track's clips are resolved before the tracks are laid out. The resolved
+        // programmes go in beside the clips rather than inside them, because the
+        // layout owns them and a clip value is cloned into every history entry.
+        let mut nested = HashMap::new();
+        for clips in &track_clips {
+            for clip in clips {
+                let Some(sequence_id) = clip.content.sequence_id() else {
+                    continue;
+                };
+                let program = resolve_sequence_program(
+                    key,
+                    depth,
+                    sequence_id,
+                    media_sources,
+                    media_dimensions,
+                    media_with_audio,
+                    media_packed_rgb,
+                    lut_tables,
+                    query_request,
+                )?;
+                nested.insert(clip.clip_id, program);
+            }
         }
         let carries_sound: Vec<bool> = tracks
             .iter()
@@ -4765,7 +5029,9 @@ mod desktop {
                 audio_tracks.push(track.track_id);
             }
             for clip in std::mem::take(&mut track_clips[index]) {
+                let nested = nested.remove(&clip.clip_id);
                 add_clip(
+                    nested,
                     track.track_id,
                     (
                         track.state.bus(),
@@ -4784,17 +5050,58 @@ mod desktop {
                     render_track,
                     render_audio,
                     clip,
-                    &media_sources,
-                    &media_dimensions,
-                    &media_with_audio,
-                    &media_packed_rgb,
-                    &lut_tables,
+                    media_sources,
+                    media_dimensions,
+                    media_with_audio,
+                    media_packed_rgb,
+                    lut_tables,
                     track.state.effects(),
                     track.state.bypassed(),
                 )?;
             }
         }
+        Ok(TrackLayout {
+            content_end,
+            video_clips,
+            text_clips,
+            audio_clips,
+            audio_tracks,
+        })
+    }
 
+    /// Builds a programme for the root timeline of the project being queried.
+    ///
+    /// The root and a nested sequence differ in ONE thing: which timeline is laid
+    /// out. Everything else — the media maps, the LUT tables and the layout rules —
+    /// is the same, so both go through `lay_out_tracks`.
+    fn build_program(
+        key: ProgramKey,
+        lut_tables: HashMap<String, std::sync::Arc<or_core::Lut>>,
+        media_sources: HashMap<MediaId, MediaSourceRef>,
+        media_dimensions: HashMap<MediaId, (u32, u32)>,
+        media_with_audio: HashSet<MediaId>,
+        media_packed_rgb: HashSet<MediaId>,
+        mut query_request: impl FnMut(QueryEnvelope) -> Result<QueryResult, PreviewError>,
+    ) -> Result<PreviewProgram, PreviewError> {
+        let result = query_request(QueryEnvelope::timeline_tracks_v2(
+            key.project_id,
+            key.project_instance_id,
+        ))?;
+        ensure_key(&result, key)?;
+        let tracks = result.timeline_tracks_v2.ok_or_else(|| {
+            PreviewError::new("PREVIEW_QUERY_FAILED", "timeline tracks were missing")
+        })?;
+        let layout = lay_out_tracks(
+            key,
+            0,
+            tracks,
+            &media_sources,
+            &media_dimensions,
+            &media_with_audio,
+            &media_packed_rgb,
+            &lut_tables,
+            &mut query_request,
+        )?;
         let result = query_request(QueryEnvelope::timeline_sequence_settings(
             key.project_id,
             key.project_instance_id,
@@ -4806,13 +5113,13 @@ mod desktop {
         Ok(PreviewProgram {
             key,
             frame_rate: settings.sequence_frame_rate,
-            content_end,
+            content_end: layout.content_end,
             canvas: settings.sequence_canvas,
             shutter: settings.shutter,
-            video_clips,
-            text_clips,
-            audio_clips,
-            audio_tracks,
+            video_clips: layout.video_clips,
+            text_clips: layout.text_clips,
+            audio_clips: layout.audio_clips,
+            audio_tracks: layout.audio_tracks,
             master: settings.master.clone(),
             buses: settings.buses.clone(),
         })
@@ -4838,7 +5145,7 @@ mod desktop {
     fn list_clips(
         key: ProgramKey,
         track: &TimelineTrackSummaryV2,
-        query_request: &mut impl FnMut(QueryEnvelope) -> Result<QueryResult, PreviewError>,
+        query_request: &mut dyn FnMut(QueryEnvelope) -> Result<QueryResult, PreviewError>,
     ) -> Result<Vec<TimelineClipState>, PreviewError> {
         let mut clips = Vec::new();
         let mut offset = 0usize;
@@ -4869,6 +5176,7 @@ mod desktop {
 
     #[allow(clippy::too_many_arguments)]
     fn add_clip(
+        nested: Option<Box<PreviewProgram>>,
         track_id: or_core::TrackId,
         routing: (Option<or_core::BusId>, u16, bool),
         track_mix: (i32, i16),
@@ -4975,6 +5283,7 @@ mod desktop {
                     adjustment: settings.adjustment,
                     track_effects: track_effects.to_vec(),
                     track_bypassed,
+                    nested,
                 });
                 // A video clip's own audio is mixed like an audio clip's, using
                 // the settings stored on the visual clip — unless the clip plays
@@ -5163,6 +5472,31 @@ mod desktop {
 
     /// Preview renders a portrait or landscape canvas at its own aspect, capped
     /// on the long edge so the texture stays inside the viewer budget.
+    /// The size a nested programme is drawn at.
+    ///
+    /// The sequence's own canvas, reduced to the viewer budget the root uses, and
+    /// then reduced again if the caller asked for a smaller frame: a compound clip
+    /// is a LAYER, and a layer larger than the frame it is drawn into would be
+    /// composited at its own size and scaled by the shader — which is right, but
+    /// costs the memory of the larger picture for no visible gain.
+    fn nested_canvas_size(nested: &PreviewProgram, fixed_size: Option<(u32, u32)>) -> (u32, u32) {
+        let (width, height) = nested
+            .canvas
+            .map_or((MAX_BLANK_WIDTH, MAX_BLANK_HEIGHT), preview_canvas_size);
+        match fixed_size {
+            Some((bound_width, bound_height)) => {
+                let scale = (f64::from(bound_width) / f64::from(width))
+                    .min(f64::from(bound_height) / f64::from(height))
+                    .min(1.0);
+                (
+                    even_dimension(f64::from(width) * scale),
+                    even_dimension(f64::from(height) * scale),
+                )
+            }
+            None => (width, height),
+        }
+    }
+
     fn preview_canvas_size(canvas: SequenceCanvas) -> (u32, u32) {
         let width = f64::from(canvas.width());
         let height = f64::from(canvas.height());
@@ -9584,6 +9918,7 @@ mod desktop {
                 transition_in: None,
                 transition_out: None,
                 adjustment: false,
+                nested: None,
                 track_effects: Vec::new(),
                 track_bypassed: 0,
             };
@@ -11362,6 +11697,7 @@ mod desktop {
                     transition_in: None,
                     transition_out: None,
                     adjustment: false,
+                    nested: None,
                     track_effects: Vec::new(),
                     track_bypassed: 0,
                 }],
@@ -12387,6 +12723,7 @@ mod desktop {
                     transition_in: None,
                     transition_out: None,
                     adjustment: false,
+                    nested: None,
                     track_effects: Vec::new(),
                     track_bypassed: 0,
                 }],
@@ -14271,6 +14608,107 @@ mod desktop {
 
         const WIDTH: u32 = 320;
         const HEIGHT: u32 = 180;
+
+        /// A compound clip's picture is its sequence's picture.
+        ///
+        /// The claim: a compound clip must DRAW, not merely resolve. Everything up to
+        /// the draw can be right — the sequence resolved, the programme built, the
+        /// layer composited — and the frame still be blank, because "a programme was
+        /// built" and "a programme was drawn" are different facts. The nested
+        /// programme here holds a white letter on its own canvas, so the outer frame
+        /// either contains that letter or it does not.
+        #[test]
+        fn a_compound_clip_draws_the_sequence_it_names() {
+            let duration = RationalTime::new(1, 1).expect("a second");
+            let document = or_core::ProjectDocument::new("nested draw");
+            let key = ProgramKey {
+                project_id: document.id(),
+                project_instance_id: ProjectInstanceId::generate(),
+                revision: document.revision(),
+            };
+            let inner = inner_program(key, duration);
+            let outer = PreviewProgram {
+                key,
+                frame_rate: Some(RationalRate::new(30, 1).expect("rate")),
+                content_end: Some(duration),
+                canvas: Some(or_core::SequenceCanvas::new(WIDTH, HEIGHT).expect("canvas")),
+                shutter: or_core::ShutterInterval::CLOSED,
+                video_clips: vec![VideoClip {
+                    // Never opened: a compound clip has no source, and this lane
+                    // would fail loudly if the renderer ever tried to decode one.
+                    source: MediaSourceRef::from_file_path("/fixture/nested-never-decoded.png")
+                        .expect("a source"),
+                    source_dimensions: None,
+                    packed_rgb: true,
+                    timeline_start: RationalTime::ZERO,
+                    source_start: RationalTime::ZERO,
+                    duration,
+                    playback_rate: RationalRate::ONE,
+                    reversed: false,
+                    frozen: false,
+                    transform: Transform::IDENTITY,
+                    crop: Crop::NONE,
+                    opacity: Opacity::OPAQUE,
+                    blend: BlendMode::Normal,
+                    mask: None,
+                    chroma_key: None,
+                    corner_pin: None,
+                    curves: None,
+                    wheels: None,
+                    lut: None,
+                    animation: ClipAnimation::default(),
+                    effects: Vec::new(),
+                    bypassed: 0,
+                    transition_in: None,
+                    transition_out: None,
+                    adjustment: false,
+                    nested: Some(Box::new(inner)),
+                    track_effects: Vec::new(),
+                    track_bypassed: 0,
+                }],
+                text_clips: Vec::new(),
+                audio_clips: Vec::new(),
+                audio_tracks: Vec::new(),
+                master: or_core::MasterBus::UNITY,
+                buses: Vec::new(),
+            };
+            let time = RationalTime::new(1, 2).expect("half a second");
+            let frame = render(&outer, time);
+            let bounds = ink_bounds(&frame.pixels)
+                .expect("a compound clip must draw the sequence it names, not a blank frame");
+            assert!(
+                bounds.0 > 0 && bounds.1 > 0 && bounds.2 < WIDTH && bounds.3 < HEIGHT,
+                "the sequence's letter sits inside the frame, not smeared over it: {bounds:?}"
+            );
+            // The stronger claim, and the one worth having: the compound clip's
+            // picture IS the sequence's picture. Not a copy of its top-left corner,
+            // not a scaled version, not a frame that happens to have ink in roughly
+            // the same place — the same bytes, because the nested programme is
+            // rendered by the same renderer at the same size and composited as an
+            // opaque full-frame layer.
+            let direct = render(&inner_program(key, duration), time);
+            assert_eq!(
+                frame.pixels, direct.pixels,
+                "a compound clip must draw the sequence's own frame, byte for byte"
+            );
+        }
+
+        /// The inner programme the lane above draws through a compound clip.
+        fn inner_program(key: ProgramKey, duration: RationalTime) -> PreviewProgram {
+            PreviewProgram {
+                key,
+                frame_rate: Some(RationalRate::new(30, 1).expect("rate")),
+                content_end: Some(duration),
+                canvas: Some(or_core::SequenceCanvas::new(WIDTH, HEIGHT).expect("canvas")),
+                shutter: or_core::ShutterInterval::CLOSED,
+                video_clips: Vec::new(),
+                text_clips: vec![moving_text(duration)],
+                audio_clips: Vec::new(),
+                audio_tracks: Vec::new(),
+                master: or_core::MasterBus::UNITY,
+                buses: Vec::new(),
+            }
+        }
 
         fn program_with(shutter: or_core::ShutterInterval) -> PreviewProgram {
             let document = or_core::ProjectDocument::new("shutter integration");

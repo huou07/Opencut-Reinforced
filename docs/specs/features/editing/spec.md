@@ -77,6 +77,16 @@ one validated command path with exact, comparable values.
   belongs where it can name the clip rather than at save time. Two verbs rather than
   one whole-set write, because a sequence carries a timeline and a timeline is edited
   clip by clip through the commands the root timeline already uses.
+- **R16b** A compound clip MUST be DRAWN: the picture it contributes is the
+  sequence's own frame, byte for byte, rendered by the same renderer at the
+  sequence's own canvas. A nested programme is resolved while the programme is built
+  rather than while a frame is drawn, because a nested timeline cannot change inside
+  one revision and resolving it per frame would run the same query walk sixty times a
+  second. The recursion is bounded by `MAX_COMPOUND_DEPTH` at the renderer as well as
+  at the document, because a document is validated when it is READ and another window
+  may have saved since. A nested sequence's sound is NOT mixed, and a compound clip
+  therefore reports that it carries none: a mixer row that moves for a reason the
+  mixer does not share is worse than one that cannot move.
 - **R16** A compound clip MUST name its sequence, not embed it. A sequence is held
   once, at document level, and is drawn by any number of compound clips. The reason
   is not size alone: an embedded copy would make "the same inner timeline" and "two
@@ -171,6 +181,12 @@ requirement is satisfied by a per-platform implementation.
   refused; creating and removing are each one undo step; a sequence a compound clip
   draws cannot be removed; a compound clip naming a sequence the project lacks, or
   sitting on an audio track, is refused.
+- **AC10b** A compound clip's frame is the sequence's own frame byte for byte,
+  proven with a nested programme holding a text clip: the outer frame and the
+  sequence rendered on its own compare equal, and the lane fails with "not a blank
+  frame" when the nested branch is disabled. Placement goes through
+  `timeline.clip.insert_content` with a compound content value, and `or timeline
+  insert-compound` exposes it.
 - **AC10** A compound clip survives a save and a load pointing at the SAME sequence,
   by id, with the inner clips it had. A clip naming a sequence that the document does
   not hold is refused when read, and a sequence that reaches itself is refused both
@@ -194,6 +210,7 @@ requirement is satisfied by a per-platform implementation.
 | R9, R10, R11 | `apps/or_app/test/shortcut_sheet_test.dart`, `apps/or_app/test/widget_test.dart`, `scripts/ui_scenarios/compact-editor-journey.json` | widget + journey |
 | R12 | `crates/or_core/src/application/tests/queries.rs` (bounded page); `crates/or_app_bridge/src/api/project.rs::media_display_name_tests` (a file URI, a percent-escaped name, a raw path on either separator, a source with no name) and the clip page view test asserting `media_name`; `apps/or_app/test/widget_test.dart` "a clip whose media sits on an unloaded library page still names its file" | unit + widget |
 | R16a, AC10a | `crates/or_core/src/application/tests/sequences.rs` (six lanes: name/rate/canvas, a name it cannot show, one undo step each, a sequence a clip draws, a missing sequence, an audio track); `crates/or_cli/tests/semantic_cli.rs::timeline_sequences_are_created_listed_and_removed`; `apps/or_app/test/project_error_message_test.dart` (the three refusals read as sentences) | unit + CLI + widget |
+| R16b, AC10b | `crates/or_app_bridge/src/preview.rs::a_compound_clip_draws_the_sequence_it_names` (byte identity, proven red by disabling the nested branch); `crates/or_cli/tests/semantic_cli.rs::a_compound_clip_can_be_placed_and_is_refused_when_it_names_nothing` | unit + CLI |
 | R16, AC10 | `crates/or_core/src/project_document.rs::a_compound_clip_keeps_its_sequence_across_a_save_and_a_load` (a compound clip resolves to the same inner clip id after a round trip, and an empty registry writes no key), `::a_compound_clip_naming_a_missing_sequence_is_refused`, `::a_sequence_that_contains_itself_cannot_be_written` (the encoder refuses it, and a hand-patched file is refused by the reader through the same walk) | unit |
 
 ## Non-goals and rejected alternatives
@@ -201,11 +218,11 @@ requirement is satisfied by a per-platform implementation.
 - Not implemented and not promised: a graph editor, effect-parameter keyframes
   (transform and opacity keyframes do ship), linked-clip semantics, speed ramps,
   multicam, adjustment layers.
-- Compound clips ship at the MODEL, FORMAT and COMMAND level as of R16/R16a: a
-  sequence is created and removed by a command, listed by a query, and a clip can
-  name one. What is NOT there: no command inserts a compound CLIP (a client would
-  have to send `timeline.clip.insert_content` itself, which is how the lanes do it),
-  and the preview does not draw a sequence yet, so a compound clip draws nothing.
+- Compound clips ship at the MODEL, FORMAT, COMMAND and RENDER level as of
+  R16/R16a/R16b: a sequence is created and removed by a command, listed by a query,
+  a clip can name one, and the viewer draws it. What is NOT there: no sequencer UI
+  (no drill-in, no thumbnail, no picker — the query and the verb exist so one can be
+  built), and a nested sequence's sound is not mixed.
 - Optimistic local geometry reconciled after dispatch was rejected: a rejected
   command would leave the UI showing an edit the project never had.
 - Storing whole-document snapshots per edit was rejected in favour of storing the

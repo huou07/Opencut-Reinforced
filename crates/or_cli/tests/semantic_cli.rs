@@ -7809,6 +7809,91 @@ fn motion_publish_refreshes_a_render_whose_source_moved() {
 }
 
 #[test]
+fn a_compound_clip_can_be_placed_and_is_refused_when_it_names_nothing() {
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    create_project(&path, "Compound");
+
+    let mut track_args = path_args(
+        &["timeline", "add-track"],
+        "--project",
+        &path,
+        &["--kind", "video"],
+    );
+    track_args.push("--json".into());
+    let (track, _) = json_success(track_args);
+    let track_id = track["track_id"]
+        .as_str()
+        .expect("the track is named")
+        .to_owned();
+
+    let mut create_args = path_args(
+        &["timeline", "add-sequence"],
+        "--project",
+        &path,
+        &["--name", "Inner"],
+    );
+    create_args.push("--json".into());
+    let (created, _) = json_success(create_args);
+    let sequence_id = created["sequence_id"]
+        .as_str()
+        .expect("the sequence is named")
+        .to_owned();
+
+    let mut insert_args = path_args(
+        &["timeline", "insert-compound"],
+        "--project",
+        &path,
+        &[
+            "--track",
+            &track_id,
+            "--sequence",
+            &sequence_id,
+            "--at",
+            "0/1",
+            "--duration",
+            "2/1",
+        ],
+    );
+    insert_args.push("--json".into());
+    let (inserted, _) = json_success(insert_args);
+    assert_eq!(
+        inserted["command"]["command_id"],
+        "timeline.clip.insert_content"
+    );
+    let clip_id = inserted["clip_id"]
+        .as_str()
+        .expect("the clip is named")
+        .to_owned();
+
+    // The sequence a compound clip draws cannot be removed. The refusal names the
+    // clip rather than leaving a project the encoder would reject.
+    let mut remove_args = path_args(
+        &["timeline", "remove-sequence"],
+        "--project",
+        &path,
+        &["--id", &sequence_id],
+    );
+    remove_args.push("--json".into());
+    let output = cli(remove_args);
+    assert!(!output.status.success());
+    let failure: Value = serde_json::from_slice(&output.stdout).expect("a JSON refusal");
+    assert_eq!(failure["error"]["code"], "TIMELINE_SEQUENCE_IN_USE");
+    // The refusal says a clip still draws the sequence. It cannot say WHICH clip:
+    // `OperationError` carries a code and a revision conflict and nothing else, so a
+    // per-refusal payload would be a change to the error type every command shares.
+    // The person has the clip on screen, and the sequence cannot be removed until it
+    // is deleted or re-pointed either way.
+    assert!(
+        failure["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("compound clip")),
+        "the refusal must say what is in the way: {failure}"
+    );
+    assert!(!clip_id.is_empty(), "the inserted clip was named");
+}
+
+#[test]
 fn timeline_sequences_are_created_listed_and_removed() {
     let directory = TestDirectory::new();
     let path = directory.project_path();

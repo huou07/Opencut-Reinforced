@@ -4637,6 +4637,7 @@ pub(super) mod tests {
             timeline_marker_page: None,
             timeline_sequence_settings: None,
             project_sequences: None,
+            sequence_timeline: None,
         };
         let clip_id = ClipId::generate();
         let text_clip_id = ClipId::generate();
@@ -4773,6 +4774,7 @@ pub(super) mod tests {
             timeline_marker_page: None,
             timeline_sequence_settings: None,
             project_sequences: None,
+            sequence_timeline: None,
         };
         let marker_id = MarkerId::generate();
         let marker_page = TimelineMarkerPage {
@@ -4829,6 +4831,7 @@ pub(super) mod tests {
             timeline_marker_page: None,
             timeline_sequence_settings: None,
             project_sequences: None,
+            sequence_timeline: None,
         };
         let snap = TimelineSnapResult {
             raw_target_time: RationalTime::new(5, 2).unwrap(),

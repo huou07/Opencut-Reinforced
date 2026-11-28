@@ -52,6 +52,7 @@ const TIMELINE_SEQUENCES_CREATE_ID: &str = "timeline.sequences.create";
 const TIMELINE_SEQUENCES_REMOVE_ID: &str = "timeline.sequences.remove";
 const TIMELINE_SEQUENCE_SETTINGS_ID: &str = "timeline.sequence.settings";
 const PROJECT_SEQUENCES_ID: &str = "project.sequences";
+const PROJECT_SEQUENCE_TIMELINE_ID: &str = "project.sequence.timeline";
 const OPERATION_SCHEMA_VERSION: u64 = 1;
 pub const MAX_MEDIA_PAGE_SIZE: usize = 100;
 pub const MAX_TIMELINE_CLIP_PAGE_SIZE: usize = 100;
@@ -740,6 +741,7 @@ impl ProjectSession {
             timeline_marker_page: None,
             timeline_sequence_settings: None,
             project_sequences: None,
+            sequence_timeline: None,
         };
 
         if result.query_id == PROJECT_SUMMARY_ID {
@@ -805,6 +807,31 @@ impl ProjectSession {
                     })
                     .collect(),
             );
+        } else if result.query_id == PROJECT_SEQUENCE_TIMELINE_ID {
+            let arguments: ProjectSequenceTimelineArguments =
+                serde_json::from_value(envelope.arguments)
+                    .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+            let sequence = self
+                .project
+                .sequence(arguments.sequence_id)
+                .ok_or_else(|| OperationError::new(OperationErrorCode::TimelineSequenceNotFound))?;
+            result.sequence_timeline = Some(Box::new(SequenceTimelineView {
+                sequence_id: sequence.id(),
+                name: sequence.name().to_owned(),
+                sequence_frame_rate: sequence.timeline().sequence_frame_rate(),
+                sequence_canvas: sequence.timeline().sequence_canvas(),
+                tracks: sequence
+                    .timeline()
+                    .tracks()
+                    .iter()
+                    .map(|track| SequenceTrackView {
+                        track_id: track.id(),
+                        kind: track.kind(),
+                        state: track.state().clone(),
+                        clips: track.clips().iter().map(TimelineClipState::from).collect(),
+                    })
+                    .collect(),
+            }));
         } else {
             return Err(OperationError::new(OperationErrorCode::UnknownQuery));
         }
@@ -905,6 +932,12 @@ enum TimelineSnapMode {
 struct SessionHistory {
     undo: Vec<ChangeSet>,
     redo: Vec<ChangeSet>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectSequenceTimelineArguments {
+    sequence_id: crate::SequenceId,
 }
 
 #[derive(Deserialize)]

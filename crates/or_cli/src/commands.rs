@@ -5453,6 +5453,7 @@ const TIMELINE_ACTIONS: &[&str] = &[
     "sequences",
     "add-sequence",
     "remove-sequence",
+    "insert-compound",
     "remove-track",
     "move-track",
     "insert-clip",
@@ -7801,6 +7802,66 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 attached,
                 json,
                 Some(("sequence_id", sequence_id.to_string())),
+            ))
+        }
+        "insert-compound" => {
+            let options = Options::parse(
+                action_args,
+                &[
+                    "--project",
+                    "--attach",
+                    "--track",
+                    "--sequence",
+                    "--at",
+                    "--duration",
+                    "--id",
+                ],
+                &[],
+                json,
+            )?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let track_id = parse_track_id(&required_name(&options, "--track", json)?, json)?;
+            let sequence_id = required_name(&options, "--sequence", json)?
+                .parse::<SequenceId>()
+                .map_err(|_| CliError::usage(json, "--sequence must be a sequence ID"))?;
+            let timeline_start =
+                parse_cli_rational(&required_name(&options, "--at", json)?, "--at", json)?;
+            let timeline_duration = parse_cli_rational(
+                &required_name(&options, "--duration", json)?,
+                "--duration",
+                json,
+            )?;
+            let clip_id = match options.value("--id") {
+                Some(value) => parse_clip_id(
+                    value
+                        .to_str()
+                        .ok_or_else(|| CliError::usage(json, "--id must be valid UTF-8"))?,
+                    json,
+                )?,
+                None => ClipId::generate(),
+            };
+            let result = timeline_mutation(
+                &path,
+                attached,
+                "timeline.clip.insert_content",
+                json!({
+                    "clip_id": clip_id,
+                    "track_id": track_id,
+                    "timeline_start": rational_value(timeline_start),
+                    "timeline_duration": rational_value(timeline_duration),
+                    "content": { "type": "compound", "sequence": sequence_id },
+                    "settings": {
+                        "kind": "visual",
+                        "value": VisualSettings::default(),
+                    },
+                }),
+                json,
+            )?;
+            Ok(render_timeline_command(
+                &result,
+                attached,
+                json,
+                Some(("clip_id", clip_id.to_string())),
             ))
         }
         "remove-sequence" => {

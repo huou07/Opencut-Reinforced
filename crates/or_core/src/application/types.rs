@@ -246,7 +246,7 @@ pub(super) const COMMANDS: [CommandDescriptor; 36] = [
     },
 ];
 
-pub(super) const QUERIES: [QueryDescriptor; 9] = [
+pub(super) const QUERIES: [QueryDescriptor; 10] = [
     QueryDescriptor {
         id: PROJECT_SUMMARY_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -281,6 +281,10 @@ pub(super) const QUERIES: [QueryDescriptor; 9] = [
     },
     QueryDescriptor {
         id: PROJECT_SEQUENCES_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: PROJECT_SEQUENCE_TIMELINE_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
     },
 ];
@@ -1283,6 +1287,20 @@ impl QueryEnvelope {
         }
     }
 
+    pub fn project_sequence_timeline(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        sequence_id: crate::SequenceId,
+    ) -> Self {
+        Self {
+            query_id: PROJECT_SEQUENCE_TIMELINE_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            arguments: serde_json::json!({ "sequence_id": sequence_id }),
+        }
+    }
+
     pub fn project_sequences(
         project_id: ProjectId,
         project_instance_id: ProjectInstanceId,
@@ -1917,10 +1935,10 @@ impl ChangeSet {
                 ))
             }
             ProjectChange::TimelineSequencesChanged { before, after } => {
-                let (expected, target) = if reverse {
-                    (after.clone(), before.clone())
+                let (expected, from_rows, to_rows) = if reverse {
+                    (after.clone(), after.clone(), before.clone())
                 } else {
-                    (before.clone(), after.clone())
+                    (before.clone(), before.clone(), after.clone())
                 };
                 let current = project
                     .sequences()
@@ -1930,16 +1948,6 @@ impl ChangeSet {
                 if current != expected {
                     return Err(OperationError::new(OperationErrorCode::HistoryConflict));
                 }
-                // The rows say WHICH sequences changed; the registry itself is not in
-                // them, so staging reads the domains from the project it is reverting
-                // against. `before` rows are the caller's, and the value they describe
-                // is still in `project` while a forward change has not been applied yet
-                // and in the history entry while one is being undone.
-                let (from_rows, to_rows) = if reverse {
-                    (after.clone(), before.clone())
-                } else {
-                    (before.clone(), after.clone())
-                };
                 let mut target = Vec::with_capacity(to_rows.len());
                 for row in to_rows.clone() {
                     // The row carries the sequence, so undo can restore one the
@@ -2540,6 +2548,35 @@ pub struct QueryResult {
     pub timeline_sequence_settings: Option<Box<TimelineSequenceSettings>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_sequences: Option<Vec<SequenceSummary>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence_timeline: Option<Box<SequenceTimelineView>>,
+}
+
+/// One track of a held sequence, with its clips.
+///
+/// A sequence's timeline is read as ONE answer rather than through the paged root
+/// queries, because a nested timeline is resolved while a frame is being built: a
+/// page of forty clips would need the pagination loop a picker has, in the middle of
+/// a render, for a timeline the ceiling already bounds at
+/// `MAX_TIMELINE_CLIPS_PER_TRACK`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SequenceTrackView {
+    pub track_id: TrackId,
+    pub kind: TrackKind,
+    pub state: TrackState,
+    pub clips: Vec<TimelineClipState>,
+}
+
+/// One held sequence's whole timeline, for a renderer resolving a compound clip.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SequenceTimelineView {
+    pub sequence_id: crate::SequenceId,
+    pub name: String,
+    pub sequence_frame_rate: Option<RationalRate>,
+    pub sequence_canvas: Option<SequenceCanvas>,
+    pub tracks: Vec<SequenceTrackView>,
 }
 
 /// One held sequence as a list shows it.
