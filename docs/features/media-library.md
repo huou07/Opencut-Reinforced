@@ -253,6 +253,12 @@ The shell now keeps the filter it last asked with and sends it on all three. It 
 it rather than re-reading the field because the field belongs to the editor screen:
 the surface that makes a request has to be able to repeat it.
 
+A memory kept on the field's behalf has to be cleared where the field's subject
+changes. Opening another project starts with no filter and no pending search: carried
+across, it loaded the new project's library narrowed by the old project's word while
+the field on screen was empty, which reads as a library that lost most of its files
+and offers no visible cause.
+
 ## Known gaps
 
 Representative camera-media compatibility and Android physical-device

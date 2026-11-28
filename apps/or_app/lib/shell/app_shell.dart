@@ -3831,6 +3831,13 @@ class _AppShellState extends State<AppShell> {
       _tabs = _tabs.open(ProjectTab(id: path, path: path, session: session));
       _activeProject = null;
       _mediaPage = null;
+      // The remembered filter belongs to the project that was open. Keeping it
+      // would load the NEXT project's library narrowed by the previous one's word,
+      // with an empty field on screen — a library that looks like it lost most of
+      // its files, and no visible cause.
+      _mediaSearchQuery = null;
+      _mediaSearchDebounce?.cancel();
+      _mediaSearchDebounce = null;
       _mediaPreviews.clear();
       _mediaPreviewUpdates.value = const {};
       _mediaLoading = true;

@@ -13391,6 +13391,54 @@ void main() {
     ], reason: 'the quiet interval asks once, for what was actually typed');
   });
 
+  /// Opening another project must not search it with the last one's word.
+  ///
+  /// The shell remembers the filter so every request can repeat it, and the memory
+  /// outlived the project: opening a second project loaded its library filtered by
+  /// the word typed into the FIRST one, with an empty search field on screen — a
+  /// library that looked like it had lost most of its files.
+  testWidgets('opening another project forgets the last search', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway()
+      ..initialMedia = [
+        for (var index = 0; index < 20; index++)
+          _mediaFixture('row-$index', '/library/clip-$index.mp4'),
+      ];
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/first-project.orproj'
+      ..mediaPaths = ['/tmp/broll.mkv'];
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'First project');
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const ValueKey('media-search')), 'clip');
+    await _settleSearch(tester);
+    expect(gateway.mediaListQueries.last, 'clip');
+
+    // A second project, opened from Home, starts with a clear search. Opening
+    // rather than creating, because the open path is what a second project is.
+    gateway._savedByPath['/tmp/second-project.orproj'] = ProjectReadModel(
+      projectId: '55555555-5555-4555-8555-555555555555',
+      projectInstanceId: 'instance-second-project',
+      revision: BigInt.zero,
+      name: 'Second project',
+      dirty: false,
+      descriptorPath: '/tmp/or-session-second-project.json',
+    );
+    picker.openPath = '/tmp/second-project.orproj';
+    await tester.tap(find.byKey(const ValueKey('or-brand-home')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('home-open-project')));
+    await tester.pumpAndSettle();
+    expect(
+      gateway.mediaListQueries.last,
+      '',
+      reason: 'a new project must not be searched with the old one\'s word',
+    );
+  });
+
   /// A refresh must keep the search that is on screen.
   ///
   /// Refreshing the library re-read the first page of the WHOLE library, so a
