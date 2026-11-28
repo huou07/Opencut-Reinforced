@@ -7742,10 +7742,15 @@ class _AppShellState extends State<AppShell> {
     var current = project;
     try {
       for (var attempt = 0; attempt < 2; attempt++) {
+        // The page being refreshed is the one the FIELD is asking for. Reading the
+        // first page of the whole library instead replaced a filtered list with the
+        // unfiltered one while the search text sat in the field, so the two halves of
+        // one control disagreed about what had been asked.
         final page = await widget.projectGateway.listMediaPage(
           session,
           offset: 0,
           limit: _mediaPageSize,
+          query: _mediaSearchQuery,
         );
         if (!mounted ||
             !identical(session, _activeSession) ||

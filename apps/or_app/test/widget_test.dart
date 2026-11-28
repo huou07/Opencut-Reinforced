@@ -13391,6 +13391,48 @@ void main() {
     ], reason: 'the quiet interval asks once, for what was actually typed');
   });
 
+  /// A refresh must keep the search that is on screen.
+  ///
+  /// Refreshing the library re-read the first page of the WHOLE library, so a
+  /// person who searched, then imported a file (or pressed Retry after a failure),
+  /// got the unfiltered list back with their search text still in the field — the
+  /// two halves of one control disagreeing about what was asked.
+  testWidgets('refreshing the library keeps the search that is on screen', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway()
+      ..initialMedia = [
+        for (var index = 0; index < 20; index++)
+          _mediaFixture('row-$index', '/library/clip-$index.mp4'),
+      ];
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/refresh-search.orproj'
+      ..mediaPaths = ['/tmp/holiday-tape.mp4'];
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Refresh search');
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const ValueKey('media-search')), 'clip');
+    await _settleSearch(tester);
+    expect(gateway.mediaListQueries.last, 'clip');
+
+    // An import refreshes the library, which re-reads page one.
+    await tester.tap(find.byKey(const ValueKey('media-import')));
+    await tester.pumpAndSettle();
+
+    expect(
+      gateway.mediaListQueries.last,
+      'clip',
+      reason: 'a refresh must re-read the page the field is asking for',
+    );
+    expect(
+      find.text('holiday-tape.mp4'),
+      findsNothing,
+      reason: 'a file the search does not match must not appear under it',
+    );
+  });
+
   /// Loading more rows must keep the search that asked for them.
   ///
   /// The page carries `nextOffset` in the MATCHED list — the engine cut a page of

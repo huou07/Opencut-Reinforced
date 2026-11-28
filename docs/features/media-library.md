@@ -238,6 +238,21 @@ The shell now keeps the filter it last asked for, and "Load more" sends it. It k
 it rather than re-reading the field, because the field belongs to the editor screen:
 the surface that makes a request is the surface that has to be able to repeat it.
 
+## Every request carries the search
+
+A search is a property of the request, not of the panel. Three places re-read the
+library — the first page, "Load more", and a refresh caused by an import, a relink or
+a retry — and each of them has to carry the filter the field is currently asking with.
+
+They did not. "Load more" asked for the next page of the whole library and appended
+rows the search had excluded; a refresh read page one of the whole library and
+replaced the filtered list while the search text still sat in the field, so a file the
+search did not match appeared under it.
+
+The shell now keeps the filter it last asked with and sends it on all three. It keeps
+it rather than re-reading the field because the field belongs to the editor screen:
+the surface that makes a request has to be able to repeat it.
+
 ## Known gaps
 
 Representative camera-media compatibility and Android physical-device
