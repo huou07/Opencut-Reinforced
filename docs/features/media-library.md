@@ -211,6 +211,22 @@ query, a fragment, or any scheme but `file:`, and asks the parser when it does. 
 lane compares it against the parser on every shape it claims, so `two%20words.mp4`
 still reads `two words.mp4`.
 
+## The field asks once, when the word is finished
+
+The engine searches the whole library per request, so a request per keystroke is a
+walk of the whole library per keystroke. A person typing "holiday" is describing one
+word, not seven searches.
+
+The field now waits 180 ms after the last keystroke before asking. The panel keeps
+narrowing the rows it already has in the meantime, so nothing looks unresponsive, and
+a late answer cannot overtake a newer one — the same generation guard a refresh uses.
+The timer is cancelled when the window goes away.
+
+The field also survives an empty result now. It used to be drawn only while the page
+had rows, so a search that matched nothing removed the control that had made it — with
+the cursor and the rest of the word inside it. A search that finds nothing is exactly
+when a person needs to correct the search.
+
 ## Known gaps
 
 Representative camera-media compatibility and Android physical-device

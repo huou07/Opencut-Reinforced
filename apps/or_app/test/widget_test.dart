@@ -2543,7 +2543,7 @@ void main() {
     expect(find.text('2 items'), findsOneWidget);
 
     await tester.enterText(find.byKey(const ValueKey('media-search')), 'broll');
-    await tester.pumpAndSettle();
+    await _settleSearch(tester);
     expect(find.text('broll.mkv'), findsOneWidget);
     expect(find.text('interview.mp4'), findsNothing);
     // One MATCH, not "1 of 2 items": the search is answered by the engine over the
@@ -2560,7 +2560,7 @@ void main() {
       find.byKey(const ValueKey('media-search')),
       'nothing here',
     );
-    await tester.pumpAndSettle();
+    await _settleSearch(tester);
     // The engine answered for the WHOLE library, so this sentence is true now: it
     // is the count of matches, not a claim about rows the panel never loaded.
     expect(find.text('No media matches "nothing here".'), findsOneWidget);
@@ -2572,7 +2572,7 @@ void main() {
     );
 
     await tester.tap(find.byKey(const ValueKey('media-search-clear')));
-    await tester.pumpAndSettle();
+    await _settleSearch(tester);
     expect(
       gateway.mediaListQueries.last,
       '',
@@ -3845,7 +3845,7 @@ void main() {
       find.byKey(const ValueKey('media-search')),
       'nothing-matches-this',
     );
-    await tester.pump();
+    await _settleSearch(tester);
     expect(
       find.textContaining('of 212 items loaded so far'),
       findsOneWidget,
@@ -13345,6 +13345,91 @@ void main() {
   /// The lane measures the request as well as the picture: a panel that filtered
   /// perfectly in memory and never asked would draw the same list for a small
   /// fixture, and the defect only appears once the library is longer than one page.
+  /// A word still being typed is ONE search, not one per character.
+  ///
+  /// The engine searches the WHOLE library per request, so a request per keystroke
+  /// is a walk of the whole library per keystroke — and a person typing "holiday"
+  /// is describing one word, not seven searches. The panel's local filter keeps the
+  /// list narrow in the meantime, so nothing looks unresponsive.
+  testWidgets('a search that is still being typed asks the engine once', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway()
+      ..initialMedia = [
+        for (var index = 0; index < 60; index++)
+          _mediaFixture('row-$index', '/library/clip-$index.mp4'),
+      ];
+    final picker = _FakeProjectPicker()..savePath = '/tmp/typed-search.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Typed search');
+    await tester.pumpAndSettle();
+    gateway.mediaListQueries.clear();
+
+    // Typing "holiday" one character at a time. The engine walks the WHOLE
+    // library per request, so a request per keystroke is a search per keystroke
+    // over a library the person is still describing.
+    for (final text in ['h', 'ho', 'hol', 'holi', 'holid']) {
+      await tester.enterText(find.byKey(const ValueKey('media-search')), text);
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    // Before any quiet interval has passed: the field must have asked nothing.
+    expect(
+      gateway.mediaListQueries,
+      isEmpty,
+      reason: 'a search mid-word must not reach the engine',
+    );
+
+    // Then the typing stops and exactly one search happens, for the last word.
+    await tester.enterText(
+      find.byKey(const ValueKey('media-search')),
+      'holiday',
+    );
+    await tester.pumpAndSettle(const Duration(milliseconds: 400));
+    expect(gateway.mediaListQueries, [
+      'holiday',
+    ], reason: 'the quiet interval asks once, for what was actually typed');
+  });
+
+  /// A search with no match must leave the field that made it.
+  ///
+  /// The panel narrowed to nothing while an answer was in flight, and the field was
+  /// drawn only when the page had rows — so the control a person was typing into
+  /// disappeared mid-word, taking their cursor and the rest of the word with it. A
+  /// search that finds nothing is exactly when they need to correct the search.
+  testWidgets('a search with no match keeps its field and can be cleared', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway()
+      ..initialMedia = [
+        for (var index = 0; index < 60; index++)
+          _mediaFixture('row-$index', '/library/clip-$index.mp4'),
+      ];
+    final picker = _FakeProjectPicker()..savePath = '/tmp/empty-search.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Empty search');
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const ValueKey('media-search')),
+      'nothing-matches-this',
+    );
+    await tester.pumpAndSettle(const Duration(milliseconds: 400));
+    expect(
+      find.byKey(const ValueKey('media-search')),
+      findsOneWidget,
+      reason: 'a search that found nothing must not take the field with it',
+    );
+    expect(find.textContaining('No media matches'), findsOneWidget);
+
+    // And clearing it asks again for the whole library, so the rows come back.
+    await tester.enterText(find.byKey(const ValueKey('media-search')), '');
+    await tester.pumpAndSettle(const Duration(milliseconds: 400));
+    expect(gateway.mediaListQueries.last, '');
+    expect(find.text('clip-0.mp4'), findsOneWidget);
+  });
+
   testWidgets(
     'a search reaches the engine and finds a row beyond the loaded page',
     (tester) async {
@@ -13371,7 +13456,7 @@ void main() {
         find.byKey(const ValueKey('media-search')),
         'holiday',
       );
-      await tester.pumpAndSettle();
+      await _settleSearch(tester);
 
       expect(
         gateway.mediaListQueries.last,
@@ -14457,6 +14542,16 @@ EditorSettingsStore _editorSettings({bool simpleMode = false}) {
 /// A running export polls on a timer, and every poll schedules a frame, so
 /// `pumpAndSettle` has nothing to settle on and times out. The span stays under
 /// the poll interval so the job is still running when the assertions read it.
+/// Waits past the search's quiet interval and lets the answer land.
+///
+/// The field asks the engine once the typing stops, so a lane that pumps a single
+/// frame asserts against a request that has not been sent yet. One helper so a
+/// change to the delay cannot leave one lane behind.
+Future<void> _settleSearch(WidgetTester tester) async {
+  await tester.pump(const Duration(milliseconds: 250));
+  await tester.pumpAndSettle();
+}
+
 Future<void> _pumpSpan(WidgetTester tester) async {
   for (var frame = 0; frame < 10; frame++) {
     await tester.pump(const Duration(milliseconds: 30));

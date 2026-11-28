@@ -246,7 +246,13 @@ class EditorMediaLibraryPanel extends StatelessWidget {
               ],
             ),
           ),
-          if (page != null && library.isNotEmpty)
+          // The FIELD is drawn whenever there is a page, not only when the page has
+          // rows. While a search is in flight the panel narrows to nothing — the
+          // local filter runs over the rows the new page has not arrived for — and a
+          // field that disappeared at that moment took its own value with it: the
+          // cursor, the selection and any further typing. Measured by a lane that
+          // types one character at a time, which lost its input after the second.
+          if (page != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(
                 OrSpacing.x2,
