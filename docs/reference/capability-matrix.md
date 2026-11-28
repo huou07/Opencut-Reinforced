@@ -1,12 +1,12 @@
 # Capability matrix — what OR can actually do today
 
 Last reviewed: 2026-11-29
-Revision audited: `b1bfc964`, refreshed after the composition-refresh round (rows
-128 and 81 were reclassified later the same day at `2f254f7d` and this increment);
-the mask-placement rows were reviewed again at `9d4b8524` on 2026-11-24, and
-row 55 (temporal accumulation) at the shutter increment on 2026-11-26
+Revision audited: `b1bfc964`, refreshed after the composition-refresh round; rows
+128 and 81 were reclassified at `2f254f7d` and `b8a2add8`, rows 130 and 37 at
+`ed5d3825`, and the mask-placement rows were reviewed again at `9d4b8524` on
+2026-11-24, row 55 (temporal accumulation) at the shutter increment on 2026-11-26
 
-Current tally: **99 EXISTING_GOOD, 7 PARTIAL, 2 MISSING** of 108 rows.
+Current tally: **100 EXISTING_GOOD, 6 PARTIAL, 2 MISSING** of 108 rows.
 
 This page is the honest inventory the production mission asks for. Every row was
 classified from **three** sources, not one: the Rust model and its validation, the
