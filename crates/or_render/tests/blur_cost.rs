@@ -44,6 +44,27 @@ fn source() -> Vec<u8> {
     source_at(WIDTH, HEIGHT)
 }
 
+/// A 1080p frame with REAL partial alpha, which is the frame a blur pays for.
+///
+/// The ramp above is opaque, and `premultiply_in_place` returns immediately for
+/// an opaque pixel — so a lane built only on it measures the blur passes and says
+/// nothing about the premultiply pair each of them wraps. Titles, badges, motion
+/// scenes and most overlays carry partial alpha, which is the case the pair
+/// exists for.
+fn alpha_source() -> Vec<u8> {
+    let mut bytes = Vec::with_capacity((WIDTH * HEIGHT * 4) as usize);
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            let alpha = ((x * 255) / WIDTH) as u8;
+            bytes.push(((x + y) % 256) as u8);
+            bytes.push(((x * 2) % 256) as u8);
+            bytes.push(((y * 3) % 256) as u8);
+            bytes.push(alpha);
+        }
+    }
+    bytes
+}
+
 fn measure(label: &str, mut run: impl FnMut() -> usize) {
     for _ in 0..WARMUP {
         let _ = run();
@@ -112,6 +133,31 @@ fn where_a_blur_spends_its_time() {
         measure(label, || {
             process_visual_rgba(side, side, &small, &effects, &[])
                 .expect("small frame")
+                .len()
+        });
+    }
+    // The same effects on a frame with real partial alpha: this is the row that
+    // shows the premultiply pair around the passes, and the only row where the
+    // difference between a serial and a banded premultiply is visible at all.
+    let translucent = alpha_source();
+    for (label, effects) in [
+        (
+            "alpha_gaussian_8000",
+            vec![EffectReference::GaussianBlur {
+                radius_milli: 8_000,
+            }],
+        ),
+        (
+            "alpha_clarity_8000",
+            vec![EffectReference::Clarity {
+                amount_basis_points: 3_500,
+                radius_milli: 8_000,
+            }],
+        ),
+    ] {
+        measure(label, || {
+            process_visual_rgba(WIDTH, HEIGHT, &translucent, &effects, &[])
+                .expect("translucent frame")
                 .len()
         });
     }
