@@ -1,6 +1,6 @@
 # Feature — Media Library and Import
 
-Last reviewed: 2026-11-27
+Last reviewed: 2026-11-28
 
 Scope: bringing media into a project, showing it, replacing it, and telling the
 user precisely what is wrong when it cannot be used.
@@ -190,6 +190,26 @@ rather than converting with the first one it met. Two details are worth knowing:
 
 Measured against `ffmpeg` decoding the same files: the tagged fixture matches to
 one count, and the untagged and erased-matrix fixtures keep BT.601 exactly.
+
+## A search that costs the library, not the asking
+
+The search runs in the core over every item, so its cost is per-item work times the
+number of items — the keystroke a person waits for. Measured on this host before any
+change: 1 000 items 0.3 ms, 5 000 items 1.5 ms, 20 000 items 6.0 ms, 100 000 items
+29 ms.
+
+None of that was the comparison. Two things happened per item: the needle was folded
+again for every one, and the file name was obtained by parsing the URI with
+`Url::parse` and turning it back into a path — 225 ns an item, 22.5 ms of the
+hundred-thousand figure.
+
+Now the needle is folded once per search (`NameSearch`), and the name is read from
+the URI's own text. The 100 000-item keystroke is 4.4 ms.
+
+The fast path is a fast path, not a second rule: it declines on a percent escape, a
+query, a fragment, or any scheme but `file:`, and asks the parser when it does. The
+lane compares it against the parser on every shape it claims, so `two%20words.mp4`
+still reads `two words.mp4`.
 
 ## Known gaps
 

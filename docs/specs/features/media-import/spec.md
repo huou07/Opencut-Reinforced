@@ -112,6 +112,18 @@ transcode, install a build, or file a bug.
   same row with its format and duration, and a line that omits the warning reads as
   a file that will play. Every surface that lists an item MUST ask that one
   function rather than keeping its own answer.
+- **R21** A library search MUST cost the library, not the asking: the filter walks
+  every item before a page is cut, so its per-item cost times the library size is
+  the keystroke a person waits for. Two implementations of "the file name of this
+  source" MUST NOT exist — one reading the URI text and one parsing it — and a fast
+  path MUST agree with the parser on every shape it claims and DECLINE (fall back)
+  on every shape it does not: a percent escape, a query, a fragment, or a scheme it
+  is not. Measured on this host: 20 000 items cost 6.0 ms a keystroke and 100 000
+  cost 29 ms, against 0.94 and 4.4 ms once the fold is prepared once per search and
+  the name is read off the text rather than through `Url::parse`; the scan itself is
+  1 ms of the hundred-thousand figure, so the cost was allocation and parsing rather
+  than comparison.
+
 - **R19b** A surface that FILTERS a library MUST NOT report an empty result as a
   fact about the whole library when it has read only part of it. The media panel
   filters the pages it has loaded — fifty at a time — so with two hundred items and
@@ -247,6 +259,7 @@ transcode, install a build, or file a bug.
 | AC8 | `crates/or_core/src/application/tests/media.rs`; `apps/or_app/test/library_screen_test.dart` | unit + widget |
 | AC9 | `crates/or_core/tests/project_storage.rs` (open validates URIs without probing) | integration |
 | AC11 | `apps/or_app/test/widget_test.dart::a search that finds nothing names the part it searched` — the real panel with 212 items and 50 loaded. **Proven red** by disabling the bounded sentence: `Found 0 widgets with text containing of 212 items loaded so` | widget |
+| R21 | `crates/or_core/src/media.rs::the_file_name_fast_path_agrees_with_the_parser_and_declines_the_rest` and the existing `media_list_searches_the_whole_library_before_cutting_a_page`, which pins the ANSWER the fast path must keep. **Proven red**: deleting the percent-escape guard makes the fast path read `two%20words.mp4` where the parser reads `two words.mp4` — `left: Some("two%20words.mp4") / right: Some("two words.mp4")`. The measured numbers are in `docs/evidence/2026-11-28/a-search-that-cost-the-library.md` | unit |
 | R16 | `crates/or_core/src/application/tests/media.rs::media_list_searches_the_whole_library_before_cutting_a_page` (both holidays across two one-row pages, case folding, a name fragment, no match, absent filter, empty filter, project unchanged); `crates/or_cli/tests/commands.rs::a_media_search_finds_a_source_beyond_the_first_page` (page two is the other match, the empty search does not read as an empty library); `apps/or_app/test/widget_test.dart::a search reaches the engine and finds a row beyond the loaded page` (120 rows, the match on page three). **Proven red** by: the core ignoring the filter (`both holidays match / left: 3 right: 2`), the core filtering the id instead of the name (`left: 0 right: 2`), the CLI dropping `--query` from its accepted flags (`unknown option: --query`), the CLI parsing the flag and omitting it from the request (`left: Number(3) right: 2`), the empty-search sentence folded into the empty library (`an empty search must not read as an empty library: No media items (0 total).`), the shell never asking (`the field must ask the engine, not only the rows in hand`, `Expected: 'holiday' / Actual: ''`), and the field never notifying (`Expected: 'holiday' / Actual: ''`) | core, CLI, widget |
 | AC1 end to end | `scripts/ui_scenarios/existing-project-import.json` | journey |
 

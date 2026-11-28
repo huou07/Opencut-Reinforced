@@ -122,7 +122,7 @@ pub use media::{
     MAX_MEDIA_FORMAT_NAMES, MAX_MEDIA_PIXEL_FORMAT_BYTES, MAX_MEDIA_SOURCE_URI_BYTES,
     MAX_MEDIA_STREAMS, MediaId, MediaItem, MediaMetadata, MediaMetadataValidationError,
     MediaSourceRef, MediaSourceUri, MediaSourceUriError, MediaStreamMetadata, MissingSourceMatch,
-    OtherStreamMetadata, VideoStreamMetadata, match_missing_source, source_file_name,
+    NameSearch, OtherStreamMetadata, VideoStreamMetadata, match_missing_source, source_file_name,
     source_matches_query,
 };
 pub use media_artifacts::{
