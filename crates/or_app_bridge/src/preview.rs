@@ -13826,9 +13826,15 @@ mod desktop {
     mod missing_source_tests {
         use super::*;
 
-        fn program_with_source(uri: &str) -> PreviewProgram {
+        /// A program whose only clip points at `path`.
+        ///
+        /// The reference is built from the PATH rather than from a hand-written
+        /// `file://` URI: a URI assembled by hand there has no drive letter on
+        /// Windows, so it is refused before the decoder is ever asked and the lane
+        /// measures the fixture instead of the code.
+        fn program_with_source(path: &std::path::Path) -> PreviewProgram {
             let mut clip = super::blend_shortcut_tests::video_clip_for_test(BlendMode::Normal);
-            clip.source = MediaSourceRef::local_file(uri).expect("a source");
+            clip.source = MediaSourceRef::from_file_path(path).expect("a source");
             let document = or_core::ProjectDocument::new("missing source");
             PreviewProgram {
                 canvas: None,
@@ -13880,8 +13886,7 @@ mod desktop {
         fn a_clip_whose_file_is_gone_names_the_file_and_not_the_tool() {
             let missing = std::env::temp_dir().join("or-missing-source-fixture.mp4");
             assert!(!missing.exists(), "the fixture must not exist");
-            let uri = format!("file://{}", missing.display());
-            let presentation = frame_of(&program_with_source(&uri));
+            let presentation = frame_of(&program_with_source(&missing));
             assert_eq!(
                 presentation.error_code.as_deref(),
                 Some("MEDIA_SOURCE_MISSING"),
@@ -13904,8 +13909,7 @@ mod desktop {
         fn a_file_that_is_there_and_cannot_be_read_is_a_different_answer() {
             let unreadable = std::env::temp_dir().join("or-unreadable-source-fixture.mp4");
             std::fs::write(&unreadable, b"not a video").expect("a fixture");
-            let uri = format!("file://{}", unreadable.display());
-            let presentation = frame_of(&program_with_source(&uri));
+            let presentation = frame_of(&program_with_source(&unreadable));
             std::fs::remove_file(&unreadable).ok();
             assert_eq!(
                 presentation.error_code.as_deref(),
