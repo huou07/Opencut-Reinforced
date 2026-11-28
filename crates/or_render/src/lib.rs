@@ -2415,10 +2415,24 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let mut start = 0_usize;
         let mut spare: Vec<TargetTexture> = Vec::new();
         let outcome = (|| -> Result<TargetTexture, RenderError> {
-            for index in 0..layers.len() {
-                let CompositorLayer::Adjustment(adjustment) = layers[index] else {
+            let mut index = 0_usize;
+            while index < layers.len() {
+                if !matches!(layers[index], CompositorLayer::Adjustment(_)) {
+                    index += 1;
                     continue;
-                };
+                }
+                // Adjacent boundaries have nothing between them, so the picture the
+                // second one grades is the picture the first one produced. Two
+                // per-pixel runs back to back are one per-pixel run, so the pair is
+                // drawn ONCE — byte for byte identical, because no per-pixel pass
+                // can see a neighbour. `fused_run` answers how many boundaries one
+                // grade can carry and the effect list that draws them.
+                let (run, effects, bypassed) = fused_run(layers, index).unwrap_or_else(|| {
+                    let CompositorLayer::Adjustment(adjustment) = layers[index] else {
+                        unreachable!("index starts on a boundary")
+                    };
+                    (1, adjustment.effects.to_vec(), adjustment.bypassed)
+                });
                 let composed = self.checkout_target(size)?;
                 self.compose_into_over(
                     size,
@@ -2434,19 +2448,15 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 // picture ping-pongs between two pooled targets and nothing is
                 // allocated per boundary.
                 let graded = self.checkout_target(size)?;
-                if !self.grade_target(
-                    size,
-                    &composed.view,
-                    &graded.view,
-                    adjustment.effects,
-                    adjustment.bypassed,
-                ) {
+                if !self.grade_target(size, &composed.view, &graded.view, &effects, bypassed) {
                     return Err(RenderError::InvalidVideoSettings);
                 }
-                GRADED_ADJUSTMENTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                GRADED_ADJUSTMENTS.set(GRADED_ADJUSTMENTS.get() + run);
+                GRADE_PASSES.set(GRADE_PASSES.get() + 1);
                 spare.push(composed);
                 accumulation = Some(graded);
-                start = index + 1;
+                start = index + run;
+                index = start;
             }
             // A stack that ENDS on a boundary has nothing left to draw over the
             // graded picture, so reading that picture back directly saves a
@@ -2535,8 +2545,6 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         self.compose_segment(size, accumulation.as_deref(), &layers[start..], background)
     }
 
-    /// One pass of `composite_segmented`: the segment's layers over the picture
-    /// the previous segments built, if any.
     /// Whether an adjustment layer can be drawn by the GPU pass, exactly.
     ///
     /// Two conditions, and both are about identity rather than speed: every live
@@ -2569,6 +2577,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 })
     }
 
+    /// One pass of `composite_segmented`: the segment's layers over the picture
+    /// the previous segments built, if any.
     fn compose_segment(
         &self,
         size: RenderSize,
@@ -3534,12 +3544,20 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
     /// How many adjustment layers have been graded by the device pass.
     pub fn graded_adjustments() -> usize {
-        GRADED_ADJUSTMENTS.load(std::sync::atomic::Ordering::SeqCst)
+        GRADED_ADJUSTMENTS.get()
     }
 
-    /// Forgets the device-grade count so far, so a lane starts from zero.
+    /// How many device grade PASSES were drawn, as opposed to boundaries folded into
+    /// them. Two numbers that only differ when a run was fused, which is the whole
+    /// claim a fusion lane makes.
+    pub fn grade_passes() -> usize {
+        GRADE_PASSES.get()
+    }
+
+    /// Forgets the device-grade counts so far, so a lane starts from zero.
     pub fn forget_graded_adjustments() {
-        GRADED_ADJUSTMENTS.store(0, std::sync::atomic::Ordering::SeqCst);
+        GRADED_ADJUSTMENTS.set(0);
+        GRADE_PASSES.set(0);
     }
 
     fn checkout_target(&self, size: RenderSize) -> Result<TargetTexture, RenderError> {
@@ -5434,6 +5452,75 @@ fn pointwise_rows(effect: &EffectReference) -> Option<[[f32; 4]; 3]> {
         _ => return None,
     }
     Some(rows)
+}
+
+/// How many adjacent adjustment boundaries one device grade can draw, and the
+/// effect list that draws them.
+///
+/// Two boundaries with nothing between them grade the same picture in sequence.
+/// Every pointwise effect is a function of ONE pixel, so a run of them is a run of
+/// functions of one pixel and composing the functions is exact — the second pass
+/// would read nothing the first one wrote to a neighbour, because it does not read
+/// neighbours at all. That is why this is byte-identical rather than close, and why
+/// it is refused the moment a boundary cannot be drawn that way.
+///
+/// `None` means "do not fuse": the first boundary is not a per-pixel grade, or the
+/// union of the run's effects is longer than the shader can hold. Fusing only ever
+/// removes full-frame passes, so refusing is always safe.
+///
+/// A boundary whose own effect list is empty after identity effects are dropped, or
+/// whose mask/opacity/grade controls are not neutral, is not fused with anything:
+/// it is a grade with a shape, and two shaped grades are two passes by definition.
+fn fused_run(
+    layers: &[CompositorLayer<'_>],
+    first: usize,
+) -> Option<(usize, Vec<EffectReference>, u32)> {
+    let CompositorLayer::Adjustment(adjustment) = &layers[first] else {
+        return None;
+    };
+    if !RenderDevice::adjustment_is_pointwise(adjustment) {
+        return None;
+    }
+    let mut effects: Vec<EffectReference> = Vec::new();
+    let mut run = 0_usize;
+    let mut index = first;
+    while let Some(CompositorLayer::Adjustment(adjustment)) = layers.get(index) {
+        if !RenderDevice::adjustment_is_pointwise(adjustment) {
+            break;
+        }
+        let live: Vec<EffectReference> = adjustment
+            .effects
+            .iter()
+            .enumerate()
+            .filter(|(slot, _)| {
+                *slot >= u32::BITS as usize || adjustment.bypassed & (1 << slot) == 0
+            })
+            .filter(|(_, effect)| effect.changes_the_picture())
+            .map(|(_, effect)| *effect)
+            .collect();
+        if live.is_empty() {
+            // A boundary whose own effects all sit at their identity draws the
+            // picture it was given. Inside a run it contributes nothing, so it is
+            // folded in and counted; on its own it is left to the caller, which
+            // draws one pass that changes nothing instead of two that each do.
+            if run == 0 {
+                return None;
+            }
+            run += 1;
+            index += 1;
+            continue;
+        }
+        if effects.len() + live.len() > MAX_GRADE_EFFECTS {
+            break;
+        }
+        effects.extend(live);
+        run += 1;
+        index += 1;
+    }
+    if run < 2 {
+        return None;
+    }
+    Some((run, effects, 0))
 }
 
 /// The uniform the grade shader reads: a header, then three rows per effect.
@@ -7606,13 +7693,24 @@ thread_local! {
 static PREMATURE_TARGET_RETURNS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
-/// How many adjustment layers this build has graded with the device pass.
-///
-/// A diagnostic and a test hook at once. The byte-identity lanes prove the device
-/// path draws the same picture as the host one; this proves it is a path at all,
-/// because a compositor that quietly always took the host route would satisfy
-/// every identity lane and ship no optimisation.
-static GRADED_ADJUSTMENTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    /// The device-grade accounting, per THREAD.
+    ///
+    /// A diagnostic and a test hook at once. The byte-identity lanes prove the device
+    /// path draws the same picture as the host one; the counts prove it is a path at
+    /// all, because a compositor that quietly always took the host route would satisfy
+    /// every identity lane and ship no optimisation.
+    ///
+    /// Deliberately not a process-wide counter: the renderer is a shared device and the
+    /// test suite draws from several threads at once, so a global count would be
+    /// incremented by lanes that are not asking the question. A thread-local count
+    /// answers "how many passes did the stack I just composed take", which is the only
+    /// question asked.
+    static GRADED_ADJUSTMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many device grade PASSES were drawn, as opposed to boundaries folded into
+    /// them: the two differ exactly when a run of adjacent boundaries is fused.
+    static GRADE_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// Marks the current thread as recording into pooled targets, clearing on DROP.
 ///

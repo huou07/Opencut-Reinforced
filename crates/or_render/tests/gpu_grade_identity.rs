@@ -365,3 +365,148 @@ fn a_pending_export_pipelines_a_drawable_grade() {
         .expect("a drawable grade pipelines");
     pending.resolve().expect("the queued conversion resolves");
 }
+
+/// Two adjacent boundaries are ONE pass, and the bytes must not notice.
+///
+/// Nothing sits between two adjacent adjustment layers, so the second one grades the
+/// picture the first one produced. Every pointwise effect is a function of a single
+/// pixel, so composing them is exact — but "exact" is a claim a lane has to prove, and
+/// the failure it guards against is subtle: a fused run that dropped the second
+/// boundary's effects would draw a perfectly plausible picture that is simply not the
+/// one the person asked for.
+#[test]
+fn two_adjacent_boundaries_draw_one_pass_and_the_same_bytes() {
+    let Some(renderer) = support::device().ok() else {
+        return;
+    };
+    let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
+    let source = ramp();
+    let first: [EffectReference; 2] = [
+        EffectReference::Exposure { stops_milli: 300 },
+        EffectReference::Contrast {
+            amount_milli: 1_150,
+        },
+    ];
+    let second: [EffectReference; 1] = [EffectReference::Saturation {
+        amount_milli: 1_400,
+    }];
+
+    // What the host pipeline draws for both boundaries in order.
+    let once = expected(&source, &first, 0);
+    let twice = expected(&once, &second, 0);
+
+    let layers = [
+        layer(&source),
+        adjustment(&first, 0),
+        adjustment(&second, 0),
+    ];
+    RenderDevice::forget_graded_adjustments();
+    let drawn = renderer
+        .composite_layers(size, &layers)
+        .expect("two boundaries compose")
+        .pixels()
+        .to_vec();
+    assert_eq!(
+        drawn, twice,
+        "a fused run is not the grade the two boundaries ask for"
+    );
+    assert_eq!(
+        RenderDevice::graded_adjustments(),
+        2,
+        "two boundaries were not both accounted for"
+    );
+    assert_eq!(
+        RenderDevice::grade_passes(),
+        1,
+        "two adjacent boundaries took two device passes instead of one"
+    );
+}
+
+/// A boundary that cannot be drawn stops the run, and the stack still matches.
+///
+/// The refusal is per RUN, not per stack: a blur boundary keeps its own host pass, while
+/// the two pointwise boundaries on the other side of it still share one device pass.
+#[test]
+fn a_boundary_the_shader_cannot_draw_splits_the_run() {
+    let Some(renderer) = support::device().ok() else {
+        return;
+    };
+    let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
+    let source = ramp();
+    let first: [EffectReference; 1] = [EffectReference::Exposure { stops_milli: 250 }];
+    let blur: [EffectReference; 1] = [EffectReference::GaussianBlur {
+        radius_milli: 2_000,
+    }];
+    let last: [EffectReference; 1] = [EffectReference::Saturation {
+        amount_milli: 1_300,
+    }];
+
+    let one = expected(&source, &first, 0);
+    let two = expected(&one, &blur, 0);
+    let three = expected(&two, &last, 0);
+
+    let layers = [
+        layer(&source),
+        adjustment(&first, 0),
+        adjustment(&blur, 0),
+        adjustment(&last, 0),
+    ];
+    let drawn = renderer
+        .composite_layers(size, &layers)
+        .expect("a mixed stack still composes")
+        .pixels()
+        .to_vec();
+    assert_eq!(
+        drawn, three,
+        "splitting the run at an undrawable boundary changed the picture"
+    );
+}
+
+/// A boundary whose effects are all at their identity draws nothing, and folding it
+/// into a run must not remove anything either.
+#[test]
+fn an_identity_boundary_inside_a_run_is_free() {
+    let Some(renderer) = support::device().ok() else {
+        return;
+    };
+    let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
+    let source = ramp();
+    let first: [EffectReference; 1] = [EffectReference::Exposure { stops_milli: 200 }];
+    let identity: [EffectReference; 2] = [
+        EffectReference::Brightness { amount_milli: 0 },
+        EffectReference::Contrast {
+            amount_milli: 1_000,
+        },
+    ];
+    let last: [EffectReference; 1] = [EffectReference::Saturation {
+        amount_milli: 1_250,
+    }];
+
+    let one = expected(&source, &first, 0);
+    let two = expected(&one, &identity, 0);
+    let three = expected(&two, &last, 0);
+
+    let layers = [
+        layer(&source),
+        adjustment(&first, 0),
+        adjustment(&identity, 0),
+        adjustment(&last, 0),
+    ];
+    RenderDevice::forget_graded_adjustments();
+    let drawn = renderer
+        .composite_layers(size, &layers)
+        .expect("three boundaries compose")
+        .pixels()
+        .to_vec();
+    assert_eq!(drawn, three, "an identity boundary changed the picture");
+    assert_eq!(
+        RenderDevice::graded_adjustments(),
+        3,
+        "three boundaries were not all accounted for"
+    );
+    assert_eq!(
+        RenderDevice::grade_passes(),
+        1,
+        "an identity boundary was not folded into the run it sat in"
+    );
+}

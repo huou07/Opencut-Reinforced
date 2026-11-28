@@ -348,3 +348,137 @@ fn a_drawable_grade_stays_on_the_device_and_a_masked_one_does_not() {
         median(host_samples) - plain
     );
 }
+
+/// What fusing adjacent boundaries is worth at 1080p.
+///
+/// The claim row 177 makes is narrow: two boundaries with nothing between them are one
+/// per-pixel run, so they are drawn ONCE. The measurement holds the arithmetic fixed and
+/// changes only how many passes it takes, and the knob is the shader's own capacity —
+/// `MAX_GRADE_EFFECTS` is sixteen coefficients entries, so four boundaries of four
+/// effects fit one pass while four of five do not.
+///
+/// A masked boundary is NOT the knob: a stack containing one the device cannot draw takes
+/// the host route for the WHOLE stack, which is the refusal `composite_segmented_graded`
+/// documents, so it would measure the host path rather than a split run.
+#[test]
+#[ignore = "cost lane: run with --ignored --nocapture"]
+fn fused_boundaries_cost() {
+    let Some(renderer) = support::device().ok() else {
+        println!("fused_boundaries_cost: no device");
+        return;
+    };
+    let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
+    let base = frame(40);
+
+    // Four boundaries of four pointwise effects: sixteen coefficients entries, which is
+    // exactly what the shader holds, so all four fold into one pass.
+    fn per_boundary(five: bool) -> Vec<EffectReference> {
+        let mut stack = vec![
+            EffectReference::Exposure { stops_milli: 120 },
+            EffectReference::Contrast {
+                amount_milli: 1_080,
+            },
+            EffectReference::Saturation {
+                amount_milli: 1_100,
+            },
+            EffectReference::Vibrance { amount_milli: 150 },
+        ];
+        if five {
+            stack.push(EffectReference::HueRotate {
+                degrees_milli: 3_000,
+            });
+        }
+        stack
+    }
+    // Four boundaries of four effects are exactly the sixteen coefficients entries the
+    // shader holds, so they fold into one pass; one more effect per boundary pushes the
+    // union past the cap, and the run is drawn in two.
+    let quarter = per_boundary(false);
+    let fifth = per_boundary(true);
+
+    let mut one_pass_layers: Vec<CompositorLayer<'_>> = Vec::with_capacity(5);
+    let mut two_pass_layers: Vec<CompositorLayer<'_>> = Vec::with_capacity(5);
+    for _ in 0..4 {
+        one_pass_layers.push(CompositorLayer::Adjustment(AdjustmentLayer {
+            effects: &quarter,
+            bypassed: 0,
+            grade: GradeControls {
+                wheels: None,
+                curves: None,
+                lut: None,
+            },
+            opacity: Opacity::OPAQUE,
+            mask: None,
+            scale: RenderScale::UNITY,
+        }));
+    }
+    for _ in 0..4 {
+        two_pass_layers.push(CompositorLayer::Adjustment(AdjustmentLayer {
+            effects: &fifth,
+            bypassed: 0,
+            grade: GradeControls {
+                wheels: None,
+                curves: None,
+                lut: None,
+            },
+            opacity: Opacity::OPAQUE,
+            mask: None,
+            scale: RenderScale::UNITY,
+        }));
+    }
+    let base_layer = CompositorLayer::Rgba(
+        RgbaVideoLayer::new(WIDTH, HEIGHT, &base)
+            .expect("base layer")
+            .with_visual_settings(Transform::IDENTITY, Crop::NONE, Opacity::OPAQUE)
+            .expect("base settings"),
+    );
+
+    let mut one_run: Vec<CompositorLayer<'_>> = vec![base_layer];
+    one_run.extend(one_pass_layers);
+    let base_layer = CompositorLayer::Rgba(
+        RgbaVideoLayer::new(WIDTH, HEIGHT, &base)
+            .expect("base layer")
+            .with_visual_settings(Transform::IDENTITY, Crop::NONE, Opacity::OPAQUE)
+            .expect("base settings"),
+    );
+    let mut split_run: Vec<CompositorLayer<'_>> = vec![base_layer];
+    split_run.extend(two_pass_layers);
+
+    for _ in 0..3 {
+        let _ = renderer.composite_layers(size, &one_run);
+        let _ = renderer.composite_layers(size, &split_run);
+    }
+
+    RenderDevice::forget_graded_adjustments();
+    let _ = renderer
+        .composite_layers(size, &one_run)
+        .expect("composite");
+    let fused_passes = RenderDevice::grade_passes();
+    let fused_boundaries = RenderDevice::graded_adjustments();
+    RenderDevice::forget_graded_adjustments();
+    let _ = renderer
+        .composite_layers(size, &split_run)
+        .expect("composite");
+    let split_passes = RenderDevice::grade_passes();
+    let split_boundaries = RenderDevice::graded_adjustments();
+
+    let sample = |layers: &[CompositorLayer<'_>]| -> f64 {
+        let mut samples = Vec::new();
+        for _ in 0..20 {
+            let started = Instant::now();
+            let readback = renderer.composite_layers(size, layers).expect("composite");
+            std::hint::black_box(readback.pixels());
+            samples.push(started.elapsed().as_secs_f64() * 1_000.0);
+        }
+        median(samples)
+    };
+    let fused_ms = sample(&one_run);
+    let split_ms = sample(&split_run);
+    println!(
+        "fused_boundaries_cost: {fused_boundaries} boundaries in {fused_passes} pass(es) cost \
+         {fused_ms:.2} ms; {split_boundaries} boundaries in {split_passes} pass(es) cost \
+         {split_ms:.2} ms (delta {:.2})",
+        split_ms - fused_ms
+    );
+    assert!(fused_passes < split_passes, "the fused shape did not fuse");
+}
