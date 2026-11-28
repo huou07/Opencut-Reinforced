@@ -245,7 +245,10 @@ lines (not by trusting one host's total), after the loudness round added 9 lanes
 the glow/grain round added 7.
 
 Those numbers are from before the round that grew the suite; the current shape,
-measured 2026-11-28 at `95fac201`, is macOS **1041**, Debian **1035 passed and
+measured 2026-11-28 at `5124413c`, is macOS **1042**, Debian **1036 passed and
+6 skipped**, Windows **1035 passed and 7 skipped** (the refusal-table round added one
+Dart unit lane and changed no Rust), and before it
+at `95fac201` it was macOS **1041**, Debian **1035 passed and
 6 skipped**, Windows **1034 passed and 7 skipped** (the tab-switch round added one
 widget lane; the rounds' 5–7 minute runs are the native-assets hook rebuilding the Rust
 bridge, not dependency resolution — see the note below), and before it
